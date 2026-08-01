@@ -1,0 +1,224 @@
+export type ExportProfile = "full" | "safe";
+export type RenderStatus = "rendered" | "partial" | "metadata_only";
+
+export interface CatalogV1 {
+  schema_version: 1;
+  profile: ExportProfile;
+  builds: BuildRecord[];
+  resources: ResourceRecord[];
+  counts: {
+    builds: number;
+    resources: number;
+    occurrences: number;
+  };
+}
+
+export interface BuildRecord {
+  archive: string;
+  sha256: string;
+  size: number;
+  lineage: string;
+  class_count: number;
+  manifest: Record<string, string> | null;
+  resource_count: number;
+}
+
+export interface OccurrenceRecord {
+  archive: string;
+  lineage: string;
+  path: string;
+  compressed_size: number;
+  crc32: number;
+}
+
+export interface DerivedAsset {
+  id: string;
+  label: string;
+  kind: string;
+  url: string;
+  width: number | null;
+  height: number | null;
+}
+
+export interface TextureReference {
+  material_index: number;
+  name: string;
+  sha256: string | null;
+  url: string | null;
+  width: number | null;
+  height: number | null;
+}
+
+export interface TextureSet {
+  id: string;
+  archives: string[];
+  textures: TextureReference[];
+}
+
+export interface LevelResourceReference {
+  name: string;
+  sha256: string | null;
+  kind: string | null;
+  asset_url: string | null;
+  width: number | null;
+  height: number | null;
+}
+
+export interface LevelObjectReference {
+  index: number;
+  object_type: number;
+  subtype: number;
+  model: LevelResourceReference;
+  texture: LevelResourceReference;
+  render_mode: number;
+  flags: number;
+  scale: number;
+}
+
+export interface LevelObjectSet {
+  id: string;
+  runtime_profile: "m3g" | "mascot";
+  registry_sha256: string;
+  archives: string[];
+  objects: LevelObjectReference[];
+  placement_url: string | null;
+}
+
+export interface M3gAnalysis {
+  format: "m3g";
+  major_version: number;
+  minor_version: number;
+  authoring_field: string;
+  approximate_content_size: number;
+  external_references: string[];
+  sections: Array<{
+    file_offset: number;
+    compression: "uncompressed" | "zlib";
+    compressed_bytes: number;
+    uncompressed_bytes: number;
+    object_count: number;
+  }>;
+  object_count: number;
+  animation_track_count: number;
+  animation_duration_ms: number | null;
+  animated_mesh_count: number;
+  skinned_mesh_count: number;
+  object_types: Array<{
+    type_id: number;
+    name: string;
+    count: number;
+  }>;
+}
+
+export interface MascotMbacAnalysis {
+  format: "mascot_mbac";
+  version: number;
+  vertex_format: number;
+  normal_format: number;
+  polygon_format: number;
+  bone_format: number;
+  vertex_count: number;
+  textured_polygon_count: number;
+  colored_polygon_count: number;
+  bone_count: number;
+  texture_count: number;
+  pattern_count: number;
+  material_flags: number[];
+}
+
+export interface MascotMtraAnalysis {
+  format: "mascot_mtra";
+  version: number;
+  bone_count: number;
+  action_count: number;
+  frame_counts: number[];
+  transform_type_counts: number[];
+  dynamic_pattern_count: number;
+}
+
+export interface SmafAnalysis {
+  format: "smaf";
+  contents_class: number | null;
+  contents_type: number | null;
+  code_type: number | null;
+  tags: Array<{
+    tag: string;
+    value: string;
+  }>;
+  tracks: Array<{
+    number: number;
+    format_type: number;
+    sequence_type: number;
+    duration_time_base_ms: number | null;
+    gate_time_base_ms: number | null;
+    channel_status: number[];
+    subchunks: string[];
+    event_count: number;
+    note_count: number;
+    setup_system_exclusive_count: number;
+    duration_ms: number | null;
+  }>;
+  event_count: number;
+  note_count: number;
+  setup_system_exclusive_count: number;
+  duration_ms: number | null;
+  trailer_hex: string;
+  approximation_notice: string;
+}
+
+export interface LevelAnalysis {
+  format: "level";
+  version: number;
+  initial_section_index: number | null;
+  initial_viewpoint_index: number | null;
+  section_count: number;
+  viewpoint_count: number;
+  transition_path_count: number;
+  scenery_count: number;
+  light_count: number;
+  oriented_prop_count: number;
+  interactive_count: number;
+  enemy_count: number;
+  object_definition_count: number;
+  referenced_object_count: number;
+  unresolved_object_index_count: number;
+  object_usages: Array<{
+    index: number;
+    instance_count: number;
+  }>;
+  bounds: {
+    minimum: [number, number, number];
+    maximum: [number, number, number];
+  };
+  sections: Array<{
+    index: number;
+    viewpoint_count: number;
+    transition_path_count: number;
+    scenery_count: number;
+    light_count: number;
+    oriented_prop_count: number;
+    interactive_count: number;
+    enemy_count: number;
+    index_count: number;
+    has_link: boolean;
+  }>;
+}
+
+export type FormatAnalysis = M3gAnalysis | MascotMbacAnalysis | MascotMtraAnalysis | SmafAnalysis | LevelAnalysis;
+
+export interface ResourceRecord {
+  sha256: string;
+  size: number;
+  kind: string;
+  extension: string;
+  width: number | null;
+  height: number | null;
+  render_status: RenderStatus;
+  blob_url: string | null;
+  preview_url: string | null;
+  derivatives: DerivedAsset[];
+  texture_sets: TextureSet[];
+  level_object_sets: LevelObjectSet[];
+  analysis: FormatAnalysis | null;
+  occurrences: OccurrenceRecord[];
+}

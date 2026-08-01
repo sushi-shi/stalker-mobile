@@ -1,0 +1,8 @@
+---
+import type { RenderStatus } from "../lib/types";
+
+interface Props { status: RenderStatus }
+const { status } = Astro.props;
+const label = status.replaceAll("_", " ");
+---
+<span class={`status status-${status}`}>{label}</span>

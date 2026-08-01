@@ -1,0 +1,18 @@
+---
+import Layout from "../../../layouts/Layout.astro";
+import { buildSlug, formatBytes, loadCatalog } from "../../../lib/catalog";
+
+const catalog = loadCatalog();
+const base = import.meta.env.BASE_URL;
+---
+<Layout title="Build archive · S.T.A.L.K.E.R. Mobile Archive">
+  <div class="page">
+    <header class="page-heading"><div><div class="eyebrow">46 payloads · four lineages</div><h1>Builds</h1></div></header>
+    <table class="encyclopedia-table build-table">
+      <thead><tr><th scope="col">Archive</th><th scope="col">Lineage</th><th scope="col">Resources</th><th scope="col">Size</th></tr></thead>
+      <tbody>{catalog.builds.map((build) => (
+        <tr><th scope="row"><a href={`${base}archive/builds/${buildSlug(build)}/`}>{build.archive}</a><small><code>{build.sha256.slice(0, 16)}…</code></small></th><td>{build.lineage}</td><td>{build.resource_count}</td><td>{formatBytes(build.size)}</td></tr>
+      ))}</tbody>
+    </table>
+  </div>
+</Layout>

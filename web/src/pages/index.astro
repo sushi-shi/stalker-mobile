@@ -1,0 +1,38 @@
+---
+import Layout from "../layouts/Layout.astro";
+import { loadCatalog } from "../lib/catalog";
+
+const catalog = loadCatalog();
+const base = import.meta.env.BASE_URL;
+const rendered = catalog.resources.filter((resource) => resource.render_status === "rendered").length;
+---
+<Layout>
+  <article class="page page-narrow home-article">
+    <header class="article-heading">
+      <div class="eyebrow">Qplaze · Java ME · 2007 · preservation archive</div>
+      <h1>S.T.A.L.K.E.R. Mobile</h1>
+      <p class="lead">A technical encyclopedia and preservation workspace for the surviving versions of the 2007 mobile game.</p>
+    </header>
+    <p>
+      This archive documents every downloaded build, texture, sound, map record,
+      model, animation, and custom data file. Original binary formats are parsed
+      by the same Rust libraries being developed for the native Linux port.
+    </p>
+    <div class="actions article-actions">
+      <a class="button-link primary" href={`${base}archive/`}>Browse resources</a>
+      <a class="button-link" href={`${base}museum/`}>Open interactive museum</a>
+    </div>
+    <h2>Catalog summary</h2>
+    <dl class="stats" aria-label="Catalog statistics">
+      <div class="stat"><dt>Build payloads</dt><dd>{catalog.counts.builds}</dd></div>
+      <div class="stat"><dt>Unique resources</dt><dd>{catalog.counts.resources}</dd></div>
+      <div class="stat"><dt>Rendered resources</dt><dd>{rendered}</dd></div>
+    </dl>
+    <h2>One game, many machines</h2>
+    <p>
+      English, Russian, and Czech distributions span M3G, Mascot Micro3D, and
+      several custom low-resource engines. Every artifact retains its archive,
+      internal path, content hash, and identical cross-build occurrences.
+    </p>
+  </article>
+</Layout>

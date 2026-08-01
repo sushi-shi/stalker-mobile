@@ -1,0 +1,59 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import ResourceCard from "../../components/ResourceCard.astro";
+import { loadCatalog } from "../../lib/catalog";
+
+const catalog = loadCatalog();
+const kinds = [...new Set(catalog.resources.map((resource) => resource.kind))].sort();
+---
+<Layout title="Resource archive · S.T.A.L.K.E.R. Mobile Archive">
+  <div class="page">
+    <header class="page-heading">
+      <div>
+        <div class="eyebrow">content-addressed archive</div>
+        <h1>Resources</h1>
+      </div>
+      <p>Search every unique blob by filename, archive, engine lineage, kind, path, or SHA-256.</p>
+    </header>
+    <form class="filter-bar" data-resource-filters>
+      <input type="search" name="query" placeholder="Search paths, builds, and hashes…" aria-label="Search resources" />
+      <select name="kind" aria-label="Filter by kind">
+        <option value="">all formats</option>
+        {kinds.map((kind) => <option value={kind}>{kind}</option>)}
+      </select>
+      <select name="status" aria-label="Filter by render status">
+        <option value="">all statuses</option>
+        <option value="rendered">rendered</option>
+        <option value="partial">partial</option>
+        <option value="metadata_only">metadata only</option>
+      </select>
+    </form>
+    <p class="result-count"><span data-result-count>{catalog.resources.length}</span> of {catalog.resources.length} resources</p>
+    <div class="resource-grid">
+      {catalog.resources.map((resource) => <ResourceCard resource={resource} />)}
+    </div>
+  </div>
+</Layout>
+
+<script>
+  const form = document.querySelector<HTMLFormElement>("[data-resource-filters]");
+  const cards = [...document.querySelectorAll<HTMLElement>("[data-resource-card]")];
+  const count = document.querySelector<HTMLElement>("[data-result-count]");
+  function filter() {
+    if (!form) return;
+    const data = new FormData(form);
+    const query = String(data.get("query") ?? "").trim().toLowerCase();
+    const kind = String(data.get("kind") ?? "");
+    const status = String(data.get("status") ?? "");
+    let visible = 0;
+    for (const card of cards) {
+      const matches = (!query || card.dataset.search?.includes(query)) &&
+        (!kind || card.dataset.kind === kind) && (!status || card.dataset.status === status);
+      card.hidden = !matches;
+      if (matches) visible++;
+    }
+    if (count) count.textContent = String(visible);
+  }
+  form?.addEventListener("input", filter);
+  form?.addEventListener("change", filter);
+</script>

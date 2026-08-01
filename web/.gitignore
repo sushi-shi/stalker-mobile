@@ -1,0 +1,5 @@
+node_modules/
+dist/
+public/generated/
+public/wasm/
+.astro/

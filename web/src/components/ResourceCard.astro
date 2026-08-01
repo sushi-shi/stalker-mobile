@@ -1,0 +1,42 @@
+---
+import { assetUrl, displayName, formatBytes, kindLabel } from "../lib/catalog";
+import type { ResourceRecord } from "../lib/types";
+import StatusBadge from "./StatusBadge.astro";
+
+interface Props { resource: ResourceRecord; destination?: "archive" | "museum" }
+const { resource, destination = "archive" } = Astro.props;
+const base = import.meta.env.BASE_URL;
+const preview = assetUrl(resource.preview_url, base);
+const name = displayName(resource);
+const href = destination === "museum"
+  ? `${base}museum/${resource.sha256}/`
+  : `${base}archive/resources/${resource.sha256}/`;
+const searchable = `${name} ${resource.kind} ${resource.sha256} ${resource.occurrences.map((o) => `${o.archive} ${o.path} ${o.lineage}`).join(" ")}`.toLowerCase();
+---
+<article
+  class="resource-card"
+  data-resource-card
+  data-kind={resource.kind}
+  data-status={resource.render_status}
+  data-search={searchable}
+>
+  <a class="resource-preview" href={href}>
+    {preview && (resource.kind.startsWith("image/") || resource.preview_url?.endsWith(".png")) ? (
+      <img src={preview} alt={`Preview of ${name}`} loading="lazy" />
+    ) : resource.kind.startsWith("audio/") ? (
+      <span class="resource-symbol" aria-hidden="true">♪</span>
+    ) : resource.kind.includes("z1") || resource.kind.startsWith("model/") ? (
+      <span class="resource-symbol resource-symbol-model" aria-hidden="true">◇</span>
+    ) : (
+      <span class="resource-symbol" aria-hidden="true">⌁</span>
+    )}
+  </a>
+  <div class="resource-card-body">
+    <div class="eyebrow">{kindLabel(resource.kind)} · {formatBytes(resource.size)}</div>
+    <h2><a href={href}>{name}</a></h2>
+    <div class="card-meta">
+      <StatusBadge status={resource.render_status} />
+      <span>{resource.occurrences.length} occurrence{resource.occurrences.length === 1 ? "" : "s"}</span>
+    </div>
+  </div>
+</article>

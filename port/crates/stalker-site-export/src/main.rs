@@ -1,0 +1,1908 @@
+use rusqlite::{params, Connection};
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap};
+use std::env;
+use std::error::Error;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum ExportProfile {
+    Full,
+    Safe,
+}
+
+impl ExportProfile {
+    fn parse(value: &str) -> Result<Self> {
+        match value {
+            "full" => Ok(Self::Full),
+            "safe" => Ok(Self::Safe),
+            _ => Err(format!("unknown profile {value:?}; expected full or safe").into()),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct Catalog {
+    schema_version: u32,
+    profile: ExportProfile,
+    builds: Vec<BuildRecord>,
+    resources: Vec<ResourceRecord>,
+    counts: Counts,
+}
+
+#[derive(Debug, Serialize)]
+struct Counts {
+    builds: usize,
+    resources: usize,
+    occurrences: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct BuildRecord {
+    archive: String,
+    sha256: String,
+    size: u64,
+    lineage: String,
+    class_count: u32,
+    manifest: Value,
+    resource_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct OccurrenceRecord {
+    #[serde(skip)]
+    build_id: i64,
+    archive: String,
+    lineage: String,
+    path: String,
+    compressed_size: u64,
+    crc32: u32,
+}
+
+#[derive(Debug, Clone)]
+struct BuildResource {
+    sha256: String,
+    kind: String,
+    width: Option<u32>,
+    height: Option<u32>,
+}
+
+#[derive(Debug, Clone)]
+struct BuildObjectRegistry {
+    sha256: String,
+    data: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct TextureReference {
+    material_index: usize,
+    name: String,
+    sha256: Option<String>,
+    url: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+}
+
+#[derive(Debug, Serialize)]
+struct TextureSet {
+    id: String,
+    archives: Vec<String>,
+    textures: Vec<TextureReference>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct LevelResourceReference {
+    name: String,
+    sha256: Option<String>,
+    kind: Option<String>,
+    asset_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct LevelObjectReference {
+    index: usize,
+    object_type: i8,
+    subtype: i8,
+    model: LevelResourceReference,
+    texture: LevelResourceReference,
+    render_mode: i8,
+    flags: i8,
+    scale: f32,
+}
+
+#[derive(Debug, Serialize)]
+struct LevelObjectSet {
+    id: String,
+    runtime_profile: stalker_scene::LevelRuntimeProfile,
+    registry_sha256: String,
+    archives: Vec<String>,
+    objects: Vec<LevelObjectReference>,
+    placement_url: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct BuildBoundLevelPlacementManifest {
+    format: &'static str,
+    version: u8,
+    level_sha256: String,
+    object_set_id: String,
+    runtime_profile: stalker_scene::LevelRuntimeProfile,
+    registry_sha256: String,
+    archives: Vec<String>,
+    sections: Vec<BuildBoundLevelPlacementSection>,
+}
+
+#[derive(Debug, Serialize)]
+struct BuildBoundLevelPlacementSection {
+    index: usize,
+    ambient_light_color: u32,
+    ambient_light_intensity: f32,
+    background_color: u32,
+    instances: Vec<BuildBoundLevelInstance>,
+}
+
+#[derive(Debug, Serialize)]
+struct BuildBoundLevelInstance {
+    kind: stalker_scene::LevelInstanceKind,
+    kind_index: usize,
+    object_index: u8,
+    object_type: i8,
+    subtype: i8,
+    model: LevelResourceReference,
+    texture: LevelResourceReference,
+    render_mode: i8,
+    flags: i8,
+    registry_scale: f32,
+    sprite: Option<stalker_scene::ScaledSprite>,
+    transform: Option<stalker_scene::NodeTransform>,
+    unresolved_reason: Option<stalker_scene::LevelPlacementUnresolvedReason>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct DerivedAsset {
+    id: String,
+    label: String,
+    kind: String,
+    url: String,
+    width: Option<u32>,
+    height: Option<u32>,
+}
+
+#[derive(Debug, Serialize)]
+struct ResourceRecord {
+    sha256: String,
+    size: u64,
+    kind: String,
+    extension: String,
+    width: Option<u32>,
+    height: Option<u32>,
+    render_status: String,
+    blob_url: Option<String>,
+    preview_url: Option<String>,
+    derivatives: Vec<DerivedAsset>,
+    texture_sets: Vec<TextureSet>,
+    level_object_sets: Vec<LevelObjectSet>,
+    analysis: Option<FormatAnalysis>,
+    occurrences: Vec<OccurrenceRecord>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "format", rename_all = "snake_case")]
+enum FormatAnalysis {
+    Level {
+        version: u8,
+        initial_section_index: Option<usize>,
+        initial_viewpoint_index: Option<usize>,
+        section_count: usize,
+        viewpoint_count: usize,
+        transition_path_count: usize,
+        scenery_count: usize,
+        light_count: usize,
+        oriented_prop_count: usize,
+        interactive_count: usize,
+        enemy_count: usize,
+        object_definition_count: usize,
+        referenced_object_count: usize,
+        unresolved_object_index_count: usize,
+        object_usages: Vec<LevelObjectUsageSummary>,
+        bounds: MapBoundsSummary,
+        sections: Vec<LevelSectionSummary>,
+    },
+    M3g {
+        major_version: u8,
+        minor_version: u8,
+        authoring_field: String,
+        approximate_content_size: u32,
+        external_references: Vec<String>,
+        sections: Vec<M3gSectionSummary>,
+        object_count: usize,
+        object_types: Vec<M3gObjectSummary>,
+        animation_track_count: usize,
+        animation_duration_ms: Option<u32>,
+        animated_mesh_count: usize,
+        skinned_mesh_count: usize,
+    },
+    MascotMbac {
+        version: u8,
+        vertex_format: u8,
+        normal_format: u8,
+        polygon_format: u8,
+        bone_format: u8,
+        vertex_count: usize,
+        textured_polygon_count: usize,
+        colored_polygon_count: usize,
+        bone_count: usize,
+        texture_count: u16,
+        pattern_count: usize,
+        material_flags: Vec<u16>,
+    },
+    MascotMtra {
+        version: u8,
+        bone_count: u16,
+        action_count: usize,
+        frame_counts: Vec<u16>,
+        transform_type_counts: [u16; 8],
+        dynamic_pattern_count: usize,
+    },
+    Smaf {
+        contents_class: Option<u8>,
+        contents_type: Option<u8>,
+        code_type: Option<u8>,
+        tags: Vec<SmafTagSummary>,
+        tracks: Vec<SmafTrackSummary>,
+        event_count: usize,
+        note_count: usize,
+        setup_system_exclusive_count: usize,
+        duration_ms: Option<u64>,
+        trailer_hex: String,
+        approximation_notice: &'static str,
+    },
+}
+
+#[derive(Debug, Serialize)]
+struct MapBoundsSummary {
+    minimum: [f32; 3],
+    maximum: [f32; 3],
+}
+
+#[derive(Debug, Serialize)]
+struct LevelSectionSummary {
+    index: usize,
+    viewpoint_count: usize,
+    transition_path_count: usize,
+    scenery_count: usize,
+    light_count: usize,
+    oriented_prop_count: usize,
+    interactive_count: usize,
+    enemy_count: usize,
+    index_count: usize,
+    has_link: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct LevelObjectUsageSummary {
+    index: u8,
+    instance_count: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct M3gSectionSummary {
+    file_offset: usize,
+    compression: &'static str,
+    compressed_bytes: usize,
+    uncompressed_bytes: u32,
+    object_count: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct M3gObjectSummary {
+    type_id: u8,
+    name: &'static str,
+    count: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct SmafTagSummary {
+    tag: String,
+    value: String,
+}
+
+#[derive(Debug, Serialize)]
+struct SmafTrackSummary {
+    number: u8,
+    format_type: u8,
+    sequence_type: u8,
+    duration_time_base_ms: Option<u16>,
+    gate_time_base_ms: Option<u16>,
+    channel_status: Vec<u8>,
+    subchunks: Vec<String>,
+    event_count: usize,
+    note_count: usize,
+    setup_system_exclusive_count: usize,
+    duration_ms: Option<u64>,
+}
+
+#[derive(Debug)]
+struct Arguments {
+    database: PathBuf,
+    output: PathBuf,
+    profile: ExportProfile,
+}
+
+fn usage() -> &'static str {
+    "usage: stalker-site-export --database <resources.sqlite3> --output <directory> [--profile full|safe]"
+}
+
+fn arguments() -> Result<Arguments> {
+    let mut database = None;
+    let mut output = None;
+    let mut profile = ExportProfile::Full;
+    let mut args = env::args().skip(1);
+    while let Some(argument) = args.next() {
+        match argument.as_str() {
+            "--database" => database = args.next().map(PathBuf::from),
+            "--output" => output = args.next().map(PathBuf::from),
+            "--profile" => {
+                profile = ExportProfile::parse(&args.next().ok_or(usage())?)?;
+            }
+            "-h" | "--help" => {
+                println!("{}", usage());
+                std::process::exit(0);
+            }
+            _ => return Err(format!("unknown argument {argument:?}\n{}", usage()).into()),
+        }
+    }
+    Ok(Arguments {
+        database: database.ok_or(usage())?,
+        output: output.ok_or(usage())?,
+        profile,
+    })
+}
+
+fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut data = serde_json::to_vec_pretty(value)?;
+    data.push(b'\n');
+    fs::write(path, data)?;
+    Ok(())
+}
+
+fn png_dimensions(data: &[u8]) -> (Option<u32>, Option<u32>) {
+    if data.len() >= 24 && &data[..8] == b"\x89PNG\r\n\x1a\n" && &data[12..16] == b"IHDR" {
+        let width = u32::from_be_bytes(data[16..20].try_into().expect("four bytes"));
+        let height = u32::from_be_bytes(data[20..24].try_into().expect("four bytes"));
+        (Some(width), Some(height))
+    } else {
+        (None, None)
+    }
+}
+
+fn derivative(
+    output: &Path,
+    sha256: &str,
+    name: &str,
+    label: String,
+    kind: &str,
+    data: &[u8],
+) -> Result<DerivedAsset> {
+    let relative = format!("derived/{sha256}/{name}");
+    let path = output.join(&relative);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, data)?;
+    let (width, height) = if kind == "image/png" {
+        png_dimensions(data)
+    } else {
+        (None, None)
+    };
+    Ok(DerivedAsset {
+        id: format!("{sha256}:{name}"),
+        label,
+        kind: kind.to_owned(),
+        url: format!("generated/{relative}"),
+        width,
+        height,
+    })
+}
+
+fn run(command: &mut Command, description: &str) -> Result<()> {
+    command.stdout(Stdio::null()).stderr(Stdio::null());
+    let status = command.status()?;
+    if !status.success() {
+        return Err(format!("{description} failed with {status}").into());
+    }
+    Ok(())
+}
+
+fn encode_audio(
+    input: &Path,
+    output: &Path,
+    sha256: &str,
+    midi: bool,
+    label_prefix: Option<&str>,
+) -> Result<Vec<DerivedAsset>> {
+    let directory = output.join("derived").join(sha256);
+    fs::create_dir_all(&directory)?;
+    let wav = directory.join("source.wav");
+    if midi {
+        run(
+            Command::new("timidity")
+                .arg(input)
+                .args(["-Ow", "-o"])
+                .arg(&wav),
+            "MIDI synthesis",
+        )?;
+    } else {
+        run(
+            Command::new("ffmpeg")
+                .args(["-y", "-v", "error", "-i"])
+                .arg(input)
+                .args(["-map_metadata", "-1", "-fflags", "+bitexact"])
+                .arg(&wav),
+            "audio decoding",
+        )?;
+    }
+
+    let ogg = directory.join("preview.ogg");
+    run(
+        Command::new("ffmpeg")
+            .args(["-y", "-v", "error", "-i"])
+            .arg(&wav)
+            .args([
+                "-map_metadata",
+                "-1",
+                "-c:a",
+                "libopus",
+                "-b:a",
+                "64k",
+                "-fflags",
+                "+bitexact",
+            ])
+            .arg(&ogg),
+        "Opus encoding",
+    )?;
+    let mp3 = directory.join("preview.mp3");
+    run(
+        Command::new("ffmpeg")
+            .args(["-y", "-v", "error", "-i"])
+            .arg(&wav)
+            .args([
+                "-map_metadata",
+                "-1",
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                "96k",
+                "-fflags",
+                "+bitexact",
+            ])
+            .arg(&mp3),
+        "MP3 encoding",
+    )?;
+    fs::remove_file(wav)?;
+    let label = |format: &str| {
+        label_prefix.map_or_else(
+            || format!("{format} preview"),
+            |prefix| format!("{prefix} · {format} preview"),
+        )
+    };
+    Ok(vec![
+        DerivedAsset {
+            id: format!("{sha256}:preview.ogg"),
+            label: label("Opus"),
+            kind: "audio/ogg".into(),
+            url: format!("generated/derived/{sha256}/preview.ogg"),
+            width: None,
+            height: None,
+        },
+        DerivedAsset {
+            id: format!("{sha256}:preview.mp3"),
+            label: label("MP3"),
+            kind: "audio/mpeg".into(),
+            url: format!("generated/derived/{sha256}/preview.mp3"),
+            width: None,
+            height: None,
+        },
+    ])
+}
+
+fn level_map_svg(map: &stalker_scene::LevelMap) -> String {
+    const WIDTH: f32 = 960.0;
+    const HEIGHT: f32 = 720.0;
+    const LEFT: f32 = 40.0;
+    const TOP: f32 = 40.0;
+    const RIGHT: f32 = 40.0;
+    const BOTTOM: f32 = 90.0;
+    let span_x = (map.bounds.maximum[0] - map.bounds.minimum[0]).max(1.0);
+    let span_z = (map.bounds.maximum[2] - map.bounds.minimum[2]).max(1.0);
+    let scale = ((WIDTH - LEFT - RIGHT) / span_x).min((HEIGHT - TOP - BOTTOM) / span_z);
+    let drawing_width = span_x * scale;
+    let drawing_height = span_z * scale;
+    let offset_x = LEFT + (WIDTH - LEFT - RIGHT - drawing_width) * 0.5;
+    let offset_y = TOP + (HEIGHT - TOP - BOTTOM - drawing_height) * 0.5;
+    let project = |position: [f32; 3]| {
+        (
+            offset_x + (position[0] - map.bounds.minimum[0]) * scale,
+            offset_y + (map.bounds.maximum[2] - position[2]) * scale,
+        )
+    };
+    let mut svg = String::from(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 720" role="img" aria-labelledby="title desc"><title id="title">Recovered level map</title><desc id="desc">Top-down projection of room anchors, viewpoints, objects, lights, interactive records, and enemies.</desc><rect width="960" height="720" fill="#f8f8f5"/><g stroke-linecap="round" stroke-linejoin="round">"##,
+    );
+    for section in &map.sections {
+        for viewpoint in &section.viewpoints {
+            let Some(destination) = viewpoint
+                .destination_section_index
+                .and_then(|index| map.sections.get(index))
+            else {
+                continue;
+            };
+            let (x1, y1) = project(viewpoint.position);
+            let (x2, y2) = project(destination.anchor);
+            let _ = write!(
+                svg,
+                r##"<path d="M{x1:.2} {y1:.2} L{x2:.2} {y2:.2}" stroke="#7d8b8a" stroke-width="1" stroke-dasharray="4 4" opacity=".65"/>"##,
+            );
+        }
+    }
+    for section in &map.sections {
+        let (anchor_x, anchor_y) = project(section.anchor);
+        for path in &section.transition_paths {
+            let (x, y) = project(path.position);
+            let _ = write!(
+                svg,
+                r##"<circle cx="{x:.2}" cy="{y:.2}" r="2.2" fill="#247a8b"><title>section {} transition path</title></circle>"##,
+                section.index + 1,
+            );
+        }
+        for viewpoint in &section.viewpoints {
+            let (x, y) = project(viewpoint.position);
+            let destination = viewpoint
+                .destination_section_index
+                .map_or_else(|| "none".into(), |index| (index + 1).to_string());
+            let _ = write!(
+                svg,
+                r##"<rect x="{:.2}" y="{:.2}" width="6" height="6" fill="#136f8a" transform="rotate(45 {x:.2} {y:.2})"><title>section {} viewpoint; destination section {destination}</title></rect>"##,
+                x - 3.0,
+                y - 3.0,
+                section.index + 1,
+            );
+        }
+        for instance in &section.instances {
+            let (x, y) = project(instance.position);
+            let (color, radius, label) = match instance.kind {
+                stalker_scene::LevelInstanceKind::Scenery => ("#68716d", 1.8, "scenery"),
+                stalker_scene::LevelInstanceKind::Light => ("#d29d19", 3.0, "light"),
+                stalker_scene::LevelInstanceKind::OrientedProp => ("#8d6840", 2.4, "oriented prop"),
+                stalker_scene::LevelInstanceKind::Interactive => {
+                    ("#76528b", 3.2, "interactive object")
+                }
+            };
+            let object = instance.object_index.map_or_else(
+                || "none".into(),
+                |index| {
+                    map.object_registry
+                        .as_ref()
+                        .and_then(|registry| registry.definitions.get(usize::from(index)))
+                        .map_or_else(
+                            || index.to_string(),
+                            |definition| {
+                                let name = [&definition.model, &definition.texture]
+                                    .into_iter()
+                                    .find(|name| {
+                                        !name.is_empty() && *name != "none" && *name != "*"
+                                    })
+                                    .map_or("placeholder", String::as_str);
+                                format!("{index} ({name})")
+                            },
+                        )
+                },
+            );
+            let _ = write!(
+                svg,
+                r##"<circle cx="{x:.2}" cy="{y:.2}" r="{radius}" fill="{color}"><title>section {} {label}; object {object}</title></circle>"##,
+                section.index + 1,
+            );
+        }
+        for enemy in &section.enemies {
+            let (x, y) = project(enemy.position);
+            for alternate in enemy.alternate_positions {
+                let (alternate_x, alternate_y) = project(alternate);
+                let _ = write!(
+                    svg,
+                    r##"<path d="M{x:.2} {y:.2} L{alternate_x:.2} {alternate_y:.2}" stroke="#9d3c3c" stroke-width=".8" opacity=".45"/>"##,
+                );
+            }
+            let _ = write!(
+                svg,
+                r##"<path d="M{x:.2} {:.2} L{:.2} {:.2} L{:.2} {:.2} Z" fill="#a12d2d"><title>section {} enemy archetype {}</title></path>"##,
+                y - 4.0,
+                x - 3.8,
+                y + 3.0,
+                x + 3.8,
+                y + 3.0,
+                section.index + 1,
+                enemy.archetype,
+            );
+        }
+        let _ = write!(
+            svg,
+            r##"<circle cx="{anchor_x:.2}" cy="{anchor_y:.2}" r="5" fill="#182c3a" stroke="#fff" stroke-width="1.5"><title>section {} anchor</title></circle><text x="{:.2}" y="{:.2}" font-family="sans-serif" font-size="10" fill="#182c3a">{}</text>"##,
+            section.index + 1,
+            anchor_x + 7.0,
+            anchor_y - 7.0,
+            section.index + 1,
+        );
+    }
+    svg.push_str(
+        r##"</g><g font-family="sans-serif" font-size="12" fill="#303632"><text x="40" y="676">● section</text><text x="130" y="676" fill="#136f8a">◆ viewpoint</text><text x="240" y="676" fill="#68716d">● scenery</text><text x="340" y="676" fill="#8d6840">● prop</text><text x="420" y="676" fill="#d29d19">● light</text><text x="500" y="676" fill="#76528b">● interactive</text><text x="610" y="676" fill="#a12d2d">▲ enemy</text><text x="40" y="700" fill="#69716d">Recovered X/Z coordinates; dashed lines connect viewpoints to destination section anchors.</text></g></svg>"##,
+    );
+    svg
+}
+
+fn derive_assets(
+    output: &Path,
+    sha256: &str,
+    kind: &str,
+    data: &[u8],
+    blob_path: &Path,
+    level_map: Option<&stalker_scene::LevelMap>,
+) -> Result<Vec<DerivedAsset>> {
+    match kind {
+        "image/png" => Ok(Vec::new()),
+        "image/bmp" => {
+            let image = if let Ok(texture) = stalker_formats::mascot::parse_texture(data) {
+                image::DynamicImage::ImageRgba8(
+                    image::RgbaImage::from_raw(texture.width, texture.height, texture.rgba)
+                        .ok_or("Mascot BMP RGBA storage is inconsistent")?,
+                )
+            } else {
+                image::load_from_memory_with_format(data, image::ImageFormat::Bmp)?
+            };
+            let mut cursor = std::io::Cursor::new(Vec::new());
+            image.write_to(&mut cursor, image::ImageFormat::Png)?;
+            Ok(vec![derivative(
+                output,
+                sha256,
+                "preview.png",
+                "Lossless PNG preview".into(),
+                "image/png",
+                cursor.get_ref(),
+            )?])
+        }
+        "custom/g2d" => {
+            let pack = stalker_formats::g2d::parse(data)?;
+            pack.images
+                .iter()
+                .enumerate()
+                .map(|(index, image)| {
+                    derivative(
+                        output,
+                        sha256,
+                        &format!("image-{index}.png"),
+                        format!("Packed image {index}"),
+                        "image/png",
+                        &image.to_png(),
+                    )
+                })
+                .collect()
+        }
+        "custom/data" => {
+            let pack = stalker_formats::data_pack::parse(data)?;
+            pack.fonts
+                .iter()
+                .enumerate()
+                .map(|(index, font)| {
+                    derivative(
+                        output,
+                        sha256,
+                        &format!("font-{index}.png"),
+                        format!("Bitmap font {index}"),
+                        "image/png",
+                        &font.atlas.to_png(),
+                    )
+                })
+                .collect()
+        }
+        "custom/level" => {
+            let map = level_map.ok_or("level export is missing its same-build object registry")?;
+            let svg = level_map_svg(map);
+            let mut preview = derivative(
+                output,
+                sha256,
+                "map-preview.svg",
+                "Recovered top-down level map".into(),
+                "image/svg+xml",
+                svg.as_bytes(),
+            )?;
+            preview.width = Some(960);
+            preview.height = Some(720);
+            let mut map_json = serde_json::to_vec_pretty(&map)?;
+            map_json.push(b'\n');
+            Ok(vec![
+                preview,
+                derivative(
+                    output,
+                    sha256,
+                    "map-v1.json",
+                    "Normalized LevelMapV1".into(),
+                    "application/vnd.stalker.map+json",
+                    &map_json,
+                )?,
+            ])
+        }
+        "custom/z1" => {
+            let scene = stalker_scene::from_z1(data)?;
+            let mut scene_json = serde_json::to_vec_pretty(&scene)?;
+            scene_json.push(b'\n');
+            Ok(vec![derivative(
+                output,
+                sha256,
+                "scene-v1.json",
+                "Normalized SceneV1".into(),
+                "application/vnd.stalker.scene+json",
+                &scene_json,
+            )?])
+        }
+        "model/m3g" => {
+            let file = stalker_formats::m3g::parse(data)?;
+            let object_counts = file.object_counts();
+            if !object_counts.contains_key(&stalker_formats::m3g::ObjectType::Mesh)
+                && !object_counts.contains_key(&stalker_formats::m3g::ObjectType::Light)
+            {
+                return Ok(Vec::new());
+            }
+            let scene = stalker_scene::from_m3g(data)?;
+            let label = if scene.animation_duration_ms.is_some() {
+                "Normalized animated M3G SceneV1"
+            } else {
+                "Normalized static M3G SceneV1"
+            };
+            let mut scene_json = serde_json::to_vec_pretty(&scene)?;
+            scene_json.push(b'\n');
+            Ok(vec![derivative(
+                output,
+                sha256,
+                "scene-v1.json",
+                label.into(),
+                "application/vnd.stalker.scene+json",
+                &scene_json,
+            )?])
+        }
+        "audio/amr" => encode_audio(blob_path, output, sha256, false, None),
+        "audio/midi" => encode_audio(blob_path, output, sha256, true, None),
+        "audio/mmf" => {
+            let smaf = stalker_formats::smaf::parse(data)?;
+            let midi = smaf.to_approximate_smf()?;
+            let midi_asset = derivative(
+                output,
+                sha256,
+                "approximation.mid",
+                "Approximate Standard MIDI transcription".into(),
+                "audio/midi",
+                &midi,
+            )?;
+            let midi_path = output
+                .join("derived")
+                .join(sha256)
+                .join("approximation.mid");
+            let mut assets = encode_audio(
+                &midi_path,
+                output,
+                sha256,
+                true,
+                Some("Approximate SMAF transcription"),
+            )?;
+            assets.push(midi_asset);
+            Ok(assets)
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+
+fn format_analysis(
+    kind: &str,
+    data: &[u8],
+    level_map: Option<&stalker_scene::LevelMap>,
+) -> Result<Option<FormatAnalysis>> {
+    if kind == "custom/level" {
+        use stalker_scene::LevelInstanceKind;
+
+        let map = level_map.ok_or("level analysis is missing its same-build object registry")?;
+        let mut object_usage = BTreeMap::<u8, usize>::new();
+        let mut unresolved_object_index_count = 0;
+        for instance in map.sections.iter().flat_map(|section| &section.instances) {
+            if let Some(index) = instance.object_index {
+                *object_usage.entry(index).or_default() += 1;
+            } else {
+                unresolved_object_index_count += 1;
+            }
+        }
+        let object_usages = object_usage
+            .into_iter()
+            .map(|(index, instance_count)| LevelObjectUsageSummary {
+                index,
+                instance_count,
+            })
+            .collect::<Vec<_>>();
+        let object_definition_count = map
+            .object_registry
+            .as_ref()
+            .map_or(0, |registry| registry.definitions.len());
+        let instance_count = |kind| {
+            map.sections
+                .iter()
+                .flat_map(|section| &section.instances)
+                .filter(|instance| instance.kind == kind)
+                .count()
+        };
+        let sections = map
+            .sections
+            .iter()
+            .map(|section| LevelSectionSummary {
+                index: section.index,
+                viewpoint_count: section.viewpoints.len(),
+                transition_path_count: section.transition_paths.len(),
+                scenery_count: section
+                    .instances
+                    .iter()
+                    .filter(|instance| instance.kind == LevelInstanceKind::Scenery)
+                    .count(),
+                light_count: section
+                    .instances
+                    .iter()
+                    .filter(|instance| instance.kind == LevelInstanceKind::Light)
+                    .count(),
+                oriented_prop_count: section
+                    .instances
+                    .iter()
+                    .filter(|instance| instance.kind == LevelInstanceKind::OrientedProp)
+                    .count(),
+                interactive_count: section
+                    .instances
+                    .iter()
+                    .filter(|instance| instance.kind == LevelInstanceKind::Interactive)
+                    .count(),
+                enemy_count: section.enemies.len(),
+                index_count: section.indices.len(),
+                has_link: section.link.is_some(),
+            })
+            .collect();
+        return Ok(Some(FormatAnalysis::Level {
+            version: map.version,
+            initial_section_index: map.initial_section_index,
+            initial_viewpoint_index: map.initial_viewpoint_index,
+            section_count: map.sections.len(),
+            viewpoint_count: map
+                .sections
+                .iter()
+                .map(|section| section.viewpoints.len())
+                .sum(),
+            transition_path_count: map
+                .sections
+                .iter()
+                .map(|section| section.transition_paths.len())
+                .sum(),
+            scenery_count: instance_count(LevelInstanceKind::Scenery),
+            light_count: instance_count(LevelInstanceKind::Light),
+            oriented_prop_count: instance_count(LevelInstanceKind::OrientedProp),
+            interactive_count: instance_count(LevelInstanceKind::Interactive),
+            enemy_count: map
+                .sections
+                .iter()
+                .map(|section| section.enemies.len())
+                .sum(),
+            object_definition_count,
+            referenced_object_count: object_usages.len(),
+            unresolved_object_index_count,
+            object_usages,
+            bounds: MapBoundsSummary {
+                minimum: map.bounds.minimum,
+                maximum: map.bounds.maximum,
+            },
+            sections,
+        }));
+    }
+    if kind == "audio/mmf" {
+        use stalker_formats::smaf::SetupMessage;
+
+        let file = stalker_formats::smaf::parse(data)?;
+        let tags = file
+            .contents
+            .iter()
+            .flat_map(|contents| &contents.tags)
+            .map(|tag| SmafTagSummary {
+                tag: tag.tag.clone(),
+                value: tag.value.clone(),
+            })
+            .collect();
+        let tracks = file
+            .tracks
+            .iter()
+            .map(|track| SmafTrackSummary {
+                number: track.number,
+                format_type: track.format_type,
+                sequence_type: track.sequence_type,
+                duration_time_base_ms: track.duration_time_base_ms,
+                gate_time_base_ms: track.gate_time_base_ms,
+                channel_status: track.channel_status.clone(),
+                subchunks: track
+                    .subchunks
+                    .iter()
+                    .map(|chunk| String::from_utf8_lossy(&chunk.id).into_owned())
+                    .collect(),
+                event_count: track.events.len(),
+                note_count: track.note_count(),
+                setup_system_exclusive_count: track
+                    .setup_messages
+                    .iter()
+                    .filter(|message| matches!(message, SetupMessage::SystemExclusive(_)))
+                    .count(),
+                duration_ms: track.duration_ms(),
+            })
+            .collect();
+        return Ok(Some(FormatAnalysis::Smaf {
+            contents_class: file
+                .contents
+                .as_ref()
+                .map(|contents| contents.contents_class),
+            contents_type: file
+                .contents
+                .as_ref()
+                .map(|contents| contents.contents_type),
+            code_type: file.contents.as_ref().map(|contents| contents.code_type),
+            tags,
+            tracks,
+            event_count: file.event_count(),
+            note_count: file.note_count(),
+            setup_system_exclusive_count: file
+                .tracks
+                .iter()
+                .flat_map(|track| &track.setup_messages)
+                .filter(|message| matches!(message, SetupMessage::SystemExclusive(_)))
+                .count(),
+            duration_ms: file.duration_ms(),
+            trailer_hex: file
+                .trailer
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
+            approximation_notice: stalker_formats::smaf::APPROXIMATION_NOTICE,
+        }));
+    }
+    if kind == "model/mascot-mbac" {
+        let model = stalker_formats::mascot::parse_model(data)?;
+        let mut material_flags = model
+            .textured_polygons
+            .iter()
+            .map(|polygon| polygon.material)
+            .chain(
+                model
+                    .colored_polygons
+                    .iter()
+                    .map(|polygon| polygon.material),
+            )
+            .collect::<Vec<_>>();
+        material_flags.sort_unstable();
+        material_flags.dedup();
+        return Ok(Some(FormatAnalysis::MascotMbac {
+            version: model.version,
+            vertex_format: model.vertex_format,
+            normal_format: model.normal_format,
+            polygon_format: model.polygon_format,
+            bone_format: model.bone_format,
+            vertex_count: model.vertices.len(),
+            textured_polygon_count: model.textured_polygons.len(),
+            colored_polygon_count: model.colored_polygons.len(),
+            bone_count: model.bones.len(),
+            texture_count: model.texture_count,
+            pattern_count: model.patterns.len(),
+            material_flags,
+        }));
+    }
+    if kind == "animation/mascot-mtra" {
+        let table = stalker_formats::mascot::parse_action_table(data)?;
+        return Ok(Some(FormatAnalysis::MascotMtra {
+            version: table.version,
+            bone_count: table.bone_count,
+            action_count: table.actions.len(),
+            frame_counts: table
+                .actions
+                .iter()
+                .map(|action| action.frame_count)
+                .collect(),
+            transform_type_counts: table.transform_type_counts,
+            dynamic_pattern_count: table
+                .actions
+                .iter()
+                .map(|action| action.dynamic_patterns.len())
+                .sum(),
+        }));
+    }
+    if kind != "model/m3g" {
+        return Ok(None);
+    }
+    let file = stalker_formats::m3g::parse(data)?;
+    let graph = stalker_formats::m3g_objects::decode(&file)?;
+    let animation_track_count = graph.count(stalker_formats::m3g::ObjectType::AnimationTrack);
+    let animation_duration_ms = graph
+        .objects
+        .iter()
+        .filter_map(|object| match object {
+            stalker_formats::m3g_objects::DecodedObject::KeyframeSequence(sequence) => {
+                Some(sequence.duration)
+            }
+            _ => None,
+        })
+        .max();
+    let animated_mesh_count = graph
+        .objects
+        .iter()
+        .filter(|object| match object {
+            stalker_formats::m3g_objects::DecodedObject::Mesh(mesh) => {
+                !mesh.node.transformable.object.animation_tracks.is_empty()
+            }
+            _ => false,
+        })
+        .count();
+    let skinned_mesh_count = graph.count(stalker_formats::m3g::ObjectType::SkinnedMesh);
+    let object_types = file
+        .object_counts()
+        .into_iter()
+        .map(|(object_type, count)| M3gObjectSummary {
+            type_id: object_type.id(),
+            name: object_type.name(),
+            count,
+        })
+        .collect();
+    let sections = file
+        .sections
+        .iter()
+        .map(|section| M3gSectionSummary {
+            file_offset: section.file_offset,
+            compression: match section.compression {
+                stalker_formats::m3g::Compression::Uncompressed => "uncompressed",
+                stalker_formats::m3g::Compression::Zlib => "zlib",
+            },
+            compressed_bytes: section.compressed_payload_length,
+            uncompressed_bytes: section.uncompressed_length,
+            object_count: section.objects.len(),
+        })
+        .collect();
+    let object_count = file.object_count();
+    Ok(Some(FormatAnalysis::M3g {
+        major_version: file.header.major_version,
+        minor_version: file.header.minor_version,
+        authoring_field: file.header.authoring_field,
+        approximate_content_size: file.header.approximate_content_size,
+        external_references: file.external_references,
+        sections,
+        object_count,
+        object_types,
+        animation_track_count,
+        animation_duration_ms,
+        animated_mesh_count,
+        skinned_mesh_count,
+    }))
+}
+
+fn render_status(kind: &str, profile: ExportProfile, derivatives: &[DerivedAsset]) -> &'static str {
+    if profile == ExportProfile::Safe {
+        return "metadata_only";
+    }
+    match kind {
+        "image/png" | "image/bmp" | "custom/g2d" | "custom/data" => "rendered",
+        "audio/amr" | "audio/midi" | "audio/mmf" if !derivatives.is_empty() => "rendered",
+        "custom/level" | "custom/z1" | "model/mascot-mbac" => "rendered",
+        "model/m3g" if derivatives.iter().any(|asset| asset.kind == "image/png") => "rendered",
+        "model/m3g" => "partial",
+        _ => "metadata_only",
+    }
+}
+
+fn normalized_resource_path(path: &str) -> String {
+    path.trim_start_matches('/').to_lowercase()
+}
+
+fn resource_display_name(resource: &ResourceRecord) -> String {
+    resource
+        .occurrences
+        .iter()
+        .filter_map(|occurrence| occurrence.path.rsplit('/').find(|part| !part.is_empty()))
+        .min_by(|left, right| {
+            left.to_ascii_lowercase()
+                .cmp(&right.to_ascii_lowercase())
+                .then_with(|| left.cmp(right))
+        })
+        .unwrap_or(&resource.sha256[..resource.sha256.len().min(12)])
+        .to_owned()
+}
+
+fn sort_resources(resources: &mut [ResourceRecord]) {
+    resources.sort_by(|left, right| {
+        left.kind
+            .to_ascii_lowercase()
+            .cmp(&right.kind.to_ascii_lowercase())
+            .then_with(|| {
+                resource_display_name(left)
+                    .to_ascii_lowercase()
+                    .cmp(&resource_display_name(right).to_ascii_lowercase())
+            })
+            .then_with(|| resource_display_name(left).cmp(&resource_display_name(right)))
+            .then_with(|| left.sha256.cmp(&right.sha256))
+    });
+}
+
+fn scene_texture_sets(
+    scene: &stalker_scene::Scene,
+    occurrences: &[OccurrenceRecord],
+    resources_by_build: &HashMap<i64, HashMap<String, BuildResource>>,
+    profile: ExportProfile,
+) -> Result<Vec<TextureSet>> {
+    let mut sets: Vec<TextureSet> = Vec::new();
+    for occurrence in occurrences {
+        let build_resources = resources_by_build
+            .get(&occurrence.build_id)
+            .expect("occurrence build index");
+        let textures = scene
+            .materials
+            .iter()
+            .enumerate()
+            .filter_map(|(material_index, material)| {
+                material.texture.as_ref().map(|name| {
+                    let resource = build_resources
+                        .get(&normalized_resource_path(name))
+                        .filter(|resource| resource.kind.starts_with("image/"));
+                    TextureReference {
+                        material_index,
+                        name: name.clone(),
+                        sha256: resource.map(|resource| resource.sha256.clone()),
+                        url: resource.and_then(|resource| {
+                            (profile == ExportProfile::Full).then(|| {
+                                if resource.kind == "image/bmp" {
+                                    format!("generated/derived/{}/preview.png", resource.sha256)
+                                } else {
+                                    format!("generated/blobs/{}", resource.sha256)
+                                }
+                            })
+                        }),
+                        width: resource.and_then(|resource| resource.width),
+                        height: resource.and_then(|resource| resource.height),
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        if let Some(existing) = sets.iter_mut().find(|set| set.textures == textures) {
+            existing.archives.push(occurrence.archive.clone());
+        } else {
+            sets.push(TextureSet {
+                id: format!("set-{}", sets.len()),
+                archives: vec![occurrence.archive.clone()],
+                textures,
+            });
+        }
+    }
+    Ok(sets)
+}
+
+fn level_asset_url(resource: &BuildResource, profile: ExportProfile) -> Option<String> {
+    (profile == ExportProfile::Full).then(|| match resource.kind.as_str() {
+        "image/bmp" => format!("generated/derived/{}/preview.png", resource.sha256),
+        "model/m3g" | "model/mascot-mbac" => {
+            format!("generated/derived/{}/scene-v1.json", resource.sha256)
+        }
+        _ => format!("generated/blobs/{}", resource.sha256),
+    })
+}
+
+fn level_resource_reference(
+    name: &str,
+    build_resources: &HashMap<String, BuildResource>,
+    profile: ExportProfile,
+) -> LevelResourceReference {
+    let resource = (name != "none" && !name.is_empty())
+        .then(|| build_resources.get(&normalized_resource_path(name)))
+        .flatten();
+    LevelResourceReference {
+        name: name.to_owned(),
+        sha256: resource.map(|resource| resource.sha256.clone()),
+        kind: resource.map(|resource| resource.kind.clone()),
+        asset_url: resource.and_then(|resource| level_asset_url(resource, profile)),
+    }
+}
+
+fn level_runtime_profile(lineage: &str) -> Result<stalker_scene::LevelRuntimeProfile> {
+    match lineage {
+        "m3g" => Ok(stalker_scene::LevelRuntimeProfile::M3g),
+        "custom-se" => Ok(stalker_scene::LevelRuntimeProfile::Mascot),
+        other => Err(format!("lineage {other} has no reviewed 3D level placement profile").into()),
+    }
+}
+
+fn level_object_sets(
+    occurrences: &[OccurrenceRecord],
+    resources_by_build: &HashMap<i64, HashMap<String, BuildResource>>,
+    registries_by_build: &HashMap<i64, BuildObjectRegistry>,
+    profile: ExportProfile,
+) -> Result<(Vec<LevelObjectSet>, Vec<u8>)> {
+    let mut sets: Vec<LevelObjectSet> = Vec::new();
+    let mut canonical_registry: Option<&BuildObjectRegistry> = None;
+    for occurrence in occurrences {
+        let runtime_profile = level_runtime_profile(&occurrence.lineage)?;
+        let registry = registries_by_build
+            .get(&occurrence.build_id)
+            .ok_or_else(|| format!("{} has no same-build objects registry", occurrence.archive))?;
+        if let Some(canonical) = canonical_registry {
+            if canonical.sha256 != registry.sha256 {
+                return Err(format!(
+                    "one level blob maps to multiple objects registries: {} and {}",
+                    canonical.sha256, registry.sha256
+                )
+                .into());
+            }
+        } else {
+            canonical_registry = Some(registry);
+        }
+        let table = stalker_formats::objects::parse(&registry.data)?;
+        let build_resources = resources_by_build
+            .get(&occurrence.build_id)
+            .expect("occurrence build index");
+        let objects = table
+            .objects
+            .into_iter()
+            .enumerate()
+            .map(|(index, definition)| LevelObjectReference {
+                index,
+                object_type: definition.object_type,
+                subtype: definition.subtype,
+                model: level_resource_reference(&definition.model, build_resources, profile),
+                texture: level_resource_reference(&definition.texture, build_resources, profile),
+                render_mode: definition.render_mode,
+                flags: definition.flags,
+                scale: definition.scale_fixed_100 as f32 / 100.0,
+            })
+            .collect::<Vec<_>>();
+        if let Some(existing) = sets.iter_mut().find(|set| {
+            set.runtime_profile == runtime_profile
+                && set.registry_sha256 == registry.sha256
+                && set.objects == objects
+        }) {
+            existing.archives.push(occurrence.archive.clone());
+        } else {
+            sets.push(LevelObjectSet {
+                id: format!("set-{}", sets.len()),
+                runtime_profile,
+                registry_sha256: registry.sha256.clone(),
+                archives: vec![occurrence.archive.clone()],
+                objects,
+                placement_url: None,
+            });
+        }
+    }
+    let registry = canonical_registry.ok_or("level has no build occurrence")?;
+    Ok((sets, registry.data.clone()))
+}
+
+fn level_placement_assets(
+    output: &Path,
+    level_sha256: &str,
+    map: &stalker_scene::LevelMap,
+    sets: &mut [LevelObjectSet],
+) -> Result<Vec<DerivedAsset>> {
+    // Full exports update derivatives in place so the dev server does not see
+    // transient 404s. Remove only superseded placement schema files for this
+    // level before emitting the current version; otherwise v1 and v2 silently
+    // accumulate beside one another.
+    let derivative_directory = output.join("derived").join(level_sha256);
+    if derivative_directory.exists() {
+        for entry in fs::read_dir(&derivative_directory)? {
+            let entry = entry?;
+            let filename = entry.file_name();
+            let filename = filename.to_string_lossy();
+            if entry.file_type()?.is_file()
+                && filename.starts_with("placement-set-")
+                && filename.ends_with(".json")
+            {
+                fs::remove_file(entry.path())?;
+            }
+        }
+    }
+    let mut assets = Vec::with_capacity(sets.len());
+    for set in sets {
+        let graph = map.placement_graph(set.runtime_profile)?;
+        let sections = graph
+            .sections
+            .into_iter()
+            .map(|section| {
+                let source_section = map.sections.get(section.index).ok_or_else(|| {
+                    format!(
+                        "{} placement section {} is absent from its source map",
+                        level_sha256, section.index
+                    )
+                })?;
+                let instances = section
+                    .instances
+                    .into_iter()
+                    .map(|instance| {
+                        let object = set
+                            .objects
+                            .get(usize::from(instance.object_index))
+                            .ok_or_else(|| {
+                                format!(
+                                    "{} placement object {} is absent from {}",
+                                    level_sha256, instance.object_index, set.id
+                                )
+                            })?;
+                        if object.model.name != instance.model
+                            || object.texture.name != instance.texture
+                        {
+                            return Err(format!(
+                                "{} placement object {} disagrees with build-bound registry {}",
+                                level_sha256, instance.object_index, set.id
+                            )
+                            .into());
+                        }
+                        Ok(BuildBoundLevelInstance {
+                            kind: instance.kind,
+                            kind_index: instance.kind_index,
+                            object_index: instance.object_index,
+                            object_type: instance.object_type,
+                            subtype: instance.subtype,
+                            model: object.model.clone(),
+                            texture: object.texture.clone(),
+                            render_mode: instance.render_mode,
+                            flags: instance.flags,
+                            registry_scale: instance.registry_scale,
+                            sprite: instance.sprite,
+                            transform: instance.transform,
+                            unresolved_reason: instance.unresolved_reason,
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(BuildBoundLevelPlacementSection {
+                    index: section.index,
+                    ambient_light_color: source_section.ambient_light_color,
+                    ambient_light_intensity: source_section.ambient_light_intensity,
+                    background_color: source_section.background_color,
+                    instances,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let manifest = BuildBoundLevelPlacementManifest {
+            format: "stalker-build-bound-level-placement-v2",
+            version: 2,
+            level_sha256: level_sha256.to_owned(),
+            object_set_id: set.id.clone(),
+            runtime_profile: set.runtime_profile,
+            registry_sha256: set.registry_sha256.clone(),
+            archives: set.archives.clone(),
+            sections,
+        };
+        let mut json = serde_json::to_vec_pretty(&manifest)?;
+        json.push(b'\n');
+        let filename = format!("placement-{}-v2.json", set.id);
+        let asset = derivative(
+            output,
+            level_sha256,
+            &filename,
+            format!(
+                "Build-bound {:?} 3D placement graph · {}",
+                set.runtime_profile, set.id
+            ),
+            "application/vnd.stalker.level-placement+json",
+            &json,
+        )?;
+        set.placement_url = Some(asset.url.clone());
+        assets.push(asset);
+    }
+    Ok(assets)
+}
+
+fn scene_snapshot_assets(
+    database: &Path,
+    output: &Path,
+    model_sha256: &str,
+    sets: &[TextureSet],
+) -> Result<Vec<DerivedAsset>> {
+    sets.iter()
+        .map(|set| {
+            let archive = set
+                .archives
+                .first()
+                .ok_or_else(|| format!("texture set {} has no build provenance", set.id))?;
+            let loaded = stalker_render::load_catalog_scene(database, model_sha256, archive)?;
+            let snapshot = stalker_render::render(
+                &loaded.scene,
+                &loaded.textures,
+                stalker_render::SnapshotOptions::default(),
+            )?;
+            derivative(
+                output,
+                model_sha256,
+                &format!("snapshot-{}.png", set.id),
+                format!("Deterministic {} snapshot · {archive}", set.id),
+                "image/png",
+                &snapshot.png_bytes()?,
+            )
+        })
+        .collect()
+}
+
+fn export(arguments: Arguments) -> Result<()> {
+    fs::create_dir_all(&arguments.output)?;
+    let resources_directory = arguments.output.join("resources");
+    if resources_directory.exists() {
+        fs::remove_dir_all(&resources_directory)?;
+    }
+    fs::create_dir_all(&resources_directory)?;
+    if arguments.profile == ExportProfile::Safe {
+        // Safe output must never inherit media from an earlier full export.
+        for directory in ["blobs", "derived"] {
+            let path = arguments.output.join(directory);
+            if path.exists() {
+                fs::remove_dir_all(path)?;
+            }
+        }
+    }
+    // Full exports intentionally update blobs and derivatives in place. Besides
+    // avoiding redundant directory churn, this keeps an Astro dev server from
+    // losing its public-directory watch and returning transient asset 404s.
+    let connection = Connection::open_with_flags(
+        &arguments.database,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+
+    let mut build_statement = connection.prepare(
+        "SELECT b.id, b.archive, b.sha256, b.size, b.lineage, b.class_count, b.manifest_json, count(o.path) \
+         FROM builds b LEFT JOIN occurrences o ON o.build_id=b.id \
+         GROUP BY b.id ORDER BY b.archive",
+    )?;
+    let builds = build_statement
+        .query_map([], |row| {
+            let manifest_json: String = row.get(6)?;
+            Ok(BuildRecord {
+                archive: row.get(1)?,
+                sha256: row.get(2)?,
+                size: row.get::<_, i64>(3)? as u64,
+                lineage: row.get(4)?,
+                class_count: row.get(5)?,
+                manifest: serde_json::from_str(&manifest_json).unwrap_or(Value::Null),
+                resource_count: row.get::<_, i64>(7)? as usize,
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+
+    let mut resource_statement = connection.prepare(
+        "SELECT id, sha256, size, kind, extension, width, height, data FROM resources ORDER BY sha256",
+    )?;
+    let mut occurrence_statement = connection.prepare(
+        "SELECT b.id, b.archive, b.lineage, o.path, o.compressed_size, o.crc32 \
+         FROM occurrences o JOIN builds b ON b.id=o.build_id \
+         WHERE o.resource_id=? ORDER BY b.archive, o.path",
+    )?;
+    let mut build_resource_statement = connection.prepare(
+        "SELECT o.build_id, o.path, r.sha256, r.kind, r.width, r.height \
+         FROM occurrences o JOIN resources r ON r.id=o.resource_id \
+         ORDER BY o.build_id, o.path",
+    )?;
+    let mut resources_by_build: HashMap<i64, HashMap<String, BuildResource>> = HashMap::new();
+    for row in build_resource_statement.query_map([], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            BuildResource {
+                sha256: row.get(2)?,
+                kind: row.get(3)?,
+                width: row.get(4)?,
+                height: row.get(5)?,
+            },
+        ))
+    })? {
+        let (build_id, path, resource) = row?;
+        resources_by_build
+            .entry(build_id)
+            .or_default()
+            .insert(normalized_resource_path(&path), resource);
+    }
+    let mut object_registry_statement = connection.prepare(
+        "SELECT o.build_id, r.sha256, r.data \
+         FROM occurrences o JOIN resources r ON r.id=o.resource_id \
+         WHERE r.kind='custom/objects' ORDER BY o.build_id",
+    )?;
+    let mut registries_by_build = HashMap::<i64, BuildObjectRegistry>::new();
+    for row in object_registry_statement.query_map([], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            BuildObjectRegistry {
+                sha256: row.get(1)?,
+                data: row.get(2)?,
+            },
+        ))
+    })? {
+        let (build_id, registry) = row?;
+        if let Some(previous) = registries_by_build.insert(build_id, registry.clone()) {
+            if previous.sha256 != registry.sha256 {
+                return Err(format!("build {build_id} has multiple objects registries").into());
+            }
+        }
+    }
+    let mut resource_rows = resource_statement.query([])?;
+    let mut resources = Vec::new();
+    let mut occurrence_count = 0;
+    while let Some(row) = resource_rows.next()? {
+        let resource_id: i64 = row.get(0)?;
+        let sha256: String = row.get(1)?;
+        let size = row.get::<_, i64>(2)? as u64;
+        let kind: String = row.get(3)?;
+        let extension: String = row.get(4)?;
+        let width: Option<u32> = row.get(5)?;
+        let height: Option<u32> = row.get(6)?;
+        let data: Vec<u8> = row.get(7)?;
+        let occurrences = occurrence_statement
+            .query_map(params![resource_id], |occurrence| {
+                Ok(OccurrenceRecord {
+                    build_id: occurrence.get(0)?,
+                    archive: occurrence.get(1)?,
+                    lineage: occurrence.get(2)?,
+                    path: occurrence.get(3)?,
+                    compressed_size: occurrence.get::<_, i64>(4)? as u64,
+                    crc32: occurrence.get::<_, i64>(5)? as u32,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        occurrence_count += occurrences.len();
+
+        let (mut level_object_sets, level_map) = if kind == "custom/level" {
+            let (sets, registry_data) = level_object_sets(
+                &occurrences,
+                &resources_by_build,
+                &registries_by_build,
+                arguments.profile,
+            )?;
+            let map = stalker_scene::from_level_with_objects(&data, &registry_data)?;
+            (sets, Some(map))
+        } else {
+            (Vec::new(), None)
+        };
+
+        let blob_relative = format!("blobs/{sha256}");
+        let blob_path = arguments.output.join(&blob_relative);
+        let (blob_url, mut derivatives) = if arguments.profile == ExportProfile::Full {
+            fs::create_dir_all(blob_path.parent().expect("blob parent"))?;
+            fs::write(&blob_path, &data)?;
+            let derivatives = derive_assets(
+                &arguments.output,
+                &sha256,
+                &kind,
+                &data,
+                &blob_path,
+                level_map.as_ref(),
+            )?;
+            (Some(format!("generated/{blob_relative}")), derivatives)
+        } else {
+            (None, Vec::new())
+        };
+        if arguments.profile == ExportProfile::Full {
+            if let Some(map) = &level_map {
+                derivatives.extend(level_placement_assets(
+                    &arguments.output,
+                    &sha256,
+                    map,
+                    &mut level_object_sets,
+                )?);
+            }
+        }
+        let scene = match kind.as_str() {
+            "custom/z1" => Some(stalker_scene::from_z1(&data)?),
+            "model/m3g" => {
+                let file = stalker_formats::m3g::parse(&data)?;
+                let object_counts = file.object_counts();
+                (object_counts.contains_key(&stalker_formats::m3g::ObjectType::Mesh)
+                    || object_counts.contains_key(&stalker_formats::m3g::ObjectType::Light))
+                .then(|| stalker_scene::from_m3g(&data))
+                .transpose()?
+            }
+            "model/mascot-mbac" => occurrences
+                .first()
+                .map(|occurrence| {
+                    stalker_render::load_catalog_scene(
+                        &arguments.database,
+                        &sha256,
+                        &occurrence.archive,
+                    )
+                    .map(|loaded| loaded.scene)
+                })
+                .transpose()?,
+            _ => None,
+        };
+        if kind == "model/mascot-mbac" && arguments.profile == ExportProfile::Full {
+            if let Some(scene) = &scene {
+                let mut scene_json = serde_json::to_vec_pretty(scene)?;
+                scene_json.push(b'\n');
+                derivatives.push(derivative(
+                    &arguments.output,
+                    &sha256,
+                    "scene-v1.json",
+                    if scene.animation_duration_ms.is_some() {
+                        "Normalized animated Mascot SceneV1".into()
+                    } else {
+                        "Normalized static Mascot SceneV1".into()
+                    },
+                    "application/vnd.stalker.scene+json",
+                    &scene_json,
+                )?);
+            }
+        }
+        let texture_sets = if let Some(scene) = &scene {
+            scene_texture_sets(scene, &occurrences, &resources_by_build, arguments.profile)?
+        } else {
+            Vec::new()
+        };
+        let analysis = format_analysis(&kind, &data, level_map.as_ref())?;
+        if scene
+            .as_ref()
+            .is_some_and(|scene| !scene.primitives.is_empty())
+            && arguments.profile == ExportProfile::Full
+        {
+            derivatives.extend(scene_snapshot_assets(
+                &arguments.database,
+                &arguments.output,
+                &sha256,
+                &texture_sets,
+            )?);
+        }
+        let preview_url = if kind == "image/png" {
+            blob_url.clone()
+        } else {
+            derivatives
+                .iter()
+                .find(|asset| asset.kind == "image/png")
+                .or_else(|| derivatives.first())
+                .map(|asset| asset.url.clone())
+        };
+        let resource = ResourceRecord {
+            sha256: sha256.clone(),
+            size,
+            kind: kind.clone(),
+            extension,
+            width,
+            height,
+            render_status: render_status(&kind, arguments.profile, &derivatives).into(),
+            blob_url,
+            preview_url,
+            derivatives,
+            texture_sets,
+            level_object_sets,
+            analysis,
+            occurrences,
+        };
+        write_json(
+            &arguments
+                .output
+                .join("resources")
+                .join(format!("{sha256}.json")),
+            &resource,
+        )?;
+        resources.push(resource);
+    }
+
+    sort_resources(&mut resources);
+    let counts = Counts {
+        builds: builds.len(),
+        resources: resources.len(),
+        occurrences: occurrence_count,
+    };
+    let catalog = Catalog {
+        schema_version: 1,
+        profile: arguments.profile,
+        builds,
+        resources,
+        counts,
+    };
+    write_json(&arguments.output.join("catalog-v1.json"), &catalog)?;
+    println!(
+        "exported {} builds, {} resources, and {} occurrences to {}",
+        catalog.counts.builds,
+        catalog.counts.resources,
+        catalog.counts.occurrences,
+        arguments.output.display()
+    );
+    Ok(())
+}
+
+fn main() {
+    if let Err(error) = arguments().and_then(export) {
+        eprintln!("error: {error}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn resource(kind: &str, path: &str, sha256: &str) -> ResourceRecord {
+        ResourceRecord {
+            sha256: sha256.to_owned(),
+            size: 0,
+            kind: kind.to_owned(),
+            extension: String::new(),
+            width: None,
+            height: None,
+            render_status: "metadata_only".to_owned(),
+            blob_url: None,
+            preview_url: None,
+            derivatives: Vec::new(),
+            texture_sets: Vec::new(),
+            level_object_sets: Vec::new(),
+            analysis: None,
+            occurrences: vec![OccurrenceRecord {
+                build_id: 0,
+                archive: "fixture.jar".to_owned(),
+                lineage: "fixture".to_owned(),
+                path: path.to_owned(),
+                compressed_size: 0,
+                crc32: 0,
+            }],
+        }
+    }
+
+    #[test]
+    fn normalizes_java_resource_paths_for_texture_lookup() {
+        assert_eq!(normalized_resource_path("/TexObj1.PNG"), "texobj1.png");
+        assert_eq!(normalized_resource_path("tex/Wall.png"), "tex/wall.png");
+    }
+
+    #[test]
+    fn sorts_resources_by_type_then_canonical_name() {
+        let mut resources = vec![
+            resource("model/m3g", "models/zebra.m3g", "04"),
+            resource("image/png", "textures/zebra.png", "03"),
+            resource("audio/midi", "music/theme.mid", "01"),
+            resource("image/png", "textures/Alpha.png", "02"),
+        ];
+
+        sort_resources(&mut resources);
+
+        let order: Vec<_> = resources
+            .iter()
+            .map(|resource| (resource.kind.as_str(), resource_display_name(resource)))
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                ("audio/midi", "theme.mid".to_owned()),
+                ("image/png", "Alpha.png".to_owned()),
+                ("image/png", "zebra.png".to_owned()),
+                ("model/m3g", "zebra.m3g".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn meshless_m3g_scene_data_remains_partial_until_it_has_a_visual_render() {
+        let scene = DerivedAsset {
+            id: "light-scene".to_owned(),
+            label: "Normalized animated M3G SceneV1".to_owned(),
+            kind: "application/vnd.stalker.scene+json".to_owned(),
+            url: "scene-v1.json".to_owned(),
+            width: None,
+            height: None,
+        };
+        assert_eq!(
+            render_status(
+                "model/m3g",
+                ExportProfile::Full,
+                std::slice::from_ref(&scene)
+            ),
+            "partial"
+        );
+        let snapshot = DerivedAsset {
+            id: "snapshot".to_owned(),
+            label: "Snapshot".to_owned(),
+            kind: "image/png".to_owned(),
+            url: "snapshot.png".to_owned(),
+            width: Some(320),
+            height: Some(240),
+        };
+        assert_eq!(
+            render_status("model/m3g", ExportProfile::Full, &[scene, snapshot]),
+            "rendered"
+        );
+    }
+
+    #[test]
+    fn level_object_sets_are_build_aware_and_safe_profile_removes_asset_urls() {
+        let occurrences = vec![
+            OccurrenceRecord {
+                build_id: 1,
+                archive: "low.jar".to_owned(),
+                lineage: "m3g".to_owned(),
+                path: "l0".to_owned(),
+                compressed_size: 0,
+                crc32: 0,
+            },
+            OccurrenceRecord {
+                build_id: 2,
+                archive: "high.jar".to_owned(),
+                lineage: "m3g".to_owned(),
+                path: "l0".to_owned(),
+                compressed_size: 0,
+                crc32: 0,
+            },
+        ];
+        let resource = |sha256: &str| BuildResource {
+            sha256: sha256.to_owned(),
+            kind: "custom/z1".to_owned(),
+            width: None,
+            height: None,
+        };
+        let resources_by_build = HashMap::from([
+            (
+                1,
+                HashMap::from([("room1_00.z1".to_owned(), resource("low-model"))]),
+            ),
+            (
+                2,
+                HashMap::from([("room1_00.z1".to_owned(), resource("high-model"))]),
+            ),
+        ]);
+        let registry = BuildObjectRegistry {
+            sha256: "registry".to_owned(),
+            data: include_bytes!("../../stalker-formats/tests/fixtures/objects").to_vec(),
+        };
+        let registries_by_build = HashMap::from([(1, registry.clone()), (2, registry)]);
+
+        let (full, _) = level_object_sets(
+            &occurrences,
+            &resources_by_build,
+            &registries_by_build,
+            ExportProfile::Full,
+        )
+        .unwrap();
+        assert_eq!(full.len(), 2);
+        assert!(full
+            .iter()
+            .all(|set| set.runtime_profile == stalker_scene::LevelRuntimeProfile::M3g));
+        assert!(full.iter().all(|set| set.placement_url.is_none()));
+        assert_eq!(
+            full[0].objects[0].model.sha256.as_deref(),
+            Some("low-model")
+        );
+        assert_eq!(
+            full[0].objects[0].model.asset_url.as_deref(),
+            Some("generated/blobs/low-model")
+        );
+        assert_eq!(
+            full[1].objects[0].model.sha256.as_deref(),
+            Some("high-model")
+        );
+
+        let (safe, _) = level_object_sets(
+            &occurrences,
+            &resources_by_build,
+            &registries_by_build,
+            ExportProfile::Safe,
+        )
+        .unwrap();
+        assert_eq!(safe.len(), 2);
+        assert!(safe.iter().all(|set| set.placement_url.is_none()));
+        assert!(safe.iter().all(|set| set.objects.iter().all(|object| {
+            object.model.asset_url.is_none() && object.texture.asset_url.is_none()
+        })));
+        assert_eq!(
+            safe[0].objects[0].model.sha256.as_deref(),
+            Some("low-model")
+        );
+    }
+}

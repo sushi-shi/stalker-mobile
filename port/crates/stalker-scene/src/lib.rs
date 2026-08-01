@@ -1,0 +1,3479 @@
+//! Renderer-neutral scenes shared by native tooling and the browser museum.
+
+use serde::{Deserialize, Serialize};
+use stalker_formats::m3g_objects::{
+    AnimationController as M3gAnimationController, AnimationTrack as M3gAnimationTrack,
+    Appearance as M3gAppearance, DecodedObject, Graph as M3gGraph,
+    KeyframeSequence as M3gKeyframeSequence, Light as M3gLight, Material as M3gMaterial,
+    Mesh as M3gMesh, PolygonMode as M3gPolygonMode, Texture2d as M3gTexture2d,
+    Transformable as M3gTransformable, TriangleStripArray as M3gTriangleStripArray,
+    VertexArray as M3gVertexArray, VertexBuffer as M3gVertexBuffer,
+};
+use stalker_formats::mascot::{
+    BoneAction as MascotBoneAction, Keyframe1 as MascotKeyframe1, Keyframe3 as MascotKeyframe3,
+};
+use std::collections::BTreeMap;
+use std::fmt;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Scene {
+    pub source_format: String,
+    pub primitives: Vec<Primitive>,
+    pub materials: Vec<Material>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lights: Vec<SceneLight>,
+    pub cull_back_faces: bool,
+    pub two_sided_lighting: bool,
+    pub animation_duration_ms: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skeleton: Option<Skeleton>,
+    pub bounds: Bounds,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SceneLight {
+    pub user_id: u32,
+    /// JSR-184 constants: 128 ambient, 129 directional, 130 omni, 131 spot.
+    pub mode: u8,
+    pub transform: NodeTransform,
+    pub color: [f32; 3],
+    pub intensity: f32,
+    pub attenuation: [f32; 3],
+    pub spot_angle_degrees: f32,
+    pub spot_exponent: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_animation: Option<AnimationChannel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intensity_animation: Option<AnimationChannel>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SceneLightState {
+    pub mode: u8,
+    pub position: [f32; 3],
+    pub direction: [f32; 3],
+    pub color: [f32; 3],
+    pub intensity: f32,
+    pub attenuation: [f32; 3],
+    pub spot_angle_degrees: f32,
+    pub spot_exponent: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Primitive {
+    pub material_index: usize,
+    pub vertices: Vec<Vertex>,
+    pub indices: Vec<u32>,
+    pub transform: NodeTransform,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern_index: Option<u16>,
+    /// JSR-184 scaled Sprite3D semantics. A scaled sprite is a centered unit
+    /// rectangle in local XY whose final rectangle is aligned to the camera.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite: Option<ScaledSprite>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ScaledSprite {
+    /// Number of equal-width columns in the source sheet.
+    pub sheet_columns: u8,
+    /// Number of leading columns visited by the runtime animation.
+    pub frame_count: u8,
+    /// Duration of each displayed frame. Zero means a static full-image crop.
+    pub frame_duration_ms: f32,
+    /// Per-instance offset applied before selecting the current frame.
+    pub phase_offset_ms: f32,
+}
+
+impl ScaledSprite {
+    pub fn static_image() -> Self {
+        Self {
+            sheet_columns: 1,
+            frame_count: 1,
+            frame_duration_ms: 0.0,
+            phase_offset_ms: 0.0,
+        }
+    }
+
+    pub fn texcoord_at(self, texcoord: [f32; 2], world_time_ms: f32) -> [f32; 2] {
+        let columns = self.sheet_columns.max(1);
+        let frames = self.frame_count.clamp(1, columns);
+        let frame = if self.frame_duration_ms > 0.0 && frames > 1 {
+            let loop_duration = self.frame_duration_ms * f32::from(frames);
+            ((world_time_ms + self.phase_offset_ms).rem_euclid(loop_duration)
+                / self.frame_duration_ms)
+                .floor() as u8
+        } else {
+            0
+        };
+        [
+            (f32::from(frame) + texcoord[0]) / f32::from(columns),
+            texcoord[1],
+        ]
+    }
+
+    pub fn animation_duration_ms(self) -> Option<f32> {
+        (self.frame_duration_ms > 0.0 && self.frame_count > 1)
+            .then_some(self.frame_duration_ms * f32::from(self.frame_count))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NodeTransform {
+    pub translation: [f32; 3],
+    /// Quaternion components in JSR-184 order: X, Y, Z, W.
+    pub orientation: [f32; 4],
+    pub scale: [f32; 3],
+    /// Column-major general transform applied after the component transform.
+    pub general_matrix: [f32; 16],
+    pub translation_animation: Option<AnimationChannel>,
+    pub orientation_animation: Option<AnimationChannel>,
+}
+
+impl Default for NodeTransform {
+    fn default() -> Self {
+        Self {
+            translation: [0.0; 3],
+            orientation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0; 3],
+            general_matrix: glam::Mat4::IDENTITY.to_cols_array(),
+            translation_animation: None,
+            orientation_animation: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnimationChannel {
+    pub property_id: u32,
+    pub interpolation: u8,
+    pub repeat_mode: u8,
+    pub duration_ms: f32,
+    pub controller: AnimationController,
+    pub keyframes: Vec<AnimationKeyframe>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AnimationController {
+    pub speed: f32,
+    pub weight: f32,
+    pub active_interval_start: i32,
+    pub active_interval_end: i32,
+    pub reference_sequence_time: f32,
+    pub reference_world_time: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AnimationKeyframe {
+    pub time_ms: f32,
+    /// XYZ for translation; XYZW for orientation.
+    pub value: [f32; 4],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Vertex {
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    pub texcoord: [f32; 2],
+    pub color: [f32; 4],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bone_index: Option<u16>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Material {
+    pub name: String,
+    pub texture: Option<String>,
+    pub diffuse_color: [f32; 4],
+    #[serde(default = "default_ambient_color")]
+    pub ambient_color: [f32; 3],
+    pub emissive_color: [f32; 3],
+    pub unlit: bool,
+    pub linear_filtering: bool,
+    pub alpha_threshold: f32,
+    pub blending_mode: i8,
+    pub render_flag: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cull_back_faces: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub two_sided_lighting: Option<bool>,
+    #[serde(default = "default_true")]
+    pub use_texture_alpha: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_ambient_color() -> [f32; 3] {
+    [0.2; 3]
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Skeleton {
+    pub bones: Vec<SkeletonBone>,
+    pub action: Option<SkeletonAction>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SkeletonBone {
+    pub parent_index: Option<usize>,
+    /// Row-major 3x4 bind transform; rotations use 1.0 units and translations
+    /// use model-coordinate units, matching the Mascot runtime.
+    pub bind_transform: [f32; 12],
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SkeletonAction {
+    pub frame_count: f32,
+    pub preview_frames_per_second: f32,
+    pub bones: Vec<SkeletonBoneAction>,
+    pub dynamic_patterns: Vec<SkeletonDynamicPattern>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SkeletonKeyframe3 {
+    pub frame: f32,
+    pub value: [f32; 3],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SkeletonKeyframe1 {
+    pub frame: f32,
+    pub value: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SkeletonBoneAction {
+    Matrix {
+        matrix: [f32; 12],
+    },
+    Identity,
+    TranslateScaleDirectionRoll {
+        translation: Vec<SkeletonKeyframe3>,
+        scale: Vec<SkeletonKeyframe3>,
+        direction: Vec<SkeletonKeyframe3>,
+        roll: Vec<SkeletonKeyframe1>,
+    },
+    StaticTranslateDirectionStaticRoll {
+        translation: [f32; 3],
+        direction: Vec<SkeletonKeyframe3>,
+        roll: f32,
+    },
+    DirectionRoll {
+        direction: Vec<SkeletonKeyframe3>,
+        roll: Vec<SkeletonKeyframe1>,
+    },
+    Direction {
+        direction: Vec<SkeletonKeyframe3>,
+    },
+    TranslateDirectionRoll {
+        translation: Vec<SkeletonKeyframe3>,
+        direction: Vec<SkeletonKeyframe3>,
+        roll: Vec<SkeletonKeyframe1>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SkeletonDynamicPattern {
+    pub frame: f32,
+    pub pattern_mask: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Bounds {
+    pub minimum: [f32; 3],
+    pub maximum: [f32; 3],
+    pub center: [f32; 3],
+    pub radius: f32,
+}
+
+/// Semantic, renderer-independent view of an `l0`-`l16` room graph.
+///
+/// Coordinates follow the M3G runtime convention: stored fixed-point X/Y are
+/// retained and stored Z is negated after division by 100.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LevelMap {
+    pub source_format: String,
+    pub version: u8,
+    pub initial_section_index: Option<usize>,
+    pub initial_viewpoint_index: Option<usize>,
+    /// Same-build object registry used by the Java loader for placed records.
+    /// It is absent when only an isolated level blob was available.
+    pub object_registry: Option<LevelObjectRegistry>,
+    pub sections: Vec<LevelMapSection>,
+    pub bounds: Bounds,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LevelObjectRegistry {
+    pub definitions: Vec<LevelObjectDefinition>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LevelObjectDefinition {
+    pub index: usize,
+    pub object_type: i8,
+    pub subtype: i8,
+    pub model: String,
+    pub texture: String,
+    pub render_mode: i8,
+    pub flags: i8,
+    pub scale: f32,
+}
+
+/// Build-lineage-specific placement graph ready for resource resolution.
+/// Geometry remains referenced by its registry name so the exporter can bind
+/// it to the exact same-build resource rather than guessing by filename.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LevelPlacementGraph {
+    pub runtime_profile: LevelRuntimeProfile,
+    pub sections: Vec<LevelPlacementSection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LevelPlacementSection {
+    pub index: usize,
+    pub instances: Vec<LevelResolvedInstance>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LevelResolvedInstance {
+    pub kind: LevelInstanceKind,
+    /// Index in the Java runtime's parallel array for this record group.
+    pub kind_index: usize,
+    pub object_index: u8,
+    pub object_type: i8,
+    pub subtype: i8,
+    pub model: String,
+    pub texture: String,
+    pub render_mode: i8,
+    pub flags: i8,
+    pub registry_scale: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite: Option<ScaledSprite>,
+    pub transform: Option<NodeTransform>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unresolved_reason: Option<LevelPlacementUnresolvedReason>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LevelPlacementUnresolvedReason {
+    PlaceholderRegistryEntry,
+    MascotSkippedLight,
+}
+
+impl LevelMap {
+    /// Resolves every placed object through the attached same-build registry
+    /// and applies the selected runtime's exact placement convention.
+    pub fn placement_graph(
+        &self,
+        runtime_profile: LevelRuntimeProfile,
+    ) -> Result<LevelPlacementGraph, SceneError> {
+        let registry = self.object_registry.as_ref().ok_or_else(|| {
+            SceneError("level placement graph requires a same-build objects registry".into())
+        })?;
+        let mut sections = Vec::with_capacity(self.sections.len());
+        for section in &self.sections {
+            let mut instances = Vec::with_capacity(section.instances.len());
+            let mut kind_counts = [0usize; 4];
+            for instance in &section.instances {
+                let object_index = instance.object_index.ok_or_else(|| {
+                    SceneError(format!(
+                        "section {} {:?} has no object registry index",
+                        section.index, instance.kind
+                    ))
+                })?;
+                let definition = registry
+                    .definitions
+                    .get(usize::from(object_index))
+                    .ok_or_else(|| {
+                        SceneError(format!(
+                            "section {} {:?} references object {object_index}, but the registry has {} entries",
+                            section.index,
+                            instance.kind,
+                            registry.definitions.len()
+                        ))
+                    })?;
+                let placeholder = definition.object_type == -1
+                    || definition.model.is_empty()
+                    || definition.model == "*";
+                let kind_slot = match instance.kind {
+                    LevelInstanceKind::Scenery => 0,
+                    LevelInstanceKind::Light => 1,
+                    LevelInstanceKind::OrientedProp => 2,
+                    LevelInstanceKind::Interactive => 3,
+                };
+                let kind_index = kind_counts[kind_slot];
+                kind_counts[kind_slot] += 1;
+                let transform = instance.placement_transform(
+                    runtime_profile,
+                    definition.scale,
+                    definition.object_type,
+                );
+                let sprite = (runtime_profile == LevelRuntimeProfile::M3g
+                    && instance.kind == LevelInstanceKind::Scenery
+                    && definition.object_type == 1)
+                    .then(|| {
+                        if definition.texture == "sfire1.png" {
+                            // ah.J selects five 200 ms frames from an
+                            // eight-column sheet and offsets slot N by N*300 ms.
+                            ScaledSprite {
+                                sheet_columns: 8,
+                                frame_count: 5,
+                                frame_duration_ms: 200.0,
+                                phase_offset_ms: kind_index as f32 * 300.0,
+                            }
+                        } else {
+                            ScaledSprite::static_image()
+                        }
+                    });
+                let unresolved_reason = if transform.is_none() {
+                    Some(LevelPlacementUnresolvedReason::MascotSkippedLight)
+                } else if placeholder {
+                    Some(LevelPlacementUnresolvedReason::PlaceholderRegistryEntry)
+                } else {
+                    None
+                };
+                instances.push(LevelResolvedInstance {
+                    kind: instance.kind,
+                    kind_index,
+                    object_index,
+                    object_type: definition.object_type,
+                    subtype: definition.subtype,
+                    model: definition.model.clone(),
+                    texture: definition.texture.clone(),
+                    render_mode: definition.render_mode,
+                    flags: definition.flags,
+                    registry_scale: definition.scale,
+                    sprite,
+                    transform,
+                    unresolved_reason,
+                });
+            }
+            sections.push(LevelPlacementSection {
+                index: section.index,
+                instances,
+            });
+        }
+        Ok(LevelPlacementGraph {
+            runtime_profile,
+            sections,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LevelMapSection {
+    pub index: usize,
+    pub anchor: [f32; 3],
+    pub heading_degrees: f32,
+    pub tag: i8,
+    pub ambient_light_color: u32,
+    pub ambient_light_intensity: f32,
+    pub background_color: u32,
+    pub viewpoints: Vec<LevelViewpoint>,
+    pub transition_paths: Vec<LevelTransitionPath>,
+    pub instances: Vec<LevelInstance>,
+    pub enemies: Vec<LevelEnemy>,
+    pub indices: Vec<u8>,
+    pub link: Option<LevelSectionLink>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LevelViewpoint {
+    pub position: [f32; 3],
+    pub destination_section_index: Option<usize>,
+    pub destination_viewpoint_index: Option<usize>,
+    pub yaw_limits_degrees: [u8; 2],
+    pub transition_kind: i8,
+    pub transition_index: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LevelTransitionPath {
+    pub endpoint_codes: [i8; 2],
+    pub combined_endpoint_code: i16,
+    pub position: [f32; 3],
+    pub duration_codes: [i8; 2],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LevelInstanceKind {
+    Scenery,
+    Light,
+    OrientedProp,
+    Interactive,
+}
+
+/// Java 3D runtime used by a particular game build.
+///
+/// Both lineages consume the same level bytes, but they do not use the same
+/// coordinate basis or rotation order. Keeping the profile explicit prevents
+/// an assembled map from accidentally applying the M3G convention to Mascot
+/// models (or vice versa).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LevelRuntimeProfile {
+    M3g,
+    Mascot,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LevelInstance {
+    pub kind: LevelInstanceKind,
+    pub position: [f32; 3],
+    pub rotation_degrees: [f32; 3],
+    pub scale: f32,
+    pub object_index: Option<u8>,
+    /// Fields whose use is not yet established by cross-build Java evidence.
+    pub raw_controls: Vec<f32>,
+    /// Mutable script/dialogue state for interactive records.
+    pub state: Option<u8>,
+}
+
+impl LevelInstance {
+    /// Reproduces the placement operations used by the selected Java runtime.
+    ///
+    /// `object_scale` is the scale stored in the same-build `objects` entry.
+    /// M3G evidence is in `m3g-en-nokia6630/ah.java` (`g`, `h`, and `i`);
+    /// Mascot evidence is in `custom-se-en-k300/ao.java` (`e`, `f`, and `g`).
+    /// Mascot light records are deliberately absent: that loader skips their
+    /// 17-byte records rather than constructing renderable scene nodes.
+    pub fn placement_transform(
+        &self,
+        profile: LevelRuntimeProfile,
+        object_scale: f32,
+        object_type: i8,
+    ) -> Option<NodeTransform> {
+        if profile == LevelRuntimeProfile::Mascot && self.kind == LevelInstanceKind::Light {
+            return None;
+        }
+
+        let radians = self.rotation_degrees.map(f32::to_radians);
+        let is_m3g_sprite = profile == LevelRuntimeProfile::M3g
+            && self.kind == LevelInstanceKind::Scenery
+            && object_type == 1;
+        let rotation = if is_m3g_sprite {
+            // ah.g never applies the scenery yaw to Sprite3D nodes. Their
+            // rectangle is aligned by the JSR-184 renderer instead.
+            glam::Quat::IDENTITY
+        } else {
+            match (profile, self.kind) {
+                (LevelRuntimeProfile::M3g, LevelInstanceKind::OrientedProp) => {
+                    // JSR-184 preRotate calls are X, Z, Y. Each call prepends its
+                    // rotation, giving Ry * Rz * Rx for column vectors.
+                    glam::Quat::from_rotation_y(radians[1])
+                        * glam::Quat::from_rotation_z(radians[2])
+                        * glam::Quat::from_rotation_x(radians[0])
+                }
+                (LevelRuntimeProfile::Mascot, LevelInstanceKind::OrientedProp) => {
+                    // The Mascot wrapper prepends X, -Y, Z rotations.
+                    glam::Quat::from_rotation_z(radians[1])
+                        * glam::Quat::from_rotation_y(-radians[2])
+                        * glam::Quat::from_rotation_x(radians[0])
+                }
+                (LevelRuntimeProfile::M3g, _) => glam::Quat::from_rotation_y(radians[1]),
+                (LevelRuntimeProfile::Mascot, _) => glam::Quat::from_rotation_z(radians[1]),
+            }
+        }
+        .normalize();
+
+        let translation = match profile {
+            LevelRuntimeProfile::M3g => self.position,
+            LevelRuntimeProfile::Mascot => {
+                // The loader maps source (x, y, z) to (x, -z, y) and applies
+                // the recovered world-to-model factor from ag.java.
+                const MASCOT_WORLD_TO_MODEL: f32 = 0.0245;
+                [
+                    self.position[0] * MASCOT_WORLD_TO_MODEL,
+                    self.position[2] * MASCOT_WORLD_TO_MODEL,
+                    self.position[1] * MASCOT_WORLD_TO_MODEL,
+                ]
+            }
+        };
+        let scale = match self.kind {
+            LevelInstanceKind::Scenery | LevelInstanceKind::OrientedProp => {
+                if is_m3g_sprite {
+                    // ah.g calls Sprite3D.setScale(recordScale) and therefore
+                    // replaces the registry scale applied during object load.
+                    self.scale
+                } else {
+                    object_scale * self.scale
+                }
+            }
+            // The Java loaders do not apply the registry scale to light or
+            // interactive placements.
+            LevelInstanceKind::Light | LevelInstanceKind::Interactive => 1.0,
+        };
+
+        Some(NodeTransform {
+            translation,
+            orientation: rotation.to_array(),
+            scale: [scale; 3],
+            ..NodeTransform::default()
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LevelEnemy {
+    pub position: [f32; 3],
+    pub alternate_positions: [[f32; 3]; 2],
+    pub yaw_degrees: f32,
+    pub viewpoint_index: Option<usize>,
+    pub direction_flags: [i8; 5],
+    pub archetype: i8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LevelSectionLink {
+    pub section_index: Option<usize>,
+    pub raw_kind: i8,
+}
+
+/// Fits a pixel render target inside a device's maximum 2D texture extent
+/// without changing its aspect ratio. Both returned dimensions are non-zero.
+pub fn fit_render_target(width: u32, height: u32, maximum_extent: u32) -> (u32, u32) {
+    let width = width.max(1);
+    let height = height.max(1);
+    let maximum_extent = maximum_extent.max(1);
+    if width <= maximum_extent && height <= maximum_extent {
+        return (width, height);
+    }
+    if width >= height {
+        (
+            maximum_extent,
+            ((u64::from(height) * u64::from(maximum_extent) / u64::from(width)).max(1)) as u32,
+        )
+    } else {
+        (
+            ((u64::from(width) * u64::from(maximum_extent) / u64::from(height)).max(1)) as u32,
+            maximum_extent,
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SceneError(String);
+
+impl fmt::Display for SceneError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for SceneError {}
+
+fn index(value: i16, length: usize, field: &str) -> Result<usize, SceneError> {
+    let value = usize::try_from(value)
+        .map_err(|_| SceneError(format!("negative {field} index {value}")))?;
+    if value >= length {
+        return Err(SceneError(format!(
+            "{field} index {value} exceeds element count {length}"
+        )));
+    }
+    Ok(value)
+}
+
+fn normalized(value: [i8; 3]) -> [f32; 3] {
+    let value = value.map(f32::from);
+    let length = (value[0] * value[0] + value[1] * value[1] + value[2] * value[2]).sqrt();
+    if length > f32::EPSILON {
+        value.map(|component| component / length)
+    } else {
+        [0.0, 1.0, 0.0]
+    }
+}
+
+impl AnimationChannel {
+    pub fn sample(&self, world_time_ms: f32) -> Option<[f32; 4]> {
+        let controller = self.controller;
+        let active = controller.weight > 0.0
+            && (controller.active_interval_start == controller.active_interval_end
+                || (world_time_ms >= controller.active_interval_start as f32
+                    && world_time_ms < controller.active_interval_end as f32));
+        if !active || self.keyframes.is_empty() {
+            return None;
+        }
+        let mut sequence_time = controller.reference_sequence_time
+            + controller.speed * (world_time_ms - controller.reference_world_time as f32);
+        if self.repeat_mode == 193 && self.duration_ms > 0.0 {
+            sequence_time = sequence_time.rem_euclid(self.duration_ms);
+        }
+        let first = self.keyframes.first().copied()?;
+        let last = self.keyframes.last().copied()?;
+        let sampled = if sequence_time < first.time_ms {
+            first.value
+        } else if sequence_time >= last.time_ms {
+            last.value
+        } else {
+            let (first, second) = self
+                .keyframes
+                .windows(2)
+                .find_map(|pair| {
+                    (sequence_time >= pair[0].time_ms && sequence_time < pair[1].time_ms)
+                        .then_some((pair[0], pair[1]))
+                })
+                .unwrap_or((first, last));
+            if self.interpolation == 180 || second.time_ms <= first.time_ms {
+                first.value
+            } else {
+                let amount = (sequence_time - first.time_ms) / (second.time_ms - first.time_ms);
+                match self.interpolation {
+                    176 => std::array::from_fn(|component| {
+                        first.value[component]
+                            + (second.value[component] - first.value[component]) * amount
+                    }),
+                    177 => slerp(first.value, second.value, amount),
+                    // The corpus does not use spline or SQUAD tracks. Keep
+                    // unsupported modes visible rather than approximating them.
+                    _ => first.value,
+                }
+            }
+        };
+        Some(sampled.map(|component| component * controller.weight))
+    }
+}
+
+fn slerp(first: [f32; 4], second: [f32; 4], amount: f32) -> [f32; 4] {
+    let first = glam::Quat::from_array(first).normalize();
+    let second = glam::Quat::from_array(second).normalize();
+    let dot = first.dot(second).clamp(-1.0, 1.0);
+    if dot > 0.9995 {
+        let blended = std::array::from_fn(|component| {
+            first.to_array()[component] * (1.0 - amount) + second.to_array()[component] * amount
+        });
+        return glam::Quat::from_array(blended).normalize().to_array();
+    }
+    let angle = dot.acos();
+    let denominator = angle.sin();
+    if denominator.abs() <= f32::EPSILON {
+        return first.to_array();
+    }
+    let first_weight = ((1.0 - amount) * angle).sin() / denominator;
+    let second_weight = (amount * angle).sin() / denominator;
+    std::array::from_fn(|component| {
+        first.to_array()[component] * first_weight + second.to_array()[component] * second_weight
+    })
+}
+
+impl NodeTransform {
+    pub fn matrix_at(&self, world_time_ms: f32) -> glam::Mat4 {
+        let translation = self
+            .translation_animation
+            .as_ref()
+            .and_then(|channel| channel.sample(world_time_ms))
+            .map(|value| [value[0], value[1], value[2]])
+            .unwrap_or(self.translation);
+        let orientation = self
+            .orientation_animation
+            .as_ref()
+            .and_then(|channel| channel.sample(world_time_ms))
+            .map(glam::Quat::from_array)
+            .unwrap_or_else(|| glam::Quat::from_array(self.orientation))
+            .normalize();
+        glam::Mat4::from_translation(glam::Vec3::from_array(translation))
+            * glam::Mat4::from_quat(orientation)
+            * glam::Mat4::from_scale(glam::Vec3::from_array(self.scale))
+            * glam::Mat4::from_cols_array(&self.general_matrix)
+    }
+}
+
+fn affine_matrix(values: [f32; 12]) -> glam::Mat4 {
+    glam::Mat4::from_cols_array(&[
+        values[0], values[4], values[8], 0.0, values[1], values[5], values[9], 0.0, values[2],
+        values[6], values[10], 0.0, values[3], values[7], values[11], 1.0,
+    ])
+}
+
+fn sample_skeleton3(keys: &[SkeletonKeyframe3], frame: f32, default: [f32; 3]) -> [f32; 3] {
+    let Some(first) = keys.first().copied() else {
+        return default;
+    };
+    if frame <= first.frame {
+        return first.value;
+    }
+    let Some(last) = keys.last().copied() else {
+        return first.value;
+    };
+    if frame >= last.frame {
+        return last.value;
+    }
+    let pair = keys
+        .windows(2)
+        .find(|pair| frame >= pair[0].frame && frame < pair[1].frame)
+        .unwrap_or(&keys[..2]);
+    let amount = (frame - pair[0].frame) / (pair[1].frame - pair[0].frame);
+    std::array::from_fn(|axis| {
+        pair[0].value[axis] + (pair[1].value[axis] - pair[0].value[axis]) * amount
+    })
+}
+
+fn sample_skeleton1(keys: &[SkeletonKeyframe1], frame: f32, default: f32) -> f32 {
+    let Some(first) = keys.first().copied() else {
+        return default;
+    };
+    if frame <= first.frame {
+        return first.value;
+    }
+    let Some(last) = keys.last().copied() else {
+        return first.value;
+    };
+    if frame >= last.frame {
+        return last.value;
+    }
+    let pair = keys
+        .windows(2)
+        .find(|pair| frame >= pair[0].frame && frame < pair[1].frame)
+        .unwrap_or(&keys[..2]);
+    let amount = (frame - pair[0].frame) / (pair[1].frame - pair[0].frame);
+    pair[0].value + (pair[1].value - pair[0].value) * amount
+}
+
+fn direction_matrix(direction: [f32; 3]) -> glam::Mat4 {
+    let [mut x, mut y, mut z] = direction;
+    let length = (x * x + y * y + z * z).sqrt();
+    if length <= f32::EPSILON {
+        return glam::Mat4::IDENTITY;
+    }
+    x /= length;
+    y /= length;
+    z /= length;
+    let xx = x * x;
+    let yy = y * y;
+    let values = if xx > 0.0 || yy > 0.0 {
+        let a = (1.0 - z) / (yy + xx);
+        let b = -x * y * a;
+        [z + yy * a, b, x, 0.0, b, z + xx * a, y, 0.0, -x, -y, z, 0.0]
+    } else {
+        [1.0, 0.0, 0.0, 0.0, 0.0, z, 0.0, 0.0, 0.0, 0.0, z, 0.0]
+    };
+    affine_matrix(values)
+}
+
+impl SkeletonAction {
+    pub fn frame_at(&self, world_time_ms: f32) -> f32 {
+        if self.frame_count <= 0.0 || self.preview_frames_per_second <= 0.0 {
+            return 0.0;
+        }
+        (world_time_ms * self.preview_frames_per_second / 1_000.0).rem_euclid(self.frame_count)
+    }
+
+    pub fn duration_ms(&self) -> f32 {
+        self.frame_count / self.preview_frames_per_second * 1_000.0
+    }
+
+    fn bone_matrix(&self, bone: &SkeletonBoneAction, frame: f32) -> glam::Mat4 {
+        let compose = |translation: [f32; 3], direction: [f32; 3], roll: f32, scale: [f32; 3]| {
+            glam::Mat4::from_translation(glam::Vec3::from_array(translation))
+                * direction_matrix(direction)
+                * glam::Mat4::from_rotation_z(roll)
+                * glam::Mat4::from_scale(glam::Vec3::from_array(scale))
+        };
+        match bone {
+            SkeletonBoneAction::Matrix { matrix } => affine_matrix(*matrix),
+            SkeletonBoneAction::Identity => glam::Mat4::IDENTITY,
+            SkeletonBoneAction::TranslateScaleDirectionRoll {
+                translation,
+                scale,
+                direction,
+                roll,
+            } => compose(
+                sample_skeleton3(translation, frame, [0.0; 3]),
+                sample_skeleton3(direction, frame, [0.0, 0.0, 1.0]),
+                sample_skeleton1(roll, frame, 0.0),
+                sample_skeleton3(scale, frame, [1.0; 3]),
+            ),
+            SkeletonBoneAction::StaticTranslateDirectionStaticRoll {
+                translation,
+                direction,
+                roll,
+            } => compose(
+                *translation,
+                sample_skeleton3(direction, frame, [0.0, 0.0, 1.0]),
+                *roll,
+                [1.0; 3],
+            ),
+            SkeletonBoneAction::DirectionRoll { direction, roll } => compose(
+                [0.0; 3],
+                sample_skeleton3(direction, frame, [0.0, 0.0, 1.0]),
+                sample_skeleton1(roll, frame, 0.0),
+                [1.0; 3],
+            ),
+            SkeletonBoneAction::Direction { direction } => compose(
+                [0.0; 3],
+                sample_skeleton3(direction, frame, [0.0, 0.0, 1.0]),
+                0.0,
+                [1.0; 3],
+            ),
+            SkeletonBoneAction::TranslateDirectionRoll {
+                translation,
+                direction,
+                roll,
+            } => compose(
+                sample_skeleton3(translation, frame, [0.0; 3]),
+                sample_skeleton3(direction, frame, [0.0, 0.0, 1.0]),
+                sample_skeleton1(roll, frame, 0.0),
+                [1.0; 3],
+            ),
+        }
+    }
+
+    pub fn pattern_mask_at(&self, world_time_ms: f32) -> u32 {
+        let frame = self.frame_at(world_time_ms);
+        self.dynamic_patterns
+            .iter()
+            .rev()
+            .find(|entry| entry.frame <= frame)
+            .map_or(0, |entry| entry.pattern_mask)
+    }
+}
+
+impl Skeleton {
+    pub fn matrices_at(&self, world_time_ms: f32) -> Vec<glam::Mat4> {
+        let frame = self
+            .action
+            .as_ref()
+            .map_or(0.0, |action| action.frame_at(world_time_ms));
+        let mut matrices = Vec::with_capacity(self.bones.len());
+        for (index, bone) in self.bones.iter().enumerate() {
+            let bind = affine_matrix(bone.bind_transform);
+            let parent = bone
+                .parent_index
+                .and_then(|parent| matrices.get(parent).copied())
+                .unwrap_or(glam::Mat4::IDENTITY);
+            let action = self
+                .action
+                .as_ref()
+                .and_then(|action| {
+                    action
+                        .bones
+                        .get(index)
+                        .map(|bone| action.bone_matrix(bone, frame))
+                })
+                .unwrap_or(glam::Mat4::IDENTITY);
+            matrices.push(parent * bind * action);
+        }
+        matrices
+    }
+
+    pub fn pattern_visible(&self, pattern_index: Option<u16>, world_time_ms: f32) -> bool {
+        let Some(pattern_index) = pattern_index else {
+            return true;
+        };
+        if pattern_index == 0 {
+            return true;
+        }
+        let mask = self
+            .action
+            .as_ref()
+            .map_or(0, |action| action.pattern_mask_at(world_time_ms));
+        1_u32
+            .checked_shl(u32::from(pattern_index))
+            .is_some_and(|pattern| mask & pattern == pattern)
+    }
+}
+
+impl SceneLight {
+    pub fn state_at(&self, world_time_ms: f32) -> SceneLightState {
+        let transform = self.transform.matrix_at(world_time_ms);
+        let color = self
+            .color_animation
+            .as_ref()
+            .and_then(|channel| channel.sample(world_time_ms))
+            .map(|value| [value[0], value[1], value[2]])
+            .unwrap_or(self.color)
+            .map(|value| value.max(0.0));
+        let intensity = self
+            .intensity_animation
+            .as_ref()
+            .and_then(|channel| channel.sample(world_time_ms))
+            .map(|value| value[0])
+            .unwrap_or(self.intensity)
+            .max(0.0);
+        SceneLightState {
+            mode: self.mode,
+            position: transform.transform_point3(glam::Vec3::ZERO).to_array(),
+            // JSR-184 defines a light's direction as its transformed local -Z.
+            direction: transform
+                .transform_vector3(glam::Vec3::NEG_Z)
+                .normalize_or_zero()
+                .to_array(),
+            color,
+            intensity,
+            attenuation: self.attenuation,
+            spot_angle_degrees: self.spot_angle_degrees,
+            spot_exponent: self.spot_exponent,
+        }
+    }
+}
+
+impl Scene {
+    pub fn light_states_at(&self, world_time_ms: f32) -> Vec<SceneLightState> {
+        self.lights
+            .iter()
+            .map(|light| light.state_at(world_time_ms))
+            .collect()
+    }
+
+    pub fn skeleton_matrices_at(&self, world_time_ms: f32) -> Option<Vec<glam::Mat4>> {
+        self.skeleton
+            .as_ref()
+            .map(|skeleton| skeleton.matrices_at(world_time_ms))
+    }
+
+    pub fn primitive_visible_at(&self, primitive: &Primitive, world_time_ms: f32) -> bool {
+        self.skeleton
+            .as_ref()
+            .is_none_or(|skeleton| skeleton.pattern_visible(primitive.pattern_index, world_time_ms))
+    }
+
+    pub fn deform_vertex(
+        &self,
+        vertex: &Vertex,
+        skeleton_matrices: Option<&[glam::Mat4]>,
+    ) -> Vertex {
+        let Some(matrix) = vertex.bone_index.and_then(|bone| {
+            skeleton_matrices.and_then(|matrices| matrices.get(usize::from(bone)))
+        }) else {
+            return *vertex;
+        };
+        let mut vertex = *vertex;
+        vertex.position = matrix
+            .transform_point3(glam::Vec3::from_array(vertex.position))
+            .to_array();
+        vertex.normal = matrix
+            .transform_vector3(glam::Vec3::from_array(vertex.normal))
+            .normalize_or_zero()
+            .to_array();
+        vertex
+    }
+
+    /// Applies a Sprite3D crop sheet to a primitive's base 0..1 texture
+    /// coordinates. Non-sprite primitives are returned unchanged.
+    pub fn primitive_texcoord_at(
+        &self,
+        primitive: &Primitive,
+        texcoord: [f32; 2],
+        world_time_ms: f32,
+    ) -> [f32; 2] {
+        primitive.sprite.map_or(texcoord, |sprite| {
+            sprite.texcoord_at(texcoord, world_time_ms)
+        })
+    }
+
+    /// Adds the exact retained-mode shape of a scaled JSR-184 Sprite3D: a
+    /// centered unit XY rectangle. The renderer aligns this rectangle to the
+    /// camera when `Primitive::sprite` is present.
+    pub fn push_m3g_scaled_sprite(
+        &mut self,
+        texture_name: String,
+        transform: NodeTransform,
+        blending_mode: i8,
+        sprite: ScaledSprite,
+    ) -> Result<(), SceneError> {
+        if sprite.sheet_columns == 0 {
+            return Err(SceneError(
+                "sprite sheet must contain at least one column".into(),
+            ));
+        }
+        if sprite.frame_count == 0 || sprite.frame_count > sprite.sheet_columns {
+            return Err(SceneError(format!(
+                "sprite frame count {} is outside sheet width {}",
+                sprite.frame_count, sprite.sheet_columns
+            )));
+        }
+        if !sprite.frame_duration_ms.is_finite()
+            || sprite.frame_duration_ms < 0.0
+            || !sprite.phase_offset_ms.is_finite()
+        {
+            return Err(SceneError(
+                "sprite timing is not finite and non-negative".into(),
+            ));
+        }
+
+        let material_index = self.materials.len();
+        self.materials.push(Material {
+            name: format!("M3G Sprite3D {texture_name}"),
+            texture: Some(texture_name),
+            diffuse_color: [1.0; 4],
+            ambient_color: [1.0; 3],
+            emissive_color: [0.0; 3],
+            // Sprite3D ignores the Material and Texture2D components of its
+            // Appearance; its Image2D pixels are composited directly.
+            unlit: true,
+            linear_filtering: false,
+            alpha_threshold: 1.0,
+            blending_mode,
+            render_flag: 0,
+            cull_back_faces: Some(false),
+            two_sided_lighting: Some(false),
+            use_texture_alpha: true,
+        });
+        self.primitives.push(Primitive {
+            material_index,
+            vertices: vec![
+                Vertex {
+                    position: [-0.5, -0.5, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    texcoord: [0.0, 1.0],
+                    color: [1.0; 4],
+                    bone_index: None,
+                },
+                Vertex {
+                    position: [0.5, -0.5, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    texcoord: [1.0, 1.0],
+                    color: [1.0; 4],
+                    bone_index: None,
+                },
+                Vertex {
+                    position: [0.5, 0.5, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    texcoord: [1.0, 0.0],
+                    color: [1.0; 4],
+                    bone_index: None,
+                },
+                Vertex {
+                    position: [-0.5, 0.5, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    texcoord: [0.0, 0.0],
+                    color: [1.0; 4],
+                    bone_index: None,
+                },
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            transform,
+            pattern_index: None,
+            sprite: Some(sprite),
+        });
+        if let Some(duration) = sprite.animation_duration_ms() {
+            self.animation_duration_ms = Some(
+                self.animation_duration_ms
+                    .map_or(duration, |current| current.max(duration)),
+            );
+        }
+        Ok(())
+    }
+
+    pub fn recalculate_bounds(&mut self) -> Result<(), SceneError> {
+        self.bounds = bounds(&self.primitives, self.skeleton.as_ref())?;
+        Ok(())
+    }
+}
+
+/// One source scene placed into a static composite such as a recovered room.
+/// Source skeletal and node animation is evaluated at `time_ms`; callers keep
+/// animated individual exhibits separate from this archival room pose.
+pub struct StaticSceneInstance<'a> {
+    pub scene: &'a Scene,
+    pub transform: &'a NodeTransform,
+    pub texture_override: Option<&'a str>,
+    pub time_ms: f32,
+}
+
+/// Flattens multiple independently transformed scenes into one renderer-neutral
+/// static SceneV1 while preserving material culling/blending semantics.
+pub fn assemble_static_scene_instances(
+    instances: &[StaticSceneInstance<'_>],
+) -> Result<Scene, SceneError> {
+    let mut primitives = Vec::new();
+    let mut materials = Vec::new();
+    for instance in instances {
+        let skeleton_matrices = instance.scene.skeleton_matrices_at(instance.time_ms);
+        let first_material = materials.len();
+        for material in &instance.scene.materials {
+            let mut material = material.clone();
+            material.cull_back_faces = Some(
+                material
+                    .cull_back_faces
+                    .unwrap_or(instance.scene.cull_back_faces),
+            );
+            material.two_sided_lighting = Some(
+                material
+                    .two_sided_lighting
+                    .unwrap_or(instance.scene.two_sided_lighting),
+            );
+            if material.texture.is_some() {
+                if let Some(texture) = instance.texture_override {
+                    material.texture = Some(texture.to_owned());
+                }
+            }
+            materials.push(material);
+        }
+        let placement_matrix = instance.transform.matrix_at(instance.time_ms);
+        for primitive in &instance.scene.primitives {
+            if !instance
+                .scene
+                .primitive_visible_at(primitive, instance.time_ms)
+            {
+                continue;
+            }
+            let matrix = placement_matrix * primitive.transform.matrix_at(instance.time_ms);
+            let normal_matrix = matrix.inverse().transpose();
+            let vertices = primitive
+                .vertices
+                .iter()
+                .map(|vertex| {
+                    let mut vertex = instance
+                        .scene
+                        .deform_vertex(vertex, skeleton_matrices.as_deref());
+                    vertex.position = matrix
+                        .transform_point3(glam::Vec3::from_array(vertex.position))
+                        .to_array();
+                    vertex.normal = normal_matrix
+                        .transform_vector3(glam::Vec3::from_array(vertex.normal))
+                        .normalize_or_zero()
+                        .to_array();
+                    vertex.bone_index = None;
+                    vertex
+                })
+                .collect();
+            primitives.push(Primitive {
+                material_index: first_material + primitive.material_index,
+                vertices,
+                indices: primitive.indices.clone(),
+                transform: NodeTransform::default(),
+                pattern_index: None,
+                sprite: None,
+            });
+        }
+    }
+    let bounds = bounds(&primitives, None)?;
+    Ok(Scene {
+        source_format: "stalker-assembled-static-scene-v1".into(),
+        primitives,
+        materials,
+        lights: Vec::new(),
+        cull_back_faces: true,
+        two_sided_lighting: false,
+        animation_duration_ms: None,
+        skeleton: None,
+        bounds,
+    })
+}
+
+fn bounds(primitives: &[Primitive], skeleton: Option<&Skeleton>) -> Result<Bounds, SceneError> {
+    let mut minimum = [f32::INFINITY; 3];
+    let mut maximum = [f32::NEG_INFINITY; 3];
+    let vertex_count = primitives
+        .iter()
+        .map(|primitive| primitive.vertices.len())
+        .sum::<usize>();
+    if vertex_count == 0 {
+        return Err(SceneError("scene contains no vertices".into()));
+    }
+    let mut sample_times = vec![0.0];
+    for channel in primitives.iter().flat_map(|primitive| {
+        [
+            primitive.transform.translation_animation.as_ref(),
+            primitive.transform.orientation_animation.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+    }) {
+        sample_times.extend(channel.keyframes.iter().map(|keyframe| keyframe.time_ms));
+    }
+    sample_times.sort_by(f32::total_cmp);
+    sample_times.dedup();
+    if let Some(action) = skeleton.and_then(|skeleton| skeleton.action.as_ref()) {
+        sample_times.extend(
+            (0..=action.frame_count as u32)
+                .map(|frame| frame as f32 / action.preview_frames_per_second * 1_000.0),
+        );
+    }
+    sample_times.sort_by(f32::total_cmp);
+    sample_times.dedup();
+    for time in &sample_times {
+        let skeleton_matrices = skeleton.map(|skeleton| skeleton.matrices_at(*time));
+        for primitive in primitives {
+            let transform = primitive.transform.matrix_at(*time);
+            if primitive.sprite.is_some() {
+                let center = transform.transform_point3(glam::Vec3::ZERO).to_array();
+                let radius = 0.5
+                    * (transform.transform_vector3(glam::Vec3::X).length()
+                        + transform.transform_vector3(glam::Vec3::Y).length());
+                for axis in 0..3 {
+                    minimum[axis] = minimum[axis].min(center[axis] - radius);
+                    maximum[axis] = maximum[axis].max(center[axis] + radius);
+                }
+                continue;
+            }
+            for vertex in &primitive.vertices {
+                let vertex = if let Some(matrix) = vertex.bone_index.and_then(|bone| {
+                    skeleton_matrices
+                        .as_deref()
+                        .and_then(|matrices| matrices.get(usize::from(bone)))
+                }) {
+                    Vertex {
+                        position: matrix
+                            .transform_point3(glam::Vec3::from_array(vertex.position))
+                            .to_array(),
+                        normal: vertex.normal,
+                        ..*vertex
+                    }
+                } else {
+                    *vertex
+                };
+                let position = transform
+                    .transform_point3(glam::Vec3::from_array(vertex.position))
+                    .to_array();
+                for axis in 0..3 {
+                    minimum[axis] = minimum[axis].min(position[axis]);
+                    maximum[axis] = maximum[axis].max(position[axis]);
+                }
+            }
+        }
+    }
+    let center = std::array::from_fn(|axis| (minimum[axis] + maximum[axis]) * 0.5);
+    let mut radius = 0.0f32;
+    for time in sample_times {
+        let skeleton_matrices = skeleton.map(|skeleton| skeleton.matrices_at(time));
+        for primitive in primitives {
+            let transform = primitive.transform.matrix_at(time);
+            if primitive.sprite.is_some() {
+                let sprite_center = transform.transform_point3(glam::Vec3::ZERO);
+                let sprite_radius = 0.5
+                    * (transform.transform_vector3(glam::Vec3::X).length()
+                        + transform.transform_vector3(glam::Vec3::Y).length());
+                radius = radius
+                    .max(sprite_center.distance(glam::Vec3::from_array(center)) + sprite_radius);
+                continue;
+            }
+            for vertex in &primitive.vertices {
+                let position = vertex
+                    .bone_index
+                    .and_then(|bone| {
+                        skeleton_matrices
+                            .as_deref()
+                            .and_then(|matrices| matrices.get(usize::from(bone)))
+                    })
+                    .map(|matrix| matrix.transform_point3(glam::Vec3::from_array(vertex.position)))
+                    .unwrap_or_else(|| glam::Vec3::from_array(vertex.position));
+                let position = transform.transform_point3(position).to_array();
+                let distance = position
+                    .iter()
+                    .zip(center)
+                    .map(|(value, center)| (value - center).powi(2))
+                    .sum::<f32>()
+                    .sqrt();
+                radius = radius.max(distance);
+            }
+        }
+    }
+    Ok(Bounds {
+        minimum,
+        maximum,
+        center,
+        radius,
+    })
+}
+
+fn fixed_100(value: i32) -> f32 {
+    value as f32 / 100.0
+}
+
+fn level_position(values: [i32; 3]) -> [f32; 3] {
+    [
+        fixed_100(values[0]),
+        fixed_100(values[1]),
+        -fixed_100(values[2]),
+    ]
+}
+
+fn one_based_i8(value: i8) -> Option<usize> {
+    (value > 0).then(|| usize::from(value as u8) - 1)
+}
+
+fn one_based_u8(value: u8) -> Option<usize> {
+    (value > 0).then(|| usize::from(value) - 1)
+}
+
+fn object_index(value: i8) -> Option<u8> {
+    u8::try_from(value).ok()
+}
+
+fn level_bounds(positions: &[[f32; 3]]) -> Result<Bounds, SceneError> {
+    let Some(first) = positions.first().copied() else {
+        return Err(SceneError("level map contains no positions".into()));
+    };
+    let mut minimum = first;
+    let mut maximum = first;
+    for position in &positions[1..] {
+        for axis in 0..3 {
+            minimum[axis] = minimum[axis].min(position[axis]);
+            maximum[axis] = maximum[axis].max(position[axis]);
+        }
+    }
+    let center = std::array::from_fn(|axis| (minimum[axis] + maximum[axis]) * 0.5);
+    let radius = positions
+        .iter()
+        .map(|position| {
+            position
+                .iter()
+                .zip(center)
+                .map(|(value, center)| (value - center).powi(2))
+                .sum::<f32>()
+                .sqrt()
+        })
+        .fold(0.0_f32, f32::max);
+    Ok(Bounds {
+        minimum,
+        maximum,
+        center,
+        radius,
+    })
+}
+
+/// Converts the level records according to their proven consumers in the M3G
+/// and Mascot loaders while retaining still-unknown controls explicitly.
+pub fn from_level(data: &[u8]) -> Result<LevelMap, SceneError> {
+    let level =
+        stalker_formats::level::parse(data).map_err(|error| SceneError(error.to_string()))?;
+    let mut positions = Vec::new();
+    let mut sections = Vec::with_capacity(level.sections.len());
+    for (section_index, section) in level.sections.iter().enumerate() {
+        let anchor = level_position([
+            section.header.fixed_100_0_to_3[0],
+            section.header.fixed_100_0_to_3[1],
+            section.header.fixed_100_0_to_3[2],
+        ]);
+        positions.push(anchor);
+        let viewpoints = section
+            .records_a
+            .iter()
+            .map(|record| {
+                let position = level_position(record.fixed_100_0_to_2);
+                positions.push(position);
+                LevelViewpoint {
+                    position,
+                    destination_section_index: one_based_i8(record.signed_3),
+                    destination_viewpoint_index: one_based_i8(record.signed_4),
+                    yaw_limits_degrees: [record.unsigned_5, record.unsigned_6],
+                    transition_kind: record.signed_7,
+                    transition_index: record.optional_index,
+                }
+            })
+            .collect();
+        let transition_paths = section
+            .records_b
+            .iter()
+            .map(|record| {
+                let position = [
+                    fixed_100(record.fixed_100_1_to_2[0]),
+                    anchor[1],
+                    -fixed_100(record.fixed_100_1_to_2[1]),
+                ];
+                positions.push(position);
+                LevelTransitionPath {
+                    endpoint_codes: record.first_pair,
+                    combined_endpoint_code: i16::from(record.first_pair[0])
+                        + i16::from(record.first_pair[1]),
+                    position,
+                    duration_codes: record.signed_3_to_4,
+                }
+            })
+            .collect();
+        let mut instances = Vec::new();
+        for record in &section.records_c {
+            let position = level_position([
+                record.fixed_100_0_to_3[0],
+                record.fixed_100_0_to_3[1],
+                record.fixed_100_0_to_3[2],
+            ]);
+            positions.push(position);
+            instances.push(LevelInstance {
+                kind: LevelInstanceKind::Scenery,
+                position,
+                rotation_degrees: [0.0, fixed_100(record.fixed_100_0_to_3[3]), 0.0],
+                scale: fixed_100(record.fixed_100_5),
+                object_index: object_index(record.signed_4),
+                raw_controls: Vec::new(),
+                state: None,
+            });
+        }
+        for record in &section.records_d {
+            let position = level_position([
+                record.fixed_100_0_to_3[0],
+                record.fixed_100_0_to_3[1],
+                record.fixed_100_0_to_3[2],
+            ]);
+            positions.push(position);
+            instances.push(LevelInstance {
+                kind: LevelInstanceKind::Light,
+                position,
+                rotation_degrees: [0.0, fixed_100(record.fixed_100_0_to_3[3]), 0.0],
+                scale: 1.0,
+                object_index: object_index(record.signed_4),
+                raw_controls: Vec::new(),
+                state: None,
+            });
+        }
+        for record in &section.records_e {
+            let position = level_position([
+                record.fixed_100_0_to_5[0],
+                record.fixed_100_0_to_5[1],
+                record.fixed_100_0_to_5[2],
+            ]);
+            positions.push(position);
+            instances.push(LevelInstance {
+                kind: LevelInstanceKind::OrientedProp,
+                position,
+                rotation_degrees: [
+                    fixed_100(record.fixed_100_0_to_5[3]),
+                    fixed_100(record.fixed_100_0_to_5[4]),
+                    fixed_100(record.fixed_100_0_to_5[5]),
+                ],
+                scale: fixed_100(record.fixed_100_7),
+                object_index: object_index(record.signed_6),
+                raw_controls: Vec::new(),
+                state: None,
+            });
+        }
+        for record in &section.records_f {
+            let position = level_position([
+                record.fixed_100_0_to_5[0],
+                record.fixed_100_0_to_5[1],
+                record.fixed_100_0_to_5[2],
+            ]);
+            positions.push(position);
+            instances.push(LevelInstance {
+                kind: LevelInstanceKind::Interactive,
+                position,
+                rotation_degrees: [0.0, fixed_100(record.fixed_100_0_to_5[4]), 0.0],
+                scale: 1.0,
+                object_index: Some(record.unsigned_6_to_7[0]),
+                raw_controls: vec![
+                    fixed_100(record.fixed_100_0_to_5[3]),
+                    fixed_100(record.fixed_100_0_to_5[5]),
+                ],
+                state: Some(record.unsigned_6_to_7[1]),
+            });
+        }
+        let enemies = section
+            .records_g
+            .iter()
+            .map(|record| {
+                let elevation = record.fixed_100_0_to_7[6];
+                let position = level_position([
+                    record.fixed_100_0_to_7[0],
+                    elevation,
+                    record.fixed_100_0_to_7[1],
+                ]);
+                let alternate_positions = [
+                    level_position([
+                        record.fixed_100_0_to_7[2],
+                        elevation,
+                        record.fixed_100_0_to_7[3],
+                    ]),
+                    level_position([
+                        record.fixed_100_0_to_7[4],
+                        elevation,
+                        record.fixed_100_0_to_7[5],
+                    ]),
+                ];
+                positions.push(position);
+                positions.extend(alternate_positions);
+                LevelEnemy {
+                    position,
+                    alternate_positions,
+                    yaw_degrees: fixed_100(record.fixed_100_0_to_7[7]),
+                    viewpoint_index: one_based_i8(record.signed_8_to_14[0]),
+                    direction_flags: record.signed_8_to_14[1..6]
+                        .try_into()
+                        .expect("five direction flags"),
+                    archetype: record.signed_8_to_14[6],
+                }
+            })
+            .collect();
+        sections.push(LevelMapSection {
+            index: section_index,
+            anchor,
+            heading_degrees: fixed_100(section.header.fixed_100_0_to_3[3]),
+            tag: section.header.tag_4,
+            ambient_light_color: section.header.raw_i32_5_to_7[0] as u32,
+            ambient_light_intensity: section.header.raw_i32_5_to_7[1] as f32 / 100.0,
+            background_color: section.header.raw_i32_5_to_7[2] as u32,
+            viewpoints,
+            transition_paths,
+            instances,
+            enemies,
+            indices: section.indices.clone(),
+            link: section.link.map(|(target, raw_kind)| LevelSectionLink {
+                section_index: one_based_u8(target),
+                raw_kind,
+            }),
+        });
+    }
+    Ok(LevelMap {
+        source_format: "stalker-level-map-v1".into(),
+        version: level.header.version,
+        initial_section_index: one_based_i8(level.header.field_a_1_based),
+        initial_viewpoint_index: one_based_i8(level.header.field_b_1_based),
+        object_registry: None,
+        sections,
+        bounds: level_bounds(&positions)?,
+    })
+}
+
+/// Converts a level together with the same-build `objects` registry that the
+/// original Java loader indexes when it creates placed scene nodes.
+pub fn from_level_with_objects(
+    level_data: &[u8],
+    object_data: &[u8],
+) -> Result<LevelMap, SceneError> {
+    let mut map = from_level(level_data)?;
+    let table = stalker_formats::objects::parse(object_data)
+        .map_err(|error| SceneError(error.to_string()))?;
+    for section in &map.sections {
+        for instance in &section.instances {
+            if let Some(index) = instance.object_index {
+                if usize::from(index) >= table.objects.len() {
+                    return Err(SceneError(format!(
+                        "section {} {:?} references object {index}, but the registry has {} entries",
+                        section.index,
+                        instance.kind,
+                        table.objects.len()
+                    )));
+                }
+            }
+        }
+    }
+    map.object_registry = Some(LevelObjectRegistry {
+        definitions: table
+            .objects
+            .into_iter()
+            .enumerate()
+            .map(|(index, definition)| LevelObjectDefinition {
+                index,
+                object_type: definition.object_type,
+                subtype: definition.subtype,
+                model: definition.model,
+                texture: definition.texture,
+                render_mode: definition.render_mode,
+                flags: definition.flags,
+                scale: definition.scale_fixed_100 as f32 / 100.0,
+            })
+            .collect(),
+    });
+    Ok(map)
+}
+
+/// Converts the Z1 representation exactly as the Java M3G loader constructs it:
+/// signed-byte positions are scaled by the final mesh scale of 0.1, normals are
+/// normalized, and biased unsigned UVs use the stored scale divided by 1,000,000.
+pub fn from_z1(data: &[u8]) -> Result<Scene, SceneError> {
+    let mesh = stalker_formats::z1::parse(data).map_err(|error| SceneError(error.to_string()))?;
+    let materials = mesh
+        .materials
+        .iter()
+        .enumerate()
+        .map(|(material_index, material)| Material {
+            name: format!("material {material_index}"),
+            texture: (!material.texture.is_empty()).then(|| material.texture.clone()),
+            // The loader creates a default JSR-184 Material (diffuse 0.8) and
+            // makes threshold-zero materials white-emissive for sky geometry.
+            diffuse_color: [0.8, 0.8, 0.8, 1.0],
+            ambient_color: [0.2; 3],
+            emissive_color: if material.alpha_threshold_percent == 0 {
+                [1.0, 1.0, 1.0]
+            } else {
+                [0.0, 0.0, 0.0]
+            },
+            unlit: false,
+            // ac.java calls Texture2D.setFiltering(FILTER_BASE_LEVEL,
+            // FILTER_NEAREST) for every custom Z1 texture.
+            linear_filtering: false,
+            alpha_threshold: f32::from(material.alpha_threshold_percent) / 100.0,
+            blending_mode: material.blending_mode,
+            render_flag: i32::from(material.flags),
+            cull_back_faces: None,
+            two_sided_lighting: None,
+            use_texture_alpha: true,
+        })
+        .collect::<Vec<_>>();
+    let mut primitives = (0..materials.len())
+        .map(|material_index| Primitive {
+            material_index,
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            transform: NodeTransform::default(),
+            pattern_index: None,
+            sprite: None,
+        })
+        .collect::<Vec<_>>();
+    let uv_scale = mesh.texcoord_scale as f32 / 1_000_000.0;
+
+    for (triangle_index, triangle) in mesh.triangles.iter().enumerate() {
+        let material_index = usize::try_from(triangle.material_index).map_err(|_| {
+            SceneError(format!(
+                "triangle {triangle_index} has negative material index {}",
+                triangle.material_index
+            ))
+        })?;
+        let primitive = primitives.get_mut(material_index).ok_or_else(|| {
+            SceneError(format!(
+                "triangle {triangle_index} material index {material_index} exceeds {} materials",
+                materials.len()
+            ))
+        })?;
+        if triangle.strip_length != 3 {
+            return Err(SceneError(format!(
+                "triangle {triangle_index} has unsupported strip length {}",
+                triangle.strip_length
+            )));
+        }
+        let first = primitive.vertices.len() as u32;
+        for corner in 0..3 {
+            let position = mesh.positions[index(
+                triangle.position_indices[corner],
+                mesh.positions.len(),
+                "position",
+            )?]
+            .map(|component| f32::from(component) * 0.1);
+            let normal = normalized(
+                mesh.normals[index(
+                    triangle.normal_indices[corner],
+                    mesh.normals.len(),
+                    "normal",
+                )?],
+            );
+            let raw_uv = mesh.texcoords[index(
+                triangle.texcoord_indices[corner],
+                mesh.texcoords.len(),
+                "texture coordinate",
+            )?];
+            let texcoord = [
+                (f32::from(raw_uv[0]) + mesh.texcoord_bias[0] as f32) * uv_scale,
+                (f32::from(raw_uv[1]) + mesh.texcoord_bias[1] as f32) * uv_scale,
+            ];
+            primitive.vertices.push(Vertex {
+                position,
+                normal,
+                texcoord,
+                color: [1.0; 4],
+                bone_index: None,
+            });
+        }
+        primitive
+            .indices
+            .extend_from_slice(&[first, first + 1, first + 2]);
+    }
+    primitives.retain(|primitive| !primitive.vertices.is_empty());
+    let bounds = bounds(&primitives, None)?;
+    Ok(Scene {
+        source_format: "z1".into(),
+        primitives,
+        materials,
+        lights: Vec::new(),
+        cull_back_faces: mesh
+            .materials
+            .first()
+            // The Java loader maps flag 1 to JSR-184 CULL_NONE (162) and
+            // every other observed value to CULL_BACK (160).
+            .is_some_and(|material| material.flags != 1),
+        two_sided_lighting: mesh.materials.iter().any(|material| material.flags == 1),
+        animation_duration_ms: None,
+        skeleton: None,
+        bounds,
+    })
+}
+
+fn mascot_keyframes3(keyframes: &[MascotKeyframe3], scale: f32) -> Vec<SkeletonKeyframe3> {
+    keyframes
+        .iter()
+        .map(|keyframe| SkeletonKeyframe3 {
+            frame: f32::from(keyframe.frame),
+            value: keyframe.value.map(|component| f32::from(component) * scale),
+        })
+        .collect()
+}
+
+fn mascot_keyframes1(keyframes: &[MascotKeyframe1]) -> Vec<SkeletonKeyframe1> {
+    keyframes
+        .iter()
+        .map(|keyframe| SkeletonKeyframe1 {
+            frame: f32::from(keyframe.frame),
+            value: f32::from(keyframe.value) * std::f32::consts::PI / 2_048.0,
+        })
+        .collect()
+}
+
+fn mascot_affine(values: [i16; 12]) -> [f32; 12] {
+    std::array::from_fn(|component| {
+        let value = f32::from(values[component]);
+        if matches!(component, 3 | 7 | 11) {
+            value
+        } else {
+            value / 4_096.0
+        }
+    })
+}
+
+fn mascot_bone_action(action: &MascotBoneAction) -> SkeletonBoneAction {
+    match action {
+        MascotBoneAction::Matrix(matrix) => SkeletonBoneAction::Matrix {
+            matrix: mascot_affine(*matrix),
+        },
+        MascotBoneAction::Identity => SkeletonBoneAction::Identity,
+        MascotBoneAction::TranslateScaleDirectionRoll {
+            translation,
+            scale,
+            direction,
+            roll,
+        } => SkeletonBoneAction::TranslateScaleDirectionRoll {
+            translation: mascot_keyframes3(translation, 1.0),
+            scale: mascot_keyframes3(scale, 1.0 / 4_096.0),
+            direction: mascot_keyframes3(direction, 1.0),
+            roll: mascot_keyframes1(roll),
+        },
+        MascotBoneAction::StaticTranslateDirectionStaticRoll {
+            translation,
+            direction,
+            roll,
+        } => SkeletonBoneAction::StaticTranslateDirectionStaticRoll {
+            translation: translation.map(f32::from),
+            direction: mascot_keyframes3(direction, 1.0),
+            roll: f32::from(*roll) * std::f32::consts::PI / 2_048.0,
+        },
+        MascotBoneAction::DirectionRoll { direction, roll } => SkeletonBoneAction::DirectionRoll {
+            direction: mascot_keyframes3(direction, 1.0),
+            roll: mascot_keyframes1(roll),
+        },
+        MascotBoneAction::Direction { direction } => SkeletonBoneAction::Direction {
+            direction: mascot_keyframes3(direction, 1.0),
+        },
+        MascotBoneAction::TranslateDirectionRoll {
+            translation,
+            direction,
+            roll,
+        } => SkeletonBoneAction::TranslateDirectionRoll {
+            translation: mascot_keyframes3(translation, 1.0),
+            direction: mascot_keyframes3(direction, 1.0),
+            roll: mascot_keyframes1(roll),
+        },
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct MascotMaterialKey {
+    flags: u16,
+    texture_index: Option<u16>,
+    color: Option<[u16; 3]>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct MascotPrimitiveKey {
+    material: MascotMaterialKey,
+    pattern_index: u16,
+}
+
+/// Converts one Mascot Capsule Micro3D model and its optional action table to
+/// SceneV1. UVs in MBAC are atlas-pixel coordinates, so the matching texture's
+/// dimensions are required for faithful normalized coordinates.
+pub fn from_mascot(
+    model_data: &[u8],
+    texture_name: &str,
+    texture_size: [u32; 2],
+    action_data: Option<&[u8]>,
+) -> Result<Scene, SceneError> {
+    if texture_size[0] == 0 || texture_size[1] == 0 {
+        return Err(SceneError(
+            "Mascot texture dimensions must be non-zero".into(),
+        ));
+    }
+    let model = stalker_formats::mascot::parse_model(model_data)
+        .map_err(|error| SceneError(error.to_string()))?;
+    if model.texture_count > 1 {
+        return Err(SceneError(format!(
+            "Mascot scene conversion currently accepts one texture, model declares {}",
+            model.texture_count
+        )));
+    }
+
+    let action = if let Some(data) = action_data {
+        let table = stalker_formats::mascot::parse_action_table(data)
+            .map_err(|error| SceneError(error.to_string()))?;
+        if usize::from(table.bone_count) != model.bones.len() {
+            return Err(SceneError(format!(
+                "Mascot action has {} bones but model has {}",
+                table.bone_count,
+                model.bones.len()
+            )));
+        }
+        let action = table
+            .actions
+            .first()
+            .ok_or_else(|| SceneError("Mascot action table contains no actions".into()))?;
+        Some(SkeletonAction {
+            frame_count: f32::from(action.frame_count),
+            // MTRA stores abstract key frames. The game drives those frames at
+            // several context-specific rates; 30 Hz is the deterministic
+            // museum preview rate and remains explicit in exported SceneV1.
+            preview_frames_per_second: 30.0,
+            bones: action.bones.iter().map(mascot_bone_action).collect(),
+            dynamic_patterns: action
+                .dynamic_patterns
+                .iter()
+                .map(|pattern| SkeletonDynamicPattern {
+                    frame: f32::from(pattern.frame),
+                    pattern_mask: pattern.pattern_mask,
+                })
+                .collect(),
+        })
+    } else {
+        None
+    };
+
+    let mut vertex_bones = vec![None; model.vertices.len()];
+    let mut first_vertex = 0usize;
+    let mut skeleton_bones = Vec::with_capacity(model.bones.len());
+    for (bone_index, bone) in model.bones.iter().enumerate() {
+        let end = first_vertex + usize::from(bone.vertex_count);
+        for vertex_bone in &mut vertex_bones[first_vertex..end] {
+            *vertex_bone = Some(bone_index as u16);
+        }
+        let parent_index = usize::try_from(bone.parent_index).ok();
+        if parent_index.is_some_and(|parent| parent >= bone_index) {
+            return Err(SceneError(format!(
+                "Mascot bone {bone_index} has non-ancestral parent {}",
+                bone.parent_index
+            )));
+        }
+        skeleton_bones.push(SkeletonBone {
+            parent_index,
+            bind_transform: mascot_affine(bone.transform),
+        });
+        first_vertex = end;
+    }
+    let skeleton = Skeleton {
+        bones: skeleton_bones,
+        action,
+    };
+
+    let mut materials = Vec::<Material>::new();
+    let mut material_indices = BTreeMap::<MascotMaterialKey, usize>::new();
+    let mut primitives = Vec::<Primitive>::new();
+    let mut primitive_indices = BTreeMap::<MascotPrimitiveKey, usize>::new();
+    let normal_at = |index: usize| {
+        model.normals.get(index).map_or([0.0, 0.0, 1.0], |normal| {
+            glam::Vec3::from_array(normal.map(|component| f32::from(component) / 4_096.0))
+                .normalize_or_zero()
+                .to_array()
+        })
+    };
+
+    let mut append_polygon = |flags: u16,
+                              pattern_index: u16,
+                              texture_index: Option<u16>,
+                              color: Option<[u16; 3]>,
+                              indices: &[u16],
+                              texcoords: Option<&[[u16; 2]]>|
+     -> Result<(), SceneError> {
+        let material_key = MascotMaterialKey {
+            flags,
+            texture_index,
+            color,
+        };
+        let material_index = if let Some(index) = material_indices.get(&material_key).copied() {
+            index
+        } else {
+            let index = materials.len();
+            let diffuse_color = color.map_or([1.0; 4], |color| {
+                [
+                    f32::from(color[0]) / 255.0,
+                    f32::from(color[1]) / 255.0,
+                    f32::from(color[2]) / 255.0,
+                    1.0,
+                ]
+            });
+            materials.push(Material {
+                name: format!("Mascot material 0x{flags:04x}"),
+                texture: texture_index.map(|_| texture_name.to_owned()),
+                diffuse_color,
+                ambient_color: [0.2; 3],
+                emissive_color: [0.0; 3],
+                unlit: flags & 32 == 0,
+                linear_filtering: false,
+                alpha_threshold: if flags & 1 != 0 { 0.5 } else { 0.0 },
+                blending_mode: (flags & 6) as i8,
+                render_flag: i32::from(flags),
+                cull_back_faces: Some(flags & 16 == 0),
+                two_sided_lighting: Some(false),
+                use_texture_alpha: flags & 1 != 0,
+            });
+            material_indices.insert(material_key, index);
+            index
+        };
+        let primitive_key = MascotPrimitiveKey {
+            material: material_key,
+            pattern_index,
+        };
+        let primitive_index = if let Some(index) = primitive_indices.get(&primitive_key).copied() {
+            index
+        } else {
+            let index = primitives.len();
+            primitives.push(Primitive {
+                material_index,
+                vertices: Vec::new(),
+                indices: Vec::new(),
+                transform: NodeTransform::default(),
+                pattern_index: Some(pattern_index),
+                sprite: None,
+            });
+            primitive_indices.insert(primitive_key, index);
+            index
+        };
+        let primitive = &mut primitives[primitive_index];
+        let first = primitive.vertices.len() as u32;
+        for (corner, source_index) in indices.iter().copied().enumerate() {
+            let source_index = usize::from(source_index);
+            let position = model.vertices.get(source_index).ok_or_else(|| {
+                SceneError(format!("Mascot polygon vertex {source_index} is missing"))
+            })?;
+            let texcoord = texcoords.map_or([0.0; 2], |texcoords| {
+                [
+                    f32::from(texcoords[corner][0]) / texture_size[0] as f32,
+                    f32::from(texcoords[corner][1]) / texture_size[1] as f32,
+                ]
+            });
+            primitive.vertices.push(Vertex {
+                position: position.map(f32::from),
+                normal: normal_at(source_index),
+                texcoord,
+                color: [1.0; 4],
+                bone_index: vertex_bones[source_index],
+            });
+        }
+        match indices.len() {
+            3 => primitive
+                .indices
+                .extend_from_slice(&[first, first + 1, first + 2]),
+            4 => primitive.indices.extend_from_slice(&[
+                first,
+                first + 1,
+                first + 2,
+                first + 2,
+                first + 1,
+                first + 3,
+            ]),
+            count => {
+                return Err(SceneError(format!(
+                    "Mascot polygon has unsupported {count}-vertex topology"
+                )))
+            }
+        }
+        Ok(())
+    };
+
+    for polygon in &model.textured_polygons {
+        if polygon.texture_index >= model.texture_count {
+            return Err(SceneError(format!(
+                "Mascot polygon texture {} exceeds declared count {}",
+                polygon.texture_index, model.texture_count
+            )));
+        }
+        append_polygon(
+            polygon.material,
+            polygon.pattern_index,
+            Some(polygon.texture_index),
+            None,
+            &polygon.indices,
+            Some(&polygon.texcoords),
+        )?;
+    }
+    for polygon in &model.colored_polygons {
+        append_polygon(
+            polygon.material,
+            polygon.pattern_index,
+            None,
+            Some(polygon.color),
+            &polygon.indices,
+            None,
+        )?;
+    }
+    let animation_duration_ms = skeleton.action.as_ref().map(SkeletonAction::duration_ms);
+    let bounds = bounds(&primitives, Some(&skeleton))?;
+    Ok(Scene {
+        source_format: "mascot-mbac".into(),
+        primitives,
+        materials,
+        lights: Vec::new(),
+        cull_back_faces: true,
+        two_sided_lighting: false,
+        animation_duration_ms,
+        skeleton: Some(skeleton),
+        bounds,
+    })
+}
+
+fn m3g_reference<'a>(
+    graph: &'a M3gGraph,
+    reference: u32,
+    field: &str,
+) -> Result<&'a DecodedObject, SceneError> {
+    graph.get(reference).ok_or_else(|| {
+        SceneError(format!(
+            "{field} reference {reference} is null or outside the M3G object graph"
+        ))
+    })
+}
+
+fn m3g_vertex_array<'a>(
+    graph: &'a M3gGraph,
+    reference: u32,
+    field: &str,
+) -> Result<&'a M3gVertexArray, SceneError> {
+    match m3g_reference(graph, reference, field)? {
+        DecodedObject::VertexArray(array) => Ok(array),
+        object => Err(SceneError(format!(
+            "{field} reference {reference} points to {:?}, not VertexArray",
+            object.object_type()
+        ))),
+    }
+}
+
+fn m3g_vertex_buffer(graph: &M3gGraph, reference: u32) -> Result<&M3gVertexBuffer, SceneError> {
+    match m3g_reference(graph, reference, "mesh vertex buffer")? {
+        DecodedObject::VertexBuffer(buffer) => Ok(buffer),
+        object => Err(SceneError(format!(
+            "mesh vertex buffer reference {reference} points to {:?}",
+            object.object_type()
+        ))),
+    }
+}
+
+fn m3g_triangle_strip(
+    graph: &M3gGraph,
+    reference: u32,
+) -> Result<&M3gTriangleStripArray, SceneError> {
+    match m3g_reference(graph, reference, "mesh index buffer")? {
+        DecodedObject::TriangleStripArray(strip) => Ok(strip),
+        object => Err(SceneError(format!(
+            "mesh index reference {reference} points to {:?}",
+            object.object_type()
+        ))),
+    }
+}
+
+fn m3g_appearance(graph: &M3gGraph, reference: u32) -> Result<&M3gAppearance, SceneError> {
+    match m3g_reference(graph, reference, "mesh appearance")? {
+        DecodedObject::Appearance(appearance) => Ok(appearance),
+        object => Err(SceneError(format!(
+            "mesh appearance reference {reference} points to {:?}",
+            object.object_type()
+        ))),
+    }
+}
+
+fn m3g_polygon_mode<'a>(
+    graph: &'a M3gGraph,
+    appearance: &M3gAppearance,
+) -> Result<Option<&'a M3gPolygonMode>, SceneError> {
+    if appearance.polygon_mode == 0 {
+        return Ok(None);
+    }
+    match m3g_reference(graph, appearance.polygon_mode, "appearance polygon mode")? {
+        DecodedObject::PolygonMode(mode) => Ok(Some(mode)),
+        object => Err(SceneError(format!(
+            "appearance polygon mode {} points to {:?}",
+            appearance.polygon_mode,
+            object.object_type()
+        ))),
+    }
+}
+
+fn m3g_texture<'a>(
+    graph: &'a M3gGraph,
+    appearance: &M3gAppearance,
+) -> Result<Option<&'a M3gTexture2d>, SceneError> {
+    let Some(reference) = appearance.textures.first().copied() else {
+        return Ok(None);
+    };
+    if reference == 0 {
+        return Ok(None);
+    }
+    match m3g_reference(graph, reference, "appearance texture")? {
+        DecodedObject::Texture2d(texture) => Ok(Some(texture)),
+        object => Err(SceneError(format!(
+            "appearance texture {reference} points to {:?}",
+            object.object_type()
+        ))),
+    }
+}
+
+fn m3g_material<'a>(
+    graph: &'a M3gGraph,
+    appearance: &M3gAppearance,
+) -> Result<Option<&'a M3gMaterial>, SceneError> {
+    if appearance.material == 0 {
+        return Ok(None);
+    }
+    match m3g_reference(graph, appearance.material, "appearance material")? {
+        DecodedObject::Material(material) => Ok(Some(material)),
+        object => Err(SceneError(format!(
+            "appearance material {} points to {:?}",
+            appearance.material,
+            object.object_type()
+        ))),
+    }
+}
+
+fn m3g_texture_name(
+    graph: &M3gGraph,
+    texture: Option<&M3gTexture2d>,
+) -> Result<Option<String>, SceneError> {
+    let Some(texture) = texture else {
+        return Ok(None);
+    };
+    if texture.image == 0 {
+        return Ok(None);
+    }
+    match m3g_reference(graph, texture.image, "texture image")? {
+        DecodedObject::ExternalReference(path) => Ok(Some(path.clone())),
+        object => Err(SceneError(format!(
+            "texture image {} points to {:?}, not an external image",
+            texture.image,
+            object.object_type()
+        ))),
+    }
+}
+
+fn m3g_general_matrix(transformable: &M3gTransformable) -> glam::Mat4 {
+    transformable
+        .general_matrix
+        .map(|row_major| {
+            let column_major = std::array::from_fn(|column_row| {
+                let column = column_row / 4;
+                let row = column_row % 4;
+                row_major[row * 4 + column]
+            });
+            glam::Mat4::from_cols_array(&column_major)
+        })
+        .unwrap_or(glam::Mat4::IDENTITY)
+}
+
+fn m3g_matrix(transformable: &M3gTransformable) -> glam::Mat4 {
+    let component = transformable.component.as_ref();
+    let translation = component
+        .map(|value| glam::Mat4::from_translation(glam::Vec3::from_array(value.translation)))
+        .unwrap_or(glam::Mat4::IDENTITY);
+    let rotation = component
+        .filter(|value| value.orientation_angle_degrees.abs() > f32::EPSILON)
+        .map(|value| {
+            let axis = glam::Vec3::from_array(value.orientation_axis).normalize_or_zero();
+            glam::Mat4::from_axis_angle(axis, value.orientation_angle_degrees.to_radians())
+        })
+        .unwrap_or(glam::Mat4::IDENTITY);
+    let scale = component
+        .map(|value| glam::Mat4::from_scale(glam::Vec3::from_array(value.scale)))
+        .unwrap_or(glam::Mat4::IDENTITY);
+    translation * rotation * scale * m3g_general_matrix(transformable)
+}
+
+fn m3g_animation_track(graph: &M3gGraph, reference: u32) -> Result<&M3gAnimationTrack, SceneError> {
+    match m3g_reference(graph, reference, "animation track")? {
+        DecodedObject::AnimationTrack(track) => Ok(track),
+        object => Err(SceneError(format!(
+            "animation track reference {reference} points to {:?}",
+            object.object_type()
+        ))),
+    }
+}
+
+fn m3g_keyframe_sequence(
+    graph: &M3gGraph,
+    reference: u32,
+) -> Result<&M3gKeyframeSequence, SceneError> {
+    match m3g_reference(graph, reference, "keyframe sequence")? {
+        DecodedObject::KeyframeSequence(sequence) => Ok(sequence),
+        object => Err(SceneError(format!(
+            "keyframe sequence reference {reference} points to {:?}",
+            object.object_type()
+        ))),
+    }
+}
+
+fn m3g_animation_controller(
+    graph: &M3gGraph,
+    reference: u32,
+) -> Result<&M3gAnimationController, SceneError> {
+    match m3g_reference(graph, reference, "animation controller")? {
+        DecodedObject::AnimationController(controller) => Ok(controller),
+        object => Err(SceneError(format!(
+            "animation controller reference {reference} points to {:?}",
+            object.object_type()
+        ))),
+    }
+}
+
+fn m3g_animation_channel(
+    graph: &M3gGraph,
+    track: &M3gAnimationTrack,
+) -> Result<AnimationChannel, SceneError> {
+    let (expected_components, expected_interpolation, normalize_quaternion) =
+        match track.property_id {
+            275 => (3, 176, false),
+            268 => (4, 177, true),
+            property => {
+                return Err(SceneError(format!(
+                    "unsupported M3G mesh animation property {property}"
+                )));
+            }
+        };
+    m3g_animation_channel_typed(
+        graph,
+        track,
+        expected_components,
+        expected_interpolation,
+        normalize_quaternion,
+    )
+}
+
+fn m3g_animation_channel_typed(
+    graph: &M3gGraph,
+    track: &M3gAnimationTrack,
+    expected_components: u32,
+    expected_interpolation: u8,
+    normalize_quaternion: bool,
+) -> Result<AnimationChannel, SceneError> {
+    let sequence = m3g_keyframe_sequence(graph, track.keyframe_sequence)?;
+    let controller = m3g_animation_controller(graph, track.animation_controller)?;
+    if sequence.valid_range_first > sequence.valid_range_last {
+        return Err(SceneError(
+            "wrapped M3G keyframe valid ranges are not supported yet".into(),
+        ));
+    }
+    if sequence.component_count != expected_components {
+        return Err(SceneError(format!(
+            "M3G property {} uses {} components, expected {expected_components}",
+            track.property_id, sequence.component_count
+        )));
+    }
+    if sequence.interpolation != expected_interpolation {
+        return Err(SceneError(format!(
+            "M3G property {} uses unsupported interpolation {}",
+            track.property_id, sequence.interpolation
+        )));
+    }
+    let first = sequence.valid_range_first as usize;
+    let last = sequence.valid_range_last as usize;
+    let selected = &sequence.keyframes[first..=last];
+    if selected.windows(2).any(|pair| pair[0].time > pair[1].time)
+        || selected
+            .last()
+            .is_some_and(|keyframe| keyframe.time > sequence.duration)
+    {
+        return Err(SceneError("invalid M3G keyframe timing".into()));
+    }
+    let keyframes = selected
+        .iter()
+        .map(|keyframe| {
+            let mut value = [0.0; 4];
+            value[..expected_components as usize].copy_from_slice(&keyframe.value);
+            if normalize_quaternion {
+                value = glam::Quat::from_array(value).normalize().to_array();
+            }
+            AnimationKeyframe {
+                time_ms: keyframe.time as f32,
+                value,
+            }
+        })
+        .collect();
+    Ok(AnimationChannel {
+        property_id: track.property_id,
+        interpolation: sequence.interpolation,
+        repeat_mode: sequence.repeat_mode,
+        duration_ms: sequence.duration as f32,
+        controller: AnimationController {
+            speed: controller.speed,
+            weight: controller.weight,
+            active_interval_start: controller.active_interval_start,
+            active_interval_end: controller.active_interval_end,
+            reference_sequence_time: controller.reference_sequence_time,
+            reference_world_time: controller.reference_world_time,
+        },
+        keyframes,
+    })
+}
+
+fn m3g_node_transform(
+    graph: &M3gGraph,
+    transformable: &M3gTransformable,
+) -> Result<NodeTransform, SceneError> {
+    let component = transformable.component.as_ref();
+    let orientation = component
+        .filter(|value| value.orientation_angle_degrees.abs() > f32::EPSILON)
+        .map(|value| {
+            glam::Quat::from_axis_angle(
+                glam::Vec3::from_array(value.orientation_axis).normalize_or_zero(),
+                value.orientation_angle_degrees.to_radians(),
+            )
+            .to_array()
+        })
+        .unwrap_or([0.0, 0.0, 0.0, 1.0]);
+    let mut result = NodeTransform {
+        translation: component.map_or([0.0; 3], |value| value.translation),
+        orientation,
+        scale: component.map_or([1.0; 3], |value| value.scale),
+        general_matrix: m3g_general_matrix(transformable).to_cols_array(),
+        translation_animation: None,
+        orientation_animation: None,
+    };
+    for &reference in &transformable.object.animation_tracks {
+        let track = m3g_animation_track(graph, reference)?;
+        if !matches!(track.property_id, 268 | 275) {
+            continue;
+        }
+        let channel = m3g_animation_channel(graph, track)?;
+        let target = if track.property_id == 275 {
+            &mut result.translation_animation
+        } else {
+            &mut result.orientation_animation
+        };
+        if target.replace(channel).is_some() {
+            return Err(SceneError(format!(
+                "multiple M3G tracks target property {} on one mesh",
+                track.property_id
+            )));
+        }
+    }
+    Ok(result)
+}
+
+fn m3g_scene_light(graph: &M3gGraph, light: &M3gLight) -> Result<SceneLight, SceneError> {
+    let mut color_animation = None;
+    let mut intensity_animation = None;
+    for &reference in &light.node.transformable.object.animation_tracks {
+        let track = m3g_animation_track(graph, reference)?;
+        let target = match track.property_id {
+            // Light.COLOR and Light.INTENSITY from the JSR-184 property IDs.
+            258 => &mut color_animation,
+            265 => &mut intensity_animation,
+            // Node orientation and translation are already retained by
+            // m3g_node_transform. The latter occurs on an embedded model
+            // light even though the shared Lights.m3g only animates rotation.
+            268 | 275 => continue,
+            property => {
+                return Err(SceneError(format!(
+                    "unsupported M3G light animation property {property}"
+                )));
+            }
+        };
+        let expected_components = if track.property_id == 258 { 3 } else { 1 };
+        let channel = m3g_animation_channel_typed(graph, track, expected_components, 176, false)?;
+        if target.replace(channel).is_some() {
+            return Err(SceneError(format!(
+                "multiple M3G tracks target light property {}",
+                track.property_id
+            )));
+        }
+    }
+    Ok(SceneLight {
+        user_id: light.node.transformable.object.user_id,
+        mode: light.mode,
+        transform: m3g_node_transform(graph, &light.node.transformable)?,
+        color: normalized_color(light.color),
+        intensity: light.intensity,
+        attenuation: light.attenuation,
+        spot_angle_degrees: light.spot_angle_degrees,
+        spot_exponent: light.spot_exponent,
+        color_animation,
+        intensity_animation,
+    })
+}
+
+fn m3g_components<const N: usize>(
+    array: &M3gVertexArray,
+    vertex: usize,
+    field: &str,
+) -> Result<[f32; N], SceneError> {
+    if usize::from(array.component_count) < N {
+        return Err(SceneError(format!(
+            "{field} array has {} components, expected at least {N}",
+            array.component_count
+        )));
+    }
+    if vertex >= usize::from(array.vertex_count) {
+        return Err(SceneError(format!(
+            "{field} vertex {vertex} exceeds {} entries",
+            array.vertex_count
+        )));
+    }
+    let start = vertex * usize::from(array.component_count);
+    Ok(std::array::from_fn(|component| {
+        f32::from(array.components[start + component])
+    }))
+}
+
+fn normalized_color<const N: usize>(value: [u8; N]) -> [f32; N] {
+    value.map(|component| f32::from(component) / 255.0)
+}
+
+fn m3g_vertex_color(
+    array: Option<&M3gVertexArray>,
+    default_color: [u8; 4],
+    vertex: usize,
+) -> Result<[f32; 4], SceneError> {
+    let Some(array) = array else {
+        return Ok(normalized_color(default_color));
+    };
+    if array.component_size != 1 || !matches!(array.component_count, 3 | 4) {
+        return Err(SceneError(format!(
+            "M3G color array uses {} components of {} bytes, expected RGB or RGBA bytes",
+            array.component_count, array.component_size
+        )));
+    }
+    if vertex >= usize::from(array.vertex_count) {
+        return Err(SceneError(format!(
+            "color vertex {vertex} exceeds {} entries",
+            array.vertex_count
+        )));
+    }
+    let start = vertex * usize::from(array.component_count);
+    let component = |offset: usize| f32::from(array.components[start + offset] as i8 as u8) / 255.0;
+    Ok([
+        component(0),
+        component(1),
+        component(2),
+        if array.component_count == 4 {
+            component(3)
+        } else {
+            1.0
+        },
+    ])
+}
+
+fn m3g_indices(
+    strip: &M3gTriangleStripArray,
+    winding: u8,
+    vertex_count: usize,
+) -> Result<Vec<u32>, SceneError> {
+    let mut triangles = Vec::new();
+    let mut start = 0usize;
+    for &length in &strip.strip_lengths {
+        let length = length as usize;
+        if length < 3 || start + length > strip.indices.len() {
+            return Err(SceneError(format!(
+                "invalid M3G triangle strip length {length} at index {start}"
+            )));
+        }
+        for triangle in 0..length - 2 {
+            let mut values = [
+                strip.indices[start + triangle],
+                strip.indices[start + triangle + 1],
+                strip.indices[start + triangle + 2],
+            ];
+            if triangle % 2 == 1 {
+                values.swap(0, 1);
+            }
+            // M3G constant WINDING_CW is 169; SceneV1 stores CCW triangles.
+            if winding == 169 {
+                values.swap(1, 2);
+            }
+            if values.iter().any(|index| *index as usize >= vertex_count) {
+                return Err(SceneError(format!(
+                    "M3G triangle index {:?} exceeds vertex count {vertex_count}",
+                    values
+                )));
+            }
+            if values[0] != values[1] && values[1] != values[2] && values[0] != values[2] {
+                triangles.extend_from_slice(&values);
+            }
+        }
+        start += length;
+    }
+    Ok(triangles)
+}
+
+fn m3g_primitive(
+    graph: &M3gGraph,
+    mesh: &M3gMesh,
+    submesh_index: usize,
+    material_index: usize,
+) -> Result<(Primitive, Material, u8, bool), SceneError> {
+    let submesh = mesh
+        .submeshes
+        .get(submesh_index)
+        .ok_or_else(|| SceneError(format!("missing M3G submesh {submesh_index}")))?;
+    let buffer = m3g_vertex_buffer(graph, mesh.vertex_buffer)?;
+    let positions = m3g_vertex_array(graph, buffer.positions, "positions")?;
+    let normals = (buffer.normals != 0)
+        .then(|| m3g_vertex_array(graph, buffer.normals, "normals"))
+        .transpose()?;
+    let texcoord = buffer
+        .texcoord_arrays
+        .first()
+        .map(|reference| {
+            m3g_vertex_array(graph, reference.tex_coords, "texture coordinates")
+                .map(|array| (array, reference))
+        })
+        .transpose()?;
+    let strip = m3g_triangle_strip(graph, submesh.index_buffer)?;
+    let appearance = m3g_appearance(graph, submesh.appearance)?;
+    let polygon = m3g_polygon_mode(graph, appearance)?;
+    let texture = m3g_texture(graph, appearance)?;
+    let material = m3g_material(graph, appearance)?;
+    let colors = (buffer.colors != 0)
+        .then(|| m3g_vertex_array(graph, buffer.colors, "colors"))
+        .transpose()?;
+    let uses_vertex_color = material.is_none_or(|material| material.vertex_color_tracking_enabled);
+    let node_transform = m3g_node_transform(graph, &mesh.node.transformable)?;
+    let texture_matrix = texture
+        .map(|texture| m3g_matrix(&texture.transformable))
+        .unwrap_or(glam::Mat4::IDENTITY);
+    let vertex_count = usize::from(positions.vertex_count);
+    if normals.is_some_and(|array| usize::from(array.vertex_count) != vertex_count)
+        || texcoord.is_some_and(|(array, _)| usize::from(array.vertex_count) != vertex_count)
+        || colors.is_some_and(|array| usize::from(array.vertex_count) != vertex_count)
+    {
+        return Err(SceneError(
+            "M3G vertex arrays disagree on vertex count".into(),
+        ));
+    }
+    let mut vertices = Vec::with_capacity(vertex_count);
+    for vertex_index in 0..vertex_count {
+        let raw_position = m3g_components::<3>(positions, vertex_index, "position")?;
+        let position = std::array::from_fn(|axis| {
+            raw_position[axis] * buffer.position_scale + buffer.position_bias[axis]
+        });
+        let normal = if let Some(normals) = normals {
+            let raw = glam::Vec3::from_array(m3g_components::<3>(normals, vertex_index, "normal")?);
+            raw.normalize_or_zero().to_array()
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let texcoord = if let Some((array, reference)) = texcoord {
+            let raw = m3g_components::<2>(array, vertex_index, "texture coordinate")?;
+            let value = glam::Vec3::new(
+                raw[0] * reference.scale + reference.bias[0],
+                raw[1] * reference.scale + reference.bias[1],
+                reference.bias[2],
+            );
+            let transformed = texture_matrix.transform_point3(value);
+            [transformed.x, transformed.y]
+        } else {
+            [0.0, 0.0]
+        };
+        vertices.push(Vertex {
+            position,
+            normal,
+            texcoord,
+            color: if uses_vertex_color {
+                m3g_vertex_color(colors, buffer.default_color, vertex_index)?
+            } else {
+                [1.0; 4]
+            },
+            bone_index: None,
+        });
+    }
+    let winding = polygon.map_or(168, |mode| mode.winding);
+    let indices = m3g_indices(strip, winding, vertex_count)?;
+    let (alpha_threshold, blending_mode) = if appearance.compositing_mode == 0 {
+        (0.0, 0)
+    } else {
+        match m3g_reference(graph, appearance.compositing_mode, "compositing mode")? {
+            DecodedObject::CompositingMode(mode) => (
+                f32::from(mode.alpha_threshold) / 255.0,
+                if mode.blending == 68 {
+                    0
+                } else {
+                    mode.blending as i8
+                },
+            ),
+            object => {
+                return Err(SceneError(format!(
+                    "compositing reference {} points to {:?}",
+                    appearance.compositing_mode,
+                    object.object_type()
+                )));
+            }
+        }
+    };
+    let culling = polygon.map_or(160, |mode| mode.culling);
+    let two_sided = polygon.is_some_and(|mode| mode.two_sided_lighting_enabled);
+    let (diffuse_color, ambient_color, emissive_color, unlit) = material.map_or_else(
+        || ([1.0; 4], [0.2; 3], [0.0; 3], true),
+        |material| {
+            (
+                if material.vertex_color_tracking_enabled {
+                    [1.0; 4]
+                } else {
+                    normalized_color(material.diffuse_color)
+                },
+                normalized_color(material.ambient_color),
+                normalized_color(material.emissive_color),
+                false,
+            )
+        },
+    );
+    Ok((
+        Primitive {
+            material_index,
+            vertices,
+            indices,
+            transform: node_transform,
+            pattern_index: None,
+            sprite: None,
+        },
+        Material {
+            name: format!("M3G appearance {}", submesh.appearance),
+            texture: m3g_texture_name(graph, texture)?,
+            diffuse_color,
+            ambient_color,
+            emissive_color,
+            unlit,
+            linear_filtering: texture.is_some_and(|texture| texture.image_filter == 209),
+            alpha_threshold,
+            blending_mode,
+            render_flag: culling as i32,
+            cull_back_faces: None,
+            two_sided_lighting: None,
+            use_texture_alpha: true,
+        },
+        culling,
+        two_sided,
+    ))
+}
+
+/// Converts the mesh and node-animation subset used by the three game M3G
+/// files into SceneV1.
+pub fn from_m3g(data: &[u8]) -> Result<Scene, SceneError> {
+    let file = stalker_formats::m3g::parse(data).map_err(|error| SceneError(error.to_string()))?;
+    let graph = stalker_formats::m3g_objects::decode(&file)
+        .map_err(|error| SceneError(error.to_string()))?;
+    let meshes = graph
+        .objects
+        .iter()
+        .filter_map(|object| match object {
+            DecodedObject::Mesh(mesh) if mesh.node.rendering_enabled => Some(mesh),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let mut primitives = Vec::new();
+    let mut materials = Vec::new();
+    let mut culling_modes = Vec::new();
+    let mut two_sided_lighting = false;
+    for mesh in meshes {
+        for submesh_index in 0..mesh.submeshes.len() {
+            let (primitive, material, culling, two_sided) =
+                m3g_primitive(&graph, mesh, submesh_index, materials.len())?;
+            if !primitive.indices.is_empty() {
+                primitives.push(primitive);
+                materials.push(material);
+                culling_modes.push(culling);
+                two_sided_lighting |= two_sided;
+            }
+        }
+    }
+    let lights = graph
+        .objects
+        .iter()
+        .filter_map(|object| match object {
+            DecodedObject::Light(light) if light.node.rendering_enabled => Some(light),
+            _ => None,
+        })
+        .map(|light| m3g_scene_light(&graph, light))
+        .collect::<Result<Vec<_>, _>>()?;
+    let bounds = if primitives.is_empty() {
+        let positions = lights
+            .iter()
+            .map(|light| {
+                light
+                    .transform
+                    .matrix_at(0.0)
+                    .transform_point3(glam::Vec3::ZERO)
+                    .to_array()
+            })
+            .collect::<Vec<_>>();
+        let mut bounds = level_bounds(&positions)?;
+        bounds.radius = bounds.radius.max(1.0);
+        bounds
+    } else {
+        bounds(&primitives, None)?
+    };
+    let primitive_animation_duration = primitives
+        .iter()
+        .flat_map(|primitive| {
+            [
+                primitive.transform.translation_animation.as_ref(),
+                primitive.transform.orientation_animation.as_ref(),
+            ]
+        })
+        .flatten()
+        .map(|channel| channel.duration_ms)
+        .reduce(f32::max);
+    let light_animation_duration = lights
+        .iter()
+        .flat_map(|light| {
+            [
+                light.transform.translation_animation.as_ref(),
+                light.transform.orientation_animation.as_ref(),
+                light.color_animation.as_ref(),
+                light.intensity_animation.as_ref(),
+            ]
+        })
+        .flatten()
+        .map(|channel| channel.duration_ms)
+        .reduce(f32::max);
+    let animation_duration_ms = match (primitive_animation_duration, light_animation_duration) {
+        (Some(first), Some(second)) => Some(first.max(second)),
+        (first, second) => first.or(second),
+    };
+    Ok(Scene {
+        source_format: "m3g".into(),
+        primitives,
+        materials,
+        lights,
+        cull_back_faces: !culling_modes.is_empty()
+            && culling_modes.iter().all(|culling| *culling == 160),
+        two_sided_lighting,
+        animation_duration_ms,
+        skeleton: None,
+        bounds,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamps_high_dpi_surface_to_webgl_limit_without_distortion() {
+        assert_eq!(fit_render_target(2220, 1290, 2048), (2048, 1190));
+        assert_eq!(fit_render_target(1290, 2220, 2048), (1190, 2048));
+        assert_eq!(fit_render_target(1280, 720, 2048), (1280, 720));
+    }
+
+    #[test]
+    fn applies_runtime_specific_level_placement_conventions() {
+        let instance = LevelInstance {
+            kind: LevelInstanceKind::OrientedProp,
+            position: [100.0, 200.0, -300.0],
+            rotation_degrees: [10.0, 20.0, 30.0],
+            scale: 1.5,
+            object_index: Some(7),
+            raw_controls: Vec::new(),
+            state: None,
+        };
+        let m3g = instance
+            .placement_transform(LevelRuntimeProfile::M3g, 0.5, 0)
+            .unwrap();
+        assert_eq!(m3g.translation, instance.position);
+        assert_eq!(m3g.scale, [0.75; 3]);
+        let m3g_expected = glam::Quat::from_rotation_y(20_f32.to_radians())
+            * glam::Quat::from_rotation_z(30_f32.to_radians())
+            * glam::Quat::from_rotation_x(10_f32.to_radians());
+        assert!(glam::Quat::from_array(m3g.orientation).abs_diff_eq(m3g_expected, 1e-6));
+
+        let mascot = instance
+            .placement_transform(LevelRuntimeProfile::Mascot, 0.5, 0)
+            .unwrap();
+        assert_eq!(mascot.translation, [2.45, -7.35, 4.9]);
+        assert_eq!(mascot.scale, [0.75; 3]);
+        let mascot_expected = glam::Quat::from_rotation_z(20_f32.to_radians())
+            * glam::Quat::from_rotation_y(-30_f32.to_radians())
+            * glam::Quat::from_rotation_x(10_f32.to_radians());
+        assert!(glam::Quat::from_array(mascot.orientation).abs_diff_eq(mascot_expected, 1e-6));
+
+        let light = LevelInstance {
+            kind: LevelInstanceKind::Light,
+            ..instance.clone()
+        };
+        assert!(light
+            .placement_transform(LevelRuntimeProfile::Mascot, 1.0, 2)
+            .is_none());
+        let interactive = LevelInstance {
+            kind: LevelInstanceKind::Interactive,
+            ..instance
+        };
+        assert_eq!(
+            interactive
+                .placement_transform(LevelRuntimeProfile::M3g, 12.0, 4)
+                .unwrap()
+                .scale,
+            [1.0; 3]
+        );
+    }
+
+    #[test]
+    fn m3g_sprite_placement_replaces_registry_scale_and_animates_crop() {
+        let instance = LevelInstance {
+            kind: LevelInstanceKind::Scenery,
+            position: [2.0, 3.0, 4.0],
+            rotation_degrees: [0.0, 75.0, 0.0],
+            scale: 1.25,
+            object_index: Some(10),
+            raw_controls: Vec::new(),
+            state: None,
+        };
+        let transform = instance
+            .placement_transform(LevelRuntimeProfile::M3g, 9.0, 1)
+            .unwrap();
+        assert_eq!(transform.translation, instance.position);
+        assert_eq!(transform.scale, [1.25; 3]);
+        assert_eq!(transform.orientation, glam::Quat::IDENTITY.to_array());
+
+        let sprite = ScaledSprite {
+            sheet_columns: 8,
+            frame_count: 5,
+            frame_duration_ms: 200.0,
+            phase_offset_ms: 300.0,
+        };
+        assert_eq!(sprite.texcoord_at([0.0, 0.5], 0.0), [0.125, 0.5]);
+        assert_eq!(sprite.texcoord_at([1.0, 0.5], 0.0), [0.25, 0.5]);
+        assert_eq!(sprite.texcoord_at([0.0, 0.5], 700.0), [0.0, 0.5]);
+        assert_eq!(sprite.animation_duration_ms(), Some(1_000.0));
+    }
+
+    #[test]
+    fn assembles_static_scene_instances_in_parent_then_local_order() {
+        let local_transform = NodeTransform {
+            translation: [2.0, 0.0, 0.0],
+            ..NodeTransform::default()
+        };
+        let source = Scene {
+            source_format: "fixture".into(),
+            primitives: vec![Primitive {
+                material_index: 0,
+                vertices: vec![
+                    Vertex {
+                        position: [1.0, 0.0, 0.0],
+                        normal: [0.0, 1.0, 0.0],
+                        texcoord: [0.0, 0.0],
+                        color: [1.0; 4],
+                        bone_index: None,
+                    },
+                    Vertex {
+                        position: [0.0, 1.0, 0.0],
+                        normal: [0.0, 1.0, 0.0],
+                        texcoord: [0.0, 0.0],
+                        color: [1.0; 4],
+                        bone_index: None,
+                    },
+                    Vertex {
+                        position: [0.0, 0.0, 1.0],
+                        normal: [0.0, 1.0, 0.0],
+                        texcoord: [0.0, 0.0],
+                        color: [1.0; 4],
+                        bone_index: None,
+                    },
+                ],
+                indices: vec![0, 1, 2],
+                transform: local_transform,
+                pattern_index: None,
+                sprite: None,
+            }],
+            materials: vec![Material {
+                name: "fixture".into(),
+                texture: Some("old.png".into()),
+                diffuse_color: [1.0; 4],
+                ambient_color: [0.2; 3],
+                emissive_color: [0.0; 3],
+                unlit: false,
+                linear_filtering: false,
+                alpha_threshold: 0.0,
+                blending_mode: 0,
+                render_flag: 0,
+                cull_back_faces: None,
+                two_sided_lighting: None,
+                use_texture_alpha: true,
+            }],
+            lights: Vec::new(),
+            cull_back_faces: false,
+            two_sided_lighting: true,
+            animation_duration_ms: None,
+            skeleton: None,
+            bounds: Bounds {
+                minimum: [0.0; 3],
+                maximum: [1.0; 3],
+                center: [0.5; 3],
+                radius: 1.0,
+            },
+        };
+        let placement = NodeTransform {
+            translation: [10.0, 0.0, 0.0],
+            ..NodeTransform::default()
+        };
+        let assembled = assemble_static_scene_instances(&[StaticSceneInstance {
+            scene: &source,
+            transform: &placement,
+            texture_override: Some("exact-texture-sha256"),
+            time_ms: 0.0,
+        }])
+        .unwrap();
+        assert_eq!(
+            assembled.primitives[0].vertices[0].position,
+            [13.0, 0.0, 0.0]
+        );
+        assert_eq!(
+            assembled.materials[0].texture.as_deref(),
+            Some("exact-texture-sha256")
+        );
+        assert_eq!(assembled.materials[0].cull_back_faces, Some(false));
+        assert_eq!(assembled.materials[0].two_sided_lighting, Some(true));
+        assert!(assembled.skeleton.is_none());
+        assert!(assembled.animation_duration_ms.is_none());
+    }
+
+    #[test]
+    fn converts_every_unique_level_to_a_finite_semantic_map() {
+        let database = rusqlite::Connection::open("../../../reference/resources.sqlite3").unwrap();
+        let mut statement = database
+            .prepare(
+                "SELECT DISTINCT level.sha256, level.data, registry.sha256, registry.data \
+                 FROM resources level \
+                 JOIN occurrences level_occurrence ON level_occurrence.resource_id=level.id \
+                 JOIN occurrences registry_occurrence ON registry_occurrence.build_id=level_occurrence.build_id \
+                 JOIN resources registry ON registry.id=registry_occurrence.resource_id \
+                 WHERE level.kind='custom/level' AND registry.kind='custom/objects' \
+                 ORDER BY level.sha256, registry.sha256",
+            )
+            .unwrap();
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Vec<u8>>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Vec<u8>>(3)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(rows.len(), 34);
+        let mut totals = [0_usize; 8];
+        let mut m3g_sprite_count = 0usize;
+        let mut m3g_fire_sprite_count = 0usize;
+        for (sha256, data, registry_sha256, registry_data) in rows {
+            let map = from_level_with_objects(&data, &registry_data)
+                .unwrap_or_else(|error| panic!("{sha256} + {registry_sha256}: {error}"));
+            assert_eq!(map.version, 1, "{sha256} version");
+            assert!(!map.sections.is_empty(), "{sha256} sections");
+            assert!(map.bounds.radius.is_finite(), "{sha256} bounds");
+            assert!(map.bounds.radius > 0.0, "{sha256} radius");
+            let registry = map.object_registry.as_ref().expect("attached registry");
+            let (expected_definition_count, runtime_profile) = match registry_sha256.as_str() {
+                "a827b319675d7129b7382119f0012091bdd2d3d2b4fd4e96c81015fc95170975" => {
+                    (99, LevelRuntimeProfile::M3g)
+                }
+                "b5aaf6a390389c16275d2fc0e07505ae8863c04f7f75818fc815654c2a5879fb" => {
+                    (89, LevelRuntimeProfile::Mascot)
+                }
+                _ => panic!("unexpected objects registry {registry_sha256}"),
+            };
+            assert_eq!(
+                registry.definitions.len(),
+                expected_definition_count,
+                "{registry_sha256}"
+            );
+            assert!(registry
+                .definitions
+                .iter()
+                .enumerate()
+                .all(
+                    |(index, definition)| definition.index == index && definition.scale.is_finite()
+                ));
+            let placement_graph = map
+                .placement_graph(runtime_profile)
+                .unwrap_or_else(|error| panic!("{sha256} placement graph: {error}"));
+            assert_eq!(placement_graph.sections.len(), map.sections.len());
+            assert_eq!(
+                placement_graph
+                    .sections
+                    .iter()
+                    .map(|section| section.instances.len())
+                    .sum::<usize>(),
+                map.sections
+                    .iter()
+                    .map(|section| section.instances.len())
+                    .sum::<usize>()
+            );
+            assert!(placement_graph
+                .sections
+                .iter()
+                .all(|section| section.instances.iter().all(|instance| instance
+                    .transform
+                    .as_ref()
+                    .is_none_or(|transform| {
+                        transform.translation.into_iter().all(f32::is_finite)
+                            && transform.orientation.into_iter().all(f32::is_finite)
+                            && transform.scale.into_iter().all(f32::is_finite)
+                    }))));
+            for (placed_section, source_section) in
+                placement_graph.sections.iter().zip(&map.sections)
+            {
+                for kind in [
+                    LevelInstanceKind::Scenery,
+                    LevelInstanceKind::Light,
+                    LevelInstanceKind::OrientedProp,
+                    LevelInstanceKind::Interactive,
+                ] {
+                    assert!(placed_section
+                        .instances
+                        .iter()
+                        .filter(|instance| instance.kind == kind)
+                        .enumerate()
+                        .all(|(index, instance)| instance.kind_index == index));
+                }
+                for (placed, source) in placed_section
+                    .instances
+                    .iter()
+                    .zip(&source_section.instances)
+                {
+                    let expected_sprite = runtime_profile == LevelRuntimeProfile::M3g
+                        && placed.kind == LevelInstanceKind::Scenery
+                        && placed.object_type == 1;
+                    assert_eq!(placed.sprite.is_some(), expected_sprite);
+                    if let Some(sprite) = placed.sprite {
+                        m3g_sprite_count += 1;
+                        let transform = placed.transform.as_ref().expect("M3G sprite transform");
+                        assert_eq!(transform.scale, [source.scale; 3]);
+                        assert_eq!(transform.orientation, glam::Quat::IDENTITY.to_array());
+                        if placed.texture == "sfire1.png" {
+                            m3g_fire_sprite_count += 1;
+                            assert_eq!(sprite.sheet_columns, 8);
+                            assert_eq!(sprite.frame_count, 5);
+                            assert_eq!(sprite.frame_duration_ms, 200.0);
+                            assert_eq!(sprite.phase_offset_ms, placed.kind_index as f32 * 300.0);
+                        } else {
+                            assert_eq!(sprite, ScaledSprite::static_image());
+                        }
+                    }
+                }
+            }
+            if let Some(initial_section) = map.initial_section_index {
+                assert!(
+                    initial_section < map.sections.len(),
+                    "{sha256} initial section"
+                );
+                if let Some(initial_viewpoint) = map.initial_viewpoint_index {
+                    assert!(
+                        initial_viewpoint < map.sections[initial_section].viewpoints.len(),
+                        "{sha256} initial viewpoint"
+                    );
+                }
+            }
+            totals[0] += map.sections.len();
+            for section in &map.sections {
+                totals[1] += section.viewpoints.len();
+                totals[2] += section.transition_paths.len();
+                for viewpoint in &section.viewpoints {
+                    if let Some(destination_section) = viewpoint.destination_section_index {
+                        assert!(
+                            destination_section < map.sections.len(),
+                            "{sha256} section {} destination",
+                            section.index
+                        );
+                        if let Some(destination_viewpoint) = viewpoint.destination_viewpoint_index {
+                            assert!(
+                                destination_viewpoint
+                                    < map.sections[destination_section].viewpoints.len(),
+                                "{sha256} section {} destination viewpoint",
+                                section.index
+                            );
+                        }
+                    }
+                }
+                assert!(section.instances.iter().all(|instance| {
+                    instance.position.into_iter().all(f32::is_finite)
+                        && instance.rotation_degrees.into_iter().all(f32::is_finite)
+                        && instance.scale.is_finite()
+                        && instance
+                            .object_index
+                            .is_none_or(|index| usize::from(index) < registry.definitions.len())
+                }));
+                totals[3] += section
+                    .instances
+                    .iter()
+                    .filter(|instance| instance.kind == LevelInstanceKind::Scenery)
+                    .count();
+                totals[4] += section
+                    .instances
+                    .iter()
+                    .filter(|instance| instance.kind == LevelInstanceKind::Light)
+                    .count();
+                totals[5] += section
+                    .instances
+                    .iter()
+                    .filter(|instance| instance.kind == LevelInstanceKind::OrientedProp)
+                    .count();
+                totals[6] += section
+                    .instances
+                    .iter()
+                    .filter(|instance| instance.kind == LevelInstanceKind::Interactive)
+                    .count();
+                totals[7] += section.enemies.len();
+            }
+        }
+        assert_eq!(totals, [182, 338, 186, 1_428, 310, 1_034, 128, 432]);
+        assert_eq!(m3g_sprite_count, 121);
+        assert!(m3g_fire_sprite_count > 0);
+    }
+
+    #[test]
+    fn converts_z1_fixture_to_finite_scene() {
+        let scene = from_z1(include_bytes!(
+            "../../stalker-formats/tests/fixtures/Asphalt1_00.z1"
+        ))
+        .unwrap();
+        assert!(!scene.primitives.is_empty());
+        assert!(scene.bounds.radius.is_finite());
+        assert!(scene.bounds.radius > 0.0);
+        assert_eq!(
+            scene.cull_back_faces,
+            scene
+                .materials
+                .first()
+                .is_some_and(|material| material.render_flag != 1)
+        );
+        assert_eq!(
+            scene.two_sided_lighting,
+            scene
+                .materials
+                .iter()
+                .any(|material| material.render_flag == 1)
+        );
+        assert!(scene
+            .primitives
+            .iter()
+            .flat_map(|primitive| &primitive.vertices)
+            .all(|vertex| vertex.position.into_iter().all(f32::is_finite)));
+    }
+
+    #[test]
+    fn converts_both_geometry_m3g_files_from_the_catalog() {
+        let database = rusqlite::Connection::open("../../../reference/resources.sqlite3").unwrap();
+        for sha256 in [
+            "69e03807ddb703512aa188a12ec2aadadcb9e577b6cbdfac4cd23f9937c1a901",
+            "642315ad490375c0db7cce99069e75b66cc2b016185296eed14f15cac3940c06",
+        ] {
+            let data: Vec<u8> = database
+                .query_row(
+                    "SELECT data FROM resources WHERE sha256=?1",
+                    [sha256],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let scene = from_m3g(&data).unwrap();
+            assert_eq!(scene.source_format, "m3g");
+            assert!(!scene.primitives.is_empty());
+            assert_eq!(scene.primitives.len(), scene.materials.len());
+            assert!(scene.bounds.radius.is_finite());
+            assert!(scene.bounds.radius > 0.0);
+            assert!(scene
+                .primitives
+                .iter()
+                .flat_map(|primitive| &primitive.vertices)
+                .all(|vertex| vertex.position.into_iter().all(f32::is_finite)));
+            assert!(scene
+                .primitives
+                .iter()
+                .flat_map(|primitive| &primitive.vertices)
+                .all(|vertex| vertex.color == [1.0; 4]));
+            assert!(scene
+                .materials
+                .iter()
+                .all(|material| { !material.unlit && material.emissive_color == [0.0; 3] }));
+
+            let diffuse_colors = scene
+                .materials
+                .iter()
+                .map(|material| {
+                    material
+                        .diffuse_color
+                        .map(|component| (component * 255.0).round() as u8)
+                })
+                .collect::<std::collections::BTreeSet<_>>();
+            let expected = if sha256.starts_with("69e038") {
+                std::collections::BTreeSet::from([[255, 255, 255, 255]])
+            } else {
+                std::collections::BTreeSet::from([[149, 149, 149, 255], [255, 255, 255, 255]])
+            };
+            assert_eq!(diffuse_colors, expected);
+            if sha256.starts_with("69e038") {
+                assert_eq!(scene.animation_duration_ms, None);
+                assert!(scene.primitives.iter().all(|primitive| {
+                    primitive.transform.translation_animation.is_none()
+                        && primitive.transform.orientation_animation.is_none()
+                }));
+            } else {
+                assert_eq!(scene.animation_duration_ms, Some(2_800.0));
+                assert_eq!(
+                    scene
+                        .primitives
+                        .iter()
+                        .filter(|primitive| primitive.transform.translation_animation.is_some())
+                        .count(),
+                    16
+                );
+                assert_eq!(
+                    scene
+                        .primitives
+                        .iter()
+                        .filter(|primitive| primitive.transform.orientation_animation.is_some())
+                        .count(),
+                    16
+                );
+                assert!(scene.primitives.iter().any(|primitive| {
+                    primitive.transform.matrix_at(0.0) != primitive.transform.matrix_at(700.0)
+                }));
+                assert!(scene.primitives.iter().all(|primitive| {
+                    primitive.transform.matrix_at(0.0) == primitive.transform.matrix_at(2_800.0)
+                }));
+            }
+        }
+    }
+
+    #[test]
+    fn converts_lights_m3g_with_animated_properties() {
+        let database = rusqlite::Connection::open("../../../reference/resources.sqlite3").unwrap();
+        let data: Vec<u8> = database
+            .query_row(
+                "SELECT data FROM resources WHERE sha256=?1",
+                ["dbdd8302b00dcf6c08ef0f656c4933c82eeb85d2e2aeda983aeb5a95e31232e2"],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let scene = from_m3g(&data).unwrap();
+        assert!(scene.primitives.is_empty());
+        assert!(scene.materials.is_empty());
+        assert_eq!(scene.lights.len(), 10);
+        assert_eq!(scene.animation_duration_ms, Some(1_000.0));
+        assert_eq!(
+            scene
+                .lights
+                .iter()
+                .map(|light| light.user_id)
+                .collect::<Vec<_>>(),
+            (1..=10).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            scene
+                .lights
+                .iter()
+                .filter(|light| light.mode == 131)
+                .count(),
+            1
+        );
+        let animated = &scene.lights[1];
+        assert!(animated.intensity_animation.is_some());
+        assert!(animated.color_animation.is_some());
+        assert_ne!(
+            animated.state_at(0.0).intensity,
+            animated.state_at(200.0).intensity
+        );
+        assert_ne!(animated.state_at(0.0).color, animated.state_at(200.0).color);
+        let rotating = &scene.lights[5];
+        assert!(rotating.transform.orientation_animation.is_some());
+        assert_ne!(
+            rotating.state_at(0.0).direction,
+            rotating.state_at(200.0).direction
+        );
+    }
+
+    #[test]
+    fn jsr184_slerp_does_not_force_the_shortest_orientation_path() {
+        let end = glam::Quat::from_axis_angle(glam::Vec3::Y, 270.0f32.to_radians()).to_array();
+        let channel = AnimationChannel {
+            property_id: 268,
+            interpolation: 177,
+            repeat_mode: 192,
+            duration_ms: 1_000.0,
+            controller: AnimationController {
+                speed: 1.0,
+                weight: 1.0,
+                active_interval_start: 0,
+                active_interval_end: 0,
+                reference_sequence_time: 0.0,
+                reference_world_time: 0,
+            },
+            keyframes: vec![
+                AnimationKeyframe {
+                    time_ms: 0.0,
+                    value: [0.0, 0.0, 0.0, 1.0],
+                },
+                AnimationKeyframe {
+                    time_ms: 1_000.0,
+                    value: end,
+                },
+            ],
+        };
+        let halfway = channel.sample(500.0).unwrap();
+        assert!(halfway[1] > 0.9, "expected the encoded 135-degree path");
+        assert!((halfway[3] - 0.382_683_43).abs() < 0.000_01);
+    }
+
+    #[test]
+    fn z1_emissive_rule_matches_only_the_three_sky_meshes() {
+        let database = rusqlite::Connection::open("../../../reference/resources.sqlite3").unwrap();
+        let mut statement = database
+            .prepare("SELECT sha256, data FROM resources WHERE kind='custom/z1' ORDER BY sha256")
+            .unwrap();
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let emissive = rows
+            .iter()
+            .filter_map(|(sha256, data)| {
+                let scene = from_z1(data).unwrap();
+                assert!(scene
+                    .materials
+                    .iter()
+                    .all(|material| material.diffuse_color == [0.8, 0.8, 0.8, 1.0]));
+                scene
+                    .materials
+                    .iter()
+                    .any(|material| material.emissive_color == [1.0; 3])
+                    .then_some(sha256.as_str())
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            emissive,
+            std::collections::BTreeSet::from([
+                "056c1a82e96ef623bc01407e6990f2de8f5e7c30954b596900332fbd0bea1a1a",
+                "1666017415cdfa39fe3c458a379c37f69a3da7db83c9728c5b2c5784194f5244",
+                "6c3c409a3103561aab75c152c10c4b9b64d7820b8472183fc587e94b18a54da7",
+            ])
+        );
+    }
+
+    #[test]
+    fn z1_cull_none_matches_the_three_flag_one_meshes() {
+        let database = rusqlite::Connection::open("../../../reference/resources.sqlite3").unwrap();
+        let mut statement = database
+            .prepare("SELECT sha256, data FROM resources WHERE kind='custom/z1' ORDER BY sha256")
+            .unwrap();
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let cull_none = rows
+            .iter()
+            .filter_map(|(sha256, data)| {
+                let scene = from_z1(data).unwrap();
+                (!scene.cull_back_faces).then_some(sha256.as_str())
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            cull_none,
+            std::collections::BTreeSet::from([
+                "1c007258bb6b86ef25c6ab5f1b62161b4822c6e65b9125b749147cb0d7458b0e",
+                "298b17fda6a95461bc05d7f49a062e392eca2b9c4551f928190c49a780a30d9a",
+                "e5298305bf96301e845b64f63f626acced3f3d546e600215f983ddef950f81d4",
+            ])
+        );
+    }
+}

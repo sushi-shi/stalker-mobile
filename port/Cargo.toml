@@ -1,0 +1,9 @@
+[workspace]
+members = [
+    "crates/stalker-formats",
+    "crates/stalker-render",
+    "crates/stalker-scene",
+    "crates/stalker-site-export",
+    "crates/stalker-web",
+]
+resolver = "2"

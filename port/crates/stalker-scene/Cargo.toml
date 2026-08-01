@@ -1,0 +1,13 @@
+[package]
+name = "stalker-scene"
+version = "0.1.0"
+edition = "2021"
+description = "Shared scene representation for the native port and WASM museum"
+
+[dependencies]
+glam = "0.30"
+serde = { version = "1", features = ["derive"] }
+stalker-formats = { path = "../stalker-formats" }
+
+[dev-dependencies]
+rusqlite = { version = "0.38", features = ["bundled"] }

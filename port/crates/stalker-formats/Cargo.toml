@@ -1,0 +1,22 @@
+[package]
+name = "stalker-formats"
+version = "0.1.0"
+edition = "2021"
+description = "Parsers for Qplaze Stalker Java ME resource formats"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+flate2 = "1"
+
+[dev-dependencies]
+rusqlite = { version = "0.38", features = ["bundled"] }
+
+[[bin]]
+name = "stalker-inspect"
+path = "src/bin/stalker-inspect.rs"
+
+[[bin]]
+name = "stalker-extract"
+path = "src/bin/stalker-extract.rs"

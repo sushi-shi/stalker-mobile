@@ -1,0 +1,50 @@
+---
+interface Props { src: string; alt: string }
+const { src, alt } = Astro.props;
+---
+<section class="texture-viewer checkerboard" data-texture-viewer>
+  <div class="texture-toolbar" aria-label="Texture controls">
+    <button type="button" data-action="out" aria-label="Zoom out">−</button>
+    <output data-zoom>100%</output>
+    <button type="button" data-action="in" aria-label="Zoom in">+</button>
+    <button type="button" data-action="reset">reset</button>
+    <button type="button" data-action="smooth" aria-pressed="false">smooth</button>
+    <button type="button" data-action="checker" aria-pressed="true">alpha</button>
+  </div>
+  <div class="texture-stage">
+    <img src={src} alt={alt} data-texture draggable="false" />
+  </div>
+</section>
+
+<script>
+  function initializeTextureViewer(viewer: HTMLElement) {
+    if (viewer.dataset.ready) return;
+    viewer.dataset.ready = "true";
+    const image = viewer.querySelector<HTMLImageElement>("[data-texture]");
+    const output = viewer.querySelector<HTMLOutputElement>("[data-zoom]");
+    if (!image || !output) return;
+    let zoom = 1;
+    const update = () => {
+      image.style.transform = `scale(${zoom})`;
+      output.value = `${Math.round(zoom * 100)}%`;
+    };
+    viewer.addEventListener("click", (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-action]");
+      if (!button) return;
+      switch (button.dataset.action) {
+        case "in": zoom = Math.min(16, zoom * 2); update(); break;
+        case "out": zoom = Math.max(0.125, zoom / 2); update(); break;
+        case "reset": zoom = 1; update(); break;
+        case "smooth":
+          image.classList.toggle("smooth");
+          button.setAttribute("aria-pressed", String(image.classList.contains("smooth")));
+          break;
+        case "checker":
+          viewer.classList.toggle("checkerboard");
+          button.setAttribute("aria-pressed", String(viewer.classList.contains("checkerboard")));
+          break;
+      }
+    });
+  }
+  document.querySelectorAll<HTMLElement>("[data-texture-viewer]").forEach(initializeTextureViewer);
+</script>

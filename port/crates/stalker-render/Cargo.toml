@@ -1,0 +1,16 @@
+[package]
+name = "stalker-render"
+version = "0.1.0"
+edition = "2021"
+description = "Deterministic native reference renderer for Stalker Mobile scenes"
+
+[dependencies]
+glam = "0.30"
+image = { version = "0.25", default-features = false, features = ["bmp", "png"] }
+rusqlite = { version = "0.38", features = ["bundled"] }
+stalker-formats = { path = "../stalker-formats" }
+stalker-scene = { path = "../stalker-scene" }
+
+[[bin]]
+name = "stalker-snapshot"
+path = "src/main.rs"

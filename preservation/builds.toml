@@ -1,0 +1,400 @@
+schema_version = 1
+canonical_baseline = "Stalker_ru_nokn70.jar"
+semantic_reference = "Stalker_en_nok6630.jar"
+baseline_evidence = [
+  "The Russian Nokia N70 payload is the largest surviving M3G JAR and has the richest M3G texture package.",
+  "The English Nokia 6630 build has the readable text needed for semantic naming and remains an explicit cross-reference.",
+  "No trustworthy build dates survive, so this is a quality-based baseline choice, not a claim that N70 was chronologically latest.",
+]
+
+[[lineages]]
+id = "m3g"
+representative = "Stalker_ru_nokn70.jar"
+semantic_reference = "Stalker_en_nok6630.jar"
+source_layers = ["common", "shared/m3g-mascot", "lineages/m3g", "devices", "content"]
+
+[[lineages]]
+id = "custom-se"
+representative = "Stalker_en_SerK300.jar"
+source_layers = ["common", "shared/m3g-mascot", "lineages/custom-se", "devices", "content"]
+
+[[lineages]]
+id = "custom-general"
+representative = "Stalker_en_motrazrv3x.jar"
+source_layers = ["common", "lineages/custom-general", "devices", "content"]
+
+[[lineages]]
+id = "custom-low"
+representative = "Stalker_en_lgc1100.jar"
+source_layers = ["common", "lineages/custom-low", "devices", "content"]
+
+# Each payload occurrence is retained even when its JAR or class tree is an
+# exact alias. `review_status` describes preservation review, not game quality.
+
+[[builds]]
+archive = "Stalker_CZ_Nok6600.jar"
+sha256 = "32a02d7629de0ca1bf2244e6c0dd12103cca1db5439c3db13ddead7a0864ef63"
+lineage = "custom-general"
+language = "cz"
+device = "nokia-6600"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_L6.jar"
+sha256 = "b83a6bdcb0f3eb3ccb6d373a834ad2b9c3563eedc66c3b2009fffe8e01f5695a"
+lineage = "custom-general"
+language = "unprefixed"
+device = "motorola-l6"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_Lm4410.jar"
+sha256 = "16d5cdb565d6945d3ff904e98c764353616529cef9f56e2bd831c465280975d6"
+lineage = "custom-general"
+language = "unprefixed"
+device = "lg-m4410"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_Lu8120.jar"
+sha256 = "3acfcacf15e5ba0c20015e950b047c84d06220388a948b501ef57bbec6213b77"
+lineage = "custom-general"
+language = "unprefixed"
+device = "lg-u8120"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_SEK500.jar"
+sha256 = "1f2b8c6f06f5ccec4b311c464e105cb6479b8bf163a546aa9c57e95793e8472c"
+lineage = "custom-se"
+language = "unprefixed"
+device = "sony-ericsson-k500"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_SEK750.jar"
+sha256 = "13d52d44c8ac2d81a0acdcf33ffe1e2f32273cbfacabbecfd61f8cdf19afd2d8"
+lineage = "custom-se"
+language = "unprefixed"
+device = "sony-ericsson-k750"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_SES700.jar"
+sha256 = "f64c0e51cb953ee354ff0dd951b2e08703f8b987375b40d12f24fa9e0b2eca47"
+lineage = "custom-se"
+language = "unprefixed"
+device = "sony-ericsson-s700"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_SGX620.jar"
+sha256 = "668dd12a531cb97730136ae6fcfd5195f66a75a1240c365bd223c22b3c20641c"
+lineage = "custom-low"
+language = "unprefixed"
+device = "samsung-x620"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_SGd600.jar"
+sha256 = "7c54ab910c16db9dc76431ad3d81b8610208536799ff4316b236b8a9a1cb0a1c"
+lineage = "custom-general"
+language = "unprefixed"
+device = "samsung-d600"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_cz_nok6111.jar"
+sha256 = "0c7ea6e1e87d07fbd261ff902834d17d126fb2a27179d6c3cb816be6f4cdd16c"
+lineage = "m3g"
+language = "cz"
+device = "nokia-6111"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_cz_nok6230i.jar"
+sha256 = "03ed55c6f2f3c53ef9b42b3122c8f7b0b0323265cbcf1d464a49f25219e42a19"
+lineage = "m3g"
+language = "cz"
+device = "nokia-6230i"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_cz_nok6630_N3250.zip::Stalker_cz_nok6630.jar"
+sha256 = "94c3299cbcea1a65e4be9f5c718575dd94e1adf2f0d4fd27d6fe392616bc0d36"
+lineage = "m3g"
+language = "cz"
+device = "nokia-6630-or-3250"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_cz_nok7370.jar"
+sha256 = "16eb0a701f8f399b1ba799b855e7d919b2c29b78ead5d7248d9d319787235c80"
+lineage = "m3g"
+language = "cz"
+device = "nokia-7370"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_cz_noke50.zip::Stalker_cz_noke50.jar"
+sha256 = "698a0725795d5ddfc4d6bdecc8c9a03ab57aef97f59218f8be2466891fbb36d1"
+lineage = "m3g"
+language = "cz"
+device = "nokia-e50"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_cz_noke60.zip::Stalker_cz_noke60.jar"
+sha256 = "34634e71d42ec7ac04adc16da1203e0a9ed4b4a8ac5e4604fafa60e9cb1ab396"
+lineage = "m3g"
+language = "cz"
+device = "nokia-e60"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_cz_nokn70.jar"
+sha256 = "8532fe03e88e92e22b2a6fc370be4803d5beefa37b4bc4b959147af5ebb9e7ca"
+lineage = "m3g"
+language = "cz"
+device = "nokia-n70"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_e1000.jar"
+sha256 = "2cdbdb1a679e2bb9c0faf46e7ee5e6b8ecb5edba6805820ea7c80ad2782d8013"
+lineage = "custom-general"
+language = "unprefixed"
+device = "motorola-e1000"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_e398.jar"
+sha256 = "2ee56abf083bc9cb19d88d2542c82f8fb6f8bf5951aac42913bbcef9083d56a2"
+lineage = "custom-general"
+language = "unprefixed"
+device = "motorola-e398"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_en_SerK300.jar"
+sha256 = "3c1d0bcc253003f314e07e1264f461f8906232de0aec9472bc121db4a286f564"
+lineage = "custom-se"
+language = "en"
+device = "sony-ericsson-k300"
+review_status = "lineage-reference"
+
+[[builds]]
+archive = "Stalker_en_lgc1100.jar"
+sha256 = "97cb46bff64f35cb17a6aaa3bc08f995c9621bf7511292dbd3fe369c648625fb"
+lineage = "custom-low"
+language = "en"
+device = "lg-c1100"
+review_status = "lineage-reference"
+
+[[builds]]
+archive = "Stalker_en_motrazrv3x.jar"
+sha256 = "9737bee4f108a8214552767ec08b8bd7010d90cde8df17054c64b3cb716d0cdd"
+lineage = "custom-general"
+language = "en"
+device = "motorola-razr-v3x"
+review_status = "lineage-reference"
+
+[[builds]]
+archive = "Stalker_en_nok6111.jar"
+sha256 = "71bf81d526ab721d3dd22b8e0de885632273eb44fc8328e007e8193997634e2d"
+lineage = "m3g"
+language = "en"
+device = "nokia-6111"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_en_nok6230i.jar"
+sha256 = "e5532c96ec71841f864c0d5e010566a378d1fa12248d335371061597c361b95c"
+lineage = "m3g"
+language = "en"
+device = "nokia-6230i"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_en_nok6630.jar"
+sha256 = "b90ab3a18bb0172cf977ba1836c15fdc2d076701773f6f609c5320ef18a847f1"
+lineage = "m3g"
+language = "en"
+device = "nokia-6630"
+review_status = "semantic-reference"
+
+[[builds]]
+archive = "Stalker_en_nok7370.jar"
+sha256 = "e0e641026cd9129a819991e228cd6aaf45e71b021e95ea0374c08f24d494730b"
+lineage = "m3g"
+language = "en"
+device = "nokia-7370"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_en_serm600.jar"
+sha256 = "008d8b2548729a1f3bd8b5207387d363acf31af056f7d9f71e267125f34c31e9"
+lineage = "custom-general"
+language = "en"
+device = "sony-ericsson-m600"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_ru_SerK300.jar"
+sha256 = "47bb1c8ce592ee1adeb7f62b7e64d8236e0a2af197c34917346773e9e0369136"
+lineage = "custom-se"
+language = "ru"
+device = "sony-ericsson-k300"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_ru_SerK500.jar"
+sha256 = "decc9bb453ad03426739bff7e84f732ad13fc895b59aba0ddde99ea2bd540dd7"
+lineage = "custom-se"
+language = "ru"
+device = "sony-ericsson-k500"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_ru_SerK700.jar"
+sha256 = "a69a922270434a8800656e8c8e3ef48918cad7aabac441dbeb8a8f168c94bce4"
+lineage = "custom-se"
+language = "ru"
+device = "sony-ericsson-k700"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_ru_SerK750.jar"
+sha256 = "9019e57ad4bc646ce7ed24b8505808953bd4a77da0e363b3be5fa7a57ee37907"
+lineage = "custom-se"
+language = "ru"
+device = "sony-ericsson-k750"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_ru_SerS700.jar"
+sha256 = "248ca33067c1b7ebeaf35b9c6a7145d269df6e3aeaa9ec227d61c6c16a95c503"
+lineage = "custom-se"
+language = "ru"
+device = "sony-ericsson-s700"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_ru_lgc1100.jar"
+sha256 = "24aedd3edb49fccb87bbc36872b73a7402ad9f9354a6e66915e3d7600f10b247"
+lineage = "custom-low"
+language = "ru"
+device = "lg-c1100"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_ru_lgm4410.jar"
+sha256 = "7880ff70f07c50be7e4a6f16626d949ca0bd74b16d6f66a004ca60da192c2e91"
+lineage = "custom-general"
+language = "ru"
+device = "lg-m4410"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_ru_mote1000.jar"
+sha256 = "6aa10a76569a0b0f7cfa9ff8dd54cd0e28039f69bdfd442befc62fba09d995f6"
+lineage = "custom-general"
+language = "ru"
+device = "motorola-e1000"
+review_status = "intentional-alias"
+
+[[builds]]
+archive = "Stalker_ru_motl6.jar"
+sha256 = "a9b3d693922e4684ec8dc6c8ef3345972e1cf125d859c0e87cf13a47f97d9226"
+lineage = "custom-general"
+language = "ru"
+device = "motorola-l6"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_ru_motrazrv3x.jar"
+sha256 = "6aa10a76569a0b0f7cfa9ff8dd54cd0e28039f69bdfd442befc62fba09d995f6"
+lineage = "custom-general"
+language = "ru"
+device = "motorola-razr-v3x"
+review_status = "intentional-alias"
+
+[[builds]]
+archive = "Stalker_ru_nok6111.jar"
+sha256 = "f98db396223b9f9743c6669d8af171f58fae87180e2d456af84092607757856b"
+lineage = "m3g"
+language = "ru"
+device = "nokia-6111"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_ru_nok6230i.jar"
+sha256 = "766c3765669d0fb278f664113520cfea7b6575d52ae14a475ac3b42a93082ba0"
+lineage = "m3g"
+language = "ru"
+device = "nokia-6230i"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_ru_nok6630.jar"
+sha256 = "81d4f0b189e0ec167e7df0d772b9de08eff16f1812dfe305c66943de794a932f"
+lineage = "m3g"
+language = "ru"
+device = "nokia-6630"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_ru_nok7370.jar"
+sha256 = "7f2f5cc0d6ac283a395da5fe624e0a0bf0982d3e58932ca4fd9e6b47db3f80bb"
+lineage = "m3g"
+language = "ru"
+device = "nokia-7370"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_ru_noke50.zip::Stalker_ru_noke50.jar"
+sha256 = "a964fbc4aa46739c4af994a81bbf02b05a36515430da222220e92a95cd3a63d3"
+lineage = "m3g"
+language = "ru"
+device = "nokia-e50"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_ru_noke60.zip::Stalker_ru_noke60.jar"
+sha256 = "5a7cb826ee27721c3e1241f3d4cc430dfa9920b13a8c93bad22ffbf4943b31cb"
+lineage = "m3g"
+language = "ru"
+device = "nokia-e60"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_ru_noke61.jar"
+sha256 = "75e5788a32908fb6cd7b1d9ce46c7378dba79bfc0515ed6806648d7d87fd4056"
+lineage = "m3g"
+language = "ru"
+device = "nokia-e61"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_ru_nokn70.jar"
+sha256 = "6cee6edeff457c3ee89339e148ca02b07b2e84e789c0fe457560ab1ac80346c9"
+lineage = "m3g"
+language = "ru"
+device = "nokia-n70"
+review_status = "canonical-baseline"
+
+[[builds]]
+archive = "Stalker_ru_samz140v.jar"
+sha256 = "8c21a9c6338d1293130b90c3f45056544841bd5c7b6218bdb870d055d01e78ca"
+lineage = "m3g"
+language = "ru"
+device = "samsung-z140v"
+review_status = "fingerprinted"
+
+[[builds]]
+archive = "Stalker_ru_serm600.jar"
+sha256 = "86d6825773bf4869cc31044fa63edb9cb390f6cecacf20d5a7998b2e9cbfce0b"
+lineage = "custom-general"
+language = "ru"
+device = "sony-ericsson-m600"
+review_status = "fingerprinted"

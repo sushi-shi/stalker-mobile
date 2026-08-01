@@ -1,0 +1,158 @@
+---
+interface Props { src: string; preview: string; alt: string }
+const { src, preview, alt } = Astro.props;
+---
+<section class="map-viewer" data-map-viewer data-map-src={src}>
+  <div class="map-toolbar" aria-label="Map controls">
+    <button type="button" data-map-action="reset">frame</button>
+    <button type="button" data-map-layer="routes" aria-pressed="true">routes</button>
+    <button type="button" data-map-layer="objects" aria-pressed="true">objects</button>
+    <button type="button" data-map-layer="enemies" aria-pressed="true">enemies</button>
+    <output data-map-readout>loading map…</output>
+  </div>
+  <div class="map-stage">
+    <img src={preview} alt={alt} class="map-fallback" />
+    <canvas aria-label={alt}></canvas>
+  </div>
+</section>
+
+<script>
+  interface PositionRecord { position: [number, number, number] }
+  interface LevelMap {
+    bounds: { minimum: [number, number, number]; maximum: [number, number, number] };
+    object_registry: null | {
+      definitions: Array<{ index: number; model: string; texture: string }>;
+    };
+    sections: Array<{
+      index: number;
+      anchor: [number, number, number];
+      viewpoints: Array<PositionRecord & { destination_section_index: number | null }>;
+      transition_paths: PositionRecord[];
+      instances: Array<PositionRecord & { kind: "scenery" | "light" | "oriented_prop" | "interactive"; object_index: number | null }>;
+      enemies: Array<PositionRecord & { alternate_positions: [[number, number, number], [number, number, number]]; archetype: number }>;
+    }>;
+  }
+
+  function initializeMapViewer(host: HTMLElement) {
+    if (host.dataset.ready) return;
+    host.dataset.ready = "true";
+    const canvas = host.querySelector<HTMLCanvasElement>("canvas");
+    const stage = host.querySelector<HTMLElement>(".map-stage");
+    const readout = host.querySelector<HTMLOutputElement>("[data-map-readout]");
+    const mapSrc = host.dataset.mapSrc;
+    if (!canvas || !stage || !readout || !mapSrc) return;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    const layers = { routes: true, objects: true, enemies: true };
+    let map: LevelMap | null = null;
+    let zoom = 1;
+    let pan = [0, 0];
+    let dragging = false;
+    let previous = [0, 0];
+    let markers: Array<{ x: number; y: number; label: string }> = [];
+
+    const objectName = (index: number | null) => {
+      if (index === null) return "object —";
+      const definition = map?.object_registry?.definitions[index];
+      if (!definition) return `object ${index}`;
+      const name = [definition.model, definition.texture]
+        .find((candidate) => candidate && candidate !== "none" && candidate !== "*") ?? "placeholder";
+      return `object ${index} · ${name}`;
+    };
+
+    const dimensions = () => {
+      const rectangle = stage.getBoundingClientRect();
+      return { width: Math.max(1, rectangle.width), height: Math.max(1, rectangle.height) };
+    };
+    const projection = () => {
+      const { width, height } = dimensions();
+      const minimum = map!.bounds.minimum;
+      const maximum = map!.bounds.maximum;
+      const spanX = Math.max(1, maximum[0] - minimum[0]);
+      const spanZ = Math.max(1, maximum[2] - minimum[2]);
+      const scale = Math.min((width - 64) / spanX, (height - 64) / spanZ) * zoom;
+      const centerX = (minimum[0] + maximum[0]) / 2;
+      const centerZ = (minimum[2] + maximum[2]) / 2;
+      return (position: [number, number, number]) => [
+        width / 2 + (position[0] - centerX) * scale + pan[0],
+        height / 2 - (position[2] - centerZ) * scale + pan[1],
+      ] as [number, number];
+    };
+    const dot = (position: [number, number, number], radius: number, color: string, label: string) => {
+      const [x, y] = projection()(position);
+      context.beginPath(); context.arc(x, y, radius, 0, Math.PI * 2); context.fillStyle = color; context.fill();
+      markers.push({ x, y, label });
+    };
+    const line = (from: [number, number, number], to: [number, number, number], color: string, dashed = false) => {
+      const project = projection();
+      const [x1, y1] = project(from); const [x2, y2] = project(to);
+      context.beginPath(); context.setLineDash(dashed ? [5, 5] : []); context.moveTo(x1, y1); context.lineTo(x2, y2);
+      context.strokeStyle = color; context.lineWidth = 1; context.stroke(); context.setLineDash([]);
+    };
+    const draw = () => {
+      if (!map) return;
+      const { width, height } = dimensions();
+      const ratio = Math.min(2, window.devicePixelRatio || 1);
+      if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
+        canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
+      }
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      context.clearRect(0, 0, width, height);
+      context.fillStyle = "#101412"; context.fillRect(0, 0, width, height);
+      markers = [];
+      if (layers.routes) {
+        for (const section of map.sections) for (const viewpoint of section.viewpoints) {
+          const destination = viewpoint.destination_section_index === null ? null : map.sections[viewpoint.destination_section_index];
+          if (destination) line(viewpoint.position, destination.anchor, "#566b6d", true);
+        }
+      }
+      for (const section of map.sections) {
+        if (layers.routes) {
+          for (const path of section.transition_paths) dot(path.position, 2, "#49a2ad", `section ${section.index + 1} transition path`);
+          for (const viewpoint of section.viewpoints) dot(viewpoint.position, 3.5, "#58b9ca", `section ${section.index + 1} viewpoint`);
+        }
+        if (layers.objects) for (const instance of section.instances) {
+          const style = {
+            scenery: [1.8, "#89918d"], light: [3, "#e2ae35"], oriented_prop: [2.5, "#b18a5a"], interactive: [3.2, "#aa7fbd"],
+          }[instance.kind] as [number, string];
+          dot(instance.position, style[0], style[1], `section ${section.index + 1} ${instance.kind.replaceAll("_", " ")} · ${objectName(instance.object_index)}`);
+        }
+        if (layers.enemies) for (const enemy of section.enemies) {
+          for (const alternate of enemy.alternate_positions) line(enemy.position, alternate, "#704545");
+          dot(enemy.position, 3.5, "#dc5a54", `section ${section.index + 1} enemy · archetype ${enemy.archetype}`);
+        }
+        dot(section.anchor, 5, "#e8eee9", `section ${section.index + 1} anchor`);
+        const [x, y] = projection()(section.anchor);
+        context.fillStyle = "#e8eee9"; context.font = "11px sans-serif"; context.fillText(String(section.index + 1), x + 8, y - 7);
+      }
+    };
+    const reset = () => {
+      zoom = 1; pan = [0, 0];
+      const definitions = map?.object_registry?.definitions.length ?? 0;
+      readout.value = `${map?.sections.length ?? 0} sections · ${definitions} object definitions`;
+      draw();
+    };
+    host.addEventListener("click", (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button");
+      if (!button) return;
+      if (button.dataset.mapAction === "reset") reset();
+      const layer = button.dataset.mapLayer as keyof typeof layers | undefined;
+      if (layer) { layers[layer] = !layers[layer]; button.setAttribute("aria-pressed", String(layers[layer])); draw(); }
+    });
+    canvas.addEventListener("wheel", (event) => { event.preventDefault(); zoom = Math.min(20, Math.max(0.2, zoom * Math.exp(-event.deltaY * 0.001))); draw(); }, { passive: false });
+    canvas.addEventListener("pointerdown", (event) => { dragging = true; previous = [event.clientX, event.clientY]; canvas.setPointerCapture(event.pointerId); });
+    canvas.addEventListener("pointermove", (event) => {
+      if (dragging) { pan[0] += event.clientX - previous[0]; pan[1] += event.clientY - previous[1]; previous = [event.clientX, event.clientY]; draw(); return; }
+      const rectangle = canvas.getBoundingClientRect(); const x = event.clientX - rectangle.left; const y = event.clientY - rectangle.top;
+      const nearest = markers.map((marker) => ({ marker, distance: Math.hypot(marker.x - x, marker.y - y) })).sort((a, b) => a.distance - b.distance)[0];
+      readout.value = nearest && nearest.distance <= 10 ? nearest.marker.label : `${map?.sections.length ?? 0} sections`;
+    });
+    canvas.addEventListener("pointerup", () => { dragging = false; });
+    canvas.addEventListener("pointercancel", () => { dragging = false; });
+    new ResizeObserver(draw).observe(stage);
+    fetch(mapSrc).then((response) => { if (!response.ok) throw new Error(`map request failed: ${response.status}`); return response.json(); }).then((value: LevelMap) => {
+      map = value; host.querySelector(".map-fallback")?.remove(); reset();
+    }).catch((error) => { readout.value = error instanceof Error ? error.message : String(error); });
+  }
+  document.querySelectorAll<HTMLElement>("[data-map-viewer]").forEach(initializeMapViewer);
+</script>

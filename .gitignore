@@ -1,0 +1,13 @@
+# Keep bulk data out of git — this also keeps it out of /nix/store:
+# a git-backed flake only copies *tracked* files into the store on evaluation.
+/originals/
+/reference/
+/port/target/
+/web/node_modules/
+/web/dist/
+/web/public/
+/temp/
+result
+result-*
+.direnv/
+.nix-gc-roots/

@@ -1,0 +1,430 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import StatusBadge from "../../components/StatusBadge.astro";
+import TextureViewer from "../../components/TextureViewer.astro";
+import MapViewer from "../../components/MapViewer.astro";
+import { assetUrl, displayName, formatBytes, loadCatalog } from "../../lib/catalog";
+import type { ResourceRecord } from "../../lib/types";
+
+export function getStaticPaths() {
+  const exhibits = loadCatalog().resources.filter((resource) =>
+    resource.render_status !== "metadata_only" || resource.kind.startsWith("model/"),
+  );
+  return exhibits.map((resource, index) => ({
+    params: { sha: resource.sha256 },
+    props: { resource, previous: exhibits.at(index - 1) ?? exhibits.at(-1), next: exhibits.at(index + 1) ?? exhibits[0] },
+  }));
+}
+interface Props { resource: ResourceRecord; previous: ResourceRecord; next: ResourceRecord }
+const { resource, previous, next } = Astro.props;
+const base = import.meta.env.BASE_URL;
+const name = displayName(resource);
+const preview = assetUrl(resource.preview_url, base);
+const playableAudioKinds = new Set(["audio/ogg", "audio/mpeg", "audio/wav"]);
+const audio = resource.derivatives.filter((asset) => playableAudioKinds.has(asset.kind));
+const images = resource.derivatives.filter((asset) => asset.kind === "image/png");
+const snapshot = images.find((image) => image.id.includes(":snapshot-set-0.png")) ?? images[0];
+const m3g = resource.analysis?.format === "m3g" ? resource.analysis : null;
+const mascot = resource.analysis?.format === "mascot_mbac" ? resource.analysis : null;
+const smaf = resource.analysis?.format === "smaf" ? resource.analysis : null;
+const level = resource.analysis?.format === "level" ? resource.analysis : null;
+const sceneAsset = resource.derivatives.find((asset) => asset.kind === "application/vnd.stalker.scene+json");
+const mapAsset = resource.derivatives.find((asset) => asset.kind === "application/vnd.stalker.map+json");
+const mapPreview = resource.derivatives.find((asset) => asset.kind === "image/svg+xml");
+const interactiveScene = resource.kind === "custom/z1" || Boolean(sceneAsset);
+const viewerSource = resource.kind === "model/mascot-mbac" ? sceneAsset?.url : resource.blob_url;
+const textureSets = resource.texture_sets.map((set) => ({
+  ...set,
+  textures: set.textures.map((texture) => ({ ...texture, url: assetUrl(texture.url, base) })),
+}));
+const placementSets = resource.level_object_sets
+  .filter((set) => set.placement_url)
+  .map((set) => ({ ...set, placement_url: assetUrl(set.placement_url, base) }));
+---
+<Layout title={`${name} · Museum`} immersive>
+  <div class="museum-shell">
+    <section class="museum-stage">
+      {resource.kind.startsWith("image/") && preview ? (
+        <TextureViewer src={preview} alt={`Texture ${name}`} />
+      ) : level && mapAsset && mapPreview ? (
+        placementSets.length ? (
+          <div class="level-exhibit" data-level-exhibit data-placement-sets={JSON.stringify(placementSets)} data-wasm={`${base}wasm/stalker-web/stalker_web.js`} data-base={base}>
+            <div class="level-map-stage" data-level-map-stage>
+              <MapViewer src={assetUrl(mapAsset.url, base)!} preview={assetUrl(mapPreview.url, base)!} alt={`Recovered map for ${name}`} />
+            </div>
+            <div class="rust-viewer" data-level-scene-stage hidden>
+              <canvas aria-label={`Assembled 3D room viewer for ${name}`}></canvas>
+              <div class="viewer-loading" data-level-loading>selecting exact room assets…</div>
+              <div class="viewer-toolbar" aria-label="Assembled room controls">
+                <button type="button" data-level-camera="orbit" aria-pressed="true">orbit</button>
+                <button type="button" data-level-camera="fly" aria-pressed="false">fly</button>
+                <button type="button" data-level-camera="reset">frame</button>
+                <button type="button" data-level-back-faces aria-pressed="true">back faces</button>
+                <label class="texture-set-control">
+                  build
+                  <select data-level-set aria-label="Build resource variant">
+                    {placementSets.map((set) => <option value={set.id}>{set.archives[0]}{set.archives.length > 1 ? ` +${set.archives.length - 1}` : ""}</option>)}
+                  </select>
+                </label>
+                <label class="texture-set-control">
+                  room
+                  <select data-level-section aria-label="Level section"></select>
+                </label>
+              </div>
+            </div>
+            <div class="viewer-toolbar level-mode-toolbar" aria-label="Level view">
+              <button type="button" data-level-mode="map" aria-pressed="true">map</button>
+              <button type="button" data-level-mode="scene" aria-pressed="false">3D room</button>
+            </div>
+          </div>
+        ) : (
+          <MapViewer src={assetUrl(mapAsset.url, base)!} preview={assetUrl(mapPreview.url, base)!} alt={`Recovered map for ${name}`} />
+        )
+      ) : resource.kind.startsWith("audio/") && audio.length ? (
+        <div class="audio-exhibit"><div class="audio-exhibit-inner"><div class="audio-disc" aria-hidden="true"></div><audio controls preload="metadata">{audio.map((asset) => <source src={assetUrl(asset.url, base)!} type={asset.kind} />)}</audio></div></div>
+      ) : interactiveScene ? (
+        <div
+          class="rust-viewer"
+          data-rust-viewer
+          data-resource={resource.sha256}
+          data-blob={assetUrl(viewerSource ?? null, base)}
+          data-wasm={`${base}wasm/stalker-web/stalker_web.js`}
+          data-format={resource.kind === "model/m3g" ? "m3g" : resource.kind === "model/mascot-mbac" ? "scene" : "z1"}
+          data-texture-sets={JSON.stringify(textureSets)}
+        >
+          {snapshot && <img class="viewer-fallback" src={assetUrl(snapshot.url, base)!} alt={`Native reference snapshot for ${name}`} />}
+          <canvas aria-label={`3D viewer for ${name}`}></canvas>
+          <div class="viewer-loading" data-viewer-loading>loading Rust/WASM renderer…</div>
+          <div class="viewer-toolbar" aria-label="3D camera controls">
+            <button type="button" data-camera="orbit" aria-pressed="true">orbit</button>
+            <button type="button" data-camera="fly" aria-pressed="false">fly</button>
+            <button type="button" data-camera="reset">frame</button>
+            <button type="button" data-back-faces aria-pressed="true" title="Show surfaces from both sides for free-camera inspection">back faces</button>
+            {sceneAsset && (
+              <div class="animation-controls" data-animation-controls hidden>
+                <button type="button" data-animation-toggle aria-pressed="true">pause</button>
+                <label>
+                  animation
+                  <input data-animation-time type="range" min="0" step="10" value="0" aria-label="Animation time" />
+                </label>
+              </div>
+            )}
+            {textureSets.length > 1 && (
+              <label class="texture-set-control">
+                textures
+                <select data-texture-set aria-label="Texture variant">
+                  {textureSets.map((set) => (
+                    <option value={set.id}>{set.archives[0]}{set.archives.length > 1 ? ` +${set.archives.length - 1}` : ""}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+        </div>
+      ) : images.length ? (
+        <div class="derivative-grid">{images.map((image) => <figure><img src={assetUrl(image.url, base)!} alt={image.label} /><figcaption>{image.label}</figcaption></figure>)}</div>
+      ) : (
+        <div class="empty-exhibit"><div><strong>{m3g ? "M3G object graph recovered" : "Format research in progress"}</strong><br />{m3g ? `${m3g.object_count} validated objects; visual scene conversion is pending.` : "This artifact is cataloged but not yet renderable."}</div></div>
+      )}
+    </section>
+    <aside class="museum-panel">
+      <div class="eyebrow">{resource.kind} · {formatBytes(resource.size)}</div>
+      <h1>{name}</h1>
+      <StatusBadge status={resource.render_status} />
+      <dl class="metadata">
+        <dt>hash</dt><dd>{resource.sha256.slice(0, 16)}…</dd>
+        <dt>found in</dt><dd>{resource.occurrences.length} build occurrence{resource.occurrences.length === 1 ? "" : "s"}</dd>
+        <dt>path</dt><dd>{resource.occurrences[0]?.path ?? "—"}</dd>
+        {resource.texture_sets.length > 0 && <><dt>texture sets</dt><dd>{resource.texture_sets.length} device variant{resource.texture_sets.length === 1 ? "" : "s"}</dd></>}
+        {m3g && <><dt>M3G version</dt><dd>{m3g.major_version}.{m3g.minor_version}</dd><dt>objects</dt><dd>{m3g.object_count} across {m3g.sections.length} sections</dd><dt>animation</dt><dd>{m3g.animation_track_count ? `${m3g.animation_track_count} tracks · ${m3g.animation_duration_ms} ms · ${m3g.animated_mesh_count} animated meshes` : "none"}</dd><dt>skinned meshes</dt><dd>{m3g.skinned_mesh_count}</dd><dt>references</dt><dd>{m3g.external_references.length ? m3g.external_references.join(", ") : "none"}</dd></>}
+        {mascot && <><dt>Mascot version</dt><dd>{mascot.version}</dd><dt>geometry</dt><dd>{mascot.vertex_count} vertices · {mascot.textured_polygon_count + mascot.colored_polygon_count} polygons</dd><dt>skeleton</dt><dd>{mascot.bone_count} bone{mascot.bone_count === 1 ? "" : "s"}</dd><dt>patterns</dt><dd>{mascot.pattern_count}</dd></>}
+        {smaf && <><dt>SMAF tracks</dt><dd>{smaf.tracks.length}</dd><dt>events</dt><dd>{smaf.event_count} · {smaf.note_count} notes</dd><dt>duration</dt><dd>{smaf.duration_ms === null ? "—" : `${(smaf.duration_ms / 1000).toFixed(3)} s`}</dd><dt>playback</dt><dd>approximate MIDI transcription</dd></>}
+        {level && <><dt>sections</dt><dd>{level.section_count}</dd><dt>viewpoints</dt><dd>{level.viewpoint_count}</dd><dt>placed records</dt><dd>{level.scenery_count + level.light_count + level.oriented_prop_count + level.interactive_count}</dd><dt>resolved objects</dt><dd>{level.referenced_object_count} of {level.object_definition_count} definitions</dd><dt>resource variants</dt><dd>{resource.level_object_sets.length}</dd><dt>enemies</dt><dd>{level.enemy_count}</dd></>}
+      </dl>
+      {smaf && <p>{smaf.approximation_notice}</p>}
+      <p><a href={`${base}archive/resources/${resource.sha256}/`}>open encyclopedia entry</a></p>
+      <div class="museum-nav">
+        <a href={`${base}museum/${previous.sha256}/`} rel="prev">← previous</a>
+        <a href={`${base}museum/${next.sha256}/`} rel="next">next →</a>
+      </div>
+      <p class="eyebrow">{level ? "Level: map pan/zoom · 3D room orbit/fly · choose exact build and section" : "Keyboard: ←/→ exhibits · F frame · R reset · K controls"}</p>
+    </aside>
+  </div>
+</Layout>
+
+<script is:inline>
+  const levelExhibit = document.querySelector("[data-level-exhibit]");
+  if (levelExhibit) {
+    const mapStage = levelExhibit.querySelector("[data-level-map-stage]");
+    const sceneStage = levelExhibit.querySelector("[data-level-scene-stage]");
+    const canvas = sceneStage.querySelector("canvas");
+    const loading = sceneStage.querySelector("[data-level-loading]");
+    const setSelector = sceneStage.querySelector("[data-level-set]");
+    const sectionSelector = sceneStage.querySelector("[data-level-section]");
+    const modeButtons = levelExhibit.querySelectorAll("[data-level-mode]");
+    const placementSets = JSON.parse(levelExhibit.dataset.placementSets || "[]");
+    const parameters = new URL(window.location.href).searchParams;
+    let levelStarted = false;
+    const setMode = (mode) => {
+      const scene = mode === "scene";
+      mapStage.hidden = scene;
+      sceneStage.hidden = !scene;
+      modeButtons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.levelMode === mode)));
+    };
+    const fetchLevelAsset = async (url, label) => {
+      const normalized = url.startsWith("generated/") ? `${levelExhibit.dataset.base}${url}` : url;
+      const resolved = new URL(normalized, window.location.origin);
+      const response = await fetch(resolved);
+      if (!response.ok) throw new Error(`${label} request failed: ${response.status} (${resolved.href})`);
+      return response;
+    };
+    const loadLevelScene = async () => {
+      if (levelStarted) return;
+      levelStarted = true;
+      setMode("scene");
+      try {
+        const requestedSet = parameters.get("objects");
+        const selectedSet = placementSets.find((set) => set.id === requestedSet) || placementSets[0];
+        if (!selectedSet?.placement_url) throw new Error("no build-bound placement manifest is available");
+        setSelector.value = selectedSet.id;
+        loading.textContent = "loading placement graph…";
+        const manifestResponse = await fetchLevelAsset(selectedSet.placement_url, "placement manifest");
+        const manifestBuffer = await manifestResponse.arrayBuffer();
+        const manifest = JSON.parse(new TextDecoder().decode(manifestBuffer));
+        sectionSelector.replaceChildren(...manifest.sections.map((section) => {
+          const option = document.createElement("option");
+          option.value = String(section.index);
+          option.textContent = `section ${section.index + 1}`;
+          return option;
+        }));
+        const requestedSection = Number(parameters.get("section"));
+        const selectedSection = manifest.sections.some((section) => section.index === requestedSection)
+          ? requestedSection
+          : manifest.sections[0]?.index;
+        if (selectedSection === undefined) throw new Error("placement manifest contains no sections");
+        sectionSelector.value = String(selectedSection);
+        const section = manifest.sections.find((entry) => entry.index === selectedSection);
+        const assets = new Map();
+        const spriteTextures = new Map();
+        const supportedModelKinds = new Set(["custom/z1", "model/m3g", "model/mascot-mbac"]);
+        for (const instance of section.instances) {
+          if (instance.sprite && instance.texture?.sha256 && instance.texture?.asset_url) {
+            if (!spriteTextures.has(instance.texture.sha256)) {
+              spriteTextures.set(instance.texture.sha256, instance.texture);
+            }
+            continue;
+          }
+          if (
+            !instance.transform
+            || !instance.model?.sha256
+            || !instance.model?.asset_url
+            || !supportedModelKinds.has(instance.model.kind)
+          ) continue;
+          const textureHash = instance.texture?.sha256 || "";
+          const key = `${instance.model.sha256}:${textureHash}`;
+          if (!assets.has(key)) assets.set(key, { model: instance.model, texture: instance.texture });
+        }
+        loading.textContent = `loading ${assets.size} exact model/texture pair${assets.size === 1 ? "" : "s"} and ${spriteTextures.size} sprite texture${spriteTextures.size === 1 ? "" : "s"}…`;
+        const loaded = await Promise.all([...assets.values()].map(async ({ model, texture }) => {
+          const modelResponse = await fetchLevelAsset(model.asset_url, `model ${model.name}`);
+          const textureImage = texture?.asset_url
+            ? await createImageBitmap(await (await fetchLevelAsset(texture.asset_url, `texture ${texture.name}`)).blob())
+            : undefined;
+          const format = model.asset_url.endsWith("scene-v1.json")
+            ? "scene"
+            : model.kind === "custom/z1"
+              ? "z1"
+              : model.kind === "model/m3g"
+                ? "m3g"
+                : "scene";
+          return {
+            modelHash: model.sha256,
+            textureHash: texture?.sha256 || "",
+            format,
+            data: new Uint8Array(await modelResponse.arrayBuffer()),
+            textureImage,
+          };
+        }));
+        const loadedSprites = await Promise.all([...spriteTextures.entries()].map(async ([textureHash, texture]) => ({
+          textureHash,
+          textureImage: await createImageBitmap(
+            await (await fetchLevelAsset(texture.asset_url, `sprite texture ${texture.name}`)).blob(),
+          ),
+        })));
+        loading.textContent = "assembling recovered room pose in Rust/WASM…";
+        const module = await import(levelExhibit.dataset.wasm);
+        await module.default();
+        const viewer = await module.start_level_scene_viewer_json(
+          canvas,
+          new Uint8Array(manifestBuffer),
+          selectedSection,
+          loaded.map((asset) => asset.modelHash),
+          loaded.map((asset) => asset.textureHash),
+          loaded.map((asset) => asset.format),
+          loaded.map((asset) => asset.data),
+          loaded.map((asset) => asset.textureImage),
+          loadedSprites.map((asset) => asset.textureHash),
+          loadedSprites.map((asset) => asset.textureImage),
+        );
+        loading.remove();
+        sceneStage.querySelectorAll("[data-level-camera]").forEach((button) => {
+          button.addEventListener("click", () => {
+            const action = button.dataset.levelCamera;
+            if (action === "reset") viewer.reset_camera();
+            else {
+              viewer.set_camera_mode(action);
+              sceneStage.querySelectorAll("[data-level-camera]:not([data-level-camera=reset])").forEach((item) =>
+                item.setAttribute("aria-pressed", String(item === button)),
+              );
+            }
+          });
+        });
+        const backFaces = sceneStage.querySelector("[data-level-back-faces]");
+        backFaces?.addEventListener("click", () => {
+          const show = backFaces.getAttribute("aria-pressed") !== "true";
+          viewer.set_show_back_faces(show);
+          backFaces.setAttribute("aria-pressed", String(show));
+        });
+      } catch (error) {
+        levelStarted = false;
+        loading.textContent = `viewer error: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    };
+    modeButtons.forEach((button) => button.addEventListener("click", () => {
+      if (button.dataset.levelMode === "scene") {
+        const url = new URL(window.location.href);
+        url.searchParams.set("view", "3d");
+        history.replaceState(null, "", url);
+        loadLevelScene();
+      } else {
+        setMode("map");
+        const url = new URL(window.location.href);
+        url.searchParams.delete("view");
+        history.replaceState(null, "", url);
+      }
+    }));
+    setSelector.addEventListener("change", () => {
+      const url = new URL(window.location.href);
+      url.searchParams.set("view", "3d");
+      url.searchParams.set("objects", setSelector.value);
+      url.searchParams.set("section", "0");
+      window.location.href = url.href;
+    });
+    sectionSelector.addEventListener("change", () => {
+      const url = new URL(window.location.href);
+      url.searchParams.set("view", "3d");
+      url.searchParams.set("objects", setSelector.value);
+      url.searchParams.set("section", sectionSelector.value);
+      window.location.href = url.href;
+    });
+    if (parameters.get("view") === "3d") loadLevelScene();
+    else setMode("map");
+  }
+
+  const viewerHost = document.querySelector("[data-rust-viewer]");
+  if (viewerHost) {
+    const loading = viewerHost.querySelector("[data-viewer-loading]");
+    const canvas = viewerHost.querySelector("canvas");
+    const fetchAsset = async (url, label) => {
+      const resolved = new URL(url, `${window.location.origin}/`);
+      let response;
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        response = await fetch(resolved);
+        if (response.ok) return response;
+        if (response.status !== 404 || attempt === 5) break;
+        await new Promise((resolve) => window.setTimeout(resolve, 100 * 2 ** attempt));
+      }
+      throw new Error(`${label} request failed: ${response?.status ?? "network error"} (${resolved.href})`);
+    };
+    const loadViewer = async () => {
+      try {
+        const module = await import(viewerHost.dataset.wasm);
+        await module.default();
+        const textureSets = JSON.parse(viewerHost.dataset.textureSets || "[]");
+        const requestedSet = new URL(window.location.href).searchParams.get("textures");
+        const selectedSet = textureSets.find((set) => set.id === requestedSet) || textureSets[0];
+        const selector = viewerHost.querySelector("[data-texture-set]");
+        if (selector && selectedSet) selector.value = selectedSet.id;
+        const textureImages = [];
+        await Promise.all((selectedSet?.textures || []).map(async (texture) => {
+          if (!texture.url) return;
+          const response = await fetchAsset(texture.url, `texture ${texture.name}`);
+          textureImages[texture.material_index] = await createImageBitmap(await response.blob());
+        }));
+        const response = await fetchAsset(viewerHost.dataset.blob, "resource");
+        const startViewer = viewerHost.dataset.format === "m3g"
+          ? module.start_m3g_viewer
+          : viewerHost.dataset.format === "scene"
+            ? module.start_scene_viewer_json
+            : module.start_z1_viewer;
+        const viewer = await startViewer(
+          canvas,
+          new Uint8Array(await response.arrayBuffer()),
+          textureImages,
+        );
+        loading?.remove();
+        viewerHost.querySelector(".viewer-fallback")?.remove();
+        selector?.addEventListener("change", () => {
+          const url = new URL(window.location.href);
+          url.searchParams.set("textures", selector.value);
+          window.location.href = url.href;
+        });
+        viewerHost.querySelectorAll("[data-camera]").forEach((button) => {
+          button.addEventListener("click", () => {
+            const action = button.dataset.camera;
+            if (action === "reset") viewer.reset_camera();
+            else {
+              viewer.set_camera_mode(action);
+              viewerHost.querySelectorAll("[data-camera]:not([data-camera=reset])").forEach((item) =>
+                item.setAttribute("aria-pressed", String(item === button)),
+              );
+            }
+          });
+        });
+        const backFaces = viewerHost.querySelector("[data-back-faces]");
+        backFaces?.addEventListener("click", () => {
+          const show = backFaces.getAttribute("aria-pressed") !== "true";
+          viewer.set_show_back_faces(show);
+          backFaces.setAttribute("aria-pressed", String(show));
+        });
+        const animationControls = viewerHost.querySelector("[data-animation-controls]");
+        const animationToggle = viewerHost.querySelector("[data-animation-toggle]");
+        const animationTime = viewerHost.querySelector("[data-animation-time]");
+        const animationDuration = viewer.animation_duration_ms();
+        if (animationControls && animationToggle && animationTime && animationDuration > 0) {
+          animationControls.hidden = false;
+          animationTime.max = String(animationDuration);
+          let playing = true;
+          animationToggle.addEventListener("click", () => {
+            playing = !playing;
+            viewer.set_animation_playing(playing);
+            animationToggle.textContent = playing ? "pause" : "play";
+            animationToggle.setAttribute("aria-pressed", String(playing));
+          });
+          animationTime.addEventListener("input", () => {
+            viewer.set_animation_time_ms(Number(animationTime.value));
+          });
+          const updateAnimationControl = () => {
+            if (playing && !animationTime.matches(":active")) {
+              animationTime.value = String(viewer.animation_time_ms());
+            }
+            window.requestAnimationFrame(updateAnimationControl);
+          };
+          window.requestAnimationFrame(updateAnimationControl);
+        }
+      } catch (error) {
+        if (loading) loading.textContent = `viewer error: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    };
+    loadViewer();
+  }
+
+  const links = {
+    ArrowLeft: document.querySelector('a[rel="prev"]')?.href,
+    ArrowRight: document.querySelector('a[rel="next"]')?.href,
+  };
+  window.addEventListener("keydown", (event) => {
+    const destination = links[event.key];
+    if (destination && !(event.target instanceof HTMLInputElement)) window.location.href = destination;
+  });
+</script>
