@@ -14,7 +14,7 @@ because MIDP, LCDUI, RMS, MMAPI, and JSR-184 still need replacement runtimes.
 
 ## Start here
 
-Enter the complete development environment with `nix develop path:.`. The
+Enter the complete development environment with `nix develop`. The
 explicit path form also works before this scratch workspace becomes a Git
 repository. Then run:
 

@@ -61,7 +61,7 @@ check:
     cd port && cargo clippy --workspace --all-targets -- -D warnings
     cd port && cargo check -p stalker-web --target wasm32-unknown-unknown
     cd web && pnpm check
-    nix flake check path:. --no-build --all-systems
+    nix flake check --no-build --all-systems
 
 # Compile the shared Rust scene viewer to browser WebAssembly.
 site-wasm:
