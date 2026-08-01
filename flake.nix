@@ -1,7 +1,11 @@
 {
   description = "S.T.A.L.K.E.R. Mobile decompilation, resource analysis, and Linux port environment";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  # Pinned to the rev flake.lock already held; tracking the moving
+  # `nixos-unstable` branch re-downloaded a fresh nixpkgs + rustc/clang/llvm
+  # closure (several GB) on every branch bump. Bump deliberately, together with
+  # the sibling decomp flakes, so the projects share one toolchain closure.
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/1559d3daa3ecc813a650b79375ea61b6741b8746";
 
   outputs =
     { nixpkgs, ... }:
