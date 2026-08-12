@@ -5,6 +5,7 @@ edition = "2021"
 description = "Shared presentation snapshots and cameras for game and museum"
 
 [dependencies]
+glam = "0.30"
 serde = { version = "1", features = ["derive"] }
 stalker-content = { path = "../stalker-content" }
 stalker-engine = { path = "../stalker-engine" }
