@@ -265,11 +265,18 @@ impl HostApp {
         }))
         .map_err(|error| error.to_string())?;
         let capabilities = surface.get_capabilities(&adapter);
+        // The surface must be a NON-sRGB format. The shared JSR-184 shader
+        // samples material textures as raw sRGB-encoded bytes (Rgba8Unorm)
+        // and its output is therefore already display-encoded; browsers only
+        // offer non-sRGB canvas formats, so the museum stores those bytes
+        // verbatim and the checked goldens depend on it. An sRGB swapchain
+        // here would encode a second time and wash the whole level out
+        // (observed live: "ultrabright" against the l0 golden).
         let format = capabilities
             .formats
             .iter()
             .copied()
-            .find(wgpu::TextureFormat::is_srgb)
+            .find(|format| !format.is_srgb())
             .unwrap_or(capabilities.formats[0]);
         let present_mode = capabilities
             .present_modes

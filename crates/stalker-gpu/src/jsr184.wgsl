@@ -156,5 +156,14 @@ fn fragment_main(input: VertexOutput, @builtin(front_facing) front_facing: bool)
             }
         }
     }
-    return vec4<f32>(surface.rgb * input.color.rgb * lit, alpha);
+    // JSR-184 lighting is fixed-function OpenGL 1.3: the accumulated lit
+    // color is clamped to [0, 1] *before* texture modulation, and the
+    // recovered device path does the same (world_render's pack_argb packs the
+    // vertex color to bytes ahead of the rasterizer's texture modulate).
+    // Without this clamp a room whose recovered lights sum past one -- l0
+    // runs ambient 0x959595 at intensity 3 plus two omnis -- multiplies every
+    // texel ABOVE its own value and the level washes out. The museum fallback
+    // rig and all checked goldens stay below 1, so this is exact for them.
+    let lit_clamped = clamp(lit, vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(surface.rgb * input.color.rgb * lit_clamped, alpha);
 }

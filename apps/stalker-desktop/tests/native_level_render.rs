@@ -30,7 +30,9 @@ struct Offscreen {
     height: u32,
 }
 
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+// Non-sRGB, like the browser canvas and the windowed host: the shared shader's
+// output is already display-encoded, and an sRGB target would encode it twice.
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 impl Offscreen {
     fn new(width: u32, height: u32) -> Self {
