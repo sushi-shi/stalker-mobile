@@ -218,6 +218,20 @@ pub struct Material {
     pub use_texture_alpha: bool,
 }
 
+impl Material {
+    /// Identifies the recovered Z1 sky rule: `from_z1` makes exactly the
+    /// threshold-zero materials white-emissive, and the corpus shows that
+    /// combination only on the sky meshes. Sky meshes are room-enclosing
+    /// boxes, so viewers that draw several rooms at once need this identity
+    /// to keep one room's sky from occluding its neighbours.
+    ///
+    /// This is a derived identity, not a stored SceneV1 field; the source
+    /// material facts remain exactly as recovered.
+    pub fn is_sky(&self) -> bool {
+        self.alpha_threshold == 0.0 && self.emissive_color == [1.0; 3]
+    }
+}
+
 fn default_true() -> bool {
     true
 }
@@ -3959,6 +3973,12 @@ mod tests {
                     .materials
                     .iter()
                     .all(|material| material.diffuse_color == [0.8, 0.8, 0.8, 1.0]));
+                // `Material::is_sky` must agree with the emissive rule on the
+                // whole Z1 corpus: the white-emissive materials are exactly
+                // the threshold-zero sky materials, nothing else.
+                for material in &scene.materials {
+                    assert_eq!(material.is_sky(), material.emissive_color == [1.0; 3]);
+                }
                 scene
                     .materials
                     .iter()
@@ -3974,6 +3994,47 @@ mod tests {
                 "6c3c409a3103561aab75c152c10c4b9b64d7820b8472183fc587e94b18a54da7",
             ])
         );
+    }
+
+    /// The sky identity is a Z1 rule; no recovered M3G or Mascot material may
+    /// satisfy it, or a whole-level viewer would hide real geometry when the
+    /// sky layer is toggled off.
+    #[test]
+    fn sky_identity_matches_no_m3g_or_mascot_material() {
+        let database = rusqlite::Connection::open("../../_reference/resources.sqlite3").unwrap();
+        let mut statement = database
+            .prepare(
+                "SELECT sha256, data, kind FROM resources \
+                 WHERE kind IN ('model/m3g', 'model/mascot-mbac') ORDER BY sha256",
+            )
+            .unwrap();
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Vec<u8>>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert!(!rows.is_empty());
+        for (sha256, data, kind) in rows {
+            let scene = if kind == "model/m3g" {
+                from_m3g(&data).unwrap()
+            } else {
+                from_mascot(&data, "texture.bmp", [256, 256], None)
+                    .unwrap_or_else(|error| panic!("{sha256}: {error}"))
+            };
+            for material in &scene.materials {
+                assert!(
+                    !material.is_sky(),
+                    "{kind} {sha256} material {} wrongly matches the Z1 sky identity",
+                    material.name
+                );
+            }
+        }
     }
 
     #[test]
