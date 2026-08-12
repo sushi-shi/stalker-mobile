@@ -1,0 +1,801 @@
+//! Level-scene composition shared by the WASM museum and the native host.
+//!
+//! Extracted from `stalker-web` so both frontends assemble a recovered level
+//! from one exact placement manifest through **one** implementation: every
+//! section's recovered source-node selections, character components, sprites,
+//! and lights are flattened into a single resident scene whose section ranges
+//! stay explicit, so a room switch is a range selection rather than a rebuild.
+//!
+//! The only platform-specific part of that pipeline is *what a decoded texture
+//! is* -- a browser `ImageBitmap` on WASM, decoded RGBA bytes natively -- so
+//! texture handles are a generic parameter `T` carried alongside the assembled
+//! materials in slot order. Everything else (placement math, animation phase
+//! offsets, light adoption, sprite shapes, partition ranges) is computed here.
+
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
+
+use crate::{
+    Bounds, LevelRuntimeProfile, LevelViewpointCameraPose, NodeTransform, ScaledSprite, Scene,
+    SceneError, SceneLight, StaticSceneInstance, UpAxis,
+};
+
+/// Renderer-neutral placement manifest for one recovered level build.
+///
+/// Field names are a serialization contract with the museum site payloads and
+/// the editor bundle; do not rename them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LevelPlacementManifest {
+    pub runtime_profile: LevelRuntimeProfile,
+    #[serde(default)]
+    pub initial_section_index: Option<usize>,
+    #[serde(default)]
+    pub initial_viewpoint_index: Option<usize>,
+    pub sections: Vec<LevelPlacementSection>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LevelPlacementSection {
+    pub index: usize,
+    pub ambient_light_color: u32,
+    pub ambient_light_intensity: f32,
+    pub background_color: u32,
+    #[serde(default)]
+    pub viewpoints: Vec<LevelPlacementViewpoint>,
+    pub instances: Vec<LevelPlacementInstance>,
+    #[serde(default)]
+    pub enemies: Vec<LevelPlacementEnemy>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LevelPlacementViewpoint {
+    pub index: usize,
+    pub camera: LevelViewpointCameraPose,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LevelPlacementInstance {
+    pub object_type: i8,
+    pub render_mode: i8,
+    pub flags: i8,
+    pub model: LevelPlacementResource,
+    pub texture: LevelPlacementResource,
+    #[serde(default)]
+    pub source_user_ids: Vec<u32>,
+    #[serde(default)]
+    pub texture_override_user_ids: Vec<u32>,
+    pub sprite: Option<ScaledSprite>,
+    #[serde(default)]
+    pub animation_time_ms: f32,
+    #[serde(default)]
+    pub character_components: Vec<LevelCharacterComponent>,
+    pub transform: Option<NodeTransform>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LevelPlacementEnemy {
+    pub transform: NodeTransform,
+    pub components: Vec<LevelCharacterComponent>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LevelCharacterComponent {
+    pub model: LevelPlacementResource,
+    pub texture_override: Option<LevelPlacementResource>,
+    #[serde(default)]
+    pub source_user_ids: Vec<u32>,
+    #[serde(default)]
+    pub texture_override_user_ids: Vec<u32>,
+    #[serde(default)]
+    pub animation_time_ms: f32,
+    pub initially_visible: bool,
+}
+
+/// A named archive resource plus the key the asset table is indexed by.
+///
+/// Site-exported manifests key assets by content SHA-256; JAR-backed viewers
+/// key them by exact archive name. Either way the key rides in `sha256`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LevelPlacementResource {
+    pub name: String,
+    pub sha256: Option<String>,
+}
+
+/// One parsed model plus its decoded texture handles, keyed by
+/// `(model_key, texture_key)` in [`assemble_level_scene`]'s asset table.
+///
+/// `material_texture_images` holds one handle per source-scene material in
+/// material order; `texture_override_image` replaces them where the placement
+/// declares an override. `None` handles become the untextured white pixel in
+/// the renderer.
+pub struct LevelModelAsset<T> {
+    pub scene: Rc<Scene>,
+    pub texture_override_image: Option<T>,
+    pub material_texture_images: Vec<Option<T>>,
+}
+
+/// A primitive whose vertices must be re-evaluated from its *source* scene at
+/// its own Java-derived phase offset rather than from the flattened combined
+/// scene.
+#[derive(Clone)]
+pub struct LivePrimitive {
+    pub source_scene: Rc<Scene>,
+    pub source_primitive_index: usize,
+    pub placement: NodeTransform,
+    pub phase_offset_ms: f32,
+}
+
+impl LivePrimitive {
+    pub fn source_time_ms(&self, world_time_ms: f32) -> f32 {
+        world_time_ms + self.phase_offset_ms
+    }
+}
+
+/// Resident ranges of one uploaded level section. A room switch selects these
+/// ranges; it never re-uploads geometry or lights.
+#[derive(Clone, Debug)]
+pub struct LevelSectionPartition {
+    pub index: usize,
+    pub primitive_range: Range<usize>,
+    pub light_range: Range<usize>,
+    pub bounds: Bounds,
+    pub background_color: u32,
+}
+
+pub struct LevelPartitions {
+    pub sections: Vec<LevelSectionPartition>,
+}
+
+impl LevelPartitions {
+    pub fn section(&self, section_index: usize) -> Option<&LevelSectionPartition> {
+        self.sections
+            .iter()
+            .find(|section| section.index == section_index)
+    }
+}
+
+/// Every section of a level flattened into one GPU-ready scene, with the
+/// per-material texture handles in slot order and the section partitions that
+/// make room switching a resident range selection.
+pub struct AssembledLevelScene<T> {
+    pub scene: Scene,
+    pub texture_images: Vec<Option<T>>,
+    pub live_primitives: Vec<Option<LivePrimitive>>,
+    pub partitions: LevelPartitions,
+}
+
+struct LevelSceneSeed {
+    scene: Rc<Scene>,
+    transform: NodeTransform,
+    source_user_ids: Vec<u32>,
+    texture_override: Option<String>,
+    texture_override_user_ids: Vec<u32>,
+    animation_time_ms: f32,
+}
+
+impl LevelSceneSeed {
+    fn is_live(&self) -> bool {
+        self.scene.animation_duration_ms.is_some()
+    }
+
+    fn includes(&self, primitive: &crate::Primitive) -> bool {
+        self.source_user_ids.is_empty()
+            || primitive
+                .source_user_id
+                .is_some_and(|user_id| self.source_user_ids.contains(&user_id))
+    }
+}
+
+struct LevelInstanceDefinition<'a> {
+    model: &'a LevelPlacementResource,
+    texture_override: Option<&'a LevelPlacementResource>,
+    transform: &'a NodeTransform,
+    source_user_ids: &'a [u32],
+    texture_override_user_ids: &'a [u32],
+    animation_time_ms: f32,
+}
+
+fn append_level_model_instance<T: Clone>(
+    scene_seeds: &mut Vec<LevelSceneSeed>,
+    expanded_texture_images: &mut Vec<Option<T>>,
+    assets: &HashMap<(String, String), LevelModelAsset<T>>,
+    definition: LevelInstanceDefinition<'_>,
+) {
+    let Some(model_key) = definition.model.sha256.as_ref() else {
+        return;
+    };
+    let texture_key = definition
+        .texture_override
+        .and_then(|texture| texture.sha256.as_deref())
+        .unwrap_or_default();
+    let Some(asset) = assets.get(&(model_key.clone(), texture_key.to_owned())) else {
+        return;
+    };
+    for material_index in 0..asset.scene.materials.len() {
+        let override_selected = definition.texture_override_user_ids.is_empty()
+            || asset.scene.primitives.iter().any(|primitive| {
+                primitive.material_index == material_index
+                    && primitive.source_user_id.is_some_and(|user_id| {
+                        definition.texture_override_user_ids.contains(&user_id)
+                    })
+            });
+        let image = if !texture_key.is_empty() && override_selected {
+            asset.texture_override_image.clone()
+        } else {
+            asset
+                .material_texture_images
+                .get(material_index)
+                .cloned()
+                .flatten()
+        };
+        expanded_texture_images.push(image);
+    }
+    scene_seeds.push(LevelSceneSeed {
+        scene: Rc::clone(&asset.scene),
+        transform: definition.transform.clone(),
+        source_user_ids: definition.source_user_ids.to_vec(),
+        texture_override: (!texture_key.is_empty()).then(|| texture_key.to_owned()),
+        texture_override_user_ids: definition.texture_override_user_ids.to_vec(),
+        animation_time_ms: definition.animation_time_ms,
+    });
+}
+
+/// One assembled section: its flattened scene, the texture handle for each
+/// material slot, and the live-primitive map for animated sources.
+pub type AssembledLevelSection<T> = (Scene, Vec<Option<T>>, Vec<Option<LivePrimitive>>);
+
+/// Builds one archival room from an exact build-bound placement manifest. It
+/// composes recovered source-node selections, character components, sprites,
+/// and lights while retaining source animation and Java-derived phase offsets.
+/// Dynamic gameplay state is intentionally not simulated.
+pub fn assemble_level_section<T: Clone>(
+    manifest: &LevelPlacementManifest,
+    section_index: usize,
+    assets: &HashMap<(String, String), LevelModelAsset<T>>,
+    sprite_textures: &HashMap<String, T>,
+) -> Result<AssembledLevelSection<T>, SceneError> {
+    let section = manifest
+        .sections
+        .iter()
+        .find(|section| section.index == section_index)
+        .ok_or_else(|| SceneError(format!("level section {section_index} is absent")))?;
+    let mut scene_seeds: Vec<LevelSceneSeed> = Vec::new();
+    let mut texture_images = Vec::new();
+    for instance in &section.instances {
+        if matches!(instance.object_type, 1 | 2) {
+            continue;
+        }
+        let Some(transform) = instance.transform.as_ref() else {
+            continue;
+        };
+        if !instance.character_components.is_empty() {
+            for component in &instance.character_components {
+                if !component.initially_visible {
+                    continue;
+                }
+                append_level_model_instance(
+                    &mut scene_seeds,
+                    &mut texture_images,
+                    assets,
+                    LevelInstanceDefinition {
+                        model: &component.model,
+                        texture_override: component.texture_override.as_ref(),
+                        transform,
+                        source_user_ids: &component.source_user_ids,
+                        texture_override_user_ids: &component.texture_override_user_ids,
+                        animation_time_ms: component.animation_time_ms,
+                    },
+                );
+            }
+            continue;
+        }
+        append_level_model_instance(
+            &mut scene_seeds,
+            &mut texture_images,
+            assets,
+            LevelInstanceDefinition {
+                model: &instance.model,
+                texture_override: Some(&instance.texture),
+                transform,
+                source_user_ids: &instance.source_user_ids,
+                texture_override_user_ids: &instance.texture_override_user_ids,
+                animation_time_ms: instance.animation_time_ms,
+            },
+        );
+    }
+    // The museum shows every recovered spawn in the selected section as an
+    // archival overlay. Runtime visibility still depends on viewpoint/combat
+    // state, which is preserved in the manifest rather than guessed here.
+    for enemy in &section.enemies {
+        for component in &enemy.components {
+            if !component.initially_visible {
+                continue;
+            }
+            append_level_model_instance(
+                &mut scene_seeds,
+                &mut texture_images,
+                assets,
+                LevelInstanceDefinition {
+                    model: &component.model,
+                    texture_override: component.texture_override.as_ref(),
+                    transform: &enemy.transform,
+                    source_user_ids: &component.source_user_ids,
+                    texture_override_user_ids: &component.texture_override_user_ids,
+                    animation_time_ms: component.animation_time_ms,
+                },
+            );
+        }
+    }
+    let scene_instances = scene_seeds
+        .iter()
+        .map(|seed| StaticSceneInstance {
+            scene: &seed.scene,
+            transform: &seed.transform,
+            source_user_ids: (!seed.source_user_ids.is_empty())
+                .then_some(seed.source_user_ids.as_slice()),
+            texture_override: seed.texture_override.as_deref(),
+            texture_override_user_ids: (!seed.texture_override_user_ids.is_empty())
+                .then_some(seed.texture_override_user_ids.as_slice()),
+            time_ms: seed.animation_time_ms,
+            include_invisible_primitives: seed.is_live(),
+        })
+        .collect::<Vec<_>>();
+    let mut scene = if scene_instances.is_empty() {
+        empty_level_scene(manifest.runtime_profile)
+    } else {
+        crate::assemble_static_scene_instances(&scene_instances)?
+    };
+    scene.source_format = match manifest.runtime_profile {
+        LevelRuntimeProfile::Mascot => "stalker-assembled-mascot-level-scene-v2".into(),
+        LevelRuntimeProfile::M3g => "stalker-assembled-m3g-level-scene-v2".into(),
+    };
+    let mut live_primitives = Vec::with_capacity(scene.primitives.len());
+    for seed in &scene_seeds {
+        for (source_primitive_index, primitive) in seed.scene.primitives.iter().enumerate() {
+            if !seed.includes(primitive)
+                || (!seed.is_live()
+                    && !seed
+                        .scene
+                        .primitive_visible_at(primitive, seed.animation_time_ms))
+            {
+                continue;
+            }
+            live_primitives.push(seed.is_live().then(|| LivePrimitive {
+                source_scene: Rc::clone(&seed.scene),
+                source_primitive_index,
+                placement: seed.transform.clone(),
+                phase_offset_ms: seed.animation_time_ms,
+            }));
+        }
+        if let Some(duration) = seed.scene.animation_duration_ms {
+            scene.animation_duration_ms = Some(
+                scene
+                    .animation_duration_ms
+                    .map_or(duration, |current| current.max(duration)),
+            );
+        }
+    }
+    if live_primitives.len() != scene.primitives.len() {
+        return Err(SceneError(
+            "assembled level primitive map disagrees with its source selections".into(),
+        ));
+    }
+    let packed_ambient = section.ambient_light_color;
+    if section.ambient_light_intensity != 0.0 {
+        scene.lights.push(SceneLight {
+            user_id: 0,
+            mode: 128,
+            transform: NodeTransform::default(),
+            color: [
+                ((packed_ambient >> 16) & 0xff) as f32 / 255.0,
+                ((packed_ambient >> 8) & 0xff) as f32 / 255.0,
+                (packed_ambient & 0xff) as f32 / 255.0,
+            ],
+            intensity: section.ambient_light_intensity,
+            attenuation: [1.0, 0.0, 0.0],
+            spot_angle_degrees: 45.0,
+            spot_exponent: 0.0,
+            color_animation: None,
+            intensity_animation: None,
+        });
+    }
+    for instance in &section.instances {
+        if instance.object_type != 2 {
+            continue;
+        }
+        let (Some(transform), Some(model_key)) =
+            (instance.transform.as_ref(), instance.model.sha256.as_ref())
+        else {
+            continue;
+        };
+        let texture_key = instance.texture.sha256.as_deref().unwrap_or_default();
+        let Some(asset) = assets.get(&(model_key.clone(), texture_key.to_owned())) else {
+            continue;
+        };
+        let user_id = u32::try_from(instance.flags).map_err(|_| {
+            SceneError(format!(
+                "light object has invalid negative M3G user ID {}",
+                instance.flags
+            ))
+        })?;
+        let mut light = asset
+            .scene
+            .lights
+            .iter()
+            .find(|light| light.user_id == user_id)
+            .cloned()
+            .ok_or_else(|| {
+                SceneError(format!(
+                    "{} contains no M3G light with user ID {user_id}",
+                    instance.model.name
+                ))
+            })?;
+        let translation_animation = light.transform.translation_animation.take();
+        let orientation_animation = light.transform.orientation_animation.take();
+        light.transform = transform.clone();
+        light.transform.translation_animation = translation_animation;
+        light.transform.orientation_animation = orientation_animation;
+        for duration in [
+            light.transform.translation_animation.as_ref(),
+            light.transform.orientation_animation.as_ref(),
+            light.color_animation.as_ref(),
+            light.intensity_animation.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|channel| channel.duration_ms)
+        {
+            scene.animation_duration_ms = Some(
+                scene
+                    .animation_duration_ms
+                    .map_or(duration, |current| current.max(duration)),
+            );
+        }
+        scene.lights.push(light);
+    }
+    for instance in &section.instances {
+        let (Some(sprite), Some(transform), Some(texture_key)) = (
+            instance.sprite,
+            instance.transform.as_ref(),
+            instance.texture.sha256.as_ref(),
+        ) else {
+            continue;
+        };
+        let texture_image = sprite_textures.get(texture_key).ok_or_else(|| {
+            SceneError(format!(
+                "sprite texture {} ({texture_key}) was not loaded",
+                instance.texture.name
+            ))
+        })?;
+        scene.push_m3g_scaled_sprite(
+            texture_key.clone(),
+            transform.clone(),
+            instance.render_mode,
+            sprite,
+        )?;
+        texture_images.push(Some(texture_image.clone()));
+    }
+    scene.recalculate_bounds()?;
+    live_primitives.resize(scene.primitives.len(), None);
+    Ok((scene, texture_images, live_primitives))
+}
+
+/// Builds every section from one exact build manifest into a single GPU-ready
+/// scene. Section ranges remain explicit so a viewer can change rooms by
+/// selecting resident primitives and lights instead of rebuilding or reloading.
+pub fn assemble_level_scene<T: Clone>(
+    manifest: &LevelPlacementManifest,
+    assets: &HashMap<(String, String), LevelModelAsset<T>>,
+    sprite_textures: &HashMap<String, T>,
+) -> Result<AssembledLevelScene<T>, SceneError> {
+    if let Some(section_index) = manifest.initial_section_index {
+        let initial_section = manifest
+            .sections
+            .iter()
+            .find(|section| section.index == section_index)
+            .ok_or_else(|| SceneError("initial level section is absent".into()))?;
+        if let Some(viewpoint_index) = manifest.initial_viewpoint_index {
+            if !initial_section
+                .viewpoints
+                .iter()
+                .any(|viewpoint| viewpoint.index == viewpoint_index)
+            {
+                return Err(SceneError("initial level viewpoint is absent".into()));
+            }
+        }
+    } else if manifest.initial_viewpoint_index.is_some() {
+        return Err(SceneError(
+            "initial level viewpoint has no initial section".into(),
+        ));
+    }
+    let mut combined = empty_level_scene(manifest.runtime_profile);
+    combined.source_format = match manifest.runtime_profile {
+        LevelRuntimeProfile::Mascot => "stalker-assembled-mascot-level-scene-v3".into(),
+        LevelRuntimeProfile::M3g => "stalker-assembled-m3g-level-scene-v3".into(),
+    };
+    let mut texture_images = Vec::new();
+    let mut live_primitives = Vec::new();
+    let mut sections = Vec::with_capacity(manifest.sections.len());
+
+    for manifest_section in &manifest.sections {
+        let (mut section, section_images, section_live_primitives) =
+            assemble_level_section(manifest, manifest_section.index, assets, sprite_textures)?;
+        if section.skeleton.is_some() {
+            return Err(SceneError(
+                "assembled level sections must contain flattened skeletons".into(),
+            ));
+        }
+        if section_images.len() != section.materials.len() {
+            return Err(SceneError(format!(
+                "level section {} has {} materials but {} texture slots",
+                manifest_section.index,
+                section.materials.len(),
+                section_images.len()
+            )));
+        }
+        let primitive_start = combined.primitives.len();
+        let light_start = combined.lights.len();
+        let material_base = combined.materials.len();
+        for primitive in &mut section.primitives {
+            primitive.material_index += material_base;
+        }
+        texture_images.extend(section_images);
+        combined.primitives.append(&mut section.primitives);
+        combined.materials.append(&mut section.materials);
+        combined.lights.append(&mut section.lights);
+        combined.cull_back_faces &= section.cull_back_faces;
+        combined.two_sided_lighting |= section.two_sided_lighting;
+        if let Some(duration) = section.animation_duration_ms {
+            combined.animation_duration_ms = Some(
+                combined
+                    .animation_duration_ms
+                    .map_or(duration, |current| current.max(duration)),
+            );
+        }
+        live_primitives.extend(section_live_primitives);
+        sections.push(LevelSectionPartition {
+            index: manifest_section.index,
+            primitive_range: primitive_start..combined.primitives.len(),
+            light_range: light_start..combined.lights.len(),
+            bounds: section.bounds,
+            background_color: manifest_section.background_color,
+        });
+    }
+
+    if !combined.primitives.is_empty() {
+        combined.recalculate_bounds()?;
+    }
+    Ok(AssembledLevelScene {
+        scene: combined,
+        texture_images,
+        live_primitives,
+        partitions: LevelPartitions { sections },
+    })
+}
+
+fn empty_level_scene(profile: LevelRuntimeProfile) -> Scene {
+    Scene {
+        source_format: "stalker-assembled-level-scene-v2".into(),
+        up_axis: match profile {
+            LevelRuntimeProfile::M3g => UpAxis::Y,
+            LevelRuntimeProfile::Mascot => UpAxis::Z,
+        },
+        primitives: Vec::new(),
+        materials: Vec::new(),
+        lights: Vec::new(),
+        cull_back_faces: true,
+        two_sided_lighting: false,
+        animation_duration_ms: None,
+        skeleton: None,
+        bounds: Bounds {
+            minimum: [0.0; 3],
+            maximum: [0.0; 3],
+            center: [0.0; 3],
+            radius: 1.0,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Material, Primitive, Vertex};
+
+    fn triangle_scene(animation: Option<f32>) -> Scene {
+        Scene {
+            source_format: "test".into(),
+            up_axis: UpAxis::Y,
+            primitives: vec![Primitive {
+                source_user_id: Some(7),
+                material_index: 0,
+                vertices: vec![
+                    Vertex {
+                        position: [0.0, 0.0, 0.0],
+                        normal: [0.0, 1.0, 0.0],
+                        texcoord: [0.0, 0.0],
+                        color: [1.0; 4],
+                        bone_index: None,
+                    },
+                    Vertex {
+                        position: [1.0, 0.0, 0.0],
+                        normal: [0.0, 1.0, 0.0],
+                        texcoord: [1.0, 0.0],
+                        color: [1.0; 4],
+                        bone_index: None,
+                    },
+                    Vertex {
+                        position: [0.0, 1.0, 0.0],
+                        normal: [0.0, 1.0, 0.0],
+                        texcoord: [0.0, 1.0],
+                        color: [1.0; 4],
+                        bone_index: None,
+                    },
+                ],
+                indices: vec![0, 1, 2],
+                transform: NodeTransform::default(),
+                pattern_index: None,
+                sprite: None,
+            }],
+            materials: vec![Material {
+                name: "test".into(),
+                texture: Some("tex.png".into()),
+                diffuse_color: [1.0; 4],
+                ambient_color: [1.0; 3],
+                emissive_color: [0.0; 3],
+                unlit: false,
+                linear_filtering: false,
+                alpha_threshold: 0.0,
+                blending_mode: 0,
+                render_flag: 0,
+                cull_back_faces: Some(true),
+                two_sided_lighting: Some(false),
+                use_texture_alpha: true,
+            }],
+            lights: Vec::new(),
+            cull_back_faces: true,
+            two_sided_lighting: false,
+            animation_duration_ms: animation,
+            skeleton: None,
+            bounds: Bounds {
+                minimum: [0.0; 3],
+                maximum: [1.0, 1.0, 0.0],
+                center: [0.5, 0.5, 0.0],
+                radius: 1.0,
+            },
+        }
+    }
+
+    fn manifest(sections: Vec<LevelPlacementSection>) -> LevelPlacementManifest {
+        LevelPlacementManifest {
+            runtime_profile: LevelRuntimeProfile::M3g,
+            initial_section_index: None,
+            initial_viewpoint_index: None,
+            sections,
+        }
+    }
+
+    fn resource(name: &str) -> LevelPlacementResource {
+        LevelPlacementResource {
+            name: name.to_owned(),
+            sha256: (!name.is_empty()).then(|| name.to_owned()),
+        }
+    }
+
+    fn instance(model: &str, texture: &str) -> LevelPlacementInstance {
+        LevelPlacementInstance {
+            object_type: 3,
+            render_mode: 0,
+            flags: 0,
+            model: resource(model),
+            texture: resource(texture),
+            source_user_ids: Vec::new(),
+            texture_override_user_ids: Vec::new(),
+            sprite: None,
+            animation_time_ms: 0.0,
+            character_components: Vec::new(),
+            transform: Some(NodeTransform::default()),
+        }
+    }
+
+    fn section(index: usize, instances: Vec<LevelPlacementInstance>) -> LevelPlacementSection {
+        LevelPlacementSection {
+            index,
+            ambient_light_color: 0x00ff_ffff,
+            ambient_light_intensity: 1.0,
+            background_color: 0x0011_2233,
+            viewpoints: Vec::new(),
+            instances,
+            enemies: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn assembled_partitions_cover_resident_ranges_and_texture_slots_stay_aligned() {
+        let mut assets = HashMap::new();
+        assets.insert(
+            ("m.m3g".to_owned(), "t.png".to_owned()),
+            LevelModelAsset {
+                scene: Rc::new(triangle_scene(None)),
+                texture_override_image: Some("override-image"),
+                material_texture_images: vec![Some("material-image")],
+            },
+        );
+        let manifest = manifest(vec![
+            section(0, vec![instance("m.m3g", "t.png")]),
+            section(1, vec![instance("m.m3g", "t.png")]),
+        ]);
+        let assembled =
+            assemble_level_scene(&manifest, &assets, &HashMap::new()).expect("assembles");
+        assert_eq!(assembled.scene.primitives.len(), 2);
+        assert_eq!(assembled.scene.materials.len(), 2);
+        assert_eq!(assembled.texture_images.len(), 2);
+        // The placement declares a texture override, so the override handle is
+        // selected for every material slot.
+        assert_eq!(assembled.texture_images[0], Some("override-image"));
+        assert_eq!(assembled.live_primitives.len(), 2);
+        assert!(assembled.live_primitives.iter().all(Option::is_none));
+        let partitions = &assembled.partitions.sections;
+        assert_eq!(partitions.len(), 2);
+        assert_eq!(partitions[0].primitive_range, 0..1);
+        assert_eq!(partitions[1].primitive_range, 1..2);
+        // Each section contributes its ambient light.
+        assert_eq!(partitions[0].light_range, 0..1);
+        assert_eq!(partitions[1].light_range, 1..2);
+        assert_eq!(partitions[1].background_color, 0x0011_2233);
+    }
+
+    #[test]
+    fn animated_sources_become_live_primitives_with_their_phase_offset() {
+        let mut assets = HashMap::new();
+        assets.insert(
+            ("m.m3g".to_owned(), String::new()),
+            LevelModelAsset::<&str> {
+                scene: Rc::new(triangle_scene(Some(400.0))),
+                texture_override_image: None,
+                material_texture_images: vec![Some("material-image")],
+            },
+        );
+        let mut animated = instance("m.m3g", "");
+        animated.animation_time_ms = 300.0;
+        let manifest = manifest(vec![section(0, vec![animated])]);
+        let assembled =
+            assemble_level_scene(&manifest, &assets, &HashMap::new()).expect("assembles");
+        assert_eq!(assembled.scene.animation_duration_ms, Some(400.0));
+        let live = assembled.live_primitives[0]
+            .as_ref()
+            .expect("animated source is live");
+        assert_eq!(live.phase_offset_ms, 300.0);
+        assert_eq!(live.source_time_ms(100.0), 400.0);
+        // Without an override key the material handle is used.
+        assert_eq!(assembled.texture_images[0], Some("material-image"));
+    }
+
+    #[test]
+    fn an_initial_viewpoint_without_its_section_is_rejected() {
+        let mut manifest = manifest(vec![section(0, Vec::new())]);
+        manifest.initial_viewpoint_index = Some(0);
+        let Err(error) = assemble_level_scene::<&str>(&manifest, &HashMap::new(), &HashMap::new())
+        else {
+            panic!("an initial viewpoint without a section must be rejected");
+        };
+        assert_eq!(
+            error.to_string(),
+            "initial level viewpoint has no initial section"
+        );
+    }
+
+    #[test]
+    fn a_missing_sprite_texture_is_an_error_not_a_blank() {
+        let mut sprite_instance = instance("", "sfire1.png");
+        sprite_instance.object_type = 1;
+        sprite_instance.sprite = Some(ScaledSprite::static_image());
+        let manifest = manifest(vec![section(0, vec![sprite_instance])]);
+        let Err(error) = assemble_level_scene::<&str>(&manifest, &HashMap::new(), &HashMap::new())
+        else {
+            panic!("a missing sprite texture must be rejected");
+        };
+        assert!(error.to_string().contains("was not loaded"));
+    }
+}
