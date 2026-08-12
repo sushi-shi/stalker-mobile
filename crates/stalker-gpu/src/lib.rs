@@ -60,12 +60,19 @@ pub mod light_mode {
     pub const SPOT: u32 = 131;
 }
 
+pub mod frame;
 pub mod geometry;
 pub mod pipeline;
 pub mod texture;
 pub mod uniform;
 pub mod vertex;
 
+pub use frame::{
+    active_lights, encode_scene_pass, frame_vertices, level_background_color,
+    material_bind_groups_from_images, needs_model_stream_update, needs_vertex_stream_update,
+    primitive_visible_at, FrameError, LevelSceneRenderer, RgbaImage, SceneFrameParams,
+    ScenePassResources,
+};
 pub use geometry::{scene_vertices_at, Draw, SceneGeometry};
 pub use pipeline::{
     camera_uniform_buffer, material_uniform_buffer, BlendPipelines, DepthTexture, Jsr184Layouts,
