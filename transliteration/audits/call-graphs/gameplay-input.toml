@@ -1,0 +1,347 @@
+scenario = "gameplay-input"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 32
+
+# Complete direct call inventory for the recovered N70
+# `GameState.handleGameplayInput` bytecode, plus the reviewed nested camera edge
+# in `togglePistolAndLongGun` and `reloadWeapon`. Twenty-four direct endpoints are reviewed game
+# methods; constructor, clock and Camera calls are retained because they cross
+# native ownership boundaries and are observable in play.
+# A direct Java call may become an explicit Rust effect adapter, but every hop
+# from the transliterated decision to the live owner is named here.
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> Application.requestRepaint"
+java_caller = "g.l:()V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "GameplayInputEffect::ShowPauseMenu"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "application::request_repaint(&mut self.runtime)"
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> Application.showScreen"
+java_caller = "g.l:()V"
+java_callee = "Main.a:(Lj;B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "GameplayInputEffect::ShowPauseMenu"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "application::show_screen("
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> GameState.activateInventoryItem"
+java_caller = "g.l:()V"
+java_callee = "g.b:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "inventory::activate_inventory_item("
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> GameState.enterMapTravelScreen"
+java_caller = "g.l:()V"
+java_callee = "g.e:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "GameplayInputEffect::EnterMapTravelScreen"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "map_travel::enter_map_travel_screen("
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> GameState.fireWeapon"
+java_caller = "g.l:()V"
+java_callee = "g.e:(B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "fire_weapon(state, world, hud, characters, platform, slot, effects)"
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> GameState.handleMapTravelInput"
+java_caller = "g.l:()V"
+java_callee = "g.o:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "map_travel::handle_map_travel_input("
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> GameState.hasInventoryItem"
+java_caller = "g.l:()V"
+java_callee = "g.d:(S)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "inventory::has_inventory_item_short("
+
+[[edge]]
+semantic = "GameState.hasInventoryItem(short) -> GameState.hasInventoryItem(int)"
+java_caller = "g.d:(S)Z"
+java_callee = "g.b:(I)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "has_inventory_item_short"
+callee = "has_inventory_item("
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> GameState.reloadWeapon"
+java_caller = "g.l:()V"
+java_callee = "g.c:(B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "reload_weapon(state, world, hud, effects, slot)"
+
+[[edge]]
+semantic = "GameState.reloadWeapon -> GameState.hasInventoryItem(short)"
+java_caller = "g.c:(B)V"
+java_callee = "g.d:(S)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "reload_weapon"
+callee = "inventory::has_inventory_item_short("
+
+[[edge]]
+semantic = "GameState.reloadWeapon -> GameState.activateInventoryItem"
+java_caller = "g.c:(B)V"
+java_callee = "g.b:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "reload_weapon"
+callee = "inventory::activate_inventory_item("
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> GameState.togglePistolAndLongGun"
+java_caller = "g.l:()V"
+java_callee = "g.h:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "toggle_pistol_and_long_gun("
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> GameState.tryEnterAdjacentLevel"
+java_caller = "g.l:()V"
+java_callee = "g.d:(B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "try_enter_adjacent_level(world, connection, state.fields.current_weapon_slot)"
+
+[[edge]]
+semantic = "GameState.tryEnterAdjacentLevel -> World.tryEnterSublevelConnection"
+java_caller = "g.d:(B)V"
+java_callee = "ah.b:(B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "try_enter_adjacent_level"
+callee = "try_enter_sublevel_connection(world, connection_index, current_weapon_slot)"
+
+[[edge]]
+semantic = "World.tryEnterSublevelConnection -> World.setWorldMode"
+java_caller = "ah.b:(B)V"
+java_callee = "ah.a:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "try_enter_sublevel_connection"
+callee = "world_mode::set_world_mode_with_weapon_slot("
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> GameState.dispatchWorldEntityInteraction"
+java_caller = "g.l:()V"
+java_callee = "g.g:(B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "dialogue::dispatch_world_entity_interaction("
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> GameState.rebuildAvailableMapLocations"
+java_caller = "g.l:()V"
+java_callee = "g.m:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "GameplayInputEffect::RebuildAvailableMapLocations"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "map_travel::rebuild_available_map_locations("
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> GameState.handleDialogueInput"
+java_caller = "g.l:()V"
+java_callee = "g.q:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "handle_dialogue_input("
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> ResourceManager.loadInventoryUiImages"
+java_caller = "g.l:()V"
+java_callee = "s.g:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "GameplayInputEffect::LoadInventoryUiImages"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "resource_manager::load_inventory_ui_images("
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> ResourceManager.releaseUiImages"
+java_caller = "g.l:()V"
+java_callee = "s.h:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "GameplayInputEffect::ReleaseUiImages"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "resource_manager::release_ui_images("
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> World.findNearbyDialogueTrigger"
+java_caller = "g.l:()V"
+java_callee = "ah.c:()Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "find_nearby_dialogue_trigger(world)"
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> World.findNearbyUsableSublevelConnection"
+java_caller = "g.l:()V"
+java_callee = "ah.b:()Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "find_nearby_usable_sublevel_connection(world, state)"
+
+[[edge]]
+semantic = "World.findNearbyUsableSublevelConnection -> World.containsItemId"
+java_caller = "ah.b:()Z"
+java_callee = "ah.a:(I[S)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "find_nearby_usable_sublevel_connection"
+callee = "crate::inventory::contains_item_id("
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> World.rotateAimDown"
+java_caller = "g.l:()V"
+java_callee = "ah.h:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "world_camera::rotate_aim_down(world, input)"
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> World.rotateAimLeft"
+java_caller = "g.l:()V"
+java_callee = "ah.e:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "world_camera::rotate_aim_left(world, input)"
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> World.rotateAimRight"
+java_caller = "g.l:()V"
+java_callee = "ah.f:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "world_camera::rotate_aim_right(world, input)"
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> World.rotateAimUp"
+java_caller = "g.l:()V"
+java_callee = "ah.g:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "world_camera::rotate_aim_up(world, input)"
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> World.setWorldMode"
+java_caller = "g.l:()V"
+java_callee = "ah.a:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "world_mode::set_world_mode(world, WorldMode::Playing)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "gameplay_frame"
+callee = "self.perform_world_effects()"
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> InventoryController.<init>"
+java_caller = "g.l:()V"
+java_callee = "f.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "GameplayInputEffect::ShowPauseMenu"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "InventoryScreens::new("
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> System.currentTimeMillis"
+java_caller = "g.l:()V"
+java_callee = "java/lang/System.currentTimeMillis:()J"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "gameplay_frame"
+callee = "gameplay_input::update("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "update"
+callee = "handle_gameplay_input("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "clock.current_time_millis()"
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> Camera.setPerspective"
+java_caller = "g.l:()V"
+java_callee = "javax/microedition/m3g/Camera.setPerspective:(FFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "world_camera::set_active_camera_perspective("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "set_active_camera_perspective"
+callee = ".set_perspective("
+
+[[edge]]
+semantic = "GameState.togglePistolAndLongGun -> Camera.setPerspective"
+java_caller = "g.h:()V"
+java_callee = "javax/microedition/m3g/Camera.setPerspective:(FFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "toggle_pistol_and_long_gun"
+callee = "world_camera::set_active_camera_perspective("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "set_active_camera_perspective"
+callee = ".set_perspective("

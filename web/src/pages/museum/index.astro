@@ -1,12 +1,21 @@
 ---
 import Layout from "../../layouts/Layout.astro";
 import ResourceCard from "../../components/ResourceCard.astro";
-import { loadCatalog } from "../../lib/catalog";
+import { kindLabel, loadCatalog } from "../../lib/catalog";
 
 const catalog = loadCatalog();
 const exhibits = catalog.resources.filter((resource) =>
   resource.render_status !== "metadata_only" || resource.kind.startsWith("model/"),
 );
+const resourcesByKind = new Map<string, typeof exhibits>();
+for (const exhibit of exhibits) {
+  resourcesByKind.set(exhibit.kind, [...(resourcesByKind.get(exhibit.kind) ?? []), exhibit]);
+}
+const exhibitGroups = [...resourcesByKind].map(([kind, resources]) => ({
+  kind,
+  label: kind === "custom/level" ? "Built maps" : kindLabel(kind),
+  resources,
+}));
 ---
 <Layout title="Museum · S.T.A.L.K.E.R. Mobile Archive" museum>
   <div class="page museum-index">
@@ -14,6 +23,116 @@ const exhibits = catalog.resources.filter((resource) =>
       <div><div class="eyebrow">interactive exhibits</div><h1>Museum</h1></div>
       <p>Choose an artifact, then move through related resources with the exhibit controls.</p>
     </header>
-    <div class="resource-grid">{exhibits.map((resource) => <ResourceCard resource={resource} destination="museum" />)}</div>
+    <label class="museum-index-build-control">
+      museum build
+      <select data-museum-index-build aria-label="Museum game build">
+        <option value="">all builds · complete dump</option>
+        {catalog.builds.map((build) => <option value={build.archive}>{build.archive}</option>)}
+      </select>
+    </label>
+    <nav class="museum-kind-index" aria-label="Museum exhibit types">
+      {exhibitGroups.map((group) => (
+        <a href={`#${group.kind === "custom/level" ? "built-maps" : `type-${group.kind.replace(/[^a-z0-9]+/g, "-")}`}`}>
+          {group.label} <span>{group.resources.length}</span>
+        </a>
+      ))}
+    </nav>
+    {exhibitGroups.map((group) => (
+      <section
+        class="museum-resource-group"
+        data-museum-resource-group
+        id={group.kind === "custom/level" ? "built-maps" : `type-${group.kind.replace(/[^a-z0-9]+/g, "-")}`}
+      >
+        <h2>{group.label} <small>{group.kind} · {group.resources.length}</small></h2>
+        <div class="resource-grid">{group.resources.map((resource) => <ResourceCard resource={resource} destination="museum" />)}</div>
+      </section>
+    ))}
   </div>
 </Layout>
+
+<script is:inline>
+  const selector = document.querySelector("[data-museum-index-build]");
+  const cards = [...document.querySelectorAll("[data-resource-card]")];
+  const groups = [...document.querySelectorAll("[data-museum-resource-group]")];
+  let cardNavigationSaved = false;
+  const scrollKey = (archive) => `stalker-museum-scroll:${window.location.pathname}:${archive || "all"}`;
+  const scrollAnchor = (preferredCard = null) => preferredCard || cards
+    .filter((card) => !card.hidden)
+    .map((card) => ({ card, distance: Math.abs(card.getBoundingClientRect().top) }))
+    .sort((left, right) => left.distance - right.distance)[0]?.card;
+  const saveScroll = (preferredCard = null) => {
+    try {
+      const anchor = scrollAnchor(preferredCard);
+      sessionStorage.setItem(scrollKey(selector.value), JSON.stringify({
+        y: window.scrollY,
+        resource: anchor?.dataset.resourceSha || null,
+        top: anchor?.getBoundingClientRect().top ?? null,
+      }));
+    } catch {
+      // Storage can be disabled; ordinary browser scroll restoration remains.
+    }
+  };
+  const applyBuild = (archive, replaceHistory = true) => {
+    cards.forEach((card) => {
+      const visible = !archive || (card.dataset.builds || "").split("\n").includes(archive);
+      card.hidden = !visible;
+      card.querySelectorAll('a[href*="/museum/"]').forEach((link) => {
+        const url = new URL(link.href);
+        if (archive) url.searchParams.set("build", archive);
+        else url.searchParams.delete("build");
+        link.href = url.href;
+      });
+    });
+    groups.forEach((group) => {
+      group.hidden = !group.querySelector("[data-resource-card]:not([hidden])");
+    });
+    if (replaceHistory) {
+      const url = new URL(window.location.href);
+      if (archive) url.searchParams.set("build", archive);
+      else url.searchParams.delete("build");
+      window.history.replaceState(null, "", url);
+    }
+  };
+  const requestedBuild = new URL(window.location.href).searchParams.get("build") || "";
+  if ([...selector.options].some((option) => option.value === requestedBuild)) selector.value = requestedBuild;
+  applyBuild(selector.value, false);
+  if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+  const restoreScroll = () => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(scrollKey(selector.value)) || "null");
+      if (!Number.isFinite(saved?.y)) return;
+      const anchor = saved.resource
+        ? document.querySelector(`[data-resource-sha="${saved.resource}"]`)
+        : null;
+      if (!anchor || !Number.isFinite(saved.top)) {
+        requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, saved.y)));
+        return;
+      }
+      // `content-visibility` substitutes estimated heights for distant card
+      // rows. Re-anchor the semantic card while those rows materialize instead
+      // of trusting a document Y coordinate that changes during layout.
+      let settlingFrames = 12;
+      const alignAnchor = () => {
+        window.scrollBy(0, anchor.getBoundingClientRect().top - saved.top);
+        settlingFrames -= 1;
+        if (settlingFrames > 0) requestAnimationFrame(alignAnchor);
+      };
+      requestAnimationFrame(alignAnchor);
+    } catch {
+      // Ignore unavailable or stale session state.
+    }
+  };
+  restoreScroll();
+  window.addEventListener("pageshow", restoreScroll);
+  window.addEventListener("pagehide", () => {
+    if (!cardNavigationSaved) saveScroll();
+  });
+  cards.forEach((card) => card.addEventListener("click", () => {
+    saveScroll(card);
+    cardNavigationSaved = true;
+  }));
+  selector.addEventListener("change", () => {
+    applyBuild(selector.value);
+    window.scrollTo(0, 0);
+  });
+</script>

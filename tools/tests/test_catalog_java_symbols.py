@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import io
 import sys
+import tomllib
 import unittest
 import zipfile
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tools/corpus"))
 
 import catalog_java_symbols as symbols  # noqa: E402
 import validate_symbol_map  # noqa: E402
@@ -93,13 +94,87 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(symbols.similarity(m3g, low), 1.0)
         self.assertEqual(m3g.shape_sha256, low.shape_sha256)
 
+    def test_hud_variant_member_shapes_are_locked(self) -> None:
+        by_archive = {build.archive: build for build in self.builds}
+        expected = {
+            "Stalker_en_nok6630.jar": ("x", 57, 33),
+            "Stalker_ru_nokn70.jar": ("x", 57, 30),
+            "Stalker_ru_noke61.jar": ("x", 56, 30),
+            "Stalker_en_SerK300.jar": ("ab", 59, 32),
+        }
+        for archive, (internal_name, field_count, method_count) in expected.items():
+            hud = next(
+                item
+                for item in by_archive[archive].classes
+                if item.internal_name == internal_name
+            )
+            self.assertEqual(len(hud.fields), field_count, archive)
+            self.assertEqual(len(hud.methods), method_count, archive)
+
+    def test_hud_profile_differences_remain_explicit(self) -> None:
+        with (ROOT / "java/reconstruction/symbols.toml").open("rb") as stream:
+            reviewed = tomllib.load(stream)
+        hud = next(
+            item for item in reviewed["classes"] if item["semantic_name"] == "Hud"
+        )
+        self.assertEqual(
+            {
+                (item["archive"], item["obfuscated_name"])
+                for item in hud["occurrences"]
+            },
+            {
+                ("Stalker_en_nok6630.jar", "x"),
+                ("Stalker_ru_nokn70.jar", "x"),
+                ("Stalker_ru_noke61.jar", "x"),
+                ("Stalker_en_SerK300.jar", "ab"),
+            },
+        )
+        variant_fields = {
+            item["semantic_name"]
+            for item in hud["fields"]
+            if item.get("variant_only") is True
+        }
+        self.assertEqual(
+            variant_fields,
+            {
+                "dialogueOptionsAutoScrollOffset",
+                "dialogueOptionsScrollStartedAt",
+                "dialogueOptionsLastStepAt",
+            },
+        )
+        variant_methods = {
+            item["semantic_name"]
+            for item in hud["methods"]
+            if item.get("variant_only") is True
+        }
+        self.assertEqual(
+            variant_methods,
+            {
+                "resetDialogueOptionsScroll",
+                "drawScreenTitle",
+                "loadWorldMapBackground",
+                "unloadWorldMapBackground",
+                "drawWorldMapMarker",
+            },
+        )
+
+        fields = {item["semantic_name"]: item for item in hud["fields"]}
+        self.assertNotIn(
+            "Stalker_ru_noke61.jar",
+            {item["archive"] for item in fields["hudFrameImage"]["occurrences"]},
+        )
+        self.assertNotIn(
+            "Stalker_en_SerK300.jar",
+            {item["archive"] for item in fields["loadingStepCount"]["occurrences"]},
+        )
+
     def test_reviewed_map_resolves_to_exact_catalog_symbols(self) -> None:
         self.assertEqual(
             validate_symbol_map.validate(
-                ROOT / "reference/java-symbols.sqlite3",
-                ROOT / "preservation/symbols.toml",
+                ROOT / "_reference/java-symbols.sqlite3",
+                ROOT / "java/reconstruction/symbols.toml",
             ),
-            (9, 27, 24, 75, 32, 105),
+            (34, 188, 727, 3243, 439, 2084),
         )
 
 

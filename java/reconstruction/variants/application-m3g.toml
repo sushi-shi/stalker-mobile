@@ -1,0 +1,230 @@
+schema_version = 1
+
+[owner]
+id = "application_m3g"
+internal_name = "Main"
+lineage = "m3g"
+canonical_archive = "Stalker_ru_nokn70.jar"
+expected_builds = 20
+expected_method_occurrences = 240
+expected_distinct_signatures = 14
+expected_distinct_signature_shapes = 21
+common_exact_signatures = [
+  { obfuscated_name = "a", descriptor = "()V", semantic_name = "initializeScreens" },
+  { obfuscated_name = "a", descriptor = "()[[B", semantic_name = "getPlayerNameRecords" },
+  { obfuscated_name = "a", descriptor = "([BB)V", semantic_name = "appendPlayerNameRecord" },
+  { obfuscated_name = "b", descriptor = "()V", semantic_name = "refreshCurrentScreen" },
+  { obfuscated_name = "c", descriptor = "()V", semantic_name = "resumeGameplay" },
+  { obfuscated_name = "d", descriptor = "()V", semantic_name = "requestRepaint" },
+]
+common_exact_evidence = [
+  "The six signatures have one normalized body shape in all 20 M3G builds",
+  "Their roles are reviewed in the complete named N70 source and representative call sites",
+]
+
+[[methods]]
+obfuscated_name = "<init>"
+descriptor = "()V"
+semantic_name = "constructApplication"
+presence = "universal"
+archive_count = 20
+archives_sha256 = "e21f36e8759b1cebaf62a2e324f29a3258c77583cf7855379b97a4731fd54877"
+evidence = ["Constructs Display, Canvas, initial loading/gameplay screens, inventory/profile screens, and the first loading transition"]
+
+[[methods.shapes]]
+shape_sha256 = "91ffe66e58e88964e44bf84b19e3d89216c50c1426940da0e28e7a81c2aba5bd"
+semantic_name = "constructApplication6230i"
+classification = "device-policy"
+policy = "nokia-6230i-application-construction"
+archive_count = 3
+archives_sha256 = "169cafbb492b9200c7a8ba06eaf4600610ed04e4fc96e7c749301cebdd0e4348"
+evidence = ["Constructs and initializes AudioManager and registers the literal players timer/diagnostic hook before showing the loading screen"]
+
+[[methods.shapes]]
+shape_sha256 = "c0bb5e5953d7adeaa984faa6ea44f1a09e8e04769bc01d5fb82e2566abdfe875"
+semantic_name = "constructApplication6111"
+classification = "device-policy"
+policy = "nokia-6111-application-construction"
+archive_count = 3
+archives_sha256 = "be1b87d70a60cc846bd3886da3bd1d7a319462effe31af391598829dda9c8a86"
+evidence = ["Constructs and initializes AudioManager but omits the players timer/diagnostic hook"]
+
+[[methods.shapes]]
+shape_sha256 = "f408d8f6bac71adc0a91d0865e0e8d0088e1beed94dc58b65fff17c97d218f55"
+semantic_name = "constructApplicationStandardM3g"
+classification = "device-policy"
+policy = "standard-m3g-application-construction"
+archive_count = 14
+archives_sha256 = "3d0817f5a73a2ed3a3a46746267b53d46fd2b1cebeab026cbb25b27c141e8c24"
+evidence = ["Uses the standard M3G screen graph and players timer/diagnostic hook without constructor-owned AudioManager initialization"]
+
+[[methods]]
+obfuscated_name = "startApp"
+descriptor = "()V"
+semantic_name = "startApp"
+presence = "universal"
+archive_count = 20
+archives_sha256 = "e21f36e8759b1cebaf62a2e324f29a3258c77583cf7855379b97a4731fd54877"
+evidence = ["MIDlet resume hook clears paused/hidden flags and requests repaint"]
+
+[[methods.shapes]]
+shape_sha256 = "329c45caf0da66c3c2a9bcf68603145e335e5ac34b060db707416d815b021372"
+semantic_name = "startAppWithoutCollection"
+classification = "device-policy"
+policy = "compact-start-resume"
+archive_count = 7
+archives_sha256 = "c5e3f01900dd776cc4faf22f67bb8d1b84239c8b7f23a590b043d0041012a7e8"
+evidence = ["Clears the same three runtime flags and repaints without forcing System.gc"]
+
+[[methods.shapes]]
+shape_sha256 = "6a796a792893c8192766a339acdf1ce7acec6308aad7d289025cdcbcd5cfa05e"
+semantic_name = "startAppWithCollection"
+classification = "device-policy"
+policy = "standard-start-resume"
+archive_count = 13
+archives_sha256 = "c7019e37519b6b2335f0b9b2467189095da1f5d4e365819bae84cdac9594c1d7"
+evidence = ["Clears the same three runtime flags, forces System.gc, and repaints"]
+
+[[methods]]
+obfuscated_name = "pauseApp"
+descriptor = "()V"
+semantic_name = "pauseApp"
+presence = "universal"
+archive_count = 20
+archives_sha256 = "e21f36e8759b1cebaf62a2e324f29a3258c77583cf7855379b97a4731fd54877"
+evidence = ["MIDlet pause hook sets runtime pause/hidden flags and stops active input/audio state"]
+
+[[methods.shapes]]
+shape_sha256 = "9d908feaa68b337ec6cd95fa59f6c9fa17a5eda26c40f054e73e57f0f1153b4a"
+semantic_name = "pauseAppWithCollection"
+classification = "device-policy"
+policy = "standard-pause"
+archive_count = 13
+archives_sha256 = "c7019e37519b6b2335f0b9b2467189095da1f5d4e365819bae84cdac9594c1d7"
+evidence = ["Stops AudioManager/input state, marks World/Canvas paused, and forces System.gc"]
+
+[[methods.shapes]]
+shape_sha256 = "b3798b897804997d684abd80d2d0651552b066007cbc0e2d32d4884a7b57e6ee"
+semantic_name = "pauseAppWithoutCollection"
+classification = "device-policy"
+policy = "compact-pause"
+archive_count = 7
+archives_sha256 = "c5e3f01900dd776cc4faf22f67bb8d1b84239c8b7f23a590b043d0041012a7e8"
+evidence = ["Stops the same AudioManager/input state and pause flags without forcing System.gc"]
+
+[[methods]]
+obfuscated_name = "destroyApp"
+descriptor = "(Z)V"
+semantic_name = "destroyApp"
+presence = "universal"
+archive_count = 20
+archives_sha256 = "e21f36e8759b1cebaf62a2e324f29a3258c77583cf7855379b97a4731fd54877"
+evidence = ["MIDlet destruction hook persists settings and performs device-specific shutdown before notifyDestroyed"]
+
+[[methods.shapes]]
+shape_sha256 = "109f8b1adb3af3644339d9a384f7c2a5908efd282aa7981e075700bd36d0fd91"
+semantic_name = "destroyAppStandard"
+classification = "device-policy"
+policy = "standard-destroy"
+archive_count = 5
+archives_sha256 = "832cff6cecf0e81b0599d3a114307af6b8d9b18ecb7be6f748da6c0193ffe16d"
+evidence = ["Saves settings and immediately calls notifyDestroyed"]
+
+[[methods.shapes]]
+shape_sha256 = "62c46f17e567d36f865c81528f25a845a2d99e25063d6170c53b158769deca17"
+semantic_name = "destroyAppDeferredNotify"
+classification = "device-policy"
+policy = "compact-deferred-destroy"
+archive_count = 6
+archives_sha256 = "f91cb645fa6765c77fa6ce91acd02524311996f1e8e7db2ff28e1c2d6c1074f2"
+evidence = ["Saves settings and gates notifyDestroyed through the build's static lifecycle boolean"]
+
+[[methods.shapes]]
+shape_sha256 = "8203cdc94147ad028e52d47c75853eda825ca6f6f2c1cb8c5fbae0342e917cb8"
+semantic_name = "destroyAppWithAudioAndSiteRequest"
+classification = "device-policy"
+policy = "6630-z140-destroy"
+archive_count = 4
+archives_sha256 = "48b15241d0874ffd160aa30dd933b57b6d24049f95dfa1f58219632443c592d6"
+evidence = ["Stops audio, saves settings, conditionally calls platformRequest with SiteURL, handles failure, and notifies destruction"]
+
+[[methods.shapes]]
+shape_sha256 = "e32d078b63a2912ade85a941dc8cec010bad6f2c2fa336d4ffda1323acd319e2"
+semantic_name = "destroyAppWithWorldAndImageCleanup"
+classification = "device-policy"
+policy = "large-screen-resource-destroy"
+archive_count = 5
+archives_sha256 = "18f34ee049765f2320cc75be981ff493f99407017e73dca63baee03ddf720c0d"
+evidence = ["Runs World shutdown, releases the device UI-image slot, saves settings, and notifies destruction"]
+
+[[methods]]
+obfuscated_name = "a"
+descriptor = "(Li;B)V"
+semantic_name = "showScreen"
+presence = "variant-only"
+archive_count = 7
+archives_sha256 = "18b9ab5315b997895c027a098fba20c3892639ee30c287b122ab02f5b438d8aa"
+evidence = ["Czech builds obfuscate the shared Screen interface as i; normalized behavior is identical to the j descriptor"]
+
+[[methods.shapes]]
+shape_sha256 = "1c3834f01128536539f25a03f7ed13b7f414e0c0aa590d400a4a5bac6afd11ca"
+semantic_name = "showScreen"
+classification = "symbol-layout-adapter"
+policy = "czech-screen-interface-i"
+archive_count = 7
+archives_sha256 = "18b9ab5315b997895c027a098fba20c3892639ee30c287b122ab02f5b438d8aa"
+evidence = ["Calls Screen.activate, honors its boolean gate, installs the screen on GameCanvas, repaints, and collects garbage"]
+
+[[methods]]
+obfuscated_name = "a"
+descriptor = "(Lj;B)V"
+semantic_name = "showScreen"
+presence = "variant-only"
+archive_count = 13
+archives_sha256 = "40cc507351b30e71c3846a47042e2adbc2ccd06314c4d0dcb0083b4701325fdf"
+evidence = ["Non-Czech builds obfuscate the same Screen interface as j"]
+
+[[methods.shapes]]
+shape_sha256 = "1c3834f01128536539f25a03f7ed13b7f414e0c0aa590d400a4a5bac6afd11ca"
+semantic_name = "showScreen"
+classification = "symbol-layout-adapter"
+policy = "international-screen-interface-j"
+archive_count = 13
+archives_sha256 = "40cc507351b30e71c3846a47042e2adbc2ccd06314c4d0dcb0083b4701325fdf"
+evidence = ["Normalized body is exactly the Czech i-descriptor showScreen body"]
+
+[[methods]]
+obfuscated_name = "b"
+descriptor = "(Li;B)V"
+semantic_name = "forceShowScreen"
+presence = "variant-only"
+archive_count = 7
+archives_sha256 = "18b9ab5315b997895c027a098fba20c3892639ee30c287b122ab02f5b438d8aa"
+evidence = ["Czech builds obfuscate the shared Screen interface as i"]
+
+[[methods.shapes]]
+shape_sha256 = "408799224aa597c2f3bd0d252e96a7e9c21034e248773acb3d2e0e4d51fb270e"
+semantic_name = "forceShowScreen"
+classification = "symbol-layout-adapter"
+policy = "czech-force-screen-interface-i"
+archive_count = 7
+archives_sha256 = "18b9ab5315b997895c027a098fba20c3892639ee30c287b122ab02f5b438d8aa"
+evidence = ["Calls Screen.activate but deliberately ignores its boolean result before installing and repainting"]
+
+[[methods]]
+obfuscated_name = "b"
+descriptor = "(Lj;B)V"
+semantic_name = "forceShowScreen"
+presence = "variant-only"
+archive_count = 13
+archives_sha256 = "40cc507351b30e71c3846a47042e2adbc2ccd06314c4d0dcb0083b4701325fdf"
+evidence = ["Non-Czech builds obfuscate the same Screen interface as j"]
+
+[[methods.shapes]]
+shape_sha256 = "408799224aa597c2f3bd0d252e96a7e9c21034e248773acb3d2e0e4d51fb270e"
+semantic_name = "forceShowScreen"
+classification = "symbol-layout-adapter"
+policy = "international-force-screen-interface-j"
+archive_count = 13
+archives_sha256 = "40cc507351b30e71c3846a47042e2adbc2ccd06314c4d0dcb0083b4701325fdf"
+evidence = ["Normalized body is exactly the Czech i-descriptor forceShowScreen body"]

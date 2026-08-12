@@ -1,0 +1,193 @@
+scenario = "enemy-combat"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 17
+sequence_count = 3
+
+# Complete reviewed direct-call tranche for enemy initialization, per-frame
+# selection/animation, firing, and defeat bookkeeping.  These are production
+# paths: section loading reaches initializeEnemyRuntime, the PLAYING dispatcher
+# reaches updateEnemyVisibility/updateEnemyRuntime, and fireWeapon calls
+# recordEnemyDefeat synchronously before GameState.update's remaining tail.
+
+[[edge]]
+semantic = "GameState.fireWeapon -> PlatformUtil.randomInt"
+java_caller = "g.e:(B)V"
+java_callee = "e.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "fire_weapon"
+callee = "platform_util::random_int(platform, 100)?"
+
+[[edge]]
+semantic = "GameState.fireWeapon -> GameState.recordEnemyDefeat"
+java_caller = "g.e:(B)V"
+java_callee = "g.j:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "fire_weapon"
+callee = "enemy_runtime::record_enemy_defeat("
+
+[[edge]]
+semantic = "GameState.recordEnemyDefeat -> World.beginEnemyDeathAnimation"
+java_caller = "g.j:()V"
+java_callee = "ah.a:(B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "record_enemy_defeat"
+callee = "begin_enemy_death_animation(world, aimed)"
+
+[[edge]]
+semantic = "GameState.recordEnemyDefeat -> World.updateEnemyTargetMarker"
+java_caller = "g.j:()V"
+java_callee = "ah.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "record_enemy_defeat"
+callee = "update_enemy_target_marker(world)"
+
+[[edge]]
+semantic = "GameState.recordEnemyDefeat -> CharacterModelFactory.getEnemyVariantId"
+java_caller = "g.j:()V"
+java_callee = "z.a:(B)B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "record_enemy_defeat"
+callee = "character_model_factory::get_enemy_variant_id(characters, aimed)"
+
+[[edge]]
+semantic = "GameState.recordEnemyDefeat -> GameState.awardLevelCompletionItems"
+java_caller = "g.j:()V"
+java_callee = "g.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "record_enemy_defeat"
+callee = "crate::gameplay_input::award_level_completion_items(game_state, world, hud)"
+
+[[edge]]
+semantic = "World.initializeEnemyRuntime -> World.setEnemyPosition"
+java_caller = "ah.f:(I)V"
+java_callee = "ah.a:(BFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "initialize_enemy_runtime"
+callee = "set_enemy_position(world, scan, spawn_x, spawn_ground, spawn_z)"
+
+[[edge]]
+semantic = "World.initializeEnemyRuntime -> GameState.awardLevelCompletionItems"
+java_caller = "ah.f:(I)V"
+java_callee = "g.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "initialize_enemy_runtime"
+callee = "crate::gameplay_input::award_level_completion_items(game_state, world, hud)"
+
+[[edge]]
+semantic = "World.initializeEnemyRuntime -> World.updateEnemyVisibility"
+java_caller = "ah.f:(I)V"
+java_callee = "ah.L:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "initialize_enemy_runtime"
+callee = "update_enemy_visibility(world, platform, game_state)"
+
+[[edge]]
+semantic = "World.updateEnemyVisibility -> World.updateEnemyRuntime"
+java_caller = "ah.L:()V"
+java_callee = "ah.I:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "update_enemy_visibility"
+callee = "update_enemy_runtime(world, platform, game_state)"
+
+[[edge]]
+semantic = "World.updateEnemyRuntime -> PlatformUtil.randomInt"
+java_caller = "ah.I:()V"
+java_callee = "e.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "update_enemy_runtime"
+callee = "platform_util::random_int(platform, enemy_count as i32)?"
+
+[[edge]]
+semantic = "World.updateEnemyRuntime -> World.canEnemyAttack"
+java_caller = "ah.I:()V"
+java_callee = "ah.b:(B)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "update_enemy_runtime"
+callee = "world_updates::can_enemy_attack(world, enemy_index)"
+
+[[edge]]
+semantic = "World.canEnemyAttack -> World.isEnemyMovementReady"
+java_caller = "ah.b:(B)Z"
+java_callee = "ah.a:(B)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "can_enemy_attack"
+callee = "is_enemy_movement_ready(world, world.active_enemy_index)"
+
+[[edge]]
+semantic = "World.updateEnemyRuntime -> World.computeEnemyAimBounds"
+java_caller = "ah.I:()V"
+java_callee = "ah.b:(BBB)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "update_enemy_runtime"
+callee = "world_updates::compute_enemy_aim_bounds("
+
+[[edge]]
+semantic = "World.updateEnemyRuntime -> World.setEnemyPosition"
+java_caller = "ah.I:()V"
+java_callee = "ah.a:(BFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "update_enemy_runtime"
+callee = "set_enemy_position(world, enemy_index, delta_x, delta_z, ground_y)"
+
+[[edge]]
+semantic = "World.updateEnemyRuntime -> World.animateEnemyMovement"
+java_caller = "ah.I:()V"
+java_callee = "ah.e:(BB)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "update_enemy_runtime"
+callee = "animate_enemy_movement(world, active, stance)"
+
+[[edge]]
+semantic = "World.updateEnemyRuntime -> World.animateEnemyDeath"
+java_caller = "ah.I:()V"
+java_callee = "ah.d:(BB)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "update_enemy_runtime"
+callee = "animate_enemy_death(world, dying, stance)"
+
+[[rust_sequence]]
+semantic = "World.initializeEnemyRuntime preserves placement, empty-section reward, then first visibility/update pass"
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "initialize_enemy_runtime"
+callees = [
+  "set_enemy_position(world, scan, spawn_x, spawn_ground, spawn_z)",
+  "crate::gameplay_input::award_level_completion_items(game_state, world, hud)",
+  "update_enemy_visibility(world, platform, game_state)",
+]
+
+[[rust_sequence]]
+semantic = "World.updateEnemyVisibility preserves visibility scan before its updateEnemyRuntime tail call"
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "update_enemy_visibility"
+callees = [
+  "world_updates::update_enemy_visibility(world, game_state.fields.ending_cutscene_active)",
+  "update_enemy_runtime(world, platform, game_state)",
+]
+
+[[rust_sequence]]
+semantic = "GameState.recordEnemyDefeat preserves death start, marker, variant XP, then final-room reward order"
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "record_enemy_defeat"
+callees = [
+  "begin_enemy_death_animation(world, aimed)",
+  "update_enemy_target_marker(world)",
+  "character_model_factory::get_enemy_variant_id(characters, aimed)",
+  "crate::gameplay_input::award_level_completion_items(game_state, world, hud)",
+]

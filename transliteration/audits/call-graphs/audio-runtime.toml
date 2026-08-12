@@ -1,0 +1,230 @@
+scenario = "audio-runtime"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 16
+forbidden_count = 1
+
+# AudioManager's scalar state was oracle-green while its Player[] constructor
+# and every MMAPI consumer were absent from the executable. These paths retain
+# both the original game edge and the explicit game -> device -> host adapter.
+
+[[forbidden_rust]]
+semantic = "The windowed host must not select the deterministic silent Session"
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "open_session"
+callee = "Session::open(&"
+
+[[edge]]
+semantic = "GameCanvas.<init> -> AudioManager.initializePlayers"
+java_caller = "b.<init>:()V"
+java_callee = "v.a:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "open_session"
+callee = "Session::open_audible("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "open_audible"
+callee = "open_with_storage_mode("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "open_with_storage_mode"
+callee = "audio_manager::initialize_players("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "open_with_storage_mode"
+callee = "apply_audio_commands_to_runtime("
+
+[[edge]]
+semantic = "AudioManager.initializePlayers -> PlatformUtil.openResource"
+java_caller = "v.a:()V"
+java_callee = "e.a:(Ljava/lang/String;)Ljava/io/DataInputStream;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/audio_manager.rs"
+caller = "initialize_players"
+callee = "platform_util::open_resource(source, &resource_path)"
+
+[[edge]]
+semantic = "AudioManager.initializePlayers -> Manager.createPlayer"
+java_caller = "v.a:()V"
+java_callee = "javax/microedition/media/Manager.createPlayer:(Ljava/io/InputStream;Ljava/lang/String;)Ljavax/microedition/media/Player;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/audio_manager.rs"
+caller = "initialize_players"
+callee = "AudioCommand::CreatePlayer"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_audio_commands_to_runtime"
+callee = "players.create_player("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "open_with_storage_mode"
+callee = "TracedAudioBackend::with_output(Box::new(DesktopAudioBackend::new(&source)?))"
+
+[[edge]]
+semantic = "AudioManager.initializePlayers -> Player.realize"
+java_caller = "v.a:()V"
+java_callee = "javax/microedition/media/Player.realize:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/audio_manager.rs"
+caller = "initialize_players"
+callee = "AudioCommand::Realize("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_audio_commands_to_runtime"
+callee = "players.realize("
+
+[[edge]]
+semantic = "AudioManager.initializePlayers -> Player.prefetch"
+java_caller = "v.a:()V"
+java_callee = "javax/microedition/media/Player.prefetch:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/audio_manager.rs"
+caller = "initialize_players"
+callee = "AudioCommand::Prefetch("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_audio_commands_to_runtime"
+callee = "players.prefetch("
+
+[[edge]]
+semantic = "AudioManager.initializePlayers -> VolumeControl.setLevel"
+java_caller = "v.a:()V"
+java_callee = "javax/microedition/media/control/VolumeControl.setLevel:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/audio_manager.rs"
+caller = "initialize_players"
+callee = "AudioCommand::SetVolume"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_audio_commands_to_runtime"
+callee = "players.set_volume("
+
+[[edge]]
+semantic = "AudioManager.initializePlayers -> Controllable.getControl"
+java_caller = "v.a:()V"
+java_callee = "javax/microedition/media/Controllable.getControl:(Ljava/lang/String;)Ljavax/microedition/media/Control;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/audio_manager.rs"
+caller = "initialize_players"
+callee = "AudioCommand::SetVolume"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_audio_commands_to_runtime"
+callee = "players.set_volume("
+
+[[edge]]
+semantic = "MainMenuScreen.activate -> AudioManager.play"
+java_caller = "y.a:(B)Z"
+java_callee = "v.a:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "activate_main_menu"
+callee = "audio_manager::play("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_router_requests"
+callee = "self.perform_audio_commands()"
+
+[[edge]]
+semantic = "GameState.fireWeapon -> AudioManager.play"
+java_caller = "g.e:(B)V"
+java_callee = "v.a:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "fire_weapon"
+callee = "GameplayInputEffect::PlaySound("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "audio_manager::play("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "self.perform_audio_commands()"
+
+[[edge]]
+semantic = "AudioManager.play -> AudioManager.stop"
+java_caller = "v.a:(I)V"
+java_callee = "v.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/audio_manager.rs"
+caller = "play"
+callee = "stop(state)"
+
+[[edge]]
+semantic = "AudioManager.play -> VolumeControl.setLevel"
+java_caller = "v.a:(I)V"
+java_callee = "javax/microedition/media/control/VolumeControl.setLevel:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/audio_manager.rs"
+caller = "play"
+callee = "AudioCommand::SetVolume"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_audio_commands_to_runtime"
+callee = "players.set_volume("
+
+[[edge]]
+semantic = "AudioManager.play -> Controllable.getControl"
+java_caller = "v.a:(I)V"
+java_callee = "javax/microedition/media/Controllable.getControl:(Ljava/lang/String;)Ljavax/microedition/media/Control;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/audio_manager.rs"
+caller = "play"
+callee = "AudioCommand::SetVolume"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_audio_commands_to_runtime"
+callee = "players.set_volume("
+
+[[edge]]
+semantic = "AudioManager.play -> Player.start"
+java_caller = "v.a:(I)V"
+java_callee = "javax/microedition/media/Player.start:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/audio_manager.rs"
+caller = "play"
+callee = "AudioCommand::Start("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_audio_commands_to_runtime"
+callee = "players.start("
+
+[[edge]]
+semantic = "AudioManager.stop -> Player.stop"
+java_caller = "v.b:()V"
+java_callee = "javax/microedition/media/Player.stop:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/audio_manager.rs"
+caller = "stop"
+callee = "AudioCommand::Stop("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_audio_commands_to_runtime"
+callee = "players.stop("
+
+[[edge]]
+semantic = "AudioManager.stop -> Player.setMediaTime(0)"
+java_caller = "v.b:()V"
+java_callee = "javax/microedition/media/Player.setMediaTime:(J)J"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/audio_manager.rs"
+caller = "stop"
+callee = "AudioCommand::Rewind("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_audio_commands_to_runtime"
+callee = "players.set_media_time("
+
+[[edge]]
+semantic = "AudioManager.vibrate -> Display.vibrate"
+java_caller = "v.b:(I)V"
+java_callee = "javax/microedition/lcdui/Display.vibrate:(I)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/audio_manager.rs"
+caller = "vibrate"
+callee = "AudioCommand::Vibrate("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_audio_commands_to_runtime"
+callee = "vibrator.vibrate("

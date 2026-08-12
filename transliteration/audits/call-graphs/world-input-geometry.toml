@@ -1,0 +1,104 @@
+scenario = "world-input-geometry"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 8
+sequence_count = 2
+
+# Remaining World geometry/input query calls, manually compared with original
+# N70 bytecode.  computeTransitionYaw preserves left-to-right array reads and
+# writes thirdPersonTransitionActive before constructing its two-element
+# result.  Aim rotation writes the unconstrained value before calling a clamp,
+# so a malformed viewpoint array leaves that partial write just as Java does.
+# Dialogue lookup keeps the bounds test and aim-window short circuit ahead of
+# the trigger-record read.
+
+[[edge]]
+semantic = "World.computeTransitionYaw -> World.angleBetween2dRays"
+java_caller = "ah.a:(BZ)[F"
+java_callee = "ah.a:(FFFFFF)F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "compute_transition_yaw"
+callee = "angle_between_2d_rays("
+
+[[edge]]
+semantic = "World.computeTransitionYaw -> World.difference2d"
+java_caller = "ah.a:(BZ)[F"
+java_callee = "ah.a:(FFFF)[F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "compute_transition_yaw"
+callee = "difference_2d("
+
+[[edge]]
+semantic = "World.computeTransitionYaw -> World.orientationSign"
+java_caller = "ah.a:(BZ)[F"
+java_callee = "ah.a:([F[F)B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "compute_transition_yaw"
+callee = "orientation_sign("
+
+[[edge]]
+semantic = "World.findNearbyDialogueTrigger -> World.getDialogueTriggerCode"
+java_caller = "ah.c:()Z"
+java_callee = "ah.a:(B)S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "find_nearby_dialogue_trigger"
+callee = "get_dialogue_trigger_code(world, interactive_index)?"
+
+[[edge]]
+semantic = "World.rotateAimLeft -> World.clampAimYaw"
+java_caller = "ah.e:()V"
+java_callee = "ah.b:(F)F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "rotate_aim_left"
+callee = "clamp_aim_yaw(world, world.aim_yaw_degrees)?"
+
+[[edge]]
+semantic = "World.rotateAimRight -> World.clampAimYaw"
+java_caller = "ah.f:()V"
+java_callee = "ah.b:(F)F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "rotate_aim_right"
+callee = "clamp_aim_yaw(world, world.aim_yaw_degrees)?"
+
+[[edge]]
+semantic = "World.rotateAimUp -> World.clampAimPitch"
+java_caller = "ah.g:()V"
+java_callee = "ah.a:(F)F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "rotate_aim_up"
+callee = "clamp_aim_pitch(world.aim_pitch_degrees)"
+
+[[edge]]
+semantic = "World.rotateAimDown -> World.clampAimPitch"
+java_caller = "ah.h:()V"
+java_callee = "ah.a:(F)F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "rotate_aim_down"
+callee = "clamp_aim_pitch(world.aim_pitch_degrees)"
+
+[[rust_sequence]]
+semantic = "dialogue lookup tests bounds and aim membership before reading the trigger code"
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "find_nearby_dialogue_trigger"
+callees = [
+  "world.interactive_count_by_sublevel",
+  "world.interactive_inside_aim_bounds",
+  "get_dialogue_trigger_code(world, interactive_index)?",
+]
+
+[[rust_sequence]]
+semantic = "accelerated downward aim uses the retail ten-degree step before pitch clamping"
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "rotate_aim_down"
+callees = [
+  "input.down_held_past_acceleration_threshold",
+  "10.0",
+  "clamp_aim_pitch(world.aim_pitch_degrees)",
+]

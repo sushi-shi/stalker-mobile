@@ -1,0 +1,46 @@
+scenario = "level-camera"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 3
+
+# `World.loadLocation` reaches the seventh stage through the same production
+# chain the host uses. The state oracle also calls this chain, but cannot by
+# itself prove that a live session has a caller for it.
+
+[[edge]]
+semantic = "World.advanceWorldMode(LOAD_LOCATION) -> World.loadLocation"
+java_caller = "ah.B:()V"
+java_callee = "ah.a:(I)V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "update_world"
+callee = "mode::update_world("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_world"
+callee = "advance_world_mode("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "advance_world_mode"
+callee = "runtime.load_location("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "LiveAdvanceWorldModeRuntime::load_location"
+callee = "world_runtime::load_location("
+
+[[edge]]
+semantic = "World.loadLocation -> World.loadSublevelRuntime"
+java_caller = "ah.a:(I)V"
+java_callee = "ah.c:(B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_location"
+callee = "load_sublevel_runtime("
+
+[[edge]]
+semantic = "World.loadSublevelRuntime -> World.configureCameraAndAimBounds"
+java_caller = "ah.c:(B)V"
+java_callee = "ah.a:(BB)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_sublevel_runtime"
+callee = "world_camera::configure_camera_and_aim_bounds("

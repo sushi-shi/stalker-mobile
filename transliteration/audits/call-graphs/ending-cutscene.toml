@@ -1,0 +1,113 @@
+scenario = "ending-cutscene"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 10
+
+[[edge]]
+semantic = "World.advanceWorldMode -> World.beginEndingCutscene"
+java_caller = "ah.B:()V"
+java_callee = "ah.A:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "advance_world_mode"
+callee = "runtime.begin_ending_cutscene("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "LiveAdvanceWorldModeRuntime::begin_ending_cutscene"
+callee = "world_runtime::begin_ending_cutscene("
+
+[[edge]]
+semantic = "World.beginEndingCutscene -> World.ensureThirdPersonPlayerModel"
+java_caller = "ah.A:()V"
+java_callee = "ah.o:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "begin_ending_cutscene"
+callee = "ensure_third_person_player_model("
+
+[[edge]]
+semantic = "World.beginEndingCutscene -> World.configureThirdPersonPlayerEquipment"
+java_caller = "ah.A:()V"
+java_callee = "ah.d:(B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "begin_ending_cutscene"
+callee = "configure_third_person_player_equipment("
+
+[[edge]]
+semantic = "World.beginEndingCutscene -> GameState.beginDialogue"
+java_caller = "ah.A:()V"
+java_callee = "g.a:(SB)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "begin_ending_cutscene"
+callee = "dialogue::begin_dialogue("
+
+[[edge]]
+semantic = "World.setWorldMode -> World.configureThirdPersonPlayerEquipment"
+java_caller = "ah.a:(S)V"
+java_callee = "ah.d:(B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "set_world_mode_with_weapon_slot"
+callee = "set_world_mode_with_runtime("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "set_world_mode_with_runtime"
+callee = "runtime.configure_third_person_player_equipment("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "RecordingSetWorldModeRuntime::configure_third_person_player_equipment"
+callee = "Effect::ConfigureThirdPersonPlayerEquipment("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "perform_world_effects"
+callee = "world_runtime::configure_third_person_player_equipment("
+
+[[edge]]
+semantic = "World.resetActiveSublevelState -> GameState.clearInteractionIndicator"
+java_caller = "ah.r:()V"
+java_callee = "g.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "reset_active_sublevel_state"
+callee = "game_state::clear_interaction_indicator("
+
+[[edge]]
+semantic = "World.advanceWorldMode -> World.updateCameraAndEndingCutscene"
+java_caller = "ah.B:()V"
+java_callee = "ah.M:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "advance_world_mode"
+callee = "runtime.update_camera_and_ending_cutscene("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "LiveAdvanceWorldModeRuntime::update_camera_and_ending_cutscene"
+callee = "world_mode::update_camera_and_ending_cutscene("
+
+[[edge]]
+semantic = "World.updateCameraAndEndingCutscene -> World.applyCameraOrientation"
+java_caller = "ah.M:()V"
+java_callee = "ah.C:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_camera_and_ending_cutscene_inner"
+callee = "world_camera::apply_camera_orientation("
+
+[[edge]]
+semantic = "World.updateCameraAndEndingCutscene -> World.updateWeaponRecoilCamera"
+java_caller = "ah.M:()V"
+java_callee = "ah.G:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_camera_and_ending_cutscene_inner"
+callee = "gameplay_input::update_weapon_recoil_camera("
+
+[[edge]]
+semantic = "World.updateCameraAndEndingCutscene -> GameState.beginDialogue"
+java_caller = "ah.M:()V"
+java_callee = "g.a:(SB)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_camera_and_ending_cutscene_inner"
+callee = "dialogue::begin_dialogue("

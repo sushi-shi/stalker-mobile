@@ -1,0 +1,32 @@
+# Route: narrative -- the opening narrative between NEW GAME and the world.
+#
+# The scroll is timed by the game clock and the "next" soft key is ignored until
+# it finishes, so this route costs its full 60 s however fast the runtime is.
+#
+# The port now drives the real NEW GAME -> loading -> narrative transition:
+# `LoadingScreen` context 9 reaches `performSynchronousResourceAction`'s
+# START_NEW_GAME arm, which runs `World.resetForNewGame` and leaves the world in
+# LOAD_REQUESTED, and the next frames walk to OPENING_NARRATIVE. So these labels
+# are compared rather than declared unreachable.
+#
+# `narrative-start` is byte-identical. The two later shots carry a small
+# residual: the scroll offset is a function of elapsed time, and the port steps
+# a virtual clock by the route's declared milliseconds while the emulator runs
+# on wall time at roughly 330 fps, so the two sample the same scroll at slightly
+# different phase. Same class as the selection cursor's residual -- the text and
+# its position agree, the sub-line phase does not.
+#
+# Cost: about 70 s.
+
+# The port models the two paints requested by LoadingScreen's constructor and
+# first render explicitly; the emulator performs both asynchronously during
+# the wall-clock wait.
+wait 6000 frames=5
+tap SOFT1 60 2000 frames=1 settle_frames=8
+tap FIRE 60 3000 frames=1 settle_frames=30
+
+shot narrative-start layer=2d
+wait 20000 frames=200
+shot narrative-third layer=2d
+wait 38000 frames=200
+shot narrative-end layer=2d

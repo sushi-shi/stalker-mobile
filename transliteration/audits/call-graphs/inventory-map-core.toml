@@ -1,0 +1,215 @@
+scenario = "inventory-map-core"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 18
+sequence_count = 4
+
+# Reviewed core calls inside GameState's inventory, trade, and world-map
+# methods.  The screen/controller entry edges already live in gameplay-input,
+# map-travel, and inventory-exchange; this tranche closes the nested calls and
+# their native resource adapter hop.
+
+[[edge]]
+semantic = "GameState.activateInventoryItem -> GameState.activateInventoryItem"
+java_caller = "g.b:(S)V"
+java_callee = "g.b:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "activate_inventory_item_at_location"
+callee = "activate_inventory_item("
+
+[[edge]]
+semantic = "GameState.activateInventoryItem -> GameState.removeInventoryItem"
+java_caller = "g.b:(S)V"
+java_callee = "g.f:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "activate_inventory_item_at_location"
+callee = "remove_inventory_item(state, item_id)"
+
+[[edge]]
+semantic = "GameState.activateInventoryItem -> Hud.startMoneyNotification"
+java_caller = "g.b:(S)V"
+java_callee = "x.g:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "activate_inventory_item_at_location"
+callee = "crate::hud::start_money_notification(hud)"
+
+[[edge]]
+semantic = "GameState.awardLevelCompletionItems -> GameState.addInventoryItem"
+java_caller = "g.d:()V"
+java_callee = "g.a:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "award_level_completion_items"
+callee = "inventory::add_inventory_item_at_location("
+
+[[edge]]
+semantic = "GameState.buyItem -> GameState.addInventoryItem"
+java_caller = "g.d:(S)V"
+java_callee = "g.a:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "buy_item"
+callee = "add_inventory_item(state, hud, world, item_id)?"
+
+[[edge]]
+semantic = "GameState.sellItem -> GameState.isItemEquipped"
+java_caller = "g.e:(S)V"
+java_callee = "g.a:(S)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "sell_item"
+callee = "is_item_equipped(state, item_id)"
+
+[[edge]]
+semantic = "GameState.sellItem -> GameState.deactivateInventoryItem"
+java_caller = "g.e:(S)V"
+java_callee = "g.c:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "sell_item"
+callee = "deactivate_inventory_item(state, hud, world, item_id)?"
+
+[[edge]]
+semantic = "GameState.sellItem -> GameState.removeInventoryItem"
+java_caller = "g.e:(S)V"
+java_callee = "g.f:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "sell_item"
+callee = "remove_inventory_item(state, item_id)"
+
+[[edge]]
+semantic = "GameState.togglePistolAndLongGun -> GameState.activateInventoryItem"
+java_caller = "g.h:()V"
+java_callee = "g.b:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "toggle_pistol_and_long_gun"
+callee = "inventory::activate_inventory_item(state, hud, world, effects, item)?"
+
+[[edge]]
+semantic = "GameState.commitMapTravelSelection -> BitmapFont.wrapText"
+java_caller = "g.n:()V"
+java_callee = "h.a:(III)Ljava/util/Vector;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/map_travel.rs"
+caller = "commit_map_travel_selection"
+callee = "crate::bitmap_font::wrap_text("
+
+[[edge]]
+semantic = "GameState.commitMapTravelSelection -> GameState.mapLocationTextIndex"
+java_caller = "g.n:()V"
+java_callee = "g.a:(B)B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/map_travel.rs"
+caller = "commit_map_travel_selection"
+callee = "map_location_text_index(state, world.current_location_id as i8)"
+
+[[edge]]
+semantic = "GameState.handleMapTravelInput -> BitmapFont.wrapText"
+java_caller = "g.o:()V"
+java_callee = "h.a:(III)Ljava/util/Vector;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/map_travel.rs"
+caller = "handle_map_travel_input"
+callee = "crate::bitmap_font::wrap_text("
+
+[[edge]]
+semantic = "GameState.handleMapTravelInput -> GameState.hasAlternativeMapLocation"
+java_caller = "g.o:()V"
+java_callee = "g.a:()Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/map_travel.rs"
+caller = "handle_map_travel_input"
+callee = "has_alternative_map_location(world)?"
+
+[[edge]]
+semantic = "GameState.handleMapTravelInput -> GameState.isMapLocationAvailable"
+java_caller = "g.o:()V"
+java_callee = "g.a:(I)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/map_travel.rs"
+caller = "handle_map_travel_input"
+callee = "is_map_location_available(world, world.selected_map_location_id)?"
+
+[[edge]]
+semantic = "GameState.handleMapTravelInput -> GameState.mapLocationTextIndex"
+java_caller = "g.o:()V"
+java_callee = "g.a:(B)B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/map_travel.rs"
+caller = "handle_map_travel_input"
+callee = "map_location_text_index(state, world.selected_map_location_id as i8)"
+
+[[edge]]
+semantic = "GameState.handleMapTravelInput -> Hud.startMapTravelAnimation"
+java_caller = "g.o:()V"
+java_callee = "x.e:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/map_travel.rs"
+caller = "handle_map_travel_input"
+callee = "crate::hud::start_map_travel_animation(hud, world, clock)"
+
+[[edge]]
+semantic = "GameState.handleMapTravelInput -> ResourceManager.releaseUiImages"
+java_caller = "g.o:()V"
+java_callee = "s.h:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/map_travel.rs"
+caller = "handle_map_travel_input"
+callee = "GameplayInputEffect::ReleaseUiImages"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "resource_manager::release_ui_images("
+
+[[edge]]
+semantic = "GameState.handleMapTravelInput -> World.setWorldMode"
+java_caller = "g.o:()V"
+java_callee = "ah.a:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/map_travel.rs"
+caller = "handle_map_travel_input"
+callee = "world_mode::set_world_mode(world, previous)"
+
+[[rust_sequence]]
+semantic = "Selling preserves credit, equipped check, conditional deactivation, then removal"
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "sell_item"
+callees = [
+  "try_apply_trade_money_delta(state, item_id)",
+  "is_item_equipped(state, item_id)",
+  "deactivate_inventory_item(state, hud, world, item_id)?",
+  "remove_inventory_item(state, item_id)",
+]
+
+[[rust_sequence]]
+semantic = "Same-location map confirmation restores the previous mode before releasing UI images"
+file = "transliteration/crates/stalker-game-xlat/src/map_travel.rs"
+caller = "handle_map_travel_input"
+callees = [
+  "world_mode::set_world_mode(world, previous)",
+  "GameplayInputEffect::ReleaseUiImages",
+]
+
+[[rust_sequence]]
+semantic = "A valid map journey starts HUD animation before changing the location"
+file = "transliteration/crates/stalker-game-xlat/src/map_travel.rs"
+caller = "handle_map_travel_input"
+callees = [
+  "is_map_location_available(world, world.selected_map_location_id)?",
+  "crate::hud::start_map_travel_animation(hud, world, clock)",
+  "world.map_travel_origin_sublevel_id = world.current_sublevel_id",
+  "world.current_location_id = world.selected_map_location_id",
+]
+
+[[rust_sequence]]
+semantic = "Weapon toggle activates the target weapon before clearing zoom perspective"
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "toggle_pistol_and_long_gun"
+callees = [
+  "inventory::activate_inventory_item(state, hud, world, effects, item)?",
+  "crate::world_camera::set_active_camera_perspective(world, 50.0)?",
+]

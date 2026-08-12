@@ -1,0 +1,344 @@
+scenario = "hud-render-leaves"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 34
+sequence_count = 2
+
+# Remaining direct calls below Hud's already-manifested render dispatcher.
+# These are the concrete health, map, narrative, loading, weapon and resource
+# leaves reached by the native gameplay frame.
+
+[[edge]]
+semantic = "Hud.drawDeathScreen -> BitmapFont.drawText"
+java_caller = "x.s:()V"
+java_callee = "h.a:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_death_screen"
+callee = "bitmap_font::draw_text("
+
+[[edge]]
+semantic = "Hud.drawHealthAndDamageOverlay -> ResourceManager.compositeHeight"
+java_caller = "x.a:(Z)V"
+java_callee = "s.d:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_health_and_damage_overlay"
+callee = "resource_manager::composite_height("
+
+[[edge]]
+semantic = "Hud.drawHealthAndDamageOverlay -> ResourceManager.compositePartBounds"
+java_caller = "x.a:(Z)V"
+java_callee = "s.a:(III)[I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_health_and_damage_overlay"
+callee = "resource_manager::composite_part_bounds("
+
+[[edge]]
+semantic = "Hud.drawHealthAndDamageOverlay -> ResourceManager.compositeWidth"
+java_caller = "x.a:(Z)V"
+java_callee = "s.c:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_health_and_damage_overlay"
+callee = "resource_manager::composite_width("
+
+[[edge]]
+semantic = "Hud.drawHealthAndDamageOverlay -> World.isActiveEnemyOnRight"
+java_caller = "x.a:(Z)V"
+java_callee = "ah.a:()Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_health_and_damage_overlay"
+callee = "is_active_enemy_on_right(world)?"
+
+[[edge]]
+semantic = "Hud.drawLoadingScreen -> BitmapFont.drawText"
+java_caller = "x.t:()V"
+java_callee = "h.a:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_loading_screen"
+callee = "bitmap_font::draw_text("
+
+[[edge]]
+semantic = "Hud.drawLoadingScreen -> BitmapFont.fontHeight"
+java_caller = "x.t:()V"
+java_callee = "h.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_loading_screen"
+callee = "bitmap_font::font_height(font, 0)"
+
+[[edge]]
+semantic = "Hud.drawMapLocationLabel -> BitmapFont.drawWrappedText"
+java_caller = "x.q:()V"
+java_callee = "h.a:(IIIIILjavax/microedition/lcdui/Graphics;IILjava/util/Vector;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_map_location_label"
+callee = "bitmap_font::draw_wrapped_text("
+
+[[edge]]
+semantic = "Hud.drawMapLocationLabel -> BitmapFont.fontHeight"
+java_caller = "x.q:()V"
+java_callee = "h.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_map_location_label"
+callee = "bitmap_font::font_height(font, 0)"
+
+[[edge]]
+semantic = "Hud.drawMapLocationLabel -> BitmapFont.wrapText"
+java_caller = "x.q:()V"
+java_callee = "h.a:(III)Ljava/util/Vector;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_map_location_label"
+callee = "bitmap_font::wrap_text("
+
+[[edge]]
+semantic = "Hud.drawMapLocationLabel -> GameState.mapLocationTextIndex"
+java_caller = "x.q:()V"
+java_callee = "g.a:(B)B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_map_location_label"
+callee = "crate::game_state::map_location_text_index("
+
+[[edge]]
+semantic = "Hud.drawMapLocationLabel -> ResourceManager.compositeHeight"
+java_caller = "x.q:()V"
+java_callee = "s.d:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_map_location_label"
+callee = "resource_manager::composite_height(resources, SOFT_KEY_BAR)"
+
+[[edge]]
+semantic = "Hud.drawMapTravelMarker -> ResourceManager.drawSprite"
+java_caller = "x.p:()V"
+java_callee = "s.a:(Ljavax/microedition/lcdui/Graphics;IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_map_travel_marker"
+callee = "resource_manager::draw_sprite("
+
+[[edge]]
+semantic = "Hud.drawMoneyNotification -> BitmapFont.drawText"
+java_caller = "x.v:()V"
+java_callee = "h.a:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_money_notification"
+callee = "bitmap_font::draw_text("
+
+[[edge]]
+semantic = "Hud.drawMoneyNotification -> BitmapFont.drawUnsignedInteger"
+java_caller = "x.v:()V"
+java_callee = "h.b:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_money_notification"
+callee = "bitmap_font::draw_unsigned_integer("
+
+[[edge]]
+semantic = "Hud.drawOpeningNarrative -> BitmapFont.drawWrappedText"
+java_caller = "x.u:()V"
+java_callee = "h.a:(IIIIILjavax/microedition/lcdui/Graphics;IILjava/util/Vector;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_opening_narrative"
+callee = "bitmap_font::draw_wrapped_text("
+
+[[edge]]
+semantic = "Hud.drawOpeningNarrative -> BitmapFont.fontHeight"
+java_caller = "x.u:()V"
+java_callee = "h.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_opening_narrative"
+callee = "bitmap_font::font_height(font, 0)"
+
+[[edge]]
+semantic = "Hud.drawOpeningNarrative -> ResourceManager.drawCompositeSprite"
+java_caller = "x.u:()V"
+java_callee = "s.a:(Ljavax/microedition/lcdui/Graphics;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_opening_narrative"
+callee = "resource_manager::draw_composite_sprite("
+
+[[edge]]
+semantic = "Hud.drawRadiationBar -> ResourceManager.compositeHeight"
+java_caller = "x.j:()V"
+java_callee = "s.d:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_radiation_bar"
+callee = "resource_manager::composite_height(resources, RADIATION_BAR)"
+
+[[edge]]
+semantic = "Hud.drawRadiationBar -> ResourceManager.compositePartBounds"
+java_caller = "x.j:()V"
+java_callee = "s.a:(III)[I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_radiation_bar"
+callee = "resource_manager::composite_part_bounds("
+
+[[edge]]
+semantic = "Hud.drawToBeContinuedScreen -> BitmapFont.drawText"
+java_caller = "x.r:()V"
+java_callee = "h.a:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_to_be_continued_screen"
+callee = "bitmap_font::draw_text("
+
+[[edge]]
+semantic = "Hud.drawWeaponAndMuzzleFlash -> ResourceManager.compositeHeight"
+java_caller = "x.a:(B)V"
+java_callee = "s.d:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_weapon_and_muzzle_flash"
+callee = "resource_manager::composite_height(resources, WEAPON_READOUT)"
+
+[[edge]]
+semantic = "Hud.drawWorldMap -> GameState.isMapLocationAvailable"
+java_caller = "x.o:()V"
+java_callee = "g.a:(I)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_world_map"
+callee = "crate::map_travel::is_map_location_available(world, slot)?"
+
+[[edge]]
+semantic = "Hud.drawWorldMap -> Hud.drawMapLocationLabel"
+java_caller = "x.o:()V"
+java_callee = "x.q:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_world_map_frame"
+callee = "draw_map_location_label("
+
+[[edge]]
+semantic = "Hud.drawWorldMap -> Hud.drawMapTravelMarker"
+java_caller = "x.o:()V"
+java_callee = "x.p:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_world_map_frame"
+callee = "draw_map_travel_marker("
+
+[[edge]]
+semantic = "Hud.drawWorldMap -> Hud.drawSoftKeys"
+java_caller = "x.o:()V"
+java_callee = "x.a:(IIIZ)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_world_map_frame"
+callee = "draw_soft_keys("
+
+[[edge]]
+semantic = "Hud.drawWorldMap -> ResourceManager.drawCompositeSprite"
+java_caller = "x.o:()V"
+java_callee = "s.a:(Ljavax/microedition/lcdui/Graphics;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_world_map_frame"
+callee = "resource_manager::draw_composite_sprite("
+
+[[edge]]
+semantic = "Hud.drawWorldMap -> ResourceManager.drawSprite"
+java_caller = "x.o:()V"
+java_callee = "s.a:(Ljavax/microedition/lcdui/Graphics;IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_world_map"
+callee = "resource_manager::draw_sprite("
+
+[[edge]]
+semantic = "Hud.initializeMapLocationPositions -> ResourceManager.compositePartBounds"
+java_caller = "x.a:()V"
+java_callee = "s.a:(III)[I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "initialize_map_location_positions"
+callee = "resource_manager::composite_part_bounds("
+
+[[edge]]
+semantic = "Hud.initializeOpeningNarrative -> BitmapFont.wrapText"
+java_caller = "x.f:()V"
+java_callee = "h.a:(III)Ljava/util/Vector;"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "initialize_opening_narrative"
+callee = "stalker_game_xlat::bitmap_font::wrap_text("
+
+[[edge]]
+semantic = "Hud.loadResources -> Hud.initializeMapLocationPositions"
+java_caller = "x.b:()V"
+java_callee = "x.a:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "load_resources"
+callee = "initialize_map_location_positions(resources, &mut hud.state)?"
+
+[[edge]]
+semantic = "Hud.loadResources -> PlatformUtil.closePackedPngStream"
+java_caller = "x.b:()V"
+java_callee = "e.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "load_resources"
+callee = "crate::platform_util::close_packed_png_stream(stream)"
+
+[[edge]]
+semantic = "Hud.loadResources -> PlatformUtil.openPackedPngStream"
+java_caller = "x.b:()V"
+java_callee = "e.b:(Ljava/lang/String;)Ljava/io/DataInputStream;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "load_resources"
+callee = "crate::platform_util::open_packed_png_stream(source, \"/g2d\")"
+
+[[edge]]
+semantic = "Hud.loadResources -> PlatformUtil.readPackedPngImage"
+java_caller = "x.b:()V"
+java_callee = "e.a:()Ljavax/microedition/lcdui/Image;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "load_resources"
+callee = "crate::platform_util::read_packed_png_image(&mut stream)"
+
+[[rust_sequence]]
+semantic = "World-map frame preserves background, travel marker, location markers, label, frame, then soft keys"
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_world_map_frame"
+callees = [
+  "drawImage {} 0 0 0",
+  "draw_map_travel_marker(",
+  "draw_world_map(",
+  "draw_map_location_label(",
+  "resource_manager::draw_composite_sprite(",
+  "draw_soft_keys(",
+]
+
+[[rust_sequence]]
+semantic = "HUD resource load preserves map initialization, packed stream open/read/close, then named images"
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "load_resources"
+callees = [
+  "initialize_map_location_positions(resources, &mut hud.state)?",
+  "crate::platform_util::open_packed_png_stream(source, \"/g2d\")",
+  "crate::platform_util::read_packed_png_image(&mut stream)",
+  "crate::platform_util::close_packed_png_stream(stream)",
+  "named(images, &mut created, \"/fr_game.png\")",
+  "named(images, &mut created, \"/lock.png\")",
+  "named(images, &mut created, \"/dmgL.png\")",
+  "named(images, &mut created, \"/wm.png\")",
+  "named(images, &mut created, \"/antirad.png\")",
+  "hud.state.resources_loaded = true",
+]

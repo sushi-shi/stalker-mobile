@@ -1,0 +1,59 @@
+scenario = "list-cursor-timer"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 5
+forbidden_count = 0
+
+# Java constructs one cursor timer inside each ListMenuScreen instance. The
+# native port used to collapse the ListMenu, Settings and SaveSlot timers into
+# one Session field and ferry resets through booleans. These edges require the
+# timer to remain in the screen body from construction through activation and
+# rendering.
+
+[[edge]]
+semantic = "ListMenuScreen.<init> -> IntervalTimer.<init>"
+java_caller = "c.<init>:()V"
+java_callee = "n.<init>:(ZJ)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::new"
+callee = "IntervalTimer::new(true, 100)"
+
+[[edge]]
+semantic = "ListMenuScreen.activate -> IntervalTimer.reset"
+java_caller = "c.a:(B)Z"
+java_callee = "n.a:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::activate_base"
+callee = "self.cursor_animation_timer.reset(clock)"
+
+[[edge]]
+semantic = "ListMenuScreen.renderSelectionCursor -> IntervalTimer.poll"
+java_caller = "c.c:()V"
+java_callee = "n.a:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::render_selection_cursor"
+callee = "self.cursor_animation_timer.poll(clock)"
+
+[[edge]]
+semantic = "ListMenuScreen.renderSelectionCursor(FRAME_LAST) -> IntervalTimer.reset"
+java_caller = "c.c:()V"
+java_callee = "n.a:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::render_selection_cursor"
+callee = "self.cursor_animation_timer.reset(clock)"
+
+[[edge]]
+semantic = "GameCanvas.paint -> active ListMenuScreen.render"
+java_caller = "b.paint:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "j.a:(Ljavax/microedition/lcdui/Graphics;)V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "paint_screen_frame"
+callee = "screen_render::render_active("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/screen_render.rs"
+caller = "render_active"
+callee = "list.render("

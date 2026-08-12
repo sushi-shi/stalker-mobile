@@ -1,0 +1,501 @@
+schema_version = 1
+
+[owner]
+id = "game_state"
+internal_name = "g"
+lineages = ["m3g", "custom-se"]
+canonical_archive = "Stalker_ru_nokn70.jar"
+expected_builds = 29
+expected_methods_per_build = 50
+expected_distinct_method_shapes = 79
+common_exact_ordinals = [0, 1, 2, 3, 4, 6, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 31, 34, 36, 37, 38, 39, 42, 44, 48, 49]
+
+# Archive membership is locked compactly by SHA-256 of sorted archive names.
+# Original bytecode and _reference/java-symbols.sqlite3 remain the ground truth.
+
+[[methods]]
+ordinal = 5
+obfuscated_name = "a"
+descriptor = "(S)S"
+semantic_name = "itemWeightTenths"
+evidence = ["Control flow reviewed in the named N70 source and compared across all 29 rich builds"]
+
+[[methods.shapes]]
+shape_sha256 = "a1a44087093e0f566c8eaed0125c56d3953c8e19a4ffe470bf2af9bb293f9bdc"
+classification = "content-balance-policy"
+policy = "czech-n70-item-weight-swap"
+archive_count = 1
+archives_sha256 = "8d91d5346ab111c356c0f128a93743331f2dd11fd7ba4c2366c3465520067443"
+evidence = ["Czech N70 returns item 113 weight 110 and item 114 weight 50; every other rich build returns 50 and 110"]
+
+[[methods.shapes]]
+shape_sha256 = "ad8a3ff0349484aafdb6b726621540f7bed54f95137b171d523f278b015080eb"
+classification = "content-balance-policy"
+policy = "default-item-weights"
+archive_count = 28
+archives_sha256 = "b8c5698a3a0fe9042c701f9260473507bbbe65180b3244621296562d4838e325"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods]]
+ordinal = 7
+obfuscated_name = "g"
+descriptor = "()V"
+semantic_name = "resolveHostileAttack"
+evidence = ["Control flow reviewed in the named N70 source and compared across all 29 rich builds"]
+
+[[methods.shapes]]
+shape_sha256 = "47c7a0a1c6a78cf3e9600d8464c22c2552c74eb4f97e760b9a535aff457a954f"
+classification = "common-semantic-with-policy"
+policy = "mascot-hostile-balance"
+archive_count = 9
+archives_sha256 = "cdb7f16df55bf13dde8be26a691611b567c47364fea45f65be5fcc94c01b78b2"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "c9672e8aa3ff1de915880f10fc4ff5e19789d74faf0af344cee2aa1c35ce3921"
+classification = "common-semantic-with-policy"
+policy = "m3g-hostile-balance"
+archive_count = 20
+archives_sha256 = "e21f36e8759b1cebaf62a2e324f29a3258c77583cf7855379b97a4731fd54877"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods]]
+ordinal = 8
+obfuscated_name = "c"
+descriptor = "()V"
+semantic_name = "update"
+evidence = ["Control flow reviewed in the named N70 source and compared across all 29 rich builds"]
+
+[[methods.shapes]]
+shape_sha256 = "37d7686df498c9c7ee741562f29e3e75144b40f2dfea763f378cd148c9977851"
+classification = "device-policy"
+policy = "e60-update-policy"
+archive_count = 2
+archives_sha256 = "51545329c83e5f6bcfaef6fc0fd3e477e32456913d310a80d42cb6aa808aeedc"
+evidence = ["Czech and Russian E60 use transition audio IDs 1/2, invoke one post-save HUD helper, and poll an AudioManager helper during active gameplay"]
+
+[[methods.shapes]]
+shape_sha256 = "a2b73ec8e5b6926c004c723f9b3b7eaa16b87e170ffbca87b70b2d90944e0c10"
+classification = "device-policy"
+policy = "landscape-update-policy"
+archive_count = 6
+archives_sha256 = "81cca8a55fa38811e22a16c7842e8255647e159ed02c5149fb18aba29824c297"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "b39c94b7af54328e760d51cf72aa95e21abe2f891c0844999e4d13ebf7d26253"
+classification = "device-policy"
+policy = "compact-or-mascot-update-policy"
+archive_count = 17
+archives_sha256 = "d4719a956d752f6d56fa33a2b46c466d6da262e74652aa26aa18ea39835c9888"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "baa394ded679ac918c2956dfde4e06b657c8290b78353d61d9500bdd2c15f31f"
+classification = "device-policy"
+policy = "nokia-6630-update-policy"
+archive_count = 3
+archives_sha256 = "80ce9c8e4e139b4f895b7252c4a11089b1b8eb3c55cbcb184cbdc3871e90d6fc"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "de149bff6fc2a8512165648e2daa0896d1b22801d2425165198f5a3e578697a0"
+classification = "device-policy"
+policy = "samsung-z140v-update-policy"
+archive_count = 1
+archives_sha256 = "26bfcf4b70c82c450fd5a2b3ef268181905743f572434df18e3efd04834d7f71"
+evidence = ["Samsung Z140V invokes a distinct post-save HUD helper and requests audio ID -1 at both weapon-transition midpoints"]
+
+[[methods]]
+ordinal = 9
+obfuscated_name = "b"
+descriptor = "(B)V"
+semantic_name = "selectWeaponSlot"
+evidence = ["Control flow reviewed in the named N70 source and compared across all 29 rich builds"]
+
+[[methods.shapes]]
+shape_sha256 = "3bf2dadf784f521f7457610fce6074641d272974d775db2be47c32cb54a03c60"
+classification = "lineage-adapter"
+policy = "mascot-weapon-selection"
+archive_count = 9
+archives_sha256 = "cdb7f16df55bf13dde8be26a691611b567c47364fea45f65be5fcc94c01b78b2"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "cf5a4c990f89db5051b2e71294dc2cb83818ed5c9ef405b15ec30ff9e22aefac"
+classification = "lineage-adapter"
+policy = "m3g-weapon-selection"
+archive_count = 20
+archives_sha256 = "e21f36e8759b1cebaf62a2e324f29a3258c77583cf7855379b97a4731fd54877"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods]]
+ordinal = 10
+obfuscated_name = "h"
+descriptor = "()V"
+semantic_name = "togglePistolAndLongGun"
+evidence = ["Control flow reviewed in the named N70 source and compared across all 29 rich builds"]
+
+[[methods.shapes]]
+shape_sha256 = "5a6d338c62859372489071b3a36140a7444f929d900d269dd7b193e6153351f2"
+classification = "device-policy"
+policy = "large-screen-weapon-toggle"
+archive_count = 11
+archives_sha256 = "92de405875b0b720eb22c8a6abdbb68fcb01ab94c41c2aa54efb83d4a749cbf2"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "adc7c13375912908f6aed82437068778db0f41ed0b172e8f94852aced1077555"
+classification = "device-policy"
+policy = "mascot-weapon-toggle"
+archive_count = 9
+archives_sha256 = "cdb7f16df55bf13dde8be26a691611b567c47364fea45f65be5fcc94c01b78b2"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "aeaf179b544a05ac2fc7f206038ef569098ba141d12fd8c4bc4d6ede3d941a19"
+classification = "device-policy"
+policy = "compact-weapon-toggle"
+archive_count = 9
+archives_sha256 = "c8d5ce5dd72ba6bb7e34f971d1204e5c4dddd38464b9a30c76b6793382a4605f"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods]]
+ordinal = 11
+obfuscated_name = "c"
+descriptor = "(B)V"
+semantic_name = "reloadWeapon"
+evidence = ["Control flow reviewed in the named N70 source and compared across all 29 rich builds"]
+
+[[methods.shapes]]
+shape_sha256 = "1f4dde73a9a77f44b6eb2da4dee17c92eca82efb557a95bfa5be7072379807fe"
+classification = "device-policy"
+policy = "mascot-reload-policy"
+archive_count = 9
+archives_sha256 = "cdb7f16df55bf13dde8be26a691611b567c47364fea45f65be5fcc94c01b78b2"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "3153b5278b97ce9ef62d010ba0728696c3d36345eaec2d0385dfe01620bd1dc5"
+classification = "device-policy"
+policy = "general-m3g-reload-policy"
+archive_count = 15
+archives_sha256 = "a1c47fe582391957a023364f1c9a428b35beb4524cabcc5a04c0532b48c24a8c"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "6ddddc920e540b6d60091fb08838caae51889e3725b7be23f3dbd16525e2874a"
+classification = "device-policy"
+policy = "6630-n70-samsung-reload-policy"
+archive_count = 5
+archives_sha256 = "70ac7a28f8e8f45540e6a54d1af046a9b9a8b678dea78fa7320ca8e660517d3d"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods]]
+ordinal = 12
+obfuscated_name = "b"
+descriptor = "(S)Z"
+semantic_name = "tryApplyItemWeightDelta"
+evidence = ["Control flow reviewed in the named N70 source and compared across all 29 rich builds"]
+
+[[methods.shapes]]
+shape_sha256 = "1dbf3c39e6fb4f6ebb968eb58a2daac40c2f76164579351a9497963ee4a99776"
+classification = "content-balance-policy"
+policy = "czech-n70-weight-delta"
+archive_count = 1
+archives_sha256 = "8d91d5346ab111c356c0f128a93743331f2dd11fd7ba4c2366c3465520067443"
+evidence = ["The signed carry-weight switch independently repeats the Czech N70 item 113=110 and item 114=50 swap"]
+
+[[methods.shapes]]
+shape_sha256 = "ae72b44333a23d4f4b83daaf0e700c69c4d5d4509432bc440ac002b4ecbbd745"
+classification = "content-balance-policy"
+policy = "default-weight-delta"
+archive_count = 28
+archives_sha256 = "b8c5698a3a0fe9042c701f9260473507bbbe65180b3244621296562d4838e325"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods]]
+ordinal = 30
+obfuscated_name = "j"
+descriptor = "()V"
+semantic_name = "recordEnemyDefeat"
+evidence = ["Control flow reviewed in the named N70 source and compared across all 29 rich builds"]
+
+[[methods.shapes]]
+shape_sha256 = "58ac928e5d46458dbde20c8f56fb1b6925aca440ff876dad2fa005d4b564a670"
+classification = "common-semantic-with-policy"
+policy = "mascot-enemy-experience"
+archive_count = 9
+archives_sha256 = "cdb7f16df55bf13dde8be26a691611b567c47364fea45f65be5fcc94c01b78b2"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "bfd1280665fc70bf71eff07db7b15cfc2b71ff11ca55fe89bcc02b2614453e40"
+classification = "common-semantic-with-policy"
+policy = "m3g-enemy-experience"
+archive_count = 20
+archives_sha256 = "e21f36e8759b1cebaf62a2e324f29a3258c77583cf7855379b97a4731fd54877"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods]]
+ordinal = 32
+obfuscated_name = "e"
+descriptor = "(B)V"
+semantic_name = "fireWeapon"
+evidence = ["Control flow reviewed in the named N70 source and compared across all 29 rich builds"]
+
+[[methods.shapes]]
+shape_sha256 = "03e1f72169bf2bb3a9e77c9b41ea3ff788b522e6cc01a3fc08880350ca53faed"
+classification = "common-semantic-with-policy"
+policy = "nokia-6630-fire-policy"
+archive_count = 3
+archives_sha256 = "80ce9c8e4e139b4f895b7252c4a11089b1b8eb3c55cbcb184cbdc3871e90d6fc"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "144e8a8abbb78a9e123e5f5cfc0bdf1e1f731ccad287bdc82744c6592a91dcf9"
+classification = "common-semantic-with-policy"
+policy = "mascot-fire-balance"
+archive_count = 9
+archives_sha256 = "cdb7f16df55bf13dde8be26a691611b567c47364fea45f65be5fcc94c01b78b2"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "766d64b9f94b2462d6465cd7643b7487107396204dacc79268dd08f4ea7dbd50"
+classification = "common-semantic-with-policy"
+policy = "large-screen-fire-policy"
+archive_count = 8
+archives_sha256 = "febfb206243de408f5d06ae4b8b095da5e8ddcf981675c7915d5e2beb2854afc"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "8bb020c53cc0516e88ed1c35a88401549360dc536d58eee3995394b878fa9375"
+classification = "common-semantic-with-policy"
+policy = "samsung-z140v-fire-policy"
+archive_count = 1
+archives_sha256 = "26bfcf4b70c82c450fd5a2b3ef268181905743f572434df18e3efd04834d7f71"
+evidence = ["Samsung Z140V always requests weapon sound ID 1; the N70 family uses ID 4 for the pistol and ID 1 for long guns while retaining the same accuracy values"]
+
+[[methods.shapes]]
+shape_sha256 = "f273113e628493d043690e719079836d3abb5ae284e7906e79972504bbdb8ea7"
+classification = "common-semantic-with-policy"
+policy = "compact-m3g-fire-policy"
+archive_count = 8
+archives_sha256 = "6cfa80597b375568aa1afd3c99eba2215a35da2e3e67f17b8ee4c94fb7ec60ce"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods]]
+ordinal = 33
+obfuscated_name = "a"
+descriptor = "(I)V"
+semantic_name = "applyDamage"
+evidence = ["Control flow reviewed in the named N70 source and compared across all 29 rich builds"]
+
+[[methods.shapes]]
+shape_sha256 = "15a807901169b06240f9b6abc18bd44e4dfbb9185ea15cf61bdb6218c3ecfbee"
+classification = "device-policy"
+policy = "compact-mascot-damage-feedback"
+archive_count = 18
+archives_sha256 = "9b988de42f6f4303aa4c655ab69f704ee829bd9b744a70deb548c4ccd2878757"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "6e020328af152b387ba80c73b1bd53cf005ba443b29fda13830b06ed840137a5"
+classification = "device-policy"
+policy = "nokia-6630-damage-feedback"
+archive_count = 3
+archives_sha256 = "80ce9c8e4e139b4f895b7252c4a11089b1b8eb3c55cbcb184cbdc3871e90d6fc"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "fa061ad71c3baeaf1decabb13f819ab6cd95d0782ac7a5ee12efab5a47cc711f"
+classification = "device-policy"
+policy = "large-screen-damage-feedback"
+archive_count = 8
+archives_sha256 = "febfb206243de408f5d06ae4b8b095da5e8ddcf981675c7915d5e2beb2854afc"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods]]
+ordinal = 35
+obfuscated_name = "l"
+descriptor = "()V"
+semantic_name = "handleGameplayInput"
+evidence = ["Control flow reviewed in the named N70 source and compared across all 29 rich builds"]
+
+[[methods.shapes]]
+shape_sha256 = "2dee1c6568b4aa239d1360ea6fb55393e50d54d455321569ce4e0eab66963fad"
+classification = "device-policy"
+policy = "mascot-input-policy"
+archive_count = 9
+archives_sha256 = "cdb7f16df55bf13dde8be26a691611b567c47364fea45f65be5fcc94c01b78b2"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "80a933195306ead43482624fc00e2dfba1a754a663e85917aca8654d9f11902d"
+classification = "device-policy"
+policy = "compact-m3g-input-policy"
+archive_count = 8
+archives_sha256 = "6cfa80597b375568aa1afd3c99eba2215a35da2e3e67f17b8ee4c94fb7ec60ce"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "e942c189f0b158d022778f1cb7d69c14a595070098ca6d158875084f269a49dd"
+classification = "device-policy"
+policy = "6630-samsung-input-policy"
+archive_count = 4
+archives_sha256 = "48b15241d0874ffd160aa30dd933b57b6d24049f95dfa1f58219632443c592d6"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "faca77a4700a9c370e2877bb2d3f93f59e840966da5c8afe4860b59092da4ce3"
+classification = "device-policy"
+policy = "large-screen-input-policy"
+archive_count = 8
+archives_sha256 = "febfb206243de408f5d06ae4b8b095da5e8ddcf981675c7915d5e2beb2854afc"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods]]
+ordinal = 40
+obfuscated_name = "n"
+descriptor = "()V"
+semantic_name = "commitMapTravelSelection"
+evidence = ["Control flow reviewed in the named N70 source and compared across all 29 rich builds"]
+
+[[methods.shapes]]
+shape_sha256 = "336ebb1c7829ca3b1d8b393eb8730b5db663186a83ed41674a283ee06d0449cc"
+classification = "device-policy"
+policy = "default-map-commit-policy"
+archive_count = 25
+archives_sha256 = "82786544e2778b66c6641587f3fa3e88a4b697241d8be326d08c3da7f7ace24c"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "cc4507be82f0ae6bb0fa3c7c45938c0d9cfbe73b47150b47454053c8ee8ef0bb"
+classification = "device-policy"
+policy = "6630-samsung-map-commit-policy"
+archive_count = 4
+archives_sha256 = "48b15241d0874ffd160aa30dd933b57b6d24049f95dfa1f58219632443c592d6"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods]]
+ordinal = 41
+obfuscated_name = "o"
+descriptor = "()V"
+semantic_name = "handleMapTravelInput"
+evidence = ["Control flow reviewed in the named N70 source and compared across all 29 rich builds"]
+
+[[methods.shapes]]
+shape_sha256 = "0aae6b709a50dd66f8ddd0733cd09b8872737e493fe553f7492b51b53a6c710d"
+classification = "device-policy"
+policy = "default-map-input-policy"
+archive_count = 23
+archives_sha256 = "72dd69a128f53d130b8598fe8968191e6db9b9ebb78d5970ed9a6598c0e32faa"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "ba9070a4260db26b6e25481980a2aef8cc5581935c2115ad112ad7c1955ede89"
+classification = "device-policy"
+policy = "large-screen-map-input-policy"
+archive_count = 6
+archives_sha256 = "81cca8a55fa38811e22a16c7842e8255647e159ed02c5149fb18aba29824c297"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods]]
+ordinal = 43
+obfuscated_name = "a"
+descriptor = "(SB)V"
+semantic_name = "beginDialogue"
+evidence = ["Control flow reviewed in the named N70 source and compared across all 29 rich builds"]
+
+[[methods.shapes]]
+shape_sha256 = "127cd49d4261a749d7119de222f789813e476ba63dbb24575955b1a4f4de7b69"
+classification = "device-policy"
+policy = "dialogue-setup-policy-a"
+archive_count = 7
+archives_sha256 = "f9333413a54425ec78cdead6b18f5ed7da1d198c5ca5dffbb4524018cdb84778"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "452f8db278d29a7112fce0a1402ccd9835150bd231d7fbf3195da42b640a195c"
+classification = "device-policy"
+policy = "dialogue-setup-policy-b"
+archive_count = 22
+archives_sha256 = "10701f501a86bda19908433d42e29c1388c199aab1987b4aa04ab8575202b31a"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods]]
+ordinal = 45
+obfuscated_name = "q"
+descriptor = "()V"
+semantic_name = "handleDialogueInput"
+evidence = ["Control flow reviewed in the named N70 source and compared across all 29 rich builds"]
+
+[[methods.shapes]]
+shape_sha256 = "218c642b8412d54c321cd12327b95e4e74796857f56f77e96cdc47a0176ee639"
+classification = "device-policy"
+policy = "nokia-6111-dialogue-input-policy"
+archive_count = 3
+archives_sha256 = "be1b87d70a60cc846bd3886da3bd1d7a319462effe31af391598829dda9c8a86"
+evidence = ["All Nokia 6111 languages invoke one additional no-argument HUD helper after advancing dialogue and resetting its text/title caches"]
+
+[[methods.shapes]]
+shape_sha256 = "8fa42447b9bcd6bc7c89c7d0e143d09e1f4a63102ac7e372c4123a606493fb75"
+classification = "device-policy"
+policy = "default-dialogue-input-policy"
+archive_count = 22
+archives_sha256 = "10701f501a86bda19908433d42e29c1388c199aab1987b4aa04ab8575202b31a"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "e3d24a7407334cc9efe238c65d667330d1605a4d7b0b36f32960d69e8bcfa886"
+classification = "device-policy"
+policy = "mascot-k500-dialogue-input-policy"
+archive_count = 4
+archives_sha256 = "3521698b7da5f2673f715fc1652f9d495c84863cb76423415fd46b5f8123f968"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods]]
+ordinal = 46
+obfuscated_name = "r"
+descriptor = "()V"
+semantic_name = "openPickupScreen"
+evidence = ["Control flow reviewed in the named N70 source and compared across all 29 rich builds"]
+
+[[methods.shapes]]
+shape_sha256 = "15eac63a5d3c0f10d1f3c32c7b586d9faf5d086461f6eaae5a0f53cf2f07b0f7"
+classification = "device-policy"
+policy = "large-screen-pickup-ui-policy"
+archive_count = 8
+archives_sha256 = "febfb206243de408f5d06ae4b8b095da5e8ddcf981675c7915d5e2beb2854afc"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "94e0e5b741f2ea7e07b268bc70efbd03ed610da851097c3a2f74e25673cd9368"
+classification = "device-policy"
+policy = "default-pickup-ui-policy"
+archive_count = 21
+archives_sha256 = "89adf15caad19fbec1dae6b4f8521fd3502bbeb96b71f4498eb6c9fa408151db"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods]]
+ordinal = 47
+obfuscated_name = "s"
+descriptor = "()V"
+semantic_name = "openMerchantScreen"
+evidence = ["Control flow reviewed in the named N70 source and compared across all 29 rich builds"]
+
+[[methods.shapes]]
+shape_sha256 = "e7cd99ab0f78dd1ca6f6037369b4fc06176c99284a90b2bb42bd7ae12963bc3d"
+classification = "device-policy"
+policy = "large-screen-merchant-ui-policy"
+archive_count = 8
+archives_sha256 = "febfb206243de408f5d06ae4b8b095da5e8ddcf981675c7915d5e2beb2854afc"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]
+
+[[methods.shapes]]
+shape_sha256 = "f7aa9f80df0631b442e1f692175cd74ab28c016600609de9317cff966fa21342"
+classification = "device-policy"
+policy = "default-merchant-ui-policy"
+archive_count = 21
+archives_sha256 = "89adf15caad19fbec1dae6b4f8521fd3502bbeb96b71f4498eb6c9fa408151db"
+evidence = ["Reviewed shape group; exact archive membership is locked to the bytecode catalog"]

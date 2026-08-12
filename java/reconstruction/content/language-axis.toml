@@ -1,0 +1,67 @@
+schema_version = 1
+
+# Language axis, closed.
+#
+# Every same-device pair of builds that differ only in language (23 pairs)
+# was compared across both catalogs. The result is a nearly fixed set of
+# resources and no lineage-wide code requirement: `shape_sha256` canonicalises
+# string constants to `String:text`, so translated prose is invisible to the
+# bytecode shape unless the *number* of string loads changes. That is why only
+# two shapes in the entire corpus carry `localization-policy`.
+#
+# Regenerate the evidence with `just build-axis language`.
+
+[[resources]]
+path = "d"
+pairs_affected = 23
+of_pairs = 23
+note = "Text table, font atlases and sprite tables. Always differs."
+
+[[resources]]
+path = "i10.png"
+pairs_affected = 14
+of_pairs = 23
+note = "Localised full-screen UI image on most devices."
+
+[[resources]]
+path = "META-INF/MANIFEST.MF"
+pairs_affected = 9
+of_pairs = 23
+note = "Manifest fields; the Czech builds differ here."
+
+[[resources]]
+path = "antirad.png"
+pairs_affected = 3
+of_pairs = 23
+note = "Localised anti-radiation item icon."
+
+[[resources]]
+path = "g2d"
+pairs_affected = 2
+of_pairs = 23
+note = "Packed UI image set carrying localised art."
+
+[[resources]]
+path = "i2.png"
+pairs_affected = 2
+of_pairs = 23
+note = "Localised full-screen UI image on the 6630 family."
+
+[notes]
+string_table_is_device_independent = """
+Within a language the decoded string table is identical across devices: eight
+Russian and five Czech `d` packs decode to byte-identical text tables. What
+differs between devices inside `d` is the font atlas and the sprite tables, not
+the strings. See localization.toml.
+"""
+czech_carries_code_differences = """
+Czech is not purely a resource axis. Czech N70 differs from Russian N70 in eight
+class shapes after correcting for obfuscation renaming, including GameState,
+which carries the reviewed item-113/item-114 weight swap. The other seven are
+text-layout classes whose string-load counts differ.
+"""
+obfuscation_letters_are_not_stable = """
+Class letters are assigned per build. Russian and Czech N70 swap `i` and `j`,
+and `k` and `l`. Comparing builds by internal name alone reports four false
+changes; tools must match on class shape first.
+"""

@@ -1,0 +1,310 @@
+scenario = "z1-texture-cache"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 32
+
+# Every direct call in findTextureCacheEntry, loadTexture2D and createSprite
+# except System.gc and Throwable.printStackTrace. StringBuffer construction is
+# included because it determines the resource path; the Rust format! call is
+# its explicit replacement. The cache-pass methods have no other callees.
+# Three live callers complete the remaining reviewed internal boundary: Z1
+# meshes, the third-person player, and section-finalization cache passes.
+
+[[edge]]
+semantic = "Z1MeshLoader.findTextureCacheEntry -> String.equals"
+java_caller = "ac.a:(Ljava/lang/String;)B"
+java_callee = "java/lang/String.equals:(Ljava/lang/Object;)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "find_texture_cache_entry"
+callee = "cached == Some(texture_name)"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadTexture2D -> Z1MeshLoader.findTextureCacheEntry"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Texture2D;"
+java_callee = "ac.a:(Ljava/lang/String;)B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_texture_2d"
+callee = "find_texture_cache_entry(&runtime.z1, texture_name)"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadTexture2D -> StringBuffer.<init>"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Texture2D;"
+java_callee = "java/lang/StringBuffer.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_texture_2d"
+callee = "format!(\"/{texture_name}\")"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadTexture2D -> StringBuffer.append"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Texture2D;"
+java_callee = "java/lang/StringBuffer.append:(Ljava/lang/String;)Ljava/lang/StringBuffer;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_texture_2d"
+callee = "format!(\"/{texture_name}\")"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadTexture2D -> StringBuffer.toString"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Texture2D;"
+java_callee = "java/lang/StringBuffer.toString:()Ljava/lang/String;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_texture_2d"
+callee = "format!(\"/{texture_name}\")"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadTexture2D -> Image.createImage"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Texture2D;"
+java_callee = "javax/microedition/lcdui/Image.createImage:(Ljava/lang/String;)Ljavax/microedition/lcdui/Image;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_texture_2d"
+callee = "runtime.create_image2d(&mut world.scene, image_format::RGBA, &path)"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadTexture2D -> Image2D.<init>"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Texture2D;"
+java_callee = "javax/microedition/m3g/Image2D.<init>:(ILjava/lang/Object;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_texture_2d"
+callee = "runtime.create_image2d(&mut world.scene, image_format::RGBA, &path)"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadTexture2D -> Texture2D.<init>"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Texture2D;"
+java_callee = "javax/microedition/m3g/Texture2D.<init>:(Ljavax/microedition/m3g/Image2D;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_texture_2d"
+callee = "world.scene.create_texture2d(Some(image))"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadTexture2D -> Texture2D.setBlendColor"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Texture2D;"
+java_callee = "javax/microedition/m3g/Texture2D.setBlendColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_texture_2d"
+callee = ".blend_color = 0"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadTexture2D -> Texture2D.setBlending"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Texture2D;"
+java_callee = "javax/microedition/m3g/Texture2D.setBlending:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_texture_2d"
+callee = ".blending = texture_const::FUNC_MODULATE"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadTexture2D -> Texture2D.setFiltering"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Texture2D;"
+java_callee = "javax/microedition/m3g/Texture2D.setFiltering:(II)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_texture_2d"
+callee = ".level_filter = texture_const::FILTER_BASE_LEVEL"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_texture_2d"
+callee = ".image_filter = texture_const::FILTER_NEAREST"
+
+[[edge]]
+semantic = "Z1MeshLoader.createSprite -> Z1MeshLoader.findTextureCacheEntry"
+java_caller = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+java_callee = "ac.a:(Ljava/lang/String;)B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "create_sprite"
+callee = "find_texture_cache_entry(&runtime.z1, &texture_name)"
+
+[[edge]]
+semantic = "Z1MeshLoader.createSprite -> StringBuffer.<init>"
+java_caller = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+java_callee = "java/lang/StringBuffer.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "create_sprite"
+callee = "format!(\"/{texture_name}\")"
+
+[[edge]]
+semantic = "Z1MeshLoader.createSprite -> StringBuffer.append"
+java_caller = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+java_callee = "java/lang/StringBuffer.append:(Ljava/lang/String;)Ljava/lang/StringBuffer;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "create_sprite"
+callee = "format!(\"/{texture_name}\")"
+
+[[edge]]
+semantic = "Z1MeshLoader.createSprite -> StringBuffer.toString"
+java_caller = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+java_callee = "java/lang/StringBuffer.toString:()Ljava/lang/String;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "create_sprite"
+callee = "format!(\"/{texture_name}\")"
+
+[[edge]]
+semantic = "Z1MeshLoader.createSprite -> Image.createImage"
+java_caller = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+java_callee = "javax/microedition/lcdui/Image.createImage:(Ljava/lang/String;)Ljavax/microedition/lcdui/Image;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "create_sprite"
+callee = "runtime.create_image2d(&mut world.scene, image_format::RGBA, &path)"
+
+[[edge]]
+semantic = "Z1MeshLoader.createSprite -> Appearance.<init>"
+java_caller = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+java_callee = "javax/microedition/m3g/Appearance.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "create_sprite"
+callee = "world.scene.create_appearance()"
+
+[[edge]]
+semantic = "Z1MeshLoader.createSprite -> Appearance.getTexture"
+java_caller = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+java_callee = "javax/microedition/m3g/Appearance.getTexture:(I)Ljavax/microedition/m3g/Texture2D;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "create_sprite"
+callee = "world.scene.appearance(appearance).textures[0]"
+
+[[edge]]
+semantic = "Z1MeshLoader.createSprite -> Appearance.setCompositingMode"
+java_caller = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+java_callee = "javax/microedition/m3g/Appearance.setCompositingMode:(Ljavax/microedition/m3g/CompositingMode;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "create_sprite"
+callee = ".compositing_mode = Some(compositing_mode)"
+
+[[edge]]
+semantic = "Z1MeshLoader.createSprite -> Appearance.setTexture"
+java_caller = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+java_callee = "javax/microedition/m3g/Appearance.setTexture:(ILjavax/microedition/m3g/Texture2D;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "create_sprite"
+callee = ".textures[0] = resolved_texture"
+
+[[edge]]
+semantic = "Z1MeshLoader.createSprite -> CompositingMode.<init>"
+java_caller = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+java_callee = "javax/microedition/m3g/CompositingMode.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "create_sprite"
+callee = "world.scene.create_compositing_mode()"
+
+[[edge]]
+semantic = "Z1MeshLoader.createSprite -> CompositingMode.setAlphaThreshold"
+java_caller = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+java_callee = "javax/microedition/m3g/CompositingMode.setAlphaThreshold:(F)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "create_sprite"
+callee = ".alpha_threshold = alpha_threshold"
+
+[[edge]]
+semantic = "Z1MeshLoader.createSprite -> CompositingMode.setBlending"
+java_caller = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+java_callee = "javax/microedition/m3g/CompositingMode.setBlending:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "create_sprite"
+callee = ".blending = blending_mode"
+
+[[edge]]
+semantic = "Z1MeshLoader.createSprite -> Image2D.<init>"
+java_caller = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+java_callee = "javax/microedition/m3g/Image2D.<init>:(ILjava/lang/Object;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "create_sprite"
+callee = "world.scene.create_image2d("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "create_sprite"
+callee = "runtime.create_image2d(&mut world.scene, image_format::RGBA, &path)"
+
+[[edge]]
+semantic = "Z1MeshLoader.createSprite -> Image2D.getHeight"
+java_caller = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+java_callee = "javax/microedition/m3g/Image2D.getHeight:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "create_sprite"
+callee = "world.scene.image2d(height_image).height"
+
+[[edge]]
+semantic = "Z1MeshLoader.createSprite -> Image2D.getWidth"
+java_caller = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+java_callee = "javax/microedition/m3g/Image2D.getWidth:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "create_sprite"
+callee = "world.scene.image2d(width_image).width"
+
+[[edge]]
+semantic = "Z1MeshLoader.createSprite -> Sprite3D.<init>"
+java_caller = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+java_callee = "javax/microedition/m3g/Sprite3D.<init>:(ZLjavax/microedition/m3g/Image2D;Ljavax/microedition/m3g/Appearance;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "create_sprite"
+callee = ".create_sprite3d(true, Some(sprite_image), Some(appearance))"
+
+[[edge]]
+semantic = "Z1MeshLoader.createSprite -> Texture2D.<init>"
+java_caller = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+java_callee = "javax/microedition/m3g/Texture2D.<init>:(Ljavax/microedition/m3g/Image2D;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "create_sprite"
+callee = "world.scene.create_texture2d(image)"
+
+[[edge]]
+semantic = "Z1MeshLoader.createSprite -> Texture2D.getImage"
+java_caller = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+java_callee = "javax/microedition/m3g/Texture2D.getImage:()Ljavax/microedition/m3g/Image2D;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "create_sprite"
+callee = ".texture2d(width_texture)"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Z1MeshLoader.loadTexture2D"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Texture2D;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "load_texture_2d(runtime, world, &material_texture_name)"
+
+[[edge]]
+semantic = "World.configureThirdPersonPlayerMaterials -> Z1MeshLoader.loadTexture2D"
+java_caller = "ah.p:()V"
+java_callee = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Texture2D;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "configure_third_person_player_materials"
+callee = "load_texture_2d(runtime, world, \"pstalker.png\")"
+
+[[edge]]
+semantic = "World.advanceWorldMode -> Z1MeshLoader.finishTextureCachePass"
+java_caller = "ah.B:()V"
+java_callee = "ac.a:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "advance_world_mode"
+callee = "runtime.finish_texture_cache_pass("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "LiveAdvanceWorldModeRuntime::finish_texture_cache_pass"
+callee = "z1_mesh_loader::finish_texture_cache_pass("

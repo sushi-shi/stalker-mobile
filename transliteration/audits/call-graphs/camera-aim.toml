@@ -1,0 +1,369 @@
+scenario = "camera-aim"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 37
+sequence_count = 1
+
+# Complete runtime-affecting direct-call tranche for the camera installed by
+# loadSublevelRuntime and the connection/enemy/interactive aim tables it
+# computes.  The body crosswalk separately accounts for the source-only
+# System.gc hint in computeSectionFacingYaw; it has no game-state or host-side
+# operation in Rust.  This graph deliberately includes the JSR-184 boundary,
+# because a correct pure geometry helper is useless if the live Camera never
+# receives its projection, transform, or World membership.
+
+[[edge]]
+semantic = "World.configureCameraAndAimBounds -> World.computeSectionFacingYaw"
+java_caller = "ah.a:(BB)V"
+java_callee = "ah.a:(I)F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "configure_camera_and_aim_bounds"
+callee = "compute_section_facing_yaw("
+
+[[edge]]
+semantic = "World.configureCameraAndAimBounds -> World.difference2d"
+java_caller = "ah.a:(BB)V"
+java_callee = "ah.a:(FFFF)[F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "configure_camera_and_aim_bounds"
+callee = "difference_2d("
+
+[[edge]]
+semantic = "World.configureCameraAndAimBounds -> World.orientationSign"
+java_caller = "ah.a:(BB)V"
+java_callee = "ah.a:([F[F)B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "configure_camera_and_aim_bounds"
+callee = "orientation_sign("
+
+[[edge]]
+semantic = "World.configureCameraAndAimBounds -> World.setCameraPosition"
+java_caller = "ah.a:(BB)V"
+java_callee = "ah.a:(FFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "configure_camera_and_aim_bounds"
+callee = "set_camera_position("
+
+[[edge]]
+semantic = "World.configureCameraAndAimBounds -> World.snapshotCameraPosition"
+java_caller = "ah.a:(BB)V"
+java_callee = "ah.q:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "configure_camera_and_aim_bounds"
+callee = "snapshot_camera_position("
+
+[[edge]]
+semantic = "World.configureCameraAndAimBounds -> World.computeConnectionAimBounds"
+java_caller = "ah.a:(BB)V"
+java_callee = "ah.b:(BB)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "configure_camera_and_aim_bounds"
+callee = "world_updates::compute_connection_aim_bounds("
+
+[[edge]]
+semantic = "World.configureCameraAndAimBounds -> World.computeEnemyAimBounds"
+java_caller = "ah.a:(BB)V"
+java_callee = "ah.b:(BBB)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "configure_camera_and_aim_bounds"
+callee = "world_updates::compute_enemy_aim_bounds("
+
+[[edge]]
+semantic = "World.configureCameraAndAimBounds -> World.computeInteractiveAimBounds"
+java_caller = "ah.a:(BB)V"
+java_callee = "ah.c:(BB)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "configure_camera_and_aim_bounds"
+callee = "world_updates::compute_interactive_aim_bounds("
+
+[[edge]]
+semantic = "World.configureCameraAndAimBounds -> Camera.<init>"
+java_caller = "ah.a:(BB)V"
+java_callee = "javax/microedition/m3g/Camera.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "configure_camera_and_aim_bounds"
+callee = "world.scene.create(NodeKind::Camera)"
+
+[[edge]]
+semantic = "World.configureCameraAndAimBounds -> Camera.setPerspective"
+java_caller = "ah.a:(BB)V"
+java_callee = "javax/microedition/m3g/Camera.setPerspective:(FFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "configure_camera_and_aim_bounds"
+callee = "set_active_camera_perspective("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "set_active_camera_perspective"
+callee = ".set_perspective("
+
+[[edge]]
+semantic = "World.configureCameraAndAimBounds -> Group.addChild"
+java_caller = "ah.a:(BB)V"
+java_callee = "javax/microedition/m3g/Group.addChild:(Ljavax/microedition/m3g/Node;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "configure_camera_and_aim_bounds"
+callee = "world.scene.add_child("
+
+[[edge]]
+semantic = "World.configureCameraAndAimBounds -> Group.removeChild"
+java_caller = "ah.a:(BB)V"
+java_callee = "javax/microedition/m3g/Group.removeChild:(Ljavax/microedition/m3g/Node;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "configure_camera_and_aim_bounds"
+callee = "world.scene.remove_child("
+
+[[edge]]
+semantic = "World.configureCameraAndAimBounds -> Node.setRenderingEnable"
+java_caller = "ah.a:(BB)V"
+java_callee = "javax/microedition/m3g/Node.setRenderingEnable:(Z)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "configure_camera_and_aim_bounds"
+callee = "world.scene.set_rendering_enable("
+
+[[edge]]
+semantic = "World.configureCameraAndAimBounds -> Transformable.setOrientation"
+java_caller = "ah.a:(BB)V"
+java_callee = "javax/microedition/m3g/Transformable.setOrientation:(FFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "configure_camera_and_aim_bounds"
+callee = ".set_orientation("
+
+[[edge]]
+semantic = "World.configureCameraAndAimBounds -> m3g.World.setActiveCamera"
+java_caller = "ah.a:(BB)V"
+java_callee = "javax/microedition/m3g/World.setActiveCamera:(Ljavax/microedition/m3g/Camera;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "configure_camera_and_aim_bounds"
+callee = "world.scene.set_active_camera("
+
+[[edge]]
+semantic = "World.computeSectionFacingYaw -> PlatformUtil.distance2D"
+java_caller = "ah.a:(I)F"
+java_callee = "e.a:(FFFF)F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "compute_section_facing_yaw"
+callee = "platform_util::distance_2d("
+
+[[edge]]
+semantic = "World.computeSectionFacingYaw -> PlatformUtil.acosDegrees"
+java_caller = "ah.a:(I)F"
+java_callee = "e.a:(F)D"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "compute_section_facing_yaw"
+callee = "platform_util::acos_degrees("
+
+[[edge]]
+semantic = "World.angleBetween2dRays -> PlatformUtil.distance2D"
+java_caller = "ah.a:(FFFFFF)F"
+java_callee = "e.a:(FFFF)F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "angle_between_2d_rays"
+callee = "crate::platform_util::distance_2d("
+
+[[edge]]
+semantic = "World.angleBetween2dRays -> PlatformUtil.acosDegrees"
+java_caller = "ah.a:(FFFFFF)F"
+java_callee = "e.a:(F)D"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "angle_between_2d_rays"
+callee = "crate::platform_util::acos_degrees("
+
+[[edge]]
+semantic = "World.angleBetween3dRays -> PlatformUtil.distance3D"
+java_caller = "ah.a:(FFFFFFFFF)F"
+java_callee = "e.a:(FFFFFF)F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "angle_between_3d_rays"
+callee = "crate::platform_util::distance_3d("
+
+[[edge]]
+semantic = "World.angleBetween3dRays -> PlatformUtil.acosDegrees"
+java_caller = "ah.a:(FFFFFFFFF)F"
+java_callee = "e.a:(F)D"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "angle_between_3d_rays"
+callee = "crate::platform_util::acos_degrees("
+
+[[edge]]
+semantic = "World.computeConnectionAimBounds -> World.angleBetween2dRays"
+java_caller = "ah.b:(BB)V"
+java_callee = "ah.a:(FFFFFF)F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "compute_connection_aim_bounds"
+callee = "angle_between_2d_rays("
+
+[[edge]]
+semantic = "World.computeConnectionAimBounds -> World.angleBetween3dRays"
+java_caller = "ah.b:(BB)V"
+java_callee = "ah.a:(FFFFFFFFF)F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "compute_connection_aim_bounds"
+callee = "angle_between_3d_rays("
+
+[[edge]]
+semantic = "World.computeConnectionAimBounds -> World.difference2d"
+java_caller = "ah.b:(BB)V"
+java_callee = "ah.a:(FFFF)[F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "compute_connection_aim_bounds"
+callee = "difference_2d("
+
+[[edge]]
+semantic = "World.computeConnectionAimBounds -> World.orientationSign"
+java_caller = "ah.b:(BB)V"
+java_callee = "ah.a:([F[F)B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "compute_connection_aim_bounds"
+callee = "orientation_sign("
+
+[[edge]]
+semantic = "World.computeEnemyAimBounds -> World.angleBetween2dRays"
+java_caller = "ah.b:(BBB)V"
+java_callee = "ah.a:(FFFFFF)F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "compute_enemy_aim_bounds"
+callee = "angle_between_2d_rays("
+
+[[edge]]
+semantic = "World.computeEnemyAimBounds -> World.angleBetween3dRays"
+java_caller = "ah.b:(BBB)V"
+java_callee = "ah.a:(FFFFFFFFF)F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "compute_enemy_aim_bounds"
+callee = "angle_between_3d_rays("
+
+[[edge]]
+semantic = "World.computeEnemyAimBounds -> World.difference2d"
+java_caller = "ah.b:(BBB)V"
+java_callee = "ah.a:(FFFF)[F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "compute_enemy_aim_bounds"
+callee = "difference_2d("
+
+[[edge]]
+semantic = "World.computeEnemyAimBounds -> World.orientationSign"
+java_caller = "ah.b:(BBB)V"
+java_callee = "ah.a:([F[F)B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "compute_enemy_aim_bounds"
+callee = "orientation_sign("
+
+[[edge]]
+semantic = "World.computeInteractiveAimBounds -> World.angleBetween2dRays"
+java_caller = "ah.c:(BB)V"
+java_callee = "ah.a:(FFFFFF)F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "compute_interactive_aim_bounds"
+callee = "angle_between_2d_rays("
+
+[[edge]]
+semantic = "World.computeInteractiveAimBounds -> World.angleBetween3dRays"
+java_caller = "ah.c:(BB)V"
+java_callee = "ah.a:(FFFFFFFFF)F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "compute_interactive_aim_bounds"
+callee = "angle_between_3d_rays("
+
+[[edge]]
+semantic = "World.computeInteractiveAimBounds -> World.difference2d"
+java_caller = "ah.c:(BB)V"
+java_callee = "ah.a:(FFFF)[F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "compute_interactive_aim_bounds"
+callee = "difference_2d("
+
+[[edge]]
+semantic = "World.computeInteractiveAimBounds -> World.orientationSign"
+java_caller = "ah.c:(BB)V"
+java_callee = "ah.a:([F[F)B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "compute_interactive_aim_bounds"
+callee = "orientation_sign("
+
+[[edge]]
+semantic = "PlatformUtil.acosDegrees -> PlatformUtil.absDouble"
+java_caller = "e.a:(F)D"
+java_callee = "e.a:(D)D"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "acos_degrees"
+callee = "abs_double("
+
+[[edge]]
+semantic = "PlatformUtil.acosDegrees -> PlatformUtil.inverseSineDegrees"
+java_caller = "e.a:(F)D"
+java_callee = "e.a:(F)F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "acos_degrees"
+callee = "inverse_sine_degrees("
+
+[[edge]]
+semantic = "PlatformUtil.inverseSineDegrees -> PlatformUtil.absFloat"
+java_caller = "e.a:(F)F"
+java_callee = "e.b:(F)F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "inverse_sine_degrees"
+callee = "abs_float("
+
+[[edge]]
+semantic = "PlatformUtil.inverseSineDegrees -> PlatformUtil.findSineIndex"
+java_caller = "e.a:(F)F"
+java_callee = "e.a:(F)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "inverse_sine_degrees"
+callee = "find_sine_index("
+
+[[rust_sequence]]
+semantic = "Camera installation reaches every Java runtime boundary before its three aim-table loops"
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "configure_camera_and_aim_bounds"
+callees = [
+  "world.scene.remove_child(",
+  "world.scene.create(NodeKind::Camera)",
+  "set_active_camera_perspective(",
+  "world.scene.add_child(",
+  "world.scene.set_rendering_enable(",
+  "world.scene.set_active_camera(",
+  "compute_section_facing_yaw(",
+  "set_camera_position(",
+  "snapshot_camera_position(",
+  ".set_orientation(",
+  "world_updates::compute_connection_aim_bounds(",
+  "world_updates::compute_enemy_aim_bounds(",
+  "world_updates::compute_interactive_aim_bounds(",
+]

@@ -1,0 +1,405 @@
+scenario = "system-runtime"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 50
+sequence_count = 3
+
+# Complete java.lang.System boundary for all 458 audited N70 bodies. Array
+# copies retain range/overlap and exception ordering. Every wall-clock call is
+# made through the sole Clock capability at the Java call site. System.gc is a
+# collection request with no game-state result; Rust's ownership model has no
+# corresponding collector, so every erased request is named and evidenced at
+# its original position rather than silently omitted.
+
+[[edge]]
+semantic = "Application.startApp -> System.gc"
+java_caller = "Main.startApp:()V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has deterministic ownership rather than an explicitly invokable tracing collector; this state-free collection request is retained as a source-position marker.", evidence_file = "transliteration/crates/stalker-game-xlat/src/application.rs", evidence_caller = "start_app", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "Application.pauseApp -> System.gc"
+java_caller = "Main.pauseApp:()V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has deterministic ownership rather than an explicitly invokable tracing collector; this state-free collection request is retained as a source-position marker.", evidence_file = "transliteration/crates/stalker-game-xlat/src/application.rs", evidence_caller = "pause_app", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "Application.showScreen -> System.gc"
+java_caller = "Main.a:(Lj;B)V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has deterministic ownership rather than an explicitly invokable tracing collector; this request remains conditional on successful activation and is marked in that branch.", evidence_file = "transliteration/crates/stalker-game-xlat/src/application.rs", evidence_caller = "show_screen_nullable", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "Application.forceShowScreen -> System.gc"
+java_caller = "Main.b:(Lj;B)V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has deterministic ownership rather than an explicitly invokable tracing collector; this state-free collection request is retained after repaint at its source position.", evidence_file = "transliteration/crates/stalker-game-xlat/src/application.rs", evidence_caller = "force_show_screen", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "Application.appendPlayerNameRecord -> System.arraycopy"
+java_caller = "Main.a:([BB)V"
+java_callee = "java/lang/System.arraycopy:(Ljava/lang/Object;ILjava/lang/Object;II)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "append_player_name_record"
+callee = "copied.copy_from_slice(source)"
+
+[[edge]]
+semantic = "Z1MeshLoader.finishTextureCachePass -> System.gc"
+java_caller = "ac.a:()V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has no explicit tracing-collector request; the Java call has no game-state result and remains marked after cache cleanup.", evidence_file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs", evidence_caller = "finish_texture_cache_pass", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "Z1MeshLoader.initializeTextureCache -> System.gc"
+java_caller = "ac.b:()V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has no explicit tracing-collector request; the Java call has no game-state result and remains marked after cache initialization.", evidence_file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs", evidence_caller = "initialize_texture_cache", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> System.gc"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has no explicit tracing-collector request; all Java collection sites in the loader remain source-position markers around the same ownership changes.", evidence_file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs", evidence_caller = "load_z1_mesh", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "Z1MeshLoader.createSprite -> System.gc"
+java_caller = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has no explicit tracing-collector request; the Java call has no game-state result and remains marked after sprite construction.", evidence_file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs", evidence_caller = "create_sprite", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "InputState.setRawKeyPressed -> System.currentTimeMillis"
+java_caller = "af.a:(IZ)V"
+java_callee = "java/lang/System.currentTimeMillis:()J"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/input_state.rs"
+caller = "InputState::set_raw_key_pressed"
+callee = "clock.current_time_millis()"
+
+[[edge]]
+semantic = "SaveSlotScreen.removeProfileAt -> System.arraycopy"
+java_caller = "ag.a:(B)V"
+java_callee = "java/lang/System.arraycopy:(Ljava/lang/Object;ILjava/lang/Object;II)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "remove_profile_at"
+callee = "names[index as usize + offset] = names[from as usize + offset].clone()"
+
+[[edge]]
+semantic = "World.loadLocation -> System.gc"
+java_caller = "ah.a:(I)V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has no explicit tracing-collector request; Java's post-load request has no game-state result and remains marked after the same publication sequence.", evidence_file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs", evidence_caller = "load_location", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "World.createRuntimeObject -> System.gc"
+java_caller = "ah.a:(BBB)V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has no explicit tracing-collector request; the typed implementation retains every interleaved Java collection site as a no-op marker.", evidence_file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs", evidence_caller = "create_runtime_object_code", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "World.releaseCurrentSublevelRuntime -> System.gc"
+java_caller = "ah.m:()V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust drops released scene handles by ownership; the Java collection requests have no game-state result and remain ordered markers between release groups.", evidence_file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs", evidence_caller = "release_current_sublevel_runtime", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "World.configureThirdPersonPlayerMaterials -> System.gc"
+java_caller = "ah.p:()V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has no explicit tracing-collector request; the per-mesh Java call has no game-state result and remains marked after appearance assignment.", evidence_file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs", evidence_caller = "configure_third_person_player_materials", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "World.snapshotCameraPosition -> System.arraycopy"
+java_caller = "ah.q:()V"
+java_callee = "java/lang/System.arraycopy:(Ljava/lang/Object;ILjava/lang/Object;II)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "snapshot_camera_position"
+callee = "copy_from_slice(&source)"
+
+[[edge]]
+semantic = "World.computeSectionFacingYaw -> System.gc"
+java_caller = "ah.a:(I)F"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has no explicit tracing-collector request; Java's non-sentinel call has no game-state result and remains marked immediately before acos.", evidence_file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs", evidence_caller = "compute_section_facing_yaw", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "World.updateClocks -> System.currentTimeMillis"
+java_caller = "ah.D:()V"
+java_callee = "java/lang/System.currentTimeMillis:()J"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "update_clocks"
+callee = "clock.current_time_millis()"
+
+[[edge]]
+semantic = "World.unloadWorld -> System.gc"
+java_caller = "ah.d:()V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust drops released scene handles by ownership; Java's collection requests have no game-state result and remain ordered markers between release groups.", evidence_file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs", evidence_caller = "unload_world", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "GameCanvas.hideNotify -> System.gc"
+java_caller = "b.hideNotify:()V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has no explicit tracing-collector request; the state-free call remains marked after the same hide/lifecycle writes.", evidence_file = "transliteration/crates/stalker-game-xlat/src/game_canvas.rs", evidence_caller = "hide_notify", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "GameCanvas.showNotify -> System.gc"
+java_caller = "b.showNotify:()V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has no explicit tracing-collector request; the state-free call remains marked after the same show/lifecycle writes.", evidence_file = "transliteration/crates/stalker-game-xlat/src/game_canvas.rs", evidence_caller = "show_notify", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "ScrollableTextScreen.resetAutoScroll -> System.currentTimeMillis"
+java_caller = "d.b:()V"
+java_callee = "java/lang/System.currentTimeMillis:()J"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/scrollable_text.rs"
+caller = "ScrollableTextGlobals::reset_auto_scroll"
+callee = "clock.current_time_millis()"
+
+[[edge]]
+semantic = "ScrollableTextScreen.render -> System.currentTimeMillis"
+java_caller = "d.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "java/lang/System.currentTimeMillis:()J"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/scrollable_text.rs"
+caller = "ScrollableTextScreen::render"
+callee = "clock.current_time_millis()"
+
+[[edge]]
+semantic = "PlatformUtil.recordFrame -> System.currentTimeMillis"
+java_caller = "e.a:()V"
+java_callee = "java/lang/System.currentTimeMillis:()J"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "record_frame"
+callee = "clock.current_time_millis()"
+
+[[edge]]
+semantic = "PlatformUtil.removeShortAt -> System.arraycopy"
+java_caller = "e.a:([SI)[S"
+java_callee = "java/lang/System.arraycopy:(Ljava/lang/Object;ILjava/lang/Object;II)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "remove_short_at"
+callee = "to_vec()"
+
+[[edge]]
+semantic = "PlatformUtil.<clinit> -> System.currentTimeMillis"
+java_caller = "e.<clinit>:()V"
+java_callee = "java/lang/System.currentTimeMillis:()J"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "PlatformUtilState::new"
+callee = "clock.current_time_millis()"
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> System.currentTimeMillis"
+java_caller = "g.l:()V"
+java_callee = "java/lang/System.currentTimeMillis:()J"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "clock.current_time_millis()"
+
+[[edge]]
+semantic = "GameState.beginDialogue -> System.gc"
+java_caller = "g.a:(SB)V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has deterministic ownership rather than an explicitly invokable tracing collector; the state-free request remains marked after clearing the dialogue arrays and before phase selection.", evidence_file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs", evidence_caller = "begin_dialogue", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "BitmapFont.decodePackedFontAtlas -> System.gc"
+java_caller = "h.a:(Ljava/io/DataInputStream;)Ljavax/microedition/lcdui/Image;"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust returns the sole reconstructed PNG buffer without a tracing collector; the Java request before Image.createImage remains marked at that boundary.", evidence_file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs", evidence_caller = "decode_packed_font_atlas", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "BitmapFont.unsignedDecimalGlyphs -> System.arraycopy"
+java_caller = "h.b:(I)[B"
+java_callee = "java/lang/System.arraycopy:(Ljava/lang/Object;ILjava/lang/Object;II)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "unsigned_decimal_glyphs"
+callee = "digits[..count as usize].to_vec()"
+
+[[edge]]
+semantic = "BitmapFont.tenthsDecimalGlyphs -> System.arraycopy"
+java_caller = "h.c:(I)[B"
+java_callee = "java/lang/System.arraycopy:(Ljava/lang/Object;ILjava/lang/Object;II)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "tenths_decimal_glyphs"
+callee = "copy_from_slice(&digits[..digit_count as usize])"
+
+[[edge]]
+semantic = "BitmapFont.numberSpriteIds -> System.arraycopy"
+java_caller = "h.a:(IZ)[S"
+java_callee = "java/lang/System.arraycopy:(Ljava/lang/Object;ILjava/lang/Object;II)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "number_sprite_ids"
+callee = ".copy_from_slice(&buffer["
+
+[[edge]]
+semantic = "ItemCarousel.activate -> System.gc"
+java_caller = "i.a:(B)Z"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has no explicit tracing-collector request; Java's state-free call remains marked in the same successful activation branch.", evidence_file = "transliteration/crates/stalker-game-xlat/src/item_carousel.rs", evidence_caller = "ItemCarousel::activate", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "IntervalTimer.poll -> System.currentTimeMillis"
+java_caller = "n.a:()I"
+java_callee = "java/lang/System.currentTimeMillis:()J"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/interval_timer.rs"
+caller = "IntervalTimer::poll"
+callee = "clock.current_time_millis()"
+
+[[edge]]
+semantic = "DebugScreen.<init> -> System.arraycopy"
+java_caller = "o.<init>:(Ljava/lang/String;)V"
+java_callee = "java/lang/System.arraycopy:(Ljava/lang/Object;ILjava/lang/Object;II)V"
+adaptation = { reason = "Rust Vec growth preserves the existing registered entries without a separate copy call; the capacity growth remains at the Java branch and the entries retain identity.", evidence_file = "transliteration/crates/stalker-game-xlat/src/debug_screen.rs", evidence_caller = "DebugRegistry::register", evidence_token = "self.capacity = self.debugger_count as usize + REGISTRY_BLOCK" }
+
+[[edge]]
+semantic = "ResourceManager.releaseUiImages -> System.gc"
+java_caller = "s.h:()V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust releases the image owners directly and has no tracing-collector request; the Java call remains marked after the same slots are cleared.", evidence_file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs", evidence_caller = "release_ui_images", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "ResourceManager.releaseTransientImage -> System.gc"
+java_caller = "s.i:()V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust releases the image owner directly and has no tracing-collector request; the Java call remains marked after the same slot is cleared.", evidence_file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs", evidence_caller = "release_transient_image", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "LoadingScreen.collectGarbageAndAdvanceWorldLoadCounter -> System.gc"
+java_caller = "u.b:()V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has no explicit tracing-collector request; the no-op marker remains before the loading counter increment, preserving the only stateful ordering.", evidence_file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs", evidence_caller = "collect_garbage_and_advance_world_load_counter", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "LoadingScreen.completeCurrentTransition -> System.gc"
+java_caller = "u.c:()V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has no explicit tracing-collector request; the splash release branch retains the Java call as a source-position marker before routing.", evidence_file = "transliteration/crates/stalker-game-xlat/src/application.rs", evidence_caller = "apply_loading_action", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "Hud.resetDialogueTitleScroll -> System.currentTimeMillis"
+java_caller = "x.d:()V"
+java_callee = "java/lang/System.currentTimeMillis:()J"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "reset_dialogue_title_scroll"
+callee = "clock.current_time_millis()"
+
+[[edge]]
+semantic = "Hud.drawDialogueTitle -> System.currentTimeMillis"
+java_caller = "x.l:()V"
+java_callee = "java/lang/System.currentTimeMillis:()J"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_title"
+callee = "clock.current_time_millis()"
+
+[[edge]]
+semantic = "Hud.startMapTravelAnimation -> System.currentTimeMillis"
+java_caller = "x.e:()V"
+java_callee = "java/lang/System.currentTimeMillis:()J"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "start_map_travel_animation"
+callee = "clock.current_time_millis()"
+
+[[edge]]
+semantic = "Hud.drawMapTravelMarker -> System.currentTimeMillis"
+java_caller = "x.p:()V"
+java_callee = "java/lang/System.currentTimeMillis:()J"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_map_travel_marker"
+callee = "clock.current_time_millis()"
+
+[[edge]]
+semantic = "Hud.initializeOpeningNarrative -> System.currentTimeMillis"
+java_caller = "x.f:()V"
+java_callee = "java/lang/System.currentTimeMillis:()J"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "LiveAdvanceWorldModeRuntime::initialize_opening_narrative"
+callee = "self.clock.current_time_millis()"
+
+[[edge]]
+semantic = "Hud.drawOpeningNarrative -> System.currentTimeMillis"
+java_caller = "x.u:()V"
+java_callee = "java/lang/System.currentTimeMillis:()J"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_opening_narrative"
+callee = "clock.current_time_millis()"
+
+[[edge]]
+semantic = "MainMenuScreen.busyWaitMillis -> System.currentTimeMillis"
+java_caller = "y.a:(J)V"
+java_callee = "java/lang/System.currentTimeMillis:()J"
+adaptation = { reason = "The erased state-free one-millisecond device spin is replaced by native AutoVsync presentation pacing; preserving its internal clock loop would block the native event thread.", evidence_file = "transliteration/apps/stalker-xlat-runner/src/host.rs", evidence_caller = "Presenter::new", evidence_token = "present_mode: wgpu::PresentMode::AutoVsync" }
+
+[[edge]]
+semantic = "CharacterModelFactory.loadEnemyCharacterModel -> System.gc"
+java_caller = "z.a:(BB)V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has no explicit tracing-collector request; Java's collection sites remain markers around the same temporary-handle releases.", evidence_file = "transliteration/crates/stalker-game-xlat/src/character_model_factory.rs", evidence_caller = "load_enemy_character_model", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "CharacterModelFactory.applyEnemyBodyTexture -> System.gc"
+java_caller = "z.d:(BB)V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has no explicit tracing-collector request; Java's collection site remains marked after the same temporary appearance release.", evidence_file = "transliteration/crates/stalker-game-xlat/src/character_model_factory.rs", evidence_caller = "apply_enemy_body_texture", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "CharacterModelFactory.applyInteractiveCharacterTexture -> System.gc"
+java_caller = "z.e:(BB)V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has no explicit tracing-collector request; Java's collection site remains marked after the same temporary appearance release.", evidence_file = "transliteration/crates/stalker-game-xlat/src/character_model_factory.rs", evidence_caller = "apply_interactive_character_texture", evidence_token = "System.gc()" }
+
+[[edge]]
+semantic = "CharacterModelFactory.loadInteractiveCharacterModel -> System.gc"
+java_caller = "z.b:(BB)V"
+java_callee = "java/lang/System.gc:()V"
+adaptation = { reason = "Rust has no explicit tracing-collector request; Java's collection sites remain markers around the same temporary-handle releases.", evidence_file = "transliteration/crates/stalker-game-xlat/src/character_model_factory.rs", evidence_caller = "load_interactive_character_model", evidence_token = "System.gc()" }
+
+[[rust_sequence]]
+semantic = "World.updateWorld returns from loading modes before updateClocks can read the platform clock"
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_world"
+callees = [
+  "if matches!(",
+  "return Ok(())",
+  "crate::world_camera::update_clocks(world, clock)",
+]
+
+[[rust_sequence]]
+semantic = "PlatformUtil class initialization performs two distinct wall-clock reads"
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "PlatformUtilState::new"
+callees = [
+  "random: Random::new(clock.current_time_millis())",
+  "frames_since_sample: 0",
+  "fps_sample_start_millis: clock.current_time_millis()",
+]
+
+[[rust_sequence]]
+semantic = "gameplay acceleration reads the wall clock separately for left, right, down, and up"
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callees = [
+  "clock.current_time_millis()",
+  "clock.current_time_millis()",
+  "clock.current_time_millis()",
+  "clock.current_time_millis()",
+]

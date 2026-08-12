@@ -1,0 +1,45 @@
+# Methods whose arithmetic this gate cannot fully compare.
+#
+# `reordered`: the opcode multiset matches the original but the
+# sequence does not -- usually a benign branch inversion, but a
+# swapped i2b/i2s is multiset-identical and is exactly the defect this
+# tool exists to catch. The gate cannot tell them apart, so each
+# accepted entry is named here and a new one fails.
+#
+# `ambiguous`: same semantic name and arity, several descriptors, so
+# the match is skipped and the arithmetic compared to nothing.
+#
+# Two-sided: an increase fails, and so does an unrecorded decrease.
+# Update with --update-ratchet, after reviewing each new entry against
+# the original bytecode.
+
+reordered = [
+    "BitmapFont.drawSpriteRun",
+    "GameState.addInventoryItem",
+    "GameState.advanceDialogue",
+    "GameState.removeInventoryItem",
+    "Hud.drawWeaponAndMuzzleFlash",
+    "ItemCarousel.keyPressed",
+    "ListMenuScreen.keyPressed",
+    "ListMenuScreen.renderItemRow",
+    "PlatformUtil.inverseSineDegrees",
+    "PlatformUtil.recordFrame",
+    "PlayerNameScreen.keyPressed",
+    "PlayerNameScreen.render",
+    "World.animateSublevelConnection",
+    "World.updateActiveEnemyAimBounds",
+    "World.updateCameraAndEndingCutscene",
+    "World.updateNearbyConnections",
+    "World.updateNearbyInteractives",
+    "World.updateWeaponRecoilCamera",
+]
+
+ambiguous = [
+    "GameState.hasInventoryItem/1",
+    "GameState.itemPrice/1",
+    "GameState.itemWeightTenths/1",
+    "ItemCarousel.itemSpriteId/1",
+    "World.createRuntimeObject/3",
+    "World.setTimedWorldMode/2",
+    "World.setWorldMode/1",
+]

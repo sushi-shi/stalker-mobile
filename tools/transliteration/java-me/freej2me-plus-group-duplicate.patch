@@ -1,0 +1,53 @@
+diff --git a/src/javax/microedition/m3g/Group.java b/src/javax/microedition/m3g/Group.java
+index 6b1141c..61a9cf7 100644
+--- a/src/javax/microedition/m3g/Group.java
++++ b/src/javax/microedition/m3g/Group.java
+@@ -27,12 +27,43 @@ public class Group extends Node
+ 	protected Object3D duplicateImpl() 
+ 	{
+ 		Group copy = (Group) super.duplicateImpl();
+-		copy.firstChild = (Node) firstChild.duplicateImpl();
+-		
+-		copy.removeReference(firstChild);
+-		copy.addReference(copy.firstChild);
+ 
+-		copy.firstChild.parent = copy;
++		/*
++		 * LOCAL RESEARCH PATCH (not upstream).
++		 *
++		 * super.duplicateImpl() is Object3D.clone(), so `copy` starts out sharing the
++		 * ORIGINAL child ring: copy.firstChild is the original's first child and every
++		 * child's left/right still point at the original's siblings.
++		 *
++		 * The upstream body duplicated only firstChild and re-pointed copy.firstChild at
++		 * it without rebuilding the ring, so copy.firstChild.right still referenced the
++		 * ORIGINAL ring and never came back round to copy.firstChild. Every
++		 * do{...}while(child != firstChild) walk over the duplicate therefore never
++		 * terminates -- getChildCount(), doAlign(), and Graphics3D.render(Group,...).
++		 * It also silently dropped children 2..n, and threw NullPointerException when a
++		 * child was itself a childless Group.
++		 *
++		 * JSR-184 specifies that duplicating a Group duplicates its children, so detach
++		 * the shared ring and re-add a duplicate of every child in ring order.
++		 */
++		copy.firstChild = null;
++
++		Node child = firstChild;
++		if (child != null)
++		{
++			do
++			{
++				copy.removeReference(child);
++				child = child.right;
++			} while (child != firstChild);
++
++			child = firstChild;
++			do
++			{
++				copy.addChild((Node) child.duplicateImpl());
++				child = child.right;
++			} while (child != firstChild);
++		}
+ 
+ 		return copy;
+ 	}

@@ -1,0 +1,115 @@
+scenario = "sublevel-runtime"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 9
+sequence_count = 1
+
+# The live section-transition caller plus every distinct direct bytecode call
+# in World.loadSublevelRuntime. The ordered sequence below is stricter than
+# reachability: it locks all seven placement/configuration stages and each of
+# the seven LoadingScreen counter calls between them.
+
+[[edge]]
+semantic = "World.advanceWorldMode(FINALIZE_SUBLEVEL_CONNECTION) -> World.loadSublevelRuntime"
+java_caller = "ah.B:()V"
+java_callee = "ah.c:(B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "advance_world_mode"
+callee = "runtime.load_sublevel_runtime("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "LiveAdvanceWorldModeRuntime::load_sublevel_runtime"
+callee = "world_runtime::load_sublevel_runtime("
+
+[[edge]]
+semantic = "World.loadSublevelRuntime -> World.configureSublevelEnvironment"
+java_caller = "ah.c:(B)V"
+java_callee = "ah.d:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_sublevel_runtime"
+callee = "configure_sublevel_environment(world"
+
+[[edge]]
+semantic = "World.loadSublevelRuntime -> LoadingScreen.collectGarbageAndAdvanceWorldLoadCounter"
+java_caller = "ah.c:(B)V"
+java_callee = "u.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_sublevel_runtime"
+callee = "collect_garbage_and_advance_world_load_counter(loading_step_count)"
+
+[[edge]]
+semantic = "World.loadSublevelRuntime -> World.positionAnimatedLights"
+java_caller = "ah.c:(B)V"
+java_callee = "ah.e:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_sublevel_runtime"
+callee = "position_animated_lights(world"
+
+[[edge]]
+semantic = "World.loadSublevelRuntime -> World.positionSceneryRuntime"
+java_caller = "ah.c:(B)V"
+java_callee = "ah.g:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_sublevel_runtime"
+callee = "position_scenery_runtime(world"
+
+[[edge]]
+semantic = "World.loadSublevelRuntime -> World.initializeEnemyRuntime"
+java_caller = "ah.c:(B)V"
+java_callee = "ah.f:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_sublevel_runtime"
+callee = "enemy_runtime::initialize_enemy_runtime("
+
+[[edge]]
+semantic = "World.loadSublevelRuntime -> World.positionInteractiveRuntime"
+java_caller = "ah.c:(B)V"
+java_callee = "ah.i:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_sublevel_runtime"
+callee = "position_interactive_runtime(world"
+
+[[edge]]
+semantic = "World.loadSublevelRuntime -> World.positionOrientedPropRuntime"
+java_caller = "ah.c:(B)V"
+java_callee = "ah.h:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_sublevel_runtime"
+callee = "position_oriented_prop_runtime(world"
+
+[[edge]]
+semantic = "World.loadSublevelRuntime -> World.configureCameraAndAimBounds"
+java_caller = "ah.c:(B)V"
+java_callee = "ah.a:(BB)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_sublevel_runtime"
+callee = "world_camera::configure_camera_and_aim_bounds("
+
+[[rust_sequence]]
+semantic = "World.loadSublevelRuntime preserves all seven stages and counter boundaries"
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_sublevel_runtime"
+callees = [
+  "configure_sublevel_environment(world",
+  "collect_garbage_and_advance_world_load_counter(loading_step_count)",
+  "position_animated_lights(world",
+  "collect_garbage_and_advance_world_load_counter(loading_step_count)",
+  "position_scenery_runtime(world",
+  "collect_garbage_and_advance_world_load_counter(loading_step_count)",
+  "enemy_runtime::initialize_enemy_runtime(",
+  "collect_garbage_and_advance_world_load_counter(loading_step_count)",
+  "position_interactive_runtime(world",
+  "collect_garbage_and_advance_world_load_counter(loading_step_count)",
+  "position_oriented_prop_runtime(world",
+  "collect_garbage_and_advance_world_load_counter(loading_step_count)",
+  "world_camera::configure_camera_and_aim_bounds(",
+  "collect_garbage_and_advance_world_load_counter(loading_step_count)",
+]

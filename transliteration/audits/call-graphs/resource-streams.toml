@@ -1,0 +1,509 @@
+scenario = "resource-streams"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 54
+sequence_count = 5
+
+# Complete the java.io/classpath boundary used by /d, /g2d, /objects, /l*, and
+# *.z1. The game deliberately uses single `read(byte[])` calls rather than
+# readFully, so this manifest is paired with the Java-shaped EOF/short-read
+# implementation in stalker-jvm and with explicit close/failure ordering.
+
+[[edge]]
+semantic = "BitmapFont.copyPngChunk -> DataInputStream.read"
+java_caller = "h.a:(Ljava/io/DataInputStream;Ljava/io/DataOutputStream;I)V"
+java_callee = "java/io/DataInputStream.read:([B)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "copy_png_chunk"
+callee = "input.read(&mut payload_and_crc)?"
+
+[[edge]]
+semantic = "BitmapFont.copyPngChunk -> DataInputStream.readShort"
+java_caller = "h.a:(Ljava/io/DataInputStream;Ljava/io/DataOutputStream;I)V"
+java_callee = "java/io/DataInputStream.readShort:()S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "copy_png_chunk"
+callee = "input.read_short()?"
+
+[[edge]]
+semantic = "BitmapFont.copyPngChunk -> DataOutputStream.writeInt"
+java_caller = "h.a:(Ljava/io/DataInputStream;Ljava/io/DataOutputStream;I)V"
+java_callee = "java/io/DataOutputStream.writeInt:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "copy_png_chunk"
+callee = "output.write_int("
+
+[[edge]]
+semantic = "BitmapFont.copyPngChunk -> OutputStream.write"
+java_caller = "h.a:(Ljava/io/DataInputStream;Ljava/io/DataOutputStream;I)V"
+java_callee = "java/io/OutputStream.write:([B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "copy_png_chunk"
+callee = "output.write(&payload_and_crc)"
+
+[[edge]]
+semantic = "BitmapFont.decodePackedFontAtlas -> ByteArrayOutputStream constructor"
+java_caller = "h.a:(Ljava/io/DataInputStream;)Ljavax/microedition/lcdui/Image;"
+java_callee = "java/io/ByteArrayOutputStream.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "decode_packed_font_atlas"
+callee = "DataOutputStream::new()"
+
+[[edge]]
+semantic = "BitmapFont.decodePackedFontAtlas -> ByteArrayOutputStream.size"
+java_caller = "h.a:(Ljava/io/DataInputStream;)Ljavax/microedition/lcdui/Image;"
+java_callee = "java/io/ByteArrayOutputStream.size:()I"
+adaptation = { reason = "Rust validates the complete owned byte vector, so its slice length is exactly Java's rebuilt.size() without a second length call.", evidence_file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs", evidence_caller = "decode_packed_font_atlas", evidence_token = "create_from_byte_array(&bytes)?" }
+
+[[edge]]
+semantic = "BitmapFont.decodePackedFontAtlas -> ByteArrayOutputStream.toByteArray"
+java_caller = "h.a:(Ljava/io/DataInputStream;)Ljavax/microedition/lcdui/Image;"
+java_callee = "java/io/ByteArrayOutputStream.toByteArray:()[B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "decode_packed_font_atlas"
+callee = "output.into_bytes()"
+
+[[edge]]
+semantic = "BitmapFont.decodePackedFontAtlas -> DataOutputStream constructor"
+java_caller = "h.a:(Ljava/io/DataInputStream;)Ljavax/microedition/lcdui/Image;"
+java_callee = "java/io/DataOutputStream.<init>:(Ljava/io/OutputStream;)V"
+adaptation = { reason = "DataOutputStream owns its ByteArrayOutputStream representation directly in Rust; the single constructor creates both Java memory-stream layers without mirrored buffers.", evidence_file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs", evidence_caller = "decode_packed_font_atlas", evidence_token = "DataOutputStream::new()" }
+
+[[edge]]
+semantic = "BitmapFont.decodePackedFontAtlas -> DataOutputStream.writeInt"
+java_caller = "h.a:(Ljava/io/DataInputStream;)Ljavax/microedition/lcdui/Image;"
+java_callee = "java/io/DataOutputStream.writeInt:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "decode_packed_font_atlas"
+callee = "output.write_int("
+
+[[edge]]
+semantic = "BitmapFont.decodePackedFontAtlas -> Image.createImage(byte[])"
+java_caller = "h.a:(Ljava/io/DataInputStream;)Ljavax/microedition/lcdui/Image;"
+java_callee = "javax/microedition/lcdui/Image.createImage:([BII)Ljavax/microedition/lcdui/Image;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "decode_packed_font_atlas"
+callee = "validation_store.create_from_byte_array(&bytes)?"
+
+[[edge]]
+semantic = "BitmapFont.loadFont -> DataInputStream.readByte"
+java_caller = "h.a:(Ljava/io/DataInputStream;I)V"
+java_callee = "java/io/DataInputStream.readByte:()B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "load_font"
+callee = "input.read_byte()?"
+
+[[edge]]
+semantic = "BitmapFont.loadFont -> DataInputStream.readUnsignedByte"
+java_caller = "h.a:(Ljava/io/DataInputStream;I)V"
+java_callee = "java/io/DataInputStream.readUnsignedByte:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "load_font"
+callee = "input.read_unsigned_byte()?"
+
+[[edge]]
+semantic = "BitmapFont.loadTextTable -> DataInputStream.readUnsignedShort"
+java_caller = "h.a:(Ljava/io/DataInputStream;)V"
+java_callee = "java/io/DataInputStream.readUnsignedShort:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "load_text_table"
+callee = "input.read_unsigned_short()?"
+
+[[edge]]
+semantic = "BitmapFont.readByteArray -> DataInputStream.read"
+java_caller = "h.a:(Ljava/io/DataInputStream;I)[B"
+java_callee = "java/io/DataInputStream.read:([B)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "read_byte_array"
+callee = "input.read(&mut bytes)?"
+
+[[edge]]
+semantic = "BitmapFont.readShortArray -> DataInputStream.readShort"
+java_caller = "h.a:(Ljava/io/DataInputStream;I)[S"
+java_callee = "java/io/DataInputStream.readShort:()S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "read_short_array"
+callee = "input.read_short()?"
+
+[[edge]]
+semantic = "PlatformUtil.closePackedPngStream -> DataInputStream.close"
+java_caller = "e.b:()V"
+java_callee = "java/io/DataInputStream.close:()V"
+adaptation = { reason = "The classpath stream is memory-backed and close has no state; consuming the sole Rust stream owner ends its lifetime at the same call position.", evidence_file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs", evidence_caller = "close_packed_png_stream", evidence_token = "packedPngInput.close()" }
+
+[[edge]]
+semantic = "PlatformUtil.openPackedPngStream -> DataInputStream constructor"
+java_caller = "e.b:(Ljava/lang/String;)Ljava/io/DataInputStream;"
+java_callee = "java/io/DataInputStream.<init>:(Ljava/io/InputStream;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "open_packed_png_stream"
+callee = "source.open_stream(resource_path)"
+
+[[edge]]
+semantic = "PlatformUtil.openPackedPngStream -> Class.getResourceAsStream"
+java_caller = "e.b:(Ljava/lang/String;)Ljava/io/DataInputStream;"
+java_callee = "java/lang/Class.getResourceAsStream:(Ljava/lang/String;)Ljava/io/InputStream;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "open_packed_png_stream"
+callee = "source.open_stream(resource_path)"
+
+[[edge]]
+semantic = "PlatformUtil.openPackedPngStream -> Object.getClass"
+java_caller = "e.b:(Ljava/lang/String;)Ljava/io/DataInputStream;"
+java_callee = "java/lang/Object.getClass:()Ljava/lang/Class;"
+adaptation = { reason = "Rust receives the configured classpath ResourceSource capability explicitly, so the Java receiver-class lookup has no separate runtime object or local mirror.", evidence_file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs", evidence_caller = "open_packed_png_stream", evidence_token = "source.open_stream(resource_path)" }
+
+[[edge]]
+semantic = "PlatformUtil.openResource -> DataInputStream constructor"
+java_caller = "e.a:(Ljava/lang/String;)Ljava/io/DataInputStream;"
+java_callee = "java/io/DataInputStream.<init>:(Ljava/io/InputStream;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "open_resource"
+callee = "source.open_stream(resource_path)"
+
+[[edge]]
+semantic = "PlatformUtil.openResource -> Class.getResourceAsStream"
+java_caller = "e.a:(Ljava/lang/String;)Ljava/io/DataInputStream;"
+java_callee = "java/lang/Class.getResourceAsStream:(Ljava/lang/String;)Ljava/io/InputStream;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "open_resource"
+callee = "source.open_stream(resource_path)"
+
+[[edge]]
+semantic = "PlatformUtil.openResource -> Object.getClass"
+java_caller = "e.a:(Ljava/lang/String;)Ljava/io/DataInputStream;"
+java_callee = "java/lang/Object.getClass:()Ljava/lang/Class;"
+adaptation = { reason = "Rust receives the configured classpath ResourceSource capability explicitly, so the Java receiver-class lookup is erased without duplicating resource ownership.", evidence_file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs", evidence_caller = "open_resource", evidence_token = "source.open_stream(resource_path)" }
+
+[[edge]]
+semantic = "PlatformUtil.readPackedPngImage -> ByteArrayOutputStream constructor"
+java_caller = "e.a:()Ljavax/microedition/lcdui/Image;"
+java_callee = "java/io/ByteArrayOutputStream.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "read_packed_png_image"
+callee = "Vec::new()"
+
+[[edge]]
+semantic = "PlatformUtil.readPackedPngImage -> ByteArrayOutputStream.size"
+java_caller = "e.a:()Ljavax/microedition/lcdui/Image;"
+java_callee = "java/io/ByteArrayOutputStream.size:()I"
+adaptation = { reason = "The full Rust Vec is passed to image validation, so its slice length is Java's exact output.size() argument without a separately retained size value.", evidence_file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs", evidence_caller = "read_packed_png_image", evidence_token = "create_from_byte_array(&output)?" }
+
+[[edge]]
+semantic = "PlatformUtil.readPackedPngImage -> ByteArrayOutputStream.toByteArray"
+java_caller = "e.a:()Ljavax/microedition/lcdui/Image;"
+java_callee = "java/io/ByteArrayOutputStream.toByteArray:()[B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "read_packed_png_image"
+callee = "Ok(output)"
+
+[[edge]]
+semantic = "PlatformUtil.readPackedPngImage -> DataOutputStream constructor"
+java_caller = "e.a:()Ljavax/microedition/lcdui/Image;"
+java_callee = "java/io/DataOutputStream.<init>:(Ljava/io/OutputStream;)V"
+adaptation = { reason = "All writes are already explicit big-endian byte extensions, so the Rust Vec is the sole representation of the nested DataOutputStream/ByteArrayOutputStream pair.", evidence_file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs", evidence_caller = "read_packed_png_image", evidence_token = "ByteArrayOutputStream plus DataOutputStream" }
+
+[[edge]]
+semantic = "PlatformUtil.readPackedPngImage -> DataOutputStream.writeInt"
+java_caller = "e.a:()Ljavax/microedition/lcdui/Image;"
+java_callee = "java/io/DataOutputStream.writeInt:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "read_packed_png_image"
+callee = "extend_from_slice("
+
+[[edge]]
+semantic = "PlatformUtil.readPackedPngImage -> Image.createImage(byte[])"
+java_caller = "e.a:()Ljavax/microedition/lcdui/Image;"
+java_callee = "javax/microedition/lcdui/Image.createImage:([BII)Ljavax/microedition/lcdui/Image;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "read_packed_png_image"
+callee = "validation_store.create_from_byte_array(&output)?"
+
+[[edge]]
+semantic = "PlatformUtil.writePngChunk -> DataInputStream.read"
+java_caller = "e.a:(Ljava/io/DataInputStream;Ljava/io/DataOutputStream;I)V"
+java_callee = "java/io/DataInputStream.read:([B)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "write_png_chunk"
+callee = "input.read(&mut payload_and_crc)?"
+
+[[edge]]
+semantic = "PlatformUtil.writePngChunk -> DataInputStream.readShort"
+java_caller = "e.a:(Ljava/io/DataInputStream;Ljava/io/DataOutputStream;I)V"
+java_callee = "java/io/DataInputStream.readShort:()S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "write_png_chunk"
+callee = "input.read_short()?"
+
+[[edge]]
+semantic = "PlatformUtil.writePngChunk -> DataOutputStream.writeInt"
+java_caller = "e.a:(Ljava/io/DataInputStream;Ljava/io/DataOutputStream;I)V"
+java_callee = "java/io/DataOutputStream.writeInt:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "write_png_chunk"
+callee = "to_be_bytes()"
+
+[[edge]]
+semantic = "PlatformUtil.writePngChunk -> OutputStream.write"
+java_caller = "e.a:(Ljava/io/DataInputStream;Ljava/io/DataOutputStream;I)V"
+java_callee = "java/io/OutputStream.write:([B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "write_png_chunk"
+callee = "output.extend(payload_and_crc.iter()"
+
+[[edge]]
+semantic = "ResourceManager class init -> DataInputStream constructor"
+java_caller = "s.<clinit>:()V"
+java_callee = "java/io/DataInputStream.<init>:(Ljava/io/InputStream;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "class_init"
+callee = ".open(\"/d\")"
+
+[[edge]]
+semantic = "ResourceManager class init -> Class.getResourceAsStream"
+java_caller = "s.<clinit>:()V"
+java_callee = "java/lang/Class.getResourceAsStream:(Ljava/lang/String;)Ljava/io/InputStream;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "class_init"
+callee = ".open(\"/d\")"
+
+[[edge]]
+semantic = "ResourceManager class init -> Object.getClass"
+java_caller = "s.<clinit>:()V"
+java_callee = "java/lang/Object.getClass:()Ljava/lang/Class;"
+adaptation = { reason = "The ResourceSource passed to class_init is the explicit classpath capability, so Application.instance.getClass has no separately represented receiver lookup.", evidence_file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs", evidence_caller = "class_init", evidence_token = "new DataInputStream(getResourceAsStream(\"/d\"))" }
+
+[[edge]]
+semantic = "ResourceManager.readBootstrapBytes -> DataInputStream.read"
+java_caller = "s.a:(I)[B"
+java_callee = "java/io/DataInputStream.read:([B)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "read_bootstrap_bytes"
+callee = "input.read(&mut bytes)?"
+
+[[edge]]
+semantic = "ResourceManager.readBootstrapShorts -> DataInputStream.readShort"
+java_caller = "s.a:(I)[S"
+java_callee = "java/io/DataInputStream.readShort:()S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "read_bootstrap_shorts"
+callee = "input.read_short()?"
+
+[[edge]]
+semantic = "ResourceManager.readSpriteTables -> DataInputStream.readShort"
+java_caller = "s.a:(Ljava/io/DataInputStream;)V"
+java_callee = "java/io/DataInputStream.readShort:()S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "read_sprite_tables_inner"
+callee = "input.read_short()?"
+
+[[edge]]
+semantic = "ResourceManager.readSpriteTables -> Throwable.printStackTrace"
+java_caller = "s.a:(Ljava/io/DataInputStream;)V"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "read_sprite_tables"
+callee = "eprintln!(\"ResourceManager.readSpriteTables: {error}\")"
+
+[[edge]]
+semantic = "World.loadObjectRegistry -> DataInputStream.close"
+java_caller = "ah.j:()V"
+java_callee = "java/io/DataInputStream.close:()V"
+adaptation = { reason = "The in-memory resource reader has no close state; the explicit source-position marker remains after objectsLoaded is published, matching Java order.", evidence_file = "transliteration/crates/stalker-game-xlat/src/world.rs", evidence_caller = "load_object_registry_inner", evidence_token = "input.close()" }
+
+[[edge]]
+semantic = "World.loadObjectRegistry -> DataInputStream.readByte"
+java_caller = "ah.j:()V"
+java_callee = "java/io/DataInputStream.readByte:()B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world.rs"
+caller = "load_object_registry_inner"
+callee = "input.read_byte()?"
+
+[[edge]]
+semantic = "World.loadObjectRegistry -> DataInputStream.readInt"
+java_caller = "ah.j:()V"
+java_callee = "java/io/DataInputStream.readInt:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world.rs"
+caller = "load_object_registry_inner"
+callee = "input.read_int()?"
+
+[[edge]]
+semantic = "World.loadObjectRegistry -> DataInputStream.skip"
+java_caller = "ah.j:()V"
+java_callee = "java/io/DataInputStream.skip:(J)J"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world.rs"
+caller = "load_object_registry_inner"
+callee = "input.skip(2)?"
+
+[[edge]]
+semantic = "World.loadObjectRegistry -> Throwable.printStackTrace"
+java_caller = "ah.j:()V"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world.rs"
+caller = "load_object_registry"
+callee = "eprintln!(\"World.loadObjectRegistry: {error}\")"
+
+[[edge]]
+semantic = "World.parseLevel -> DataInputStream.close"
+java_caller = "ah.b:(I)V"
+java_callee = "java/io/DataInputStream.close:()V"
+adaptation = { reason = "The in-memory resource reader has no close state; its explicit source marker is ordered before normalization and destination derivation exactly as in Java.", evidence_file = "transliteration/crates/stalker-game-xlat/src/world.rs", evidence_caller = "parse_level_inner", evidence_token = "input.close()" }
+
+[[edge]]
+semantic = "World.parseLevel -> DataInputStream.readByte"
+java_caller = "ah.b:(I)V"
+java_callee = "java/io/DataInputStream.readByte:()B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world.rs"
+caller = "parse_level_inner"
+callee = "input.read_byte()?"
+
+[[edge]]
+semantic = "World.parseLevel -> DataInputStream.readInt"
+java_caller = "ah.b:(I)V"
+java_callee = "java/io/DataInputStream.readInt:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world.rs"
+caller = "parse_level_inner"
+callee = "input.read_int()?"
+
+[[edge]]
+semantic = "World.parseLevel -> DataInputStream.readUnsignedByte"
+java_caller = "ah.b:(I)V"
+java_callee = "java/io/DataInputStream.readUnsignedByte:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world.rs"
+caller = "parse_level_inner"
+callee = "input.read_unsigned_byte()?"
+
+[[edge]]
+semantic = "World.parseLevel -> DataInputStream.skip"
+java_caller = "ah.b:(I)V"
+java_callee = "java/io/DataInputStream.skip:(J)J"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world.rs"
+caller = "parse_level_inner"
+callee = "input.skip(2)?"
+
+[[edge]]
+semantic = "World.parseLevel -> Throwable.printStackTrace"
+java_caller = "ah.b:(I)V"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world.rs"
+caller = "parse_level"
+callee = "eprintln!(\"World.parseLevel: {error}\")"
+
+[[edge]]
+semantic = "World.readLengthPrefixedString -> DataInputStream.readByte"
+java_caller = "ah.a:(Ljava/io/DataInputStream;)Ljava/lang/String;"
+java_callee = "java/io/DataInputStream.readByte:()B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world.rs"
+caller = "read_length_prefixed_string"
+callee = "input.read_byte()?"
+
+[[edge]]
+semantic = "World.readLengthPrefixedString -> String.valueOf(char[])"
+java_caller = "ah.a:(Ljava/io/DataInputStream;)Ljava/lang/String;"
+java_callee = "java/lang/String.valueOf:([C)Ljava/lang/String;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world.rs"
+caller = "read_length_prefixed_string"
+callee = "Ok(chars)"
+
+[[edge]]
+semantic = "World.readLengthPrefixedString -> Throwable.printStackTrace"
+java_caller = "ah.a:(Ljava/io/DataInputStream;)Ljava/lang/String;"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world.rs"
+caller = "read_length_prefixed_string"
+callee = "eprintln!(\"World.readLengthPrefixedString: {message}\")"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> DataInputStream.close"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "java/io/DataInputStream.close:()V"
+adaptation = { reason = "The classpath-backed slice reader has no close state; the explicit marker remains between vertex-array population and vertex-buffer construction, matching Java's exception boundary.", evidence_file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs", evidence_caller = "load_z1_mesh", evidence_token = "input.close()" }
+
+[[rust_sequence]]
+semantic = "font atlas bytes are decoded before loadFont publishes the atlas field"
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "load_font"
+callees = [
+  "let atlas = decode_packed_font_atlas(input)?",
+  "font_atlas_png",
+]
+
+[[rust_sequence]]
+semantic = "packed PNG construction validates Image.createImage before returning"
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "read_packed_png_image"
+callees = [
+  "output.extend_from_slice(&png::IEND_CRC.to_be_bytes())",
+  "validation_store.create_from_byte_array(&output)?",
+  "Ok(output)",
+]
+
+[[rust_sequence]]
+semantic = "object registry publishes loaded state before its state-free close"
+file = "transliteration/crates/stalker-game-xlat/src/world.rs"
+caller = "load_object_registry_inner"
+callees = [
+  "world.objects_loaded = true",
+  "input.close()",
+]
+
+[[rust_sequence]]
+semantic = "level stream close precedes both successful derived-state passes"
+file = "transliteration/crates/stalker-game-xlat/src/world.rs"
+caller = "parse_level_inner"
+callees = [
+  "input.close()",
+  "normalize_level_coordinates(level)?",
+  "derive_viewpoint_destinations(level)?",
+]
+
+[[rust_sequence]]
+semantic = "Z1 resource close remains before vertex-buffer construction"
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callees = [
+  "input.close()",
+  "let vertex_buffer = world.scene.create_vertex_buffer()",
+]

@@ -3,22 +3,62 @@ import Layout from "../../layouts/Layout.astro";
 import StatusBadge from "../../components/StatusBadge.astro";
 import TextureViewer from "../../components/TextureViewer.astro";
 import MapViewer from "../../components/MapViewer.astro";
-import { assetUrl, displayName, formatBytes, loadCatalog } from "../../lib/catalog";
+import { assetUrl, displayName, formatBytes, loadCatalog, resourceVersionKey } from "../../lib/catalog";
 import type { ResourceRecord } from "../../lib/types";
 
 export function getStaticPaths() {
-  const exhibits = loadCatalog().resources.filter((resource) =>
+  const catalog = loadCatalog();
+  const exhibits = catalog.resources.filter((resource) =>
     resource.render_status !== "metadata_only" || resource.kind.startsWith("model/"),
   );
+  const versionsByFamily = new Map<string, ResourceRecord[]>();
+  for (const exhibit of exhibits) {
+    const family = resourceVersionKey(exhibit);
+    versionsByFamily.set(family, [...(versionsByFamily.get(family) ?? []), exhibit]);
+  }
+  const exhibitsByBuild = new Map(catalog.builds.map((build) => [build.archive, exhibits.filter((exhibit) =>
+    exhibit.occurrences.some((occurrence) => occurrence.archive === build.archive),
+  )]));
   return exhibits.map((resource, index) => ({
     params: { sha: resource.sha256 },
-    props: { resource, previous: exhibits.at(index - 1) ?? exhibits.at(-1), next: exhibits.at(index + 1) ?? exhibits[0] },
+    props: {
+      resource,
+      resourceVersions: versionsByFamily.get(resourceVersionKey(resource)) ?? [resource],
+      buildNavigation: catalog.builds.flatMap((build) => {
+        const buildExhibits = exhibitsByBuild.get(build.archive) ?? [];
+        if (!buildExhibits.length) return [];
+        const target = buildExhibits.find((candidate) => resourceVersionKey(candidate) === resourceVersionKey(resource)) ?? buildExhibits[0];
+        const targetIndex = buildExhibits.findIndex((candidate) => candidate.sha256 === target.sha256);
+        return [{
+          archive: build.archive,
+          target: target.sha256,
+          previous: (buildExhibits.at(targetIndex - 1) ?? buildExhibits.at(-1))!.sha256,
+          next: (buildExhibits.at(targetIndex + 1) ?? buildExhibits[0]).sha256,
+        }];
+      }),
+      previous: exhibits.at(index - 1) ?? exhibits.at(-1),
+      next: exhibits.at(index + 1) ?? exhibits[0],
+    },
   }));
 }
-interface Props { resource: ResourceRecord; previous: ResourceRecord; next: ResourceRecord }
-const { resource, previous, next } = Astro.props;
+interface BuildNavigation { archive: string; target: string; previous: string; next: string }
+interface Props { resource: ResourceRecord; resourceVersions: ResourceRecord[]; buildNavigation: BuildNavigation[]; previous: ResourceRecord; next: ResourceRecord }
+const { resource, resourceVersions, buildNavigation, previous, next } = Astro.props as Props;
 const base = import.meta.env.BASE_URL;
 const name = displayName(resource);
+const versionFamily = resourceVersionKey(resource);
+const versionOptions = resourceVersions.map((variant) => {
+  const archives = [...new Set(variant.occurrences.map((occurrence) => occurrence.archive))]
+    .sort((left, right) => left.localeCompare(right, "en"));
+  return {
+    sha256: variant.sha256,
+    label: `${archives[0] ?? "unknown build"}${archives.length > 1 ? ` +${archives.length - 1}` : ""} · ${variant.sha256.slice(0, 8)}`,
+  };
+});
+const versionIndex = Math.max(0, resourceVersions.findIndex((variant) => variant.sha256 === resource.sha256));
+const hasAlternateVersion = resourceVersions.length > 1;
+const previousVersion = resourceVersions.at(versionIndex - 1) ?? resourceVersions.at(-1)!;
+const nextVersion = resourceVersions.at(versionIndex + 1) ?? resourceVersions[0];
 const preview = assetUrl(resource.preview_url, base);
 const playableAudioKinds = new Set(["audio/ogg", "audio/mpeg", "audio/wav"]);
 const audio = resource.derivatives.filter((asset) => playableAudioKinds.has(asset.kind));
@@ -35,6 +75,13 @@ const interactiveScene = resource.kind === "custom/z1" || Boolean(sceneAsset);
 const viewerSource = resource.kind === "model/mascot-mbac" ? sceneAsset?.url : resource.blob_url;
 const textureSets = resource.texture_sets.map((set) => ({
   ...set,
+  label: (() => {
+    const dimensions = set.textures
+      .filter((texture) => texture.width && texture.height)
+      .map((texture) => `${texture.width}×${texture.height}`);
+    const resolution = [...new Set(dimensions)].join(" + ");
+    return `${resolution ? `${resolution} · ` : ""}${set.archives[0]}${set.archives.length > 1 ? ` +${set.archives.length - 1}` : ""}`;
+  })(),
   textures: set.textures.map((texture) => ({ ...texture, url: assetUrl(texture.url, base) })),
 }));
 const placementSets = resource.level_object_sets
@@ -48,7 +95,7 @@ const placementSets = resource.level_object_sets
         <TextureViewer src={preview} alt={`Texture ${name}`} />
       ) : level && mapAsset && mapPreview ? (
         placementSets.length ? (
-          <div class="level-exhibit" data-level-exhibit data-placement-sets={JSON.stringify(placementSets)} data-wasm={`${base}wasm/stalker-web/stalker_web.js`} data-base={base}>
+          <div class="level-exhibit" data-level-exhibit data-version-family={versionFamily} data-placement-sets={JSON.stringify(placementSets)} data-wasm={`${base}wasm/stalker-web/stalker_web.js`} data-base={base}>
             <div class="level-map-stage" data-level-map-stage>
               <MapViewer src={assetUrl(mapAsset.url, base)!} preview={assetUrl(mapPreview.url, base)!} alt={`Recovered map for ${name}`} />
             </div>
@@ -56,10 +103,17 @@ const placementSets = resource.level_object_sets
               <canvas aria-label={`Assembled 3D room viewer for ${name}`}></canvas>
               <div class="viewer-loading" data-level-loading>selecting exact room assets…</div>
               <div class="viewer-toolbar" aria-label="Assembled room controls">
-                <button type="button" data-level-camera="orbit" aria-pressed="true">orbit</button>
-                <button type="button" data-level-camera="fly" aria-pressed="false">fly</button>
+                <button type="button" data-level-camera="orbit" aria-pressed="false">orbit</button>
+                <button type="button" data-level-camera="fly" aria-pressed="true">fly</button>
                 <button type="button" data-level-camera="reset">frame</button>
                 <button type="button" data-level-back-faces aria-pressed="true">back faces</button>
+                <div class="animation-controls" data-level-animation-controls hidden>
+                  <button type="button" data-level-animation-toggle aria-pressed="true">pause</button>
+                  <label>
+                    animation
+                    <input data-level-animation-time type="range" min="0" step="10" value="0" aria-label="Room animation time" />
+                  </label>
+                </div>
                 <label class="texture-set-control">
                   build
                   <select data-level-set aria-label="Build resource variant">
@@ -70,6 +124,7 @@ const placementSets = resource.level_object_sets
                   room
                   <select data-level-section aria-label="Level section"></select>
                 </label>
+                <div class="level-room-links" data-level-room-links hidden aria-label="Linked rooms"></div>
               </div>
             </div>
             <div class="viewer-toolbar level-mode-toolbar" aria-label="Level view">
@@ -87,9 +142,11 @@ const placementSets = resource.level_object_sets
           class="rust-viewer"
           data-rust-viewer
           data-resource={resource.sha256}
+          data-version-family={versionFamily}
           data-blob={assetUrl(viewerSource ?? null, base)}
           data-wasm={`${base}wasm/stalker-web/stalker_web.js`}
           data-format={resource.kind === "model/m3g" ? "m3g" : resource.kind === "model/mascot-mbac" ? "scene" : "z1"}
+          data-inspection-default="true"
           data-texture-sets={JSON.stringify(textureSets)}
         >
           {snapshot && <img class="viewer-fallback" src={assetUrl(snapshot.url, base)!} alt={`Native reference snapshot for ${name}`} />}
@@ -100,6 +157,16 @@ const placementSets = resource.level_object_sets
             <button type="button" data-camera="fly" aria-pressed="false">fly</button>
             <button type="button" data-camera="reset">frame</button>
             <button type="button" data-back-faces aria-pressed="true" title="Show surfaces from both sides for free-camera inspection">back faces</button>
+            {versionOptions.length > 1 && (
+              <label class="texture-set-control">
+                model version
+                <select data-model-version aria-label="Model resource version">
+                  {versionOptions.map((variant) => (
+                    <option value={`${base}museum/${variant.sha256}/`} selected={variant.sha256 === resource.sha256}>{variant.label}</option>
+                  ))}
+                </select>
+              </label>
+            )}
             {sceneAsset && (
               <div class="animation-controls" data-animation-controls hidden>
                 <button type="button" data-animation-toggle aria-pressed="true">pause</button>
@@ -109,12 +176,12 @@ const placementSets = resource.level_object_sets
                 </label>
               </div>
             )}
-            {textureSets.length > 1 && (
+            {textureSets.length > 0 && (
               <label class="texture-set-control">
-                textures
+                texture set
                 <select data-texture-set aria-label="Texture variant">
                   {textureSets.map((set) => (
-                    <option value={set.id}>{set.archives[0]}{set.archives.length > 1 ? ` +${set.archives.length - 1}` : ""}</option>
+                    <option value={set.id}>{set.label}</option>
                   ))}
                 </select>
               </label>
@@ -143,16 +210,69 @@ const placementSets = resource.level_object_sets
       </dl>
       {smaf && <p>{smaf.approximation_notice}</p>}
       <p><a href={`${base}archive/resources/${resource.sha256}/`}>open encyclopedia entry</a></p>
+      <label class="museum-build-control">
+        museum build
+        <select data-museum-build data-build-navigation={JSON.stringify(buildNavigation)} aria-label="Museum game build">
+          <option value="">all builds · complete dump</option>
+          {buildNavigation.map((build) => <option value={build.archive} data-target={build.target}>{build.archive}</option>)}
+        </select>
+      </label>
       <div class="museum-nav">
-        <a href={`${base}museum/${previous.sha256}/`} rel="prev">← previous</a>
-        <a href={`${base}museum/${next.sha256}/`} rel="next">next →</a>
+        <a href={`${base}museum/${previous.sha256}/`} data-museum-previous rel="prev">← previous</a>
+        <a href={`${base}museum/${next.sha256}/`} data-museum-next rel="next">next →</a>
       </div>
-      <p class="eyebrow">{level ? "Level: map pan/zoom · 3D room orbit/fly · choose exact build and section" : "Keyboard: ←/→ exhibits · F frame · R reset · K controls"}</p>
+      <div class="museum-nav museum-set-nav" aria-label="Resource version set navigation">
+        {hasAlternateVersion ? (
+          <>
+            <a href={`${base}museum/${previousVersion.sha256}/`} data-model-version-link>← previous set</a>
+            <a href={`${base}museum/${nextVersion.sha256}/`} data-model-version-link>next set →</a>
+          </>
+        ) : (
+          <>
+            <span class="disabled" aria-disabled="true">← previous set</span>
+            <span class="disabled" aria-disabled="true">next set →</span>
+          </>
+        )}
+      </div>
+      <p class="eyebrow">{level ? "Level: fly starts at the player pose · click 3D to capture pointer · LMB/RMB move · Esc releases" : "Fly: click canvas to capture pointer · W/S or hold LMB/RMB (slower) · Esc releases"}</p>
     </aside>
   </div>
 </Layout>
 
 <script is:inline>
+  const museumBuildSelector = document.querySelector("[data-museum-build]");
+  if (museumBuildSelector) {
+    const buildNavigation = JSON.parse(museumBuildSelector.dataset.buildNavigation || "[]");
+    const requestedBuild = new URL(window.location.href).searchParams.get("build") || "";
+    if ([...museumBuildSelector.options].some((option) => option.value === requestedBuild)) {
+      museumBuildSelector.value = requestedBuild;
+    }
+    const selectedNavigation = buildNavigation.find((entry) => entry.archive === requestedBuild);
+    if (selectedNavigation) {
+      const previousLink = document.querySelector("[data-museum-previous]");
+      const nextLink = document.querySelector("[data-museum-next]");
+      const buildHref = (sha256) => {
+        const url = new URL(`museum/${sha256}/`, new URL(document.documentElement.dataset.base || "/", window.location.origin));
+        url.searchParams.set("build", requestedBuild);
+        return url.href;
+      };
+      previousLink.href = buildHref(selectedNavigation.previous);
+      nextLink.href = buildHref(selectedNavigation.next);
+    }
+    museumBuildSelector.addEventListener("change", () => {
+      document.dispatchEvent(new CustomEvent("stalker-before-museum-navigation"));
+      const option = museumBuildSelector.selectedOptions[0];
+      const target = option.dataset.target || document.querySelector("[data-rust-viewer]")?.dataset.resource || window.location.pathname.split("/").filter(Boolean).at(-1);
+      const url = new URL(`museum/${target}/`, new URL(document.documentElement.dataset.base || "/", window.location.origin));
+      const currentParameters = new URL(window.location.href).searchParams;
+      for (const [key, value] of currentParameters) url.searchParams.set(key, value);
+      url.searchParams.delete("textures");
+      if (option.value) url.searchParams.set("build", option.value);
+      else url.searchParams.delete("build");
+      window.location.href = url.href;
+    });
+  }
+
   const levelExhibit = document.querySelector("[data-level-exhibit]");
   if (levelExhibit) {
     const mapStage = levelExhibit.querySelector("[data-level-map-stage]");
@@ -165,6 +285,17 @@ const placementSets = resource.level_object_sets
     const placementSets = JSON.parse(levelExhibit.dataset.placementSets || "[]");
     const parameters = new URL(window.location.href).searchParams;
     let levelStarted = false;
+    let levelViewer = null;
+    const levelCameraStateKey = `stalker-museum-level-camera:${levelExhibit.dataset.versionFamily}`;
+    const saveLevelCamera = () => {
+      if (!levelViewer) return;
+      try {
+        sessionStorage.setItem(levelCameraStateKey, levelViewer.camera_state_json());
+      } catch {
+        // Storage can be disabled; the selected build still remains usable.
+      }
+    };
+    document.addEventListener("stalker-before-museum-navigation", saveLevelCamera);
     const setMode = (mode) => {
       const scene = mode === "scene";
       mapStage.hidden = scene;
@@ -184,7 +315,10 @@ const placementSets = resource.level_object_sets
       setMode("scene");
       try {
         const requestedSet = parameters.get("objects");
-        const selectedSet = placementSets.find((set) => set.id === requestedSet) || placementSets[0];
+        const requestedBuild = parameters.get("build");
+        const selectedSet = placementSets.find((set) => set.archives.includes(requestedBuild))
+          || placementSets.find((set) => set.id === requestedSet)
+          || placementSets[0];
         if (!selectedSet?.placement_url) throw new Error("no build-bound placement manifest is available");
         setSelector.value = selectedSet.id;
         loading.textContent = "loading placement graph…";
@@ -197,39 +331,94 @@ const placementSets = resource.level_object_sets
           option.textContent = `section ${section.index + 1}`;
           return option;
         }));
-        const requestedSection = Number(parameters.get("section"));
+        const requestedSectionValue = parameters.get("section");
+        const requestedSection = requestedSectionValue === null ? Number.NaN : Number(requestedSectionValue);
         const selectedSection = manifest.sections.some((section) => section.index === requestedSection)
           ? requestedSection
-          : manifest.sections[0]?.index;
+          : manifest.initial_section_index ?? manifest.sections[0]?.index;
         if (selectedSection === undefined) throw new Error("placement manifest contains no sections");
+        const requestedViewpointValue = parameters.get("viewpoint");
+        const requestedViewpoint = requestedViewpointValue === null ? null : Number(requestedViewpointValue);
+        const selectedSectionRecord = manifest.sections.find((section) => section.index === selectedSection);
+        const requestedViewpointIsValid = Number.isInteger(requestedViewpoint)
+          && selectedSectionRecord?.viewpoints?.some((viewpoint) => viewpoint.index === requestedViewpoint)
+        const initialViewpoint = requestedSectionValue === null
+          && requestedViewpointValue === null
+          && selectedSection === manifest.initial_section_index
+          && selectedSectionRecord?.viewpoints?.some((viewpoint) => viewpoint.index === manifest.initial_viewpoint_index)
+            ? manifest.initial_viewpoint_index
+            : null;
+        const selectedViewpoint = requestedViewpointIsValid ? requestedViewpoint : initialViewpoint;
         sectionSelector.value = String(selectedSection);
-        const section = manifest.sections.find((entry) => entry.index === selectedSection);
+        const roomLinks = sceneStage.querySelector("[data-level-room-links]");
         const assets = new Map();
         const spriteTextures = new Map();
         const supportedModelKinds = new Set(["custom/z1", "model/m3g", "model/mascot-mbac"]);
-        for (const instance of section.instances) {
-          if (instance.sprite && instance.texture?.sha256 && instance.texture?.asset_url) {
-            if (!spriteTextures.has(instance.texture.sha256)) {
-              spriteTextures.set(instance.texture.sha256, instance.texture);
-            }
-            continue;
-          }
+        const addModelAsset = (model, textureOverride, materialTextures = []) => {
           if (
-            !instance.transform
-            || !instance.model?.sha256
-            || !instance.model?.asset_url
-            || !supportedModelKinds.has(instance.model.kind)
-          ) continue;
-          const textureHash = instance.texture?.sha256 || "";
-          const key = `${instance.model.sha256}:${textureHash}`;
-          if (!assets.has(key)) assets.set(key, { model: instance.model, texture: instance.texture });
+            !model?.sha256
+            || !model?.asset_url
+            || !supportedModelKinds.has(model.kind)
+          ) return;
+          const textureHash = textureOverride?.sha256 || "";
+          const key = `${model.sha256}:${textureHash}`;
+          if (!assets.has(key)) {
+            assets.set(key, { model, textureOverride, materialTextures });
+          }
+        };
+        for (const section of manifest.sections) {
+          for (const instance of section.instances) {
+            if (instance.sprite && instance.texture?.sha256 && instance.texture?.asset_url) {
+              if (!spriteTextures.has(instance.texture.sha256)) {
+                spriteTextures.set(instance.texture.sha256, instance.texture);
+              }
+              continue;
+            }
+            if (!instance.transform) continue;
+            if (instance.character_components?.length) {
+              instance.character_components
+                .filter((component) => component.initially_visible)
+                .forEach((component) => addModelAsset(
+                  component.model,
+                  component.texture_override,
+                  component.material_textures,
+                ));
+            } else {
+              addModelAsset(instance.model, instance.texture, instance.material_textures);
+            }
+          }
+          for (const enemy of section.enemies || []) {
+            enemy.components
+              .filter((component) => component.initially_visible)
+              .forEach((component) => addModelAsset(
+                component.model,
+                component.texture_override,
+                component.material_textures,
+              ));
+          }
         }
         loading.textContent = `loading ${assets.size} exact model/texture pair${assets.size === 1 ? "" : "s"} and ${spriteTextures.size} sprite texture${spriteTextures.size === 1 ? "" : "s"}…`;
-        const loaded = await Promise.all([...assets.values()].map(async ({ model, texture }) => {
+        const imageCache = new Map();
+        const loadImage = (resource, label) => {
+          if (!resource?.asset_url && !resource?.url) return Promise.resolve(undefined);
+          const url = resource.asset_url || resource.url;
+          if (!imageCache.has(url)) {
+            imageCache.set(url, fetchLevelAsset(url, label)
+              .then((response) => response.blob())
+              .then((blob) => createImageBitmap(blob)));
+          }
+          return imageCache.get(url);
+        };
+        const loaded = await Promise.all([...assets.values()].map(async ({ model, textureOverride, materialTextures }) => {
           const modelResponse = await fetchLevelAsset(model.asset_url, `model ${model.name}`);
-          const textureImage = texture?.asset_url
-            ? await createImageBitmap(await (await fetchLevelAsset(texture.asset_url, `texture ${texture.name}`)).blob())
-            : undefined;
+          const textureImage = await loadImage(textureOverride, `texture ${textureOverride?.name || "override"}`);
+          const materialTextureImages = [];
+          await Promise.all((materialTextures || []).map(async (texture) => {
+            materialTextureImages[texture.material_index] = await loadImage(
+              texture,
+              `material texture ${texture.name}`,
+            );
+          }));
           const format = model.asset_url.endsWith("scene-v1.json")
             ? "scene"
             : model.kind === "custom/z1"
@@ -239,10 +428,11 @@ const placementSets = resource.level_object_sets
                 : "scene";
           return {
             modelHash: model.sha256,
-            textureHash: texture?.sha256 || "",
+            textureHash: textureOverride?.sha256 || "",
             format,
             data: new Uint8Array(await modelResponse.arrayBuffer()),
             textureImage,
+            materialTextureImages,
           };
         }));
         const loadedSprites = await Promise.all([...spriteTextures.entries()].map(async ([textureHash, texture]) => ({
@@ -251,7 +441,7 @@ const placementSets = resource.level_object_sets
             await (await fetchLevelAsset(texture.asset_url, `sprite texture ${texture.name}`)).blob(),
           ),
         })));
-        loading.textContent = "assembling recovered room pose in Rust/WASM…";
+        loading.textContent = "assembling recovered animated room in Rust/WASM…";
         const module = await import(levelExhibit.dataset.wasm);
         await module.default();
         const viewer = await module.start_level_scene_viewer_json(
@@ -263,28 +453,141 @@ const placementSets = resource.level_object_sets
           loaded.map((asset) => asset.format),
           loaded.map((asset) => asset.data),
           loaded.map((asset) => asset.textureImage),
+          loaded.map((asset) => asset.materialTextureImages),
           loadedSprites.map((asset) => asset.textureHash),
           loadedSprites.map((asset) => asset.textureImage),
         );
+        levelViewer = viewer;
+        if (viewer.level_section_count() !== manifest.sections.length) {
+          throw new Error(`viewer assembled ${viewer.level_section_count()} of ${manifest.sections.length} sections`);
+        }
+        for (const section of manifest.sections) {
+          if (viewer.level_viewpoint_count(section.index) !== (section.viewpoints || []).length) {
+            throw new Error(`viewer viewpoint partition disagrees for section ${section.index}`);
+          }
+        }
+        const updateSectionUrl = (sectionIndex, viewpointIndex) => {
+          const url = new URL(window.location.href);
+          url.searchParams.set("view", "3d");
+          url.searchParams.set("objects", setSelector.value);
+          url.searchParams.set("section", String(sectionIndex));
+          if (Number.isInteger(viewpointIndex)) url.searchParams.set("viewpoint", String(viewpointIndex));
+          else url.searchParams.delete("viewpoint");
+          history.replaceState(null, "", url);
+        };
+        const switchSection = (sectionIndex, viewpointIndex = null) => {
+          if (Number.isInteger(viewpointIndex)) viewer.enter_level_viewpoint(sectionIndex, viewpointIndex);
+          else viewer.set_level_section(sectionIndex, true);
+          sectionSelector.value = String(sectionIndex);
+          updateSectionUrl(sectionIndex, viewpointIndex);
+          renderRoomLinks(sectionIndex);
+          sceneStage.dataset.activeLevelSection = String(sectionIndex);
+          if (Number.isInteger(viewpointIndex)) sceneStage.dataset.activeLevelViewpoint = String(viewpointIndex);
+          else delete sceneStage.dataset.activeLevelViewpoint;
+          sceneStage.dispatchEvent(new CustomEvent("stalker-level-section-change", {
+            detail: { sectionIndex, viewpointIndex },
+          }));
+        };
+        const renderRoomLinks = (sectionIndex) => {
+          if (!roomLinks) return;
+          const section = manifest.sections.find((entry) => entry.index === sectionIndex);
+          const routes = section?.navigation || [];
+          roomLinks.hidden = routes.length === 0;
+          roomLinks.replaceChildren(...routes.map((route) => {
+            const destination = route.destination_section_index;
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = route.destination_viewpoint_index === null
+              ? `→ room ${destination + 1}`
+              : `→ room ${destination + 1} · entry ${route.destination_viewpoint_index + 1}`;
+            button.title = route.kind === "viewpoint"
+              ? `viewpoint ${(route.source_viewpoint_index ?? 0) + 1} → viewpoint ${(route.destination_viewpoint_index ?? 0) + 1}`
+              : `section link · kind ${route.transition_kind}`;
+            button.addEventListener("click", () => switchSection(
+              destination,
+              route.destination_viewpoint_index,
+            ));
+            return button;
+          }));
+        };
+        sectionSelector.addEventListener("change", () => switchSection(Number(sectionSelector.value)));
+        if (selectedViewpoint !== null) viewer.enter_level_viewpoint(selectedSection, selectedViewpoint);
+        let restoredCamera = false;
+        try {
+          const cameraState = sessionStorage.getItem(levelCameraStateKey);
+          if (cameraState) {
+            viewer.set_camera_state_json(cameraState);
+            sessionStorage.removeItem(levelCameraStateKey);
+            restoredCamera = true;
+          }
+        } catch {
+          // Storage can be disabled; use the recovered player start pose.
+        }
+        if (!restoredCamera) viewer.set_camera_mode("fly");
+        renderRoomLinks(selectedSection);
+        sceneStage.dataset.activeLevelSection = String(selectedSection);
+        if (selectedViewpoint !== null) sceneStage.dataset.activeLevelViewpoint = String(selectedViewpoint);
+        sceneStage.dataset.viewerReady = "true";
+        if (new URL(window.location.href).searchParams.get("test") === "1") {
+          window.__stalkerLevelViewer = viewer;
+        }
         loading.remove();
+        const updateCameraButtons = () => sceneStage.querySelectorAll("[data-level-camera]:not([data-level-camera=reset])").forEach((item) =>
+          item.setAttribute("aria-pressed", String(item.dataset.levelCamera === viewer.camera_mode())),
+        );
+        updateCameraButtons();
         sceneStage.querySelectorAll("[data-level-camera]").forEach((button) => {
           button.addEventListener("click", () => {
             const action = button.dataset.levelCamera;
-            if (action === "reset") viewer.reset_camera();
+            if (action === "reset") {
+              viewer.reset_camera();
+              updateCameraButtons();
+            }
             else {
               viewer.set_camera_mode(action);
-              sceneStage.querySelectorAll("[data-level-camera]:not([data-level-camera=reset])").forEach((item) =>
-                item.setAttribute("aria-pressed", String(item === button)),
-              );
+              updateCameraButtons();
             }
           });
         });
+        window.addEventListener("keydown", (event) => {
+          if (event.code === "Escape" && viewer.camera_mode() === "fly") {
+            viewer.set_camera_mode("orbit");
+            updateCameraButtons();
+          }
+        });
         const backFaces = sceneStage.querySelector("[data-level-back-faces]");
+        viewer.set_show_back_faces(true);
+        backFaces?.setAttribute("aria-pressed", "true");
         backFaces?.addEventListener("click", () => {
           const show = backFaces.getAttribute("aria-pressed") !== "true";
           viewer.set_show_back_faces(show);
           backFaces.setAttribute("aria-pressed", String(show));
         });
+        const animationControls = sceneStage.querySelector("[data-level-animation-controls]");
+        const animationToggle = sceneStage.querySelector("[data-level-animation-toggle]");
+        const animationTime = sceneStage.querySelector("[data-level-animation-time]");
+        const animationDuration = viewer.animation_duration_ms();
+        if (animationControls && animationToggle && animationTime && animationDuration > 0) {
+          animationControls.hidden = false;
+          animationTime.max = String(animationDuration);
+          let playing = true;
+          animationToggle.addEventListener("click", () => {
+            playing = !playing;
+            viewer.set_animation_playing(playing);
+            animationToggle.textContent = playing ? "pause" : "play";
+            animationToggle.setAttribute("aria-pressed", String(playing));
+          });
+          animationTime.addEventListener("input", () => {
+            viewer.set_animation_time_ms(Number(animationTime.value));
+          });
+          const updateAnimationControl = () => {
+            if (playing && !animationTime.matches(":active")) {
+              animationTime.value = String(viewer.animation_time_ms());
+            }
+            window.requestAnimationFrame(updateAnimationControl);
+          };
+          window.requestAnimationFrame(updateAnimationControl);
+        }
       } catch (error) {
         levelStarted = false;
         loading.textContent = `viewer error: ${error instanceof Error ? error.message : String(error)}`;
@@ -304,17 +607,12 @@ const placementSets = resource.level_object_sets
       }
     }));
     setSelector.addEventListener("change", () => {
+      saveLevelCamera();
       const url = new URL(window.location.href);
       url.searchParams.set("view", "3d");
       url.searchParams.set("objects", setSelector.value);
-      url.searchParams.set("section", "0");
-      window.location.href = url.href;
-    });
-    sectionSelector.addEventListener("change", () => {
-      const url = new URL(window.location.href);
-      url.searchParams.set("view", "3d");
-      url.searchParams.set("objects", setSelector.value);
-      url.searchParams.set("section", sectionSelector.value);
+      if (sectionSelector.value) url.searchParams.set("section", sectionSelector.value);
+      url.searchParams.delete("build");
       window.location.href = url.href;
     });
     if (parameters.get("view") === "3d") loadLevelScene();
@@ -341,8 +639,12 @@ const placementSets = resource.level_object_sets
         const module = await import(viewerHost.dataset.wasm);
         await module.default();
         const textureSets = JSON.parse(viewerHost.dataset.textureSets || "[]");
-        const requestedSet = new URL(window.location.href).searchParams.get("textures");
-        const selectedSet = textureSets.find((set) => set.id === requestedSet) || textureSets[0];
+        const parameters = new URL(window.location.href).searchParams;
+        const requestedSet = parameters.get("textures");
+        const requestedBuild = parameters.get("build");
+        const selectedSet = textureSets.find((set) => set.archives.includes(requestedBuild))
+          || textureSets.find((set) => set.id === requestedSet)
+          || textureSets[0];
         const selector = viewerHost.querySelector("[data-texture-set]");
         if (selector && selectedSet) selector.value = selectedSet.id;
         const textureImages = [];
@@ -362,12 +664,60 @@ const placementSets = resource.level_object_sets
           new Uint8Array(await response.arrayBuffer()),
           textureImages,
         );
+        const cameraStateKey = `stalker-museum-camera:${viewerHost.dataset.versionFamily || viewerHost.dataset.resource}`;
+        try {
+          const cameraState = window.sessionStorage.getItem(cameraStateKey);
+          if (cameraState) {
+            viewer.set_camera_state_json(cameraState);
+            window.sessionStorage.removeItem(cameraStateKey);
+          }
+        } catch {
+          // Storage can be disabled; variant switching still works normally.
+        }
         loading?.remove();
         viewerHost.querySelector(".viewer-fallback")?.remove();
+        const rendererBackend = viewer.renderer_backend();
+        viewerHost.dataset.rendererBackend = rendererBackend;
+        viewerHost.dataset.viewerReady = "true";
+        if (new URL(window.location.href).searchParams.get("test") === "1") {
+          // Deliberately test-only: deterministic browser checks need to set
+          // exact camera/animation state without synthesizing lossy gestures.
+          window.__stalkerMuseumViewer = viewer;
+        }
+        viewerHost.dispatchEvent(new CustomEvent("stalker-viewer-ready", {
+          detail: { rendererBackend },
+        }));
+        const saveCameraState = () => {
+          try {
+            window.sessionStorage.setItem(cameraStateKey, viewer.camera_state_json());
+          } catch {
+            // Storage can be disabled; fall back to a normal variant reload.
+          }
+        };
+        document.addEventListener("stalker-before-museum-navigation", saveCameraState);
         selector?.addEventListener("change", () => {
+          saveCameraState();
           const url = new URL(window.location.href);
           url.searchParams.set("textures", selector.value);
+          url.searchParams.delete("build");
           window.location.href = url.href;
+        });
+        const navigateToVersion = (targetValue, updateParameters = () => {}) => {
+          saveCameraState();
+          const url = new URL(targetValue, window.location.origin);
+          const currentParameters = new URL(window.location.href).searchParams;
+          for (const [key, value] of currentParameters) url.searchParams.set(key, value);
+          updateParameters(url.searchParams);
+          window.location.href = url.href;
+        };
+        viewerHost.querySelector("[data-model-version]")?.addEventListener("change", (event) => {
+          navigateToVersion(event.currentTarget.value, (parameters) => parameters.delete("build"));
+        });
+        document.querySelectorAll("[data-model-version-link]").forEach((link) => {
+          link.addEventListener("click", (event) => {
+            event.preventDefault();
+            navigateToVersion(link.href, (parameters) => parameters.delete("build"));
+          });
         });
         viewerHost.querySelectorAll("[data-camera]").forEach((button) => {
           button.addEventListener("click", () => {
@@ -382,6 +732,9 @@ const placementSets = resource.level_object_sets
           });
         });
         const backFaces = viewerHost.querySelector("[data-back-faces]");
+        const defaultBackFaces = viewerHost.dataset.inspectionDefault === "true";
+        viewer.set_show_back_faces(defaultBackFaces);
+        backFaces?.setAttribute("aria-pressed", String(defaultBackFaces));
         backFaces?.addEventListener("click", () => {
           const show = backFaces.getAttribute("aria-pressed") !== "true";
           viewer.set_show_back_faces(show);
@@ -413,7 +766,9 @@ const placementSets = resource.level_object_sets
           window.requestAnimationFrame(updateAnimationControl);
         }
       } catch (error) {
-        if (loading) loading.textContent = `viewer error: ${error instanceof Error ? error.message : String(error)}`;
+        const message = error instanceof Error ? error.message : String(error);
+        viewerHost.dataset.viewerError = message;
+        if (loading) loading.textContent = `viewer error: ${message}`;
       }
     };
     loadViewer();

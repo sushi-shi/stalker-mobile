@@ -1,0 +1,135 @@
+scenario = "m3g-enemy-transforms"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 11
+sequence_count = 2
+
+# The two getTransformTo callers share World.scratchTransform and
+# scratchTransformMatrix. JSR-184 returns false for disconnected graphs and
+# leaves the supplied Transform unchanged; retail ignores the boolean. These
+# edges therefore require the persistent object/array path, not a fallible
+# temporary Transform local.
+
+[[edge]]
+semantic = "World.animateEnemyMovement -> Node.getTransformTo"
+java_caller = "ah.e:(BB)V"
+java_callee = "javax/microedition/m3g/Node.getTransformTo:(Ljavax/microedition/m3g/Node;Ljavax/microedition/m3g/Transform;)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "animate_enemy_movement"
+callee = "world.scene.transform_to(light, scene_world)"
+
+[[edge]]
+semantic = "World.animateEnemyMovement -> Node.setRenderingEnable"
+java_caller = "ah.e:(BB)V"
+java_callee = "javax/microedition/m3g/Node.setRenderingEnable:(Z)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "animate_enemy_movement"
+callee = ".set_rendering_enable(muzzle,"
+
+[[edge]]
+semantic = "World.animateEnemyMovement -> Object3D.animate"
+java_caller = "ah.e:(BB)V"
+java_callee = "javax/microedition/m3g/Object3D.animate:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "animate_enemy_movement"
+callee = "world.scene.animate(node,"
+
+[[edge]]
+semantic = "World.animateEnemyMovement -> Object3D.find"
+java_caller = "ah.e:(BB)V"
+java_callee = "javax/microedition/m3g/Object3D.find:(I)Ljavax/microedition/m3g/Object3D;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "animate_enemy_movement"
+callee = ".find(group, character_node_id::MUZZLE_FLASH_LIGHT as u32)"
+
+[[edge]]
+semantic = "World.animateEnemyMovement -> Transform.get"
+java_caller = "ah.e:(BB)V"
+java_callee = "javax/microedition/m3g/Transform.get:([F)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "animate_enemy_movement"
+callee = "copy_from_slice(&scratch_transform.get())"
+
+[[edge]]
+semantic = "World.animateEnemyMovement -> Transformable.setTranslation"
+java_caller = "ah.e:(BB)V"
+java_callee = "javax/microedition/m3g/Transformable.setTranslation:(FFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "animate_enemy_movement"
+callee = ".set_translation("
+
+[[edge]]
+semantic = "World.updateEnemyTargetMarker -> Node.getTransformTo"
+java_caller = "ah.b:()V"
+java_callee = "javax/microedition/m3g/Node.getTransformTo:(Ljavax/microedition/m3g/Node;Ljavax/microedition/m3g/Transform;)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "update_enemy_target_marker"
+callee = "world.scene.transform_to(mesh, scene_world)"
+
+[[edge]]
+semantic = "World.updateEnemyTargetMarker -> Node.setRenderingEnable"
+java_caller = "ah.b:()V"
+java_callee = "javax/microedition/m3g/Node.setRenderingEnable:(Z)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "update_enemy_target_marker"
+callee = "world.scene.set_rendering_enable(sprite, true)"
+
+[[edge]]
+semantic = "World.updateEnemyTargetMarker -> Object3D.find"
+java_caller = "ah.b:()V"
+java_callee = "javax/microedition/m3g/Object3D.find:(I)Ljavax/microedition/m3g/Object3D;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "update_enemy_target_marker"
+callee = "world.scene.find(group, anchor as u32)"
+
+[[edge]]
+semantic = "World.updateEnemyTargetMarker -> Transform.get"
+java_caller = "ah.b:()V"
+java_callee = "javax/microedition/m3g/Transform.get:([F)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "update_enemy_target_marker"
+callee = "copy_from_slice(&scratch_transform.get())"
+
+[[edge]]
+semantic = "World.updateEnemyTargetMarker -> Transformable.setTranslation"
+java_caller = "ah.b:()V"
+java_callee = "javax/microedition/m3g/Transformable.setTranslation:(FFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "update_enemy_target_marker"
+callee = "world.scene.set_translation("
+
+[[rust_sequence]]
+semantic = "muzzle transform preserves the ignored-false persistent scratch path"
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "animate_enemy_movement"
+callees = [
+  "let scratch_transform = world",
+  "world.scene.transform_to(light, scene_world)",
+  "copy_from_slice(&scratch_transform.get())",
+  "scratch_transform_matrix[3]",
+  "world.scratch_light = None",
+]
+
+[[rust_sequence]]
+semantic = "target marker transform preserves scratch object, output array, clear, and enable order"
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "update_enemy_target_marker"
+callees = [
+  "world.scratch_mesh = world.scene.find(group, anchor as u32)",
+  "let scratch_transform = world",
+  "world.scene.transform_to(mesh, scene_world)",
+  "copy_from_slice(&scratch_transform.get())",
+  "scratch_transform_matrix[3]",
+  "world.scratch_mesh = None",
+  "world.scene.set_rendering_enable(sprite, true)",
+]

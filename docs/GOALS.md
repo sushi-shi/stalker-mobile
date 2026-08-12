@@ -26,6 +26,9 @@ behavior and content matching the best available Java ME builds.
   every cataloged build and resource, with rendered maps and resource previews.
 - Rust parsers and renderers compile to WebAssembly so supported 3D scenes can
   be inspected interactively in the browser without server-side execution.
+- The finished Linux game and browser museum consume one shared Rust engine
+  core for asset loading, scene construction, animation, and GPU rendering;
+  WASM is a platform frontend, not a separate renderer implementation.
 - Differences between the English, Russian, Czech, portrait, landscape, and
   low-end builds are either supported or explicitly documented.
 
@@ -61,12 +64,17 @@ The reconstruction proceeds in four layers:
    cross-version symbol map;
 3. classify implementations as common behavior, engine adapters, device policy,
    or language/content variations;
-4. write a clean named reconstruction outside `reference/decompiled/`, retaining
+4. write a clean named reconstruction outside `_reference/decompiled/`, retaining
    source-build/method provenance and bytecode checks for disputed behavior.
 
 That named model is the specification for the Rust port. A compilable cleaned
 Java edition may also be produced as a preservation artifact, but it must not
 erase variant behavior or imply that recovered names are original names.
+
+The complete runtime replacement and its browser reuse are staged in
+`RUST_PORT.md`. Native Linux is the primary game target. The existing museum
+remains useful as a format/rendering laboratory, then progressively moves from
+its viewer-specific code onto the same Rust engine crates used by the game.
 
 ## Workspace rules
 

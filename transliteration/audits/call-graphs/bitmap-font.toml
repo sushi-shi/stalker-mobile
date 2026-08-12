@@ -1,0 +1,368 @@
+scenario = "bitmap-font"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 40
+forbidden_count = 0
+
+# Complete retail-internal BitmapFont call graph. The two bridge edges share
+# one direct Rust edge because drawTextSliceBridge only reorders arguments and
+# has no independent state or side effect in either implementation.
+
+[[edge]]
+semantic = "BitmapFont.decodePackedFontAtlas -> BitmapFont.copyPngChunk"
+java_caller = "h.a:(Ljava/io/DataInputStream;)Ljavax/microedition/lcdui/Image;"
+java_callee = "h.a:(Ljava/io/DataInputStream;Ljava/io/DataOutputStream;I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "decode_packed_font_atlas"
+callee = "copy_png_chunk("
+
+[[edge]]
+semantic = "BitmapFont.loadTextTable -> BitmapFont.readByteArray"
+java_caller = "h.a:(Ljava/io/DataInputStream;)V"
+java_callee = "h.a:(Ljava/io/DataInputStream;I)[B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "load_text_table"
+callee = "read_byte_array("
+
+[[edge]]
+semantic = "BitmapFont.loadTextTable -> BitmapFont.readShortArray"
+java_caller = "h.a:(Ljava/io/DataInputStream;)V"
+java_callee = "h.a:(Ljava/io/DataInputStream;I)[S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "load_text_table"
+callee = "read_short_array("
+
+[[edge]]
+semantic = "BitmapFont.loadFont -> BitmapFont.decodePackedFontAtlas"
+java_caller = "h.a:(Ljava/io/DataInputStream;I)V"
+java_callee = "h.a:(Ljava/io/DataInputStream;)Ljavax/microedition/lcdui/Image;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "load_font"
+callee = "decode_packed_font_atlas("
+
+[[edge]]
+semantic = "BitmapFont.loadFont -> BitmapFont.readByteArray"
+java_caller = "h.a:(Ljava/io/DataInputStream;I)V"
+java_callee = "h.a:(Ljava/io/DataInputStream;I)[B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "load_font"
+callee = "read_byte_array("
+
+[[edge]]
+semantic = "BitmapFont.drawGlyph -> BitmapFont.glyphAdvance"
+java_caller = "h.a:(IIII)I"
+java_callee = "h.a:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_glyph"
+callee = "glyph_advance("
+
+[[edge]]
+semantic = "BitmapFont.measureTightGlyphRange -> BitmapFont.measureGlyphRange"
+java_caller = "h.c:(I[BII)I"
+java_callee = "h.a:(I[BII)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "measure_tight_glyph_range"
+callee = "measure_glyph_range("
+
+[[edge]]
+semantic = "BitmapFont.drawText -> BitmapFont.drawGlyphRange"
+java_caller = "h.a:(IIIII)V"
+java_callee = "h.a:(I[BIIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_text"
+callee = "draw_glyph_range("
+
+[[edge]]
+semantic = "BitmapFont.drawGlyphRange -> BitmapFont.fontHeight"
+java_caller = "h.a:(I[BIIIII)V"
+java_callee = "h.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_glyph_range"
+callee = "java_array_get(&state.font_heights, font_index)"
+
+[[edge]]
+semantic = "BitmapFont.drawGlyphRange -> BitmapFont.drawGlyph"
+java_caller = "h.a:(I[BIIIII)V"
+java_callee = "h.a:(IIII)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_glyph_range"
+callee = "draw_glyph("
+
+[[edge]]
+semantic = "BitmapFont.drawGlyphRange -> BitmapFont.anchorOffsetByShift"
+java_caller = "h.a:(I[BIIIII)V"
+java_callee = "h.c:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_glyph_range"
+callee = "anchor_offset_by_shift("
+
+[[edge]]
+semantic = "BitmapFont.drawGlyphRange -> BitmapFont.measureTightGlyphRange"
+java_caller = "h.a:(I[BIIIII)V"
+java_callee = "h.c:(I[BII)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_glyph_range"
+callee = "measure_tight_glyph_range("
+
+[[edge]]
+semantic = "BitmapFont.drawGlyphRangeWithDecimalPoint -> BitmapFont.fontHeight"
+java_caller = "h.b:(I[BIIIII)V"
+java_callee = "h.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_glyph_range_with_decimal_point"
+callee = "java_array_get(&state.font_heights, font_index)"
+
+[[edge]]
+semantic = "BitmapFont.drawGlyphRangeWithDecimalPoint -> BitmapFont.drawGlyph"
+java_caller = "h.b:(I[BIIIII)V"
+java_callee = "h.a:(IIII)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_glyph_range_with_decimal_point"
+callee = "draw_glyph("
+
+[[edge]]
+semantic = "BitmapFont.drawGlyphRangeWithDecimalPoint -> BitmapFont.anchorOffsetByShift"
+java_caller = "h.b:(I[BIIIII)V"
+java_callee = "h.c:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_glyph_range_with_decimal_point"
+callee = "anchor_offset_by_shift("
+
+[[edge]]
+semantic = "BitmapFont.drawGlyphRangeWithDecimalPoint -> BitmapFont.measureTightGlyphRange"
+java_caller = "h.b:(I[BIIIII)V"
+java_callee = "h.c:(I[BII)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_glyph_range_with_decimal_point"
+callee = "measure_tight_glyph_range("
+
+[[edge]]
+semantic = "BitmapFont.drawUnsignedInteger -> BitmapFont.drawGlyphRange"
+java_caller = "h.b:(IIIII)V"
+java_callee = "h.a:(I[BIIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_unsigned_integer"
+callee = "draw_glyph_range("
+
+[[edge]]
+semantic = "BitmapFont.drawUnsignedInteger -> BitmapFont.encodeUnsignedDecimalDigits"
+java_caller = "h.b:(IIIII)V"
+java_callee = "h.a:([BI)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_unsigned_integer"
+callee = "encode_unsigned_decimal_digits("
+
+[[edge]]
+semantic = "BitmapFont.measureGlyphRange -> BitmapFont.glyphAdvance"
+java_caller = "h.a:(I[BII)I"
+java_callee = "h.a:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "measure_glyph_range"
+callee = "glyph_advance("
+
+[[edge]]
+semantic = "BitmapFont.fitEndIndex -> BitmapFont.glyphAdvance"
+java_caller = "h.b:(I[BII)I"
+java_callee = "h.a:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "fit_end_index"
+callee = "glyph_advance("
+
+[[edge]]
+semantic = "BitmapFont.unsignedDecimalGlyphs -> BitmapFont.encodeUnsignedDecimalDigits"
+java_caller = "h.b:(I)[B"
+java_callee = "h.a:([BI)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "unsigned_decimal_glyphs"
+callee = "encode_unsigned_decimal_digits("
+
+[[edge]]
+semantic = "BitmapFont.tenthsDecimalGlyphs -> BitmapFont.encodeUnsignedDecimalDigits"
+java_caller = "h.c:(I)[B"
+java_callee = "h.a:([BI)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "tenths_decimal_glyphs"
+callee = "encode_unsigned_decimal_digits("
+
+[[edge]]
+semantic = "BitmapFont.wrapText -> BitmapFont.indexOfTextGlyph"
+java_caller = "h.a:(III)Ljava/util/Vector;"
+java_callee = "h.a:(III)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "try_wrap_text"
+callee = "index_of_text_glyph("
+
+[[edge]]
+semantic = "BitmapFont.wrapText -> BitmapFont.textLength"
+java_caller = "h.a:(III)Ljava/util/Vector;"
+java_callee = "h.b:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "try_wrap_text"
+callee = "text_length(state, text_id)"
+
+[[edge]]
+semantic = "BitmapFont.wrapText -> BitmapFont.measureTextSliceWithCellSpacing"
+java_caller = "h.a:(III)Ljava/util/Vector;"
+java_callee = "h.b:(IIII)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "try_wrap_text"
+callee = "measure_text_slice_with_cell_spacing("
+
+[[edge]]
+semantic = "BitmapFont.drawWrappedLine -> BitmapFont.fontHeight"
+java_caller = "h.c:(I[BIIIII)V"
+java_callee = "h.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_wrapped_line"
+callee = "font_height("
+
+[[edge]]
+semantic = "BitmapFont.drawWrappedLine -> BitmapFont.drawGlyph"
+java_caller = "h.c:(I[BIIIII)V"
+java_callee = "h.a:(IIII)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_wrapped_line"
+callee = "draw_glyph("
+
+[[edge]]
+semantic = "BitmapFont.drawWrappedLine -> BitmapFont.horizontalAnchorOffset"
+java_caller = "h.c:(I[BIIIII)V"
+java_callee = "h.d:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_wrapped_line"
+callee = "horizontal_anchor_offset("
+
+[[edge]]
+semantic = "BitmapFont.drawWrappedLine -> BitmapFont.measureGlyphRangeWithCellSpacing"
+java_caller = "h.c:(I[BIIIII)V"
+java_callee = "h.d:(I[BII)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_wrapped_line"
+callee = "measure_glyph_range_with_cell_spacing("
+
+[[edge]]
+semantic = "BitmapFont.drawWrappedLine -> BitmapFont.verticalAnchorOffset"
+java_caller = "h.c:(I[BIIIII)V"
+java_callee = "h.e:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_wrapped_line"
+callee = "vertical_anchor_offset("
+
+[[edge]]
+semantic = "BitmapFont.drawTextSlice -> BitmapFont.drawWrappedLine"
+java_caller = "h.a:(Ljavax/microedition/lcdui/Graphics;IIIIIII)V"
+java_callee = "h.c:(I[BIIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_text_slice"
+callee = "draw_wrapped_line("
+
+[[edge]]
+semantic = "BitmapFont.drawTextSliceBridge -> BitmapFont.drawTextSlice (bridge collapsed)"
+java_caller = "h.a:(IIIIIIILjavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.a:(Ljavax/microedition/lcdui/Graphics;IIIIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_wrapped_text"
+callee = "draw_text_slice("
+
+[[edge]]
+semantic = "BitmapFont.drawWrappedText -> BitmapFont.fontHeight"
+java_caller = "h.a:(IIIIILjavax/microedition/lcdui/Graphics;IILjava/util/Vector;)V"
+java_callee = "h.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_wrapped_text"
+callee = "font_height("
+
+[[edge]]
+semantic = "BitmapFont.drawWrappedText -> BitmapFont.drawTextSliceBridge (bridge collapsed)"
+java_caller = "h.a:(IIIIILjavax/microedition/lcdui/Graphics;IILjava/util/Vector;)V"
+java_callee = "h.a:(IIIIIIILjavax/microedition/lcdui/Graphics;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_wrapped_text"
+callee = "draw_text_slice("
+
+[[edge]]
+semantic = "BitmapFont.measureGlyphRangeWithCellSpacing -> BitmapFont.glyphAdvance"
+java_caller = "h.d:(I[BII)I"
+java_callee = "h.a:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "measure_glyph_range_with_cell_spacing"
+callee = "glyph_advance("
+
+[[edge]]
+semantic = "BitmapFont.measureTextWithCellSpacing -> BitmapFont.measureGlyphRangeWithCellSpacing"
+java_caller = "h.b:(II)I"
+java_callee = "h.d:(I[BII)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "measure_text_with_cell_spacing"
+callee = "measure_glyph_range_with_cell_spacing("
+
+[[edge]]
+semantic = "BitmapFont.measureTextSliceWithCellSpacing -> BitmapFont.measureGlyphRangeWithCellSpacing"
+java_caller = "h.b:(IIII)I"
+java_callee = "h.d:(I[BII)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "measure_text_slice_with_cell_spacing"
+callee = "measure_glyph_range_with_cell_spacing("
+
+[[edge]]
+semantic = "BitmapFont.drawSpriteRun -> ResourceManager.drawSprite"
+java_caller = "h.a:([SIII)I"
+java_callee = "s.a:(Ljavax/microedition/lcdui/Graphics;IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_sprite_run"
+callee = "crate::resource_manager::draw_sprite("
+
+[[edge]]
+semantic = "BitmapFont.drawSpriteRun -> ResourceManager.spriteHeight"
+java_caller = "h.a:([SIII)I"
+java_callee = "s.b:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_sprite_run"
+callee = "crate::resource_manager::sprite_height("
+
+[[edge]]
+semantic = "BitmapFont.drawSpriteRun -> ResourceManager.spriteWidth"
+java_caller = "h.a:([SIII)I"
+java_callee = "s.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_sprite_run"
+callee = "crate::resource_manager::sprite_width("

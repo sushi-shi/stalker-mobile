@@ -1,0 +1,322 @@
+version = 1
+archive = "Stalker_ru_nokn70.jar"
+
+# Java is deliberately a conservative class-hierarchy closure. The seven
+# additional retail-dead virtual/branch cases below were manually proved from
+# their complete hash-locked bodies and receiver/caller sets; this is not
+# presented as dynamic campaign coverage.
+java_conservative_reachable_count = 446
+java_definitely_unreachable_count = 12
+java_reviewed_dead_count = 19
+
+# Rust counts unique callable semantic AST targets, not Java bodies: one Java
+# body may be split across several functions and several bodies may share one
+# composed Rust constructor.
+rust_semantic_callable_target_count = 650
+rust_compiler_reachable_target_count = 637
+rust_reviewed_exception_count = 13
+
+# Candidate-only callables are audited independently. The 78 oracle-only
+# targets must stay outside the production closure; 20 host/representation
+# targets are linked from the native roots and the remaining three members are
+# classified below.
+rust_only_callable_target_count = 101
+rust_only_compiler_reachable_target_count = 20
+rust_only_oracle_target_count = 78
+rust_only_reviewed_exception_count = 3
+
+java_roots = [
+  "Main.<init>:()V",
+  "Main.startApp:()V",
+  "Main.pauseApp:()V",
+  "Main.destroyApp:(Z)V",
+  "b.paint:(Ljavax/microedition/lcdui/Graphics;)V",
+  "b.keyPressed:(I)V",
+  "b.keyReleased:(I)V",
+  "b.hideNotify:()V",
+  "b.showNotify:()V",
+]
+
+[rust_callback_registration]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+item = "fn:build"
+ast_sha256 = "c278ed06011fa26c54c84c62338acfe8df8100c67e7653b2429d69f2d227550f"
+
+[[rust_root]]
+symbol = "stalker_linux::main"
+file = "transliteration/apps/stalker-xlat-runner/src/main.rs"
+item = "fn:main"
+ast_sha256 = "d3ee30ca4bee6b54c3eba1335f6adc988e61be2c41aacae3710906313bbc30e8"
+reason = "The native process entry point is the ordinary direct production root."
+
+[[rust_root]]
+symbol = "stalker_linux::app::open_session"
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+item = "fn:open_session"
+ast_sha256 = "fb917ed1e0440d35916472b0b8471f7783c292823c448296beecd9a8c577367c"
+reason = "Bevy invokes this Startup system through its schedule, not a direct Rust call."
+
+[[rust_root]]
+symbol = "stalker_linux::app::create_presenter"
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+item = "fn:create_presenter"
+ast_sha256 = "fd7f9cc30fa3c70dea11125375325aa312addeac4094651ada124915e7f9988c"
+reason = "Bevy invokes this registered Update system through its schedule."
+
+[[rust_root]]
+symbol = "stalker_linux::app::pump_application_lifecycle"
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+item = "fn:pump_application_lifecycle"
+ast_sha256 = "0c0ab8791e6fb7361e0895fefcfd08e03b472d8f308a241ea4dc567125888210"
+reason = "This registered system is the native MIDlet start/pause callback root."
+
+[[rust_root]]
+symbol = "stalker_linux::app::pump_window_visibility"
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+item = "fn:pump_window_visibility"
+ast_sha256 = "d2f431d603fb5c54e8957e781377ebaf1adc6ac9547998d6e40d6672fa011725"
+reason = "This registered system is the native Canvas hide/show callback root."
+
+[[rust_root]]
+symbol = "stalker_linux::app::pump_close"
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+item = "fn:pump_close"
+ast_sha256 = "19cabd373a9ae1bb9fea3e630bb70cbe59ed3b310a586cb5e486099ad9a3a55c"
+reason = "This registered system delivers window close to destroyApp while storage is live."
+
+[[rust_root]]
+symbol = "stalker_linux::app::pump_input"
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+item = "fn:pump_input"
+ast_sha256 = "4539bec9999b454ad7f54a138d1537c932c8db73cc5d234d900c15fa570af41b"
+reason = "This registered system is the native Canvas key-event callback root."
+
+[[rust_root]]
+symbol = "stalker_linux::app::pump_platform_requests"
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+item = "fn:pump_platform_requests"
+ast_sha256 = "07ff98a836c9f94ef2e48c5e5f77a42dcace14f7949bca84933e18eca21a1e01"
+reason = "This registered system drains MIDlet platform requests through the host adapter."
+
+[[rust_root]]
+symbol = "stalker_linux::app::pump_midlet_shutdown"
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+item = "fn:pump_midlet_shutdown"
+ast_sha256 = "5f08a48dcbd6eed6698c7ed59c7431b521ee8b3a0b72f1bbe317ffca4aeb11df"
+reason = "This registered system consumes the game's notifyDestroyed request."
+
+[[rust_root]]
+symbol = "stalker_linux::app::pump_frame"
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+item = "fn:pump_frame"
+ast_sha256 = "e3156722e2a88e3f44280853ad853774f744b1d07d0644fce4b752850197295d"
+reason = "This registered system is the native LCDUI paint/frame callback root."
+
+[[java_dead]]
+signature = "ac.<init>:()V"
+reason = "Z1MeshLoader is a static namespace; original bytecode never allocates it."
+
+[[java_dead]]
+signature = "af.<init>:()V"
+reason = "InputState is a static namespace; its implicit Object constructor has no caller."
+
+[[java_dead]]
+signature = "ah.<init>:()V"
+reason = "World is a static namespace; its implicit Object constructor has no caller."
+
+[[java_dead]]
+signature = "b.getGameAction:(I)I"
+reason = "Canvas.getGameAction is an application query, not a device callback, and no N70 method calls this override; normalizeKeyCode calls the LCDUI superclass directly."
+
+[[java_dead]]
+signature = "e.<init>:()V"
+reason = "PlatformUtil is a static namespace; its implicit Object constructor has no caller."
+
+[[java_dead]]
+signature = "g.<init>:()V"
+reason = "GameState is a static namespace; its implicit Object constructor has no caller."
+
+[[java_dead]]
+signature = "h.<init>:()V"
+reason = "BitmapFont is a static namespace; its implicit Object constructor has no caller."
+
+[[java_dead]]
+signature = "p.<init>:()V"
+reason = "UiLayout is a static namespace; its implicit Object constructor has no caller."
+
+[[java_dead]]
+signature = "s.<init>:()V"
+reason = "ResourceManager is a static namespace; its implicit Object constructor has no caller."
+
+[[java_dead]]
+signature = "v.<init>:()V"
+reason = "AudioManager is a static namespace; its implicit Object constructor has no caller."
+
+[[java_dead]]
+signature = "x.<init>:()V"
+reason = "Hud is a static namespace; its implicit Object constructor has no caller."
+
+[[java_dead]]
+signature = "z.<init>:()V"
+reason = "CharacterModelFactory is a static namespace; its implicit Object constructor has no caller."
+
+[[java_dead]]
+signature = "d.a:(B)Z"
+reason = "The ScrollableTextScreen is only an InventoryController-owned subordinate widget; it is initialized, rendered and keyed directly but never installed as a Screen destination or activated."
+
+[[java_dead]]
+signature = "aa.a:()V"
+reason = "Application.initializeScreens calls exactly eight other receiver objects; GameplayScreen.initialize is an empty interface hook and is not among them."
+
+[[java_dead]]
+signature = "aa.a:(I)V"
+reason = "GameCanvas special-cases GameplayScreen into InputState and never dispatches Screen.keyPressed to this empty hook."
+
+[[java_dead]]
+signature = "Main.b:()V"
+reason = "Its sole caller is ItemCarousel's SOFT_RIGHT/EQUIPMENT branch, but every live equipment caller forwards only LEFT/RIGHT; non-equipment soft-right takes the opposite branch."
+
+[[java_dead]]
+signature = "ad.a:()V"
+reason = "Every concrete object in Application's five FramedScreen-typed initialize calls overrides initialize; virtual dispatch never enters the empty base hook."
+
+[[java_dead]]
+signature = "ad.a:(I)V"
+reason = "Every concrete FramedScreen subtype reachable through Screen.keyPressed overrides the empty base hook."
+
+[[java_dead]]
+signature = "o.a:()V"
+reason = "DebugScreen is constructed for the hidden debugger path but is not one of Application.initializeScreens' eight receivers."
+
+[[rust_only_exception]]
+category = "diagnostic-member"
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+item = "impl:BootstrapInput::available"
+ast_sha256 = "6cacfe04338cf2caa32279e291d12cb81bfb506494805a5b25bbd3b6ef327289"
+rust_only_ids = ["bootstrap-data-input-stream-host-adapter"]
+reason = "Production preserves the stream cursor through read_with; available is only an oracle/test observation of that same cursor and is never part of the Java game call graph."
+
+[[rust_only_exception]]
+category = "fixture-member"
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+item = "impl:ResourceManagerState::new"
+ast_sha256 = "340c2270ae7f101d8a0ab3cd7acd8fe66cd5485f656aa357dc1150eff4e001f5"
+rust_only_ids = ["aggregate-default-convenience-constructors"]
+reason = "This zero-argument spelling is used only by oracle and replay fixtures; production reaches class_init and the compiler-reachable Default implementation at Java's first class-use boundary."
+
+[[rust_only_exception]]
+category = "replacement-boundary"
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+item = "fn:get_app_property"
+ast_sha256 = "13c15339ed1da676748ab432b7a49b1c989126297169909784efb9c0a3a262bb"
+rust_only_ids = ["midlet-property-host-adapter"]
+reason = "The standalone adapter remains for direct platform tests; production's UiLayout class initializer calls the identical ResourceSource.application_property boundary directly while reading SiteURL."
+replacement = { file = "transliteration/crates/stalker-game-xlat/src/ui_layout.rs", item = "fn:class_init" }
+
+[[rust_exception]]
+category = "retail-dead"
+file = "transliteration/crates/stalker-game-xlat/src/scrollable_text.rs"
+item = "impl:ScrollableTextScreen::activate"
+ast_sha256 = "3554787d83babc402450d428c4507f26a4f68e893759b7c3b56196fe2ee4457e"
+java_bodies = ["d.a:(B)Z"]
+reason = "The exact always-true hook remains available for oracle inspection, but retail never activates this subordinate widget."
+
+[[rust_exception]]
+category = "retail-dead"
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_screen.rs"
+item = "impl:GameplayScreen::initialize"
+ast_sha256 = "5410a4aa9090313093ac8f8a30d0bea88ec3d7ef632770d304236c5d3a164749"
+java_bodies = ["aa.a:()V"]
+reason = "The empty hook is retained for the complete class surface; it has no retail caller."
+
+[[rust_exception]]
+category = "retail-dead"
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_screen.rs"
+item = "impl:GameplayScreen::key_pressed"
+ast_sha256 = "3287292158d762b022953cdacc15765afada7c5320f0802a3c7cdf8304223d86"
+java_bodies = ["aa.a:(I)V"]
+reason = "The empty hook is retained for the complete class surface; GameCanvas routes gameplay keys to InputState instead."
+
+[[rust_exception]]
+category = "retail-dead"
+file = "transliteration/crates/stalker-game-xlat/src/game_canvas.rs"
+item = "fn:get_game_action"
+ast_sha256 = "e2456894183cce68ca6d26505a1a2e833554410276cd4797b77f811909901ae5"
+java_bodies = ["b.getGameAction:(I)I"]
+reason = "The port retains the exact unused override for oracle/device-policy comparison; it is not a platform callback."
+
+[[rust_exception]]
+category = "retail-dead"
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+item = "fn:refresh_current_screen"
+ast_sha256 = "dfdaa4096180956205fea1cc669781746d5f528ff28db228a2cb56eab9c20925"
+java_bodies = ["Main.b:()V"]
+reason = "The exact method is retained, but its sole original call is behind the proven-unreachable ItemCarousel branch."
+
+[[rust_exception]]
+category = "oracle-fixture"
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+item = "impl:Runtime::new"
+ast_sha256 = "97c6bc21b1af6b06febf633deb6894ca170235982b2b6f5b44153a8ea3989360"
+java_bodies = ["ag.<init>:()V", "k.<init>:()V"]
+rust_only_id = "runtime-new-oracle-convenience"
+reason = "The native Session uses construct_runtime/finish_construction; this reduced constructor is already classified as an oracle fixture while its selected SaveSlot/Settings nodes remain crosswalked."
+
+[[rust_exception]]
+category = "compiler-indirect"
+file = "transliteration/crates/stalker-game-xlat/src/item_carousel.rs"
+item = "fn:carousel_item_width"
+ast_sha256 = "64933c2994ba07bd2a82ad0589f564e3c65559baecf7da7e54254cd89fe19cc8"
+java_bodies = ["i.a:(I)V"]
+reason = "Live inventory callers pass this function through a closure/Fn vtable; its concrete symbol is invoked from that generated closure even though the function-level disassembly graph stops at the vtable."
+via = { file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs", item = "impl:InventoryScreens::equipment_key_pressed" }
+
+[[rust_exception]]
+category = "retail-dead"
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+item = "impl:FramedScreen::initialize"
+ast_sha256 = "5410a4aa9090313093ac8f8a30d0bea88ec3d7ef632770d304236c5d3a164749"
+java_bodies = ["ad.a:()V"]
+reason = "The empty base hook is retained, but all five concrete initialization receivers override it."
+
+[[rust_exception]]
+category = "retail-dead"
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+item = "impl:FramedScreen::key_pressed"
+ast_sha256 = "91fe3d6d298488535741e023a71e2a0a5be002e8aa0f38075387d0828e9025e4"
+java_bodies = ["ad.a:(I)V"]
+reason = "The empty base hook is retained, but every concrete FramedScreen receiver overrides it."
+
+[[rust_exception]]
+category = "retail-dead"
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+item = "fn:construct_object"
+ast_sha256 = "b957b27ff3615ff983f8f55758f5719d2f7505eb9fbba61c06ae0b440f5e10dd"
+java_bodies = ["ac.<init>:()V"]
+reason = "The empty namespace constructor is retained as evidence but original bytecode never executes new Z1MeshLoader."
+
+[[rust_exception]]
+category = "typed-boundary"
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+item = "fn:set_timed_world_mode_code"
+ast_sha256 = "a2f594c447b8d0822115a8fac2c99eff0863a875d143d915ee644fa9d3cb7f15"
+java_bodies = ["ah.a:(SI)V"]
+reason = "Java's raw short wrapper is live, while production Rust callers already hold the checked WorldMode and call the same typed body directly; the raw wrapper remains an oracle/serialized-boundary probe."
+replacement = { file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs", item = "fn:set_timed_world_mode" }
+
+[[rust_exception]]
+category = "typed-boundary"
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+item = "fn:create_runtime_object_code"
+ast_sha256 = "1f21fb7bef2a619d0faa8eb8f12907abbc0018af44b35f7ce184d49e56700afd"
+java_bodies = ["ah.a:(BBB)V"]
+reason = "The level loader converts the serialized role byte to RuntimeObjectRole once and production calls the identical typed constructor; retaining a second raw-code hop would duplicate the serialized boundary."
+replacement = { file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs", item = "fn:create_runtime_object" }
+
+[[rust_exception]]
+category = "retail-dead"
+file = "transliteration/crates/stalker-game-xlat/src/debug_screen.rs"
+item = "impl:DebugRegistry::initialize"
+ast_sha256 = "5410a4aa9090313093ac8f8a30d0bea88ec3d7ef632770d304236c5d3a164749"
+java_bodies = ["o.a:()V"]
+reason = "The hidden DebugScreen exists, but its empty initialize hook is absent from the eight-screen startup call set."

@@ -1,0 +1,94 @@
+scenario = "native-lighting"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 7
+forbidden_count = 0
+
+# The state oracle proves that the retained World contains the right ambient
+# and placed Light nodes. These edges prove that the live load constructs them
+# and that the production draw path consumes them through material shading.
+# `Graphics3D.render(World)` is an external JSR-184 call in Java; the longer
+# Rust chain is the explicit native implementation hidden behind that one call
+# on the device.
+
+[[edge]]
+semantic = "World.loadSublevelRuntime -> World.configureSublevelEnvironment"
+java_caller = "ah.c:(B)V"
+java_callee = "ah.d:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_sublevel_runtime"
+callee = "configure_sublevel_environment(world"
+
+[[edge]]
+semantic = "World.configureSublevelEnvironment -> Light.setMode"
+java_caller = "ah.d:(I)V"
+java_callee = "javax/microedition/m3g/Light.setMode:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "configure_sublevel_environment"
+callee = "world.scene.get_mut(light).light_mode = light_mode::AMBIENT"
+
+[[edge]]
+semantic = "World.configureSublevelEnvironment -> Light.setColor"
+java_caller = "ah.d:(I)V"
+java_callee = "javax/microedition/m3g/Light.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "configure_sublevel_environment"
+callee = "world.scene.set_light_color(light, color)"
+
+[[edge]]
+semantic = "World.configureSublevelEnvironment -> Light.setIntensity"
+java_caller = "ah.d:(I)V"
+java_callee = "javax/microedition/m3g/Light.setIntensity:(F)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "configure_sublevel_environment"
+callee = "world.scene.get_mut(light).light_intensity = ambient_intensity"
+
+[[edge]]
+semantic = "World.configureSublevelEnvironment -> scene World.addChild"
+java_caller = "ah.d:(I)V"
+java_callee = "javax/microedition/m3g/Group.addChild:(Ljavax/microedition/m3g/Node;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "configure_sublevel_environment"
+callee = "world.scene.add_child(scene_world, light)"
+
+[[edge]]
+semantic = "World.loadSublevelRuntime -> World.positionAnimatedLights"
+java_caller = "ah.c:(B)V"
+java_callee = "ah.e:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_sublevel_runtime"
+callee = "position_animated_lights(world"
+
+[[edge]]
+semantic = "World.drawWorld -> Graphics3D.render(World) reaches native material lighting"
+java_caller = "ah.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/m3g/Graphics3D.render:(Ljavax/microedition/m3g/World;)V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "gameplay_frame"
+callee = "self.geometry()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "geometry"
+callee = "world_render::collect_with_camera_scope("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/world_render.rs"
+caller = "collect_with_camera_scope"
+callee = "collect_lights("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/world_render.rs"
+caller = "collect_with_camera_scope"
+callee = "walk("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/world_render.rs"
+caller = "walk"
+callee = "collect_mesh("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/world_render.rs"
+caller = "collect_mesh"
+callee = "shade_vertex("

@@ -1,0 +1,328 @@
+scenario = "playing-frame"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 20
+forbidden_count = 1
+sequence_count = 5
+
+# The PLAYING arm used to be re-authored in `stalker-linux`, leaving the
+# correctly transliterated `advance_world_mode` with no production caller for
+# this case. Every original call now begins at that dispatcher, crosses an
+# explicit effect adapter where ownership requires it, and reaches the live
+# implementation in the original order.
+
+# `combat::update_frame` is the deliberately world-free oracle fixture. The
+# live host must use `gameplay_input::update`, whose tail reaches progression,
+# aim acquisition and hostile attacks against the loaded world.
+[[forbidden_rust]]
+semantic = "native production must not call the world-free combat oracle entry point"
+glob = "transliteration/apps/stalker-xlat-runner/src/**/*.rs"
+callee = "combat::update_frame"
+
+[[edge]]
+semantic = "GameplayScreen.render -> GameplayScreen.updateAndRenderFrame"
+java_caller = "aa.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "aa.c:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "frame"
+callee = "self.gameplay_frame()"
+
+[[edge]]
+semantic = "GameplayScreen.updateAndRenderFrame -> World.updateWorld"
+java_caller = "aa.c:()V"
+java_callee = "ah.c:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "gameplay_frame"
+callee = "self.update_world()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "update_world"
+callee = "mode::update_world(&mut self.world, &mut runtime, &self.clock)"
+
+[[edge]]
+semantic = "GameplayScreen.updateAndRenderFrame -> World.drawWorld"
+java_caller = "aa.c:()V"
+java_callee = "ah.a:(Ljavax/microedition/lcdui/Graphics;)V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "gameplay_frame"
+callee = "stalker_game_xlat::platform_util::record_frame(&mut self.platform, &self.clock)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "gameplay_frame"
+callee = "crate::frame::render_frame_with_fault("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/frame.rs"
+caller = "render_frame_with_fault"
+callee = "draw_world(world, &mut world_steps)"
+
+[[edge]]
+semantic = "World.updateWorld -> World.updateClocks"
+java_caller = "ah.c:()V"
+java_callee = "ah.D:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_world"
+callee = "crate::world_camera::update_clocks(world, clock)"
+
+[[edge]]
+semantic = "World.updateWorld -> World.updateM3gAnimations"
+java_caller = "ah.c:()V"
+java_callee = "ah.E:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_world"
+callee = "update_m3g_animations(world)?"
+
+[[edge]]
+semantic = "World.updateM3gAnimations -> World.animateActiveLight"
+java_caller = "ah.E:()V"
+java_callee = "ah.F:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_m3g_animations"
+callee = "animate_active_light(world)?"
+
+[[edge]]
+semantic = "World.updateM3gAnimations -> World.updateAnimatedScenery"
+java_caller = "ah.E:()V"
+java_callee = "ah.J:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_m3g_animations"
+callee = "crate::world_runtime::update_animated_scenery(world)"
+
+[[edge]]
+semantic = "World.updateWorld -> World.advanceWorldMode"
+java_caller = "ah.c:()V"
+java_callee = "ah.B:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_world"
+callee = "advance_world_mode(world, runtime)?"
+
+[[edge]]
+semantic = "World.updateWorld -> World.expireTimedWorldMode"
+java_caller = "ah.c:()V"
+java_callee = "ah.y:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_world"
+callee = "expire_timed_world_mode(world)"
+
+[[edge]]
+semantic = "World.drawWorld -> PlatformUtil.recordFrame"
+java_caller = "ah.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "e.a:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "draw_world"
+callee = "DrawWorldStep::RecordFrame"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "gameplay_frame"
+callee = "stalker_game_xlat::platform_util::record_frame(&mut self.platform, &self.clock)"
+
+[[edge]]
+semantic = "World.drawWorld -> World.fillWorldBackground"
+java_caller = "ah.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "ah.b:(Ljavax/microedition/lcdui/Graphics;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "draw_world"
+callee = "fill_world_background(world, steps)"
+
+[[rust_sequence]]
+semantic = "World.updateWorld normal-frame operation order"
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_world"
+callees = [
+  "crate::world_camera::update_clocks(world, clock)",
+  "update_m3g_animations(world)?",
+  "advance_world_mode(world, runtime)?",
+  "expire_timed_world_mode(world)",
+]
+
+[[rust_sequence]]
+semantic = "World.updateM3gAnimations operation order and failure suppression"
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_m3g_animations"
+callees = [
+  "animate_active_light(world)?",
+  "crate::world_runtime::update_animated_scenery(world)",
+]
+
+[[rust_sequence]]
+semantic = "World.drawWorld operation order"
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "draw_world"
+callees = [
+  "DrawWorldStep::RecordFrame",
+  "draw_world_renders(world.world_mode)",
+  "fill_world_background(world, steps)",
+  "DrawWorldStep::BindTarget",
+  "DrawWorldStep::Render",
+  "DrawWorldStep::ReleaseTarget",
+]
+
+[[rust_sequence]]
+semantic = "GameplayScreen preserves its pre-updateWorld outer mode decision through the final compositor"
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "gameplay_frame"
+callees = [
+  "let frame_world_mode = self.world.world_mode",
+  "let world_updates = matches!(",
+  "match self.update_world()",
+  "stalker_game_xlat::platform_util::record_frame",
+  "let draws_world = world_updates",
+  "let outcome = crate::frame::render_frame_with_fault(",
+  "frame_world_mode,",
+]
+
+[[rust_sequence]]
+semantic = "the outer GameplayScreen mode selects DrawWorld before the nested World guard reads the post-update mode"
+file = "transliteration/apps/stalker-xlat-runner/src/frame.rs"
+caller = "render_frame_with_fault"
+callees = [
+  "update_and_render_frame(frame_world_mode",
+  "if steps.contains(&FrameStep::DrawWorld)",
+  "draw_world(world, &mut world_steps)",
+]
+
+[[edge]]
+semantic = "GameplayScreen.render -> Application.requestRepaint -> next host paint"
+java_caller = "aa.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "frame"
+callee = ".request_successor_frame(&mut self.runtime.canvas)"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_screen.rs"
+caller = "request_successor_frame"
+callee = "crate::game_canvas::repaint(canvas)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_frame"
+callee = "pump_due_frame("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_due_frame"
+callee = "repaint.take(requested)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_due_frame"
+callee = "session.frame()"
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> GameState.rebuildAvailableMapLocations"
+java_caller = "g.l:()V"
+java_callee = "g.m:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "GameplayInputEffect::RebuildAvailableMapLocations"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "map_travel::rebuild_available_map_locations("
+
+[[edge]]
+semantic = "World.advanceWorldMode -> World.updateSublevelCleared"
+java_caller = "ah.B:()V"
+java_callee = "ah.K:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "update_world"
+callee = "mode::update_world("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_world"
+callee = "advance_world_mode("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "advance_world_mode"
+callee = "runtime.update_sublevel_cleared("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "LiveAdvanceWorldModeRuntime::update_sublevel_cleared"
+callee = "world_updates::update_sublevel_cleared("
+
+[[edge]]
+semantic = "World.advanceWorldMode -> World.updateEnemyVisibility"
+java_caller = "ah.B:()V"
+java_callee = "ah.L:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "advance_world_mode"
+callee = "runtime.update_enemy_visibility("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "LiveAdvanceWorldModeRuntime::update_enemy_visibility"
+callee = "enemy_runtime::update_enemy_visibility("
+
+[[edge]]
+semantic = "World.advanceWorldMode -> World.updateActiveEnemyAimBounds"
+java_caller = "ah.B:()V"
+java_callee = "ah.t:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "advance_world_mode"
+callee = "runtime.update_active_enemy_aim_bounds("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "LiveAdvanceWorldModeRuntime::update_active_enemy_aim_bounds"
+callee = "world_updates::update_active_enemy_aim_bounds("
+
+[[edge]]
+semantic = "World.advanceWorldMode -> World.updateNearbyConnections"
+java_caller = "ah.B:()V"
+java_callee = "ah.s:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "advance_world_mode"
+callee = "runtime.update_nearby_connections("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "LiveAdvanceWorldModeRuntime::update_nearby_connections"
+callee = "world_updates::update_nearby_connections("
+
+[[edge]]
+semantic = "World.advanceWorldMode -> World.updateNearbyInteractives"
+java_caller = "ah.B:()V"
+java_callee = "ah.u:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "advance_world_mode"
+callee = "runtime.update_nearby_interactives("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "LiveAdvanceWorldModeRuntime::update_nearby_interactives"
+callee = "world_updates::update_nearby_interactives("
+
+[[edge]]
+semantic = "World.advanceWorldMode -> World.updateRadiationDamage"
+java_caller = "ah.B:()V"
+java_callee = "ah.v:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "advance_world_mode"
+callee = "runtime.update_radiation_damage("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "LiveAdvanceWorldModeRuntime::update_radiation_damage"
+callee = "world_updates::update_radiation_damage("
+
+[[edge]]
+semantic = "World.advanceWorldMode -> World.updateCameraAndEndingCutscene"
+java_caller = "ah.B:()V"
+java_callee = "ah.M:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "advance_world_mode"
+callee = "runtime.update_camera_and_ending_cutscene("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "LiveAdvanceWorldModeRuntime::update_camera_and_ending_cutscene"
+callee = "world_mode::update_camera_and_ending_cutscene("

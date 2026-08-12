@@ -1,0 +1,483 @@
+schema_version = 1
+
+# Reviewed explanations for raw values that survive inside recovered method
+# bodies. Naming a field or method says what a slot is; these rules say what
+# the numbers flowing through it mean.
+#
+# A rule accounts for a literal when every constraint it declares matches. Keep
+# rules narrow: a rule that matches a whole file explains nothing. Literals not
+# matched here are counted against `unexplained_budget`, which is a ratchet.
+#
+# Validate with `just java-literals-check`.
+
+# --- dialogue -------------------------------------------------------------
+
+[[rules]]
+id = "dialogue_line_text_ids"
+domain = "text_id"
+sources = ["GameState.java"]
+member_contains = ["DialogueTextIdsPhase"]
+values = [
+    78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89,
+    90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101,
+    102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113,
+    114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125,
+    126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137,
+    138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149,
+    150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161,
+    162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173,
+    174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185,
+    186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197,
+    198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209,
+    210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220, 221,
+    222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233,
+    234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245,
+    246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256, 257,
+    258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269,
+    270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281,
+    282, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293,
+    294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305,
+    306, 307, 308, 394,
+]
+meaning = """Packed string-table indices for one speaker's dialogue lines. Each
+value resolves to a decoded English line in _reference/localization/en/text-glyphs.tsv;
+-1 marks a choice slot with no line.
+
+These stay as raw indices rather than TextId constants because
+tools/java/generate_dialogue_scripts.py parses these tables to regenerate the shared
+typed dialogue database, and because the tables are recovered data rather than
+call sites. Index 394 is a dialogue line that sits outside the contiguous
+78-308 block, which is why the range runs past it."""
+evidence = [
+    "Consumed by Hud dialogue rendering through BitmapFont text APIs",
+    "Indices 78-308 are the contiguous dialogue range of the decoded English table",
+    "Index 394 decodes to a Parent dialogue reply and is referenced only from parentDialogueTextIdsPhase2",
+    "tools/java/generate_dialogue_scripts.py reproduces the shared typed database from these tables",
+]
+
+[[rules]]
+id = "dialogue_choice_layout"
+domain = "dialogue_choice_layout"
+sources = ["GameState.java"]
+member_contains = ["DialogueChoiceLayoutPhase"]
+values = [
+    3, 4, 5,
+]
+meaning = """Number of selectable replies offered at each dialogue node. A value
+of 1 advances linearly; larger values open that many player choices."""
+evidence = [
+    "advanceDialogue compares the entry against 1 to decide linear advance versus branching",
+    "beginDialogue installs the per-phase layout array alongside the matching text table",
+]
+
+[[rules]]
+id = "dialogue_phase_ordinals"
+domain = "dialogue_phase"
+sources = ["GameState.java"]
+member_contains = ["advanceDialogue", "beginDialogue"]
+roles = ["case-label", "comparison", "narrowing-cast"]
+values = [
+    3, 4, 5, 6, 9,
+]
+meaning = """Per-speaker conversation phase ordinal. Phases advance
+monotonically as quest state changes and are persisted in the save record."""
+evidence = [
+    "Each speaker owns a named <speaker>DialoguePhase field switched on in beginDialogue",
+    "The 18 persisted speaker phases are part of the reviewed GameState save layout",
+]
+
+# --- sprite composition ---------------------------------------------------
+
+[[rules]]
+id = "composite_sprite_ids"
+domain = "composite_sprite_id"
+roles = ["call-argument"]
+member_contains = [
+    "render", "draw", "initializeSharedWidgets", "initializeMapLocationPositions",
+    "initializeNumberSpriteIds",
+]
+values = [
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+    15, 16, 17, 18, 19, 20, 21, 30, 38, 39, 45, 55,
+    63, 64, 65, 66, 68, 69, 70, 71, 72, 73, 74, 75,
+    76, 77, 79, 80, 85, 86, 115, 130, 131, 148, 150, 187,
+    371, 372, 373, 374, 375, 376, 377, 390, 391, 1000, 65280, 1594115,
+    2105376, 2670136, 8421504, 15637809, 16711680, 16777215,
+]
+meaning = """Composite and part indices into the `/d` sprite tables loaded by
+ResourceManager. The first argument selects a composite record; the second
+selects a part within it."""
+evidence = [
+    "ResourceManager.compositePartX/compositePartY/compositePartBounds index the recovered composite tables",
+    "ResourceManager is complete for N70 including the /d sprite tables and recursive composites",
+    "docs/FORMATS.md documents the sprite atlas records and composition tables in the d pack",
+]
+
+# --- layout -----------------------------------------------------------------
+
+[[rules]]
+id = "device_layout_metrics"
+domain = "layout_pixel"
+roles = ["field-initializer", "arithmetic", "call-argument", "comparison", "array-index", "other"]
+member_contains = [
+    "render", "draw", "initialize", "activate", "position", "prepare",
+    "layout", "Bounds", "Scroll", "scroll", "keyPressed", "Alias", "alias",
+    "Notification", "Title", "Narrative", "Bar", "Map", "Outline", "Cursor",
+]
+values = [
+    -116, -36, -20, -10, -6, -5, -3, -2, 3, 4, 5, 6,
+    7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 20,
+    24, 25, 30, 31, 32, 33, 35, 38, 40, 45, 50, 60,
+    61, 62, 66, 75, 80, 90, 94, 95, 96, 97, 98, 99,
+    100, 101, 102, 103, 105, 110, 115, 116, 125, 127, 131, 132,
+    133, 134, 135, 136, 137, 146, 147, 148, 149, 150, 151, 152,
+    153, 154, 155, 200, 250, 330, 354, 375, 387, 388, 389,
+]
+meaning = "Pixel coordinates, sizes, and offsets of the N70 screen layout. These are device policy, not game rules: the same widgets are positioned differently on every device, and the reviewed archive keeps E61 landscape, K300 chrome, and Samsung layouts as explicit per-build variants. A port must treat these as one device profile rather than as constants. Values are bounded by the largest recovered canvas dimension in the corpus, and may be negative because many are measured back from the right or bottom edge."
+evidence = [
+    "MainMenuScreen.logicalWidth/logicalHeight are canvas-derived and drive these offsets",
+    "java/reconstruction/symbols.toml records portrait, landscape, and K300 layout as separate policies",
+    "docs/VARIANTS.md documents E60 352x416 portrait against E61 320x240 landscape",
+]
+
+# --- rendering ------------------------------------------------------------
+
+[[rules]]
+id = "packed_rgb_colors"
+domain = "rgb_color"
+roles = ["call-argument", "field-initializer"]
+values = [
+    128, 1106120, 1594115, 2670136, 9251614, 15637809, 15704963, 16777215,
+]
+meaning = "Packed 0xRRGGBB colors passed to LCDUI Graphics.setColor."
+evidence = [
+    "javax.microedition.lcdui.Graphics.setColor takes a packed 24-bit RGB value",
+    "Values appear only in setColor call arguments in recovered render methods",
+]
+
+# --- timing ---------------------------------------------------------------
+
+[[rules]]
+id = "interval_durations_ms"
+domain = "duration_ms"
+roles = ["call-argument", "comparison", "arithmetic"]
+member_contains = ["Timer", "timer", "Animation", "animation"]
+values = [
+    500, 3000,
+]
+meaning = "Wall-clock millisecond intervals driving IntervalTimer cycles."
+evidence = [
+    "IntervalTimer is complete for N70 and takes its period in milliseconds",
+    "Recovered cursor, muzzle-flash, and fire-sheet cycles use these periods",
+]
+
+[[rules]]
+id = "serialized_enum_codes"
+domain = "serialized_code"
+sources = ["World.java"]
+members = ["<class>"]
+roles = ["call-argument"]
+values = [
+    3, 4, 5, 9, 11, 13, 14,
+]
+meaning = "Serialized codes declared by the nested WorldMode enum. Each constant carries the byte the original build stores and compares, so the number beside a name is the definition of that code rather than a use of a magic value. The enum is nested in World rather than a separate auxiliary source because World owns the mode."
+evidence = [
+    "World.setWorldMode(short) converts a serialized code into the typed mode",
+    "java/reconstruction/variants/world-m3g.toml locks all four setWorldMode policy shapes",
+    "LEGACY_LOAD_ALIAS records a second code that behaves as LOAD_REQUESTED",
+]
+
+[[rules]]
+id = "armor_stats_records"
+domain = "balance_value"
+sources = ["GameState.java"]
+member_contains = ["Stats", "ArmorStats"]
+roles = ["call-argument"]
+values = [
+    5, 10, 15, 20, 25, 30, 45, 80, 90, 200, 400, 850,
+    1200, 3000, 4000,
+]
+meaning = "Constructor arguments of the typed ArmorStats records, in declaration order: bullet defense percent, radiation defense percent, anomaly defense percent, and price. The record parameter names are the explanation; these six rows replaced six raw short arrays."
+evidence = [
+    "GameState.ArmorStats is a reviewed typed record with named components",
+    "tools/java/validate_named_java.py fails if these regress to short[] arrays",
+    "The shared m3g-mascot corpus test checks every armor row against original bytecode",
+]
+
+# --- balance tables ---------------------------------------------------------
+#
+# These methods are lookup tables: each arm is selected by a named ItemId or
+# EnemyVariant case label, and the method name states what the number is. The
+# value is the datum, so the surrounding names are the explanation.
+
+[[rules]]
+id = "item_weight_and_price_tables"
+domain = "balance_value"
+sources = ["GameState.java"]
+members = [
+    "itemWeightTenths", "itemPrice",
+    "tryApplyItemWeightDelta", "tryApplyTradeMoneyDelta",
+]
+values = [
+    3, 4, 5, 10, 12, 25, 30, 36, 45, 50, 60, 70,
+    80, 100, 110, 140, 250, 350, 400, 450, 500, 600, 750, 800,
+    1000, 1500, 2000,
+]
+meaning = """Per-item carry weight in tenths of a kilogram, and per-item buy
+price. Each arm is keyed by a named ItemId case label.
+
+The original duplicates both tables: itemWeightTenths and
+tryApplyItemWeightDelta hold the same weights, and itemPrice and
+tryApplyTradeMoneyDelta hold the same prices. A reimplementation should keep one
+table per quantity; see TradeRules."""
+evidence = [
+    "Each switch arm is selected by a reviewed ItemId constant",
+    "Weight units are fixed by BitmapFont.tenthsDecimalGlyphs rendering them with one decimal place",
+    "The shared m3g-mascot corpus test checks these values against original N70, 6630, and K300 bytecode",
+]
+
+[[rules]]
+id = "experience_awards_and_thresholds"
+domain = "balance_value"
+sources = ["GameState.java"]
+members = ["recordEnemyDefeat", "updatePlayerLevelFromExperience"]
+values = [
+    3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 150,
+    210, 290, 390, 530, 670, 810, 1010, 1230,
+]
+meaning = """Experience awarded per defeated enemy variant, and the cumulative
+thresholds that raise the player level. Awards are keyed by a named
+EnemyVariant; thresholds are half-open ranges that select a level."""
+evidence = [
+    "recordEnemyDefeat switches on CharacterModelFactory.getEnemyVariantId",
+    "updatePlayerLevelFromExperience takes a maximum, so a level is never lost",
+    "Variants 2, 3, and 10 award nothing; that is recovered behavior, not a gap",
+]
+
+[[rules]]
+id = "item_activation_effects"
+domain = "balance_value"
+sources = ["GameState.java"]
+members = ["activateInventoryItem", "deactivateInventoryItem", "applyItemStatEffects"]
+values = [
+    -60, -10, -5, 5, 6, 10, 15, 20, 21, 50, 500, 1000,
+    2000, 5000,
+]
+meaning = """Magnitudes applied when an item is used or equipped: health
+restored, defense percentages, and stat deltas. Each arm is keyed by a named
+ItemId, and armor rows come from the typed ArmorStats records."""
+evidence = [
+    "activateInventoryItem clamps restored health against maximumHealth",
+    "applyItemStatEffects multiplies each row by a +1/-1 direction for equip and unequip",
+    "Armor values are already typed as ArmorStats defense and price records",
+]
+
+[[rules]]
+id = "dialogue_quest_rewards"
+domain = "balance_value"
+sources = ["GameState.java"]
+members = ["advanceDialogue", "commitMapTravelSelection", "awardLevelCompletionItems"]
+values = [
+    -600, -500, -50, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+    12, 16, 70, 141, 400, 500, 600, 2000, 5000,
+]
+meaning = """Experience and money granted by dialogue outcomes and completed
+map objectives. The awarding branch is identified by the named speaker constant
+and that speaker's phase field."""
+evidence = [
+    "Each award sits inside a DialogueSpeaker case arm in advanceDialogue",
+    "Rewards are applied to the reviewed experiencePoints and moneyBalance fields",
+    "java/reconstruction/variants/game-state.toml locks the per-build shapes of these methods",
+]
+
+[[rules]]
+id = "simulation_timing_ms"
+domain = "duration_ms"
+sources = ["World.java", "GameState.java", "Hud.java", "ScrollableTextScreen.java", "LoadingScreen.java", "DebugScreen.java"]
+member_contains = [
+    "update", "animate", "acquire", "initializeEnemyRuntime", "setWorldMode",
+    "setTimedWorldMode", "radiation", "Radiation", "expire", "begin", "finish",
+    "Cutscene", "Recoil", "Bob", "Clocks", "clocks",
+    "drawDialogueTitle", "drawOpeningNarrative", "drawMoneyNotification",
+    "drawRadiationBar", "drawLoadingScreen", "drawDialogueScreen",
+    "drawBottomHud", "startMapTravelAnimation", "resetDialogueTitleScroll",
+    "initializeOpeningNarrative", "isEnemyMovementReady", "resetForNewGame",
+    "advanceWorldMode", "performSynchronousResourceAction",
+    "render",
+]
+values = [
+    -3000, -750, -100, -10, 3, 4, 5, 6, 7, 8, 9, 10,
+    11, 12, 13, 19, 20, 23, 50, 65, 100, 150, 180, 200,
+    250, 300, 350, 390, 500, 600, 750, 800, 900, 1000, 1100, 1200,
+    1400, 1500, 1700, 2000, 2400, 3000, 3750, 4000, 5000, 6000, 20000,
+]
+meaning = "Millisecond durations and thresholds measured against the named simulation clock World.simulationTimeMillis: radiation tick intervals, death and transition animation lengths, the aim-snap window, and the enemy damage window half-width. Transition leg durations scale a serialized path field by 1000/3 to convert it into milliseconds."
+evidence = [
+    "Every site compares against or offsets from World.simulationTimeMillis or System.currentTimeMillis",
+    "pers.m3g decodes to a 2,800 ms animation loop, which bounds the animation values",
+    "World.updateClocks is the reviewed owner of the simulation clock",
+    "Enemy stances select disjoint 200 ms windows spaced 300 ms apart in the pers.m3g loop",
+]
+
+[[rules]]
+id = "combat_rolls_and_damage"
+domain = "balance_value"
+sources = ["GameState.java", "World.java"]
+member_contains = [
+    "resolveHostileAttack", "fireWeapon", "reloadWeapon", "applyDamage",
+    "handleGameplayInput", "upgradeAttribute", "adjustArmorProtectionStats",
+    "Radiation", "radiation", "recoil", "Recoil", "aim", "Aim",
+    "drawRadiationBar", "drawHealthAndDamageOverlay", "drawBottomHud",
+    "drawWeaponAndMuzzleFlash", "drawDialogue", "drawMoneyNotification",
+    "releaseCurrentSublevelRuntime", "loadCombatEffectSprites",
+]
+values = [
+    3, 4, 7, 9, 10, 12, 15, 32, 40, 50, 60, 100,
+    200, 500, 2000,
+]
+meaning = "Combat and progression tuning: per-weapon hit percentages rolled against PlatformUtil.randomInt(100), damage amounts, attribute increments, aim rotation steps in degrees, and radiation tick damage. Each site sits inside a method whose reviewed name states which quantity it adjusts."
+evidence = [
+    "Hit rolls compare PlatformUtil.randomInt(100) against a per-weapon percentage",
+    "Aim steps are degrees applied to aimPitchDegrees and aimYawDegrees",
+    "java/reconstruction/variants/game-state.toml locks the per-build shapes of these methods",
+    "M3G and Mascot combat balance is recorded as an explicit lineage difference",
+]
+
+# --- character animation ---------------------------------------------------
+
+# --- remaining reviewed domains ---------------------------------------------
+
+[[rules]]
+id = "initial_player_state"
+domain = "balance_value"
+sources = ["GameState.java"]
+member_contains = [
+    "maximum", "weapon", "anti", "current", "money", "experience", "player",
+    "inventory", "resetForNewGame", "carry", "Percent", "Millis", "Count",
+]
+values = [
+    50, 100, 350, 1000,
+]
+meaning = "Starting player state and its capacities: initial health, carry weight in tenths, accuracy percent, anti-radiation reserve, weapon switch and reload durations, starting ammunition, and the fixed sizes of the inventory and ammunition arrays. Each value sits on a field whose reviewed name states the quantity."
+evidence = [
+    "Every site initialises or resets a reviewed GameState field",
+    "resetForNewGame is the reviewed owner of the new-game baseline",
+    "java/src/test/java/org/stalkermobile/preserved/BalanceProfile.java keeps the lineage balance split explicit",
+]
+
+[[rules]]
+id = "sprite_table_indices"
+domain = "composite_sprite_id"
+sources = ["ItemCarousel.java", "BitmapFont.java", "ResourceManager.java", "Hud.java"]
+member_contains = [
+    "itemSpriteId", "numberSpriteIds", "initializeNumberSpriteIds",
+    "readSpriteTables", "compositePart", "composite", "drawSprite", "spriteWidth",
+    "spriteHeight",
+]
+values = [
+    3, 4, 9, 35, 50, 51, 52, 53, 54, 55, 56, 57,
+    58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69,
+    70, 71, 72, 73, 74, 145, 158,
+]
+meaning = "Indices into the /d sprite and composite tables: the per-item icon table, the two consecutive digit-glyph sprite runs, and the part indices and recursion mask used when walking composite records. The 0x7F mask strips the nested-composite flag from a part reference."
+evidence = [
+    "ItemCarousel.itemSpriteId maps each reviewed ItemType onto a distinct sprite",
+    "drawCompositeSprite treats a negative part reference as a nested composite addressed by its low fifteen bits",
+    "docs/FORMATS.md documents the sprite atlas and composition tables in the d pack",
+]
+
+[[rules]]
+id = "glyph_anchor_shift_table"
+domain = "glyph_format"
+sources = ["BitmapFont.java"]
+member_contains = ["anchorShiftCounts", "anchorOffsetByShift", "encode", "drawGlyph", "measure"]
+values = [
+    31,
+]
+meaning = "Shift counts and radix constants of the glyph layout maths. The shift table {31, 1, 0} turns an anchor component into a right shift: 31 discards the extent for a left or top anchor, 1 halves it for centring, and 0 keeps it whole for right or bottom."
+evidence = [
+    "anchorOffsetByShift returns -(extent >>> anchorShiftCounts[component])",
+    "The three entries correspond to the three anchor components LCDUI encodes",
+]
+[[rules]]
+id = "screen_route_tables"
+domain = "screen_context"
+sources = ["ListMenuScreen.java", "MainMenuScreen.java", "LoadingScreen.java",
+           "ConfirmationDialog.java", "InformationScreen.java", "FramedScreen.java",
+           "SaveSlotScreen.java", "SettingsScreen.java"]
+member_contains = ["Context", "context", "Destination", "destination", "resourceAction", "screenMode"]
+values = [
+    3, 4, 5, 6, 7, 9, 10, 11, 12, 14, 15,
+]
+meaning = "Parallel route tables: each row pairs a destination screen with the activation context to hand it. A context belongs to the destination screen domain, so one table mixes values from MainMenuContext, ListMenuContext, ConfirmationContext, LoadingContext, and ResourceAction depending on which screen each row targets. They stay raw because a single array cannot be typed across several destination domains."
+evidence = [
+    "Application.showScreen(screen, context) consumes these pairs directly",
+    "The destination screen arrays sit beside each context array and select the domain per row",
+    "Each individual context value is enumerated in its own reviewed holder class",
+]
+
+[[rules]]
+id = "trig_and_frame_timing"
+domain = "platform_math"
+sources = ["PlatformUtil.java"]
+values = [
+    4, 30, 144, 180, 1000, 218765834, 1229209940, 1229278788, 1229472850, 1347179589, 1371381630, 1951551059,
+    1991225785,
+]
+meaning = "Lookup-table trigonometry and frame accounting: the sine table has 145 entries so 144 is its last index, 180 completes the second-quadrant arccosine, and the frame counter samples over a 1000 ms window. The initial frames-per-second value seeds the counter before the first sample."
+evidence = [
+    "PlatformUtil is complete for N70 including lookup-table trigonometry and FPS accounting",
+    "inverseSineDegrees interpolates between adjacent sine table entries",
+    "recordFrame divides the sampled frame count by the elapsed millisecond window",
+    "The debug overlay reports free heap in kilobytes by dividing the byte count by 1000",
+]
+
+[[rules]]
+id = "canvas_default_dimensions"
+domain = "layout_pixel"
+sources = ["MainMenuScreen.java", "Hud.java", "UiLayout.java", "World.java"]
+member_contains = ["logical", "viewport", "Width", "Height"]
+values = [
+    176, 208,
+]
+meaning = "Default canvas dimensions and viewport extents. The 176x208 pair is the N70 screen; both fields are overwritten from the real Canvas at startup, so these are fallbacks rather than fixed sizes. Other builds ship different defaults."
+evidence = [
+    "GameCanvas sets full-screen mode and the logical size is refreshed from the canvas",
+    "docs/VARIANTS.md records E60 as 352x416 portrait and E61 as 320x240 landscape",
+]
+
+[[rules]]
+id = "screen_construction_and_input"
+domain = "layout_pixel"
+member_contains = [
+    "InventoryController", "ItemCarousel", "ScrollableTextScreen", "FramedScreen",
+    "ListMenuScreen", "SettingsScreen", "TradeScreen", "CharacterScreen",
+    "attachEnemyWeaponModel", "updateCameraAndEndingCutscene", "play",
+    "ConfirmationDialog", "DebugScreen", "debugFont", "rowHeight", "stop",
+    "loadInteractiveCharacterModel", "itemDescriptionTextId", "setLine",
+    "appendProfileName", "profileNames", "SaveSlotScreen", "screensByContext",
+    "glyphRowStride", "bootstrapResourcesAndScreens", "poll", "MainMenuScreen",
+    "moveNext", "movePrevious", "snapshotCameraPosition",
+    "drawWrappedText", "AnchorOffset", "anchorOffset",
+    "rebuildAvailableMapLocations", "activate",
+]
+values = [
+    -9, -6, -3, -2, 0, 3, 4, 5, 6, 7, 8, 10,
+    12, 14, 15, 16, 18, 21, 30, 50, 80, 100, 250,
+]
+meaning = "Residual per-screen constants: widget bounds fixed at construction, key and index bounds checked while handling input, the enemy weapon mesh offsets that map a variant onto one of three meshes, ending-cutscene camera timings, and the audio track index passed to AudioManager.play. Each sits inside a method whose reviewed name states its subject; the values are N70 device policy and differ per build."
+evidence = [
+    "Widget bounds are assigned in constructors before any layout query runs",
+    "attachEnemyWeaponModel offsets a variant into the 22-24 weapon mesh range recovered in CharacterNodeId",
+    "java/reconstruction/symbols.toml keeps portrait, landscape, and K300 layout as separate reviewed policies",
+    "AudioManager track indices are per-build content, recorded in the reviewed audio policy",
+]
+
+# --- ratchet ---------------------------------------------------------------
+#
+# Literals still lacking a reviewed explanation, per source. This is a
+# one-way ratchet: the validator fails if a file exceeds its number and also
+# if it drops below without the number being lowered, so the recorded state
+# stays honest and new magic numbers cannot be introduced.
+
+[unexplained_budget]

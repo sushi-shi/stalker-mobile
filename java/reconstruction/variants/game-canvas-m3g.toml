@@ -1,0 +1,188 @@
+schema_version = 1
+
+[owner]
+id = "game_canvas_m3g"
+internal_name = "b"
+lineages = ["m3g"]
+canonical_archive = "Stalker_ru_nokn70.jar"
+expected_builds = 20
+expected_methods_per_build = 9
+expected_distinct_method_shapes = 18
+common_exact_ordinals = [5, 8]
+
+[[methods]]
+ordinal = 0
+obfuscated_name = "<init>"
+descriptor = "()V"
+semantic_name = "constructGameCanvas"
+evidence = ["Creates the fullscreen canvas, publishes the singleton, and acquires Graphics3D; audio-player ownership differs on Samsung"]
+
+[[methods.shapes]]
+shape_sha256 = "793f7adf9564bb6eac2083a52b0a0f4591773db6a810891ac6a1e31dc4f1476b"
+classification = "device-policy"
+policy = "samsung-loading-screen-owns-audio-initialization"
+archive_count = 1
+archives_sha256 = "26bfcf4b70c82c450fd5a2b3ef268181905743f572434df18e3efd04834d7f71"
+evidence = ["Samsung omits AudioManager initialization here; its LoadingScreen bootstrap performs it after the memory probe"]
+
+[[methods.shapes]]
+shape_sha256 = "b1831e11e29ca5212f9b3abf7dca3b7e0e217eb9b0eddd71289efc6a8c9d52e6"
+classification = "device-policy"
+policy = "standard-canvas-owned-audio-initialization"
+archive_count = 19
+archives_sha256 = "68c59b5373ccf496da840e14bde56897c6000df057d473236df0320815c6bd7c"
+evidence = ["Initializes the AudioManager players immediately after acquiring Graphics3D"]
+
+[[methods]]
+ordinal = 1
+obfuscated_name = "keyPressed"
+descriptor = "(I)V"
+semantic_name = "keyPressed"
+evidence = ["Routes gameplay keys into InputState, menu/name/debug keys raw to Screen, and normalizes keys for other screens"]
+
+[[methods.shapes]]
+shape_sha256 = "c97781373cc69874b5dc6cc3047708acd24f807f434f8556cfe253769cac7407"
+classification = "symbol-layout-adapter"
+policy = "instance-key-normalizer-dispatch"
+archive_count = 19
+archives_sha256 = "03feca57690b6dddd5a8ce464be2b7a78b92463cdc54c1834d2235fc72ffc7b8"
+evidence = ["Invokes the normal instance key normalizer after the shared screen-type routing"]
+
+[[methods.shapes]]
+shape_sha256 = "d29c700312fcf9e78f57560e50afbe397aad12b57fea17ca9ea778a55a61371d"
+classification = "symbol-layout-adapter"
+policy = "e61-static-key-normalizer-dispatch"
+archive_count = 1
+archives_sha256 = "819fe716e0eb32db4e40f1c9bde1f37aea08ea6b5116685286b7514491f1993c"
+evidence = ["E61 has the same routing semantics but invokes its static landscape key normalizer"]
+
+[[methods]]
+ordinal = 2
+obfuscated_name = "keyReleased"
+descriptor = "(I)V"
+semantic_name = "keyReleased"
+evidence = ["Releases gameplay input; device families differ between per-key release, all-key clearing, and an otherwise-unused normalization call"]
+
+[[methods.shapes]]
+shape_sha256 = "096ee3283b5198a443671abde6669c901e908312947a97080c8599ac5c0b49e3"
+classification = "device-policy"
+policy = "e61-direct-raw-key-release"
+archive_count = 1
+archives_sha256 = "819fe716e0eb32db4e40f1c9bde1f37aea08ea6b5116685286b7514491f1993c"
+evidence = ["E61 directly clears only the released raw key and does not call its landscape normalizer"]
+
+[[methods.shapes]]
+shape_sha256 = "6cc0aad608adfcb6710e3c19fea0ac1f0963aa8c9490b66d09f810424c216f9b"
+classification = "device-policy"
+policy = "samsung-clear-all-gameplay-keys-on-release"
+archive_count = 1
+archives_sha256 = "26bfcf4b70c82c450fd5a2b3ef268181905743f572434df18e3efd04834d7f71"
+evidence = ["Samsung preserves the gameplay normalization call but clears the complete mapped-key state rather than only the released raw key"]
+
+[[methods.shapes]]
+shape_sha256 = "f9ce5e2f19ec96f9ae23723a5f24763b9cdc28c40101b7eebd29fbfdc335ce61"
+classification = "common-semantic-with-policy"
+policy = "standard-per-key-release"
+archive_count = 18
+archives_sha256 = "b28e6aeb3814a2f36ee0172f40814ab24cd35c298c727a446481228eb9e04fa5"
+evidence = ["For gameplay screens, calls the normalizer and discards its result, then clears only the released raw key"]
+
+[[methods]]
+ordinal = 3
+obfuscated_name = "paint"
+descriptor = "(Ljavax/microedition/lcdui/Graphics;)V"
+semantic_name = "paint"
+evidence = ["Publishes the current Graphics and renders the active screen; memory-probe builds add a fatal-startup repaint loop"]
+
+[[methods.shapes]]
+shape_sha256 = "425768fbc9ad84cf7d53240b78a1594d706cfacf9428e6cab0875862e910cc81"
+classification = "device-policy"
+policy = "samsung-recovery-loop-with-20ms-throttle"
+archive_count = 1
+archives_sha256 = "26bfcf4b70c82c450fd5a2b3ef268181905743f572434df18e3efd04834d7f71"
+evidence = ["On probe failure, collects resources, releases HUD state, repaints, and destroys after 50 frames; normal rendering sleeps 20 ms instead of yielding"]
+
+[[methods.shapes]]
+shape_sha256 = "4d8140253bd6b392e4ac28f624e6e798950722216f8336f312d1bfdcbe5ed791"
+classification = "device-policy"
+policy = "nokia-6630-recovery-repaint-loop"
+archive_count = 3
+archives_sha256 = "80ce9c8e4e139b4f895b7252c4a11089b1b8eb3c55cbcb184cbdc3871e90d6fc"
+evidence = ["On probe failure, collects resources, releases HUD state, repaints, and destroys after 50 frames; normal rendering yields"]
+
+[[methods.shapes]]
+shape_sha256 = "a64dd197c0f5071fd3adc772cb42ca01ac437407427593a7dc2d3b89cdb5a663"
+classification = "common-semantic-with-policy"
+policy = "standard-render-and-yield"
+archive_count = 16
+archives_sha256 = "9bc82046661299b687b211787482b933b5cde4559db12d9a043a8bf326431ec5"
+evidence = ["Renders the active screen and yields without a memory-probe recovery state"]
+
+[[methods]]
+ordinal = 4
+obfuscated_name = "a"
+descriptor = "(I)I"
+semantic_name = "normalizeKeyCode"
+evidence = ["Maps raw soft keys, directions, and fire into the game's internal action numbers"]
+
+[[methods.shapes]]
+shape_sha256 = "13904e20c25e06d31201b6c57b6d267abff47f3860311a5e5a43547788bf6eee"
+classification = "device-policy"
+policy = "e61-landscape-hardcoded-key-map"
+archive_count = 1
+archives_sha256 = "819fe716e0eb32db4e40f1c9bde1f37aea08ea6b5116685286b7514491f1993c"
+evidence = ["Static E61 mapper handles soft keys, raw directions, fire, and numeric 2/4/5/6/8 without calling Canvas.getGameAction"]
+
+[[methods.shapes]]
+shape_sha256 = "da6399a989567f8e787c426e2eff3f3f7b69f277baa29c8ee4f170aa435b1dcd"
+classification = "common-semantic-with-policy"
+policy = "standard-canvas-game-action-map"
+archive_count = 19
+archives_sha256 = "03feca57690b6dddd5a8ce464be2b7a78b92463cdc54c1834d2235fc72ffc7b8"
+evidence = ["Maps the two soft keys and fire explicitly, delegating other raw codes to Canvas.getGameAction"]
+
+[[methods]]
+ordinal = 6
+obfuscated_name = "hideNotify"
+descriptor = "()V"
+semantic_name = "hideNotify"
+evidence = ["Pauses simulation, stops audio, clears input, and enters the hidden lifecycle state"]
+
+[[methods.shapes]]
+shape_sha256 = "50787f6463510ec657e55b50dcec4b438ca6d1751694d891ff0c615890695414"
+classification = "device-policy"
+policy = "compact-unconditional-audio-stop-without-gc"
+archive_count = 4
+archives_sha256 = "48b15241d0874ffd160aa30dd933b57b6d24049f95dfa1f58219632443c592d6"
+evidence = ["The 6630/Samsung family stops its audio path unconditionally and omits the explicit garbage collection"]
+
+[[methods.shapes]]
+shape_sha256 = "8ae992ba1ef36ae3b4c74b8a0b7f55c24ae9718f480df54f9e60b86ad4b4b421"
+classification = "common-semantic-with-policy"
+policy = "standard-conditional-audio-stop-and-gc"
+archive_count = 16
+archives_sha256 = "9bc82046661299b687b211787482b933b5cde4559db12d9a043a8bf326431ec5"
+evidence = ["Stops audio only when sound is enabled, clears input, then requests garbage collection"]
+
+[[methods]]
+ordinal = 7
+obfuscated_name = "showNotify"
+descriptor = "()V"
+semantic_name = "showNotify"
+evidence = ["Leaves the hidden state, resumes simulation, and requests the first repaint"]
+
+[[methods.shapes]]
+shape_sha256 = "49cdac56fe7226982875d77c540745b3f2ae6a4fdcb35d351f910d69c5ac073c"
+classification = "common-semantic-with-policy"
+policy = "standard-resume-with-gc"
+archive_count = 16
+archives_sha256 = "9bc82046661299b687b211787482b933b5cde4559db12d9a043a8bf326431ec5"
+evidence = ["Clears lifecycle pause flags, collects garbage, resumes the Canvas, and requests repaint"]
+
+[[methods.shapes]]
+shape_sha256 = "cc5d0b3388a421b9a6ffa6d38a851aea839f8ffef1e2107395eb990d155e8071"
+classification = "device-policy"
+policy = "compact-resume-without-gc"
+archive_count = 4
+archives_sha256 = "48b15241d0874ffd160aa30dd933b57b6d24049f95dfa1f58219632443c592d6"
+evidence = ["The 6630/Samsung family resumes and requests repaint without explicit garbage collection"]

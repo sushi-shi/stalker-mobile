@@ -1,0 +1,187 @@
+scenario = "main-menu-production"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 15
+sequence_count = 2
+
+# Complete live call tranche for the N70 main-menu bodies, excluding the two
+# calls to busyWaitMillis. Those calls are an explicit temporal adaptation in
+# method-audit.toml: the native event loop supplies frame pacing and must not
+# busy-spin. They therefore remain visibly uncovered rather than being claimed
+# as equivalent production calls.
+
+[[edge]]
+semantic = "MainMenuScreen.activate -> MainMenuScreen.selectMenuVariant"
+java_caller = "y.a:(B)Z"
+java_callee = "y.a:(Z)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "activate_main_menu"
+callee = ".select_menu_variant(has_profiles, &mut runtime.layout)?"
+
+[[edge]]
+semantic = "MainMenuScreen.activate -> SettingsScreen.syncFromAudioSettings"
+java_caller = "y.a:(B)Z"
+java_callee = "k.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "activate_main_menu"
+callee = "sync_from_audio_settings(runtime)"
+
+[[edge]]
+semantic = "MainMenuScreen.keyPressed -> Application.requestRepaint"
+java_caller = "y.a:(I)V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "main_menu_key_pressed"
+callee = "request_repaint(runtime)"
+
+[[edge]]
+semantic = "MainMenuScreen.keyPressed -> Application.showScreen"
+java_caller = "y.a:(I)V"
+java_callee = "Main.a:(Lj;B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "main_menu_key_pressed"
+callee = "main_menu_activate_selected(runtime, clock)?"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "main_menu_activate_selected"
+callee = "show_screen(runtime, screen, context, clock)"
+
+[[edge]]
+semantic = "MainMenuScreen.keyPressed -> GameCanvas.normalizeKeyCode"
+java_caller = "y.a:(I)V"
+java_callee = "b.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "main_menu_key_pressed"
+callee = "game_canvas::normalize_key_code(raw_key_code, device_game_action)"
+
+[[edge]]
+semantic = "MainMenuScreen.keyPressed -> MainMenuScreen.moveNext"
+java_caller = "y.a:(I)V"
+java_callee = "y.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "key_pressed"
+callee = "self.move_next()"
+
+[[edge]]
+semantic = "MainMenuScreen.keyPressed -> MainMenuScreen.movePrevious"
+java_caller = "y.a:(I)V"
+java_callee = "y.c:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "key_pressed"
+callee = "self.move_previous()"
+
+[[edge]]
+semantic = "MainMenuScreen.render -> MainMenuScreen.renderBackward"
+java_caller = "y.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "y.d:(Ljavax/microedition/lcdui/Graphics;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render"
+callee = "self.render_backward(font, layout, resources, calls)?"
+
+[[edge]]
+semantic = "MainMenuScreen.render -> MainMenuScreen.renderForward"
+java_caller = "y.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "y.c:(Ljavax/microedition/lcdui/Graphics;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render"
+callee = "self.render_forward(font, layout, resources, calls)?"
+
+[[edge]]
+semantic = "MainMenuScreen.render -> MainMenuScreen.renderStable"
+java_caller = "y.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "y.b:(Ljavax/microedition/lcdui/Graphics;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render"
+callee = "self.render_stable(font, layout, resources, calls)?"
+
+[[edge]]
+semantic = "MainMenuScreen.renderBackward -> Application.requestRepaint"
+java_caller = "y.d:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render"
+callee = "menu_animation_state::SCROLL_BACKWARD"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/screen_render.rs"
+caller = "render_active"
+callee = "application::request_repaint(runtime)"
+
+[[edge]]
+semantic = "MainMenuScreen.renderBackward -> BitmapFont.drawText"
+java_caller = "y.d:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.a:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render_backward"
+callee = "self.render_transition(font, layout, resources, calls)?"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render_transition"
+callee = "bitmap_font::draw_text("
+
+[[edge]]
+semantic = "MainMenuScreen.renderForward -> Application.requestRepaint"
+java_caller = "y.c:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render"
+callee = "menu_animation_state::SCROLL_FORWARD"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/screen_render.rs"
+caller = "render_active"
+callee = "application::request_repaint(runtime)"
+
+[[edge]]
+semantic = "MainMenuScreen.renderForward -> BitmapFont.drawText"
+java_caller = "y.c:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.a:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render_forward"
+callee = "self.render_transition(font, layout, resources, calls)?"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render_transition"
+callee = "bitmap_font::draw_text("
+
+[[edge]]
+semantic = "MainMenuScreen.renderStable -> BitmapFont.drawText"
+java_caller = "y.b:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.a:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render_stable"
+callee = "bitmap_font::draw_text("
+
+[[rust_sequence]]
+semantic = "Main-menu input preserves normalize, raw dispatch, route, then repaint order"
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "main_menu_key_pressed"
+callees = [
+  "game_canvas::normalize_key_code(raw_key_code, device_game_action)",
+  "runtime.main_menu.key_pressed(raw_key_code)",
+  "main_menu_activate_selected(runtime, clock)?",
+  "request_repaint(runtime)",
+]
+
+[[rust_sequence]]
+semantic = "DISABLE_SOUND preserves variant selection, setting write, save, then settings-screen synchronization"
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "activate_main_menu"
+callees = [
+  ".select_menu_variant(has_profiles, &mut runtime.layout)?",
+  "runtime.audio.sound_setting = 0",
+  "save_settings(runtime)",
+  "sync_from_audio_settings(runtime)",
+]

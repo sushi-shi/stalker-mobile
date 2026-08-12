@@ -1,0 +1,10 @@
+[package]
+name = "stalker-platform"
+version = "0.1.0"
+edition = "2021"
+
+# Capability traits plus the concrete implementations that do not need a
+# windowing system. No game logic, no rendering, no winit, no DOM.
+[dependencies]
+stalker-jvm = { path = "../stalker-jvm" }
+zip = { version = "2", default-features = false, features = ["deflate"] }

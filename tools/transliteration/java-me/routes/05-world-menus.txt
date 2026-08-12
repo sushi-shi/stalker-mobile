@@ -1,0 +1,56 @@
+# Route: world-menus -- the in-game screens reached from gameplay.
+#
+# `SOFT1` from the world opens a `ListMenuScreen` over five rows: RETURN, MAIN
+# MENU, INVENTORY, CHARACTER, MAP. Soft keys are per screen, read off the frames
+# themselves: SELECT is the **right** soft key in the list, BACK is the **right**
+# soft key inside the inventory and character screens (their left key is TAKE and
+# ADD), and the list's cursor resets to RETURN every time it is reopened.
+#
+# MAP does nothing on a new game -- `GameState.mapAvailable` is false until a
+# location is unlocked -- so the row is captured and not entered.
+#
+# RETURN restores the world, which is also a stability check on both sides: the
+# frame after the menu must be identical to the frame before it.
+#
+# Cost: about 115 s.
+
+wait 6000 frames=5
+tap SOFT1 60 1500 frames=1 settle_frames=8
+tap FIRE 60 2000 frames=1 settle_frames=30
+wait 62000 frames=400
+tap SOFT2 60 6000 frames=1 settle_frames=60
+shot world-before-menu layer=3d
+
+tap SOFT1 60 2500 frames=1 settle_frames=30
+shot ingame-menu-row-0-return layer=2d
+tap DOWN 60 800 frames=1 settle_frames=12
+shot ingame-menu-row-1-main-menu layer=2d
+tap DOWN 60 800 frames=1 settle_frames=12
+shot ingame-menu-row-2-inventory layer=2d
+tap DOWN 60 800 frames=1 settle_frames=12
+shot ingame-menu-row-3-character layer=2d
+tap DOWN 60 800 frames=1 settle_frames=12
+shot ingame-menu-row-4-map layer=2d
+
+# Back up to INVENTORY and enter it.
+tap UP 60 800 frames=1 settle_frames=12
+tap UP 60 800 frames=1 settle_frames=12
+tap SOFT2 60 2500 frames=1 settle_frames=40
+shot inventory-open layer=2d
+tap RIGHT 60 900 frames=1 settle_frames=20
+shot inventory-next-item layer=2d
+tap SOFT2 60 2000 frames=1 settle_frames=40
+
+# The list reopens on RETURN, so CHARACTER is three rows down again.
+tap DOWN 60 800 frames=1 settle_frames=12
+tap DOWN 60 800 frames=1 settle_frames=12
+tap DOWN 60 800 frames=1 settle_frames=12
+tap SOFT2 60 2500 frames=1 settle_frames=40
+shot character-open layer=2d
+tap DOWN 60 900 frames=1 settle_frames=20
+shot character-next-row layer=2d
+tap SOFT2 60 2000 frames=1 settle_frames=40
+
+# RETURN is the row the reopened list starts on.
+tap SOFT2 60 3000 frames=1 settle_frames=60
+shot world-after-menu layer=3d same-as=world-before-menu

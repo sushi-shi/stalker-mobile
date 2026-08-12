@@ -1,0 +1,382 @@
+scenario = "z1-mesh-loader"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 41
+
+# Every direct loadZ1Mesh call except System.gc, stack-trace printing, and
+# DataInputStream.close. The Rust stream borrows an in-memory slice, so close
+# has no resource/lifetime operation to transliterate. Java boxing and Vector
+# mechanics remain explicit below because they construct the arrays handed to
+# JSR-184; the Rust Vec operations are their reviewed representation.
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Z1MeshLoader.loadTexture2D"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Texture2D;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "load_texture_2d(runtime, world, &material_texture_name)"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> DataInputStream.<init>"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "java/io/DataInputStream.<init>:(Ljava/io/InputStream;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "DataInputStream::new(&data)"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> DataInputStream.readByte"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "java/io/DataInputStream.readByte:()B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "input.read_byte()?"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> DataInputStream.readInt"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "java/io/DataInputStream.readInt:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "input.read_int()?"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> DataInputStream.readShort"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "java/io/DataInputStream.readShort:()S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "input.read_short()?"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> DataInputStream.readUnsignedByte"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "java/io/DataInputStream.readUnsignedByte:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "input.read_unsigned_byte()?"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Class.getResourceAsStream"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "java/lang/Class.getResourceAsStream:(Ljava/lang/String;)Ljava/io/InputStream;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = ".open(resource_path)"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Object.getClass"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "java/lang/Object.getClass:()Ljava/lang/Class;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = ".open(resource_path)"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Short.<init>"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "java/lang/Short.<init>:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "tex_coord_values.push("
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Short.shortValue"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "java/lang/Short.shortValue:()S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = ".map(|value| *value as i32)"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> String.length"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "java/lang/String.length:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "!material_texture_name.is_empty()"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> String.valueOf"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "java/lang/String.valueOf:([C)Ljava/lang/String;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "material_texture_names[material_index] = name_chars"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Vector.<init>"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "java/util/Vector.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "Vec::new()"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Vector.addElement"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "java/util/Vector.addElement:(Ljava/lang/Object;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = ".push("
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Vector.capacity"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "java/util/Vector.capacity:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "let tex_coords = tex_coord_values"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Vector.elementAt"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "java/util/Vector.elementAt:(I)Ljava/lang/Object;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = ".iter()"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Vector.trimToSize"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "java/util/Vector.trimToSize:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "let tex_coords = tex_coord_values"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Appearance.<init>"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/Appearance.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "world.scene.create_appearance()"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Appearance.setCompositingMode"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/Appearance.setCompositingMode:(Ljavax/microedition/m3g/CompositingMode;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = ".compositing_mode = Some(compositing_mode)"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Appearance.setMaterial"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/Appearance.setMaterial:(Ljavax/microedition/m3g/Material;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = ".material = Some(material)"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Appearance.setPolygonMode"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/Appearance.setPolygonMode:(Ljavax/microedition/m3g/PolygonMode;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = ".polygon_mode = Some(polygon_mode)"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Appearance.setTexture"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/Appearance.setTexture:(ILjavax/microedition/m3g/Texture2D;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = ".textures[0] = texture"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> CompositingMode.<init>"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/CompositingMode.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "world.scene.create_compositing_mode()"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> CompositingMode.setAlphaThreshold"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/CompositingMode.setAlphaThreshold:(F)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = ".alpha_threshold = material_alpha_threshold_percents[submesh_index] / 100.0"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> CompositingMode.setBlending"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/CompositingMode.setBlending:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "material_blend_modes[submesh_index] as i32"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Material.<init>"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/Material.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "world.scene.create_material()"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Material.setColor"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/Material.setColor:(II)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "set_material_color(material, material_target::EMISSIVE, 16_777_215)"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Mesh.<init>"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/Mesh.<init>:(Ljavax/microedition/m3g/VertexBuffer;[Ljavax/microedition/m3g/IndexBuffer;[Ljavax/microedition/m3g/Appearance;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = ".create_mesh("
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Mesh.getAppearance"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/Mesh.getAppearance:(I)Ljavax/microedition/m3g/Appearance;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "world.scene.mesh_appearance("
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> PolygonMode.<init>"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/PolygonMode.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "world.scene.create_polygon_mode()"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> PolygonMode.setCulling"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/PolygonMode.setCulling:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = ".culling = culling_mode"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> PolygonMode.setPerspectiveCorrectionEnable"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/PolygonMode.setPerspectiveCorrectionEnable:(Z)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = ".perspective_correction_enabled = true"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> PolygonMode.setTwoSidedLightingEnable"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/PolygonMode.setTwoSidedLightingEnable:(Z)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = ".two_sided_lighting_enabled = true"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Transformable.setScale"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/Transformable.setScale:(FFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "world.scene.set_scale(mesh, 0.1, 0.1, 0.1)"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> TriangleStripArray.<init>"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/TriangleStripArray.<init>:([I[I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = ".create_triangle_strip_array(indices, submesh_render_flag_values)"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> VertexArray.<init>"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/VertexArray.<init>:(III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "create_vertex_array("
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> VertexArray.set"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/VertexArray.set:(II[S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = ".set(0, vertex_count, &expanded_positions)"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = ".set(0, vertex_count, &expanded_normals)"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> VertexBuffer.<init>"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/VertexBuffer.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "world.scene.create_vertex_buffer()"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> VertexBuffer.setNormals"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/VertexBuffer.setNormals:(Ljavax/microedition/m3g/VertexArray;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "buffer.normals = Some(normal_array)"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> VertexBuffer.setPositions"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/VertexBuffer.setPositions:(Ljavax/microedition/m3g/VertexArray;F[F)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "buffer.positions = Some(VertexAttribute"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> VertexBuffer.setTexCoords"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "javax/microedition/m3g/VertexBuffer.setTexCoords:(ILjavax/microedition/m3g/VertexArray;F[F)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_z1_mesh"
+callee = "buffer.tex_coords[0] = Some(VertexAttribute"

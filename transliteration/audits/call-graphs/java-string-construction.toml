@@ -1,0 +1,288 @@
+scenario = "java-string-construction"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 35
+sequence_count = 0
+
+# Complete StringBuffer boundary. Rust formatting produces the same resource
+# paths and draw/log labels in one allocation. Three diagnostic-only sites are
+# explicit adaptations: DebugScreen and loadSettings omit retail stdout noise,
+# while recordFrame's constructed string is discarded even by Java.
+
+[[edge]]
+semantic = "AudioManager.initializePlayers -> StringBuffer.<init>"
+java_caller = "v.a:()V"
+java_callee = "java/lang/StringBuffer.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/audio_manager.rs"
+caller = "initialize_players"
+callee = "format!(\"/{index}.mid\")"
+
+[[edge]]
+semantic = "AudioManager.initializePlayers -> StringBuffer.append(int)"
+java_caller = "v.a:()V"
+java_callee = "java/lang/StringBuffer.append:(I)Ljava/lang/StringBuffer;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/audio_manager.rs"
+caller = "initialize_players"
+callee = "format!(\"/{index}.mid\")"
+
+[[edge]]
+semantic = "AudioManager.initializePlayers -> StringBuffer.append(String)"
+java_caller = "v.a:()V"
+java_callee = "java/lang/StringBuffer.append:(Ljava/lang/String;)Ljava/lang/StringBuffer;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/audio_manager.rs"
+caller = "initialize_players"
+callee = "format!(\"/{index}.mid\")"
+
+[[edge]]
+semantic = "AudioManager.initializePlayers -> StringBuffer.toString"
+java_caller = "v.a:()V"
+java_callee = "java/lang/StringBuffer.toString:()Ljava/lang/String;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/audio_manager.rs"
+caller = "initialize_players"
+callee = "format!(\"/{index}.mid\")"
+
+[[edge]]
+semantic = "DebugScreen.keyPressed -> StringBuffer.<init>"
+java_caller = "o.a:(I)V"
+java_callee = "java/lang/StringBuffer.<init>:()V"
+adaptation = { reason = "The native debug screen omits the retail key-code stdout diagnostic; it has no game-state consumer and the key operation order remains audited.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "DebugScreen.keyPressed -> StringBuffer.append(int)"
+java_caller = "o.a:(I)V"
+java_callee = "java/lang/StringBuffer.append:(I)Ljava/lang/StringBuffer;"
+adaptation = { reason = "The native debug screen omits the retail key-code stdout diagnostic; it has no game-state consumer and the key operation order remains audited.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "DebugScreen.keyPressed -> StringBuffer.append(String)"
+java_caller = "o.a:(I)V"
+java_callee = "java/lang/StringBuffer.append:(Ljava/lang/String;)Ljava/lang/StringBuffer;"
+adaptation = { reason = "The native debug screen omits the retail key-code stdout diagnostic; it has no game-state consumer and the key operation order remains audited.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "DebugScreen.keyPressed -> StringBuffer.toString"
+java_caller = "o.a:(I)V"
+java_callee = "java/lang/StringBuffer.toString:()Ljava/lang/String;"
+adaptation = { reason = "The native debug screen omits the retail key-code stdout diagnostic; it has no game-state consumer and the key operation order remains audited.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "DebugScreen.render -> StringBuffer.<init>"
+java_caller = "o.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "java/lang/StringBuffer.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/debug_screen.rs"
+caller = "render"
+callee = "format!(\n        \"drawString free:{} 80 30 0\""
+
+[[edge]]
+semantic = "DebugScreen.render -> StringBuffer.append(long)"
+java_caller = "o.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "java/lang/StringBuffer.append:(J)Ljava/lang/StringBuffer;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/debug_screen.rs"
+caller = "render"
+callee = "free_memory_bytes / 1000"
+
+[[edge]]
+semantic = "DebugScreen.render -> StringBuffer.append(String)"
+java_caller = "o.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "java/lang/StringBuffer.append:(Ljava/lang/String;)Ljava/lang/StringBuffer;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/debug_screen.rs"
+caller = "render"
+callee = "\"drawString free:{} 80 30 0\""
+
+[[edge]]
+semantic = "DebugScreen.render -> StringBuffer.toString"
+java_caller = "o.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "java/lang/StringBuffer.toString:()Ljava/lang/String;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/debug_screen.rs"
+caller = "render"
+callee = "calls.push(format!("
+
+[[edge]]
+semantic = "PlatformUtil.recordFrame -> StringBuffer.<init>"
+java_caller = "e.a:()V"
+java_callee = "java/lang/StringBuffer.<init>:()V"
+adaptation = { reason = "Java constructs the fps label and immediately discards it without printing, storing, or passing it; Rust erases the allocation.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "PlatformUtil.recordFrame -> StringBuffer.append(int)"
+java_caller = "e.a:()V"
+java_callee = "java/lang/StringBuffer.append:(I)Ljava/lang/StringBuffer;"
+adaptation = { reason = "Java constructs the fps label and immediately discards it without printing, storing, or passing it; Rust erases the allocation.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "PlatformUtil.recordFrame -> StringBuffer.append(String)"
+java_caller = "e.a:()V"
+java_callee = "java/lang/StringBuffer.append:(Ljava/lang/String;)Ljava/lang/StringBuffer;"
+adaptation = { reason = "Java constructs the fps label and immediately discards it without printing, storing, or passing it; Rust erases the allocation.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "PlatformUtil.recordFrame -> StringBuffer.toString"
+java_caller = "e.a:()V"
+java_callee = "java/lang/StringBuffer.toString:()Ljava/lang/String;"
+adaptation = { reason = "Java constructs the fps label and immediately discards it without printing, storing, or passing it; Rust erases the allocation.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "ResourceManager.loadImage -> StringBuffer.<init>"
+java_caller = "s.a:(I)V"
+java_callee = "java/lang/StringBuffer.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "load_image"
+callee = "format!(\"/i{index}.png\")"
+
+[[edge]]
+semantic = "ResourceManager.loadImage -> StringBuffer.append(int)"
+java_caller = "s.a:(I)V"
+java_callee = "java/lang/StringBuffer.append:(I)Ljava/lang/StringBuffer;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "load_image"
+callee = "format!(\"/i{index}.png\")"
+
+[[edge]]
+semantic = "ResourceManager.loadImage -> StringBuffer.append(String)"
+java_caller = "s.a:(I)V"
+java_callee = "java/lang/StringBuffer.append:(Ljava/lang/String;)Ljava/lang/StringBuffer;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "load_image"
+callee = "format!(\"/i{index}.png\")"
+
+[[edge]]
+semantic = "ResourceManager.loadImage -> StringBuffer.toString"
+java_caller = "s.a:(I)V"
+java_callee = "java/lang/StringBuffer.toString:()Ljava/lang/String;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "load_image"
+callee = "format!(\"/i{index}.png\")"
+
+[[edge]]
+semantic = "ResourceManager.loadSettings -> StringBuffer.<init>"
+java_caller = "s.d:()V"
+java_callee = "java/lang/StringBuffer.<init>:()V"
+adaptation = { reason = "Rust omits the retail player-count stdout diagnostic after preserving all three assignments and their exception order.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "ResourceManager.loadSettings -> StringBuffer.append(int)"
+java_caller = "s.d:()V"
+java_callee = "java/lang/StringBuffer.append:(I)Ljava/lang/StringBuffer;"
+adaptation = { reason = "Rust omits the retail player-count stdout diagnostic after preserving all three assignments and their exception order.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "ResourceManager.loadSettings -> StringBuffer.append(String)"
+java_caller = "s.d:()V"
+java_callee = "java/lang/StringBuffer.append:(Ljava/lang/String;)Ljava/lang/StringBuffer;"
+adaptation = { reason = "Rust omits the retail player-count stdout diagnostic after preserving all three assignments and their exception order.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "ResourceManager.loadSettings -> StringBuffer.toString"
+java_caller = "s.d:()V"
+java_callee = "java/lang/StringBuffer.toString:()Ljava/lang/String;"
+adaptation = { reason = "Rust omits the retail player-count stdout diagnostic after preserving all three assignments and their exception order.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "ResourceManager.replaceRecordStore -> StringBuffer.<init>"
+java_caller = "s.a:([BLjava/lang/String;)V"
+java_callee = "java/lang/StringBuffer.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-me/src/rms.rs"
+caller = "replace_record_store"
+callee = "there is no store{name}"
+
+[[edge]]
+semantic = "ResourceManager.replaceRecordStore -> StringBuffer.append(String)"
+java_caller = "s.a:([BLjava/lang/String;)V"
+java_callee = "java/lang/StringBuffer.append:(Ljava/lang/String;)Ljava/lang/StringBuffer;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-me/src/rms.rs"
+caller = "replace_record_store"
+callee = "there is no store{name}"
+
+[[edge]]
+semantic = "ResourceManager.replaceRecordStore -> StringBuffer.toString"
+java_caller = "s.a:([BLjava/lang/String;)V"
+java_callee = "java/lang/StringBuffer.toString:()Ljava/lang/String;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-me/src/rms.rs"
+caller = "replace_record_store"
+callee = "eprintln!("
+
+[[edge]]
+semantic = "World.createRuntimeObject -> StringBuffer.<init>"
+java_caller = "ah.a:(BBB)V"
+java_callee = "java/lang/StringBuffer.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object_guarded"
+callee = "let path = format!("
+
+[[edge]]
+semantic = "World.createRuntimeObject -> StringBuffer.append(int)"
+java_caller = "ah.a:(BBB)V"
+java_callee = "java/lang/StringBuffer.append:(I)Ljava/lang/StringBuffer;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object_guarded"
+callee = "object_model_paths, object_id as i32"
+
+[[edge]]
+semantic = "World.createRuntimeObject -> StringBuffer.append(String)"
+java_caller = "ah.a:(BBB)V"
+java_callee = "java/lang/StringBuffer.append:(Ljava/lang/String;)Ljava/lang/StringBuffer;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object_guarded"
+callee = "\"/{}\""
+
+[[edge]]
+semantic = "World.createRuntimeObject -> StringBuffer.toString"
+java_caller = "ah.a:(BBB)V"
+java_callee = "java/lang/StringBuffer.toString:()Ljava/lang/String;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object_guarded"
+callee = "let path = format!("
+
+[[edge]]
+semantic = "World.parseLevel -> StringBuffer.<init>"
+java_caller = "ah.b:(I)V"
+java_callee = "java/lang/StringBuffer.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "parse_level"
+callee = "format!(\"/l{location_id}\")"
+
+[[edge]]
+semantic = "World.parseLevel -> StringBuffer.append(int)"
+java_caller = "ah.b:(I)V"
+java_callee = "java/lang/StringBuffer.append:(I)Ljava/lang/StringBuffer;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "parse_level"
+callee = "format!(\"/l{location_id}\")"
+
+[[edge]]
+semantic = "World.parseLevel -> StringBuffer.append(String)"
+java_caller = "ah.b:(I)V"
+java_callee = "java/lang/StringBuffer.append:(Ljava/lang/String;)Ljava/lang/StringBuffer;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "parse_level"
+callee = "format!(\"/l{location_id}\")"
+
+[[edge]]
+semantic = "World.parseLevel -> StringBuffer.toString"
+java_caller = "ah.b:(I)V"
+java_callee = "java/lang/StringBuffer.toString:()Ljava/lang/String;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "parse_level"
+callee = "format!(\"/l{location_id}\")"

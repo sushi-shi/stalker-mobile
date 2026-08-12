@@ -1,0 +1,609 @@
+version = 1
+
+# Mutable copy-in/copy-out adapters are temporary second owners even though
+# they do not appear in a struct inventory. Scan every production Rust source
+# in the transliterated game and native host; immutable frame views remain
+# allowed.
+[mutable_copy_scan]
+roots = [
+  "transliteration/crates/stalker-game-xlat/src",
+  "transliteration/apps/stalker-xlat-runner/src",
+]
+
+# Catch renamed aggregate mirrors, not only historically known struct names.
+# An unregistered struct that repeats at least four fields and at least 60% of
+# its shape from one Java class is a second state owner unless reviewed here as
+# an immutable boundary representation.
+[aggregate_mirror_scan]
+minimum_fields = 4
+minimum_fraction = 0.6
+
+[[aggregate_mirror_scan.allow]]
+file = "transliteration/crates/stalker-game-xlat/src/save.rs"
+rust_struct = "SaveRecord"
+java_class = "GameState"
+reason = "A transient serialized RMS record, not a live mutable owner; load/save copy fields only at the persistence boundary."
+
+# Port-only aggregate snapshots that previously duplicated canonical Java
+# statics. Scan every production struct through syn so an unregistered mirror
+# cannot evade the canonical-root reverse scan merely by staying out of this
+# manifest.
+[forbidden_struct_scan]
+names = [
+  "CarouselInventories",
+  "CombatContext",
+  "EnemyData",
+  "EnemyState",
+  "FrameContext",
+  "GameplayDraw",
+  "GameplayHud",
+  "HudFrameInputs",
+  "HudGameState",
+  "HudMapView",
+  "HudWorldView",
+  "ListMenuWorld",
+  "LevelData",
+  "LoadContext",
+  "MenuTables",
+  "ParsedLevel",
+  "RadiationPlayerState",
+  "RenderInputs",
+  "SublevelData",
+  "SublevelRuntime",
+  "WorldUpdateState",
+]
+
+# Port-only event/replay types can mirror an entire Java method even when they
+# do not persist fields between frames. `MovementStep` previously delayed all
+# scene and state writes until after animateEnemyMovement had completed,
+# changing exception and side-effect order.
+[forbidden_type_scan]
+names = ["MovementStep", "MenuEffect", "LoadingEffect", "LoadStep", "RuntimeObjectCall"]
+
+# Complete structural correspondence roots. For each of the 667 reviewed Java
+# fields, the validator either finds one same-named field in these persistent
+# Rust structures or requires an explicit reviewed representation below.
+
+[[class]]
+java_class = "Application"
+roots = [
+  { file = "transliteration/crates/stalker-game-xlat/src/application.rs", rust_struct = "ApplicationState" },
+  { file = "transliteration/crates/stalker-game-xlat/src/application.rs", rust_struct = "Runtime" },
+]
+
+[[class]]
+java_class = "AudioManager"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/audio_manager.rs", rust_struct = "AudioManagerState" }]
+
+[[class]]
+java_class = "BitmapFont"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs", rust_struct = "BitmapFontState" }]
+
+[[class]]
+java_class = "CharacterModelFactory"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/character_model_factory.rs", rust_struct = "CharacterModelFactoryState" }]
+
+[[class]]
+java_class = "CharacterScreen"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs", rust_struct = "CharacterScreen" }]
+
+[[class]]
+java_class = "DebugScreen"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/debug_screen.rs", rust_struct = "DebugRegistry" }]
+
+[[class]]
+java_class = "EquipmentScreen"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs", rust_struct = "EquipmentScreen" }]
+
+[[class]]
+java_class = "FramedScreen"
+roots = [
+  { file = "transliteration/crates/stalker-game-xlat/src/screens.rs", rust_struct = "FramedScreen" },
+  { file = "transliteration/crates/stalker-game-xlat/src/screens.rs", rust_struct = "FramedScreenStatics" },
+]
+
+[[class]]
+java_class = "GameCanvas"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/game_canvas.rs", rust_struct = "GameCanvasState" }]
+
+[[class]]
+java_class = "GameState"
+roots = [
+  { file = "transliteration/crates/stalker-game-xlat/src/game_state_fields.rs", rust_struct = "GameStateFields" },
+  { file = "transliteration/crates/stalker-game-xlat/src/game_state.rs", rust_struct = "GameState" },
+]
+
+[[class]]
+java_class = "GameplayScreen"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/gameplay_screen.rs", rust_struct = "GameplayScreen" }]
+
+[[class]]
+java_class = "Hud"
+roots = [
+  { file = "transliteration/crates/stalker-game-xlat/src/hud.rs", rust_struct = "HudState" },
+  { file = "transliteration/crates/stalker-game-xlat/src/hud.rs", rust_struct = "HudTimingState" },
+  { file = "transliteration/crates/stalker-game-xlat/src/hud.rs", rust_struct = "DialogueHudState" },
+  { file = "transliteration/crates/stalker-game-xlat/src/hud.rs", rust_struct = "WeaponSprites" },
+  { file = "transliteration/crates/stalker-game-xlat/src/hud.rs", rust_struct = "HudRuntime" },
+]
+
+[[class]]
+java_class = "InformationScreen"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/screens.rs", rust_struct = "InformationScreen" }]
+
+[[class]]
+java_class = "InputState"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/input_state.rs", rust_struct = "InputState" }]
+
+[[class]]
+java_class = "IntervalTimer"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/interval_timer.rs", rust_struct = "IntervalTimer" }]
+
+[[class]]
+java_class = "InventoryController"
+roots = [
+  { file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs", rust_struct = "InventoryController" },
+  { file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs", rust_struct = "InventoryScreens" },
+]
+
+[[class]]
+java_class = "ItemCarousel"
+roots = [
+  { file = "transliteration/crates/stalker-game-xlat/src/item_carousel.rs", rust_struct = "ItemCarousel" },
+  { file = "transliteration/crates/stalker-game-xlat/src/item_carousel.rs", rust_struct = "CarouselStatics" },
+]
+
+[[class]]
+java_class = "ItemTransferScreen"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs", rust_struct = "ExchangeScreen" }]
+
+[[class]]
+java_class = "ListMenuScreen"
+roots = [
+  { file = "transliteration/crates/stalker-game-xlat/src/screen_state.rs", rust_struct = "ListMenuScreen" },
+  { file = "transliteration/crates/stalker-game-xlat/src/screens.rs", rust_struct = "ListMenuScreenState" },
+]
+
+[[class]]
+java_class = "LoadingScreen"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/loading_screen.rs", rust_struct = "LoadingScreen" }]
+
+[[class]]
+java_class = "MainMenuScreen"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs", rust_struct = "MainMenuScreen" }]
+
+[[class]]
+java_class = "PlatformUtil"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs", rust_struct = "PlatformUtilState" }]
+
+[[class]]
+java_class = "PlayerNameScreen"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/screen_state.rs", rust_struct = "PlayerNameScreen" }]
+
+[[class]]
+java_class = "ResourceManager"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs", rust_struct = "ResourceManagerState" }]
+
+[[class]]
+java_class = "SaveSlotScreen"
+roots = []
+
+[[class]]
+java_class = "ScrollableTextScreen"
+roots = [
+  { file = "transliteration/crates/stalker-game-xlat/src/scrollable_text.rs", rust_struct = "ScrollableTextScreen" },
+  { file = "transliteration/crates/stalker-game-xlat/src/scrollable_text.rs", rust_struct = "ScrollableTextGlobals" },
+]
+
+[[class]]
+java_class = "SettingsScreen"
+roots = []
+
+[[class]]
+java_class = "TradeScreen"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs", rust_struct = "ExchangeScreen" }]
+
+[[class]]
+java_class = "UiLayout"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/ui_layout.rs", rust_struct = "UiLayoutState" }]
+
+[[class]]
+java_class = "World"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/world_state.rs", rust_struct = "World" }]
+
+[[class]]
+java_class = "Z1MeshLoader"
+roots = [{ file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs", rust_struct = "Z1MeshLoaderState" }]
+
+[[exception]]
+java_class = "Application"
+kind = "threaded"
+fields = ["display"]
+reason = "MIDP Display is a host capability passed to screen/audio operations, not stored game state."
+
+[[exception]]
+java_class = "Application"
+kind = "container"
+fields = [
+  "gameplayScreen",
+  "informationScreen",
+  "instance",
+  "inventoryController",
+  "listMenuScreen",
+  "loadingScreen",
+  "mainMenuScreen",
+  "playerNameScreen",
+  "saveSlotScreen",
+  "settingsScreen",
+]
+reason = "Java object references are the Runtime container's embedded screen values or a ScreenRef enum tag."
+
+[[exception]]
+java_class = "AudioManager"
+kind = "aggregate"
+fields = ["players"]
+rust_fields = ["player_present"]
+reason = "MMAPI Player objects live in stalker-me's one session arena; AudioManagerState retains their Java-observable nullness while ordered commands borrow that arena synchronously."
+
+[[exception]]
+java_class = "BitmapFont"
+kind = "aggregate"
+fields = ["fontAtlases"]
+reason = "Each Image reference is represented by the paired atlas-loaded flag and reconstructed PNG bytes."
+
+[[exception]]
+java_class = "DebugScreen"
+kind = "aggregate"
+fields = ["debugFont", "debuggerCount", "debuggers", "fontHeight", "rowHeight", "selectedDebuggerIndex", "title"]
+rust_fields = ["selected_index"]
+reason = "The static registry and per-instance records are normalized into DebugRegistry vectors; count and font metrics are derived."
+
+[[exception]]
+java_class = "EquipmentScreen"
+kind = "container"
+fields = ["inventoryController", "itemCarousel", "itemDescriptionScreen"]
+reason = "InventoryScreens owns the shared controller, player carousel, and description panel once instead of duplicating references per screen."
+
+[[exception]]
+java_class = "GameCanvas"
+kind = "threaded"
+fields = ["currentGraphics"]
+reason = "The current Graphics target is a frame-local render capability."
+
+[[exception]]
+java_class = "GameCanvas"
+kind = "container"
+fields = ["instance"]
+reason = "The unique canvas is embedded directly in Application Runtime."
+
+[[exception]]
+java_class = "GameState"
+kind = "aggregate"
+fields = [
+  "chainArmorJacketStats",
+  "ecologistSsp99Stats",
+  "leatherJacketStats",
+  "mercenaryOverallsStats",
+  "sevaFlakJacketStats",
+  "stalkerOverallsStats",
+]
+reason = "Six raw short arrays are represented by typed ArmorStats records with the same four values."
+
+[[exception]]
+java_class = "GameState"
+kind = "derived"
+fields = [
+  "belomorDialogueChoiceLayoutsByPhase",
+  "capDialogueChoiceLayoutsByPhase",
+  "cowardDialogueChoiceLayoutsByPhase",
+  "fenceDialogueChoiceLayoutsByPhase",
+  "galoshDialogueChoiceLayoutsByPhase",
+  "ghostDialogueChoiceLayoutsByPhase",
+  "gutalinDialogueChoiceLayoutsByPhase",
+  "hoseDialogueChoiceLayoutsByPhase",
+  "kainazovskiyDialogueChoiceLayoutsByPhase",
+  "koboldDialogueChoiceLayoutsByPhase",
+  "manikovskiyDialogueChoiceLayoutsByPhase",
+  "moleDialogueChoiceLayoutsByPhase",
+  "muzzleDialogueChoiceLayoutsByPhase",
+  "parentDialogueChoiceLayoutsByPhase",
+  "radioDialogueChoiceLayoutsByPhase",
+  "rustyDialogueChoiceLayoutsByPhase",
+  "whistlerDialogueChoiceLayoutsByPhase",
+  "wonkDialogueChoiceLayoutsByPhase",
+]
+reason = "Each Java byte[][] owns only its outer array and aliases the separately named static phase rows. Rust keeps those phase Vecs as the sole owners and derives borrowed outer views at each read, so the rows cannot diverge into copied mutable mirrors."
+
+[[exception]]
+java_class = "Hud"
+kind = "aggregate"
+fields = [
+  "aimReticleSprites",
+  "damageOverlayImage",
+  "hudFrameImage",
+  "interactionLockImage",
+  "muzzleFlashImage",
+  "radiationIconImage",
+  "weaponSprites",
+]
+reason = "LCDUI Image references are represented by loaded flags, labels, extents, and the WeaponSprites aggregate."
+
+[[exception]]
+java_class = "Hud"
+kind = "aggregate"
+fields = [
+  "dialogueOptionsAutoScrollTicks",
+  "dialogueOptionsBottomY",
+  "dialogueOptionsScrollOffset",
+  "dialogueOptionsTopY",
+  "dialogueOverflowLatched",
+  "dialogueTextLines",
+  "dialogueTitleDrawY",
+  "dialogueTitleLastStepAt",
+  "dialogueTitleScrollOffset",
+  "dialogueTitleScrollStartedAt",
+  "previousDialogueOption",
+]
+reason = "DialogueHudState owns the same cache and scroll fields with the redundant dialogue prefix removed."
+
+[[exception]]
+java_class = "Hud"
+kind = "threaded"
+fields = ["graphics"]
+reason = "Graphics is supplied only for the duration of a render call."
+
+[[exception]]
+java_class = "Hud"
+kind = "constant"
+fields = ["mapLabelWidth", "viewportHeight", "viewportWidth"]
+reason = "These final class-initializer dimensions are canonical module constants."
+
+[[exception]]
+java_class = "Hud"
+kind = "aggregate"
+fields = [
+  "mapLocation0Position",
+  "mapLocation1Position",
+  "mapLocation2Position",
+  "mapLocation3Position",
+  "mapLocation4Position",
+  "mapLocation5Position",
+  "mapLocation6Position",
+  "mapLocation7Position",
+  "mapLocation8Position",
+  "mapLocation9Position",
+  "mapLocation10Position",
+  "mapLocation11Position",
+  "mapLocation12Position",
+  "mapLocation13Position",
+  "mapLocation14Position",
+  "mapLocation15Position",
+  "mapLocation16Position",
+]
+reason = "The seventeen aliased int[2] references are one indexed map_location_positions vector."
+
+[[exception]]
+java_class = "InformationScreen"
+kind = "constant"
+fields = ["creditsLineTextIds"]
+reason = "The immutable credits text IDs are a module table."
+
+[[exception]]
+java_class = "InventoryController"
+kind = "aggregate"
+fields = ["activeScreen"]
+reason = "The active child reference is represented by the active_child enum tag."
+
+[[exception]]
+java_class = "InventoryController"
+kind = "constant"
+fields = ["screensByContext"]
+reason = "The immutable eight-child routing array is CHILD_BY_CONTEXT."
+
+[[exception]]
+java_class = "ItemTransferScreen"
+kind = "container"
+fields = ["inventoryController"]
+reason = "InventoryScreens owns the shared controller once."
+
+[[exception]]
+java_class = "TradeScreen"
+kind = "container"
+fields = ["inventoryController"]
+reason = "InventoryScreens owns the shared controller once."
+
+[[exception]]
+java_class = "ListMenuScreen"
+kind = "threaded"
+fields = ["currentGraphics"]
+reason = "Graphics is supplied only for the duration of a render call."
+
+[[exception]]
+java_class = "ListMenuScreen"
+kind = "constant"
+fields = [
+  "itemDestinationContextsByActivationContext",
+  "itemDestinationScreensByActivationContext",
+  "itemTextIdsByActivationContext",
+  "pauseMenuItemDestinationContexts",
+  "pauseMenuItemDestinationScreens",
+  "pauseMenuItemTextIds",
+  "settingsItemDestinationContexts",
+  "settingsItemDestinationScreens",
+  "settingsItemTextIds",
+]
+reason = "Immutable menu routing arrays are canonical constructor/table functions."
+
+[[exception]]
+java_class = "LoadingScreen"
+kind = "host"
+fields = ["minimumSplashDeadlineTimer"]
+reason = "The splash deadline is evaluated against the injected host clock."
+
+[[exception]]
+java_class = "LoadingScreen"
+kind = "constant"
+fields = [
+  "resourceActionByActivationContext",
+  "returnContextByActivationContext",
+  "screenModeByActivationContext",
+]
+reason = "Immutable activation routing arrays are canonical module tables."
+
+[[exception]]
+java_class = "LoadingScreen"
+kind = "aggregate"
+fields = ["startupSplashImage"]
+reason = "The splash Image reference is represented by its loaded label in the screen state."
+
+[[exception]]
+java_class = "MainMenuScreen"
+kind = "constant"
+fields = ["contextsWithProfiles", "contextsWithoutProfiles", "logicalHeight", "logicalWidth"]
+reason = "The two immutable route arrays and logical canvas dimensions are module constants."
+
+[[exception]]
+java_class = "MainMenuScreen"
+kind = "aggregate"
+fields = ["activeDestinationScreens", "activeDestinationContexts"]
+rust_fields = ["active_destination_variant"]
+reason = "Both private Java fields alias the same one of two canonical route-array families on every executable path. Rust stores that family identity once and resolves both immutable arrays at the read; None preserves the constructor's null screen reference while the context accessor derives its with-profile constructor default."
+
+[[exception]]
+java_class = "UiLayout"
+kind = "aggregate"
+fields = ["currentMainMenuTextIds"]
+rust_fields = ["current_main_menu_text_table"]
+reason = "Java's mutable field aliases one of two immutable menu-text arrays. Rust stores that reference identity as a nullable table tag and resolves the canonical array at each read, avoiding a third copied Vec mirror."
+
+[[exception]]
+java_class = "UiLayout"
+kind = "aggregate"
+fields = ["mainMenuScreen", "mainMenuScreenAlias"]
+rust_fields = ["main_menu_screen"]
+reason = "Application assigns mainMenuScreenAlias directly from mainMenuScreen and never writes either reference again. Rust stores the one observable object identity and derives the alias at reads instead of inventing a second ScreenRef slot or enum identity."
+
+[[exception]]
+java_class = "UiLayout"
+kind = "constant"
+fields = [
+  "uiLineHeight",
+  "menuTextBandHeight",
+  "menuTransitionClipHeight",
+  "menuTransitionClipTopY",
+  "menuCenterX",
+  "menuBaselineY",
+  "listRowHeight",
+]
+reason = "UiLayout.<clinit> is the only writer in the complete program: it derives these seven geometry values before any read can observe the class, and no later Java body mutates them. Rust exposes the exact dependency expressions from one canonical constant owner rather than retaining mutable state plus subsystem-local copies."
+
+[[exception]]
+java_class = "PlatformUtil"
+kind = "threaded"
+fields = ["packedPngInput"]
+reason = "The bootstrap stream is threaded through packed-PNG decoding and cannot outlive the parse."
+
+[[exception]]
+java_class = "PlatformUtil"
+kind = "constant"
+fields = ["sineAnglesDegrees", "sineValues"]
+reason = "The immutable trigonometry lookup tables are canonical module constants."
+
+[[exception]]
+java_class = "PlayerNameScreen"
+kind = "constant"
+fields = ["glyphRowStride"]
+reason = "The five-column glyph stride is a module constant."
+
+[[exception]]
+java_class = "SaveSlotScreen"
+kind = "aggregate"
+fields = ["profileNames"]
+reason = "The live SaveSlot ListMenuScreenState stores profile names in its SaveSlot extra variant."
+
+[[exception]]
+java_class = "ScrollableTextScreen"
+kind = "derived"
+fields = ["wrappedLinesScratch"]
+reason = "This temporary wrapping Vector is local to layout; only its resulting lines and count persist."
+
+[[exception]]
+java_class = "SettingsScreen"
+kind = "aggregate"
+fields = ["settingValues"]
+reason = "The live Settings ListMenuScreenState stores values in its Settings extra variant."
+
+[[exception]]
+java_class = "World"
+kind = "aggregate"
+fields = ["graphics3D"]
+reason = "The JSR-184 singleton handle is graphics3d; the spelling differs only for the numeric acronym."
+
+[[exception]]
+java_class = "World"
+kind = "aggregate"
+fields = ["previousWorldMode", "worldMode"]
+reason = "Serialized short mode codes are represented by the checked WorldMode enum. The original previousWorldMode descriptor is primitive short, so Rust initializes it to code 0/LOAD_LOCATION rather than inventing a nullable state."
+
+# Long-lived Rust roots must not duplicate these Java statics. Frame-local
+# immutable views are deliberately outside this list: they are derived at the
+# read and cannot become a second source of truth between frames.
+
+[[owner]]
+java_class = "World"
+file = "transliteration/crates/stalker-game-xlat/src/world_state.rs"
+rust_struct = "World"
+fields = [
+  "simulation_paused",
+  "world_mode",
+  "aim_yaw_degrees",
+  "aim_pitch_degrees",
+  "aim_snap_active",
+  "frame_delta_millis",
+  "elapsed_real_time_millis",
+  "simulation_time_millis",
+  "last_wall_clock_millis",
+  "weapon_recoil_active",
+  "target_lock_icon_visible",
+]
+forbid = [
+  { file = "transliteration/crates/stalker-game-xlat/src/application.rs", rust_struct = "Runtime" },
+  { file = "transliteration/crates/stalker-game-xlat/src/hud.rs", rust_struct = "HudState" },
+  { file = "transliteration/crates/stalker-game-xlat/src/hud.rs", rust_struct = "HudRuntime" },
+  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", rust_struct = "Session" },
+]
+
+[[owner]]
+java_class = "GameState"
+file = "transliteration/crates/stalker-game-xlat/src/game_state_fields.rs"
+rust_struct = "GameStateFields"
+fields = [
+  "map_available",
+  "available_map_location_count",
+  "available_map_location_text_ids",
+  "dialogue_text_ids",
+  "muzzle_flash_pending",
+  "weapon_reload_animation_active",
+  "weapon_switch_animation_active",
+]
+forbid = [
+  { file = "transliteration/crates/stalker-game-xlat/src/application.rs", rust_struct = "Runtime" },
+  { file = "transliteration/crates/stalker-game-xlat/src/hud.rs", rust_struct = "HudState" },
+  { file = "transliteration/crates/stalker-game-xlat/src/hud.rs", rust_struct = "HudRuntime" },
+  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", rust_struct = "Session" },
+]
+
+[[owner]]
+java_class = "Hud"
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+rust_struct = "HudState"
+fields = [
+  "interaction_lock_visible",
+  "damage_overlay_active",
+  "damage_overlay_until",
+]
+forbid = [
+  { file = "transliteration/crates/stalker-game-xlat/src/game_state_fields.rs", rust_struct = "GameStateFields" },
+  { file = "transliteration/crates/stalker-game-xlat/src/world_state.rs", rust_struct = "World" },
+  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", rust_struct = "Session" },
+]

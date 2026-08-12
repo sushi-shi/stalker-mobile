@@ -1,0 +1,37 @@
+# Route: main-menu -- the whole carousel, one shot per entry, plus the wrap.
+#
+# `UiLayout.mainMenuTextIdsWithoutLoad` is the seven-entry table a fresh install
+# selects, but only **six** rows are shown: NEW GAME, SETTINGS, HELP, ABOUT,
+# PLAY MORE GAMES, EXIT. The CONTINUE entry is in the table and not on screen
+# without a profile, which is why the seventh RIGHT below wraps back to the
+# first row rather than reaching a seventh.
+#
+# The carousel refuses a second move until its scroll animation settles, so each
+# step gets a generous settle on both sides.
+#
+# Cost: about 25 s.
+
+# The port models the two paints requested by LoadingScreen's constructor and
+# first render explicitly; the emulator performs both asynchronously during
+# the wall-clock wait.
+wait 6000 frames=5
+tap SOFT1 60 2000 frames=1 settle_frames=8
+shot menu-row-0-new-game layer=2d
+
+tap RIGHT 60 900 frames=1 settle_frames=40
+shot menu-row-1-settings layer=2d
+tap RIGHT 60 900 frames=1 settle_frames=40
+shot menu-row-2-help layer=2d
+tap RIGHT 60 900 frames=1 settle_frames=40
+shot menu-row-3-about layer=2d
+tap RIGHT 60 900 frames=1 settle_frames=40
+shot menu-row-4-play-more-games layer=2d
+tap RIGHT 60 900 frames=1 settle_frames=40
+shot menu-row-5-exit layer=2d
+
+# One more step must come back round to the first row. Six LEFT steps from there
+# must return to EXIT, so the two shots below pin the wrap in both directions.
+tap RIGHT 60 900 frames=1 settle_frames=40
+shot menu-wrapped-forward layer=2d same-as=menu-row-0-new-game
+tap LEFT 60 900 frames=1 settle_frames=40
+shot menu-wrapped-backward layer=2d same-as=menu-row-5-exit

@@ -1,0 +1,291 @@
+scenario = "hud-render-production"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 27
+sequence_count = 2
+
+# Complete direct call inventory for the original N70 `Hud.render` bytecode.
+# The body itself is exhaustively AST-crosswalked; this manifest proves every
+# branch still reaches its live Rust implementation and preserves the two
+# operation orders that cannot be inferred from reachability alone.
+
+[[edge]]
+semantic = "Hud.render -> Hud.drawAimReticleAndTargetName"
+java_caller = "x.h:()V"
+java_callee = "x.b:(B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "render_calls"
+callee = "draw_aim_reticle_and_target_name("
+
+[[edge]]
+semantic = "Hud.render -> Hud.drawBottomHud"
+java_caller = "x.h:()V"
+java_callee = "x.k:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "render_calls"
+callee = "draw_bottom_hud("
+
+[[edge]]
+semantic = "Hud.render -> Hud.drawDeathScreen"
+java_caller = "x.h:()V"
+java_callee = "x.s:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "render_calls"
+callee = "draw_death_screen(font, calls)"
+
+[[edge]]
+semantic = "Hud.render -> Hud.drawHealthAndDamageOverlay"
+java_caller = "x.h:()V"
+java_callee = "x.a:(Z)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "render_calls"
+callee = "draw_health_and_damage_overlay("
+
+[[edge]]
+semantic = "Hud.render -> Hud.drawInteractionLock"
+java_caller = "x.h:()V"
+java_callee = "x.i:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "render_calls"
+callee = "draw_interaction_lock(calls, &hud.state, world)"
+
+[[edge]]
+semantic = "Hud.render -> Hud.drawLoadingScreen"
+java_caller = "x.h:()V"
+java_callee = "x.t:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "render_calls"
+callee = "draw_loading_screen(font, calls)"
+
+[[edge]]
+semantic = "Hud.render -> Hud.drawMoneyNotification"
+java_caller = "x.h:()V"
+java_callee = "x.v:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "render_calls"
+callee = "draw_money_notification("
+
+[[edge]]
+semantic = "Hud.render -> Hud.drawOpeningNarrative"
+java_caller = "x.h:()V"
+java_callee = "x.u:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "render_calls"
+callee = "draw_opening_narrative("
+
+[[edge]]
+semantic = "Hud.render -> Hud.drawRadiationBar"
+java_caller = "x.h:()V"
+java_callee = "x.j:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "render_calls"
+callee = "draw_radiation_bar("
+
+[[edge]]
+semantic = "Hud.render -> Hud.drawSoftKeys"
+java_caller = "x.h:()V"
+java_callee = "x.a:(IIIZ)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "render_calls"
+callee = "draw_soft_keys("
+
+[[edge]]
+semantic = "Hud.render -> Hud.drawToBeContinuedScreen"
+java_caller = "x.h:()V"
+java_callee = "x.r:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "render_calls"
+callee = "draw_to_be_continued_screen(font, calls)"
+
+[[edge]]
+semantic = "Hud.render -> Hud.drawWeaponAndMuzzleFlash"
+java_caller = "x.h:()V"
+java_callee = "x.a:(B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "render_calls"
+callee = "draw_weapon_and_muzzle_flash("
+
+[[edge]]
+semantic = "Hud.render -> Hud.drawWorldMap"
+java_caller = "x.h:()V"
+java_callee = "x.o:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "render_calls"
+callee = "draw_world_map_frame("
+
+[[edge]]
+semantic = "Hud.render -> World.findNearbyDialogueTrigger"
+java_caller = "x.h:()V"
+java_callee = "ah.c:()Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "render_calls"
+callee = "crate::world_updates::find_nearby_dialogue_trigger(world)?"
+
+[[edge]]
+semantic = "Hud.render -> World.findNearbyUsableSublevelConnection"
+java_caller = "x.h:()V"
+java_callee = "ah.b:()Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "render_calls"
+callee = "crate::world_updates::find_nearby_usable_sublevel_connection(world, game_state)"
+
+[[edge]]
+semantic = "Hud.drawAimReticleAndTargetName -> BitmapFont.drawText"
+java_caller = "x.b:(B)V"
+java_callee = "h.a:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_aim_reticle_and_target_name"
+callee = "bitmap_font::draw_text("
+
+[[edge]]
+semantic = "Hud.drawAimReticleAndTargetName -> BitmapFont.fontHeight"
+java_caller = "x.b:(B)V"
+java_callee = "h.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_aim_reticle_and_target_name"
+callee = "bitmap_font::font_height(font, 0)"
+
+[[edge]]
+semantic = "Hud.drawAimReticleAndTargetName -> BitmapFont.measureTextWithCellSpacing"
+java_caller = "x.b:(B)V"
+java_callee = "h.b:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_aim_reticle_and_target_name"
+callee = "bitmap_font::measure_text_with_cell_spacing("
+
+[[edge]]
+semantic = "Hud.drawAimReticleAndTargetName -> Hud.dialogueSpeakerTextId"
+java_caller = "x.b:(B)V"
+java_callee = "x.a:(S)S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_aim_reticle_and_target_name"
+callee = "dialogue_speaker_text_id(trigger_speaker_id)"
+
+[[edge]]
+semantic = "Hud.drawAimReticleAndTargetName -> World.findNearbyDialogueTrigger"
+java_caller = "x.b:(B)V"
+java_callee = "ah.c:()Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_aim_reticle_and_target_name"
+callee = "crate::world_updates::find_nearby_dialogue_trigger(world)?"
+
+[[edge]]
+semantic = "Hud.drawAimReticleAndTargetName -> World.getDialogueTriggerCode"
+java_caller = "x.b:(B)V"
+java_callee = "ah.a:(B)S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_aim_reticle_and_target_name"
+callee = "crate::world_updates::get_dialogue_trigger_code("
+
+[[edge]]
+semantic = "Hud.drawBottomHud -> BitmapFont.drawText"
+java_caller = "x.k:()V"
+java_callee = "h.a:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_bottom_hud"
+callee = "bitmap_font::draw_text("
+
+[[edge]]
+semantic = "Hud.drawBottomHud -> BitmapFont.drawUnsignedInteger"
+java_caller = "x.k:()V"
+java_callee = "h.b:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_bottom_hud"
+callee = "bitmap_font::draw_unsigned_integer("
+
+[[edge]]
+semantic = "Hud.drawBottomHud -> BitmapFont.fontHeight"
+java_caller = "x.k:()V"
+java_callee = "h.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_bottom_hud"
+callee = "bitmap_font::font_height(font, 1)"
+
+[[edge]]
+semantic = "Hud.drawBottomHud -> BitmapFont.measureTextWithCellSpacing"
+java_caller = "x.k:()V"
+java_callee = "h.b:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_bottom_hud"
+callee = "bitmap_font::measure_text_with_cell_spacing(font, 1, 377)"
+
+[[edge]]
+semantic = "Hud.drawBottomHud -> Hud.drawSoftKeys"
+java_caller = "x.k:()V"
+java_callee = "x.a:(IIIZ)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_bottom_hud"
+callee = "draw_soft_keys("
+
+[[edge]]
+semantic = "Hud.drawBottomHud -> ResourceManager.compositeHeight"
+java_caller = "x.k:()V"
+java_callee = "s.d:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_bottom_hud"
+callee = "resource_manager::composite_height("
+
+[[rust_sequence]]
+semantic = "Hud.render special-branch priority"
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "render_calls"
+callees = [
+  "WorldMode::LoadLocation",
+  "WorldMode::FinalizeSublevelConnection",
+  "WorldMode::LoadRequested",
+  "WorldMode::OpeningNarrative",
+  "game_state.fields.ending_cutscene_active",
+  "WorldMode::Ending",
+  "WorldMode::Death",
+  "WorldMode::WorldMap",
+  "WorldMode::Dialogue",
+]
+
+[[rust_sequence]]
+semantic = "Hud.render gameplay-overlay operation order"
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "render_calls"
+callees = [
+  "if !world.third_person_transition_active",
+  "if game_state.fields.weapon_zoom_active",
+  "&hud.sprites, 2, world",
+  "draw_weapon_and_muzzle_flash(",
+  "crate::world_updates::find_nearby_dialogue_trigger(world)?",
+  "crate::world_updates::find_nearby_usable_sublevel_connection(world, game_state)",
+  "&hud.sprites, 0, world",
+  "hud.state.interaction_lock_visible",
+  "draw_interaction_lock(calls, &hud.state, world)",
+  "&hud.sprites, 1, world",
+  "draw_bottom_hud(",
+  "draw_health_and_damage_overlay(",
+  "game_state.fields.anti_radiation_protection_active",
+  "draw_radiation_bar(",
+  "hud.timing.money_notification_active",
+  "draw_money_notification(",
+]

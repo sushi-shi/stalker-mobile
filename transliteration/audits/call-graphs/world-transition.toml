@@ -1,0 +1,226 @@
+scenario = "world-transition"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 18
+sequence_count = 3
+
+# Complete reviewed direct-call tranche for section transitions, the ending
+# camera, and timed-mode teardown.  This path deliberately crosses the native
+# adapter where Java called LCDUI, MMAPI, or archive-backed resource code.
+# The unload edge is fallible: Java lets it escape GameplayScreen and be caught
+# by updateAndRenderFrame, so the Rust path must propagate it before queuing the
+# later menu operations.
+
+[[edge]]
+semantic = "GameplayScreen.unloadGameplayAndReturnToMenu -> World.unloadWorld"
+java_caller = "aa.b:()V"
+java_callee = "ah.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "return_gameplay_to_menu"
+callee = "unload_world(world)?"
+
+[[edge]]
+semantic = "GameplayScreen.unloadGameplayAndReturnToMenu -> ResourceManager.loadInitialUiImages"
+java_caller = "aa.b:()V"
+java_callee = "s.f:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "return_gameplay_to_menu"
+callee = "Effect::LoadInitialUiImages"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "perform_world_effects"
+callee = "resource_manager::load_initial_ui_images("
+
+[[edge]]
+semantic = "GameplayScreen.unloadGameplayAndReturnToMenu -> Application.showScreen"
+java_caller = "aa.b:()V"
+java_callee = "Main.a:(Lj;B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "return_gameplay_to_menu"
+callee = "Effect::ShowMainMenuWithMusic"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "perform_world_effects"
+callee = "application::show_screen("
+
+[[edge]]
+semantic = "GameplayScreen.unloadGameplayAndReturnToMenu -> Application.requestRepaint"
+java_caller = "aa.b:()V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "return_gameplay_to_menu"
+callee = "Effect::RequestRepaint"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "perform_world_effects"
+callee = "application::request_repaint(&mut self.runtime)"
+
+[[edge]]
+semantic = "World.returnGameplayToMenu -> GameplayScreen.unloadGameplayAndReturnToMenu"
+java_caller = "ah.z:()V"
+java_callee = "aa.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "return_gameplay_to_menu"
+callee = "unload_world(world)?"
+
+[[edge]]
+semantic = "World.expireTimedWorldMode -> World.returnGameplayToMenu"
+java_caller = "ah.y:()V"
+java_callee = "ah.z:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "expire_timed_world_mode"
+callee = "return_gameplay_to_menu(world)?"
+
+[[edge]]
+semantic = "World.advanceWorldMode -> World.finishSublevelConnection"
+java_caller = "ah.B:()V"
+java_callee = "ah.N:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "advance_world_mode"
+callee = "finish_sublevel_connection(world, runtime.interaction_lock_visible())?"
+
+[[edge]]
+semantic = "World.advanceWorldMode -> World.instantiateSublevelRuntime"
+java_caller = "ah.B:()V"
+java_callee = "ah.c:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "advance_world_mode"
+callee = "runtime.instantiate_sublevel_runtime(world, sublevel)?"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "instantiate_sublevel_runtime"
+callee = "world_runtime::instantiate_sublevel_runtime("
+
+[[edge]]
+semantic = "World.advanceWorldMode -> World.setTimedWorldMode"
+java_caller = "ah.B:()V"
+java_callee = "ah.a:(SI)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "advance_world_mode"
+callee = "set_timed_world_mode(world, WorldMode::Death, 3000)"
+
+[[edge]]
+semantic = "World.advanceWorldMode -> World.setWorldMode"
+java_caller = "ah.B:()V"
+java_callee = "ah.a:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "advance_world_mode"
+callee = "set_world_mode_code_with_runtime("
+
+[[edge]]
+semantic = "World.animateSublevelConnection -> World.finishSublevelConnection"
+java_caller = "ah.a:(Ljavax/microedition/m3g/Node;)V"
+java_callee = "ah.N:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "animate_sublevel_connection"
+callee = "finish_sublevel_connection(world, interaction_lock_visible)?"
+
+[[edge]]
+semantic = "World.animateSublevelConnection -> World.applyCameraBob"
+java_caller = "ah.a:(Ljavax/microedition/m3g/Node;)V"
+java_callee = "ah.H:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "animate_sublevel_connection"
+callee = "crate::world_camera::apply_camera_bob(world)?"
+
+[[edge]]
+semantic = "World.animateSublevelConnection -> AudioManager.play"
+java_caller = "ah.a:(Ljavax/microedition/m3g/Node;)V"
+java_callee = "v.a:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "animate_sublevel_connection"
+callee = "Effect::PlayFootstep"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "perform_world_effects"
+callee = "stalker_game_xlat::audio_manager::play("
+
+[[edge]]
+semantic = "World.updateCameraAndEndingCutscene -> World.animateSublevelConnection"
+java_caller = "ah.M:()V"
+java_callee = "ah.a:(Ljavax/microedition/m3g/Node;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_camera_and_ending_cutscene_inner"
+callee = "animate_sublevel_connection(world, node, interaction_lock_visible)?"
+
+[[edge]]
+semantic = "World.updateCameraAndEndingCutscene -> World.setCameraPosition"
+java_caller = "ah.M:()V"
+java_callee = "ah.a:(FFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_camera_and_ending_cutscene_inner"
+callee = ".set_translation(camera, camera_x, camera_y, camera_z)"
+
+[[edge]]
+semantic = "World.finishSublevelConnection -> World.releaseCurrentSublevelRuntime"
+java_caller = "ah.N:()V"
+java_callee = "ah.m:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "finish_sublevel_connection"
+callee = "release_current_sublevel_runtime(world)"
+
+[[edge]]
+semantic = "World.finishSublevelConnection -> World.resetActiveSublevelState"
+java_caller = "ah.N:()V"
+java_callee = "ah.r:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "finish_sublevel_connection"
+callee = "reset_active_sublevel_state(world, interaction_lock_visible)?"
+
+[[edge]]
+semantic = "World.finishSublevelConnection -> World.setWorldMode"
+java_caller = "ah.N:()V"
+java_callee = "ah.a:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "finish_sublevel_connection"
+callee = "set_world_mode_code(world, 13, 0)"
+
+[[rust_sequence]]
+semantic = "Gameplay teardown preserves unload, initial UI load, main-menu route, then repaint order"
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "return_gameplay_to_menu"
+callees = [
+  "unload_world(world)?",
+  "Effect::LoadInitialUiImages",
+  "Effect::ShowMainMenuWithMusic",
+  "Effect::RequestRepaint",
+]
+
+[[rust_sequence]]
+semantic = "World.finishSublevelConnection releases the old section before reset and mode 13"
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "finish_sublevel_connection"
+callees = [
+  "release_current_sublevel_runtime(world)",
+  "reset_active_sublevel_state(world, interaction_lock_visible)?",
+  "set_world_mode_code(world, 13, 0)",
+]
+
+[[rust_sequence]]
+semantic = "World.advanceWorldMode finalizes a section in Java call order"
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "advance_world_mode"
+callees = [
+  "runtime.instantiate_sublevel_runtime(world, sublevel)?",
+  "runtime.finish_texture_cache_pass(world)?",
+  "runtime.load_sublevel_runtime(world, world.current_sublevel_id)?",
+  "set_world_mode_code_with_runtime(world, 2, runtime)?",
+  "runtime.begin_ending_cutscene(world)?",
+]

@@ -4,6 +4,11 @@ All inspected payloads are Qplaze `Stalker` 1.1.0 Java ME builds compiled as
 class format 45.3. Resolution labels below describe the intended device canvas,
 inferred from the target model and full-screen resources.
 
+This document is the taxonomy of *what the builds are*. `VARIATION.md` covers
+*how they differ* — the device/language/lineage axes and what varies along each.
+The canvas each build actually draws is recorded per archive in
+`java/reconstruction/builds.toml`; it is not always the handset screen listed here.
+
 ## Lineage A: Nokia/JSR-184 M3G (35 classes)
 
 This is the most useful lineage for the port. Every build contains three M3G
@@ -92,5 +97,5 @@ Recommended reference: `Stalker_en_lgc1100.jar`.
   `Stalker_ru_motrazrv3x.jar` (SHA-256
   `6aa10a76569a0b0f7cfa9ff8dd54cd0e28039f69bdfd442befc62fba09d995f6`).
 
-Run `tools/classify.py` to regenerate a machine-readable inventory from the
+Run `tools/corpus/classify.py` to regenerate a machine-readable inventory from the
 current workspace.

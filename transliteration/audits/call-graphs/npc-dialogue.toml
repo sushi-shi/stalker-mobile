@@ -1,0 +1,357 @@
+scenario = "npc-dialogue"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 30
+forbidden_count = 1
+
+# Each entry starts with an edge read directly from the original N70 bytecode
+# (`_reference/java-symbols.sqlite3`). `rust` is the production-path edge or
+# adapter chain that must preserve the same semantic reachability. Adapter
+# events are explicit: they are part of the Rust graph, never silently elided.
+
+# The retail frame has no call that invents an exception from the world-mode
+# enum. `frame_faults_without_world` is an oracle-fixture model for a deliberately
+# uninitialised GameState; calling it from native production made every real
+# dialogue frame abandon the HUD while all positive dialogue edges remained
+# correct and reachable.
+[[forbidden_rust]]
+semantic = "native production must not infer an oracle-fixture fault from DIALOGUE"
+glob = "transliteration/apps/stalker-xlat-runner/src/**/*.rs"
+callee = "frame_faults_without_world"
+
+[[edge]]
+semantic = "GameplayScreen.updateAndRenderFrame -> GameState.update"
+java_caller = "aa.c:()V"
+java_callee = "g.c:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "gameplay_frame"
+callee = "gameplay_input::update("
+
+[[edge]]
+semantic = "GameState.update -> GameState.handleGameplayInput"
+java_caller = "g.c:()V"
+java_callee = "g.l:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "update"
+callee = "handle_gameplay_input("
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> GameState.dispatchWorldEntityInteraction"
+java_caller = "g.l:()V"
+java_callee = "g.g:(B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "dialogue::dispatch_world_entity_interaction("
+
+[[edge]]
+semantic = "GameState.dispatchWorldEntityInteraction -> GameState.beginDialogue"
+java_caller = "g.g:(B)V"
+java_callee = "g.a:(SB)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "dispatch_world_entity_interaction"
+callee = "begin_dialogue("
+
+[[edge]]
+semantic = "GameState.beginDialogue -> Hud.initializeDialogueTextCache"
+java_caller = "g.a:(SB)V"
+java_callee = "x.c:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "begin_dialogue"
+callee = "GameplayInputEffect::BeginDialogueHud"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "hud::initialize_dialogue_text_cache("
+
+[[edge]]
+semantic = "GameState.beginDialogue -> Hud.resetDialogueTitleScroll"
+java_caller = "g.a:(SB)V"
+java_callee = "x.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "begin_dialogue"
+callee = "GameplayInputEffect::BeginDialogueHud"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "hud::reset_dialogue_title_scroll("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "reset_dialogue_title_scroll"
+callee = "clock.current_time_millis() as i32"
+
+[[edge]]
+semantic = "GameState.beginDialogue -> World.setWorldMode"
+java_caller = "g.a:(SB)V"
+java_callee = "ah.a:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "begin_dialogue"
+callee = "GameplayInputEffect::BeginDialogueHud"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "stalker_game_xlat::world_mode::set_world_mode("
+
+[[edge]]
+semantic = "World.setWorldMode(DIALOGUE) -> ResourceManager.loadInventoryUiImages"
+java_caller = "ah.a:(S)V"
+java_callee = "s.g:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "set_world_mode"
+callee = "set_world_mode_with_weapon_slot("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "set_world_mode_with_weapon_slot"
+callee = "set_world_mode_with_runtime("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "set_world_mode_with_runtime"
+callee = "runtime.load_inventory_ui_images("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "RecordingSetWorldModeRuntime::load_inventory_ui_images"
+callee = "Effect::LoadInventoryUiImages"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "gameplay_frame"
+callee = "self.perform_world_effects()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "perform_world_effects"
+callee = "resource_manager::load_inventory_ui_images("
+
+[[edge]]
+semantic = "GameplayScreen.updateAndRenderFrame -> Hud.render"
+java_caller = "aa.c:()V"
+java_callee = "x.h:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "gameplay_frame"
+callee = "screen_render::render_active("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/screen_render.rs"
+caller = "render_active"
+callee = "hud::render_calls("
+
+[[edge]]
+semantic = "GameplayScreen.updateAndRenderFrame -> Hud.render reaches the live framebuffer"
+java_caller = "aa.c:()V"
+java_callee = "x.h:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "gameplay_frame"
+callee = "render_frame("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/frame.rs"
+caller = "render_frame"
+callee = "render_frame_with_fault("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/frame.rs"
+caller = "render_frame_with_fault"
+callee = "hud(&mut graphics)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "gameplay_frame"
+callee = "replay("
+
+[[edge]]
+semantic = "Hud.render -> Hud.drawDialogueScreen"
+java_caller = "x.h:()V"
+java_callee = "x.n:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "render_calls"
+callee = "draw_dialogue_screen("
+
+[[edge]]
+semantic = "Hud.drawDialogueScreen -> Hud.drawDialogueTitle"
+java_caller = "x.n:()V"
+java_callee = "x.l:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_screen"
+callee = "draw_dialogue_title("
+
+[[edge]]
+semantic = "Hud.drawDialogueScreen -> Hud.drawDialogueOptions"
+java_caller = "x.n:()V"
+java_callee = "x.m:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_screen"
+callee = "draw_dialogue_options("
+
+[[edge]]
+semantic = "GameState.handleGameplayInput -> GameState.handleDialogueInput"
+java_caller = "g.l:()V"
+java_callee = "g.q:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_gameplay_input"
+callee = "handle_dialogue_input("
+
+[[edge]]
+semantic = "GameState.handleDialogueInput -> GameState.advanceDialogue"
+java_caller = "g.q:()V"
+java_callee = "g.p:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_dialogue_input"
+callee = "dialogue::advance_dialogue("
+
+[[edge]]
+semantic = "GameState.advanceDialogue -> GameState.hasInventoryItem(short)"
+java_caller = "g.p:()V"
+java_callee = "g.d:(S)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "advance_dialogue"
+callee = "inventory::has_inventory_item_short("
+
+[[edge]]
+semantic = "GameState.dispatchWorldEntityInteraction -> World.getDialogueTriggerCode"
+java_caller = "g.g:(B)V"
+java_callee = "ah.a:(B)S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "dispatch_world_entity_interaction"
+callee = "world_updates::get_dialogue_trigger_code(world, entity_index)"
+
+[[edge]]
+semantic = "GameState.dispatchWorldEntityInteraction -> GameState.addInventoryItem"
+java_caller = "g.g:(B)V"
+java_callee = "g.a:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "dispatch_world_entity_interaction"
+callee = "inventory::add_inventory_item("
+
+[[edge]]
+semantic = "GameState.dispatchWorldEntityInteraction -> World.setDialogueTriggerCode"
+java_caller = "g.g:(B)V"
+java_callee = "ah.a:(BS)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "dispatch_world_entity_interaction"
+callee = "world_updates::set_dialogue_trigger_code("
+
+[[edge]]
+semantic = "GameState.advanceDialogue -> GameState.addInventoryItem"
+java_caller = "g.p:()V"
+java_callee = "g.a:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "advance_dialogue"
+callee = "inventory::add_inventory_item("
+
+[[edge]]
+semantic = "GameState.advanceDialogue -> GameState.deactivateInventoryItem"
+java_caller = "g.p:()V"
+java_callee = "g.c:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "advance_dialogue"
+callee = "inventory::deactivate_inventory_item("
+
+[[edge]]
+semantic = "GameState.advanceDialogue -> GameState.isItemEquipped"
+java_caller = "g.p:()V"
+java_callee = "g.a:(S)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "advance_dialogue"
+callee = "inventory::is_item_equipped("
+
+[[edge]]
+semantic = "GameState.advanceDialogue -> GameState.removeInventoryItem"
+java_caller = "g.p:()V"
+java_callee = "g.f:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "advance_dialogue"
+callee = "inventory::remove_inventory_item("
+
+[[edge]]
+semantic = "GameState.advanceDialogue -> GameState.unlockMapLocation"
+java_caller = "g.p:()V"
+java_callee = "g.f:(B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "advance_dialogue"
+callee = "map_travel::unlock_map_location("
+
+[[edge]]
+semantic = "GameState.advanceDialogue -> World.setDialogueTriggerCode"
+java_caller = "g.p:()V"
+java_callee = "ah.a:(BS)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "advance_dialogue"
+callee = "clear_dialogue_entity_trigger("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "clear_dialogue_entity_trigger"
+callee = "world_updates::set_dialogue_trigger_code("
+
+[[edge]]
+semantic = "GameState.advanceDialogue -> World.setTimedWorldMode"
+java_caller = "g.p:()V"
+java_callee = "ah.a:(SI)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "advance_dialogue"
+callee = "world_mode::set_timed_world_mode("
+
+[[edge]]
+semantic = "GameState.advanceDialogue -> World.setWorldMode"
+java_caller = "g.p:()V"
+java_callee = "ah.a:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "advance_dialogue"
+callee = "return_to_previous_mode(world)"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "return_to_previous_mode"
+callee = "world_mode::set_world_mode(world, previous)"
+
+[[edge]]
+semantic = "GameState.handleDialogueInput -> Hud.initializeDialogueTextCache"
+java_caller = "g.q:()V"
+java_callee = "x.c:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_dialogue_input"
+callee = "GameplayInputEffect::InitializeDialogueHud"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "stalker_game_xlat::hud::initialize_dialogue_text_cache("
+
+[[edge]]
+semantic = "GameState.handleDialogueInput -> Hud.resetDialogueTitleScroll"
+java_caller = "g.q:()V"
+java_callee = "x.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_dialogue_input"
+callee = "GameplayInputEffect::InitializeDialogueHud"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "stalker_game_xlat::hud::reset_dialogue_title_scroll("
+
+[[edge]]
+semantic = "GameState.handleDialogueInput -> World.setWorldMode"
+java_caller = "g.q:()V"
+java_callee = "ah.a:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_dialogue_input"
+callee = "world_mode::set_world_mode(world, previous)"

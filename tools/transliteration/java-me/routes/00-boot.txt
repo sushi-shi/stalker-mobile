@@ -1,0 +1,16 @@
+# Route: boot -- the fresh-install boot sequence, up to the main menu.
+#
+# Every run starts with no RMS record store, so the sound prompt appears and the
+# main menu shows the seven-entry (no profile) table with NEW GAME selected.
+#
+# Cost: about 8 s of emulator wall clock.
+
+wait 3000 frames=1
+shot boot-splash layer=2d
+
+# LoadingScreen's one-shot timer uses `now > deadline`, not `>=`.
+wait 3001 frames=1
+shot boot-sound-prompt layer=2d
+
+tap SOFT1 60 2000 frames=1 settle_frames=8
+shot main-menu-new-game layer=2d

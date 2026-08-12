@@ -1,11 +1,447 @@
 # Status
 
-Last updated: 2026-08-01
+Last updated: 2026-08-12
 
 ## Completed
 
+- Closed the complete authored item-interaction denominator for N70
+  (2026-08-12). Of the 64 level interactives, exactly 30 use an `ItemId` as
+  their trigger: 21 ordinary 101-126 items open the concrete one-item transfer
+  screen, while nine 140/146/147 money records apply synchronously. The release
+  campaign now accounts for every occurrence. Twenty-seven are reachable from
+  retail entry and are driven through ordinary aim/FIRE. Location 9 section 8's
+  Hollow and Flash are unreachable because its only forward gate requires
+  quest item 127, which location 9 cannot supply. Location 14 section 8's
+  Enfield is likewise unreachable from retail entry, but is additionally
+  exercised through production input after the campaign's already-explicit
+  diagnostic jump behind that level's dead gate. Location 14 exposed another
+  retail content defect: section 2 and its MONEY_100 are reachable normally,
+  but the arrival has no route back and the pickup does not unlock the map, so
+  the player is stranded. The campaign proves that one-way trap before a
+  labeled diagnostic entrance reset. Location 9 section 6 also proves FIRE's
+  portal precedence: the Crystal's center aim overlaps a portal, but another
+  point in its authored rectangle reaches the item normally. Two real standard-
+  merchant sell-downs make capacity without diagnostic inventory mutation;
+  later pickups then exhibit both outcomes. The two chain armors, a location-14
+  medkit and SEVA are rejected at the carry limit while their corpse records
+  still clear; the Groza now fits after the sell-down. The separate exact
+  retail/Rust overweight oracle continues to preserve the 349/350 Groza
+  rejection ordering. Two independent release runs finish all 162 checkpoints
+  through the ending. All 31 N70 oracle scenarios, lineage scenarios, native
+  tests, clippy, formatting, ownership, call-graph, reachability and exhaustive
+  AST gates remain green. No candidate mismatch was found in this tranche; the
+  new findings are shipped level-graph and capacity behavior.
+- Closed the authored NPC and merchant denominator for the N70 level corpus
+  (2026-08-12). The 64 interactive records contain every speaker code 4-19,
+  with speakers 14 and 19 each authored twice, plus merchant tiers 1-3. The
+  continuous production campaign now talks through all of those speaker codes
+  via their real level entities; the previously missing Wonk (4), Fence (5)
+  and Gutalin (11) paths are included, while the programmatic Ghost (20) and
+  Radio (21) paths were already present. Fence and Gutalin deliberately take
+  their authored decline choices so this coverage does not mutate the selected
+  quest/economy branch; Wonk follows his complete linear phase. Shared
+  Java-ME/Rust route `09-dialogue` already opens the basic tier-1 merchant and
+  completes a buy/sell/reopen cycle. The release campaign now additionally
+  opens and exits the real tier-2 merchant at location 6 with its exact ten
+  stock items and the tier-3 merchant at location 12 with its exact thirteen,
+  then proves both reusable world triggers remain installed. That extension
+  finished the ending and MainMenu at 94 checkpoints with no freeze or new
+  behavioral mismatch. This closes authored NPC/merchant occurrence coverage;
+  exhaustive choice-state behavior remains separately covered by the
+  lower-level dialogue oracle rather than being falsely claimed as a single
+  campaign route.
+- Closed the authored scripted-interaction denominator for the N70 level
+  corpus (2026-08-12). Loading all 17 `/lN` files through the production game
+  parser finds exactly 64 interactive records. The scripted dispatcher codes
+  present in those records are 25, 26 and every value 51-58, each once; code 50
+  has no authored N70 occurrence. The continuous campaign now follows the real
+  prerequisites and interactions for 25 and 51-58. Trigger 51 required first
+  clearing location 5 section 3 for quest item 127, then using the section-2
+  entity to receive MONEY_100 plus quest item 128, which opens the authored
+  route to trigger 25 in section 11. It also takes the unique trigger-53
+  military medkit, trigger-55 field medkit, trigger-57 AK-47 and trigger-54
+  Groza corpses, in addition to the already-covered Flash (52), Battery (56)
+  and map-only (58) interactions. The shared Java-ME/Rust route already drives
+  trigger 26, so every scripted code actually present has production-path
+  evidence. That tranche completed 89 checkpoints through the ending in two
+  independent runs. Before the later merchant sell-down was added, this search
+  found a real retail behavior at the Groza corpse: the branch reached it at
+  carry weight 349/350; both recursive
+  magazine and weapon additions are rejected, but `ItemTransferScreen` still
+  removes the corpse entry, clears trigger 54 and resumes gameplay. A fresh
+  Java/Rust screen oracle confirms the same overweight ordering exactly. A
+  second new oracle observation drives trigger 51 through FIRE, the live
+  nearby-interactive scan and the dispatcher; both sides report consumed FIRE,
+  entity 0, money 100, quest item 128, trigger zero and no map unlock. The 31
+  N70 scenarios now compare 14,715 observations with zero differences and zero
+  unmodelled state.
+- Covered the authored trigger-25 Hollow/magazine pickup as one continuous
+  production transaction (2026-08-12). The release campaign now follows the
+  real location-5 graph: it clears section 6 to earn quest item 128, enters
+  section 11 through its authored gate, aims at the real interactive record,
+  and opens `InventoryController`/`ItemTransferScreen` through ordinary FIRE
+  input. The first transfer adds Hollow while leaving the magazine and trigger
+  25 active; the second adds the magazine, empties the pickup array, clears the
+  trigger, and resumes gameplay. This raises the continuous campaign to 82
+  checkpoints through the final MainMenu. The Java/Rust `screen-state` oracle
+  now drives the same two sequential screen keypresses and compares the active
+  screen, inventory count and contents, remaining pickup contents, and live
+  trigger after each step: 31/31 observations agree with zero unmodelled state.
+  The existing progression test and older oracle had covered only a synthetic
+  one-item trigger or one isolated confirmation, so neither proved the authored
+  two-item lifetime. The only new mismatch found was in the witness: Java's
+  `parseDataPack()` had initialized composite sprite tables before constructing
+  the inventory screens, while the Rust oracle fixture loaded only fonts/text.
+  Initializing the fixture at the same retail boundary lets the real screen
+  constructor run; no production behavior change was needed.
+- Extended the fresh-install, player-driven Java-ME/Rust village-interaction campaign
+  (2026-08-12). Shared route `09-dialogue` traverses the Qplaze splash, sound
+  prompt, NEW GAME, complete opening narrative, first portal, two live enemies,
+  then backtracks through the occupied portal and collects both overlapping
+  `/l0` interactions before map travel. MONEY_25 is selected first; five
+  ordinary LEFT frames then select trigger 26, which grants quest item 127 plus
+  MONEY_100 and clears itself. A repeat FIRE remains in gameplay and cannot
+  award it twice. The route continues through Botanist's authored aim window,
+  all five visible dialogue checkpoints, the return to PLAYING, the authored
+  basic merchant, both linked
+  TradeScreen carousels, a buy/sell round trip, exit and reusable-trigger reopen.
+  Two independent passes per runtime are stable. Both sides finish combat at
+  health 67 with two defeated enemies and Random state 13473819006317, then
+  agree on every asserted location, section, mode, map, health, money and
+  inventory state plus quest item 127. Money follows
+  `100 -> 125 -> 225 -> 125 -> 175` and inventory count `1 -> 2 -> 1`. All thirteen 2D
+  map/dialogue/trade frames are byte-identical; thirteen stable 3D frames meet
+  the reviewed structural renderer agreement. The full ratchet is now 70
+  compared labels and eight explicit `no-reference`
+  labels, with none unstable. The investigation found that the earlier health/RNG
+  divergence was not game logic: FreeJ2ME asynchronously delivered FIRE one
+  paint later than Rust. A disabled-by-default capture hook now drains the real
+  Canvas callback at the gated route boundary while a deterministic substituted
+  clock advances exact route time. The trade extension found two more witness
+  defects: a synchronously drained screen key could deadlock when its `repaint`
+  waited on the serial monitor held by the gated previous paint, and the driver
+  incorrectly required every screen key to mutate gameplay-only `InputState`.
+  Deterministic repaint publication now uses Display's existing atomic slot and
+  callback completion is the delivery proof for every concrete screen. Health,
+  money, inventory, quest membership and RNG are route assertions, not log-only
+  observations.
+  The same work hardened the oracle against an extra
+  Rust frame at `shot`, swallowed capture failures, missing labels misreported
+  as stable, scoped ratchet erasure, and stale higher-pass directories. Focused
+  tool tests lock missing-pass detection and scoped-ratchet preservation.
+- Added an independent production-root reachability audit (2026-08-12). The
+  original N70 graph is now closed conservatively from the MIDlet lifecycle and
+  Canvas device callbacks, including class initialization and class-hierarchy
+  virtual dispatch: 446/458 bodies are conservatively reachable and 12 are
+  definitely unreachable. Manual receiver/caller review proves seven further
+  empty or infeasible virtual/branch bodies retail-dead, for 19 explicit dead
+  classifications. On the candidate side the audit builds the actual debug
+  `stalker-linux` executable, traces compiler/linker function references from
+  `main` plus the nine Bevy systems registered as host callbacks, and resolves
+  Rust's cross-crate GOT calls through ELF relocations. **637/650 unique
+  callable semantic AST targets are production-root reachable.** The exact 13
+  residual targets are hash-locked and classified: nine retail-dead hooks, two
+  typed raw-code boundary wrappers whose production callers already hold the
+  checked enum, one existing oracle-only constructor fixture, and one live
+  closure target represented indirectly by its `Fn` vtable. The audit found no
+  new live orphan. The same gate now covers all 101 callable candidate-only
+  adapter/fixture targets: 20 host or representation adapters are compiler-
+  reachable, all 78 oracle-only callables are excluded from production, and
+  three non-production members are explicitly classified (a stream-cursor
+  diagnostic, a fixture constructor, and a direct property-boundary wrapper
+  whose production replacement is reachable). This caught and fixed a
+  lifetime-normalization hole in the audit itself which had hidden six live
+  generic `Runtime<'a>` loader adapters. `just port-reachability-check` is part
+  of `just check`. This is function-level wiring evidence, not branch
+  feasibility or campaign execution coverage.
+- Closed the complete N70 external-platform call denominator (2026-08-12): all
+  626 unique calls from the 458 reviewed bodies to all 168 CLDC/JDK, LCDUI,
+  RMS, MMAPI, and JSR-184 endpoints are now manually manifested. The final
+  tranches cover LCDUI images/graphics/fonts, MMAPI volume control, Math,
+  Random, Vector, StringBuffer, diagnostics, Java base constructors, String
+  equality, and the discarded ArithmeticException artifact. The graph now has
+  64 manifests/1,405 semantic edges, with all 734 internal and 442 cross-class
+  edges still closed. Erased Object constructors are tied directly to their
+  hash-locked method-audit classifications instead of artificial Rust no-ops;
+  omitted retail-only stdout/stack traces remain explicit adaptations rather
+  than being called equivalent. Manual graphics-state and exception-region
+  review found no additional gameplay-state mismatch in this final tranche.
+  All 31 N70 oracles, every shared lineage oracle, the continuous 81-checkpoint
+  release campaign, 105 audit-tool tests, 777 Rust tests, formatting, clippy,
+  ownership, body/declaration, and graph gates pass after closure.
+- Completed the full JSR-184 external-call audit (2026-08-12): all 82 unique
+  `javax.microedition.m3g` edges made by the 458 reviewed N70 bodies are now
+  manually accounted for across retained transforms, section placement,
+  camera/recoil/cutscene motion, third-person model construction, enemy
+  animation/visibility, lifecycle teardown, sprite crop, and the native draw
+  seam. Four new manifests add 71 edges and raise the complete graph to 55
+  manifests/1,177 semantic edges, 398/626 external edges and 149/168 endpoints,
+  leaving 228 external edges. This pass found another real contract defect:
+  the shared Rust `Mesh.setAppearance` silently ignored an invalid submesh,
+  while Java throws its bounds exception at that call. The device layer now
+  propagates the Java error to all three game callers; a focused behavioral
+  case locks it. Retail level-load, enemy-frame, world-mode, recoil, ending and
+  geometry oracles already exercise the valid-data paths and remain the
+  behavioral evidence behind these structural edges.
+- Began the high-risk JSR-184 boundary with the two enemy transform consumers
+  (2026-08-12), finding a live semantic/state-owner defect. Java's
+  `Node.getTransformTo` returns false for disconnected graphs, leaves the
+  caller-supplied `World.scratchTransform` unchanged, and both game callers
+  ignore the boolean before copying that persistent object into
+  `scratchTransformMatrix`. Rust instead used a temporary returned Transform,
+  converted false into an exception, and never updated the declared scratch
+  fields even on success. `World.scratch_transform` is now the sole real
+  Transform owner rather than a nullness-only placeholder; movement muzzle and
+  target-marker paths update it only on success, always copy it into the sole
+  matrix, and reuse its previous translation on false exactly like retail. A
+  disconnected-graph behavioral case locks the otherwise invisible branch.
+  Eleven M3G edges are manifested, bringing the graph to 51 manifests/1,106
+  semantic edges, 327/626 external edges and 135/168 endpoints, with 299 edges
+  left. The exhaustive body/declaration audit remains green after re-crosswalking
+  both methods and the World Transform declaration/initializer.
+- Closed the complete resource/parser stream boundary (2026-08-12): 54 calls
+  across BitmapFont, PlatformUtil, ResourceManager, World, and Z1MeshLoader now
+  have source-position evidence for classpath lookup, stream construction,
+  signed/unsigned reads, short reads, skips, big-endian writes, image decode,
+  close timing, and caught failures. Manual comparison found two real fidelity
+  defects. `DataInputStream.read(byte[])` returned `0` at non-empty EOF instead
+  of Java's `-1` (while a zero-length request must still return `0`). More
+  importantly, packed font/general PNG reconstruction returned bytes without
+  performing Java's immediate `Image.createImage`; malformed images could
+  therefore appear successfully loaded until the native presenter decoded
+  them later. Both reconstruction functions now validate at the original call
+  boundary, and a malformed font atlas demonstrably throws before the atlas
+  field assignment while preserving earlier metric assignments. State-free
+  closes are explicitly ordered after `objectsLoaded`, before level derived
+  passes, and before Z1 vertex-buffer construction. The graph is now 50
+  manifests/1,095 semantic edges and covers 316/626 external edges plus
+  132/168 endpoints, leaving 310 edges. The complete 458-body/1,350-declaration
+  AST audit, focused stream behavior, all game-xlat/corpus tests, and all N70
+  and lineage oracles pass.
+- Closed the lifecycle, RMS, and persistence-memory-stream platform tranches
+  (2026-08-12). The 21-edge MIDlet/Display/Canvas/Thread/Runtime lifecycle
+  review found no new mismatch and raised external coverage to 228/626. The
+  remaining 13 `RecordStore` edges complete all 16 RMS calls and found four
+  real defects: `listRecordStores()`'s specified null result for no stores was
+  flattened to an empty vector; DebugScreen reset the profile fields before
+  its fallible deletion loop instead of after it; its per-name exception policy
+  was incorrectly implemented as aborting the remaining snapshot; and the
+  native paint path opened `qpset` on every screen frame even though Java reads
+  it only in LoadingScreen's bootstrap arm. The storage backend now has one
+  authoritative nullable inventory and open-handle count, so deleting an open
+  store fails and skipped Java closes remain observable. The Java recording
+  stub had encoded the same empty-array error and is corrected too. The
+  `debug-screen` oracle now compares 18/18 results, including the empty-store
+  NullPointerException and unchanged profile fields. A further 21-edge review
+  accounts for every qpmrsp/qppla byte-array and data-stream call; byte order,
+  widths, partial-I/O mutation, and the mid-stream weapon selection were already
+  faithful. The graph now has 49 manifests/1,041 semantic edges and covers
+  262/626 external edges plus 126/168 endpoints, leaving 364 edges. All 31
+  N70 oracles, lineage oracles, the release 81-checkpoint campaign, Java
+  preservation, 458-body/1,350-declaration audit, full Rust workspace,
+  formatting, clippy, and validator tests pass.
+- Established and began closing the external Java-platform call denominator
+  (2026-08-12). The 458 audited N70 bodies make 626 unique calls to 168 methods
+  outside the game JAR: CLDC/JDK, LCDUI, RMS, MMAPI, and JSR-184. Existing
+  manifests already covered 164; the complete 50-edge `java.lang.System`
+  tranche raises this to 213/626 edges and 99/168 endpoints, leaving 413
+  external edges rather than an undefined "host layer." This audit found one
+  real call-timing defect. Java's `World.updateWorld` returns from its three
+  loading modes before `updateClocks` reads `System.currentTimeMillis`; Session
+  formerly read the clock before calling the translated body, so every loading
+  frame made a platform call Java skips. The Clock capability now crosses the
+  adapter and `World.updateClocks` performs the read itself at the original
+  statement. An instrumented-clock regression requires zero reads for all
+  three loading modes and exactly one for PLAYING. All 15 System clock edges,
+  eight array-copy edges, and 27 state-free collection requests are manually
+  accounted for; GC erasures are explicit evidence-bound adaptations, not
+  silent missing calls. All 31 N70 oracle scenarios, lineage scenarios, the
+  81-checkpoint campaign, full Rust workspace, structural gates, validator
+  tests, formatting, and clippy are green after the repair.
+- Completed the exhaustive N70 Java-to-Rust structural audit (2026-08-12).
+  Every one of the 458 reviewed executable bodies, all 1,350 fields/globals/
+  constants, and all 734 internal bytecode call edges (including all 442
+  cross-class edges) now has a checked Rust crosswalk. The call evidence is
+  split across 45 manifests containing 936 semantic edges; two Java menu
+  `busyWaitMillis(1)` calls are explicit, evidence-bound native adaptations
+  because the vsynced presenter supplies pacing without blocking the event
+  loop. The final ResourceManager tranche found one real semantic defect:
+  Java retains assignments completed before a truncated `qpset` record throws,
+  while Rust rejected every record shorter than three bytes before assigning
+  anything. Rust now performs the three reads and assignments in Java order.
+  The same review removed Session's duplicate RMS replacement implementation;
+  production settings, profiles, and saves now use the single `stalker-me`
+  implementation with Java's two swallowed exception regions. The remaining
+  ResourceManager recursion/stream calls, all 17 ScrollableTextScreen font
+  calls, `IntervalTimer.reset -> poll`, and packed-PNG chunk construction were
+  faithful. ScrollableTextScreen's Java `wrappedLinesScratch` static is a valid
+  method-local Rust allocation: no external consumer exists, the method
+  overwrites it before both reads, and its identity never escapes. All 31
+  retail/Rust oracle scenarios, the release 81-checkpoint campaign, the full
+  Rust workspace suite, audit-validator tests, formatting, and clippy are
+  green. This closes the requested N70 body/declaration/call-graph comparison;
+  it does not claim that external MIDP/JDK calls, other device lineages, pixel
+  fidelity, continuous collision/navigation, or every host scheduling path are
+  finished.
+- Closed the complete `World.setWorldMode` and radiation call tranche against
+  original N70 bytecode (2026-08-12), finding one real production ordering
+  defect. Java reads `GameState.currentWeaponSlot` synchronously when entering
+  a third-person section transition. Rust formerly queued a parameterless
+  equipment event and reread the mutable slot when the Linux host drained it.
+  Because `handleGameplayInput` continues after FIRE, a simultaneous later
+  weapon-toggle key could change the slot: Java equipped the weapon held when
+  the portal was entered, while Rust equipped the newer weapon. The transition
+  entry now requires an explicit slot snapshot, the event carries that `i8`,
+  and the host consumes it without rereading GameState; the ordinary wrapper
+  rejects `SUBLEVEL_CONNECTION` so this cannot silently regress. The remaining
+  mode effects use the live synchronous adapter where their production paths
+  can fail, and radiation still sets its active flag before `applyDamage`,
+  preserving hit-sound suppression. A nine-edge/three-sequence manifest raises
+  coverage to 40 manifests/893 semantic edges, 691/734 internal and 423/442
+  cross-class edges. All 31 oracle scenarios, 458 body/1,350 declaration
+  crosswalks, the workspace suite, and the release 81-checkpoint campaign are
+  green. The old oracle missed the defect because its transition fixture kept
+  the third-person equipment branch false; ordinary campaign input never
+  presses portal entry and weapon toggle simultaneously.
+- Closed the complete camera-install and aim-geometry call cluster against the
+  N70 Java body graph (2026-08-12). The review found a real structural
+  transliteration defect hidden by coincident output: Java
+  `configureCameraAndAimBounds` builds its orientation-sign ray with
+  `viewpointZ - 10.0f`, while Rust reused a candidate-only `1.0` probe from
+  `computeSectionFacingYaw`. Both positive collinear rays normally produce the
+  same sign, so the 177-field camera oracle and complete campaign stayed green;
+  the operations were nevertheless not the same. Rust now carries the exact
+  local `10.0` expression and no shared probe mirror. The AST gate itself now
+  dependency-closes candidate-only same-module constants per Java body, rather
+  than accepting a constant merely because some other body reviewed its
+  declaration once. The pass bound nine previously implicit constant uses
+  (audio volume, framed prompt roles, menu step/anchor and the connection
+  sentinel) and reports zero unbound dependencies. A new 37-edge manifest
+  covers camera creation/projection/scene publication, all eight internal
+  camera-install calls, the three aim solvers and their geometry/trig chain.
+  The graph is now 39 manifests/884 semantic edges, covering 682/734 reviewed
+  internal and 419/442 cross-class N70 edges. The 458-body/1,350-declaration
+  audit, 177-field camera oracle and live 81-checkpoint campaign are green.
+- Drove a fresh Russian N70 game through the complete campaign and ending in
+  one composed native session (2026-08-12). The 81 checkpoints begin
+  at the real two-paint Qplaze splash and sound prompt, select NEW GAME, enter
+  the opening level through its live portal, defeat enemies through FIRE and
+  the accuracy roll, earn each transient map, travel through the actual map UI
+  and autosave/load boundary, choose every required dialogue branch, transfer
+  the Battery through `ItemTransferScreen`, activate both radio phases, equip
+  the earned mercenary overalls through the pause menu and `EquipmentScreen`,
+  enter location 16 through Kobold, traverse the ending portal, and wait through
+  the Ghost ending back to `MainMenu`. It assigns no quest phase, unlock,
+  reward, inventory result, equipment result or ending flag. One initial seed
+  makes Java's shared RNG sequence reproducible, but enemy promotion, hostile
+  hits and player accuracy consume it continuously; it is not reset per enemy
+  or shot. Enemy and interactive targets use only authored yaw/pitch followed
+  by ordinary translated scans. Section changes now use the real authored
+  graph: FIRE selects forward viewpoints, digit 0 uses Java's occupied-viewpoint
+  backtrack action, and ordinary frames execute the turn/path/finalize/load
+  state machine. One diagnostic section position remains and is reported as a
+  checkpoint, because location 14 contains a retail-dead gate: `loadLocation`
+  clears all quest items, its entrance's only forward edge requires item 127,
+  and the first 127 award is behind that edge. The identical `l14` blob ships
+  in all 20 M3G builds; the campaign preserves the gate rather than granting an
+  invented key. Continuous player navigation is therefore proved everywhere
+  except that explicitly isolated retail content defect.
+
+  The composed path found a real call-order defect invisible to the direct
+  combat oracle. Java calls `recordEnemyDefeat()` synchronously inside
+  `fireWeapon`; Rust formerly queued a host effect and consumed it only after
+  the whole `GameState.update`, whose later `acquireEnemyAim()` had already
+  replaced `aimedEnemyIndex` with `-100`. A successful shot consequently
+  reached defeat bookkeeping with the sentinel and was swallowed at the frame
+  exception boundary, so enemies could never die in live play. `fire_weapon`
+  now calls the translated defeat transaction directly before returning,
+  including marker, XP and last-enemy item awards. The obsolete
+  `RecordEnemyDefeat` and `AwardLevelCompletionItems` effect variants and the
+  latter's consumer-with-no-producer were removed. Removing the interactive
+  aim pin then exposed three fights the earlier journey had illegally bypassed:
+  the Battery, Manikovskiy and map-trigger-58 sections contain three, three and
+  two enemies respectively, and Java suppresses interaction while a visible
+  enemy remains in an uncleared section. The campaign now wins those fights
+  before the normal scan can reach the entity. A production action/effect/
+  command variant sweep found no second orphaned seam. All 458 method bodies,
+  1,350 declarations, 667 state owners, 38 call-graph manifests/847 semantic
+  edges, 31 N70 oracle scenarios, shared lineage scenarios, 518 translation/
+  host tests, formatting and clippy are clean after the repair.
+
+  Removing the per-shot RNG reseed then exposed a route error rather than a
+  damage transliteration error: the first six seconds of the ending intentionally
+  leave five enemies active, suppress all gameplay input, and permit hostile
+  damage until `endingCutsceneSecondPhase`. The campaign had earned item 112
+  from Muzzle but never used the Equipment screen, so it entered with zero bullet
+  defence and died under the continuous seed-0 sequence. It now navigates the
+  real pause menu, selects the mercenary overalls in the carousel, equips them,
+  observes bullet defence rise to 25%, and survives to Ghost without changing
+  health, damage, cutscene or RNG state directly.
+
+  That investigation also found a defect in the named Java specification.
+  JADX reconstructed `World.updateEnemyRuntime`'s ending-only byte loop as an
+  infinite `while (true)`, and Rust carried a comment claiming its terminating
+  loop was an intentional divergence. Original `ah.I` bytecode offsets 465-541
+  contain `if_icmpge 544`, and the immutable CFR snapshot reconstructs the same
+  terminating loop. Canonical `World.java`, the manual AST crosswalk and the
+  Rust provenance comment now reflect the bytecode. The 458/458 body audit,
+  1,350/1,350 declaration audit, 667-owner check, 847-edge call graphs, all 31
+  N70 oracle scenarios, every shared lineage scenario, all 518 translation/host
+  tests, formatting and clippy are green after the correction.
+- Swept all 91 authored N70 sections and all 147 non-dead outgoing portals
+  through deterministic native gameplay diagnostics (2026-08-12). The section
+  pass enters the exact `finishSublevelConnection -> FINALIZE -> updateWorld ->
+  loadSublevelRuntime` transaction; the portal pass additionally starts at an
+  authored arrival viewpoint, calls the translated `tryEnterAdjacentLevel`,
+  advances the recovered turn and both camera-path legs, and lets the ordinary
+  frame loop finalize and render the destination. It bypasses only the cleared-
+  enemy eligibility guard. Every destination produced pixels with zero missing
+  geometry, unresolved meshes or unresolved textures. This found a real ending
+  defect on location 16's section-10-to-section-6 portal. Java evaluates
+  `GameplayScreen.updateAndRenderFrame`'s outer mode condition while the mode is
+  FINALIZE; `World.updateWorld` then enters DIALOGUE, but Java still makes the
+  already-selected `World.drawWorld` call, whose nested guard permits DIALOGUE.
+  Rust re-derived the outer condition from that post-update DIALOGUE value and
+  retained the preceding frame instead. `Session::gameplay_frame` now carries
+  the pre-update `frameWorldMode` through the compositor while `drawWorld`
+  continues to inspect the live post-update owner. The ending portal now draws
+  38,885 pixels. `playing-frame.toml` locks both decision points and their
+  order; no new behavioral test was added. All 31 JVM/Rust oracle scenarios,
+  176 existing Linux tests, clippy, the 458-body/1,350-declaration audit, the
+  667-field ownership gate and all 38 call-graph manifests remain clean.
+- Replayed all nine shared Java-ME/native routes twice (52 labelled frames) and
+  manually checked every label against the native active-screen/Hud record
+  (2026-08-12). This found a false-green route rather than a port defect:
+  `02-menu-screens` used SOFT_LEFT to leave `InformationScreen`, but original
+  `InformationScreen.keyPressed` handles only SOFT_RIGHT. Its alleged
+  `about-open` and `exit-confirmation` frames were therefore unchanged Help
+  frames on both runtimes and compared byte-identically for the wrong reason.
+  The shared route now uses each screen's actual soft key; it reaches the real
+  About context and ConfirmationDialog on both sides, and both frames are still
+  byte-identical. Fresh pinned-emulator captures reproduced four small image-
+  ratchet movements, all confined to the seven-frame wall-clock-driven list
+  cursor; the exact Java/Rust cursor-timer and sprite-call oracle remains
+  clean. The reviewed image ratchet now reflects the fresh stable two-pass
+  captures, with 44 comparable labels, eight explicitly reference-inadequate
+  3D labels and zero unstable labels on either runtime.
+- Swept all 17 N70 locations through the real native cold-load, scene walk and
+  CPU-render path (2026-08-12). Every location now reports zero missing
+  geometry, zero unresolved meshes, zero unresolved textures and a non-empty
+  framebuffer. The sweep found that `WorldGeometry.unresolved_meshes` falsely
+  counted a valid mesh when every decoded triangle was clipped behind the
+  active camera; locations 4, 6 and 13 therefore appeared to have one, two and
+  three load holes respectively. The report now distinguishes
+  `fully_clipped_meshes` from genuine decode failures. It also exposed that the
+  one-frame `--renderer=cpu` diagnostic still used the wall clock, so enemy
+  initialization and the geometry report varied between identical processes
+  even when the final pixels happened to agree. CPU diagnostics now install a
+  virtual clock before direct-level bootstrap; four independent location-13
+  runs agree exactly. Windowed gameplay retains the recovered wall clock, and
+  scripted captures retain their route-declared virtual timeline. This found
+  no Java/Rust location-load mismatch; it repaired misleading native evidence
+  that would have sent later audits toward nonexistent loader defects.
 - Collected all 41 JARs, 41 JADs, and five ZIP distributions under
-  `originals/`; the inventory, catalog, and decompiler tools read from there.
+  `_originals/`; the inventory, catalog, and decompiler tools read from there.
 - Added a reproducible Nix development shell for Java analysis, Rust/native
   port development, archive inspection, and resource/database work.
 - Inventoried the initial E60 ZIP, E61 JAR, and E61 JAD.
@@ -21,6 +457,437 @@ Last updated: 2026-08-01
   workspace after verifying it matched `Stalker_ru_nokn70.jar` by SHA-256.
 - Kept `Stalker_ru_mote1000.jar` and `Stalker_ru_motrazrv3x.jar`: the JAR bytes
   are identical, but they are intentional device aliases with separate JADs.
+- Closed the enemy half of the playable slice (2026-08-04):
+  `initializeEnemyRuntime`, `animateEnemyDeath` and `updateEnemyTargetMarker`
+  are transliterated and wired; `resolveHostileAttack` runs as
+  `GameState.update`'s third tail statement; the damage window, defeat
+  bookkeeping, kill awards, radiation ticks and `updateM3gAnimations` all run
+  in the live frame loop. `stalker-me` now evaluates M3G animation
+  (controllers/tracks/keyframes with an animated-pose overlay), so placed
+  characters hold their registry poses -- the `/l0` corpses lie at the 2000 ms
+  frame -- and `world_render` draws scaled `Sprite3D` billboards, fires and
+  combat sprites. Covered by the `enemy-combat-frames` oracle scenario (1,441
+  byte-exact fields over 60 live frames), the seeded `level-load` enemy stage,
+  `stalker-me/tests/animation_evaluation.rs`, and
+  `progression.rs::section_one_enemies_fight_back`. The java-me agreement was
+  re-recorded after review: the port now draws sprites FreeJ2ME-Plus does not
+  implement, and poses now match the emulator's evaluated animation. See
+  `docs/PORT_PROGRESS.md`, "The enemy runtime, run for real".
+
+- Audited the complete live `World.loadSublevelRuntime` boundary (2026-08-09).
+  A new ordered call-graph manifest locks the finalizing-mode caller, all eight
+  distinct original callees, and the fourteen-call stage/counter sequence; the
+  graph now covers 164/734 reviewed internal and 100/442 cross-class N70 edges.
+  The actual `/l0` 0-to-1 walk requires the authored environment, lights,
+  scenery, prop, enemies, camera, 16 combined loading-counter advances and a
+  changed framebuffer, while the `/l1` journey observes the otherwise-empty
+  interactive stage. No behavioral mismatch was found and `level-load` remains
+  exact over 185 fields plus scene/geometry digests. The audit did remove three
+  mutable copy-in/copy-out host adapters: enemy damage/ending/quest state and
+  kill XP now flow through the sole `GameState`. The ownership gate has been
+  extended beyond persistent structs to reject that scalar round-trip pattern
+  in production source and currently reports zero instances. The same audit
+  removed the older pure `level_parse` counter abstraction and its false-green
+  unit: neither was compared to Java or used by production. The authoritative
+  live path advances nine times, including `loadCombatEffectSprites`' internal
+  call, and is now guarded by the state oracle, ordered graph and player route.
+  A nested manifest checks all nine distinct direct calls across
+  `instantiateSublevelRuntime` and `loadCombatEffectSprites`; the real section
+  transition additionally proves both combat sprites are reused, attached and
+  retain the recovered target-marker scale.
+
+- Audited the nested `World.createRuntimeObject` boundary (2026-08-09). Its
+  manifest binds all 15 runtime-affecting direct bytecode calls to the live Rust
+  resource, character and scene operations, bringing the graph to 18
+  manifests/232 semantic entries and 171/734 reviewed internal plus 106/442
+  cross-class N70 edges. `level-load` now runs real locations 1, 2, 3 and 5 and
+  derives concrete dispatch witnesses from populated scenery, interactive,
+  enemy, prop and light slots; all 196 fields and scene digests agree, raising
+  the 31-scenario N70 denominator to 14,675 exact observations. The unused
+  `level_parse::RuntimeObjectEffect` duplicate and its seven self-confirming
+  tests were removed. Live-method tests now cover the no-op `UNUSED` path, the
+  retail cached-mesh `0.1` scale defect and the enemy-loading short circuit.
+  No production mismatch was found; the defect was test architecture that
+  could not observe drift in the actual dispatcher.
+
+- Audited both `CharacterModelFactory` constructors and their weapon/body-skin
+  helpers (2026-08-09). A 37-edge manifest binds every runtime-affecting direct
+  bytecode call to the live template loader and scene arenas, bringing the
+  graph to 19 manifests/269 entries and 176/734 reviewed internal plus 108/442
+  cross-class N70 edges. The four-location oracle now observes group children,
+  visibility, animation and the Java reference invariant that all twelve body
+  meshes share one newly allocated appearance; all 200 level-load fields agree
+  and the N70 total is 14,679 exact observations. Real-archive tests cover
+  location 2 enemy groups and all five location 1 speakers, including hidden
+  anchors/light, registry attachments, animation units, shared textured
+  material and `REPLACE` blending. The audit found no port mismatch, but did
+  pin a shipped warm-load oddity: retained enemy group zero accumulates one
+  additional weapon mesh per location, which the port preserves.
+
+- Audited all of `Z1MeshLoader`'s texture-cache, sprite and Z1 construction
+  boundaries (2026-08-09). Two manifests cover 73 direct/runtime caller edges,
+  bringing the graph to 21 manifests/342 entries and 181/734 reviewed internal
+  plus 110/442 cross-class N70 edges. The four-location Java/Rust oracle now
+  compares cache-slot lifecycle, reachable exact-reference binding counts and
+  cross-location texture identity; all 204 level-load fields and 14,683 total
+  N70 observations agree. A real-archive warm-load test locks the retail cache
+  oddities: the reset cursor recreates `texobj1/2` on location 2 before later
+  loads reuse them, while uncleared marks retain unbound sky/fire textures.
+  The existing game-loader-versus-analysis-parser test continues to compare
+  complete arrays, submeshes, materials, textures, flags and scale over all 63
+  unique Z1 blobs. No candidate mismatch was found.
+
+- Audited `Application.initializeScreens`, `refreshCurrentScreen` and
+  `forceShowScreen` (2026-08-09). The new structure witness found that Rust
+  initialized `SaveSlotScreen` even though retail's exact eight-call list does
+  not; this populated an inherited back-route table that remains null on N70.
+  Constructor-only and initialized route state are now distinct for
+  ConfirmationDialog, PlayerNameScreen and InformationScreen, the six late
+  screen objects are rebuilt at their retail construction boundary, and the
+  SaveSlot initializer is absent. `screen-router` first failed on that single
+  discriminating field and is now exact at 2,032 observations; all 31 N70
+  scenarios total 14,694 exact fields. A four-edge manifest plus an ordered
+  eight-call sequence brings the graph to 22 manifests/346 entries and
+  185/734 reviewed internal plus 113/442 cross-class edges. This was a real
+  structural mismatch, not a demonstrated player-visible route failure: the
+  subclass overrides normally keep the invented table unread.
+
+- Audited the complete ConfirmationDialog/FramedScreen/PlayerNameScreen
+  inheritance boundary (2026-08-09). A new unloaded-font oracle witness found
+  that Rust eagerly copied alphabet text record 60 for every player-name key,
+  while retail reads it only for FIRE/RIGHT/DOWN: SOFT_LEFT therefore
+  backspaced `1 -> 0` in Java but panicked and stayed at `1` in Rust. Font
+  access now remains inside the original switch arms, including the full-name
+  FIRE return before both the read and repaint. `screen-router` is exact at
+  2,035 fields and all 31 N70 scenarios total 14,697 exact observations. The
+  forced-profile native test now proves the private screen's complete draw list
+  reaches changed pixels with no unresolved images before continuing to exact
+  `qppla` persistence. Thirteen inherited/override edges bring the graph to 23
+  manifests/359 entries and 198/734 reviewed internal plus 126/442 cross-class
+  edges.
+
+- Transliterated the omitted `EmptySceneScreen.render` body (2026-08-09).
+  N70 constructs it in inventory contexts 0, 1, 2 and 4 even though no retail
+  menu destination selects those slots. A new forced-context `framed-render`
+  witness failed before the fix on all four fields—92 retail calls versus the
+  controller's two-call black clear in Rust—and is now exact over 344 fields.
+  All 31 N70 scenarios total 14,701 exact observations. The native forced route
+  requires the dialog frame and centered LCDUI `"Empty scene"` literal to
+  survive replay into changed, non-black pixels with no unresolved assets,
+  then drives SOFT_RIGHT back to the pause menu. The controller's eight-child
+  initializer dispatch is explicit despite its empty leaf bodies, and an
+  eight-edge manifest brings the graph to 24 manifests/367 entries and
+  206/734 reviewed internal plus 134/442 cross-class edges.
+
+- Wired the world-interaction layer (2026-08-04, hardened 2026-08-09): `dispatchWorldEntityInteraction`
+  and all eighteen speakers' `advanceDialogue` are transliterated and driven, so
+  bodies are searchable, merchants trade, and conversations run and pay out
+  their map unlocks, items and money. Every `Hud.render` branch now draws.
+  Three play-reported freezes traced to structural failures outside the
+  transliterated method bodies: duplicated
+  Java statics could desynchronise, and function-level oracles could bypass the
+  production call path. Persistent mirrors have now been removed: `World`
+  solely owns mode, pause, camera/aim and clocks; `GameState` solely owns map,
+  dialogue and weapon-animation fields; Hud reads frame-local borrowed/derived
+  inputs. `port-state-ownership-check` guards 21 high-risk statics. The
+  `npc-dialogue` call-graph manifest checks 15 reviewed original bytecode edges
+  against explicit live Rust hops, including the host effect adapter and final
+  framebuffer composition. It also forbids the candidate-only
+  `render_frame -> frame_faults_without_world` edge. The
+  renderer no longer rebuilds a missing dialogue cache and therefore cannot
+  conceal a missing `beginDialogue -> initializeDialogueText` edge. A second
+  live defect stranded `setWorldMode(DIALOGUE)`'s UI-image load because the new
+  mode skips world updates; effects are now drained synchronously after input,
+  before dispatching that mode. A final live retest exposed a separate
+  Rust-only frame defect: production called an oracle-fixture helper that
+  invents `InGameStateUpdate` for an intentionally uninitialised dialogue.
+  Every real DIALOGUE frame therefore built the correct HUD calls and then
+  discarded them, retaining the previous world pixels. Production now injects
+  no synthetic fault; only tests can request an explicit fault location.
+  Covered by
+  `every_speaker_and_phase_can_be_talked_through` (all speakers/phases against
+  the real archive), `the_live_npc_call_path_builds_the_dialogue_cache`, the
+  actual-FIRE `/l1` speaker sweep, the atlas-eviction Botanist regression
+  (which now requires `HudRender` and changed framebuffer pixels), and
+  the call-graph and ownership gates. The unresponsive
+  seconds during map travel are **not** a defect: `handleMapTravelInput`
+  returns early while the marker walks for `1000 * distance / 30` ms, exactly
+  as the device does.
+- Restored synchronous inventory-description auto-scroll resets (2026-08-09).
+  Java mutates the sole `ScrollableTextScreen` state at entry to carousel
+  activation/key handling and transfer/trade panel switching; Rust had copied
+  that event through two pending booleans and applied it one repaint late. A
+  new pre-paint oracle witness exposed three differences (`0/0/true` versus
+  `777/888/false`). Both mirrors are removed, the injected clock and mutable
+  description owner reach the original call sites directly, and
+  `framed-render` is exact over 347 observations. The live merchant test presses
+  UP through the production screen router and observes the 10,321 ms reset
+  before a frame. Four new graph edges bring the inventory manifests to the
+  reviewed synchronous call boundary.
+- Removed the native host's second implementation of
+  `World.advanceWorldMode(PLAYING)`. Every mode now enters the transliterated
+  dispatcher, whose seven ordered gameplay calls cross one exhaustive effect
+  adapter; the wildcard that could silently retain an unhandled call is gone.
+  `playing-frame.toml` ties all seven original `ah.B` bytecode edges to the
+  production session. Nine reviewed call-graph manifests now cover 84 semantic
+  edges plus four forbidden extra edges: native production may call neither
+  `frame_faults_without_world` nor the world-free `combat::update_frame` oracle
+  entry point, and session construction may neither preload a location nor seed
+  NEW GAME state.
+- Recovered the startup splash deadline on the live path (2026-08-09).
+  Original bytecode constructs `IntervalTimer(false, 3000)` and first polls it
+  at the tail of `LoadingScreen.bootstrapResourcesAndScreens`; because the
+  timer uses `now > deadline`, exactly 3000 ms still waits. Rust had discarded
+  the timer and installed the sound prompt on paint two immediately. The port
+  now draws exactly two splash paints, performs bootstrap, arms the original
+  timer state after that work, retains paint two through 3000 ms, and routes at
+  3001 ms. A live play report then exposed that the first adapter was complete
+  only inside `Session`: the window consumed the bootstrap repaint and never
+  re-entered the suspended timer poll. The production scheduler now resumes
+  that continuation directly from the timer's sole state when its strict
+  deadline passes, without adding a duplicate phase flag or repaint request.
+  The window explicitly uses Bevy's game update policy, guarded as continuous
+  while focused and a 60 Hz wake while unfocused, so the deadline does not need
+  an input event to become observable.
+  The `framed-render` oracle pins the 3000 ms constant, the boot graph follows
+  both the initial and resumed poll, and a host-level regression composes the
+  real repaint cursor, `Session`, virtual clock and final sound-confirmation
+  route. An audit of canonical N70 blocking calls found no second split
+  continuation: its only other `Thread.yield()` is the tail of
+  `GameCanvas.paint`.
+- Restored the first-location lifecycle (2026-08-09). `new Application()` now
+  constructs only the empty World and LoadingScreen; it does not load `/l0`,
+  reset inventory, materialize HUD images, or consume the renderer's cold-start
+  branch. NEW GAME follows the original synchronous order --
+  `setWorldMode(UNINITIALIZED)` then `resetForNewGame` -- and the next two
+  gameplay frames drive `LOAD_REQUESTED -> LOAD_LOCATION -> loadLocation(0)`
+  before opening the narrative. The ordinary constructor test requires one
+  empty scene node, no camera, no load log/textures and unloaded Hud resources;
+  the player route then requires a real cold load. `--gameplay` and
+  `--location` remain explicit diagnostics and bootstrap/reset/load their chosen
+  location themselves rather than relying on hidden constructor state. The boot
+  graph pins both original NEW GAME calls and forbids both constructor-only
+  substitutions. The nine-route frame matrix remains unchanged and stable.
+- Wired the native application/canvas lifecycle (2026-08-09). Bevy
+  `AppLifecycle::WillSuspend/WillResume` now reaches the transliterated MIDlet
+  `pauseApp/startApp`; primary-window occlusion reaches the distinct Canvas
+  `hideNotify/showNotify`; and a primary-window close runs `destroyApp` and
+  flushes its exact three-byte `qpset` record before Bevy despawns the window.
+  Desktop focus changes deliberately do not impersonate Canvas visibility.
+  This audit found a live substituted value: `Session::gameplay_frame` passed
+  `false` for `resumeRepaintPending`, and had already run `GameState.update`
+  before the compositor could retain the frame. The recovered guard now runs
+  first, so Bevy's final pre-suspend update changes neither simulation time nor
+  framebuffer; later host systems also refuse input/paint while hidden or after
+  destruction, so the same Bevy update cannot re-latch a cleared key. A real
+  Bevy-message acceptance covers suspend/resume,
+  occlude/reveal and close-to-RMS; `application-lifecycle.toml` adds eight
+  original-to-production edges.
+- Completed the N70 profile-screen virtual path without making its dead UI
+  reachable (2026-08-09). The archive constructs `PlayerNameScreen` and
+  `SaveSlotScreen`, and `GameCanvas` has distinct raw/normalised dispatch for
+  them, but no main-menu, confirmation or list destination table installs
+  either object. Rust had nevertheless dropped PlayerName input, sent SaveSlot
+  to its inert zero-text-id base handler, and reduced
+  `ResourceManager.savePlayerProfiles` to a counter. Forced-screen oracle paths
+  now match the existing Java methods exactly: typing appends encoded glyphs,
+  SaveSlot selects before resuming, Loading context 5 emits the byte-exact
+  `qppla` stream, and capacity activation deletes `qpmrsp`, compacts the oldest
+  profile and rewrites the survivors in order. `screen-router` compares 2,019
+  fields with zero differences; a native RMS test crosses raw host input,
+  LoadingScreen and disk persistence; `profile-screens.toml` locks ten original
+  bytecode edges. No retail destination was added.
+- Completed the route-less N70 `DebugScreen` through the native host
+  (2026-08-09). `Application` and `GameplayScreen` now register the shipped
+  `"players"`/`"timers"` objects in order; GameCanvas delivers raw keys to the
+  concrete active instance; chooser/page rendering replays `drawString` into a
+  deterministic platform system font; and raw digit zero snapshots and deletes
+  every RMS store before resetting both profile fields. No destination table
+  exposes the developer screen, so oracle and behavior tests force the existing
+  object rather than inventing a menu route. The `debug-screen` oracle compares
+  15/15 results with zero differences or unmodelled state, including both draw
+  lists and the normalized-STAR trap. The native acceptance requires visible
+  text pixels, selects `"timers"` via desktop input, and wipes four filesystem
+  stores. `debug-screen.toml` adds 12 original-to-production edges, bringing
+  the graph total at that stage to eight manifests/77 edges.
+- Connected the retained M3G lighting state to native gameplay pixels
+  (2026-08-09). `world_render` now gathers enabled ambient, directional, omni
+  and spot lights; composes their transforms; consumes animated colour and
+  intensity; and evaluates JSR-184 Material emissive/ambient/diffuse/specular,
+  attenuation, spot, vertex-colour tracking, flat/smooth and two-sided rules
+  per vertex. Null Material remains explicitly unlit. The M3G loader now
+  retains `Node.scope`; both light/mesh influence and active-camera visibility
+  apply the non-zero mask intersection rule. The independent device/analysis
+  differential compares all 12 corpus lights and every decoded node scope;
+  corpus guards pin all shipped scopes to all-bits and specular colours to
+  black. Synthetic units cover the general branches the corpus does not use,
+  while a real `/l0` NEW GAME canary proves that disabling retained lights
+  changes submitted colours and the final framebuffer without changing
+  geometry. `native-lighting.toml` adds seven construction/consumer edges,
+  bringing the production graph to nine manifests/84 edges. FreeJ2ME-Plus has
+  no lighting, so the cross-runtime 3D suite remains structural rather than
+  falsely treating its unlit pixels as a reference.
+- Connected canonical `AudioManager` behavior to the native MMAPI-shaped
+  runtime (2026-08-09). Session construction now creates and realizes the exact
+  six N70 players in `GameCanvas` order, prefetches only AMR, and applies the
+  recovered volume/start/stop/rewind/vibration calls to the shared player arena
+  and host adapters. The `audio-manager` oracle compares 11/11 observations
+  with zero differences, and a real sound-confirmation progression test proves
+  that menu playback reaches the backend with no queued operation stranded.
+  `audio-runtime.toml` adds 14 construction/consumer edges, bringing the graph
+  to ten manifests/98 edges. At that stage the backend recorded operations
+  deterministically; the later native-audio slice below closes audible decoder
+  output while preserving that trace.
+- Connected the windowed MMAPI endpoint to desktop audio decoders
+  (2026-08-09). `TracedAudioBackend` keeps stable deterministic events and maps
+  them onto an optional `DesktopAudioBackend`; only Bevy production selects the
+  output side. The backend extracts the exact same-archive resources, runs
+  TiMidity for MIDI and FFplay for AMR with the recovered volume, implements
+  rewind by restarting at time zero, and kills/reaps children plus temporary
+  files on teardown. Tests pin MIME routing, command flags, extracted bytes and
+  non-identical backend handles without spawning processes; real-resource
+  decoder probes accept both shipped formats. The audio call-graph gate forbids
+  the windowed host from selecting the silent constructor. Actual waveform and
+  handset-speaker equivalence are not claimed.
+- Made the native game loop consume LCDUI repaint requests (2026-08-09).
+  Bevy previously called `Session::frame()` on every update even when the game
+  had not called `Canvas.repaint`, adding a host-only scheduler that could run
+  static and transition screens extra times. `GameplayScreen.render` now
+  schedules its exact successor, while the host coalesces request batches and
+  acknowledges a batch before paint so a request made during paint remains
+  pending. With no request it only re-presents retained pixels. Focused tests
+  lock both halves; `playing-frame.toml` now covers the original request and
+  host-consumer chain, bringing the production graph at that stage to ten manifests/104
+  semantic edges without adding a Java-state mirror.
+- Replaced the pause-menu Journal's native empty-list stub with the already
+  translated `GameState.rebuildAvailableMapLocations` (2026-08-09). Opening the
+  real menu now computes both 13-entry backing arrays before activation, so
+  unlocked missions make row 6 live and render in the Journal. A player-route
+  test presses the left soft key, checks location 3/text 354, navigates the
+  skipped pause row and opens the record. The `progression` oracle separately
+  compares the private Java method with Rust across a discriminating map case,
+  now 193/193 exact fields. The audit also corrected a false
+  semantic label in `npc-dialogue.toml`: raw `g.l -> g.m` is this rebuild, not
+  `advanceDialogue`; dialogue uses `g.l -> g.q -> g.p`. The corrected and split
+  edges bring the ten manifests to 106 semantic edges. The validator now
+  resolves every internal endpoint through the reviewed N70 Tiny mapping and
+  rejects a manifest whose human semantic label names a different method, so a
+  raw-but-misinterpreted edge can no longer satisfy the gate.
+- Closed the live merchant/item-transfer screen boundary (2026-08-09). The
+  existing arithmetic oracle proved `buyItem`/`sellItem` only when called
+  directly; the strengthened `screen-state` oracle now drives the original
+  `TradeScreen.keyPressed` across both panels, both confirm keys and affordable/
+  unaffordable buys, comparing exact balance, count, weight and array shifts.
+  This audit found its older transfer fixture had populated slot two without
+  raising `inventoryItemCount` above one, so its claimed removal branch was
+  unreachable on both sides; the corrected fixture now exercises it and all 29
+  trace fields remain exact. Native tests press FIRE on an actual `/l1`
+  merchant to buy, sell, render, exit and preserve the reusable trigger, and
+  drive a single-item transfer through trigger clearing, UI release and resumed
+  Gameplay. `inventory-exchange.toml` ties 20 original edges to those live
+  adapters, bringing the current graph to eleven manifests/126 semantic edges.
+- Closed the live Equipment/Character boundary (2026-08-09). The location-10
+  map pickup now threads `World.currentLocationId` into the translated
+  inventory method, preserving the retail radio special case instead of the
+  adapter's former hard-coded location zero. Unequipping or selling a scoped
+  rifle now propagates `selectWeaponSlot`'s Java-direct camera reset through one
+  shared transient InventoryController event and restores the live projection
+  from 12 to 50 degrees; the ownership ledger confirms this is not a persistent
+  mirror. Real Equipment and `/l1` Trade routes cover both callers. The audit
+  deliberately preserves the neighboring retail right-soft defect, whose only
+  caller clears the zoom flag before its guarded projection reset. The retail
+  `screen-state` oracle drives
+  `CharacterScreen.keyPressed` for every attribute and both activation keys at
+  30/30 exact fields, and the repaired fixture explicitly restores the
+  100-slot inventory precondition. `inventory-panels.toml` adds 18 reviewed
+  edges and qualified Rust-impl resolution. The follow-up reverse-caller audit
+  found that New Game and Load Game bypass InventoryController while still
+  reaching `selectWeaponSlot`: both cleared the sole zoom flag but discarded
+  its camera reset. Same-process live tests now scope the retained camera,
+  return through the recovered menu teardown, and exercise the real New Game
+  and saved-game Load rows; both restore 12 degrees to 50. `boot.toml` covers
+  the two additional original chains, bringing the production graph to twelve
+  manifests/150 semantic entries and the native progression suite to 29
+  routes. The validator now makes the incomplete denominator explicit: those
+  manifests cover 112/734 unique reviewed internal N70 edges and 73/442
+  cross-class edges. A machine-readable uncovered-edge report prevents the
+  curated scenario count from being mistaken for whole-call-graph coverage.
+- Audited the six previously unmanifested callees in the live tail of
+  `GameState.update` (2026-08-09). The translated save/mode/audio/level/aim/
+  hostile-attack calls were all already wired; no production mismatch was
+  found, but earlier behavior tests stopped at intermediate state. Map arrival
+  now decodes record one from the real `qpmrsp` store, a live weapon-switch
+  frame proves level-up and `Started(3)` at the MMAPI backend, and the first
+  naturally opened enemy damage window is seeded at its frame boundary and
+  must reach health, the HUD overlay, sound and vibration. Audio endpoint tests
+  accept the visible fresh-boot sound prompt instead of patching an internal
+  flag. `game-state-update.toml` adds the six update edges, four descendant
+  hostile-hit edges and their adapter hops: thirteen manifests/160 semantic
+  entries now cover 122/734 reviewed internal and 80/442 cross-class N70
+  edges. The native progression suite is 30/30;
+  all 30 N70 oracle scenarios, the lineage sweep, ownership and graph gates
+  remain green.
+- Completed the direct-call and live-endpoint audit of
+  `GameState.handleGameplayInput` (2026-08-09). A new paired oracle covers ten
+  trace groups across mode guards, pause, rotations, fire, reload, scope,
+  healing priority, toggle, narrative and STAR, byte-exact on both sides. The
+  comparator now enforces the recorded shared-field denominator as well as the
+  unmodelled budget, so equal retail/candidate observation loss fails; the
+  current total is 31 N70 scenarios/14,658 shared fields with zero differences
+  or omissions, plus the four-lineage data sweep. A live native route proves
+  weapon keys reach the actual camera, MMAPI, inventory, recoil and framebuffer
+  while retaining the two recovered narrow-projection quirks. The bytecode
+  inventory found a real host mismatch: the pause arm reused its boot-time
+  `InventoryController` and simplified away the explicit `requestRepaint`.
+  It now constructs a fresh controller, drops stale child/carousel state and
+  preserves both application calls. `gameplay-input.toml` covers all 25 direct
+  calls (22 reviewed plus constructor/clock/Camera); the production graph is 14
+  manifests/185 entries covering 141/734 unique reviewed internal and 91/442
+  cross-class edges. All 31 live progression routes, `just test`, ownership,
+  graph, formatting and clippy gates pass. The next audited boundary is the
+  twelve-callee live `World.loadLocation` chain.
+- Audited `World.loadLocation` and found a real omitted cross-owner reset
+  (2026-08-09). Java's `resetLocationRuntimeState` clears
+  `GameState.mapAvailable` and all five quest-item slots; Rust reset only the
+  World-owned enemy tables, so map/quest state could survive a location change.
+  The sole GameState owner is now passed through the production load and reset
+  in place. The `level-load` oracle seeds and observes those foreign fields for
+  three sequential real locations, growing from 179 to 185 exact observations;
+  its candidate adapter now also drains the same synchronous empty-section
+  award/HUD effects as the live Session. A location-2 archive smoke and the
+  actual map-travel route guard the reset in direct and player-visible paths.
+  `level-load.toml` covers fourteen observable direct calls and documents
+  `System.gc` as the sole VM-only hint rather than inventing a Rust no-op. The
+  graph is 15 manifests/199 entries covering 153/734 unique reviewed internal
+  and 96/442 cross-class edges; 31 N70 scenarios now compare 14,664 fields with
+  zero differences or omissions. Full tests and lints pass. The next load audit
+  is the ordered eight-call `World.loadSublevelRuntime` stage chain.
+- Made the game-owned main-menu Exit route terminate the native host
+  (2026-08-09). Previously the exact translated confirmation, `destroyApp`,
+  settings save, and double `notifyDestroyed` behavior ran, but Bevy consumed
+  none of it and kept rendering forever. A post-input host system now turns the
+  notification into one successful `AppExit` without re-running `destroyApp`.
+  The `screen-router` oracle is exact across 2,021 observations and now locks
+  the eight-row sweep's one platform request/three total notifications. A live
+  fresh-install test crosses raw desktop input, both menu screens, RMS, and the
+  event loop; three lifecycle edges bring the graph to ten manifests/101
+  edges.
+- Connected installed MIDlet properties and the “play more games” route to the
+  desktop (2026-08-09). `JarResourceSource` now overlays a same-stem JAD on the
+  JAR manifest, including continuation parsing and descriptor precedence, so
+  N70 recovers its JAD-only `SiteURL`. A post-input/pre-shutdown host system
+  sends the exact argument to an injectable `platformRequest` backend;
+  production uses `xdg-open` without a shell. The real fresh-install/menu test
+  records `http://wap.igraem.net`, requires it before `AppExit`, and preserves
+  N70's fallthrough into `resumeGameplay`. The Java harness receives the same
+  descriptor property, `screen-router` stays exact at 2,021 observations, and
+  two lifecycle edges bring the graph to ten manifests/103 edges.
+- Made the broad native test command reliable: its two real-GPU presentation
+  probes now serialize device creation. Concurrent Mesa/Vulkan initialization
+  could previously SIGSEGV the `present_roundtrip` process, so Cargo aborted
+  before starting the later `progression` acceptance binary. A normal parallel
+  `cargo test -p stalker-linux` now runs 136 library tests plus all corpus,
+  presentation, 27 progression, and replay integrations successfully.
 
 ## Important findings
 
@@ -39,7 +906,7 @@ Last updated: 2026-08-01
   branch, which uses Mascot Capsule Micro3D v3.
 - The opaque resource `d` changes between language variants and is a priority
   target for decoding.
-- Built `reference/resources.sqlite3`: 46 build payloads, 41 JADs, 4,303
+- Built `_reference/resources.sqlite3`: 46 build payloads, 41 JADs, 4,303
   resource occurrences, and 616 unique blobs (about 3.0 MB of deduplicated raw
   resource data).
 - Implemented Rust structural parsers for `*.z1`, `objects`, `l0`-`l16`, `g2d`,
@@ -85,27 +952,64 @@ Last updated: 2026-08-01
 - Added a static Astro museum with faceted archive search, 46 build pages, 616
   resource pages, provenance, image controls, playable audio, and exhibits. The
   production build generates 1,268 pages.
+- Grouped all 34 recovered `l0`-`l16` variants under a visible **Built maps**
+  museum section with SVG previews. Museum Back navigation stores the resource
+  card and viewport offset rather than a fragile document pixel coordinate, so
+  it returns to the same place even after a long index traversal.
 - Split the website presentation into a restrained, Wikipedia-like light
   encyclopedia and a separate dark museum mode. Archive images are static and
   non-museum pages avoid decorative motion; artifact-driven texture, animation,
   3D camera, and audio controls remain in the museum. Resource catalogs,
   indexes, build listings, and exhibit navigation sort first by media type and
   then by canonical filename, with stable filename/hash tie-breakers.
-- Added an explicit museum inspection pass for open or one-sided 3D assets.
-  Recovered front faces render first and mark stencil; correctly lit back faces
-  then fill only untouched silhouette pixels. This keeps Stone1 visible from
-  below and fills missing barrel sides without exposing interiors over valid
-  surfaces, which had made `IndustryBuild6_00.z1` and
-  `IndustryBuildA2_00.z1` appear noisy under a global unculled pass. The toolbar
-  can disable gap filling and restore strict game culling. Normalized scenes
-  and deterministic snapshots remain game-accurate, and a bottom-camera
-  Stone1 corpus regression guards the original disappearance failure.
+- Centered museum PNGs and made their initial pixel zoom adaptive: small assets
+  open at the largest fitting power-of-two scale up to 1600%, while images that
+  are already large remain at 100%. Reset returns to that useful fitted scale.
+- Replaced the museum's stencil gap-fill/culling workaround with a real
+  two-sided single pass backed by `Depth32Float`. Both orientations participate
+  in the same depth test, so the closest surface wins without hiding half the
+  model or exposing a distant second-pass face. Two-sided inspection is the
+  museum default; the toolbar can restore faithful recovered culling. SceneV1
+  and native reference snapshots retain source culling semantics.
+- Fixed the `Room1_00.z1` translucent black stripes at their actual boundary:
+  WebGL may sample encoded alpha 255 infinitesimally below 1.0, so alpha cutoff
+  comparison now allows half one 8-bit UNORM step. Encoded 254 still fails a
+  255 threshold. Sky1, Room1, open Z1 shells, and front/rear MBAC characters
+  remain permanent browser canaries.
 - Added `stalker-web`, a Rust/WASM wgpu Z1/M3G viewer with WebGPU/WebGL2 support,
   high-DPI rendering, orbit/pan/zoom, pointer-lock fly controls, and M3G
   animation play/pause/scrubbing.
 - High-DPI canvas backing sizes are clamped, with aspect ratio preserved, to
   `max_texture_dimension_2d`. This fixes wgpu surface configuration failures on
   WebGL adapters capped at 2048 pixels (including the reported 2220×1290 case).
+- Tightened the interactive camera's near/far range relative to scene bounds
+  and moved inspection depth to `Depth32Float`. Standalone/assembled Mascot
+  views use the runtime's Z-up basis plus a normalized 180-degree Z presentation
+  rotation; M3G/Z1 remain Y-up. Full native snapshots were regenerated.
+- Corrected Mascot's 4,096-unit fixed-point boundary for vertices, bind/action
+  affine translations, and MTRA translations. Previously standalone framing
+  concealed the scale error while room placement offsets became negligible,
+  making every assembled object appear piled at one coordinate. Corpus tests
+  now require distinct source placements to remain distinct after assembly.
+- Recovered `Fire1_00.mbac`'s missing five-pattern animation from the Java
+  `200 ms` pattern-selection loop. Pattern zero is empty in those models, so
+  treating it as the default had made both Fire resources completely invisible.
+- Made native encyclopedia previews use the museum's explicit two-sided preview
+  contract while leaving faithful `SnapshotOptions::default()` unchanged. This
+  restores the visible textured slabs for `Lamp3_00.mbac` and
+  `IndustryBuildB1_00.mbac`; checked browser images now cover both plus Fire.
+- Connected byte-distinct same-name/same-kind museum resources into explicit
+  version families. The two `UAZ1_00.mbac` hashes and 81 other two-version MBAC
+  families now share a model-version dropdown and previous/next-set links;
+  single-member families show disabled links. Texture-set selection remains a
+  separate dropdown. Orbit/fly camera transforms survive either switching path
+  because storage is keyed by the family rather than the individual hash.
+- Added a museum-wide game-build lens with an explicit complete-dump mode and
+  all 46 archives. The selected build filters the museum index, persists in
+  links, scopes ordinary exhibit previous/next navigation, and resolves a
+  same-name resource family to the exact hash and texture set in that build.
+  Firefox verification selected `Stalker_SEK500.jar`, routed the K750 UAZ page
+  to the K500-family hash, showed 121 build artifacts, and preserved the camera.
 - Added same-build Z1 texture resolution and device-variant selection. All 63
   models resolve without missing material textures into 127 texture sets; the
   renderer implements texture sampling, alpha thresholds, alpha/additive blend
@@ -145,6 +1049,12 @@ Last updated: 2026-08-01
   nearest filtering, palette-zero transparency, per-polygon culling, and exact
   half/add/reverse-subtract blend equations. The native renderer proves that a
   12-bone character changes pose between frame 0 and frame 90.
+- Corrected the format-wide MBAC front-face convention. Mascot's recovered
+  projection uses +Z (`w = z`) while SceneV1 uses a right-handed -Z camera, so
+  copied polygon order exposed back-of-head and rear-building surfaces. MBAC
+  normalization now reverses each triangle; a structural test checks all 164
+  models against their decoded outward normals, and both `pers_killer` model
+  lineages are permanent front/rear browser canaries.
 - Recovered build-aware Mascot resource binding. Environment models use the
   shared `objects` registry; Java call sites bind `pers_*` to `t3` plus
   `anim_pers`, `weap_*` to `t2` plus `anim_weap`, and `flash` to `t3` plus its
@@ -209,10 +1119,15 @@ Last updated: 2026-08-01
   X/Z/Y pre-rotation, while Mascot uses X/-Y/Z plus its axis conversion and
   `0.0245` world-to-model scale. All 34 corpus maps pass finite-transform and
   no-record-loss checks; skipped Mascot lights and placeholders stay explicit.
-- Exported 136 exact build-bound placement-v2 manifests, one per level resource
+- Exported 136 exact build-bound placement-v5 manifests, one per level resource
   variant. Every instance points to the matching SceneV1 model and texture hash
-  rather than a filename guess; v2 adds registry/render metadata, Java
-  parallel-array indices, Sprite3D timing, and section ambient/background data.
+  rather than a filename guess; v5 includes the v4 registry/render metadata, Java
+  parallel-array indices, Sprite3D timing, section ambient/background data,
+  exact M3G source-node selections, per-material textures, enemy spawns, and
+  composed special-character components. It additionally preserves all 338
+  viewpoints with raw positions/yaw limits and exact M3G/Mascot-basis camera
+  poses, plus validated viewpoint and explicit section-link destinations for
+  every build-expanded room.
   The safe profile was re-audited at 617 metadata JSON files with zero placement
   files, blob/derived directories, or placement/model/texture asset URLs.
 - Extended every full-profile level room with the recovered M3G Sprite3D path.
@@ -227,11 +1142,35 @@ Last updated: 2026-08-01
   The 310 Mascot light records remain explicitly skipped because that Java
   loader skips them. Specular material response and native reference-renderer
   lighting remain pending.
-- Users can switch minimally between the static map and one 3D section, select
-  the exact build variant, and use Rust/WASM orbit or fly controls. Static
-  geometry composition preserves parent/local transform order and material
-  culling. Enemy groups, special loaders, cross-room traversal, and live
-  animation of placed geometry remain explicit follow-up work.
+- Recovered both level character loaders. The 136 manifests expand the 432
+  source enemies to 1,728 exact-build spawn records and contain 232 type-4
+  special-character placements. M3G rooms select body IDs 1-12 and accessory
+  IDs 22-24 from `pers.m3g`, restrict the bandit/killer/stalker/soldier skin to
+  the body, and retain embedded `texobj2` materials. Mascot rooms compose the
+  matching `pers_*` body with its optional AK74/Groza/L85 model and exact
+  `t3.bmp`/`t2.bmp` atlases. All spawns are deliberately shown as an archival
+  overlay; viewpoint/direction flags stay serialized for future gameplay-state
+  visibility rather than being guessed.
+- Exact-build level manifests now assemble all sections into one partitioned
+  Rust/WASM scene instead of uploading one room per page load. The room selector
+  and recovered viewpoint/section links switch resident primitive and light
+  ranges in-canvas, apply section bounds/backgrounds, retain culling and
+  animation state, and update the URL through history without reloading. The
+  existing parent/local transform and live M3G/Mascot animation paths remain
+  shared. A Firefox/WebGL2 regression loads the two-section `l0` canary and
+  proves that both room controls, the same Viewer identity, build selection,
+  URL state, and inspection settings survive a switch. Portal routes now remain
+  distinct when several lead to the same room and place the camera at the v5
+  destination viewpoint with the signed Java initial yaw; direct
+  `?section=&viewpoint=` URLs reproduce the same pose. Corpus tests prove every
+  viewpoint pose is finite and faces its section anchor in both runtime bases.
+  Collision and combat-driven character visibility remain follow-up work.
+- Level manifests now expose the recovered initial section/viewpoint. Museum
+  levels start there in Fly mode, retain the same camera when the exact object
+  build changes, and use pointer lock for unbounded mouse look. Trusted-browser
+  regressions require LMB forward, RMB backward, rightward mouse motion turning
+  right, Escape returning to Orbit, and the deliberately finer 0.4-radii/s
+  mouse speed versus 1.5-radii/s W/S speed.
 - Added canonical `just` workflows. `just site-build` completes the full
   exporter/WASM/static-site pipeline; the safe build keeps raw resources out of
   publication output.
@@ -242,18 +1181,273 @@ Last updated: 2026-08-01
 - Generated 1,429 same-lineage and 341 cross-lineage class match candidates.
   Same-lineage matching has 1,424 mutual-best results; every candidate remains
   unreviewed until behavioral evidence promotes it to the manual symbol map.
-- Expanded the hash-validated reviewed map to 9 semantic classes/27 class
-  occurrences, 24 semantic fields/75 field occurrences, and 32 semantic
-  methods/105 method occurrences. Reviewed behavior now covers lifecycle and
+- Expanded the hash-validated reviewed map to 34 semantic classes/188 class
+  occurrences, 727 semantic fields/3,243 field occurrences, and 439 semantic
+  methods/2,084 method occurrences. Reviewed behavior now covers lifecycle and
   screen routing, Canvas input/visibility, persistence, sprite tables, core
-  health/carry state, item rules, and the gameplay update entry point.
+  health/carry state, item rules, the gameplay update entry point, and complete
+  N70 audio settings/playback/vibration state. The canonical N70 baseline is
+  now complete at 667/667 fields and 402/402 executable methods.
 - Chose Russian Nokia N70 as the quality-based canonical Java preservation
   baseline and retained English Nokia 6630 as the semantic naming reference.
-  `preservation/builds.toml` now accounts for all 46 payload occurrences with
+  `java/reconstruction/builds.toml` now accounts for all 46 payload occurrences with
   exact hashes, four lineage roots, language/device policy, and source-layer
   composition. Validation finds 44 exact and 44 normalized class-tree variants:
   only the intentional Russian E1000/V3x aliases and the English/Russian LG
   C1100 class trees coincide.
+- Promoted all eight representative CFR trees into
+  `_reference/java-reconstruction/snapshots/`: 264 tracked Java files with exact source,
+  class-file, shape, build, lineage, and decompiler identities. A checked index
+  prevents incomplete representative coverage, and semantic overlays connect
+  all 188 accepted class occurrences without editing the snapshot sources. The
+  N70 overlay explicitly distinguishes name-only recovery from complete-class
+  evidence and now marks the fully recovered `GameState` accordingly.
+- Added the complete canonical named N70 reconstruction under
+  `java/reconstruction/mappings/m3g-n70/`: 35 semantically named original classes
+  totaling more than 11,000 lines, plus the reviewed `ItemType` enum. A Tiny-v2
+  map performs type-safe decompiler renaming, and a validator enforces exact
+  class coverage, original-name provenance, accepted member mappings, and the
+  absence of wholly undecompiled methods or inferred-type placeholders. The
+  full 36-file tree compiles against declaration-only Java ME/JSR-184 stubs.
+  All JADX warning sites were reconciled against CFR/bytecode, including broken
+  monitor blocks, item-carousel termination conditions, the level-transition
+  scan, and quest-chain case 12. The full `GameState` now carries the
+  reviewed enum-based weight/price rules and typed armor properties instead of
+  magic switches and anonymous short-array slots. All original N70 members now
+  have reviewed semantic names.
+- Applied 1,069 accepted member mappings directly to the canonical N70 source.
+  `Application`, `GameCanvas`, the full `Screen` interface and every
+  implementation/call site, `GameState`'s reviewed entry points, and
+  every `ResourceManager` field/method now uses semantic names.
+  The complete mapping is descriptor-validated against original bytecode.
+- Added an exact per-class semantic coverage report. The N70 baseline contains
+  667 fields and 402 non-constructor methods; all 667 fields and all 402 methods now
+  have reviewed semantic mappings. This makes the remaining naming work a
+  completed bytecode-backed checklist rather than an informal readability
+  claim.
+- Completed the corpus-wide GameState audit across all 20 M3G and nine Mascot
+  builds. It identified explicit M3G/Mascot combat balance, three M3G input
+  families, device camera/UI/map policies, and a Czech N70-only swap of item
+  113/114 weights. Custom-general/custom-low `g` classes are unrelated. These
+  differences will become typed policies in the combined archive source tree,
+  not conditionals hidden in a flattened decompiler merge.
+- Added a machine-validated GameState delta ledger covering all 29 rich builds,
+  50 method ordinals, and 79 normalized shapes. Thirty-three methods are
+  exact-common; 17 varying methods resolve to 46 explicit policy shapes. Each
+  shape and its archive-membership digest are locked to original bytecode.
+- Added four focused immutable CFR class sources for Czech N70, Czech E60,
+  Samsung Z140V, and Nokia 6111. Their manifests lock source/class/method hashes;
+  together with the eight full representatives they cover all 79 rich
+  GameState shapes, including the six shapes absent from the main snapshots.
+- Extracted the exact-common dialogue database into generated typed Java:
+  18 speakers and 44 phase graphs. The preservation gate now compares every
+  choice-layout and text-ID array against all 29 original rich-build classes,
+  alongside armor tables and manifest-selected balance profiles.
+- Added the M3G World method ledger: all 20 builds and 89 ordinals are covered;
+  79 methods are exact-common and ten device-policy methods account for 30
+  shapes. All nine Mascot World classes are bytecode-shape identical within
+  their separate renderer lineage.
+- Added the minimal three focused M3G World sources (Czech E50, Samsung Z140V,
+  Czech Nokia 6111). Seven focused classes plus the complete snapshots now
+  provide verbatim decompiler evidence for all 188 GameState and M3G-World
+  method shapes across two independently validated coverage groups.
+- Completed rich-lineage `ResourceManager` ledgers. Across 20 M3G builds, 17
+  raw signatures are exact-common, seven universal signatures vary, and two
+  methods are device-optional: all 496 occurrences and 40 signature/body shapes
+  are locked to archive membership. All nine Mascot builds have 24 exact-common
+  signatures plus four `readSpriteTables` bodies, for 225 occurrences and 28
+  shapes. The ledger names helper bodies individually because optional M3G
+  methods shift the semantic role of later obfuscated letters.
+- Added six focused ResourceManager CFR sources for M3G Nokia 6111/7370/E60 and
+  Mascot K500/S700/K750. Thirteen focused sources plus the full snapshots now
+  prove all 256 GameState, M3G World, and ResourceManager method/signature
+  shapes across four validation groups.
+- Completed rich-lineage `LoadingScreen` ledgers. M3G has six exact-common
+  ordinals and four varying ordinals, totaling 19 shapes across all 20 builds;
+  all nine Mascot builds share one exact nine-shape class. The variants retain
+  E60 geometry, Nokia 6111 audio initialization, standard synchronous loading,
+  and localized 6630/Samsung 375x375 memory-probe behavior.
+- Added focused E60, Nokia 6111, and Samsung LoadingScreen CFR sources. The full
+  evidence gate now covers 16 focused sources, six groups, and 284 method or
+  signature/body shapes.
+- Completed all-lineage `Application`/`Main` ledgers. M3G has 12 methods in
+  every build but 14 raw signatures/21 signature-body shapes; Mascot is exact
+  at 11 methods/shapes. Custom-general varies between 13, 14, and 15 methods
+  (17 signatures/29 shapes), while custom-low has 13 or 14 methods (14
+  signatures/16 shapes). Nine focused sources plus the snapshots cover all 77
+  Application shapes. The audit separates Screen descriptor drift from real
+  image-eviction, construction, command-listener, site-request, garbage-
+  collection, and worker synchronization policy. It preserves the 12-build
+  custom-general unsynchronized-notify defect rather than repairing history.
+- The full focused-source gate now covers 25 sources, ten groups, and 361
+  method/signature-body shapes.
+- Completed all-lineage `GameCanvas` ledgers. M3G has 18 shapes across a fixed
+  nine-method class and Mascot is exact at nine; custom-general has 11
+  signatures/24 shapes including M600 pointer callbacks, while custom-low has
+  nine signatures/14 shapes. The audit preserves E61 landscape keys, Samsung
+  all-key release and 20 ms render throttling, the 6630/Samsung startup-failure
+  repaint loop, six software-renderer key families, font policy, and the
+  synchronized versus defective unsynchronized `notifyAll` behavior.
+- Added seven focused GameCanvas sources for Samsung Z140V, E398, M600, LG
+  M4410, Nokia 6600, LG U8120, and SGX620. The complete focused-source gate now
+  covers 32 sources, 14 groups, and 426 method/signature-body shapes.
+- Completed semantic recovery of N70 `ItemTransferScreen` and `TradeScreen`.
+  Both now name their inventory controller, active panel, initialization and
+  rendering, carousel switching, input routing, and activation behavior. All
+  four true M3G/Mascot counterparts are linked while their device-specific
+  layout remains explicit build policy.
+- Completed the bytecode-backed N70 `World`: all 145 fields and 87 executable
+  methods now name locations and sublevel connections, radiation and
+  enemy state, clocks/recoil, world-mode transitions, the frame dispatcher,
+  and camera-input directions. E61 is now linked as the fourth true World
+  occurrence. M3G camera ownership, Mascot renderer ownership and short-width
+  radiation storage, and all four platform-specific transition shapes remain
+  separate rather than being normalized into false equivalence. Lifecycle
+  recovery now includes reset, level parse/normalization, object registry,
+  sublevel construction/release, clocks, radiation, timed/ending modes, draw,
+  and unload with renderer/device policy locked by per-build hashes.
+  Serialized level sections/counts, derived viewpoint navigation, camera/aim
+  bounds, object-registry columns, and runtime object caches are now named too.
+  Type-4 registry values are preserved as a character attachment node and
+  initial animation time. Typed `ObjectRegistryType` and `RuntimeObjectRole`
+  enums now replace internal loader magic numbers without removing its original
+  byte boundary, while M3G-only light data remains an explicit adapter
+  boundary for the eventual shared `LevelData` model.
+- Completed N70 `CharacterModelFactory` (4/4 fields, 6/6 methods) and
+  `Z1MeshLoader` (15/15 fields, 8/8 methods). Character variants now expose
+  weapon type, raw body/weapon variant, node attachment, textures, and special
+  interactive construction. Z1 loading names geometry/normal/UV buffers,
+  per-material indices, the texture-pass cache, and sprite sentinels. K300's
+  split character factory and separate MBAC/MTRA resource factory remain
+  renderer adapters rather than false occurrences of M3G-only helpers.
+- Completed N70 `InformationScreen` (5/5 fields, 6/6 methods) and the
+  byte-identical four-build `ScrollableTextScreen` (21/21 fields, 11/11
+  methods). The latter now exposes semantic bounds, attribute-row, wrapping,
+  clipping, localized-text, and auto-scroll APIs to every canonical caller.
+- Completed N70 `ItemCarousel`: all 15 fields and ten methods name its geometry,
+  scroll and cursor state, paired carousel, counts, equipment slots, item-sprite
+  lookup, drawing, input, and activation. All four counterparts are linked;
+  E61/K300's extra vertical offset and Mascot's missing equipment overlay are
+  preserved as layout/render policy.
+- Completed semantic recovery of N70 `AudioManager`: six fields and four
+  methods now name persisted settings, runtime enable flags, MMAPI players,
+  active-player state, initialization, playback, vibration, and stop/rewind.
+  The reviewed map retains Nokia 6630, N70, E61, and K300 differences in track
+  count, codec, volume, secondary MIDI caching, and vibration timing.
+- Completed semantic recovery of N70 `IntervalTimer`: all seven fields and both
+  methods now describe deadline, repeat, completion, and expiration-count
+  behavior. All eight representative occurrences are linked, and the explicit
+  cancellation API present only in custom-general/low builds is archived as a
+  lineage extension rather than folded into the N70 baseline.
+- Completed semantic recovery of N70 `InputState`: all 26 fields and both
+  behavioral methods now name raw keys, digit alternatives, soft keys,
+  direction timestamps, and acceleration-threshold state. The archive records
+  that M3G releases one key and resets its timestamp, while Mascot clears all
+  mapped key booleans on any release and retains timestamps; software-renderer
+  lineages have no standalone counterpart.
+- Strengthened snapshot validation so `complete-class` is a checked invariant:
+  every original field and every non-constructor method must have an accepted
+  mapping. A regression test proves an incomplete class cannot claim that
+  status merely by linking a reviewed source file.
+- Promoted N70 `GameCanvas` to structurally complete (all five fields and seven
+  methods) and applied the same exhaustive-member invariant to the already
+  complete four-method `Screen` contract.
+- Completed N70 `Application`: all 17 fields and 11 non-constructor methods now
+  name the screen graph, selected player profile, guarded and forced screen
+  transitions, gameplay resume, player-name storage, and MIDlet lifecycle.
+  All eight representative Applications are linked; reduced V3x/LGC screen
+  ownership and lifecycle/image/input/thread differences remain explicit
+  lineage policy instead of being forced into the N70 source.
+- Added executable canonical Java behavior tests for raw-key mapping, release
+  timestamps, retained hold state, one-shot timer sentinels, repeating counts,
+  reset behavior, lookup-table angles, Euclidean distance, numeric helpers, and
+  sentinel-array removal; they run inside `just java-preservation-check`.
+- Completed N70 `PlatformUtil`: all seven fields and 17 methods now name its
+  sine lookup tables, arccosine interpolation, RNG, FPS window, resource
+  streams, stripped-PNG reconstruction, numeric helpers, and compact-array
+  removal. N70/6630/E61/K300 occurrences are linked, with K300's absent packed
+  stream close helper retained as an API difference.
+- Completed structural semantic recovery of N70 `ResourceManager`: all 14
+  fields and 23 executable methods now describe RMS persistence, image
+  residency, the `/d` sprite-table schema, recursive composites, and bounds.
+  The eight representative occurrences retain their distinct save schemas and
+  device/lineage image policies.
+- Completed N70 `LoadingScreen`: all 11 fields and eight methods now describe
+  activation routes, synchronous actions, bootstrap ownership, and the startup
+  deadline. All eight representative counterparts are linked while preserving
+  asynchronous V3x/L6/LG workers and the English 6630 memory probe as explicit
+  platform variants.
+- Completed the N70 `EmptySceneScreen` and `ConfirmationDialog` Screen
+  implementations. Their four methods are linked across every genuine
+  M3G/Mascot or all-lineage counterpart, including device-specific modal
+  geometry and differing confirm key codes.
+- Completed N70 `PlayerNameScreen`: all four fields and three methods now name
+  its eight-byte buffer, length, selected glyph, row stride, rendering, and
+  profile flow. All builds are linked while five/six-column keyboards and
+  three/six-profile policies remain explicit.
+- Completed N70 `FramedScreen`: all 18 fields and five methods now name the
+  role-major prompt table, paired routes, content rectangle, dirty redraw clip,
+  and polymorphic hooks. Eight-build evidence preserves literal M3G/Mascot
+  bounds, resource-derived software bounds, recalculation timing, and platform
+  chrome as separate layout policies.
+- Completed N70 `ListMenuScreen`: all 25 fields and seven executable methods
+  now name its activation tables, selection and scrolling state, wrapped
+  journal layout, virtual row renderer, cursor animation, redraw modes, and key
+  routing. All eight builds are linked. Software repaint-worker/context-4
+  behavior, fixed-table differences, device cursor sprites, and lineage-specific
+  visible-span boundaries remain archived rather than normalized.
+- Completed N70 `SettingsScreen` and `SaveSlotScreen`: both one-field menu
+  specializations now have every executable method named and all eight builds
+  linked. The archive preserves two versus one audio settings, three versus six
+  profile slots, encoded glyph-name storage, different selection keys, and the
+  software lineages' distinct deletion persistence, timing, routing, and
+  selected-index repair.
+- Completed N70 `MainMenuScreen`: all 15 fields and 11 executable methods now
+  name the profile-aware carousel, routes, selection bounds, animation state,
+  label coordinates, rendering, timing, and activation actions. All eight
+  counterparts are linked while immediate 6630 transitions, E61 background
+  helpers, and software repaint workers remain explicit. Original bytecode
+  corrected JADX's nonterminating deadline expression plus incorrect context 10
+  and 15 switch exits in the canonical source.
+- Extended reviewed-member provenance to exact per-build method occurrences and
+  explicitly marked singleton variants. Main-menu E61/6630 descriptor/name
+  drift, build-only background helpers, and 6630's deferred-site flag are now
+  first-class mappings rather than omissions or false shared signatures.
+- Completed the N70 `GameplayScreen` facade: its one write-only artifact field
+  and six executable methods now name guarded GameState/World/Hud frame work and
+  gameplay teardown. The software counterparts are correctly classified as a
+  separate gallery-shooter engine, not platform wrappers; all 40/41 fields and
+  26 methods are mapped. Their 11-short target record now has documented
+  geometry, side-mask, health, sprite, timer, lifecycle, and weapon columns;
+  named body reconstruction still must preserve bytecode monitor semantics and
+  neutral hazard/special-weapon A/B identities.
+- Completed N70 `Hud`: all 57 fields and 28 executable methods now name the
+  weapon/muzzle-flash, reticle/target, health/radiation/damage, dialogue,
+  world-map travel, loading/death/continuation, opening-narrative, and money
+  notification state. Only 6630, E61, and K300 have standalone counterparts;
+  their map lifecycle, frame source, coordinates, sprite IDs, dialogue layout
+  and scrolling, and platform initialization remain explicit profile/policy
+  differences. Regression tests lock the four original member shapes and the
+  exact dialogue speaker-ID table.
+- Completed N70 `EquipmentScreen`: all three fields and five executable methods
+  now name its shared inventory controller, item carousel, description panel,
+  item-description text lookup, rendering, equip/unequip input, and activation
+  layout. All four genuine M3G/Mascot counterparts are linked while their
+  portrait, landscape, and K300 chrome/text geometry remains build policy.
+- Completed N70 `CharacterScreen`: its selected attribute row and six
+  executable methods now name rendering, upgrade input, activation, the
+  allocation summary, and the five-value derived-stat projection. Four real
+  M3G/Mascot counterparts retain their composite, coordinate, and localized
+  glyph differences as explicit layout/content policy.
+- Completed N70 `GameState`: all 184 fields and 48 executable methods now have
+  reviewed semantic mappings. Exact per-build ledgers preserve camera,
+  audio/haptics, K300 refresh, optional debug-overlay, dialogue, and balance
+  differences; the bytecode-repaired Hose phase-2 branch remains locked.
+- Completed N70 `InventoryController`: all five fields and five executable
+  methods now name the eight-context child-screen router, active screen,
+  player/counterparty carousels, shared item-description panel, profile-derived
+  widget construction, and render/input/activation delegation across the four
+  real M3G/Mascot counterparts.
 - Moved the named `GameState` item economy into an explicit M3G/Mascot shared
   layer because both software-renderer families use different item IDs and
   layouts. `ItemType` gives provenance-backed names to 23 of IDs 101-126 and
@@ -261,36 +1455,321 @@ Last updated: 2026-08-01
   typed bullet/radiation/anomaly defense and price records. Tests compare every
   enum/raw ID plus boundary values with original N70, English 6630, and K300
   bytecode.
+- Began recovering *value* semantics, not just member names. Naming every field
+  and method left the numbers flowing through those members unexplained, so the
+  canonical tree now carries reviewed constant domains generated from recovered
+  artifacts: `TextId` (165 UI string indices from the decoded English table),
+  `DialogueSpeaker` (18 speakers cross-checked against `Hud`'s recovered
+  name switch), `MapLocation` (13 IDs projected onto mission text 354+i),
+  `ItemId`/`EquipmentSlot` (catalogue plus recovered slot assignment), and
+  hand-reviewed `DialogueTriggerCode`, `InventoryContext`, `MainMenuContext`,
+  `ListMenuContext`, `ConfirmationContext`, `LoadingContext`,
+  `CharacterNodeId`, `EnemyVariant`, `CarouselContext`, `TradeRules`,
+  `LevelLimits`, `LevelRecord`, `Z1Format`, `PngFormat`, `KeyCode`,
+  `ScreenAction`, `WeaponSlot`, `ResourceAction`, `EnemyStance`, `SpriteId`,
+  `DialoguePhase`, `CharacterAttribute`, `LoadingScreenMode`, `ListRedrawMode`,
+  `MenuAnimationState`, `SpriteRunAnchor`, `CursorFrame`, `HudBarRow`,
+  `ViewpointSlot`, `ImageSlot`, and `GlyphFormat` - 39 constant domains where
+  the tree started with four. Auxiliary holders carry every added constant;
+  original classes keep exactly the member set recovered from bytecode, so a
+  new named value never changes a recovered class. The JSR-184 API
+  stubs now carry the real `Material`, `PolygonMode`, `Texture2D`,
+  `CompositingMode`, and `Image2D` constants, so recovered render code reads
+  like ordinary MIDP source instead of raw mode numbers. The unwind
+  started from the string table: strings name text IDs, text IDs name the menu
+  and prompt tables, those tables name the activation contexts, and the
+  contexts name the screen routes. Every `showScreen` route byte is now named.
+  `DialogueTriggerCode` documents the five-way overload of one code range:
+  inert, merchant tier, speaker ID, scripted event, or item ID.
+- Locked value semantics with `just java-literals-check`. It regenerates the
+  derived constant sources and validates every numeric literal in the canonical
+  tree against `literals.toml`, which pairs reviewed domain rules with a
+  per-file ratchet of literals still unexplained. The ratchet fails both on
+  regression and on an unrecorded improvement, so new magic numbers cannot be
+  introduced and progress must be locked in. Every non-structural literal in the tree - all 1,326 - is now explained by
+  one of 22 reviewed rules, and the unexplained budget is empty. Rules
+  enumerate the exact values they cover rather than accepting a range, so a
+  newly introduced magic number fails the gate instead of being absorbed by a
+  broad rule. That absorption was a real defect found by mutation-testing the
+  validator, not a hypothetical. Quest, mission, kill, and pickup rewards are
+  named per awarding event in `QuestReward`, so the Fence radio bargain reads
+  `QuestReward.FENCE_RADIO_DEAL_XP` rather than a bare 70. Every raw `case` label is gone: all 450 now name a reviewed
+  constant, including the per-speaker dialogue phase ordinals and the viewpoint
+  slot indices.
+  tree and comparing instruction semantics class by class. All 46 classes are
+  instruction-identical to the pre-substitution build; only constant-pool
+  indices move, which widens one `ldc` to `ldc_w`.
+- Expanded executable behavior coverage from three classes to eighteen. The
+  unit runner now compiles the whole canonical tree against the same
+  declaration-only stubs the compile gate uses and exercises the item
+  catalogue, equipment slot assignment, speaker tables, map-location
+  projections, experience thresholds, sprite selection, glyph formatting,
+  array helpers, serialized roles, trigger-code ranges, character model node
+  IDs, enemy faction variants, and the inventory, loading, and list-menu
+  context tables. Resource-dependent screens are
+  reachable through a minimal documented fixture rather than shipped game data.
+- Characterized how the 46 payloads differ from one another and wrote it up in
+  `VARIATION.md`. There is no chronology to recover: every JAD declares
+  `MIDlet-Version: 1.1.0`, so the corpus is a simultaneous device x language x
+  lineage port matrix and "changed" only ever means "varies across the matrix".
+  The whole behavioral variation surface is small: 18,198 method occurrences
+  collapse to 1,593 distinct method shapes and 1,578 class occurrences to 541
+  class shapes. Device dominates language about three to one - within the M3G
+  lineage, same-language different-device pairs differ in a median of 23 class
+  shapes against 8 for same-device different-language pairs.
+- Added `tools/corpus/report_build_variation.py`, the missing pairwise primitive.
+  Every existing mechanism was set-partition oriented and answered "these N
+  builds share this body"; nothing answered "build A differs from build B in
+  these ways". `--pair` names the differing classes, methods, and resources;
+  `--axis` summarizes one axis with the others held fixed; and
+  `--expand-shapes` reads a variant ledger, recomputes each shape group's
+  archive set from the catalog, verifies it against the stored
+  `archives_sha256`, and prints the readable names. That last mode fixes a
+  write-only problem: ledger membership was locked as a hash over sorted
+  archive names, so a reader could see that four builds shared a constructor
+  but not which four. It verifies all 205 reviewed shape groups and 44
+  method-presence sets across the 14 ledgers with zero mismatches, which is
+  also an independent check on them. Three Mascot ledgers expand to nothing
+  because `Application`, `GameCanvas`, and `LoadingScreen` are exact-common at
+  every ordinal across all nine builds; the tool states that rather than
+  printing a bare zero that would read as a failure to find anything.
+- Obfuscated class letters are not comparable across builds. The obfuscator
+  assigns them per build, and Russian and Czech N70 swap `i` with `j` and `k`
+  with `l`, so comparing by internal name reported four false changes on each
+  side. Cross-build tooling must match on class shape first and fall back to
+  the name; the corrected Czech N70 delta is 8 genuinely changed classes.
+- Closed the language axis end to end in
+  `java/reconstruction/content/language-axis.toml`. Across all 23 same-device
+  different-language pairs the changing resources are nearly a fixed set: `d`
+  in 23/23 pairs, then `i10.png` (14), the manifest (9), `antirad.png` (3),
+  `g2d` (2), and `i2.png` (2). Two facts make the axis smaller than it looks.
+  The decoded string table is device-independent within a language - eight
+  Russian and five Czech `d` packs decode to byte-identical text tables, and
+  what differs between devices inside `d` is the font atlas and sprite tables.
+  And `shape_sha256` canonicalizes string constants to `String:text`, so a
+  translation is invisible to a method shape unless the number of string loads
+  changes, which is why exactly two shapes corpus-wide are
+  `localization-policy`. Czech is the exception that carries real code
+  differences beyond localization.
+- Resolved the enemy-skin anomaly: it is a content tier, not a language
+  difference. Only 8 of the 20 M3G builds ship the four faction skins; the
+  other 12 package and reference `pstalker.png` alone. Assets and bytecode
+  agree in all 20 builds, so nothing is missing or unused. The split follows no
+  axis - Czech, English, and Russian builds appear in both tiers, and the Nokia
+  7370 ships a four-faction Russian build beside single-skin Czech and English
+  builds for the same handset. `EnemyVariant.bodyTextureName` in the canonical
+  tree therefore describes the four-faction tier only and does not generalize
+  to twelve of the twenty M3G builds.
+- Recorded localisation provenance in
+  `java/reconstruction/content/localization.toml`. `_reference/localization/` is a
+  derived artifact under a gitignored directory, so which build each language
+  directory came from lived nowhere; it now records the source archive, the `d`
+  blob SHA-256, and the hash and size of every extracted file.
+- Every build row in `java/reconstruction/builds.toml` now carries `canvas_width`,
+  `canvas_height`, `orientation`, and `canvas_evidence`, derived from the
+  full-screen `/i<n>.png` images each build actually ships and re-derived by
+  `tools/corpus/validate_java_builds.py`. The canvas is not always the handset screen:
+  the LG M4410 and Motorola E398 builds draw a 176x208 canvas on a 176x220
+  device, so `VARIANTS.md` records the handset and this records what the game
+  draws. The LG C1100 pair ships no full-screen asset at all - its largest
+  image is a 246x146 banner - so those two rows are marked `device-documented`
+  and rest on `VARIANTS.md` alone. Two earlier heuristics were wrong and are
+  worth not repeating: the most common size over all PNGs picks 3D texture
+  dimensions, and the largest `i*.png` picks oversized banners.
+- Made the content layer machine-checked with
+  `tools/corpus/validate_content_policies.py`, wired into `just java-builds-check`. It
+  recomputes each reviewed claim from the catalogs rather than trusting the
+  document: the localisation source pack, both skin tiers from packaged assets
+  and from bytecode string references independently, and every language-axis
+  pair count. It also fails when a resource varies by language but is not
+  recorded, so the axis cannot silently reopen.
+
+- Surveyed cross-build *game logic*, not just presentation, using a
+  discriminator the catalog already supported but nothing had used:
+  `opcode_sha256` strips operands while `shape_sha256` keeps constants, so a
+  method that matches on opcodes but not on shape has identical control flow
+  and different numbers. 191 such pure-retuning groups exist corpus-wide; after
+  classifying each by the build axis that determines its constants, the
+  residue is where the gameplay content sits.
+- Combat audio is three device tiers, now machine-checked in
+  `java/reconstruction/content/weapon-audio.toml`. Eight builds (N70, 6111,
+  6230i) give the pistol its own track 4 and the rifles track 1; four (6630,
+  Z140V) play one track for every weapon; and eight (7370, E50, E60, E61) never
+  reach the audio class from `fireWeapon` at all, so firing is silent. The
+  silent tier is exactly the set that doubles the `applyDamage` vibration from
+  100 ms to 200 ms, and each tier ships an audio set consistent with its code -
+  6, 12/3, and 3 tracks. Every tier is complete across cz/en/ru. Three tracks
+  alone do not force silence: Z140V ships three and still plays one per shot.
+- Weapon recoil splits differently from audio, so the two must not be merged
+  into one device profile. Sixteen M3G builds rotate the camera 6 degrees over
+  200 ms and skip that animation entirely while `PlatformUtil.framesPerSecond`
+  is below 10; the four 6630/Z140V builds have no animation at all and only
+  settle the camera when the window expires.
+- `reloadWeapon` clears the zoom flag in all 20 M3G builds but restores the
+  un-zoomed field of view in only 15. Russian N70, the three 6630 builds, and
+  Z140V leave the camera zoomed while the flag says otherwise. Czech N70
+  restores it and Russian N70 does not, so this is one of the eight class
+  shapes behind that pair's language delta.
+- That survey exposed two defects in the canonical tree, both now fixed. The
+  local in `GameState.fireWeapon` was named `damage`, but it is only ever
+  passed to `AudioManager.play` - naming it damage would have told a Rust port
+  that the pistol deals 4 damage when it actually selects a sound. It is now
+  `gunshotSoundId`, and the new `SoundId` holder names all six N70 tracks from
+  their call sites. Separately, `World.updateWeaponRecoilCamera` compared
+  `framesPerSecond` against `LevelLimits.MAX_ENEMIES_PER_SECTION`, an unrelated
+  constant that merely also equals 10; it now reads
+  `RenderQuality.MIN_FPS_FOR_WEAPON_RECOIL`. Both were over-eager Layer 2
+  substitutions, and the second is exactly the coincidental-value trap the
+  working rules warn about.
+- `just java-numeric-shape-check` currently reports 21 methods whose recovered
+  arithmetic opcode order differs from the original, including
+  `World.updateWeaponRecoilCamera` and `World.animateSublevelConnection`. This
+  predates the naming work above - reverting the constant change leaves the
+  diff byte-identical - and the recipe is not wired into any gate, so it fails
+  silently unless run by hand. Worth either closing or gating deliberately.
 
 ## Next
 
-1. Continue method/field review from the N70 baseline, using English 6630 for
-   names and the per-build class-delta report to promote only proven shared
-   behavior. Reconstruct `Application`/`GameCanvas` routing and
-   `ResourceManager` persistence with explicit lineage/device policies and
-   original-bytecode behavioral tests; resolve item IDs 104-106 only if new
-   evidence appears.
-2. Capture matching camera poses from a Java ME reference runtime or original
+**TODO (Layer 2.5): the canonical tree does not yet match the bytecode
+arithmetically.** Naming completeness and literal accounting do not imply that
+the recovered source computes what the original computed. A reconstruction can
+type-check, compile, pass every existing gate, and still be wrong.
+
+Confirmed instance, now fixed: all five `Camera.setPerspective` call sites read
+`MainMenuScreen.logicalWidth / MainMenuScreen.logicalHeight` with two `int`
+fields. That is integer division — `176 / 208 == 0`, widened to `0.0f`. The
+original bytecode widens each operand independently and divides in float
+(`i2f, i2f, fdiv`), giving `0.846f`. JSR-184 rejects a non-positive aspect ratio
+(Nokia's own m3gcore raises `M3G_INVALID_VALUE` for `aspectRatio <= 0` and leaves
+the projection unset), so the reconstruction converted a working camera into a
+thrown `IllegalArgumentException` that `GameplayScreen.updateAndRenderFrame`
+would silently swallow, skipping the rest of the frame's simulation.
+`CanonicalBehaviorTest.testCameraProjectionArguments` now guards it.
+
+`just java-numeric-shape-check` (`tools/java/validate_java_numeric_shape.py`)
+generalises the check: it recompiles the canonical tree and compares the ordered
+arithmetic, conversion, and comparison opcodes of every method against the
+original class files. Those opcodes survive renaming, constant substitution, and
+enum introduction, but not a lost widening. Current state:
+
+```
+compared 394 methods across 35 classes; 7 ambiguous, 18 reordered, 5 with different arithmetic
+```
+
+The five outstanding differences are `World.updateCameraAndEndingCutscene`
+(missing `fsub`×2, `i2f`×3 — the same lost-widening class),
+`ItemCarousel.drawItems` (missing `iadd`×10), `BitmapFont.
+drawGlyphRangeWithDecimalPoint` (`iadd`×1), `Hud.drawOpeningNarrative`
+(`isub`×1), and `PlatformUtil.findSineIndex` (`fcmpl` → `fcmpg`, NaN-only). The
+18 "reordered" methods have identical arithmetic in a different order, which is
+what an if/else swap or a reversed comparison looks like, and are recorded rather
+than failed. The check is intentionally **not** in `just check` until it is
+green. Detail and leftover work: `docs/PORT_PROGRESS.md`.
+
+This blocks transliterating `GameState`/`World` for the Rust port, since that
+work takes the canonical tree as its specification.
+
+**TODO (Layer 3): execute the recovered N70 code paths, not just load them.**
+Layer 2 is finished - every literal and local in the canonical tree is named or
+explained, and `just java-literals-check` fails on any new unexplained value.
+Layer 3 is the open half of the same claim.
+
+Where it stands: `run-units.sh` compiles the whole tree and exercises all 35
+classes, but rendering and resource classes are only entered through their
+pure-logic paths. Executing their real draw paths was probed and is closer than
+it looks - with a resource fixture in place, **12 of 18 screen `render` methods
+already run end to end** against the declaration-only `Graphics` stub. The
+remaining blockers are specific and fixable:
+
+- `BitmapFont.numberSpriteIds` needs `initializeNumberSpriteIds()` to have run,
+  otherwise the digit sprite tables are null. This blocks `EquipmentScreen`,
+  `CharacterScreen`, `TradeScreen`, and `InventoryController`.
+- `ScrollableTextScreen.renderHeaderText` needs header and content bounds plus a
+  non-empty text record, or it indexes -1.
+- The item screens need `GameState.inventoryItemIds`, `merchantItemIds`,
+  `pickupItemIds`, and `equippedItemIdsBySlot` populated.
+- **Care needed:** a synthetic text table can hang `BitmapFont.wrapText`. The
+  recovered loop relies on corpus invariants when choosing
+  `min(space, newline)`, so a fixture whose records contain no break glyph does
+  not terminate. Give every synthetic record a trailing space glyph, and run the
+  suite under a timeout so a regression here fails instead of hanging CI.
+
+What this cannot prove without more: pixel-level draw correctness still needs a
+Java ME runtime with the real resource pack, which is item 4 below. Executing
+the bodies against stubs proves the recovered control flow and layout maths run;
+it does not prove the output matches the device.
+
+1. Continue the full Java preservation pass class-by-class across every build:
+   add machine-checked variant ledgers and focused source evidence, then move
+   exact-common behavior into the clean composed tree with typed lineage,
+   device, content, persistence, and renderer policies. ResourceManager and
+   LoadingScreen, Application, and GameCanvas are now complete cross-build
+   evidence models; the screen/HUD call graph is the next composition boundary.
+2. Extend the complete exact-build, portal-aware level scene API with recovered
+   collision/navigation boundaries and gameplay-controlled spawn visibility.
+   Validate portal camera direction against Java ME reference footage when it
+   becomes available. Reuse this assembly layer in the future desktop Rust
+   runtime; keep the top-down map as the static encyclopedia view.
+3. Capture matching camera poses from a Java ME reference runtime or original
    footage and compare them with the deterministic Z1 baselines. Validate the
    recovered ambient/omni/spot light result and add the remaining M3G specular
    material term; the current diffuse room lighting is evidence-backed but not
    yet reference-image matched.
-3. Capture matched Mascot vendor-runtime poses and timing to validate skeletal
+4. Capture matched Mascot vendor-runtime poses and timing to validate skeletal
    transforms, visibility patterns, blend equations, and the explicit 30 fps
    museum preview rate.
-4. Investigate faithful Yamaha MA/FM synthesis separately from the available,
+5. Investigate faithful Yamaha MA/FM synthesis separately from the available,
    explicitly labeled SMAF-to-MIDI approximation.
-5. Decode localized glyph tables; extend the build-bound 3D room viewer with
-   enemy/special-loader cases, live placed-geometry animation, and seamless
-   section transitions while retaining top-down maps as the static encyclopedia
-   view.
-6. Validate rendering behavior against a Java ME reference runtime or captured
+6. Every JADX local variable in the canonical tree is now semantically named:
+   the 3,191 `i2`/`bArr`-style references are gone, and each rename was proved
+   inert by recompiling and comparing instruction semantics class by class.
+   That comparison also caught two real defects. A field rename had leaked into
+   the level resource path when the tree was first generated, so `parseLevel`
+   opened `/enemyModelLoadingActive0` instead of `/l0` and no level could ever
+   load; every string literal in all 35 classes is now checked against its
+   decompiler snapshot. A second leak during this pass would have collapsed the
+   map-travel interpolation, and was caught the same way.
+7. All 35 canonical classes are loaded and exercised by the behavior suite,
+   confirmed with `-verbose:class`. Coverage is at class granularity: every
+   class runs, but rendering and resource classes are exercised through their
+   pure-logic entry points rather than their full draw paths, which still need
+   real game data or a device.
+8. Close the device axis the way the language axis was closed. Canvas geometry
+   is now recorded for all 46 builds, but key maps, input timing, and audio
+   policy are not, and the device axis is the one that moves most. The evidence
+   tool exists now, so this is navigable: `just build-axis device` names what
+   varies with language and lineage held fixed.
+9. Extend semantic naming past the eight reviewed archives. 38 of 46 builds
+   have no entry in `symbols.toml`, so a cross-build difference can be located
+   but not described - the language-axis class rollup is mostly `<unnamed>` for
+   exactly this reason. Relatedly, 71% of methods have no variant ledger; the
+   14 ledgers cover six classes.
+10. Decode localized glyph tables.
+11. Validate rendering behavior against a Java ME reference runtime or captured
    gameplay.
-7. Scaffold the Rust game-state and desktop-renderer crates around the mapped
-   `Application`, `GameState`, `World`, `Hud`, and `AudioManager` boundaries.
+12. Implement the Rust vertical slice and complete native Linux runtime along
+   the boundaries in `RUST_PORT.md`, then migrate the museum's WASM viewer to
+   the same shared scene/animation/GPU APIs.
 
 ## Open questions
 
+- **Which viewpoint does a new game actually start at?** `/l0` begins
+  `03 4c 01 01 01 02`; `parseLevel` skips 2, discards 1 and decrements the next
+  two, giving section 0, **viewpoint 0** at `(-5, 1.6, 7)`, yaw -18.43 deg.
+  Three independent derivations agree on that: the Rust transliteration,
+  `stalker-scene`'s `initial_section_index`/`initial_viewpoint_index` from the
+  same header bytes, and the checked museum baseline
+  `level-l0-player-start.png`. The two yaw formulas agree exactly too -- the
+  recovered `orientationSign x acosDegrees` and `stalker-scene`'s closed-form
+  `atan2`. But the FreeJ2ME-Plus capture
+  `_reference/java-me-captures/06-world-player-start.png` visually matches
+  **viewpoint 1** at yaw 159 deg: a wide road running away centrally, trees to
+  both sides. So either something between the opening narrative and the capture
+  moves the player in a way none of the three implementations models, or the
+  emulator's start differs. Nothing in `advanceWorldMode`, `resetActiveSublevelState`
+  or `loadLocation` writes `currentConnectionIndex`; its only other writer is
+  the input-driven `tryEnterSublevelConnection`. The cheapest way to settle it
+  is one more emulator capture with the viewpoint index logged.
 - What language is used by the unprefixed legacy downloads? Their device assets
   often match Russian releases, but filenames and payload comparisons alone do
   not prove the localized text language.

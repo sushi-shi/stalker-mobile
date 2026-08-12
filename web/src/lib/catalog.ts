@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import type { BuildRecord, CatalogV1, ResourceRecord } from "./types";
 
-const catalogPath = new URL("../../public/generated/catalog-v1.json", import.meta.url);
+const catalogPath = new URL("../../_public/generated/catalog-v1.json", import.meta.url);
 
 export function loadCatalog(): CatalogV1 {
   const catalog = JSON.parse(fs.readFileSync(catalogPath, "utf8")) as CatalogV1;
@@ -29,6 +29,11 @@ export function displayName(resource: ResourceRecord): string {
     .filter((name): name is string => Boolean(name))
     .sort(compareText);
   return names[0] ?? resource.sha256.slice(0, 12);
+}
+
+/** Stable family key for byte-distinct versions of the same named resource. */
+export function resourceVersionKey(resource: ResourceRecord): string {
+  return `${resource.kind}:${displayName(resource).toLocaleLowerCase("en")}`;
 }
 
 /** Canonical website order: resource type, human-visible filename, then hash. */

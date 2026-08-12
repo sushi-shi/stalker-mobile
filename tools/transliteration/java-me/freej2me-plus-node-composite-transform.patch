@@ -1,0 +1,33 @@
+diff --git a/src/javax/microedition/m3g/Node.java b/src/javax/microedition/m3g/Node.java
+index f85a67b6..33f3cb1c 100644
+--- a/src/javax/microedition/m3g/Node.java
++++ b/src/javax/microedition/m3g/Node.java
+@@ -260,9 +260,26 @@ public abstract class Node extends Transformable
+ 			{
+ 				if (currentNode.getParent() != null) 
+ 				{
+-					// Multiply the current transform with the parent's transform
++					/*
++					 * LOCAL RESEARCH PATCH (not upstream).
++					 *
++					 * getTransform() returns ONLY the `matrix` component -- the one
++					 * set by setTransform(). A node posed with setTranslation() /
++					 * setOrientation() / setScale() leaves `matrix` at identity and
++					 * carries its pose in the separate translate/rotate/scale
++					 * components, so accumulating getTransform() here silently
++					 * discarded the whole pose.
++					 *
++					 * JSR-184 defines a node's node-to-parent transform as the
++					 * composite C = T * R * S * M, which is what
++					 * getCompositeTransform() returns and what
++					 * Graphics3D.render(Node, Transform) already uses for its child
++					 * walk. Only this path disagreed, so meshes were placed correctly
++					 * while the camera and every light stayed at the origin with an
++					 * identity orientation.
++					 */
+ 					Transform localTransform = new Transform();
+-					currentNode.getTransform(localTransform);
++					currentNode.getCompositeTransform(localTransform);
+ 					compositeTransform.preMultiply(localTransform);
+ 				}
+ 			} 

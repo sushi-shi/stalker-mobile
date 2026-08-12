@@ -1,0 +1,87 @@
+scenario = "settings-screen"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 9
+forbidden_count = 0
+
+# Complete production-reachable call inventory for SettingsScreen.
+
+[[edge]]
+semantic = "SettingsScreen.<init> -> ListMenuScreen.<init>"
+java_caller = "k.<init>:()V"
+java_callee = "c.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "Runtime::new"
+callee = "ListMenuScreenState::new("
+
+[[edge]]
+semantic = "SettingsScreen.keyPressed -> AudioManager.stop"
+java_caller = "k.a:(I)V"
+java_callee = "v.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "settings_key_pressed"
+callee = "audio_manager::stop("
+
+[[edge]]
+semantic = "SettingsScreen.keyPressed -> SaveSlotScreen.removeProfileAt"
+java_caller = "k.a:(I)V"
+java_callee = "ag.a:(B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "settings_key_pressed"
+callee = "remove_profile_at(runtime, index)"
+
+[[edge]]
+semantic = "SettingsScreen.keyPressed -> Application.showScreen"
+java_caller = "k.a:(I)V"
+java_callee = "Main.a:(Lj;B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "settings_key_pressed"
+callee = "show_screen("
+
+[[edge]]
+semantic = "SettingsScreen.keyPressed -> Application.requestRepaint"
+java_caller = "k.a:(I)V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "settings_key_pressed"
+callee = "request_repaint(runtime)"
+
+[[edge]]
+semantic = "SettingsScreen.keyPressed -> ListMenuScreen.keyPressed"
+java_caller = "k.a:(I)V"
+java_callee = "c.a:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "settings_key_pressed"
+callee = "list_key_pressed("
+
+[[edge]]
+semantic = "SettingsScreen.keyPressed -> RecordStore.deleteRecordStore(qpmrsp)"
+java_caller = "k.a:(I)V"
+java_callee = "javax/microedition/rms/RecordStore.deleteRecordStore:(Ljava/lang/String;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "settings_key_pressed"
+callee = "deleted_profile_store_count.wrapping_add(1)"
+
+[[edge]]
+semantic = "SettingsScreen.renderItemRow -> BitmapFont.drawText"
+java_caller = "k.b:(I)V"
+java_callee = "h.a:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "render_item_row"
+callee = "bitmap_font::draw_text("
+
+[[edge]]
+semantic = "SettingsScreen.renderItemRow -> ListMenuScreen.renderItemRow"
+java_caller = "k.b:(I)V"
+java_callee = "c.b:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::render_item_row"
+callee = "self.render_base_item_row("

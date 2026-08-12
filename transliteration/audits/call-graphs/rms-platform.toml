@@ -1,0 +1,189 @@
+scenario = "rms-platform"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 13
+sequence_count = 5
+
+# Complete the 16-edge javax.microedition.rms.RecordStore boundary. Three
+# list/delete edges were already locked by debug-screen/settings-screen; these
+# are the remaining open/get/add/close/delete callers. The shared backend now
+# preserves MIDP null-list and open-handle semantics, including exceptional
+# paths that leave a store open.
+
+[[edge]]
+semantic = "DebugScreen.keyPressed -> RecordStore.openRecordStore"
+java_caller = "o.a:(I)V"
+java_callee = "javax/microedition/rms/RecordStore.openRecordStore:(Ljava/lang/String;Z)Ljavax/microedition/rms/RecordStore;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/debug_screen.rs"
+caller = "delete_all_record_stores"
+callee = "storage.open(&name, false)"
+
+[[edge]]
+semantic = "DebugScreen.keyPressed -> RecordStore.closeRecordStore"
+java_caller = "o.a:(I)V"
+java_callee = "javax/microedition/rms/RecordStore.closeRecordStore:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/debug_screen.rs"
+caller = "delete_all_record_stores"
+callee = "storage.close(&name)"
+
+[[edge]]
+semantic = "PlayerNameScreen.activate -> RecordStore.deleteRecordStore"
+java_caller = "t.a:(B)Z"
+java_callee = "javax/microedition/rms/RecordStore.deleteRecordStore:(Ljava/lang/String;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "activate_player_name"
+callee = "deleted_profile_store_count.wrapping_add(1)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_router_requests"
+callee = "self.persist_profile_requests_if_requested()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "persist_profile_requests_if_requested"
+callee = "self.storage.delete_store(\"qpmrsp\")"
+
+[[edge]]
+semantic = "ResourceManager.loadGame -> RecordStore.openRecordStore"
+java_caller = "s.e:()V"
+java_callee = "javax/microedition/rms/RecordStore.openRecordStore:(Ljava/lang/String;Z)Ljavax/microedition/rms/RecordStore;"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "load_game_record"
+callee = "self.storage.open(\"qpmrsp\", false)"
+
+[[edge]]
+semantic = "ResourceManager.loadGame -> RecordStore.getRecord"
+java_caller = "s.e:()V"
+java_callee = "javax/microedition/rms/RecordStore.getRecord:(I)[B"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "load_game_record"
+callee = "self.storage.get_record(\"qpmrsp\", 1)"
+
+[[edge]]
+semantic = "ResourceManager.loadGame -> RecordStore.closeRecordStore"
+java_caller = "s.e:()V"
+java_callee = "javax/microedition/rms/RecordStore.closeRecordStore:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "load_game_record"
+callee = "self.storage.close(\"qpmrsp\")"
+
+[[edge]]
+semantic = "ResourceManager.loadSettings -> RecordStore.openRecordStore"
+java_caller = "s.d:()V"
+java_callee = "javax/microedition/rms/RecordStore.openRecordStore:(Ljava/lang/String;Z)Ljavax/microedition/rms/RecordStore;"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "read_settings_record"
+callee = ".open(\"qpset\", false)"
+
+[[edge]]
+semantic = "ResourceManager.loadSettings -> RecordStore.getRecord"
+java_caller = "s.d:()V"
+java_callee = "javax/microedition/rms/RecordStore.getRecord:(I)[B"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "read_settings_record"
+callee = "self.storage.get_record(\"qpset\", 1)"
+
+[[edge]]
+semantic = "ResourceManager.loadSettings -> RecordStore.closeRecordStore"
+java_caller = "s.d:()V"
+java_callee = "javax/microedition/rms/RecordStore.closeRecordStore:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "close_settings_record"
+callee = "self.storage.close(\"qpset\")"
+
+[[edge]]
+semantic = "ResourceManager.replaceRecordStore -> RecordStore.deleteRecordStore"
+java_caller = "s.a:([BLjava/lang/String;)V"
+java_callee = "javax/microedition/rms/RecordStore.deleteRecordStore:(Ljava/lang/String;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-me/src/rms.rs"
+caller = "replace_record_store"
+callee = "storage.delete_store(name)"
+
+[[edge]]
+semantic = "ResourceManager.replaceRecordStore -> RecordStore.openRecordStore"
+java_caller = "s.a:([BLjava/lang/String;)V"
+java_callee = "javax/microedition/rms/RecordStore.openRecordStore:(Ljava/lang/String;Z)Ljavax/microedition/rms/RecordStore;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-me/src/rms.rs"
+caller = "replace_record_store"
+callee = "storage.open(name, true)"
+
+[[edge]]
+semantic = "ResourceManager.replaceRecordStore -> RecordStore.addRecord"
+java_caller = "s.a:([BLjava/lang/String;)V"
+java_callee = "javax/microedition/rms/RecordStore.addRecord:([BII)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-me/src/rms.rs"
+caller = "replace_record_store"
+callee = "storage.add_record(name, record)"
+
+[[edge]]
+semantic = "ResourceManager.replaceRecordStore -> RecordStore.closeRecordStore"
+java_caller = "s.a:([BLjava/lang/String;)V"
+java_callee = "javax/microedition/rms/RecordStore.closeRecordStore:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-me/src/rms.rs"
+caller = "replace_record_store"
+callee = "storage.close(name)"
+
+[[rust_sequence]]
+semantic = "DebugScreen performs the repeated-close deletion loop in source order"
+file = "transliteration/crates/stalker-game-xlat/src/debug_screen.rs"
+caller = "delete_all_record_stores"
+callees = [
+  "storage.open(&name, false)",
+  "storage.close(&name)",
+  "storage.close(&name)",
+  "storage.delete_store(&name)",
+  "storage.close(&name)",
+  "storage.delete_store(&name)",
+]
+
+[[rust_sequence]]
+semantic = "DebugScreen resets profiles only after the fallible RMS loop"
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_router_requests"
+callees = [
+  "self.wipe_all_record_stores()?",
+  "application::complete_debug_record_store_wipe(&mut self.runtime)",
+]
+
+[[rust_sequence]]
+semantic = "ResourceManager.loadGame closes only after decoding returns normally or with IOException"
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "load_game_record"
+callees = [
+  "self.storage.open(\"qpmrsp\", false)",
+  "self.storage.get_record(\"qpmrsp\", 1)",
+  "stalker_game_xlat::save::load_game(",
+  "self.storage.close(\"qpmrsp\")",
+]
+
+[[rust_sequence]]
+semantic = "ResourceManager.replaceRecordStore preserves delete then open/add/close"
+file = "transliteration/crates/stalker-me/src/rms.rs"
+caller = "replace_record_store"
+callees = [
+  "storage.delete_store(name)",
+  "storage.open(name, true)",
+  "storage.add_record(name, record)",
+  "storage.close(name)",
+]
+
+[[rust_sequence]]
+semantic = "The live bootstrap applies qpset before the successful close"
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "paint_screen_frame"
+callees = [
+  "self.read_settings_record()",
+  "application::apply_loading_action(",
+  "self.close_settings_record()",
+]

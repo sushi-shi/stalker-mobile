@@ -5,18 +5,21 @@
   "type": "module",
   "packageManager": "pnpm@11.18.0",
   "scripts": {
-    "data:full": "cargo run --quiet --manifest-path ../port/Cargo.toml -p stalker-site-export -- --database ../reference/resources.sqlite3 --output public/generated --profile full",
-    "data:safe": "cargo run --quiet --manifest-path ../port/Cargo.toml -p stalker-site-export -- --database ../reference/resources.sqlite3 --output public/generated --profile safe",
-    "wasm": "wasm-pack build ../port/crates/stalker-web --target web --out-dir ../../../web/public/wasm/stalker-web --release",
+    "data:full": "cargo run --quiet --manifest-path ../Cargo.toml -p stalker-site-export -- --database ../_reference/resources.sqlite3 --output _public/generated --profile full",
+    "data:safe": "cargo run --quiet --manifest-path ../Cargo.toml -p stalker-site-export -- --database ../_reference/resources.sqlite3 --output _public/generated --profile safe",
+    "wasm": "wasm-pack build ../apps/stalker-museum-wasm --target web --out-dir ../../web/_public/wasm/stalker-web --release",
     "dev": "astro dev",
     "build": "astro build",
     "build:full": "pnpm wasm && pnpm data:full && astro build",
     "build:safe": "pnpm wasm && pnpm data:safe && astro build",
-    "check": "astro check"
+    "check": "astro check",
+    "test:browser": "playwright test",
+    "test:browser:update": "playwright test --update-snapshots"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
     "@astrojs/check": "^0.9.6",
+    "@playwright/test": "^1.62.1",
+    "@types/node": "^24.0.0",
     "astro": "^5.13.5",
     "typescript": "^5.9.2"
   }

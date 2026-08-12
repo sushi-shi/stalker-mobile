@@ -1,0 +1,906 @@
+scenario = "inventory-exchange"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 89
+forbidden_count = 0
+
+# The arithmetic oracle can prove buyItem/sellItem after a direct call. This
+# graph proves that a real interaction enters the correct screen, that virtual
+# key dispatch reaches the mutation, and that the host consumes the resource,
+# routing and trigger-clear adapters which are direct synchronous Java calls.
+
+[[edge]]
+semantic = "TradeScreen.render -> GameState.itemWeightTenths"
+java_caller = "q.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "g.a:(S)S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "crate::game_state::item_weight_tenths_raw("
+
+[[edge]]
+semantic = "ItemTransferScreen.render -> GameState.itemWeightTenths"
+java_caller = "w.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "g.a:(S)S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "crate::game_state::item_weight_tenths_raw("
+
+[[edge]]
+semantic = "TradeScreen.render -> GameState.itemPrice"
+java_caller = "q.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "g.b:(S)S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "crate::game_state::item_price_raw("
+
+[[edge]]
+semantic = "GameState.tryApplyItemWeightDelta -> PlatformUtil.signum"
+java_caller = "g.b:(S)Z"
+java_callee = "e.c:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "try_apply_item_weight_delta"
+callee = "crate::platform_util::signum("
+
+[[edge]]
+semantic = "GameState.tryApplyItemWeightDelta -> PlatformUtil.absInt"
+java_caller = "g.b:(S)Z"
+java_callee = "e.b:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "try_apply_item_weight_delta"
+callee = "crate::platform_util::abs_int("
+
+[[edge]]
+semantic = "GameState.tryApplyTradeMoneyDelta -> PlatformUtil.signum"
+java_caller = "g.c:(S)Z"
+java_callee = "e.c:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "try_apply_trade_money_delta"
+callee = "crate::platform_util::signum("
+
+[[edge]]
+semantic = "GameState.tryApplyTradeMoneyDelta -> PlatformUtil.absInt"
+java_caller = "g.c:(S)Z"
+java_callee = "e.b:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "try_apply_trade_money_delta"
+callee = "crate::platform_util::abs_int("
+
+[[edge]]
+semantic = "GameState.addInventoryItem -> GameState.tryApplyItemWeightDelta"
+java_caller = "g.a:(S)V"
+java_callee = "g.b:(S)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "add_inventory_item_at_location"
+callee = "try_apply_item_weight_delta("
+
+[[edge]]
+semantic = "GameState.addInventoryItem -> GameState.addInventoryItem"
+java_caller = "g.a:(S)V"
+java_callee = "g.a:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "add_inventory_item_at_location"
+callee = "add_inventory_item_at_location("
+
+[[edge]]
+semantic = "GameState.addInventoryItem -> GameState.activateInventoryItem"
+java_caller = "g.a:(S)V"
+java_callee = "g.b:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "add_inventory_item_at_location"
+callee = "activate_inventory_item_at_location("
+
+[[edge]]
+semantic = "GameState.removeInventoryItem -> GameState.tryApplyItemWeightDelta"
+java_caller = "g.f:(S)V"
+java_callee = "g.b:(S)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "remove_inventory_item"
+callee = "try_apply_item_weight_delta("
+
+[[edge]]
+semantic = "GameState.dispatchWorldEntityInteraction -> GameState.openPickupScreen"
+java_caller = "g.g:(B)V"
+java_callee = "g.r:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "dispatch_world_entity_interaction"
+callee = "open_pickup_screen(effects)"
+
+[[edge]]
+semantic = "GameState.dispatchWorldEntityInteraction -> GameState.openMerchantScreen"
+java_caller = "g.g:(B)V"
+java_callee = "g.s:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "dispatch_world_entity_interaction"
+callee = "open_merchant_screen(effects)"
+
+[[edge]]
+semantic = "GameState.openPickupScreen -> ResourceManager.loadInventoryUiImages"
+java_caller = "g.r:()V"
+java_callee = "s.g:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "open_pickup_screen"
+callee = "GameplayInputEffect::LoadInventoryUiImages"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "resource_manager::load_inventory_ui_images("
+
+[[edge]]
+semantic = "GameState.openPickupScreen -> Application.showScreen"
+java_caller = "g.r:()V"
+java_callee = "Main.a:(Lj;B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "open_pickup_screen"
+callee = "GameplayInputEffect::OpenPickupScreen"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "application::show_screen("
+
+[[edge]]
+semantic = "GameState.openMerchantScreen -> ResourceManager.loadInventoryUiImages"
+java_caller = "g.s:()V"
+java_callee = "s.g:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "open_merchant_screen"
+callee = "GameplayInputEffect::LoadInventoryUiImages"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "resource_manager::load_inventory_ui_images("
+
+[[edge]]
+semantic = "GameState.openMerchantScreen -> Application.showScreen"
+java_caller = "g.s:()V"
+java_callee = "Main.a:(Lj;B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "open_merchant_screen"
+callee = "GameplayInputEffect::OpenMerchantScreen"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "application::show_screen("
+
+[[edge]]
+semantic = "GameState.openPickupScreen -> Application.requestRepaint"
+java_caller = "g.r:()V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "open_pickup_screen"
+callee = "GameplayInputEffect::OpenPickupScreen"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "application::request_repaint("
+
+[[edge]]
+semantic = "GameState.openMerchantScreen -> Application.requestRepaint"
+java_caller = "g.s:()V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
+caller = "open_merchant_screen"
+callee = "GameplayInputEffect::OpenMerchantScreen"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "application::request_repaint("
+
+[[edge]]
+semantic = "ResourceManager.loadInventoryUiImages -> ResourceManager.loadImage"
+java_caller = "s.g:()V"
+java_callee = "s.a:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "load_inventory_ui_images"
+callee = "load_image("
+
+[[edge]]
+semantic = "Application.showScreen -> Screen.activate"
+java_caller = "Main.a:(Lj;B)V"
+java_callee = "j.a:(B)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "show_screen"
+callee = "show_screen_nullable(runtime, Some(screen), context, clock)"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "show_screen_nullable"
+callee = "activate(runtime, screen, context, clock)"
+
+[[edge]]
+semantic = "InventoryController.keyPressed -> Screen.keyPressed"
+java_caller = "f.a:(I)V"
+java_callee = "j.a:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "inventory_key_pressed"
+callee = "inventory.key_pressed("
+
+[[edge]]
+semantic = "ItemTransferScreen.switchActiveCarousel -> ScrollableTextScreen.resetAutoScroll"
+java_caller = "w.b:()V"
+java_callee = "d.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "ExchangeScreen::switch_active_carousel"
+callee = "scroll_globals.reset_auto_scroll("
+
+[[edge]]
+semantic = "TradeScreen.switchActiveCarousel -> ScrollableTextScreen.resetAutoScroll"
+java_caller = "q.b:()V"
+java_callee = "d.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "ExchangeScreen::switch_active_carousel"
+callee = "scroll_globals.reset_auto_scroll("
+
+[[edge]]
+semantic = "TradeScreen.keyPressed -> GameState.buyItem"
+java_caller = "q.a:(I)V"
+java_callee = "g.d:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "exchange_key_pressed"
+callee = "trade_confirm("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "trade_confirm"
+callee = "crate::inventory::buy_item("
+
+[[edge]]
+semantic = "TradeScreen.keyPressed -> GameState.sellItem"
+java_caller = "q.a:(I)V"
+java_callee = "g.e:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "exchange_key_pressed"
+callee = "trade_confirm("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "trade_confirm"
+callee = "crate::inventory::sell_item("
+
+[[edge]]
+semantic = "GameState.buyItem -> GameState.tryApplyTradeMoneyDelta"
+java_caller = "g.d:(S)V"
+java_callee = "g.c:(S)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "buy_item"
+callee = "try_apply_trade_money_delta("
+
+[[edge]]
+semantic = "GameState.sellItem -> GameState.tryApplyTradeMoneyDelta"
+java_caller = "g.e:(S)V"
+java_callee = "g.c:(S)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "sell_item"
+callee = "try_apply_trade_money_delta("
+
+[[edge]]
+semantic = "ItemTransferScreen.keyPressed -> GameState.addInventoryItem"
+java_caller = "w.a:(I)V"
+java_callee = "g.a:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "exchange_key_pressed"
+callee = "transfer_confirm("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "transfer_confirm"
+callee = "crate::inventory::add_inventory_item("
+
+[[edge]]
+semantic = "ItemTransferScreen.keyPressed -> GameState.isItemEquipped"
+java_caller = "w.a:(I)V"
+java_callee = "g.a:(S)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "transfer_confirm"
+callee = "crate::inventory::is_item_equipped("
+
+[[edge]]
+semantic = "ItemTransferScreen.keyPressed -> GameState.deactivateInventoryItem"
+java_caller = "w.a:(I)V"
+java_callee = "g.c:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "transfer_confirm"
+callee = "crate::inventory::deactivate_inventory_item("
+
+[[edge]]
+semantic = "ItemTransferScreen.keyPressed -> GameState.removeInventoryItem"
+java_caller = "w.a:(I)V"
+java_callee = "g.f:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "transfer_confirm"
+callee = "crate::inventory::remove_inventory_item("
+
+[[edge]]
+semantic = "ItemTransferScreen.keyPressed -> World.setDialogueTriggerCode"
+java_caller = "w.a:(I)V"
+java_callee = "ah.a:(BS)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "inventory_key_pressed"
+callee = "clear_inventory_dialogue_trigger("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "clear_inventory_dialogue_trigger"
+callee = "crate::world_updates::set_dialogue_trigger_code("
+
+[[edge]]
+semantic = "TradeScreen.keyPressed -> ResourceManager.releaseUiImages"
+java_caller = "q.a:(I)V"
+java_callee = "s.h:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "inventory_key_pressed"
+callee = "resource_manager::release_ui_images("
+
+[[edge]]
+semantic = "ItemTransferScreen.keyPressed -> ResourceManager.releaseUiImages"
+java_caller = "w.a:(I)V"
+java_callee = "s.h:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "inventory_key_pressed"
+callee = "resource_manager::release_ui_images("
+
+[[edge]]
+semantic = "TradeScreen.keyPressed -> Application.showScreen"
+java_caller = "q.a:(I)V"
+java_callee = "Main.a:(Lj;B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "inventory_key_pressed"
+callee = "show_screen("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.activate -> ItemCarousel.activate"
+java_caller = "w.a:(B)Z"
+java_callee = "i.a:(B)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "activate_exchange"
+callee = "counterparty_items_carousel.activate("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.activate -> ResourceManager.compositePartX"
+java_caller = "w.a:(B)Z"
+java_callee = "s.a:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "activate_exchange"
+callee = "resource_manager::composite_part_x("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.activate -> ResourceManager.compositePartY"
+java_caller = "w.a:(B)Z"
+java_callee = "s.b:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "activate_exchange"
+callee = "resource_manager::composite_part_y("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.activate -> ScrollableTextScreen.initialize"
+java_caller = "w.a:(B)Z"
+java_callee = "d.a:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "activate_exchange"
+callee = "item_description_screen.initialize("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.activate -> ScrollableTextScreen.setContentBounds"
+java_caller = "w.a:(B)Z"
+java_callee = "d.a:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "activate_exchange"
+callee = "item_description_screen.set_content_bounds("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.activate -> ScrollableTextScreen.setHeaderBounds"
+java_caller = "w.a:(B)Z"
+java_callee = "d.a:(III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "activate_exchange"
+callee = "set_header_bounds("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.keyPressed -> Application.requestRepaint"
+java_caller = "w.a:(I)V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "inventory_key_pressed"
+callee = "request_repaint("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.keyPressed -> ItemCarousel.activate"
+java_caller = "w.a:(I)V"
+java_callee = "i.a:(B)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "exchange_key_pressed"
+callee = "counterparty_items_carousel.activate("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.keyPressed -> ItemTransferScreen.switchActiveCarousel"
+java_caller = "w.a:(I)V"
+java_callee = "w.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "exchange_key_pressed"
+callee = "switch_active_carousel("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.keyPressed -> PlatformUtil.removeShortAt"
+java_caller = "w.a:(I)V"
+java_callee = "e.a:([SI)[S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "transfer_confirm"
+callee = "crate::platform_util::remove_short_at("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.keyPressed -> Screen.keyPressed"
+java_caller = "w.a:(I)V"
+java_callee = "j.a:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "exchange_key_pressed"
+callee = "player_items_carousel.key_pressed("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.render -> BitmapFont.concatGlyphs"
+java_caller = "w.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.a:([B[B)[B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "bitmap_font::concat_glyphs("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.render -> BitmapFont.copyTextGlyphs"
+java_caller = "w.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.a:(I)[B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "bitmap_font::require_text_glyphs("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.render -> BitmapFont.drawGlyphRangeWithDecimalPoint"
+java_caller = "w.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.b:(I[BIIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "bitmap_font::draw_glyph_range_with_decimal_point("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.render -> BitmapFont.drawText"
+java_caller = "w.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.a:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "bitmap_font::draw_text("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.render -> BitmapFont.tenthsDecimalGlyphs"
+java_caller = "w.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.c:(I)[B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "bitmap_font::tenths_decimal_glyphs("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.render -> BitmapFont.unsignedDecimalGlyphs"
+java_caller = "w.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.b:(I)[B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "bitmap_font::unsigned_decimal_glyphs("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.render -> EquipmentScreen.itemDescriptionTextId"
+java_caller = "w.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "l.a:(S)S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "item_description_text_id("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.render -> Hud.drawSoftKeys"
+java_caller = "w.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "x.a:(IIIZ)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "hud::draw_soft_keys("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.render -> ItemCarousel.drawSelectionOutline"
+java_caller = "w.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "i.b:(Ljavax/microedition/lcdui/Graphics;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "draw_selection_outline("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.render -> ItemCarousel.render"
+java_caller = "w.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "i.a:(Ljavax/microedition/lcdui/Graphics;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "player_items_carousel.render("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.render -> ResourceManager.compositePartX"
+java_caller = "w.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "s.a:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "resource_manager::composite_part_x("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.render -> ResourceManager.compositePartY"
+java_caller = "w.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "s.b:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "resource_manager::composite_part_y("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.render -> ResourceManager.drawCompositeSprite"
+java_caller = "w.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "s.a:(Ljavax/microedition/lcdui/Graphics;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "resource_manager::draw_composite_sprite("
+
+
+[[edge]]
+semantic = "ItemTransferScreen.render -> ScrollableTextScreen.render"
+java_caller = "w.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "d.a:(Ljavax/microedition/lcdui/Graphics;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = ".render("
+
+
+[[edge]]
+semantic = "TradeScreen.activate -> ItemCarousel.activate"
+java_caller = "q.a:(B)Z"
+java_callee = "i.a:(B)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "activate_exchange"
+callee = "counterparty_items_carousel.activate("
+
+
+[[edge]]
+semantic = "TradeScreen.activate -> ResourceManager.compositePartX"
+java_caller = "q.a:(B)Z"
+java_callee = "s.a:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "activate_exchange"
+callee = "resource_manager::composite_part_x("
+
+
+[[edge]]
+semantic = "TradeScreen.activate -> ResourceManager.compositePartY"
+java_caller = "q.a:(B)Z"
+java_callee = "s.b:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "activate_exchange"
+callee = "resource_manager::composite_part_y("
+
+
+[[edge]]
+semantic = "TradeScreen.activate -> ScrollableTextScreen.initialize"
+java_caller = "q.a:(B)Z"
+java_callee = "d.a:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "activate_exchange"
+callee = "item_description_screen.initialize("
+
+
+[[edge]]
+semantic = "TradeScreen.activate -> ScrollableTextScreen.setContentBounds"
+java_caller = "q.a:(B)Z"
+java_callee = "d.a:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "activate_exchange"
+callee = "item_description_screen.set_content_bounds("
+
+
+[[edge]]
+semantic = "TradeScreen.activate -> ScrollableTextScreen.setHeaderBounds"
+java_caller = "q.a:(B)Z"
+java_callee = "d.a:(III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "activate_exchange"
+callee = "set_header_bounds("
+
+
+[[edge]]
+semantic = "TradeScreen.keyPressed -> Application.requestRepaint"
+java_caller = "q.a:(I)V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "inventory_key_pressed"
+callee = "request_repaint("
+
+
+[[edge]]
+semantic = "TradeScreen.keyPressed -> ItemCarousel.activate"
+java_caller = "q.a:(I)V"
+java_callee = "i.a:(B)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "exchange_key_pressed"
+callee = "counterparty_items_carousel.activate("
+
+
+[[edge]]
+semantic = "TradeScreen.keyPressed -> Screen.keyPressed"
+java_caller = "q.a:(I)V"
+java_callee = "j.a:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "exchange_key_pressed"
+callee = "player_items_carousel.key_pressed("
+
+
+[[edge]]
+semantic = "TradeScreen.keyPressed -> TradeScreen.switchActiveCarousel"
+java_caller = "q.a:(I)V"
+java_callee = "q.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "exchange_key_pressed"
+callee = "switch_active_carousel("
+
+
+[[edge]]
+semantic = "TradeScreen.render -> BitmapFont.concatGlyphs"
+java_caller = "q.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.a:([B[B)[B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "bitmap_font::concat_glyphs("
+
+
+[[edge]]
+semantic = "TradeScreen.render -> BitmapFont.copyTextGlyphs"
+java_caller = "q.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.a:(I)[B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "bitmap_font::require_text_glyphs("
+
+
+[[edge]]
+semantic = "TradeScreen.render -> BitmapFont.drawGlyphRange"
+java_caller = "q.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.a:(I[BIIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "bitmap_font::draw_glyph_range("
+
+
+[[edge]]
+semantic = "TradeScreen.render -> BitmapFont.drawGlyphRangeWithDecimalPoint"
+java_caller = "q.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.b:(I[BIIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "bitmap_font::draw_glyph_range_with_decimal_point("
+
+
+[[edge]]
+semantic = "TradeScreen.render -> BitmapFont.drawSpriteRun"
+java_caller = "q.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.a:([SIII)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "bitmap_font::draw_sprite_run("
+
+
+[[edge]]
+semantic = "TradeScreen.render -> BitmapFont.drawText"
+java_caller = "q.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.a:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "bitmap_font::draw_text("
+
+
+[[edge]]
+semantic = "TradeScreen.render -> BitmapFont.numberSpriteIds"
+java_caller = "q.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.a:(IZ)[S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "bitmap_font::number_sprite_ids("
+
+
+[[edge]]
+semantic = "TradeScreen.render -> BitmapFont.tenthsDecimalGlyphs"
+java_caller = "q.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.c:(I)[B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "bitmap_font::tenths_decimal_glyphs("
+
+
+[[edge]]
+semantic = "TradeScreen.render -> BitmapFont.unsignedDecimalGlyphs"
+java_caller = "q.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.b:(I)[B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "bitmap_font::unsigned_decimal_glyphs("
+
+
+[[edge]]
+semantic = "TradeScreen.render -> EquipmentScreen.itemDescriptionTextId"
+java_caller = "q.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "l.a:(S)S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "item_description_text_id("
+
+
+[[edge]]
+semantic = "TradeScreen.render -> Hud.drawSoftKeys"
+java_caller = "q.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "x.a:(IIIZ)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "hud::draw_soft_keys("
+
+
+[[edge]]
+semantic = "TradeScreen.render -> ItemCarousel.drawSelectionOutline"
+java_caller = "q.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "i.b:(Ljavax/microedition/lcdui/Graphics;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "draw_selection_outline("
+
+
+[[edge]]
+semantic = "TradeScreen.render -> ItemCarousel.render"
+java_caller = "q.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "i.a:(Ljavax/microedition/lcdui/Graphics;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "player_items_carousel.render("
+
+
+[[edge]]
+semantic = "TradeScreen.render -> ResourceManager.compositePartX"
+java_caller = "q.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "s.a:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "resource_manager::composite_part_x("
+
+
+[[edge]]
+semantic = "TradeScreen.render -> ResourceManager.compositePartY"
+java_caller = "q.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "s.b:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "resource_manager::composite_part_y("
+
+
+[[edge]]
+semantic = "TradeScreen.render -> ResourceManager.drawCompositeSprite"
+java_caller = "q.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "s.a:(Ljavax/microedition/lcdui/Graphics;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "resource_manager::draw_composite_sprite("
+
+
+[[edge]]
+semantic = "TradeScreen.render -> ScrollableTextScreen.render"
+java_caller = "q.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "d.a:(Ljavax/microedition/lcdui/Graphics;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = ".render("
+
+[[edge]]
+semantic = "ItemTransferScreen.keyPressed -> Application.showScreen"
+java_caller = "w.a:(I)V"
+java_callee = "Main.a:(Lj;B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "inventory_key_pressed"
+callee = "show_screen("

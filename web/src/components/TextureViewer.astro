@@ -12,7 +12,9 @@ const { src, alt } = Astro.props;
     <button type="button" data-action="checker" aria-pressed="true">alpha</button>
   </div>
   <div class="texture-stage">
-    <img src={src} alt={alt} data-texture draggable="false" />
+    <div class="texture-canvas" data-texture-canvas>
+      <img src={src} alt={alt} data-texture draggable="false" />
+    </div>
   </div>
 </section>
 
@@ -21,20 +23,45 @@ const { src, alt } = Astro.props;
     if (viewer.dataset.ready) return;
     viewer.dataset.ready = "true";
     const image = viewer.querySelector<HTMLImageElement>("[data-texture]");
+    const stage = viewer.querySelector<HTMLElement>(".texture-stage");
+    const canvas = viewer.querySelector<HTMLElement>("[data-texture-canvas]");
     const output = viewer.querySelector<HTMLOutputElement>("[data-zoom]");
-    if (!image || !output) return;
+    if (!image || !stage || !canvas || !output) return;
     let zoom = 1;
-    const update = () => {
-      image.style.transform = `scale(${zoom})`;
+    let defaultZoom = 1;
+    const update = (center = true) => {
+      const width = Math.max(1, image.naturalWidth * zoom);
+      const height = Math.max(1, image.naturalHeight * zoom);
+      image.style.width = `${width}px`;
+      image.style.height = `${height}px`;
+      canvas.style.width = `${Math.max(stage.clientWidth, width)}px`;
+      canvas.style.height = `${Math.max(stage.clientHeight, height)}px`;
       output.value = `${Math.round(zoom * 100)}%`;
+      if (center) {
+        window.requestAnimationFrame(() => {
+          stage.scrollLeft = Math.max(0, (stage.scrollWidth - stage.clientWidth) / 2);
+          stage.scrollTop = Math.max(0, (stage.scrollHeight - stage.clientHeight) / 2);
+        });
+      }
     };
+    const chooseDefaultZoom = () => {
+      const fit = Math.min(
+        stage.clientWidth * 0.88 / Math.max(1, image.naturalWidth),
+        stage.clientHeight * 0.82 / Math.max(1, image.naturalHeight),
+      );
+      defaultZoom = Math.min(16, Math.max(1, 2 ** Math.floor(Math.log2(Math.max(1, fit)))));
+      zoom = defaultZoom;
+      update();
+    };
+    if (image.complete && image.naturalWidth > 0) chooseDefaultZoom();
+    else image.addEventListener("load", chooseDefaultZoom, { once: true });
     viewer.addEventListener("click", (event) => {
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-action]");
       if (!button) return;
       switch (button.dataset.action) {
         case "in": zoom = Math.min(16, zoom * 2); update(); break;
         case "out": zoom = Math.max(0.125, zoom / 2); update(); break;
-        case "reset": zoom = 1; update(); break;
+        case "reset": zoom = defaultZoom; update(); break;
         case "smooth":
           image.classList.toggle("smooth");
           button.setAttribute("aria-pressed", String(image.classList.contains("smooth")));

@@ -1,0 +1,22 @@
+[package]
+name = "stalker-game-xlat"
+version = "0.1.0"
+edition = "2021"
+
+# Implementation #1 of the game: a strict transliteration of
+# java/src/main/java/. Governed by docs/TRANSLITERATION.md.
+# This crate exists to be provably the same program, not to be good Rust; a
+# second, idiomatic implementation follows and is validated against it.
+[dependencies]
+stalker-jvm = { path = "../stalker-jvm" }
+stalker-me = { path = "../stalker-me" }
+stalker-platform = { path = "../stalker-platform" }
+
+# The corpus test that proves the game's own Z1 reader and the analysis parser
+# agree needs both of them in one process.
+[dev-dependencies]
+stalker-formats = { path = "../../../crates/stalker-formats" }
+
+[[bin]]
+name = "stalker-parse-oracle"
+path = "src/bin/parse_oracle.rs"

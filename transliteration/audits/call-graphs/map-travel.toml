@@ -1,0 +1,61 @@
+scenario = "map-travel"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 6
+
+# Map navigation previously passed copied World and GameState values through
+# convenience adapters. These edges lock the retail method boundaries while
+# the body audit locks the reads to their sole owners.
+
+[[edge]]
+semantic = "GameState.mapLocationTextIndex -> World.indexOfByte"
+java_caller = "g.a:(B)B"
+java_callee = "ah.a:(B[B)B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/game_state.rs"
+caller = "map_location_text_index"
+callee = "index_of_byte("
+
+[[edge]]
+semantic = "GameState.enterMapTravelScreen -> World.setWorldMode"
+java_caller = "g.e:()V"
+java_callee = "ah.a:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/map_travel.rs"
+caller = "enter_map_travel_screen"
+callee = "world_mode::set_world_mode("
+
+[[edge]]
+semantic = "GameState.enterMapTravelScreen -> GameState.commitMapTravelSelection"
+java_caller = "g.e:()V"
+java_callee = "g.n:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/map_travel.rs"
+caller = "enter_map_travel_screen"
+callee = "commit_map_travel_selection("
+
+[[edge]]
+semantic = "GameState.rebuildAvailableMapLocations -> GameState.isMapLocationAvailable"
+java_caller = "g.m:()V"
+java_callee = "g.a:(I)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/map_travel.rs"
+caller = "rebuild_available_map_locations"
+callee = "is_map_location_available("
+
+[[edge]]
+semantic = "GameState.rebuildAvailableMapLocations -> GameState.mapLocationTextIndex"
+java_caller = "g.m:()V"
+java_callee = "g.a:(B)B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/map_travel.rs"
+caller = "rebuild_available_map_locations"
+callee = "map_location_text_index("
+
+[[edge]]
+semantic = "GameState.hasAlternativeMapLocation -> GameState.isMapLocationAvailable"
+java_caller = "g.a:()Z"
+java_callee = "g.a:(I)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/map_travel.rs"
+caller = "has_alternative_map_location"
+callee = "is_map_location_available("

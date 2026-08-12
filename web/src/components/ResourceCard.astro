@@ -16,12 +16,14 @@ const searchable = `${name} ${resource.kind} ${resource.sha256} ${resource.occur
 <article
   class="resource-card"
   data-resource-card
+  data-resource-sha={resource.sha256}
   data-kind={resource.kind}
   data-status={resource.render_status}
+  data-builds={resource.occurrences.map((occurrence) => occurrence.archive).join("\n")}
   data-search={searchable}
 >
   <a class="resource-preview" href={href}>
-    {preview && (resource.kind.startsWith("image/") || resource.preview_url?.endsWith(".png")) ? (
+    {preview && (resource.kind.startsWith("image/") || /\.(png|svg)$/.test(resource.preview_url ?? "")) ? (
       <img src={preview} alt={`Preview of ${name}`} loading="lazy" />
     ) : resource.kind.startsWith("audio/") ? (
       <span class="resource-symbol" aria-hidden="true">♪</span>

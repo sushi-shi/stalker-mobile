@@ -1,0 +1,164 @@
+scenario = "game-state-update"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 10
+
+# The live tail of GameState.update is easy to make falsely green: its callees
+# all have direct unit/oracle coverage, while a host can still omit the call or
+# strand its synchronous effect. These are the six reviewed original edges not
+# already represented by the input edge in npc-dialogue.toml. Adapter hops run
+# from the real GameplayScreen frame to persistent storage/MMAPI where Java's
+# direct static call crosses a Rust ownership boundary.
+
+[[edge]]
+semantic = "GameState.update -> ResourceManager.saveGame"
+java_caller = "g.c:()V"
+java_callee = "s.c:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "update"
+callee = "GameplayInputEffect::SaveGame"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "gameplay_frame"
+callee = "self.apply_gameplay_effects(&effects)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "Effect::SaveGame => self.save_game()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "save_game"
+callee = "stalker_game_xlat::save::save_game("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "save_game"
+callee = "replace_record_store(&mut self.storage, \"qpmrsp\""
+
+[[edge]]
+semantic = "GameState.update -> World.setWorldMode"
+java_caller = "g.c:()V"
+java_callee = "ah.a:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "update"
+callee = "world_mode::set_world_mode("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "gameplay_frame"
+callee = "self.perform_world_effects()"
+
+[[edge]]
+semantic = "GameState.update -> AudioManager.play"
+java_caller = "g.c:()V"
+java_callee = "v.a:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "update"
+callee = "GameplayInputEffect::PlaySound("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "gameplay_frame"
+callee = "self.apply_gameplay_effects(&effects)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "audio_manager::play("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "self.perform_audio_commands()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "perform_audio_commands"
+callee = "apply_audio_commands_to_runtime("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_audio_commands_to_runtime"
+callee = "players.start(backend, index)"
+
+[[edge]]
+semantic = "GameState.update -> GameState.updatePlayerLevelFromExperience"
+java_caller = "g.c:()V"
+java_callee = "g.k:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "update"
+callee = "game_state::update_player_level_from_experience("
+
+[[edge]]
+semantic = "GameState.update -> World.acquireEnemyAim"
+java_caller = "g.c:()V"
+java_callee = "ah.d:()Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "update"
+callee = "enemy_runtime::acquire_enemy_aim("
+
+[[edge]]
+semantic = "GameState.update -> GameState.resolveHostileAttack"
+java_caller = "g.c:()V"
+java_callee = "g.g:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "update"
+callee = "combat::resolve_hostile_attack("
+
+[[edge]]
+semantic = "GameState.resolveHostileAttack -> PlatformUtil.randomInt"
+java_caller = "g.g:()V"
+java_callee = "e.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/combat.rs"
+caller = "resolve_hostile_attack"
+callee = "random_int(platform, 100)"
+
+[[edge]]
+semantic = "GameState.resolveHostileAttack -> GameState.applyDamage"
+java_caller = "g.g:()V"
+java_callee = "g.a:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/combat.rs"
+caller = "resolve_hostile_attack"
+callee = "apply_damage(state, world, hud, effects, reduced)"
+
+[[edge]]
+semantic = "GameState.applyDamage -> AudioManager.play"
+java_caller = "g.a:(I)V"
+java_callee = "v.a:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/combat.rs"
+caller = "apply_damage"
+callee = "effects.push(GameplayInputEffect::PlaySound(sound_id::RIFLE_FIRE))"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "Session::apply_gameplay_effects"
+callee = "audio_manager::play("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "audio_manager::play("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "self.perform_audio_commands()"
+
+[[edge]]
+semantic = "GameState.applyDamage -> AudioManager.vibrate"
+java_caller = "g.a:(I)V"
+java_callee = "v.b:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/combat.rs"
+caller = "apply_damage"
+callee = "effects.push(GameplayInputEffect::Vibrate(100))"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "Session::apply_gameplay_effects"
+callee = "audio_manager::vibrate("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "audio_manager::vibrate("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_gameplay_effects"
+callee = "self.perform_audio_commands()"

@@ -1,0 +1,53 @@
+# Route: world-interact -- the interaction reticle, and the two ways the recovered
+# code offers to leave a viewpoint.
+#
+# There is no free movement. `handleGameplayInput` moves the player only through
+# `tryEnterAdjacentLevel`, reached either by FIRE while
+# `World.findNearbyUsableSublevelConnection()` holds, or by NUM0, which passes
+# `World.currentConnectionIndex` with no aiming required.
+#
+# FIRE triggers the transition on both runtimes. The port now constructs the
+# viewpoint/connection aim bounds during `loadSublevelRuntime`, so the resting
+# ring reaches `tryEnterAdjacentLevel` rather than falling through to the
+# pistol. The post-transition labels now execute on both sides; their
+# ground-only images remain `no-reference` because the structural oracle has no
+# material boundary to measure. 08-world-section1 captures the same destination
+# at three stable bounds.
+#
+# The older note here said the emulator "renders no world at all" after FIRE.
+# It did, and the cause was not the transition: `Node.getTransformTo` returned
+# an identity camera pose, and section 1 is 243 units from the origin, so the
+# destination geometry was simply outside the frustum. See
+# tools/transliteration/java-me/freej2me-plus-node-composite-transform.patch.
+#
+# NUM0 -- `tryEnterAdjacentLevel(World.currentConnectionIndex)`, no aiming
+# needed -- moves neither runtime because section 1's two live enemies make
+# `visibleUndefeatedEnemyCount != 0`.
+#
+# Cost: about 105 s.
+
+wait 6000 frames=5
+tap SOFT1 60 1500 frames=1 settle_frames=8
+tap FIRE 60 2000 frames=1 settle_frames=30
+wait 62000 frames=400
+tap SOFT2 60 6000 frames=1 settle_frames=60
+shot interact-connection-in-range layer=3d
+
+tap FIRE 60 6000 frames=1 settle_frames=120
+
+# Pitch to the bound before capturing anything in section 1. The room holds two
+# live enemies; their sprites and `Hud`'s 500 ms damage arc are driven by the
+# wall clock, so a pose with either in frame is not byte-reproducible across
+# capture passes and becomes `unstable` instead of a reference. The ground-only
+# pose is; measured, twice, over two independent capture runs. Pitching down also
+# takes the enemies out of `enemyInsideAimBounds`, which stops `acquireEnemyAim`
+# snapping the yaw to a moving target and makes the pose a bound again.
+hold DOWN ms=5000 frames=500
+release DOWN ms=2000 frames=20
+shot interact-after-fire layer=3d
+
+tap NUM0 60 6000 frames=1 settle_frames=120
+shot interact-after-num0 layer=3d
+
+tap NUM0 60 6000 frames=1 settle_frames=120
+shot interact-after-num0-again layer=3d

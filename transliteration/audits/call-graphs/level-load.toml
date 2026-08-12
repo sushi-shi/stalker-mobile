@@ -1,0 +1,141 @@
+scenario = "level-load"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 14
+
+# Every observable direct call in N70 World.loadLocation. Twelve endpoints are
+# reviewed game methods; loadSublevelRuntime was already represented by the
+# level-camera route, and Group.removeChild is the external JSR-184 edge that
+# removes the third-person player on ordinary locations. The remaining raw
+# bytecode call is System.gc(), a VM collection hint with no direct Rust call;
+# ownership/drop behavior is reviewed separately rather than hidden behind a
+# fake no-op function.
+
+[[edge]]
+semantic = "World.loadLocation -> World.resetLocationRuntimeState"
+java_caller = "ah.a:(I)V"
+java_callee = "ah.i:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_location"
+callee = "reset_location_runtime_state(world, game_state)"
+
+[[edge]]
+semantic = "World.loadLocation -> World.parseLevel"
+java_caller = "ah.a:(I)V"
+java_callee = "ah.b:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_location"
+callee = "parse_level(runtime, world, location_id)"
+
+[[edge]]
+semantic = "World.loadLocation -> LoadingScreen.collectGarbageAndAdvanceWorldLoadCounter"
+java_caller = "ah.a:(I)V"
+java_callee = "u.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_location"
+callee = "collect_garbage_and_advance_world_load_counter(&mut hud.state.loading_step_count)"
+
+[[edge]]
+semantic = "World.loadLocation -> World.resetActiveSublevelState"
+java_caller = "ah.a:(I)V"
+java_callee = "ah.r:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_location"
+callee = "world_mode::reset_active_sublevel_state("
+
+[[edge]]
+semantic = "World.loadLocation -> Z1MeshLoader.initializeTextureCache"
+java_caller = "ah.a:(I)V"
+java_callee = "ac.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_location"
+callee = "initialize_texture_cache(&mut runtime.z1)"
+
+[[edge]]
+semantic = "World.loadLocation -> World.releaseCurrentSublevelRuntime"
+java_caller = "ah.a:(I)V"
+java_callee = "ah.m:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_location"
+callee = "world_mode::release_current_sublevel_runtime(world)"
+
+[[edge]]
+semantic = "World.loadLocation -> World.loadObjectRegistry"
+java_caller = "ah.a:(I)V"
+java_callee = "ah.j:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_location"
+callee = "load_object_registry(runtime, world)"
+
+[[edge]]
+semantic = "World.loadLocation -> Hud.loadResources"
+java_caller = "ah.a:(I)V"
+java_callee = "x.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_location"
+callee = "hud_load_resources(runtime, resource_manager, hud)"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "hud_load_resources"
+callee = "crate::hud::load_resources("
+
+[[edge]]
+semantic = "World.loadLocation -> CharacterModelFactory.loadEnemyCharacterModel"
+java_caller = "ah.a:(I)V"
+java_callee = "z.a:(BB)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_location"
+callee = "load_enemy_character_model(runtime, world, 1, 0)"
+
+[[edge]]
+semantic = "World.loadLocation -> World.instantiateSublevelRuntime"
+java_caller = "ah.a:(I)V"
+java_callee = "ah.c:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_location"
+callee = "instantiate_sublevel_runtime("
+
+[[edge]]
+semantic = "World.loadLocation -> Group.removeChild"
+java_caller = "ah.a:(I)V"
+java_callee = "javax/microedition/m3g/Group.removeChild:(Ljavax/microedition/m3g/Node;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_location"
+callee = "world.scene.remove_child(scene_world, group)"
+
+[[edge]]
+semantic = "World.loadLocation -> World.ensureThirdPersonPlayerModel"
+java_caller = "ah.a:(I)V"
+java_callee = "ah.o:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_location"
+callee = "ensure_third_person_player_model(runtime, world)"
+
+[[edge]]
+semantic = "World.loadLocation -> Z1MeshLoader.finishTextureCachePass"
+java_caller = "ah.a:(I)V"
+java_callee = "ac.a:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_location"
+callee = "finish_texture_cache_pass(&mut runtime.z1)"
+
+[[edge]]
+semantic = "World.loadLocation -> World.loadSublevelRuntime"
+java_caller = "ah.a:(I)V"
+java_callee = "ah.c:(B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_location"
+callee = "load_sublevel_runtime("

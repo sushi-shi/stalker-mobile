@@ -1,0 +1,16 @@
+[workspace]
+members = [
+    "apps/stalker-museum-wasm",
+    "apps/stalker-site-export",
+    "crates/stalker-formats",
+    "crates/stalker-gpu",
+    "crates/stalker-render",
+    "crates/stalker-scene",
+    "transliteration/apps/stalker-xlat-runner",
+    "transliteration/crates/stalker-game-xlat",
+    "transliteration/crates/stalker-jvm",
+    "transliteration/crates/stalker-me",
+    "transliteration/crates/stalker-platform",
+    "transliteration/tools/stalker-ast-audit",
+]
+resolver = "2"

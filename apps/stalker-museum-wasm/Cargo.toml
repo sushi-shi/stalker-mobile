@@ -1,0 +1,37 @@
+[package]
+name = "stalker-web"
+version = "0.1.0"
+edition = "2021"
+description = "Rust/WASM museum viewer for Stalker Mobile resources"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bytemuck = { version = "1", features = ["derive", "min_const_generics"] }
+console_error_panic_hook = "0.1"
+glam = "0.30"
+js-sys = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+stalker-scene = { path = "../../crates/stalker-scene" }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+wgpu = { version = "27", features = ["webgl"] }
+stalker-gpu = { path = "../../crates/stalker-gpu" }
+
+[dependencies.web-sys]
+version = "0.3"
+features = [
+    "Document",
+    "Element",
+    "Event",
+    "EventTarget",
+    "HtmlCanvasElement",
+    "ImageBitmap",
+    "KeyboardEvent",
+    "MouseEvent",
+    "PointerEvent",
+    "WheelEvent",
+    "Window",
+]

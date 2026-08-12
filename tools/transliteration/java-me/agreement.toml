@@ -1,0 +1,420 @@
+# Per-label agreement between FreeJ2ME-Plus and this port.
+#
+# Regenerate with `tools/transliteration/compare_java_me_frames.py --update-ratchet` and
+# only after looking at every diff image the run wrote. A run fails on a
+# regression AND on an unrecorded improvement, so a number here can only
+# move deliberately. Never raise one to make a change pass.
+#
+# `2d` labels are compared exactly: `differing_pixels = 0` is the only
+# clean state, and anything else is a recorded defect, not a tolerance.
+# `3d` labels are compared structurally; see the tool's module docstring
+# for why, and for the control measurements that show the metric reacts
+# to geometry and not to lighting.
+
+[shots."00-boot/boot-sound-prompt"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."00-boot/boot-splash"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."00-boot/main-menu-new-game"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."01-main-menu/menu-row-0-new-game"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."01-main-menu/menu-row-1-settings"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."01-main-menu/menu-row-2-help"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."01-main-menu/menu-row-3-about"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."01-main-menu/menu-row-4-play-more-games"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."01-main-menu/menu-row-5-exit"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."01-main-menu/menu-wrapped-backward"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."01-main-menu/menu-wrapped-forward"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."02-menu-screens/about-open"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."02-menu-screens/exit-confirmation"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."02-menu-screens/help-open"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."02-menu-screens/help-scrolled"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."02-menu-screens/settings-closed"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."02-menu-screens/settings-open"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 176
+
+[shots."02-menu-screens/settings-vibration-row"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 60
+
+[shots."02-menu-screens/settings-vibration-toggled"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 60
+
+[shots."03-narrative/narrative-end"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 600
+
+[shots."03-narrative/narrative-start"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."03-narrative/narrative-third"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 2465
+
+[shots."04-world-poses/world-aim-pitch-down-bound"]
+layer = "3d"
+verdict = "no-reference"
+
+[shots."04-world-poses/world-aim-pitch-up-bound"]
+layer = "3d"
+verdict = "no-reference"
+
+[shots."04-world-poses/world-aim-yaw-left-bound"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.7294
+boundary_agreement = 0.4794
+
+[shots."04-world-poses/world-aim-yaw-right-bound"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.7837
+boundary_agreement = 0.5852
+
+[shots."04-world-poses/world-player-start"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.6285
+boundary_agreement = 0.486
+
+[shots."05-world-menus/character-next-row"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."05-world-menus/character-open"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."05-world-menus/ingame-menu-row-0-return"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 109
+
+[shots."05-world-menus/ingame-menu-row-1-main-menu"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."05-world-menus/ingame-menu-row-2-inventory"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 177
+
+[shots."05-world-menus/ingame-menu-row-3-character"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 60
+
+[shots."05-world-menus/ingame-menu-row-4-map"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."05-world-menus/inventory-next-item"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."05-world-menus/inventory-open"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."05-world-menus/world-after-menu"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.6285
+boundary_agreement = 0.486
+
+[shots."05-world-menus/world-before-menu"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.6285
+boundary_agreement = 0.486
+
+[shots."06-world-weapon/weapon-after-one-shot"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.7294
+boundary_agreement = 0.4794
+
+[shots."06-world-weapon/weapon-after-reload"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.7294
+boundary_agreement = 0.4794
+
+[shots."06-world-weapon/weapon-after-soft-key"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.6285
+boundary_agreement = 0.486
+
+[shots."06-world-weapon/weapon-after-three-shots"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.7294
+boundary_agreement = 0.4794
+
+[shots."06-world-weapon/weapon-aim-yaw-left-bound"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.7294
+boundary_agreement = 0.4794
+
+[shots."06-world-weapon/weapon-loaded"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.6285
+boundary_agreement = 0.486
+
+[shots."07-world-interact/interact-after-fire"]
+layer = "3d"
+verdict = "no-reference"
+
+[shots."07-world-interact/interact-after-num0"]
+layer = "3d"
+verdict = "no-reference"
+
+[shots."07-world-interact/interact-after-num0-again"]
+layer = "3d"
+verdict = "no-reference"
+
+[shots."07-world-interact/interact-connection-in-range"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.6285
+boundary_agreement = 0.486
+
+[shots."08-world-section1/section0-before-transition"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.6285
+boundary_agreement = 0.486
+
+[shots."08-world-section1/section1-pitch-down-bound"]
+layer = "3d"
+verdict = "no-reference"
+
+[shots."08-world-section1/section1-yaw-left-bound"]
+layer = "3d"
+verdict = "no-reference"
+
+[shots."08-world-section1/section1-yaw-right-bound"]
+layer = "3d"
+verdict = "no-reference"
+
+[shots."09-dialogue/dialogue-botanik-in-range"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.663
+boundary_agreement = 0.4413
+
+[shots."09-dialogue/dialogue-camp-arrival"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.6316
+boundary_agreement = 0.4834
+
+[shots."09-dialogue/dialogue-combat-finished"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.8968
+boundary_agreement = 0.6532
+
+[shots."09-dialogue/dialogue-exit"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.6635
+boundary_agreement = 0.4491
+
+[shots."09-dialogue/dialogue-map-camp-selected"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."09-dialogue/dialogue-map-open"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."09-dialogue/dialogue-node-1"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."09-dialogue/dialogue-node-2"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."09-dialogue/dialogue-node-3"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."09-dialogue/dialogue-open"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."09-dialogue/dialogue-terminal"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."09-dialogue/merchant-in-range"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.6906
+boundary_agreement = 0.4476
+
+[shots."09-dialogue/pickup-consumed"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.7241
+boundary_agreement = 0.4982
+
+[shots."09-dialogue/pickup-money-25"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.739
+boundary_agreement = 0.528
+
+[shots."09-dialogue/pickup-money-25-in-range"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.7402
+boundary_agreement = 0.5197
+
+[shots."09-dialogue/pickup-quest-award-in-range"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.7256
+boundary_agreement = 0.5009
+
+[shots."09-dialogue/pickup-quest-awarded"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.7241
+boundary_agreement = 0.4982
+
+[shots."09-dialogue/pickup-section0-return"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.7174
+boundary_agreement = 0.5148
+
+[shots."09-dialogue/trade-after-buy"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."09-dialogue/trade-after-sell"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."09-dialogue/trade-bought-item-selected"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."09-dialogue/trade-exit"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.6961
+boundary_agreement = 0.4428
+
+[shots."09-dialogue/trade-final-exit"]
+layer = "3d"
+verdict = "compared"
+attribution_agreement = 0.6918
+boundary_agreement = 0.4538
+
+[shots."09-dialogue/trade-merchant-panel"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."09-dialogue/trade-player-panel"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0
+
+[shots."09-dialogue/trade-reopen"]
+layer = "2d"
+verdict = "compared"
+differing_pixels = 0

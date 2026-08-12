@@ -1,0 +1,249 @@
+scenario = "platform-lifecycle"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 21
+sequence_count = 4
+
+# Complete freeze-prone external lifecycle boundary: MIDlet construction and
+# shutdown, Display ownership, Canvas construction/input/repaint/visibility,
+# both Thread.yield sites, vibration, and the debug Runtime query. Device-owned
+# behavior is explicit adaptation evidence; game-owned state and ordering stay
+# on direct production paths.
+
+[[edge]]
+semantic = "DebugScreen.render -> Runtime.freeMemory"
+java_caller = "o.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "java/lang/Runtime.freeMemory:()J"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/screen_render.rs"
+caller = "render_active"
+callee = "debug_free_memory_bytes"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/debug_screen.rs"
+caller = "render"
+callee = "free_memory_bytes / 1000"
+
+[[edge]]
+semantic = "DebugScreen.render -> Runtime.getRuntime"
+java_caller = "o.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "java/lang/Runtime.getRuntime:()Ljava/lang/Runtime;"
+adaptation = { reason = "The Java singleton is used only to make the immediately following freeMemory query. Rust passes the host-specific result as one value and does not create a second Runtime owner.", evidence_file = "transliteration/crates/stalker-game-xlat/src/debug_screen.rs", evidence_caller = "render", evidence_token = "Runtime.getRuntime().freeMemory()" }
+
+[[edge]]
+semantic = "GameCanvas.paint -> Thread.yield"
+java_caller = "b.paint:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "java/lang/Thread.yield:()V"
+adaptation = { reason = "Returning from the native frame hands control back to the event loop at the same tail position; an explicit thread yield inside the single-threaded presenter would add no game state or successor paint.", evidence_file = "transliteration/apps/stalker-xlat-runner/src/app.rs", evidence_caller = "pump_due_frame", evidence_token = "session.frame()" }
+
+[[edge]]
+semantic = "LoadingScreen.bootstrapResourcesAndScreens -> Thread.yield"
+java_caller = "u.e:()V"
+java_callee = "java/lang/Thread.yield:()V"
+adaptation = { reason = "Java repeatedly yields inside one three-second timer wait. The native event loop returns while preserving that suspended continuation, then resumes it from the timer owner without inventing a repaint.", evidence_file = "transliteration/apps/stalker-xlat-runner/src/app.rs", evidence_caller = "pump_due_frame", evidence_token = "session.startup_continuation_due()" }
+
+[[edge]]
+semantic = "GameCanvas.<init> -> Canvas.<init>"
+java_caller = "b.<init>:()V"
+java_callee = "javax/microedition/lcdui/Canvas.<init>:()V"
+adaptation = { reason = "The native Session owns exactly one canvas/framebuffer and constructs it at the Java GameCanvas callback; there is no separate LCDUI superclass object to mirror.", evidence_file = "transliteration/apps/stalker-xlat-runner/src/session.rs", evidence_caller = "Session::open_with_storage_mode", evidence_token = "new GameCanvas()" }
+
+[[edge]]
+semantic = "GameCanvas.normalizeKeyCode -> Canvas.getGameAction"
+java_caller = "b.a:(I)I"
+java_callee = "javax/microedition/lcdui/Canvas.getGameAction:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/game_canvas.rs"
+caller = "normalize_key_code"
+callee = "device_game_action(raw_key_code)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/input.rs"
+caller = "device_game_action"
+callee = "match raw_key_code"
+
+[[edge]]
+semantic = "GameCanvas.getGameAction -> Canvas.getGameAction"
+java_caller = "b.getGameAction:(I)I"
+java_callee = "javax/microedition/lcdui/Canvas.getGameAction:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/game_canvas.rs"
+caller = "get_game_action"
+callee = "device_game_action(raw_key_code)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/input.rs"
+caller = "device_game_action"
+callee = "match raw_key_code"
+
+[[edge]]
+semantic = "GameCanvas.hideNotify -> Canvas.hideNotify"
+java_caller = "b.hideNotify:()V"
+java_callee = "javax/microedition/lcdui/Canvas.hideNotify:()V"
+adaptation = { reason = "The LCDUI superclass hook has no game-visible behavior after the translated subclass writes; the native visibility callback already enters this exact subclass method.", evidence_file = "transliteration/crates/stalker-game-xlat/src/game_canvas.rs", evidence_caller = "hide_notify", evidence_token = "super.hideNotify()" }
+
+[[edge]]
+semantic = "Application.forceShowScreen -> Canvas.repaint"
+java_caller = "Main.b:(Lj;B)V"
+java_callee = "javax/microedition/lcdui/Canvas.repaint:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "force_show_screen"
+callee = "game_canvas::repaint(&mut runtime.canvas)"
+
+[[edge]]
+semantic = "Application.requestRepaint -> Canvas.repaint"
+java_caller = "Main.d:()V"
+java_callee = "javax/microedition/lcdui/Canvas.repaint:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "request_repaint"
+callee = "game_canvas::repaint(&mut runtime.canvas)"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/game_canvas.rs"
+caller = "repaint"
+callee = "canvas.repaint_count = canvas.repaint_count.wrapping_add(1)"
+
+[[edge]]
+semantic = "Application.showScreen -> Canvas.repaint"
+java_caller = "Main.a:(Lj;B)V"
+java_callee = "javax/microedition/lcdui/Canvas.repaint:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "show_screen_nullable"
+callee = "game_canvas::repaint(&mut runtime.canvas)"
+
+[[edge]]
+semantic = "GameCanvas.<init> -> Canvas.setFullScreenMode"
+java_caller = "b.<init>:()V"
+java_callee = "javax/microedition/lcdui/Canvas.setFullScreenMode:(Z)V"
+adaptation = { reason = "MIDP fullscreen removes handset chrome; the native canvas is always the fixed 176x208 game surface and desktop window chrome is outside it.", evidence_file = "transliteration/apps/stalker-xlat-runner/src/session.rs", evidence_caller = "Session::open_with_storage_mode", evidence_token = "setFullScreen/instance" }
+
+[[edge]]
+semantic = "GameCanvas.showNotify -> Canvas.showNotify"
+java_caller = "b.showNotify:()V"
+java_callee = "javax/microedition/lcdui/Canvas.showNotify:()V"
+adaptation = { reason = "The LCDUI superclass hook has no game-visible behavior between the translated subclass writes and repaint; the native visibility callback already enters this exact subclass method.", evidence_file = "transliteration/crates/stalker-game-xlat/src/game_canvas.rs", evidence_caller = "show_notify", evidence_token = "super.showNotify()" }
+
+[[edge]]
+semantic = "Application.<init> -> Display.getDisplay"
+java_caller = "Main.<init>:()V"
+java_callee = "javax/microedition/lcdui/Display.getDisplay:(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;"
+adaptation = { reason = "Session is the unique native Application/Display owner, so the Java singleton lookup needs no stored mirror; construction still occurs before the sole Canvas callback.", evidence_file = "transliteration/crates/stalker-game-xlat/src/application.rs", evidence_caller = "construct_runtime", evidence_token = "Display.getDisplay(instance)" }
+
+[[edge]]
+semantic = "Application.<init> -> Display.setCurrent"
+java_caller = "Main.<init>:()V"
+java_callee = "javax/microedition/lcdui/Display.setCurrent:(Ljavax/microedition/lcdui/Displayable;)V"
+adaptation = { reason = "The host installs the sole Session canvas before any repaint can be pumped; LCDUI setCurrent is asynchronous, so no paint or game call is moved ahead of showScreen/requestRepaint.", evidence_file = "transliteration/crates/stalker-game-xlat/src/application.rs", evidence_caller = "construct_runtime", evidence_token = "display.setCurrent(canvas)" }
+
+[[edge]]
+semantic = "AudioManager.vibrate -> Display.vibrate"
+java_caller = "v.b:(I)V"
+java_callee = "javax/microedition/lcdui/Display.vibrate:(I)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/audio_manager.rs"
+caller = "vibrate"
+callee = "AudioCommand::Vibrate("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_audio_commands_to_runtime"
+callee = "vibrator.vibrate("
+
+[[edge]]
+semantic = "Application.<init> -> MIDlet.<init>"
+java_caller = "Main.<init>:()V"
+java_callee = "javax/microedition/midlet/MIDlet.<init>:()V"
+adaptation = { reason = "The native ApplicationState JVM defaults represent the superclass's empty construction state; lifecycle callbacks are supplied by the host rather than a second superclass object.", evidence_file = "transliteration/crates/stalker-game-xlat/src/application.rs", evidence_caller = "construct_runtime", evidence_token = "ApplicationState::jvm_defaults()" }
+
+[[edge]]
+semantic = "UiLayout.<clinit> -> MIDlet.getAppProperty"
+java_caller = "p.<clinit>:()V"
+java_callee = "javax/microedition/midlet/MIDlet.getAppProperty:(Ljava/lang/String;)Ljava/lang/String;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/ui_layout.rs"
+caller = "class_init"
+callee = "source.application_property(\"SiteURL\")"
+
+[[edge]]
+semantic = "Application.destroyApp -> MIDlet.notifyDestroyed"
+java_caller = "Main.destroyApp:(Z)V"
+java_callee = "javax/microedition/midlet/MIDlet.notifyDestroyed:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "destroy_app"
+callee = "notify_destroyed(runtime)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_midlet_shutdown"
+callee = "exits.write(bevy_app::AppExit::Success)"
+
+[[edge]]
+semantic = "MainMenuScreen.activate -> MIDlet.notifyDestroyed"
+java_caller = "y.a:(B)Z"
+java_callee = "javax/microedition/midlet/MIDlet.notifyDestroyed:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "activate_main_menu"
+callee = "notify_destroyed(runtime)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_midlet_shutdown"
+callee = "exits.write(bevy_app::AppExit::Success)"
+
+[[edge]]
+semantic = "MainMenuScreen.activate -> MIDlet.platformRequest"
+java_caller = "y.a:(B)Z"
+java_callee = "javax/microedition/midlet/MIDlet.platformRequest:(Ljava/lang/String;)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "activate_main_menu"
+callee = "runtime.app.platform_request_count = runtime.app.platform_request_count.wrapping_add(1)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_platform_requests"
+callee = "requests.backend.open_url(url)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "complete_platform_request"
+callee = "application::complete_platform_request(&mut self.runtime, succeeded)"
+
+[[rust_sequence]]
+semantic = "Application constructor reaches Display lookup before Canvas construction and makes Canvas current before the first screen request"
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "construct_runtime"
+callees = [
+  "Display.getDisplay(instance)",
+  "initialize_canvas(&mut audio)?",
+  "display.setCurrent(canvas)",
+]
+
+[[rust_sequence]]
+semantic = "showScreen publishes the pending pair before activation and repaints only after installing an accepted screen"
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "show_screen_nullable"
+callees = [
+  "runtime.app.pending_screen = screen",
+  "runtime.app.pending_context = context",
+  "activate(runtime, screen, context, clock)?",
+  "runtime.canvas.active_screen = Some(screen)",
+  "game_canvas::repaint(&mut runtime.canvas)",
+]
+
+[[rust_sequence]]
+semantic = "showNotify clears lifecycle state, crosses the empty superclass hook, then requests repaint"
+file = "transliteration/crates/stalker-game-xlat/src/game_canvas.rs"
+caller = "show_notify"
+callees = [
+  "canvas.hidden = false",
+  "*simulation_paused = false",
+  "canvas.resume_repaint_pending = false",
+  "super.showNotify()",
+  "repaint(canvas)",
+]
+
+[[rust_sequence]]
+semantic = "native splash continuation is independent of the coalesced repaint counter"
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_due_frame"
+callees = [
+  "repaint.take(requested)",
+  "session.startup_continuation_due()",
+  "session.frame()",
+]

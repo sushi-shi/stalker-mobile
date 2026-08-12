@@ -1,0 +1,28 @@
+schema_version = 1
+
+[owner]
+id = "application_mascot"
+internal_name = "Main"
+lineage = "custom-se"
+canonical_archive = "Stalker_en_SerK300.jar"
+expected_builds = 9
+expected_method_occurrences = 99
+expected_distinct_signatures = 11
+expected_distinct_signature_shapes = 11
+common_exact_signatures = [
+  { obfuscated_name = "<init>", descriptor = "()V", semantic_name = "constructApplication" },
+  { obfuscated_name = "a", descriptor = "()V", semantic_name = "initializeScreens" },
+  { obfuscated_name = "a", descriptor = "()[[B", semantic_name = "getPlayerNameRecords" },
+  { obfuscated_name = "a", descriptor = "(Lj;B)V", semantic_name = "showScreen" },
+  { obfuscated_name = "a", descriptor = "([BB)V", semantic_name = "appendPlayerNameRecord" },
+  { obfuscated_name = "b", descriptor = "()V", semantic_name = "refreshCurrentScreen" },
+  { obfuscated_name = "c", descriptor = "()V", semantic_name = "resumeGameplay" },
+  { obfuscated_name = "d", descriptor = "()V", semantic_name = "requestRepaint" },
+  { obfuscated_name = "destroyApp", descriptor = "(Z)V", semantic_name = "destroyApp" },
+  { obfuscated_name = "pauseApp", descriptor = "()V", semantic_name = "pauseApp" },
+  { obfuscated_name = "startApp", descriptor = "()V", semantic_name = "startApp" },
+]
+common_exact_evidence = [
+  "All nine Mascot builds have the same 11 Application signatures and normalized bodies",
+  "Mascot intentionally lacks the M3G forceShowScreen overload",
+]

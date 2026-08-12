@@ -1,0 +1,256 @@
+scenario = "lcdui-images"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 26
+sequence_count = 0
+
+# Manual comparison of every remaining LCDUI Image draw/load edge against the
+# named N70 source. Game-owned image nullability is checked before a call is
+# recorded; the native replay then resolves the exact resource/byte digest
+# label. Width and height reads remain attached to the same HudImage object as
+# the corresponding draw rather than being mirrored in host state.
+
+[[edge]]
+semantic = "BitmapFont.drawGlyph -> Graphics.drawRegion"
+java_caller = "h.a:(IIII)I"
+java_callee = "javax/microedition/lcdui/Graphics.drawRegion:(Ljavax/microedition/lcdui/Image;IIIIIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_glyph"
+callee = "drawRegion"
+
+[[edge]]
+semantic = "Hud.drawAimReticleAndTargetName -> Graphics.drawImage"
+java_caller = "x.b:(B)V"
+java_callee = "javax/microedition/lcdui/Graphics.drawImage:(Ljavax/microedition/lcdui/Image;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_aim_reticle_and_target_name"
+callee = "drawImage"
+
+[[edge]]
+semantic = "Hud.drawAimReticleAndTargetName -> Image.getHeight"
+java_caller = "x.b:(B)V"
+java_callee = "javax/microedition/lcdui/Image.getHeight:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_aim_reticle_and_target_name"
+callee = "reticle.height"
+
+[[edge]]
+semantic = "Hud.drawAimReticleAndTargetName -> Image.getWidth"
+java_caller = "x.b:(B)V"
+java_callee = "javax/microedition/lcdui/Image.getWidth:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_aim_reticle_and_target_name"
+callee = "reticle.width"
+
+[[edge]]
+semantic = "Hud.drawBottomHud -> Graphics.drawImage"
+java_caller = "x.k:()V"
+java_callee = "javax/microedition/lcdui/Graphics.drawImage:(Ljavax/microedition/lcdui/Image;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_bottom_hud"
+callee = "drawImage"
+
+[[edge]]
+semantic = "Hud.drawHealthAndDamageOverlay -> Graphics.drawImage"
+java_caller = "x.a:(Z)V"
+java_callee = "javax/microedition/lcdui/Graphics.drawImage:(Ljavax/microedition/lcdui/Image;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_health_and_damage_overlay"
+callee = "drawImage"
+
+[[edge]]
+semantic = "Hud.drawHealthAndDamageOverlay -> Graphics.drawRegion"
+java_caller = "x.a:(Z)V"
+java_callee = "javax/microedition/lcdui/Graphics.drawRegion:(Ljavax/microedition/lcdui/Image;IIIIIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_health_and_damage_overlay"
+callee = "drawRegion"
+
+[[edge]]
+semantic = "Hud.drawHealthAndDamageOverlay -> Image.getHeight"
+java_caller = "x.a:(Z)V"
+java_callee = "javax/microedition/lcdui/Image.getHeight:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_health_and_damage_overlay"
+callee = "overlay.height"
+
+[[edge]]
+semantic = "Hud.drawHealthAndDamageOverlay -> Image.getWidth"
+java_caller = "x.a:(Z)V"
+java_callee = "javax/microedition/lcdui/Image.getWidth:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_health_and_damage_overlay"
+callee = "overlay.width"
+
+[[edge]]
+semantic = "Hud.drawInteractionLock -> Graphics.drawImage"
+java_caller = "x.i:()V"
+java_callee = "javax/microedition/lcdui/Graphics.drawImage:(Ljavax/microedition/lcdui/Image;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_interaction_lock"
+callee = "drawImage"
+
+[[edge]]
+semantic = "Hud.drawInteractionLock -> Image.getHeight"
+java_caller = "x.i:()V"
+java_callee = "javax/microedition/lcdui/Image.getHeight:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_interaction_lock"
+callee = "image.height"
+
+[[edge]]
+semantic = "Hud.drawInteractionLock -> Image.getWidth"
+java_caller = "x.i:()V"
+java_callee = "javax/microedition/lcdui/Image.getWidth:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_interaction_lock"
+callee = "image.width"
+
+[[edge]]
+semantic = "Hud.drawRadiationBar -> Graphics.drawImage"
+java_caller = "x.j:()V"
+java_callee = "javax/microedition/lcdui/Graphics.drawImage:(Ljavax/microedition/lcdui/Image;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_radiation_bar"
+callee = "drawImage"
+
+[[edge]]
+semantic = "Hud.drawWeaponAndMuzzleFlash -> Graphics.drawImage"
+java_caller = "x.a:(B)V"
+java_callee = "javax/microedition/lcdui/Graphics.drawImage:(Ljavax/microedition/lcdui/Image;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_weapon_and_muzzle_flash"
+callee = "drawImage"
+
+[[edge]]
+semantic = "Hud.drawWeaponAndMuzzleFlash -> Image.getHeight"
+java_caller = "x.a:(B)V"
+java_callee = "javax/microedition/lcdui/Image.getHeight:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_weapon_and_muzzle_flash"
+callee = "sprite.height"
+
+[[edge]]
+semantic = "Hud.drawWeaponAndMuzzleFlash -> Image.getWidth"
+java_caller = "x.a:(B)V"
+java_callee = "javax/microedition/lcdui/Image.getWidth:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_weapon_and_muzzle_flash"
+callee = "sprite.width"
+
+[[edge]]
+semantic = "Hud.drawWorldMap -> Graphics.drawImage"
+java_caller = "x.o:()V"
+java_callee = "javax/microedition/lcdui/Graphics.drawImage:(Ljavax/microedition/lcdui/Image;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_world_map_frame"
+callee = "drawImage"
+
+[[edge]]
+semantic = "Hud.loadResources -> Image.createImage"
+java_caller = "x.b:()V"
+java_callee = "javax/microedition/lcdui/Image.createImage:(Ljava/lang/String;)Ljavax/microedition/lcdui/Image;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "load_resources"
+callee = "images.create_from_png(name, bytes)"
+
+[[edge]]
+semantic = "LoadingScreen.render -> Graphics.drawImage"
+java_caller = "u.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.drawImage:(Ljavax/microedition/lcdui/Image;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/loading_screen.rs"
+caller = "LoadingScreen::render"
+callee = "drawImage"
+
+[[edge]]
+semantic = "MainMenuScreen.renderStable -> Graphics.drawImage"
+java_caller = "y.b:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.drawImage:(Ljavax/microedition/lcdui/Image;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render_stable"
+callee = "drawImage"
+
+[[edge]]
+semantic = "MainMenuScreen.renderForward -> Graphics.drawImage"
+java_caller = "y.c:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.drawImage:(Ljavax/microedition/lcdui/Image;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render_forward"
+callee = "self.render_transition("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render_transition"
+callee = "drawImage"
+
+[[edge]]
+semantic = "MainMenuScreen.renderBackward -> Graphics.drawImage"
+java_caller = "y.d:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.drawImage:(Ljavax/microedition/lcdui/Image;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render_backward"
+callee = "self.render_transition("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render_transition"
+callee = "drawImage"
+
+[[edge]]
+semantic = "ResourceManager.<clinit> -> Image.createImage"
+java_caller = "s.<clinit>:()V"
+java_callee = "javax/microedition/lcdui/Image.createImage:(Ljava/lang/String;)Ljavax/microedition/lcdui/Image;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "class_init"
+callee = "load_image(&mut state, source, image_slot::SPLASH)"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "load_image"
+callee = "source.open(&name).is_some()"
+
+[[edge]]
+semantic = "ResourceManager.drawCompositeSprite -> Graphics.drawRegion"
+java_caller = "s.a:(Ljavax/microedition/lcdui/Graphics;III)V"
+java_callee = "javax/microedition/lcdui/Graphics.drawRegion:(Ljavax/microedition/lcdui/Image;IIIIIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "draw_composite_sprite"
+callee = "drawRegion"
+
+[[edge]]
+semantic = "ResourceManager.drawSprite -> Graphics.drawRegion"
+java_caller = "s.a:(Ljavax/microedition/lcdui/Graphics;IIII)V"
+java_callee = "javax/microedition/lcdui/Graphics.drawRegion:(Ljavax/microedition/lcdui/Image;IIIIIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "draw_sprite"
+callee = "drawRegion"
+
+[[edge]]
+semantic = "ResourceManager.loadImage -> Image.createImage"
+java_caller = "s.a:(I)V"
+java_callee = "javax/microedition/lcdui/Image.createImage:(Ljava/lang/String;)Ljavax/microedition/lcdui/Image;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "load_image"
+callee = "source.open(&name).is_some()"

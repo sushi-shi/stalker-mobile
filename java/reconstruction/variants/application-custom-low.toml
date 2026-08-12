@@ -1,0 +1,97 @@
+schema_version = 1
+
+[owner]
+id = "application_custom_low"
+internal_name = "MainClass"
+lineage = "custom-low"
+canonical_archive = "Stalker_en_lgc1100.jar"
+expected_builds = 3
+expected_method_occurrences = 41
+expected_distinct_signatures = 14
+expected_distinct_signature_shapes = 16
+common_exact_signatures = [
+  { obfuscated_name = "a", descriptor = "()Ljava/lang/String;", semantic_name = "getSelectedPlayerName" },
+  { obfuscated_name = "a", descriptor = "()[[B", semantic_name = "getPlayerNameRecords" },
+  { obfuscated_name = "a", descriptor = "(Lh;B)V", semantic_name = "showScreen" },
+  { obfuscated_name = "a", descriptor = "([BB)V", semantic_name = "appendPlayerNameRecord" },
+  { obfuscated_name = "b", descriptor = "()V", semantic_name = "refreshCurrentScreen" },
+  { obfuscated_name = "b", descriptor = "(Lh;B)V", semantic_name = "forceShowScreen" },
+  { obfuscated_name = "c", descriptor = "()V", semantic_name = "resumeGameplay" },
+  { obfuscated_name = "d", descriptor = "()V", semantic_name = "requestRepaint" },
+  { obfuscated_name = "destroyApp", descriptor = "(Z)V", semantic_name = "destroyApp" },
+  { obfuscated_name = "pauseApp", descriptor = "()V", semantic_name = "pauseApp" },
+  { obfuscated_name = "startApp", descriptor = "()V", semantic_name = "startApp" },
+]
+common_exact_evidence = ["Eleven signatures have one normalized body in all three custom-low builds"]
+
+[[methods]]
+obfuscated_name = "<init>"
+descriptor = "()V"
+semantic_name = "constructApplication"
+presence = "universal"
+archive_count = 3
+archives_sha256 = "dcb5fe916b90898a9c789c3599cd8a088ea9b4f1ccc473371971ea23c27fe4d8"
+evidence = ["Constructs Display/Canvas, reads SiteURL, creates initial screens, and enters LoadingScreen"]
+
+[[methods.shapes]]
+shape_sha256 = "31c82ed6f0d1489edb76964880925a98f18f3971dcd73519cf8cbf5ad22533c1"
+semantic_name = "constructApplicationSgx620"
+classification = "device-policy"
+policy = "sgx620-application-construction"
+archive_count = 1
+archives_sha256 = "5d1f9f22c13738673d01439470dfb34ac00c44ce675014d27e112a28dc30ede2"
+evidence = ["Uses the SGX620 initial helper set without LCDUI soft-key Commands or CommandListener"]
+
+[[methods.shapes]]
+shape_sha256 = "8c896855afa687cdefdfa3bc9127e43e74a6da638cd2b046ba5a95004ad0bbf2"
+semantic_name = "constructApplicationLgc1100"
+classification = "device-policy"
+policy = "lgc1100-command-application-construction"
+archive_count = 2
+archives_sha256 = "5182193b48219ad74912157332c5160b66379efb6bafc2674b4034340215ad1b"
+evidence = ["Creates < and > LCDUI Commands, registers CommandListener, initializes the platform hook, and yields before screen construction"]
+
+[[methods]]
+obfuscated_name = "a"
+descriptor = "()V"
+semantic_name = "initializeScreens"
+presence = "universal"
+archive_count = 3
+archives_sha256 = "dcb5fe916b90898a9c789c3599cd8a088ea9b4f1ccc473371971ea23c27fe4d8"
+evidence = ["Constructs and initializes the remaining custom-low screen graph"]
+
+[[methods.shapes]]
+shape_sha256 = "04d6ef106b8cef7f18a6e966829ff08adf063fc32067c26efaa48534c5b702b6"
+semantic_name = "initializeLgc1100Screens"
+classification = "device-policy"
+policy = "lgc1100-screen-graph"
+archive_count = 2
+archives_sha256 = "5182193b48219ad74912157332c5160b66379efb6bafc2674b4034340215ad1b"
+evidence = ["Uses the LGC1100 screen/controller field layout and shared platform initialization hook"]
+
+[[methods.shapes]]
+shape_sha256 = "c676258baab67e52fd0ac43e292b119c32ffdebd55cd119443e0aceda7065858"
+semantic_name = "initializeSgx620Screens"
+classification = "device-policy"
+policy = "sgx620-screen-graph"
+archive_count = 1
+archives_sha256 = "5d1f9f22c13738673d01439470dfb34ac00c44ce675014d27e112a28dc30ede2"
+evidence = ["Uses the SGX620 explicit screen/controller field layout"]
+
+[[methods]]
+obfuscated_name = "commandAction"
+descriptor = "(Ljavax/microedition/lcdui/Command;Ljavax/microedition/lcdui/Displayable;)V"
+semantic_name = "commandAction"
+presence = "variant-only"
+archive_count = 2
+archives_sha256 = "5182193b48219ad74912157332c5160b66379efb6bafc2674b4034340215ad1b"
+evidence = ["LGC1100 maps its two LCDUI Commands onto synthetic left/right soft-key codes"]
+
+[[methods.shapes]]
+shape_sha256 = "61fd13c6a0a59b3672689d4c0f73e0f9bdcebc71d6c5795ebe22d5acfc0c5108"
+semantic_name = "commandAction"
+classification = "device-policy"
+policy = "lgc1100-command-softkeys"
+archive_count = 2
+archives_sha256 = "5182193b48219ad74912157332c5160b66379efb6bafc2674b4034340215ad1b"
+evidence = ["Maps < to key -203 and > to key -202 on the GameCanvas"]

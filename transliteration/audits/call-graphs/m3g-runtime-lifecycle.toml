@@ -1,0 +1,237 @@
+scenario = "m3g-runtime-lifecycle"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 17
+sequence_count = 5
+
+# Remaining JSR-184 calls after the focused placement, camera, player and
+# enemy-transform reviews. The level-load, world-mode, enemy-combat-frames and
+# draw-world scenarios exercise these valid-data paths. The Rust sequences
+# additionally lock constructor publication, redundant transforms, retained
+# duplicate identity and bind/render/release ordering.
+
+[[edge]]
+semantic = "GameCanvas.<init> -> Graphics3D.getInstance"
+java_caller = "b.<init>:()V"
+java_callee = "javax/microedition/m3g/Graphics3D.getInstance:()Ljavax/microedition/m3g/Graphics3D;"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "open_with_storage_mode"
+callee = "world_state::attach_graphics3d(&mut world)"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_state.rs"
+caller = "attach_graphics3d"
+callee = "world.graphics3d = Some(ObjectRef)"
+
+[[edge]]
+semantic = "World.<clinit> -> Transform.<init>"
+java_caller = "ah.<clinit>:()V"
+java_callee = "javax/microedition/m3g/Transform.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_state.rs"
+caller = "default"
+callee = "scratch_transform: Some(Transform::identity())"
+
+[[edge]]
+semantic = "World.<clinit> -> javax.microedition.m3g.World.<init>"
+java_caller = "ah.<clinit>:()V"
+java_callee = "javax/microedition/m3g/World.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_state.rs"
+caller = "default"
+callee = "scene.create(NodeKind::World)"
+
+[[edge]]
+semantic = "World.animateActiveLight -> Object3D.animate"
+java_caller = "ah.F:()V"
+java_callee = "javax/microedition/m3g/Object3D.animate:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "animate_active_light"
+callee = "world.scene.animate(node, time)"
+
+[[edge]]
+semantic = "World.animateEnemyDeath -> Node.setRenderingEnable"
+java_caller = "ah.d:(BB)V"
+java_callee = "javax/microedition/m3g/Node.setRenderingEnable:(Z)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "animate_enemy_death"
+callee = "world.scene.set_rendering_enable(sprite, false)"
+
+[[edge]]
+semantic = "World.animateEnemyDeath -> Object3D.animate"
+java_caller = "ah.d:(BB)V"
+java_callee = "javax/microedition/m3g/Object3D.animate:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "animate_enemy_death"
+callee = "world.scene.animate(node, frame)"
+
+[[edge]]
+semantic = "World.initializeEnemyRuntime -> Transformable.setOrientation"
+java_caller = "ah.f:(I)V"
+java_callee = "javax/microedition/m3g/Transformable.setOrientation:(FFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "initialize_enemy_runtime"
+callee = "world.scene.set_orientation(node, yaw, 0.0, 1.0, 0.0)"
+
+[[edge]]
+semantic = "World.initializeEnemyRuntime -> Transformable.setTranslation"
+java_caller = "ah.f:(I)V"
+java_callee = "javax/microedition/m3g/Transformable.setTranslation:(FFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "initialize_enemy_runtime"
+callee = "world.scene.set_translation(node, x, y, z)"
+
+[[edge]]
+semantic = "World.releaseCurrentSublevelRuntime -> Group.removeChild"
+java_caller = "ah.m:()V"
+java_callee = "javax/microedition/m3g/Group.removeChild:(Ljavax/microedition/m3g/Node;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "release_current_sublevel_runtime"
+callee = "remove_from_scene(world,"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "remove_from_scene"
+callee = "world.scene.remove_child(scene_world, node)"
+
+[[edge]]
+semantic = "World.releaseCurrentSublevelRuntime -> Object3D.duplicate"
+java_caller = "ah.m:()V"
+java_callee = "javax/microedition/m3g/Object3D.duplicate:()Ljavax/microedition/m3g/Object3D;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "release_current_sublevel_runtime"
+callee = "world.scene.duplicate("
+
+[[edge]]
+semantic = "World.unloadWorld -> Group.removeChild"
+java_caller = "ah.d:()V"
+java_callee = "javax/microedition/m3g/Group.removeChild:(Ljavax/microedition/m3g/Node;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "unload_world"
+callee = "remove_from_scene(world,"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "remove_from_scene"
+callee = "world.scene.remove_child(scene_world, node)"
+
+[[edge]]
+semantic = "World.updateAnimatedScenery -> Sprite3D.setCrop"
+java_caller = "ah.J:()V"
+java_callee = "javax/microedition/m3g/Sprite3D.setCrop:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "update_animated_scenery"
+callee = "world.scene.set_crop("
+
+[[edge]]
+semantic = "World.updateEnemyRuntime -> Node.setRenderingEnable"
+java_caller = "ah.I:()V"
+java_callee = "javax/microedition/m3g/Node.setRenderingEnable:(Z)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "update_enemy_runtime"
+callee = "world.scene.set_rendering_enable(sprite, false)"
+
+[[edge]]
+semantic = "World.updateEnemyRuntime -> Object3D.animate"
+java_caller = "ah.I:()V"
+java_callee = "javax/microedition/m3g/Object3D.animate:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "update_enemy_runtime"
+callee = "world.scene.animate(node, 200)"
+
+[[edge]]
+semantic = "World.updateEnemyVisibility -> Node.setRenderingEnable"
+java_caller = "ah.L:()V"
+java_callee = "javax/microedition/m3g/Node.setRenderingEnable:(Z)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "update_enemy_visibility"
+callee = "world_updates::update_enemy_visibility(world, game_state.fields.ending_cutscene_active)"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "update_enemy_visibility"
+callee = "world.scene.set_rendering_enable("
+
+[[edge]]
+semantic = "World.drawWorld -> Graphics3D.bindTarget"
+java_caller = "ah.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/m3g/Graphics3D.bindTarget:(Ljava/lang/Object;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "draw_world"
+callee = "steps.push(DrawWorldStep::BindTarget)"
+
+[[edge]]
+semantic = "World.drawWorld -> Graphics3D.releaseTarget"
+java_caller = "ah.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/m3g/Graphics3D.releaseTarget:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "draw_world"
+callee = "steps.push(DrawWorldStep::ReleaseTarget)"
+
+[[rust_sequence]]
+semantic = "GameCanvas construction publishes the Graphics3D acquisition before audio initialization"
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "open_with_storage_mode"
+callees = [
+  "world_state::attach_graphics3d(&mut world)",
+  "constructed_world = Some(world)",
+  "audio_manager::initialize_players(audio, &source)",
+]
+
+[[rust_sequence]]
+semantic = "enemy initialization preserves authored orientation and redundant second translation"
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "initialize_enemy_runtime"
+callees = [
+  "world.scene.set_orientation(node, yaw, 0.0, 1.0, 0.0)",
+  "set_enemy_position(world, scan, spawn_x, spawn_ground, spawn_z)",
+  "world.scene.set_translation(node, x, y, z)",
+]
+
+[[rust_sequence]]
+semantic = "retained scenery is duplicated before removal and duplicated again into destination slots"
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "release_current_sublevel_runtime"
+callees = [
+  "world.scene.duplicate(source)",
+  "remove_from_scene(world, world.scenery_mesh_models[prop_index])",
+  "world.scenery_mesh_models[prop_index] = None",
+  "world.scene.duplicate(retained)",
+]
+
+[[rust_sequence]]
+semantic = "unload removes and clears every model family before setting the terminal flag"
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "unload_world"
+callees = [
+  "remove_from_scene(world, world.scenery_mesh_models[scenery_index])",
+  "world.scenery_mesh_models[scenery_index] = None",
+  "remove_from_scene(world, world.enemy_model_groups[interactive_index])",
+  "world.enemy_model_groups[interactive_index] = None",
+  "remove_from_scene(world, world.third_person_player_group)",
+  "world.third_person_player_group = None",
+  "remove_from_scene(world, world.ambient_light)",
+  "world.ambient_light = None",
+  "world.world_unloaded = true",
+]
+
+[[rust_sequence]]
+semantic = "drawWorld preserves bind, render, release order after background fill"
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "draw_world"
+callees = [
+  "fill_world_background(world, steps)",
+  "steps.push(DrawWorldStep::BindTarget)",
+  "steps.push(DrawWorldStep::Render)",
+  "steps.push(DrawWorldStep::ReleaseTarget)",
+]

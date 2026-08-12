@@ -1,0 +1,204 @@
+scenario = "m3g-camera-motion"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 17
+sequence_count = 4
+
+# Manual comparison against canonical World.java's camera, recoil, transition,
+# enemy-position and ending-cutscene methods. The world-mode, recoil,
+# enemy-combat-frames and ending-cutscene oracles exercise these calls at their
+# strict timing boundaries; these sequences lock the otherwise invisible M3G
+# mutation order.
+
+[[edge]]
+semantic = "World.applyCameraBob -> Transformable.postRotate"
+java_caller = "ah.H:()V"
+java_callee = "javax/microedition/m3g/Transformable.postRotate:(FFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "apply_camera_bob"
+callee = ".post_rotate("
+
+[[edge]]
+semantic = "World.applyCameraOrientation -> Transformable.postRotate"
+java_caller = "ah.C:()V"
+java_callee = "javax/microedition/m3g/Transformable.postRotate:(FFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "apply_camera_orientation"
+callee = ".post_rotate("
+
+[[edge]]
+semantic = "World.applyCameraOrientation -> Transformable.setOrientation"
+java_caller = "ah.C:()V"
+java_callee = "javax/microedition/m3g/Transformable.setOrientation:(FFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "apply_camera_orientation"
+callee = "world.scene.set_orientation("
+
+[[edge]]
+semantic = "World.setCameraPosition -> Transformable.setTranslation"
+java_caller = "ah.a:(FFF)V"
+java_callee = "javax/microedition/m3g/Transformable.setTranslation:(FFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "set_camera_position"
+callee = "world.scene.set_translation(camera, x, y, z)"
+
+[[edge]]
+semantic = "World.setEnemyPosition -> Transformable.setTranslation"
+java_caller = "ah.a:(BFFF)V"
+java_callee = "javax/microedition/m3g/Transformable.setTranslation:(FFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/enemy_runtime.rs"
+caller = "set_enemy_position"
+callee = "world.scene.set_translation(node, x, y, z)"
+
+[[edge]]
+semantic = "World.updateWeaponRecoilCamera -> Node.setRenderingEnable"
+java_caller = "ah.G:()V"
+java_callee = "javax/microedition/m3g/Node.setRenderingEnable:(Z)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "update_weapon_recoil_camera"
+callee = "world.scene.set_rendering_enable(marker, false)"
+
+[[edge]]
+semantic = "World.updateWeaponRecoilCamera -> Transformable.postRotate"
+java_caller = "ah.G:()V"
+java_callee = "javax/microedition/m3g/Transformable.postRotate:(FFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "update_weapon_recoil_camera"
+callee = ".post_rotate(camera, world.aim_pitch_degrees, 1.0, 0.0, 0.0)"
+
+[[edge]]
+semantic = "World.updateWeaponRecoilCamera -> Transformable.preRotate"
+java_caller = "ah.G:()V"
+java_callee = "javax/microedition/m3g/Transformable.preRotate:(FFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "update_weapon_recoil_camera"
+callee = "world.scene.pre_rotate("
+
+[[edge]]
+semantic = "World.updateWeaponRecoilCamera -> Transformable.setOrientation"
+java_caller = "ah.G:()V"
+java_callee = "javax/microedition/m3g/Transformable.setOrientation:(FFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "update_weapon_recoil_camera"
+callee = "world.scene.set_orientation("
+
+[[edge]]
+semantic = "World.animateSublevelConnection -> Node.setRenderingEnable"
+java_caller = "ah.a:(Ljavax/microedition/m3g/Node;)V"
+java_callee = "javax/microedition/m3g/Node.setRenderingEnable:(Z)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "animate_sublevel_connection"
+callee = "world.scene.set_rendering_enable(group, false)"
+
+[[edge]]
+semantic = "World.animateSublevelConnection -> Object3D.animate"
+java_caller = "ah.a:(Ljavax/microedition/m3g/Node;)V"
+java_callee = "javax/microedition/m3g/Object3D.animate:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "animate_sublevel_connection"
+callee = "world.scene.animate(node, time)"
+
+[[edge]]
+semantic = "World.animateSublevelConnection -> Transformable.setOrientation"
+java_caller = "ah.a:(Ljavax/microedition/m3g/Node;)V"
+java_callee = "javax/microedition/m3g/Transformable.setOrientation:(FFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "animate_sublevel_connection"
+callee = "world.scene.set_orientation("
+
+[[edge]]
+semantic = "World.animateSublevelConnection -> Transformable.setTranslation"
+java_caller = "ah.a:(Ljavax/microedition/m3g/Node;)V"
+java_callee = "javax/microedition/m3g/Transformable.setTranslation:(FFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "animate_sublevel_connection"
+callee = "world.scene.set_translation(node, x, y, z)"
+
+[[edge]]
+semantic = "World.updateCameraAndEndingCutscene -> Object3D.animate"
+java_caller = "ah.M:()V"
+java_callee = "javax/microedition/m3g/Object3D.animate:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_camera_and_ending_cutscene_inner"
+callee = "world.scene.animate(player,"
+
+[[edge]]
+semantic = "World.updateCameraAndEndingCutscene -> Transformable.postRotate"
+java_caller = "ah.M:()V"
+java_callee = "javax/microedition/m3g/Transformable.postRotate:(FFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_camera_and_ending_cutscene_inner"
+callee = "world.scene.post_rotate(camera, -10.0, 1.0, 0.0, 0.0)"
+
+[[edge]]
+semantic = "World.updateCameraAndEndingCutscene -> Transformable.setOrientation"
+java_caller = "ah.M:()V"
+java_callee = "javax/microedition/m3g/Transformable.setOrientation:(FFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_camera_and_ending_cutscene_inner"
+callee = "world.scene.set_orientation("
+
+[[edge]]
+semantic = "World.updateCameraAndEndingCutscene -> Transformable.setTranslation"
+java_caller = "ah.M:()V"
+java_callee = "javax/microedition/m3g/Transformable.setTranslation:(FFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_camera_and_ending_cutscene_inner"
+callee = "world.scene.set_translation("
+
+[[rust_sequence]]
+semantic = "normal camera orientation resets yaw before post-rotating pitch"
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "apply_camera_orientation"
+callees = [
+  "world.scene.set_orientation(",
+  ".post_rotate(camera, world.aim_pitch_degrees, 1.0, 0.0, 0.0)",
+]
+
+[[rust_sequence]]
+semantic = "expired recoil restores orientation, clears flag, then hides marker"
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "update_weapon_recoil_camera"
+callees = [
+  "world.scene.set_orientation(",
+  ".post_rotate(camera, world.aim_pitch_degrees, 1.0, 0.0, 0.0)",
+  "world.weapon_recoil_active = false",
+  "world.scene.set_rendering_enable(marker, false)",
+]
+
+[[rust_sequence]]
+semantic = "active recoil resets orientation then composes pitch before yaw"
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "update_weapon_recoil_camera"
+callees = [
+  "world.scene.set_orientation(camera, 0.0, 0.0, 0.0, 0.0)",
+  "world.scene.pre_rotate(camera, pitch, 1.0, 0.0, 0.0)",
+  "world.scene.pre_rotate(camera, yaw, 0.0, 1.0, 0.0)",
+]
+
+[[rust_sequence]]
+semantic = "ending first phase positions camera and player before animation branch"
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "update_camera_and_ending_cutscene_inner"
+callees = [
+  "world.scene.set_translation(camera, 61.5, 3.0, 134.0)",
+  "world.scene.set_translation(player, 75.2, 0.0, 130.0)",
+  "world.scene.set_orientation(",
+  "world.scene.animate(player, 200)",
+]

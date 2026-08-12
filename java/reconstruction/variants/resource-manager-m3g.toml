@@ -1,0 +1,326 @@
+schema_version = 1
+
+[owner]
+id = "resource_manager_m3g"
+internal_name = "s"
+lineage = "m3g"
+canonical_archive = "Stalker_ru_nokn70.jar"
+expected_builds = 20
+expected_method_occurrences = 496
+expected_distinct_signatures = 26
+expected_distinct_signature_shapes = 40
+common_exact_signatures = [
+  { obfuscated_name = "<init>", descriptor = "()V", semantic_name = "constructor" },
+  { obfuscated_name = "a", descriptor = "()V", semantic_name = "saveSettings" },
+  { obfuscated_name = "a", descriptor = "(I)I", semantic_name = "spriteWidth" },
+  { obfuscated_name = "a", descriptor = "(I)V", semantic_name = "loadImage" },
+  { obfuscated_name = "a", descriptor = "(I)[B", semantic_name = "readBootstrapBytes" },
+  { obfuscated_name = "a", descriptor = "(I)[S", semantic_name = "readBootstrapShorts" },
+  { obfuscated_name = "a", descriptor = "(II)I", semantic_name = "compositePartX" },
+  { obfuscated_name = "a", descriptor = "(III)[I", semantic_name = "compositePartBounds" },
+  { obfuscated_name = "a", descriptor = "(Ljavax/microedition/lcdui/Graphics;III)V", semantic_name = "drawCompositeSprite" },
+  { obfuscated_name = "a", descriptor = "(Ljavax/microedition/lcdui/Graphics;IIII)V", semantic_name = "drawSprite" },
+  { obfuscated_name = "a", descriptor = "([BLjava/lang/String;)V", semantic_name = "replaceRecordStore" },
+  { obfuscated_name = "b", descriptor = "()V", semantic_name = "savePlayerProfiles" },
+  { obfuscated_name = "b", descriptor = "(I)I", semantic_name = "spriteHeight" },
+  { obfuscated_name = "b", descriptor = "(II)I", semantic_name = "compositePartY" },
+  { obfuscated_name = "c", descriptor = "()V", semantic_name = "saveGame" },
+  { obfuscated_name = "c", descriptor = "(I)I", semantic_name = "compositeWidth" },
+  { obfuscated_name = "d", descriptor = "(I)I", semantic_name = "compositeHeight" },
+]
+common_exact_evidence = [
+  "The 17 signatures have one normalized body shape in every one of the 20 M3G builds",
+  "Semantic names are reviewed against the complete named N70 reconstruction and original bytecode",
+]
+
+# Archive membership is SHA-256 of sorted newline-delimited archive names.  The
+# f/g/h/i/j names are compiler slots, not stable semantic identities: optional
+# helpers shift later meanings to a different letter in some device families.
+
+[[methods]]
+obfuscated_name = "<clinit>"
+descriptor = "()V"
+semantic_name = "initializeStaticResources"
+presence = "universal"
+archive_count = 20
+archives_sha256 = "e21f36e8759b1cebaf62a2e324f29a3258c77583cf7855379b97a4731fd54877"
+evidence = ["Initializes /d bootstrap state and the device-sized image residency array"]
+
+[[methods.shapes]]
+shape_sha256 = "804bf3dd853e078d399fdd2d918f7da9d59050f604afb798763cb15d6a49101f"
+semantic_name = "initializeCompactStaticResources"
+classification = "device-policy"
+policy = "6630-z140-five-image-bootstrap"
+archive_count = 4
+archives_sha256 = "48b15241d0874ffd160aa30dd933b57b6d24049f95dfa1f58219632443c592d6"
+evidence = ["Allocates five image slots, opens /d, and does not eagerly load /i0.png"]
+
+[[methods.shapes]]
+shape_sha256 = "d1b88c4fd31182f22c65a3704a5b2d145c35b63be30ef7296f8e80ee97e37cc0"
+semantic_name = "initializeStandardStaticResources"
+classification = "device-policy"
+policy = "standard-thirteen-image-bootstrap"
+archive_count = 16
+archives_sha256 = "9bc82046661299b687b211787482b933b5cde4559db12d9a043a8bf326431ec5"
+evidence = ["Allocates thirteen image slots, opens /d, and eagerly loads /i0.png"]
+
+[[methods]]
+obfuscated_name = "a"
+descriptor = "(Ljava/io/DataInputStream;)V"
+semantic_name = "readSpriteTables"
+presence = "universal"
+archive_count = 20
+archives_sha256 = "e21f36e8759b1cebaf62a2e324f29a3258c77583cf7855379b97a4731fd54877"
+evidence = ["Reads the same sprite/composite arrays, then derives device-layout anchor coordinates"]
+
+[[methods.shapes]]
+shape_sha256 = "0be3f904e09351c6408427a0e06945bfebee89d0c58d967333d9c07fed8a59ac"
+semantic_name = "readSpriteTablesCompact6111"
+classification = "device-policy"
+policy = "nokia-6111-sprite-layout"
+archive_count = 3
+archives_sha256 = "be1b87d70a60cc846bd3886da3bd1d7a319462effe31af391598829dda9c8a86"
+evidence = ["The 6111 body uses composite/layout indices 25, 2, and 14 and omits the six global anchor assignments"]
+
+[[methods.shapes]]
+shape_sha256 = "14b85a651750cb8115f26c9f025f807345a935ce1c7ab085f3e9ba2af68b08c2"
+semantic_name = "readSpriteTablesPortrait50"
+classification = "device-policy"
+policy = "portrait-50-sprite-layout"
+archive_count = 5
+archives_sha256 = "a4caf9fa1d3c0d6b79ab994a3409faef9b7c92c287e0428dd245eba92ac89ee2"
+evidence = ["Derives six anchors from composite 50 using parts 2/4/3 and nested part 10"]
+
+[[methods.shapes]]
+shape_sha256 = "62aed5ec2cdf59d75c7aa316a79af10cd6dfa4c52c2df505655dd357c79d659c"
+semantic_name = "readSpriteTablesE60"
+classification = "device-policy"
+policy = "e60-sprite-layout"
+archive_count = 2
+archives_sha256 = "51545329c83e5f6bcfaef6fc0fd3e477e32456913d310a80d42cb6aa808aeedc"
+evidence = ["E60 derives the 49/2/9 portrait anchor family but subtracts one pixel from the fourth/global vertical anchor before sharing it with the sixth anchor"]
+
+[[methods.shapes]]
+shape_sha256 = "941ac8f2bcc8d191e4edb5bfac0ac0c8dc8d8eba6643b02c3ba26b54d054c5de"
+semantic_name = "readSpriteTablesPortrait49"
+classification = "device-policy"
+policy = "portrait-49-sprite-layout"
+archive_count = 9
+archives_sha256 = "a6a0ab6b1620d22dad987bfeb65400ee3eb21299ed247337ee1c97d22c0ebfc2"
+evidence = ["Derives six anchors from composite 49 using parts 2/4/3 and nested part 9"]
+
+[[methods.shapes]]
+shape_sha256 = "ced90bc6195e26e7e70afb1d9142c6ad2dc7a2ecaa96df7257c5189ffaf73c68"
+semantic_name = "readSpriteTablesLandscapeE61"
+classification = "device-policy"
+policy = "e61-sprite-layout"
+archive_count = 1
+archives_sha256 = "819fe716e0eb32db4e40f1c9bde1f37aea08ea6b5116685286b7514491f1993c"
+evidence = ["The E61 landscape build derives six anchors from composite 50 with nested part 13"]
+
+[[methods]]
+obfuscated_name = "d"
+descriptor = "()V"
+semantic_name = "loadSettings"
+presence = "universal"
+archive_count = 20
+archives_sha256 = "e21f36e8759b1cebaf62a2e324f29a3258c77583cf7855379b97a4731fd54877"
+evidence = ["Restores sound, vibration, and player count from qpset"]
+
+[[methods.shapes]]
+shape_sha256 = "16b274706eb37c266a00395c6e42a767b94f0e13904eec2da9095606b6533e0e"
+semantic_name = "loadSettingsAndRefreshProfiles"
+classification = "device-policy"
+policy = "standard-settings-load"
+archive_count = 17
+archives_sha256 = "19e1a52c85809f7ac38017abb012ffeaa99e1755a8dac1d30032b7e2483a6b50"
+evidence = ["Restores qpset, emits diagnostics, and refreshes the profile/save-slot screen"]
+
+[[methods.shapes]]
+shape_sha256 = "ed43bef53566be2b315a2747d0da748d1767fbb2f9c8211712ce4e3e0e9b7b13"
+semantic_name = "loadSettingsCompact6111"
+classification = "device-policy"
+policy = "nokia-6111-settings-load"
+archive_count = 3
+archives_sha256 = "be1b87d70a60cc846bd3886da3bd1d7a319462effe31af391598829dda9c8a86"
+evidence = ["The compact 6111 body restores the same three qpset bytes without the standard diagnostic/refresh tail"]
+
+[[methods]]
+obfuscated_name = "e"
+descriptor = "()V"
+semantic_name = "loadGame"
+presence = "universal"
+archive_count = 20
+archives_sha256 = "e21f36e8759b1cebaf62a2e324f29a3258c77583cf7855379b97a4731fd54877"
+evidence = ["Restores the qpmrsp save record in the inverse order of saveGame"]
+
+[[methods.shapes]]
+shape_sha256 = "3c7aafd05bbc3eded044a2410117d9702eaca1e4252d1b195a6754264da57c6d"
+semantic_name = "loadGameCompact6111"
+classification = "device-policy"
+policy = "nokia-6111-save-schema-adapter"
+archive_count = 3
+archives_sha256 = "be1b87d70a60cc846bd3886da3bd1d7a319462effe31af391598829dda9c8a86"
+evidence = ["The 6111 save reader is the compact 480-bytecode-body schema and retains its RS LOADED tail"]
+
+[[methods.shapes]]
+shape_sha256 = "61a70a223342be876833b1e7df1fc56136b77de1477a05572e2580103638fda1"
+semantic_name = "loadGameStandard"
+classification = "device-policy"
+policy = "standard-save-schema-adapter"
+archive_count = 13
+archives_sha256 = "c7019e37519b6b2335f0b9b2467189095da1f5d4e365819bae84cdac9594c1d7"
+evidence = ["Uses the standard 490-bytecode-body reader with LOADING RS and RS LOADED diagnostics"]
+
+[[methods.shapes]]
+shape_sha256 = "e99919f39101e2aadc25802333a044fda65d080a683a7aa86a43f666d15102a5"
+semantic_name = "loadGame6630Z140"
+classification = "device-policy"
+policy = "6630-z140-save-schema-adapter"
+archive_count = 4
+archives_sha256 = "48b15241d0874ffd160aa30dd933b57b6d24049f95dfa1f58219632443c592d6"
+evidence = ["The 6630/Z140 family uses its distinct 482-bytecode-body reader and only the RS LOADED diagnostic"]
+
+[[methods]]
+obfuscated_name = "f"
+descriptor = "()V"
+semantic_name = "loadInitialUiImages"
+presence = "universal"
+archive_count = 20
+archives_sha256 = "e21f36e8759b1cebaf62a2e324f29a3258c77583cf7855379b97a4731fd54877"
+evidence = ["Called before gameplay/startup transitions; the resident atlas set is device policy"]
+
+[[methods.shapes]]
+shape_sha256 = "059b38fcac4507ecc707a253886e61eece701ae8911d180405e1f28918fd8dcd"
+semantic_name = "loadInitialImage2"
+classification = "device-policy"
+policy = "6630-z140-initial-images"
+archive_count = 4
+archives_sha256 = "48b15241d0874ffd160aa30dd933b57b6d24049f95dfa1f58219632443c592d6"
+evidence = ["Loads only image 2"]
+
+[[methods.shapes]]
+shape_sha256 = "66299e01c4f4d7796fa8fc86a50aaafb94d79158e86269037c71bc457133b9ab"
+semantic_name = "loadInitialImages2And10To12"
+classification = "device-policy"
+policy = "standard-initial-images"
+archive_count = 16
+archives_sha256 = "9bc82046661299b687b211787482b933b5cde4559db12d9a043a8bf326431ec5"
+evidence = ["Loads images 2, 10, 11, and 12"]
+
+[[methods]]
+obfuscated_name = "g"
+descriptor = "()V"
+semantic_name = "resourceOperationSlotG"
+presence = "universal"
+archive_count = 20
+archives_sha256 = "e21f36e8759b1cebaf62a2e324f29a3258c77583cf7855379b97a4731fd54877"
+evidence = ["The obfuscated slot has three device-specific meanings and must not receive one false common name"]
+
+[[methods.shapes]]
+shape_sha256 = "0c290a4dd28b1a4f7d9241542f0af2c973e4baaa7673904e8a6035ba67a2d1f2"
+semantic_name = "loadImages2And3"
+classification = "device-policy"
+policy = "6630-z140-slot-g-images"
+archive_count = 4
+archives_sha256 = "48b15241d0874ffd160aa30dd933b57b6d24049f95dfa1f58219632443c592d6"
+evidence = ["Collects garbage and loads images 2 and 3"]
+
+[[methods.shapes]]
+shape_sha256 = "265e14a2d72d8b489f0caa1cc0f0336f95b6d213c32eb16d201aa0f7f81752a9"
+semantic_name = "collectGarbageForUiTransition"
+classification = "device-policy"
+policy = "reduced-slot-g-release"
+archive_count = 8
+archives_sha256 = "febfb206243de408f5d06ae4b8b095da5e8ddcf981675c7915d5e2beb2854afc"
+evidence = ["Contains only System.gc because these builds do not keep separate inventory atlases resident"]
+
+[[methods.shapes]]
+shape_sha256 = "53acddebacd16b586ae532755a8246d186edd43273c79aa59a851dffd5188e56"
+semantic_name = "loadInventoryUiImages"
+classification = "device-policy"
+policy = "full-slot-g-inventory-images"
+archive_count = 8
+archives_sha256 = "6cfa80597b375568aa1afd3c99eba2215a35da2e3e67f17b8ee4c94fb7ec60ce"
+evidence = ["Loads images 10, 11, and 12"]
+
+[[methods]]
+obfuscated_name = "h"
+descriptor = "()V"
+semantic_name = "resourceOperationSlotH"
+presence = "universal"
+archive_count = 20
+archives_sha256 = "e21f36e8759b1cebaf62a2e324f29a3258c77583cf7855379b97a4731fd54877"
+evidence = ["Optional helpers shift this raw slot between release and transient-cleanup roles"]
+
+[[methods.shapes]]
+shape_sha256 = "265e14a2d72d8b489f0caa1cc0f0336f95b6d213c32eb16d201aa0f7f81752a9"
+semantic_name = "collectGarbageForUiTransition"
+classification = "device-policy"
+policy = "6630-z140-slot-h-release"
+archive_count = 4
+archives_sha256 = "48b15241d0874ffd160aa30dd933b57b6d24049f95dfa1f58219632443c592d6"
+evidence = ["Contains only System.gc"]
+
+[[methods.shapes]]
+shape_sha256 = "3a6a98e15b2e68092c21fc36c4740def015106945595b697fe5520ca770e46da"
+semantic_name = "releaseTransientImage"
+classification = "device-policy"
+policy = "reduced-slot-h-transient-release"
+archive_count = 8
+archives_sha256 = "febfb206243de408f5d06ae4b8b095da5e8ddcf981675c7915d5e2beb2854afc"
+evidence = ["Clears transientImageIndex when resident, resets it to -1, and collects garbage"]
+
+[[methods.shapes]]
+shape_sha256 = "4e397453e1fc80e0099aecd108985750f5deae0b9dfac085fd806488e3fc7b40"
+semantic_name = "releaseUiImages"
+classification = "device-policy"
+policy = "full-slot-h-ui-release"
+archive_count = 8
+archives_sha256 = "6cfa80597b375568aa1afd3c99eba2215a35da2e3e67f17b8ee4c94fb7ec60ce"
+evidence = ["Clears image 2 and images 10 through 12, then collects garbage"]
+
+[[methods]]
+obfuscated_name = "i"
+descriptor = "()V"
+semantic_name = "resourceOperationSlotI"
+presence = "variant-only"
+archive_count = 12
+archives_sha256 = "44594052b4e8faf68132231f1160b6c0c37d3e67fb7cd743da168d9bb25aee27"
+evidence = ["Exists only when the device resource policy needs a fourth helper slot"]
+
+[[methods.shapes]]
+shape_sha256 = "265e14a2d72d8b489f0caa1cc0f0336f95b6d213c32eb16d201aa0f7f81752a9"
+semantic_name = "collectGarbageForUiTransition"
+classification = "device-policy"
+policy = "6630-z140-slot-i-release"
+archive_count = 4
+archives_sha256 = "48b15241d0874ffd160aa30dd933b57b6d24049f95dfa1f58219632443c592d6"
+evidence = ["Contains only System.gc and is called at UI teardown sites"]
+
+[[methods.shapes]]
+shape_sha256 = "3a6a98e15b2e68092c21fc36c4740def015106945595b697fe5520ca770e46da"
+semantic_name = "releaseTransientImage"
+classification = "device-policy"
+policy = "full-slot-i-transient-release"
+archive_count = 8
+archives_sha256 = "6cfa80597b375568aa1afd3c99eba2215a35da2e3e67f17b8ee4c94fb7ec60ce"
+evidence = ["Clears transientImageIndex when resident, resets it to -1, and collects garbage"]
+
+[[methods]]
+obfuscated_name = "j"
+descriptor = "()V"
+semantic_name = "releaseTransientImage"
+presence = "variant-only"
+archive_count = 4
+archives_sha256 = "48b15241d0874ffd160aa30dd933b57b6d24049f95dfa1f58219632443c592d6"
+evidence = ["Only the 6630/Z140 five-helper layout shifts transient cleanup to raw method j"]
+
+[[methods.shapes]]
+shape_sha256 = "3a6a98e15b2e68092c21fc36c4740def015106945595b697fe5520ca770e46da"
+semantic_name = "releaseTransientImage"
+classification = "device-policy"
+policy = "6630-z140-slot-j-transient-release"
+archive_count = 4
+archives_sha256 = "48b15241d0874ffd160aa30dd933b57b6d24049f95dfa1f58219632443c592d6"
+evidence = ["Clears transientImageIndex when resident, resets it to -1, and collects garbage"]

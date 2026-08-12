@@ -1,0 +1,32 @@
+[package]
+name = "stalker-linux"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+stalker-game-xlat = { path = "../../crates/stalker-game-xlat" }
+stalker-gpu = { path = "../../../crates/stalker-gpu" }
+stalker-platform = { path = "../../crates/stalker-platform" }
+stalker-jvm = { path = "../../crates/stalker-jvm" }
+stalker-me = { path = "../../crates/stalker-me" }
+stalker-scene = { path = "../../../crates/stalker-scene" }
+
+# Window, event loop, keyboard. `bevy_render` is deliberately absent: the host
+# creates its own `wgpu::Surface` from the raw window handle, so exactly one
+# wgpu is in the build and the native and browser paths share a shader.
+bevy_a11y = "0.19"
+bevy_app = "0.19"
+bevy_ecs = "0.19"
+bevy_input = "0.19"
+bevy_log = "0.19"
+bevy_window = "0.19"
+bevy_winit = "0.19"
+raw-window-handle = "0.6"
+wgpu = "27"
+pollster = "0.4"
+
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[dev-dependencies]
+stalker-formats = { path = "../../../crates/stalker-formats" }

@@ -1,7 +1,7 @@
 # Resource formats
 
-The generated catalog is `reference/resources.sqlite3`; the searchable flat
-index is `reference/resources.tsv`. Run `tools/catalog_resources.py` to rebuild
+The generated catalog is `_reference/resources.sqlite3`; the searchable flat
+index is `_reference/resources.tsv`. Run `tools/corpus/catalog_resources.py` to rebuild
 both from the original downloads.
 
 ## Catalog schema
@@ -43,6 +43,35 @@ files, all 164 unique MBAC
 models, all three unique MTRA action tables, and all six unique Mascot BMP
 atlases without trailing data or truncation errors.
 
+## Recovered bootstrap sprite and persistence schemas
+
+The complete N70 `ResourceManager` recovery fixes the sprite-table portion of
+`/d` to this big-endian order:
+
+1. unsigned 16-bit primitive count;
+2. one byte per primitive selecting an image slot;
+3. signed 16-bit arrays for source X, source Y, width, and height;
+4. one byte per primitive containing the MIDP `drawRegion` transform;
+5. unsigned 16-bit composite-boundary count followed by signed 16-bit boundary
+   entries;
+6. unsigned 16-bit composite-part count followed by signed 16-bit reference,
+   X-offset, and Y-offset arrays.
+
+Negative part references recursively select another composite. The draw path
+masks them with `0x7fff`, while the recovered bounds path masks them with
+`0x007f`; the archive preserves that bytecode-level discrepancy until runtime
+evidence proves whether it is intentional or a dormant bug.
+
+The M3G/Mascot Record Management System layouts are also now separated from the
+software-renderer lineages. In the N70 baseline, `qpset` is exactly three bytes
+(sound, vibration, player count), `qppla` is a one-byte count followed by
+one-byte-length-prefixed raw player-name records, and `qpmrsp` is an unversioned
+fixed-order game-state stream whose array lengths come from the running build.
+It therefore requires a build-aware decoder. V3x, L6, and LG C1100 retain
+different per-player inventory/stat widths, name/elapsed-time prefixes, and
+settings fields; these are variants, not compatible revisions of one record
+schema.
+
 ## Confirmed level and room-graph semantics
 
 The M3G and Mascot loaders consume the seven per-section record groups in the
@@ -75,25 +104,43 @@ but have no render transform because that Java loader intentionally skips them.
 All 34 level/registry pairs produce finite placement graphs without losing a
 placed record; placeholder registry slots remain explicitly unresolved.
 Full exports materialize all 136 build/resource variants as
-`placement-set-*-v2.json`. Each placed record carries its exact model and
+`placement-set-*-v5.json`. Each placed record carries its exact model and
 texture resource hash/URL, transform, runtime profile, registry hash, build
 provenance, registry type/render fields, and Java parallel-array index. Version
-2 also preserves each section's ambient color/intensity and background color,
-plus explicit scaled-Sprite3D sheet/frame timing. Safe exports retain only
+4 also preserves each section's ambient color/intensity and background color,
+explicit scaled-Sprite3D sheet/frame timing, exact M3G source-node IDs and
+per-material textures, composed type-4 special characters, and enemy
+archetypes/spawns. Version 5 adds all 338 viewpoint records with their raw
+position/yaw limits and a camera pose in the selected runtime's SceneV1 basis.
+The initial yaw is the signed angle from local -Z toward the section anchor,
+the closed-form equivalent of the cosine-law and cross-product calculation in
+both recovered Java loaders. It retains validated viewpoint destinations and
+explicit section-link navigation records. Safe exports retain only
 aggregate relationships: they emit no placement files, placement URLs, or
 model/texture asset URLs.
 
-The WASM museum can consume one manifest section at a time. Shared Rust scene
-assembly evaluates ordinary source models at frame zero, applies the parent
-placement before its local node transform, bakes skeletal vertices/normals,
-preserves per-material culling/blending, and frames the resulting bounds. M3G
+The WASM museum uploads every manifest section as one partitioned exact-build
+scene. Shared Rust scene assembly applies the parent placement before each local node transform,
+preserves per-material culling/blending, and frames the resulting bounds. A
+live primitive map reevaluates placed M3G node channels and Mascot skeletal
+vertices/normals/pattern visibility on every animation frame. M3G
 scaled sprites use camera-facing unit quads and the Java record scale (which
 replaces, rather than multiplies, the registry scale). The `sfire1.png` sheet
 uses its recovered eight-column crop, five displayed frames, 200 ms cadence,
 and Java per-instance phase. Room ambient and M3G registry lights are evaluated
-live, including light animation. Placeholders, enemy loader groups, special
-loaders, live animation of placed geometry, and linked-section traversal remain
-outside this composition boundary.
+live, including light animation. M3G enemy composition selects one body mesh
+with user ID 1-12 and its archetype accessory (22-24) from `pers.m3g`, applying
+the exact bandit/killer/stalker/soldier skin only to the body. Mascot composition
+binds the recovered `pers_*` body and optional AK74/Groza/L85 weapon to their
+`t3.bmp`/`t2.bmp` atlases. Type-4 registry objects use the corresponding Java
+special-character loader and preserve its initial animation position. Every
+spawn is visible in the archival room overlay; viewpoint/direction state remains
+in the manifest because combat visibility is not simulated. Placeholders and
+combat-driven visibility remain outside this composition boundary. Navigation
+controls switch resident primitive/light partitions without reloading. Each
+viewpoint route stays distinct and applies its recovered destination position
+and yaw; section-only links and the generic room dropdown frame section bounds.
+The section/viewpoint pair is retained in the URL for reproducible deep links.
 
 The 34 unique level blobs contain 182 sections, 338 viewpoints, 186 transition
 paths, 1,428 scenery instances, 310 lights, 1,034 oriented props, 128
@@ -162,7 +209,7 @@ silently forcing the shortest quaternion path.
 ## Confirmed Z1 rendering semantics
 
 `stalker-scene::from_z1` mirrors the M3G construction in the decompiled loader
-(`reference/decompiled/m3g-en-nokia6630/ac.java`):
+(`_reference/decompiled/m3g-en-nokia6630/ac.java`):
 
 - signed-byte positions receive the mesh node's final `0.1` scale;
 - normals are normalized before lighting;
@@ -207,7 +254,7 @@ converter does not invent a use for them.
 shader's current lighting, repeat and per-material nearest/linear sampling, alpha threshold, opaque/alpha/
 additive blending, depth writes, and mesh-wide culling. It rasterizes all 63
 models in corpus tests. Five 320×240 baselines under
-`reference/render-snapshots/` lock model hashes, texture hashes, raw-pixel FNV
+`_reference/render-snapshots/` lock model hashes, texture hashes, raw-pixel FNV
 digests, foreground coverage, and PNG SHA-256. They are implementation baselines,
 not evidence of pixel equivalence to an original handset; matched Java ME
 captures are still required for that claim.
@@ -243,10 +290,16 @@ Nearest-neighbor filtering matches the vendor runtime.
 The three MTRA blobs each contain one action. They use one or 12 bones, 140 or
 280 frames, type-6 translation/direction/roll tracks, and one dynamic pattern
 entry. Bind and action matrices use 12-value row-major affine transforms;
-rotation/scale fixed-point values divide by 4,096, roll values multiply by
-π/2,048, and translations remain in model units. Parent transforms propagate
-through the bone hierarchy. Quads triangulate as `(a,b,c), (c,b,d)`, matching
-the recovered loader.
+model vertices and every affine/animation spatial component divide by 4,096,
+roll values multiply by π/2,048, and directions are normalized. Parent transforms propagate
+through the bone hierarchy. The recovered loader expands source quads as
+`(a,b,c), (c,b,d)`. Mascot's projection looks down +Z (`w = z`), while
+SceneV1 uses a right-handed camera looking down -Z, so normalization reverses
+those triangles to `(c,b,a), (d,b,c)`. This preserves the source front face and
+makes geometric face normals agree with decoded vertex normals across all 164
+MBAC models. A 180-degree rotation around the declared Z-up axis then normalizes
+the runtime presentation direction for standalone museum/native views without
+changing handedness or winding.
 
 Exact model-to-atlas binding comes from each build's `objects` registry. The
 Java-only special paths bind `pers_*` to `t3.bmp`/`anim_pers.mtra`, `weap_*` to
@@ -307,13 +360,147 @@ fallbacks with metadata stripped. All 29 AMR/MIDI/MMF resources now have
 playable previews. The original MMF, approximate `.mid`, format analysis, and
 build/path/hash provenance remain downloadable separately.
 
+## Byte-exact round-trips
+
+Every format `stalker-formats` parses now has a writer beside its parser, and
+`crates/stalker-formats/tests/roundtrip.rs` asserts `write(parse(blob)) ==
+blob` over **every** unique blob the catalog holds for that format. This is a
+much stronger claim than "it parses": a parser that silently drops a padding
+bit, a stale count, or a field still named `field_04` parses fine but cannot
+reproduce the file.
+
+| Format | Unique blobs | Byte-exact | Notes |
+|---|---|---|---|
+| `*.z1` | 63 | yes | Five parallel triangle runs must be re-emitted grouped, not interleaved. |
+| `objects` | 2 | yes | |
+| `l0`-`l16` | 34 | yes | Optional record-A index and section link are written only where the file stored them. |
+| `g2d` | 10 | yes | Also covers the packed-PNG chunk table. |
+| `d` | 37 | yes | Both the two-font and Motorola L6 one-font layouts. |
+| `*.mbac` | 164 | yes | Needed vertex chunking, normal codes, polygon field widths, and block padding to be retained. |
+| `*.mtra` | 3 | yes | |
+| Mascot `t*.bmp` | 6 | yes | Needed a structural `IndexedBitmap` beside the decoded `Texture`. |
+| MMF / SMAF | 3 | yes | Score events are re-encoded from the decoded event list, not copied. |
+| `*.m3g` | 3 | yes, in three layers | See below. |
+
+The suite also injects defects — dropping a field, flipping a retained byte,
+changing a padding value — and requires the writer's output to move, so a round
+trip cannot pass on a writer that returns its input. 325 of the 616 unique
+blobs are covered; the remaining 291 are PNG, MIDI, AMR, manifests, and one
+extensionless blob, none of which this crate parses. `image/png` is ordinary
+PNG and is unrelated to the reduced packed form embedded in `g2d` and `d`.
+
+### M3G is proved in three layers
+
+Zlib is not canonical: re-deflating a section produces a different, equally
+valid file. Rather than pretend otherwise, the M3G round trip is split.
+
+1. **Container.** `Section::compressed_payload` keeps the stored stream
+   verbatim and `m3g::write` reproduces the file byte for byte. The declared
+   section length and the Adler-32 trailer are re-derived from the emitted bytes
+   and checked against the file's own values.
+2. **Uncompressed section payload.** `Section::write_objects` rebuilds the
+   object stream from the parsed object list; it must equal
+   `Section::uncompressed_payload()` exactly. This is where object framing is
+   actually proved.
+3. **Object payload.** `m3g_objects::encode` rebuilds each payload from its
+   decoded form and must equal the original. All 284 objects across the three
+   files pass, including the `Background` and `Camera` objects the game never
+   uses, whose payloads are now retained rather than discarded.
+
+### What the round trips forced the parsers to retain
+
+Thirty-three pieces of information were being read and thrown away: fifteen new
+struct fields and two enum payloads across the existing types, plus the sixteen
+bitmap header/palette/raster fields the decoded `Texture` never kept. Retaining
+them is required for byte-exactness and, in the Mascot cases, is also the only
+way to distinguish encodings that decode to identical values. None of them was
+given a semantic name it had not earned.
+
+- `m3g::Section::compressed_payload` — the stored (possibly deflated) bytes.
+- `m3g_objects::DecodedObject::Header(Header)` and `Raw(ObjectType, Vec<u8>)` —
+  previously unit/tag-only variants that lost their payloads.
+- `m3g_objects::KeyframeSequence::bias` / `scale` — read for the quantised
+  keyframe encodings and then dropped. Every corpus sequence uses the
+  uncompressed float encoding, so encodings 1 and 2 remain unproved.
+- `mascot::Model::vertex_chunks` — the format-2 vertex stream is a series of
+  runs of 1 to 64 vertices, each with its own component width. The width is an
+  encoder decision and is not recoverable from the decoded coordinates. The
+  corpus holds 768 runs: 196 at 8 bits, 334 at 10, 210 at 13, and 28 at 16.
+- `mascot::Model::normal_codes` — format-2 normals are **ambiguous** after
+  decoding. The `x == 64` escape selects one of six axis normals, but
+  `[0, 0, ±4096]` is also reachable through the ordinary projected path, and a
+  projected normal with `z == 0` still carries a sign bit the decoded vector
+  cannot express. Of the 9,990 corpus normals, 6,946 use the axis escape and
+  3,044 are projected; 198 of the projected ones decode to `z == 0`, and 32 of
+  those set the negative-Z bit. Those 32 are the concrete cases that would come
+  back out wrong without the retained code.
+- `mascot::Model::colored_polygon_bits` / `textured_polygon_bits` — the
+  per-block material/index/UV/colour field widths from the block header.
+- `mascot::Model::colored_palette` and `ColoredPolygon::color_index` — the
+  colour table and the index each polygon resolved through.
+- `mascot::Model::vertex_padding` / `normal_padding` / `polygon_padding` — the
+  bits left unread in the final byte of each packed block. All three are zero in
+  all 164 models, but that is now read back from the file rather than assumed.
+- `mascot::IndexedBitmap` — a new structural view beside the decoded `Texture`,
+  holding the file header, DIB header, palette, index plane, and trailer.
+- `smaf::ContentsInfo::offset` — so chunks are restored to their file order
+  rather than to the parser's `contents`/`tracks`/`unknown` grouping.
+- `smaf::EventKind::ControlChange::compact_selector` and the same field on
+  `PitchBend` — Handy Phone Standard has both a two-byte control form and
+  one-byte compact tables for modulation, pitch bend, and expression. Several
+  encodings decode to the same semantic event, so the raw form has to be kept.
+
+### Newly documented format details
+
+- **Mascot BMP atlases carry two trailing bytes.** All six atlases are Windows
+  V3 (`dib_size == 40`), bottom-up, 8-bit indexed, with the raster starting
+  immediately after the palette (no gap) and exactly two bytes following the
+  raster. `colors_used` is 0, 129, or 138 — the truncated palettes are real, not
+  a decoder artifact.
+- **The corpus uses only one MBAC vertex/normal encoding.** All 164 models are
+  `vertex_format == 2` and `normal_format == 2`; formats 1 (raw `i16`) and 0
+  (absent normals) have writers but no corpus witness.
+- **M3G keyframe, vertex-array, and strip encodings are narrow.** Every
+  keyframe sequence uses encoding 0, every vertex array is
+  `(component_size 2, encoding 0)`, and triangle strips use only the explicit
+  byte (129) and short (130) index forms. The implicit-run forms 0-2 and the
+  delta vertex encoding are implemented but unwitnessed.
+- **Both M3G section compression schemes occur** in the same three files, so
+  the uncompressed and zlib paths are both exercised.
+- **SMAF durations never use the ambiguous two-byte form.** The parser ORs the
+  whole second byte into the value rather than masking it to seven bits, so a
+  file whose second byte had the high bit set would decode to a value the writer
+  cannot re-encode. Zero corpus durations do this, and the writer emits the
+  canonical `(value >> 7) - 1` / `value & 0x7f` pair.
+- **SMAF expression is stored in its compact one-byte form.** The corpus uses
+  event nibble 3 selectors 0/1/2/7 (program, bank, octave shift, volume) and
+  event nibble 0 selectors 2-0xd (expression). The compact modulation and pitch
+  bend tables are never used.
+- **The level section-link flag is always 0 or 1.** `l0`-`l16` reduce it to a
+  boolean on read, which would lose any other non-zero value; the record-A index
+  flag is safe because its byte is kept as `signed_7`. A byte-exact round trip
+  over all 34 levels shows no file stores a link flag other than 0 or 1.
+
+### One recorded limitation
+
+An MBAC model containing **both** colored and textured polygons would not round
+trip. The reader does not realign its bit cache between the two blocks, so the
+textured block's four header bytes are read at byte granularity while up to
+seven bits of the colored block are still cached; the header would therefore
+land mid-stream. No corpus model has colored polygons — all 164 have
+`color_count == 0` and an empty colored-polygon list — so the boundary is
+unverified either way, and `write_model` emits the aligned layout. The parser is
+left exactly as it was rather than "fixed" on a guess.
+
 Parsers live in the Rust `stalker-formats` crate. Each parser should:
 
 - reject truncated and inconsistent input without panicking;
 - preserve unknown fields;
 - expose byte offsets for reverse-engineering notes;
 - have fixtures selected by SHA-256 from the catalog;
-- gain a round-trip or cross-build consistency test once its structure is known.
+- re-encode byte-exactly over every matching unique blob, and keep whatever
+  structural field that requires — retaining an unknown field is correct,
+  inventing a semantic name for it is not.
 
 Do not guess field meanings in public APIs. Temporary structural names such as
 `field_04` are preferable until cross-build evidence establishes semantics.
@@ -323,5 +510,5 @@ glyph-index string table from `d` for localization analysis. Glyphs 0-77 and
 the space/line-break controls are decoded; unmapped localized glyphs are kept as
 `{NN}` placeholders.
 
-Generated language references live under `reference/localization/`. Each has
+Generated language references live under `_reference/localization/`. Each has
 395 indexed strings plus the reconstructed bitmap fonts and glyph rectangles.

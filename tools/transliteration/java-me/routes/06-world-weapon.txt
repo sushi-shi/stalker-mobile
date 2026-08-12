@@ -1,0 +1,59 @@
+# Route: world-weapon -- firing, and what FIRE means where.
+#
+# `handleGameplayInput` gives FIRE three meanings in priority order: enter an
+# adjacent level if the reticle is over a usable sublevel connection, start a
+# dialogue if it is over a trigger, otherwise fire the current weapon. At the
+# player start the interaction ring is on screen, so FIRE there does *not* shoot
+# -- the magazine stays at 12/12, and 07-world-interact/08-world-section1 capture
+# where it goes instead. Turning to the left yaw bound takes the connection out
+# of `connectionInsideAimBounds`, which is what puts FIRE back on the weapon; the
+# bottom bar then counts down. `/l0` section 0 has no enemies, so the ammunition
+# falling is evidence that `fireWeapon` ran, not that anything was hit --
+# `weaponAmmoBySlot` is decremented before the accuracy roll.
+#
+# The magazine is what gets captured rather than the muzzle flash: the flash is a
+# wall-clock animation running at ~330 fps on the emulator, while `12 / 12`
+# falling to `11 / 12` is a discrete fact about `GameState.weaponAmmoBySlot`.
+#
+# The right soft key IS pressed, and it is a proven no-op. It reaches
+# `togglePistolAndLongGun`, which on a fresh game activates
+# `equippedItemIdsBySlot[EquipmentSlot.RIFLE]` -- item id 0, because the player
+# starts with the Fort-12 and no long gun. `assignEquippedItemSlot(0)` matches no
+# case and `activateInventoryItem(0)` matches no case, so nothing changes at all.
+# The two shots below pin that: `same-as` makes "the frame after the soft key is
+# byte-identical to the frame before it" a gate on the emulator.
+#
+# An earlier note here claimed the soft key made FreeJ2ME-Plus stop rendering the
+# world. It does not, and never did: measured with and without
+# `freej2me-plus-node-composite-transform.patch`, three consecutive frames across
+# two presses are byte-identical and the triangle count never moves. That
+# signature belonged entirely to the camera-pose defect the patch fixes, whose
+# real trigger was the level transition in 07-world-interact.
+#
+# Cost: about 105 s.
+
+wait 6000 frames=5
+tap SOFT1 60 1500 frames=1 settle_frames=8
+tap FIRE 60 2000 frames=1 settle_frames=30
+wait 62000 frames=400
+tap SOFT2 60 6000 frames=1 settle_frames=60
+shot weapon-loaded layer=3d
+
+# `togglePistolAndLongGun` with no long gun equipped: nothing at all happens.
+tap SOFT2 60 4000 frames=1 settle_frames=40
+shot weapon-after-soft-key layer=3d same-as=weapon-loaded
+
+hold LEFT ms=1500 frames=150
+release LEFT ms=1200 frames=12
+shot weapon-aim-yaw-left-bound layer=3d
+
+tap FIRE 60 1500 frames=1 settle_frames=40
+shot weapon-after-one-shot layer=3d
+
+tap FIRE 60 900 frames=1 settle_frames=20
+tap FIRE 60 1500 frames=1 settle_frames=40
+shot weapon-after-three-shots layer=3d
+
+# NUM1 is `reloadWeapon(currentWeaponSlot)`.
+tap NUM1 60 1500 frames=1 settle_frames=40
+shot weapon-after-reload layer=3d

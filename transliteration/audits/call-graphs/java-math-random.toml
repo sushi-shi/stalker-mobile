@@ -1,0 +1,209 @@
+scenario = "java-math-random"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 22
+sequence_count = 0
+
+# Every remaining java.lang.Math and java.util.Random call, manually compared.
+# Integer helpers retain Java overflow/division behavior, square roots widen to
+# f64 before Math.sqrt and narrow afterward, and PlatformUtil uses the exact
+# java.util.Random 48-bit LCG. GameplayScreen's unrelated Random is discarded
+# by the original constructor and has no seed or identity observer.
+
+[[edge]]
+semantic = "BitmapFont.numberSpriteIds -> Math.abs"
+java_caller = "h.a:(IZ)[S"
+java_callee = "java/lang/Math.abs:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "number_sprite_ids"
+callee = "platform_util::abs_int(value)"
+
+[[edge]]
+semantic = "BitmapFont.wrapText -> Math.min"
+java_caller = "h.a:(III)Ljava/util/Vector;"
+java_callee = "java/lang/Math.min:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "try_wrap_text"
+callee = "next_space.min(next_newline)"
+
+[[edge]]
+semantic = "GameState.activateInventoryItem -> Math.min"
+java_caller = "g.b:(S)V"
+java_callee = "java/lang/Math.min:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "activate_inventory_item_at_location"
+callee = "stalker_jvm::math::imin("
+
+[[edge]]
+semantic = "GameState.adjustArmorProtectionStats -> Math.max"
+java_caller = "g.a:(SSSI)V"
+java_callee = "java/lang/Math.max:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "adjust_armor_protection_stats"
+callee = "stalker_jvm::math::imax("
+
+[[edge]]
+semantic = "GameState.clampPlayerStats -> Math.max"
+java_caller = "g.i:()V"
+java_callee = "java/lang/Math.max:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "clamp_player_stats"
+callee = ".max(0)"
+
+[[edge]]
+semantic = "GameState.clampPlayerStats -> Math.min"
+java_caller = "g.i:()V"
+java_callee = "java/lang/Math.min:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "clamp_player_stats"
+callee = ".min(state.fields.maximum_health)"
+
+[[edge]]
+semantic = "GameState.handleDialogueInput -> Math.max"
+java_caller = "g.q:()V"
+java_callee = "java/lang/Math.max:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_dialogue_input"
+callee = ".max(0)"
+
+[[edge]]
+semantic = "GameState.handleDialogueInput -> Math.min"
+java_caller = "g.q:()V"
+java_callee = "java/lang/Math.min:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs"
+caller = "handle_dialogue_input"
+callee = ".min(state.fields.current_dialogue_choice_count - 1)"
+
+[[edge]]
+semantic = "GameState.updatePlayerLevelFromExperience -> Math.max"
+java_caller = "g.k:()V"
+java_callee = "java/lang/Math.max:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/game_state.rs"
+caller = "update_player_level_from_experience"
+callee = "stalker_jvm::math::imax("
+
+[[edge]]
+semantic = "GameState.updatePlayerLevelFromExperience -> Math.min"
+java_caller = "g.k:()V"
+java_callee = "java/lang/Math.min:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/game_state.rs"
+caller = "update_player_level_from_experience"
+callee = "stalker_jvm::math::imin("
+
+[[edge]]
+semantic = "Hud.drawMapTravelMarker -> Math.sqrt"
+java_caller = "x.p:()V"
+java_callee = "java/lang/Math.sqrt:(D)D"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_map_travel_marker"
+callee = ".sqrt()"
+
+[[edge]]
+semantic = "ItemCarousel.drawSelectionOutline -> Math.min"
+java_caller = "i.b:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "java/lang/Math.min:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/item_carousel.rs"
+caller = "draw_selection_outline"
+callee = "imin("
+
+[[edge]]
+semantic = "PlatformUtil.distance2D -> Math.sqrt"
+java_caller = "e.a:(FFFF)F"
+java_callee = "java/lang/Math.sqrt:(D)D"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "distance_2d"
+callee = ".sqrt()"
+
+[[edge]]
+semantic = "PlatformUtil.distance3D -> Math.sqrt"
+java_caller = "e.a:(FFFFFF)F"
+java_callee = "java/lang/Math.sqrt:(D)D"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "distance_3d"
+callee = ".sqrt()"
+
+[[edge]]
+semantic = "PlatformUtil.recordFrame -> Math.max"
+java_caller = "e.a:()V"
+java_callee = "java/lang/Math.max:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "record_frame"
+callee = "imax("
+
+[[edge]]
+semantic = "PlayerNameScreen.keyPressed -> Math.max"
+java_caller = "t.a:(I)V"
+java_callee = "java/lang/Math.max:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screen_state.rs"
+caller = "PlayerNameScreen::key_pressed"
+callee = "0.max("
+
+[[edge]]
+semantic = "SaveSlotScreen.appendProfileName -> Math.min"
+java_caller = "ag.a:([B)V"
+java_callee = "java/lang/Math.min:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "append_profile_name"
+callee = "rows.min("
+
+[[edge]]
+semantic = "SaveSlotScreen.removeProfileAt -> Math.min"
+java_caller = "ag.a:(B)V"
+java_callee = "java/lang/Math.min:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "remove_profile_at"
+callee = "rows.min("
+
+[[edge]]
+semantic = "World.updateClocks -> Math.min"
+java_caller = "ah.D:()V"
+java_callee = "java/lang/Math.min:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "update_clocks"
+callee = "250.min("
+
+[[edge]]
+semantic = "PlatformUtil.<clinit> -> Random.<init>"
+java_caller = "e.<clinit>:()V"
+java_callee = "java/util/Random.<init>:(J)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "PlatformUtilState::new"
+callee = "Random::new(clock.current_time_millis())"
+
+[[edge]]
+semantic = "PlatformUtil.randomInt -> Random.nextInt"
+java_caller = "e.a:(I)I"
+java_callee = "java/util/Random.nextInt:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "random_int"
+callee = "state.random.next_int()"
+
+[[edge]]
+semantic = "GameplayScreen.<init> -> Random.<init>"
+java_caller = "aa.<init>:()V"
+java_callee = "java/util/Random.<init>:()V"
+[edge.adaptation]
+reason = "The allocated default-seeded Random is immediately discarded and no game code can observe its seed, identity, or state."
+evidence_file = "transliteration/crates/stalker-game-xlat/src/gameplay_screen.rs"
+evidence_caller = "GameplayScreen::new"
+evidence_token = "allocates and discards a default-seeded Random"

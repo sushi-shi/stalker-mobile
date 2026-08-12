@@ -1,0 +1,167 @@
+scenario = "world-mode-radiation"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 9
+sequence_count = 3
+
+# Complete remaining direct-call tranche for World.setWorldMode and the
+# radiation update it reaches from PLAYING.  The mode switch has two native
+# routes: advanceWorldMode supplies a live capability and completes each Java
+# call synchronously, while direct GameState calls capture their cross-owner
+# arguments in World.effects and Session drains them at that call boundary.
+# Both routes are locked here.  In particular, transition equipment carries
+# the weapon slot read at the Java statement; the host must not reread a newer
+# GameState.currentWeaponSlot after the translated call has returned.
+
+[[edge]]
+semantic = "World.setWorldMode -> AudioManager.stop"
+java_caller = "ah.a:(S)V"
+java_callee = "v.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "set_world_mode_with_runtime"
+callee = "runtime.stop_audio(world)?"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "LiveAdvanceWorldModeRuntime::stop_audio"
+callee = "audio_manager::stop("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "RecordingSetWorldModeRuntime::stop_audio"
+callee = "Effect::AudioStop"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "perform_world_effects"
+callee = "Effect::AudioStop"
+
+[[edge]]
+semantic = "World.setWorldMode -> Hud.initializeOpeningNarrative"
+java_caller = "ah.a:(S)V"
+java_callee = "x.f:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "set_world_mode_with_runtime"
+callee = "runtime.initialize_opening_narrative(world)?"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "LiveAdvanceWorldModeRuntime::initialize_opening_narrative"
+callee = "hud::initialize_opening_narrative("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "RecordingSetWorldModeRuntime::initialize_opening_narrative"
+callee = "Effect::InitializeOpeningNarrative"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "perform_world_effects"
+callee = "Effect::InitializeOpeningNarrative"
+
+[[edge]]
+semantic = "World.setWorldMode -> ResourceManager.releaseUiImages"
+java_caller = "ah.a:(S)V"
+java_callee = "s.h:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "set_world_mode_with_runtime"
+callee = "runtime.release_ui_images(world)?"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "LiveAdvanceWorldModeRuntime::release_ui_images"
+callee = "resource_manager::release_ui_images("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "RecordingSetWorldModeRuntime::release_ui_images"
+callee = "Effect::ReleaseUiImages"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "perform_world_effects"
+callee = "Effect::ReleaseUiImages"
+
+[[edge]]
+semantic = "World.setWorldMode -> World.computeTransitionYaw"
+java_caller = "ah.a:(S)V"
+java_callee = "ah.a:(BZ)[F"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "set_world_mode_with_runtime"
+callee = "compute_transition_yaw(world, start, third_person)?"
+
+[[edge]]
+semantic = "World.setWorldMode -> World.snapshotCameraPosition"
+java_caller = "ah.a:(S)V"
+java_callee = "ah.q:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "set_world_mode_with_runtime"
+callee = "snapshot_camera_position(world)?"
+
+[[edge]]
+semantic = "World.updateRadiationDamage -> World.radiationTickDue"
+java_caller = "ah.v:()V"
+java_callee = "ah.e:()Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "update_radiation_damage"
+callee = "radiation_tick_due(world)"
+
+[[edge]]
+semantic = "World.updateRadiationDamage -> World.applyRadiationDamageTick"
+java_caller = "ah.v:()V"
+java_callee = "ah.w:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "update_radiation_damage"
+callee = "apply_radiation_damage_tick(world, state, hud, effects)?"
+
+[[edge]]
+semantic = "World.updateRadiationDamage -> World.clearRadiationDamage"
+java_caller = "ah.v:()V"
+java_callee = "ah.x:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "update_radiation_damage"
+callee = "clear_radiation_damage(world)"
+
+[[edge]]
+semantic = "World.applyRadiationDamageTick -> GameState.applyDamage"
+java_caller = "ah.w:()V"
+java_callee = "g.a:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "apply_radiation_damage_tick"
+callee = "crate::combat::apply_damage("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/combat.rs"
+caller = "apply_damage"
+callee = "world.radiation_damage_active"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "LiveAdvanceWorldModeRuntime::update_radiation_damage"
+callee = "world_updates::update_radiation_damage("
+
+[[rust_sequence]]
+semantic = "LOAD_LOCATION resets progress, stops audio, then conditionally releases UI in Java order"
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "set_world_mode_with_runtime"
+callees = [
+  "runtime.reset_loading_step_count(world)",
+  "runtime.stop_audio(world)?",
+  "runtime.release_ui_images(world)?",
+]
+
+[[rust_sequence]]
+semantic = "SUBLEVEL_CONNECTION computes yaw and snapshots the camera before configuring captured-slot equipment"
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "set_world_mode_with_runtime"
+callees = [
+  "compute_transition_yaw(world, start, third_person)?",
+  "snapshot_camera_position(world)?",
+  "runtime.configure_third_person_player_equipment(world)?",
+]
+
+[[rust_sequence]]
+semantic = "radiation marks the hit before applyDamage tests that flag for sound suppression"
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "apply_radiation_damage_tick"
+callees = [
+  "world.radiation_damage_active = true",
+  "crate::combat::apply_damage(",
+]

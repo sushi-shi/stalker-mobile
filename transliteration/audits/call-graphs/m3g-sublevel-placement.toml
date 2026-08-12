@@ -1,0 +1,217 @@
+scenario = "m3g-sublevel-placement"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 18
+sequence_count = 4
+
+# Manual comparison against canonical World.java:1219-1350. The level-load
+# oracle executes all five methods over retail level and model data and compares
+# the resulting scene digest. These edges additionally lock every JSR-184 call
+# hidden behind that digest, including the two mutable getScale(float[]) calls.
+
+[[edge]]
+semantic = "World.configureSublevelEnvironment -> Background.<init>"
+java_caller = "ah.d:(I)V"
+java_callee = "javax/microedition/m3g/Background.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "configure_sublevel_environment"
+callee = "world.scene.create_background()"
+
+[[edge]]
+semantic = "World.configureSublevelEnvironment -> Background.setColorClearEnable"
+java_caller = "ah.d:(I)V"
+java_callee = "javax/microedition/m3g/Background.setColorClearEnable:(Z)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "configure_sublevel_environment"
+callee = "world.scene.background_mut(background).color_clear_enabled = false"
+
+[[edge]]
+semantic = "World.configureSublevelEnvironment -> Light.<init>"
+java_caller = "ah.d:(I)V"
+java_callee = "javax/microedition/m3g/Light.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "configure_sublevel_environment"
+callee = "world.scene.create(NodeKind::Light)"
+
+[[edge]]
+semantic = "World.configureSublevelEnvironment -> World.getBackground"
+java_caller = "ah.d:(I)V"
+java_callee = "javax/microedition/m3g/World.getBackground:()Ljavax/microedition/m3g/Background;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "configure_sublevel_environment"
+callee = "world.scene.get(scene_world).background.is_none()"
+
+[[edge]]
+semantic = "World.configureSublevelEnvironment -> World.setBackground"
+java_caller = "ah.d:(I)V"
+java_callee = "javax/microedition/m3g/World.setBackground:(Ljavax/microedition/m3g/Background;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "configure_sublevel_environment"
+callee = "world.scene.set_background(scene_world, Some(background))"
+
+[[edge]]
+semantic = "World.positionAnimatedLights -> Object3D.getAnimationTrackCount"
+java_caller = "ah.e:(I)V"
+java_callee = "javax/microedition/m3g/Object3D.getAnimationTrackCount:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "position_animated_lights"
+callee = "world.scene.get(node).animation_track_count != 0"
+
+[[edge]]
+semantic = "World.positionAnimatedLights -> Transformable.setOrientation"
+java_caller = "ah.e:(I)V"
+java_callee = "javax/microedition/m3g/Transformable.setOrientation:(FFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "position_animated_lights"
+callee = "world.scene.set_orientation(node, yaw, 0.0, 1.0, 0.0)"
+
+[[edge]]
+semantic = "World.positionAnimatedLights -> Transformable.setTranslation"
+java_caller = "ah.e:(I)V"
+java_callee = "javax/microedition/m3g/Transformable.setTranslation:(FFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "position_animated_lights"
+callee = "world.scene.set_translation(node, x, y, z)"
+
+[[edge]]
+semantic = "World.positionSceneryRuntime -> Transformable.getScale"
+java_caller = "ah.g:(I)V"
+java_callee = "javax/microedition/m3g/Transformable.getScale:([F)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "position_scenery_runtime"
+callee = "world.scene.get_scale(mesh, &mut world.scratch_scale_vector)"
+
+[[edge]]
+semantic = "World.positionSceneryRuntime -> Transformable.setOrientation"
+java_caller = "ah.g:(I)V"
+java_callee = "javax/microedition/m3g/Transformable.setOrientation:(FFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "position_scenery_runtime"
+callee = "world.scene.set_orientation(mesh, yaw, 0.0, 1.0, 0.0)"
+
+[[edge]]
+semantic = "World.positionSceneryRuntime -> Transformable.setScale"
+java_caller = "ah.g:(I)V"
+java_callee = "javax/microedition/m3g/Transformable.setScale:(FFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "position_scenery_runtime"
+callee = "world.scene.set_scale("
+
+[[edge]]
+semantic = "World.positionSceneryRuntime -> Transformable.setTranslation"
+java_caller = "ah.g:(I)V"
+java_callee = "javax/microedition/m3g/Transformable.setTranslation:(FFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "position_scenery_runtime"
+callee = "world.scene.set_translation("
+
+[[edge]]
+semantic = "World.positionOrientedPropRuntime -> Transformable.getScale"
+java_caller = "ah.h:(I)V"
+java_callee = "javax/microedition/m3g/Transformable.getScale:([F)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "position_oriented_prop_runtime"
+callee = "world.scene.get_scale(mesh, &mut world.scratch_scale_vector)"
+
+[[edge]]
+semantic = "World.positionOrientedPropRuntime -> Transformable.preRotate"
+java_caller = "ah.h:(I)V"
+java_callee = "javax/microedition/m3g/Transformable.preRotate:(FFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "position_oriented_prop_runtime"
+callee = "world.scene.pre_rotate("
+
+[[edge]]
+semantic = "World.positionOrientedPropRuntime -> Transformable.setScale"
+java_caller = "ah.h:(I)V"
+java_callee = "javax/microedition/m3g/Transformable.setScale:(FFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "position_oriented_prop_runtime"
+callee = "world.scene.set_scale(mesh, sx, sy, sz)"
+
+[[edge]]
+semantic = "World.positionOrientedPropRuntime -> Transformable.setTranslation"
+java_caller = "ah.h:(I)V"
+java_callee = "javax/microedition/m3g/Transformable.setTranslation:(FFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "position_oriented_prop_runtime"
+callee = "world.scene.set_translation(mesh, x, y, z)"
+
+[[edge]]
+semantic = "World.positionInteractiveRuntime -> Transformable.setOrientation"
+java_caller = "ah.i:(I)V"
+java_callee = "javax/microedition/m3g/Transformable.setOrientation:(FFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "position_interactive_runtime"
+callee = "world.scene.set_orientation(node, yaw, 0.0, 1.0, 0.0)"
+
+[[edge]]
+semantic = "World.positionInteractiveRuntime -> Transformable.setTranslation"
+java_caller = "ah.i:(I)V"
+java_callee = "javax/microedition/m3g/Transformable.setTranslation:(FFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "position_interactive_runtime"
+callee = "world.scene.set_translation(node, x, y, z)"
+
+[[rust_sequence]]
+semantic = "sublevel background is allocated only after the retained World reports none"
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "configure_sublevel_environment"
+callees = [
+  "world.scene.get(scene_world).background.is_none()",
+  "world.scene.create_background()",
+  "world.scene.background_mut(background).color_clear_enabled = false",
+  "world.scene.set_background(scene_world, Some(background))",
+]
+
+[[rust_sequence]]
+semantic = "scenery mesh multiplies persistent scale then applies orientation and translation"
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "position_scenery_runtime"
+callees = [
+  "world.scene.get_scale(mesh, &mut world.scratch_scale_vector)",
+  "world.scratch_scale_vector[axis as usize] *= scale",
+  "world.scene.set_scale(mesh, sx, sy, sz)",
+  "world.scene.set_orientation(mesh, yaw, 0.0, 1.0, 0.0)",
+  "world.scene.set_translation(mesh, x, y, z)",
+]
+
+[[rust_sequence]]
+semantic = "scenery sprite uses absolute record scale after translation"
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "position_scenery_runtime"
+callees = [
+  "world.scene.set_translation(sprite, x, y, z)",
+  "world.scene.set_scale(sprite, scale, scale, scale)",
+]
+
+[[rust_sequence]]
+semantic = "oriented prop preserves get-scale, translate, pitch-roll-yaw preRotate order"
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "position_oriented_prop_runtime"
+callees = [
+  "world.scene.get_scale(mesh, &mut world.scratch_scale_vector)",
+  "world.scratch_scale_vector[axis as usize] *= scale",
+  "world.scene.set_scale(mesh, sx, sy, sz)",
+  "world.scene.set_translation(mesh, x, y, z)",
+  "world.scene.pre_rotate(mesh, pitch, 1.0, 0.0, 0.0)",
+  "world.scene.pre_rotate(mesh, roll, 0.0, 0.0, 1.0)",
+  "world.scene.pre_rotate(mesh, yaw, 0.0, 1.0, 0.0)",
+]

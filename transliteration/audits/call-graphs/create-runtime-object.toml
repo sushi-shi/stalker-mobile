@@ -1,0 +1,154 @@
+scenario = "create-runtime-object"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 15
+
+# Every runtime-affecting direct call in World.createRuntimeObject. The omitted
+# bytecode calls are System.gc, StringBuffer construction/appends/toString and
+# println/printStackTrace diagnostics. Rust ownership replaces the GC hint,
+# `format!` replaces StringBuffer, and Runtime.log preserves the diagnostics;
+# inventing fake production callees for those operations would make the graph
+# less honest. All scene/resource/model operations and the fire-texture String
+# comparison are represented below.
+
+[[edge]]
+semantic = "World.createRuntimeObject -> CharacterModelFactory.loadEnemyCharacterModel"
+java_caller = "ah.a:(BBB)V"
+java_callee = "z.a:(BB)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object_guarded"
+callee = "load_enemy_character_model(runtime, world, object_id, slot_index)"
+
+[[edge]]
+semantic = "World.createRuntimeObject -> CharacterModelFactory.loadInteractiveCharacterModel"
+java_caller = "ah.a:(BBB)V"
+java_callee = "z.b:(BB)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object_guarded"
+callee = "load_interactive_character_model(runtime, world, slot_index, object_id)"
+
+[[edge]]
+semantic = "World.createRuntimeObject -> Z1MeshLoader.loadZ1Mesh"
+java_caller = "ah.a:(BBB)V"
+java_callee = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object_guarded"
+callee = "load_z1_mesh(runtime, world, &path)"
+
+[[edge]]
+semantic = "World.createRuntimeObject -> Z1MeshLoader.createSprite"
+java_caller = "ah.a:(BBB)V"
+java_callee = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object_guarded"
+callee = "create_sprite(runtime, world, object_id as i32, None)"
+
+[[edge]]
+semantic = "World.createRuntimeObject -> Z1MeshLoader.getLastSpriteWidth"
+java_caller = "ah.a:(BBB)V"
+java_callee = "ac.a:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object_guarded"
+callee = "get_last_sprite_width(&runtime.z1)"
+
+[[edge]]
+semantic = "World.createRuntimeObject -> Z1MeshLoader.getLastSpriteHeight"
+java_caller = "ah.a:(BBB)V"
+java_callee = "ac.b:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object_guarded"
+callee = "get_last_sprite_height(&runtime.z1)"
+
+[[edge]]
+semantic = "World.createRuntimeObject -> World.updateAnimatedScenery"
+java_caller = "ah.a:(BBB)V"
+java_callee = "ah.J:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object_guarded"
+callee = "update_animated_scenery(world)"
+
+[[edge]]
+semantic = "World.createRuntimeObject -> String.equals for the animated fire texture"
+java_caller = "ah.a:(BBB)V"
+java_callee = "java/lang/String.equals:(Ljava/lang/Object;)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object_guarded"
+callee = "texture_path == \"sfire1.png\""
+
+[[edge]]
+semantic = "World.createRuntimeObject -> Loader.load"
+java_caller = "ah.a:(BBB)V"
+java_callee = "javax/microedition/m3g/Loader.load:(Ljava/lang/String;)[Ljavax/microedition/m3g/Object3D;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object_guarded"
+callee = "runtime.loader_load(&mut world.scene, &path)"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object_guarded"
+callee = "load_m3g_container(runtime, world, &path)"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_m3g_container"
+callee = "runtime.loader_load(&mut world.scene, path)"
+
+[[edge]]
+semantic = "World.createRuntimeObject -> Group.addChild"
+java_caller = "ah.a:(BBB)V"
+java_callee = "javax/microedition/m3g/Group.addChild:(Ljavax/microedition/m3g/Node;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object_guarded"
+callee = "world.scene.add_child("
+
+[[edge]]
+semantic = "World.createRuntimeObject -> Node.setRenderingEnable"
+java_caller = "ah.a:(BBB)V"
+java_callee = "javax/microedition/m3g/Node.setRenderingEnable:(Z)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object_guarded"
+callee = "world.scene.set_rendering_enable("
+
+[[edge]]
+semantic = "World.createRuntimeObject -> Object3D.duplicate"
+java_caller = "ah.a:(BBB)V"
+java_callee = "javax/microedition/m3g/Object3D.duplicate:()Ljavax/microedition/m3g/Object3D;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object_guarded"
+callee = "world.scene.duplicate(found)"
+
+[[edge]]
+semantic = "World.createRuntimeObject -> Object3D.find"
+java_caller = "ah.a:(BBB)V"
+java_callee = "javax/microedition/m3g/Object3D.find:(I)Ljavax/microedition/m3g/Object3D;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object_guarded"
+callee = ".find(container, user_id)"
+
+[[edge]]
+semantic = "World.createRuntimeObject -> Transformable.getScale"
+java_caller = "ah.a:(BBB)V"
+java_callee = "javax/microedition/m3g/Transformable.getScale:([F)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object_guarded"
+callee = "world.scene.get_scale(mesh, &mut world.scratch_scale_vector)"
+
+[[edge]]
+semantic = "World.createRuntimeObject -> Transformable.setScale"
+java_caller = "ah.a:(BBB)V"
+java_callee = "javax/microedition/m3g/Transformable.setScale:(FFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object_guarded"
+callee = "world.scene.set_scale("

@@ -1,0 +1,339 @@
+scenario = "list-menu-screen"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 36
+forbidden_count = 0
+
+# Complete bytecode invoke inventory for N70 ListMenuScreen (`c`). Java direct
+# calls may cross a stack-only ownership seam in Rust; every such hop is listed.
+
+[[edge]]
+semantic = "ListMenuScreen.<init> -> FramedScreen.<init>"
+java_caller = "c.<init>:()V"
+java_callee = "ad.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::new"
+callee = "FramedScreen {"
+
+[[edge]]
+semantic = "ListMenuScreen.<init> -> Math.min"
+java_caller = "c.<init>:()V"
+java_callee = "java/lang/Math.min:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::finish_java_constructor"
+callee = ".min("
+
+[[edge]]
+semantic = "ListMenuScreen.<init> -> IntervalTimer.<init>"
+java_caller = "c.<init>:()V"
+java_callee = "n.<init>:(ZJ)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::new"
+callee = "IntervalTimer::new(true, 100)"
+
+[[edge]]
+semantic = "ListMenuScreen.<init> -> Application.requestRepaint"
+java_caller = "c.<init>:()V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "Runtime::new_with_constructor_state"
+callee = "game_canvas::repaint(&mut canvas)"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "initialize_screens_runtime"
+callee = "request_repaint(runtime)"
+
+[[edge]]
+semantic = "ListMenuScreen.activate -> FramedScreen.activate"
+java_caller = "c.a:(B)Z"
+java_callee = "ad.a:(B)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::activate_base"
+callee = "self.framed.activate(context)"
+
+[[edge]]
+semantic = "ListMenuScreen.activate -> ListMenuScreen.prepareWrappedItemLayout"
+java_caller = "c.a:(B)Z"
+java_callee = "c.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::activate_base"
+callee = "self.prepare_wrapped_item_layout("
+
+[[edge]]
+semantic = "ListMenuScreen.activate -> BitmapFont.fontHeight"
+java_caller = "c.a:(B)Z"
+java_callee = "h.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::activate_base"
+callee = "bitmap_font::font_height("
+
+[[edge]]
+semantic = "ListMenuScreen.activate -> Math.min"
+java_caller = "c.a:(B)Z"
+java_callee = "java/lang/Math.min:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::activate_base"
+callee = ".min("
+
+[[edge]]
+semantic = "ListMenuScreen.activate -> Object.notifyAll"
+java_caller = "c.a:(B)Z"
+java_callee = "java/lang/Object.notifyAll:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::activate_base"
+callee = "notify_all_list_waiters()"
+
+[[edge]]
+semantic = "ListMenuScreen.activate -> IntervalTimer.reset"
+java_caller = "c.a:(B)Z"
+java_callee = "n.a:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::activate_base"
+callee = "self.cursor_animation_timer.reset(clock)"
+
+[[edge]]
+semantic = "ListMenuScreen.activate -> ResourceManager.compositePartX"
+java_caller = "c.a:(B)Z"
+java_callee = "s.a:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::activate_base"
+callee = "resource_manager::composite_part_x("
+
+[[edge]]
+semantic = "ListMenuScreen.prepareWrappedItemLayout -> BitmapFont.fontHeight"
+java_caller = "c.b:()V"
+java_callee = "h.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::prepare_wrapped_item_layout"
+callee = "bitmap_font::font_height("
+
+[[edge]]
+semantic = "ListMenuScreen.prepareWrappedItemLayout -> BitmapFont.wrapText"
+java_caller = "c.b:()V"
+java_callee = "h.a:(III)Ljava/util/Vector;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::prepare_wrapped_item_layout"
+callee = "bitmap_font::wrap_text("
+
+[[edge]]
+semantic = "ListMenuScreen.prepareWrappedItemLayout -> Vector.size"
+java_caller = "c.b:()V"
+java_callee = "java/util/Vector.size:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::prepare_wrapped_item_layout"
+callee = ".len()"
+
+[[edge]]
+semantic = "ListMenuScreen.renderItemRow -> BitmapFont.drawText"
+java_caller = "c.b:(I)V"
+java_callee = "h.a:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::render_base_item_row"
+callee = "bitmap_font::draw_text("
+
+[[edge]]
+semantic = "ListMenuScreen.renderItemRow -> BitmapFont.drawWrappedText"
+java_caller = "c.b:(I)V"
+java_callee = "h.a:(IIIIILjavax/microedition/lcdui/Graphics;IILjava/util/Vector;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::render_base_item_row"
+callee = "bitmap_font::draw_wrapped_text("
+
+[[edge]]
+semantic = "ListMenuScreen.renderSelectionCursor -> IntervalTimer.poll"
+java_caller = "c.c:()V"
+java_callee = "n.a:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::render_selection_cursor"
+callee = "self.cursor_animation_timer.poll(clock)"
+
+[[edge]]
+semantic = "ListMenuScreen.renderSelectionCursor -> IntervalTimer.reset"
+java_caller = "c.c:()V"
+java_callee = "n.a:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::render_selection_cursor"
+callee = "self.cursor_animation_timer.reset(clock)"
+
+[[edge]]
+semantic = "ListMenuScreen.renderSelectionCursor -> ResourceManager.spriteWidth"
+java_caller = "c.c:()V"
+java_callee = "s.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::render_selection_cursor"
+callee = "resource_manager::sprite_width(resources, 131)"
+
+[[edge]]
+semantic = "ListMenuScreen.renderSelectionCursor -> ResourceManager.drawSprite"
+java_caller = "c.c:()V"
+java_callee = "s.a:(Ljavax/microedition/lcdui/Graphics;IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::render_selection_cursor"
+callee = "resource_manager::draw_sprite("
+
+[[edge]]
+semantic = "ListMenuScreen.render -> Application.requestRepaint"
+java_caller = "c.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/screen_render.rs"
+caller = "render_active"
+callee = "application::request_repaint(runtime)"
+
+[[edge]]
+semantic = "ListMenuScreen.render -> FramedScreen.render"
+java_caller = "c.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "ad.a:(Ljavax/microedition/lcdui/Graphics;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::render"
+callee = "self.framed"
+
+[[edge]]
+semantic = "ListMenuScreen.render -> ListMenuScreen.renderItemRow"
+java_caller = "c.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "c.b:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::render"
+callee = "self.render_item_row("
+
+[[edge]]
+semantic = "ListMenuScreen.render -> ListMenuScreen.renderSelectionCursor"
+java_caller = "c.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "c.c:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::render"
+callee = "self.render_selection_cursor("
+
+[[edge]]
+semantic = "ListMenuScreen.render -> Graphics.setClip"
+java_caller = "c.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::render"
+callee = "setClip"
+
+[[edge]]
+semantic = "ListMenuScreen.render -> Graphics.setColor"
+java_caller = "c.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::render"
+callee = "setColor"
+
+[[edge]]
+semantic = "ListMenuScreen.render -> Hud.drawSoftKeys"
+java_caller = "c.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "x.a:(IIIZ)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "ListMenuScreenState::render"
+callee = "crate::hud::draw_soft_keys("
+
+[[edge]]
+semantic = "ListMenuScreen.keyPressed -> Application.showScreen"
+java_caller = "c.a:(I)V"
+java_callee = "Main.a:(Lj;B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "list_key_pressed"
+callee = "show_screen("
+
+[[edge]]
+semantic = "ListMenuScreen.keyPressed -> Application.requestRepaint"
+java_caller = "c.a:(I)V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "list_key_pressed"
+callee = "request_repaint(runtime)"
+
+[[edge]]
+semantic = "ListMenuScreen.keyPressed -> World.unloadWorld"
+java_caller = "c.a:(I)V"
+java_callee = "ah.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screen_state.rs"
+caller = "ListMenuScreen::activate_selected_item"
+callee = "let world_unload_requested ="
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "list_key_pressed"
+callee = "crate::world_mode::unload_world(world_state)?"
+
+[[edge]]
+semantic = "ListMenuScreen.keyPressed -> GameState.enterMapTravelScreen"
+java_caller = "c.a:(I)V"
+java_callee = "g.e:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "list_key_pressed"
+callee = "crate::map_travel::enter_map_travel_screen("
+
+[[edge]]
+semantic = "ListMenuScreen.keyPressed -> BitmapFont.fontHeight"
+java_caller = "c.a:(I)V"
+java_callee = "h.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "list_key_pressed"
+callee = "crate::bitmap_font::font_height("
+
+[[edge]]
+semantic = "ListMenuScreen.keyPressed -> Math.max"
+java_caller = "c.a:(I)V"
+java_callee = "java/lang/Math.max:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screen_state.rs"
+caller = "ListMenuScreen::key_pressed"
+callee = ".max(0)"
+
+[[edge]]
+semantic = "ListMenuScreen.keyPressed -> Math.min"
+java_caller = "c.a:(I)V"
+java_callee = "java/lang/Math.min:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screen_state.rs"
+caller = "ListMenuScreen::key_pressed"
+callee = ".min(self.selected_item_index)"
+
+[[edge]]
+semantic = "ListMenuScreen.keyPressed -> ResourceManager.loadImage"
+java_caller = "c.a:(I)V"
+java_callee = "s.a:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "list_key_pressed"
+callee = "crate::resource_manager::load_image("
+
+[[edge]]
+semantic = "ListMenuScreen.keyPressed -> ResourceManager.releaseUiImages"
+java_caller = "c.a:(I)V"
+java_callee = "s.h:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "list_key_pressed"
+callee = "resource_manager::release_ui_images("

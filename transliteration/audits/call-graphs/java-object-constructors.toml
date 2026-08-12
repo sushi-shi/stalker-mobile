@@ -1,0 +1,154 @@
+scenario = "java-object-constructors"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 24
+sequence_count = 0
+
+# Every direct java/lang/Object constructor edge in the audited N70 bodies.
+# Object.<init> has no fields, return value, virtual dispatch or documented
+# exception. Rust initializes each concrete/static owner directly and has no
+# universal Object superclass to invoke. Each erasure is tied to the exact
+# hash-locked body classification rather than to a ceremonial Rust no-op.
+
+[[edge]]
+semantic = "AudioManager.<init> -> Object.<init>"
+java_caller = "v.<init>:()V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust has no Java Object superclass; the audited constructor has no Object-owned state to initialize.", audit_classification = "erased" }
+
+[[edge]]
+semantic = "BitmapFont.<init> -> Object.<init>"
+java_caller = "h.<init>:()V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust has no Java Object superclass; the audited constructor has no Object-owned state to initialize.", audit_classification = "erased" }
+
+[[edge]]
+semantic = "CharacterModelFactory.<init> -> Object.<init>"
+java_caller = "z.<init>:()V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust has no Java Object superclass; the audited constructor has no Object-owned state to initialize.", audit_classification = "erased" }
+
+[[edge]]
+semantic = "CharacterScreen.<init> -> Object.<init>"
+java_caller = "m.<init>:(Lf;)V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust constructs the concrete screen state directly; Java Object contributes no fields or behavior.", audit_classification = "erased" }
+
+[[edge]]
+semantic = "DebugScreen.<init> -> Object.<init>"
+java_caller = "o.<init>:(Ljava/lang/String;)V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust constructs the concrete registry entry directly; Java Object contributes no fields or behavior.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "EquipmentScreen.<init> -> Object.<init>"
+java_caller = "l.<init>:(Lf;)V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust constructs the concrete screen state directly; Java Object contributes no fields or behavior.", audit_classification = "erased" }
+
+[[edge]]
+semantic = "GameState.<init> -> Object.<init>"
+java_caller = "g.<init>:()V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust has no Java Object superclass; the audited constructor has no Object-owned state to initialize.", audit_classification = "erased" }
+
+[[edge]]
+semantic = "GameplayScreen.<init> -> Object.<init>"
+java_caller = "aa.<init>:()V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust constructs GameplayScreen directly; Java Object contributes no fields or behavior.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "Hud.<init> -> Object.<init>"
+java_caller = "x.<init>:()V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust has no Java Object superclass; the audited constructor has no Object-owned state to initialize.", audit_classification = "erased" }
+
+[[edge]]
+semantic = "InputState.<init> -> Object.<init>"
+java_caller = "af.<init>:()V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust has no Java Object superclass; the audited constructor has no Object-owned state to initialize.", audit_classification = "erased" }
+
+[[edge]]
+semantic = "IntervalTimer.<init> -> Object.<init>"
+java_caller = "n.<init>:(ZZJ)V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust initializes the timer fields directly; Java Object contributes no fields or behavior.", audit_classification = "equivalent" }
+
+[[edge]]
+semantic = "InventoryController.<init> -> Object.<init>"
+java_caller = "f.<init>:()V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust constructs the concrete controller directly; Java Object contributes no fields or behavior.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "ItemCarousel.<init> -> Object.<init>"
+java_caller = "i.<init>:(IIII)V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust initializes the carousel fields directly; Java Object contributes no fields or behavior.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "ItemTransferScreen.<init> -> Object.<init>"
+java_caller = "w.<init>:(Lf;)V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust constructs the concrete screen state directly; Java Object contributes no fields or behavior.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "LoadingScreen.<init> -> Object.<init>"
+java_caller = "u.<init>:(Ljavax/microedition/lcdui/Image;)V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust initializes LoadingScreen directly; Java Object contributes no fields or behavior.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "MainMenuScreen.<init> -> Object.<init>"
+java_caller = "y.<init>:()V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust initializes MainMenuScreen directly; Java Object contributes no fields or behavior.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "Placeholder.<init> -> Object.<init>"
+java_caller = "ae.<init>:()V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "The empty placeholder is represented directly; Java Object contributes no fields or behavior.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "PlatformUtil.<init> -> Object.<init>"
+java_caller = "e.<init>:()V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust has no Java Object superclass; the audited constructor has no Object-owned state to initialize.", audit_classification = "erased" }
+
+[[edge]]
+semantic = "ResourceManager.<init> -> Object.<init>"
+java_caller = "s.<init>:()V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust has no Java Object superclass; the audited constructor has no Object-owned state to initialize.", audit_classification = "erased" }
+
+[[edge]]
+semantic = "ScrollableTextScreen.<init> -> Object.<init>"
+java_caller = "d.<init>:()V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust has no Java Object superclass; the audited constructor has no Object-owned state to initialize.", audit_classification = "erased" }
+
+[[edge]]
+semantic = "TradeScreen.<init> -> Object.<init>"
+java_caller = "q.<init>:(Lf;)V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust constructs the concrete screen state directly; Java Object contributes no fields or behavior.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "UiLayout.<init> -> Object.<init>"
+java_caller = "p.<init>:()V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust has no Java Object superclass; the audited constructor has no Object-owned state to initialize.", audit_classification = "erased" }
+
+[[edge]]
+semantic = "World.<init> -> Object.<init>"
+java_caller = "ah.<init>:()V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust has no Java Object superclass; the audited constructor has no Object-owned state to initialize.", audit_classification = "erased" }
+
+[[edge]]
+semantic = "Z1MeshLoader.<init> -> Object.<init>"
+java_caller = "ac.<init>:()V"
+java_callee = "java/lang/Object.<init>:()V"
+adaptation = { reason = "Rust initializes the loader state directly; Java Object contributes no fields or behavior.", audit_classification = "adapted" }

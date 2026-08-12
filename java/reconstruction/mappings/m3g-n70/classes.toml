@@ -1,0 +1,295 @@
+schema_version = 1
+archive = "Stalker_ru_nokn70.jar"
+semantic_reference = "Stalker_en_nok6630.jar"
+auxiliary_sources = [
+    "ItemType",
+    "ObjectRegistryType",
+    "RuntimeObjectRole",
+    "TextId",
+    "ItemId",
+    "EquipmentSlot",
+    "DialogueSpeaker",
+    "MapLocation",
+    "DialogueTriggerCode",
+    "InventoryContext",
+    "MainMenuContext",
+    "ListMenuContext",
+    "ConfirmationContext",
+    "LoadingContext",
+    "CharacterNodeId",
+    "EnemyVariant",
+    "LevelLimits",
+    "LevelRecord",
+    "TradeRules",
+    "Z1Format",
+    "PngFormat",
+    "CarouselContext",
+    "KeyCode",
+    "ScreenAction",
+    "WeaponSlot",
+    "SoundId",
+    "RenderQuality",
+    "ResourceAction",
+    "EnemyStance",
+    "SpriteId",
+    "DialoguePhase",
+    "CharacterAttribute",
+    "LoadingScreenMode",
+    "ListRedrawMode",
+    "MenuAnimationState",
+    "SpriteRunAnchor",
+    "CursorFrame",
+    "HudBarRow",
+    "ViewpointSlot",
+    "ImageSlot",
+    "GlyphFormat",
+    "WorldModeCode",
+    "PlayerNameLimits",
+    "DebugLimits",
+    "QuestReward",
+]
+
+[[classes]]
+obfuscated_name = "Main"
+semantic_name = "Application"
+confidence = "high"
+role = "application"
+evidence = "MIDlet lifecycle owner and root screen coordinator."
+
+[[classes]]
+obfuscated_name = "a"
+semantic_name = "EmptySceneScreen"
+confidence = "high"
+role = "screen"
+evidence = "Implements Screen and renders the literal Empty scene placeholder."
+
+[[classes]]
+obfuscated_name = "b"
+semantic_name = "GameCanvas"
+confidence = "high"
+role = "platform"
+evidence = "LCDUI Canvas that dispatches paint and key events to Screen."
+
+[[classes]]
+obfuscated_name = "c"
+semantic_name = "ListMenuScreen"
+confidence = "high"
+role = "screen"
+evidence = "Reusable selectable list for main, pause, settings, mission, and related menus."
+
+[[classes]]
+obfuscated_name = "d"
+semantic_name = "ScrollableTextScreen"
+confidence = "high"
+role = "screen"
+evidence = "Wraps, lays out, scrolls, and renders dialogue or descriptive text."
+
+[[classes]]
+obfuscated_name = "e"
+semantic_name = "PlatformUtil"
+confidence = "high"
+role = "platform"
+evidence = "Resource streams, packed PNG reconstruction, RNG, math, and timing helpers."
+
+[[classes]]
+obfuscated_name = "f"
+semantic_name = "InventoryController"
+confidence = "high"
+role = "screen"
+evidence = "Routes inventory, equipment, character, transfer, and trade sub-screens."
+
+[[classes]]
+obfuscated_name = "g"
+semantic_name = "GameState"
+confidence = "high"
+role = "gameplay"
+evidence = "Owns player statistics, inventory, combat, missions, progression, and gameplay update rules."
+
+[[classes]]
+obfuscated_name = "h"
+semantic_name = "BitmapFont"
+confidence = "high"
+role = "resource"
+evidence = "Decodes and renders the packed glyph and text tables."
+
+[[classes]]
+obfuscated_name = "i"
+semantic_name = "ItemCarousel"
+confidence = "high"
+role = "screen"
+evidence = "Renders and navigates horizontal inventory, equipment, loot, and trader item lists."
+
+[[classes]]
+obfuscated_name = "j"
+semantic_name = "Screen"
+confidence = "high"
+role = "screen-contract"
+evidence = "Four-method screen lifecycle, paint, input, and activation contract."
+
+[[classes]]
+obfuscated_name = "k"
+semantic_name = "SettingsScreen"
+confidence = "high"
+role = "screen"
+evidence = "Toggles sound and vibration and handles the clean-records action."
+
+[[classes]]
+obfuscated_name = "l"
+semantic_name = "EquipmentScreen"
+confidence = "high"
+role = "screen"
+evidence = "Displays an inventory item and performs take or take-off equipment actions."
+
+[[classes]]
+obfuscated_name = "m"
+semantic_name = "CharacterScreen"
+confidence = "high"
+role = "screen"
+evidence = "Displays and allocates character statistics and unspent points."
+
+[[classes]]
+obfuscated_name = "n"
+semantic_name = "IntervalTimer"
+confidence = "high"
+role = "utility"
+evidence = "One-shot or repeating wall-clock interval counter with reset."
+
+[[classes]]
+obfuscated_name = "o"
+semantic_name = "DebugScreen"
+confidence = "high"
+role = "debug"
+evidence = "Debugger registry, memory display, key logging, and RMS deletion."
+
+[[classes]]
+obfuscated_name = "p"
+semantic_name = "UiLayout"
+confidence = "medium"
+role = "screen-state"
+evidence = "Central screen registry plus canvas-derived layout and text constants."
+
+[[classes]]
+obfuscated_name = "q"
+semantic_name = "TradeScreen"
+confidence = "high"
+role = "screen"
+evidence = "Two-sided player/trader item lists with explicit sell and buy actions."
+
+[[classes]]
+obfuscated_name = "r"
+semantic_name = "ConfirmationDialog"
+confidence = "high"
+role = "screen"
+evidence = "Reusable yes/no modal for new game, exit, rewrite, and related confirmations."
+
+[[classes]]
+obfuscated_name = "s"
+semantic_name = "ResourceManager"
+confidence = "high"
+role = "resource"
+evidence = "Loads data packs, sprite atlases, images, records, saves, and build resources."
+
+[[classes]]
+obfuscated_name = "t"
+semantic_name = "PlayerNameScreen"
+confidence = "high"
+role = "screen"
+evidence = "Eight-character player-name editor and save-slot creation flow."
+
+[[classes]]
+obfuscated_name = "u"
+semantic_name = "LoadingScreen"
+confidence = "high"
+role = "screen"
+evidence = "Staged bootstrap and per-transition resource loading screen."
+
+[[classes]]
+obfuscated_name = "v"
+semantic_name = "AudioManager"
+confidence = "high"
+role = "platform"
+evidence = "MMAPI MIDI/AMR players, volume policy, sound effects, and vibration."
+
+[[classes]]
+obfuscated_name = "w"
+semantic_name = "ItemTransferScreen"
+confidence = "medium"
+role = "screen"
+evidence = "Moves items between player inventory and the secondary world/container list."
+
+[[classes]]
+obfuscated_name = "x"
+semantic_name = "Hud"
+confidence = "high"
+role = "screen"
+evidence = "Loads G2D HUD assets and renders weapons, health, radiation, damage, and prompts."
+
+[[classes]]
+obfuscated_name = "y"
+semantic_name = "MainMenuScreen"
+confidence = "high"
+role = "screen"
+evidence = "Top-level continue, new game, settings, help, about, website, and exit carousel."
+
+[[classes]]
+obfuscated_name = "z"
+semantic_name = "CharacterModelFactory"
+confidence = "high"
+role = "renderer"
+evidence = "Loads pers.m3g, selects character skins, duplicates meshes, and applies animation."
+
+[[classes]]
+obfuscated_name = "aa"
+semantic_name = "GameplayScreen"
+confidence = "high"
+role = "screen"
+evidence = "Runs GameState update, world rendering, and HUD drawing for active gameplay."
+
+[[classes]]
+obfuscated_name = "ab"
+semantic_name = "InformationScreen"
+confidence = "high"
+role = "screen"
+evidence = "Scrollable help, about, narrative, and message text pages."
+
+[[classes]]
+obfuscated_name = "ac"
+semantic_name = "Z1MeshLoader"
+confidence = "high"
+role = "renderer"
+evidence = "Parses Z1 geometry and constructs JSR-184 meshes, materials, and textures."
+
+[[classes]]
+obfuscated_name = "ad"
+semantic_name = "FramedScreen"
+confidence = "medium"
+role = "screen-base"
+evidence = "Shared framed background, title, soft-key labels, and activation state for menu screens."
+
+[[classes]]
+obfuscated_name = "ae"
+semantic_name = "Placeholder"
+confidence = "high"
+role = "marker"
+evidence = "Empty final class instantiated once during application construction and otherwise unused."
+
+[[classes]]
+obfuscated_name = "af"
+semantic_name = "InputState"
+confidence = "high"
+role = "input"
+evidence = "Shared key/action booleans and input timing state."
+
+[[classes]]
+obfuscated_name = "ag"
+semantic_name = "SaveSlotScreen"
+confidence = "high"
+role = "screen"
+evidence = "Displays, adds, selects, and deletes the three persisted player slots."
+
+[[classes]]
+obfuscated_name = "ah"
+semantic_name = "World"
+confidence = "high"
+role = "renderer-gameplay"
+evidence = "Owns the M3G world, camera, lights, levels, objects, collision, transforms, and rendering."

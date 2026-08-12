@@ -1,0 +1,19 @@
+scenario = "java-language-artifacts"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 2
+sequence_count = 0
+
+[[edge]]
+semantic = "DebugScreen.getOrCreate -> String.equals"
+java_caller = "o.a:(Ljava/lang/String;)Lo;"
+java_callee = "java/lang/String.equals:(Ljava/lang/Object;)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/debug_screen.rs"
+caller = "DebugRegistry::get_or_create"
+callee = "existing == title"
+
+[[edge]]
+semantic = "GameplayScreen.<clinit> -> ArithmeticException.<init>"
+java_caller = "aa.<clinit>:()V"
+java_callee = "java/lang/ArithmeticException.<init>:()V"
+adaptation = { reason = "The original class initializer allocates and immediately discards an empty exception without throwing, storing, or inspecting it; Rust erases the allocation.", audit_classification = "erased" }

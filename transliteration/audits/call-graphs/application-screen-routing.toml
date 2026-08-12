@@ -1,0 +1,86 @@
+scenario = "application-screen-routing"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 4
+sequence_count = 1
+
+# `initializeScreens` is not a generic "initialize every field" pass. The
+# bytecode has five calls through the FramedScreen-typed fields and three calls
+# through Screen-typed fields, in this exact order. SaveSlotScreen was built by
+# the Application constructor and is deliberately absent. The state oracle
+# observes the resulting null route table; this graph prevents a future body
+# from reaching the same final values through a different lifecycle.
+
+[[edge]]
+semantic = "Application.initializeScreens -> FramedScreen.initialize"
+java_caller = "Main.a:()V"
+java_callee = "ad.a:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "initialize_screens_runtime"
+callee = "runtime.confirmation_dialog.initialize_confirmation_routes()"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "initialize_screens_runtime"
+callee = "runtime.player_name.framed.initialize_confirmation_routes()"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "initialize_screens_runtime"
+callee = "runtime.information.initialize()"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "initialize_screens_runtime"
+callee = "runtime.list_menu.initialize("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "initialize_screens_runtime"
+callee = "runtime.settings.initialize("
+
+[[edge]]
+semantic = "Application.initializeScreens -> Screen.initialize"
+java_caller = "Main.a:()V"
+java_callee = "j.a:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "initialize_screens_runtime"
+callee = "runtime.loading.initialize(&runtime.layout)"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "initialize_screens_runtime"
+callee = "runtime.inventory.initialize()"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "initialize_screens_runtime"
+callee = "runtime.main_menu.initialize()"
+
+[[edge]]
+semantic = "Application.refreshCurrentScreen -> Application.showScreen"
+java_caller = "Main.b:()V"
+java_callee = "Main.a:(Lj;B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "refresh_current_screen"
+callee = "show_screen_nullable(runtime, screen, context, clock)"
+
+[[edge]]
+semantic = "Application.forceShowScreen -> Screen.activate"
+java_caller = "Main.b:(Lj;B)V"
+java_callee = "j.a:(B)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "force_show_screen"
+callee = "activate(runtime, screen, context, clock)?"
+
+[[rust_sequence]]
+semantic = "Application.initializeScreens preserves its eight virtual initialize calls"
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "initialize_screens_runtime"
+callees = [
+  "runtime.loading.initialize(&runtime.layout)",
+  "runtime.confirmation_dialog.initialize_confirmation_routes()",
+  "runtime.player_name.framed.initialize_confirmation_routes()",
+  "runtime.information.initialize()",
+  "runtime.list_menu.initialize(",
+  "runtime.settings.initialize(",
+  "runtime.inventory.initialize()",
+  "runtime.main_menu.initialize()",
+]

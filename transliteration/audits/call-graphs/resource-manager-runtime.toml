@@ -1,0 +1,171 @@
+scenario = "resource-manager-runtime"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 8
+sequence_count = 7
+
+# The remaining ResourceManager-internal bytecode calls, reviewed against the
+# N70 bodies rather than inferred from matching final tables.  In particular,
+# the two recursive methods deliberately use different masks (0x7f for bounds,
+# 0x7fff for drawing), sprite-table array bodies consume the same retained /d
+# stream as their counts, and every RMS writer now reaches one stalker-me owner.
+
+[[edge]]
+semantic = "ResourceManager.compositePartBounds -> ResourceManager.compositePartBounds"
+java_caller = "s.a:(III)[I"
+java_callee = "s.a:(III)[I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "composite_part_bounds"
+callee = "composite_part_bounds(state, (part_end as i32) & 127, depth, 0)?"
+
+[[edge]]
+semantic = "ResourceManager.drawCompositeSprite -> ResourceManager.drawCompositeSprite"
+java_caller = "s.a:(Ljavax/microedition/lcdui/Graphics;III)V"
+java_callee = "s.a:(Ljavax/microedition/lcdui/Graphics;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "draw_composite_sprite"
+callee = "draw_composite_sprite("
+
+[[edge]]
+semantic = "ResourceManager.loadInitialUiImages -> ResourceManager.loadImage"
+java_caller = "s.f:()V"
+java_callee = "s.a:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "load_initial_ui_images"
+callee = "load_image(state, source, image_slot::MENU_ONLY)"
+
+[[edge]]
+semantic = "ResourceManager.loadSettings -> SettingsScreen.syncFromAudioSettings"
+java_caller = "s.d:()V"
+java_callee = "k.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "load_settings_record"
+callee = "sync_from_audio_settings(runtime)"
+
+[[edge]]
+semantic = "ResourceManager.readSpriteTables -> ResourceManager.compositePartBounds"
+java_caller = "s.a:(Ljava/io/DataInputStream;)V"
+java_callee = "s.a:(III)[I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "read_sprite_tables_inner"
+callee = "composite_part_bounds(state, sprite_id::DIALOG_FRAME, 2, 9)?"
+
+[[edge]]
+semantic = "ResourceManager.readSpriteTables -> ResourceManager.readBootstrapBytes"
+java_caller = "s.a:(Ljava/io/DataInputStream;)V"
+java_callee = "s.a:(I)[B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "read_sprite_tables_inner"
+callee = "read_bootstrap_bytes(input, sprite_count)?"
+
+[[edge]]
+semantic = "ResourceManager.readSpriteTables -> ResourceManager.readBootstrapShorts"
+java_caller = "s.a:(Ljava/io/DataInputStream;)V"
+java_callee = "s.a:(I)[S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "read_sprite_tables_inner"
+callee = "read_bootstrap_shorts(input, sprite_count)?"
+
+[[edge]]
+semantic = "ResourceManager.saveGame -> ResourceManager.replaceRecordStore"
+java_caller = "s.c:()V"
+java_callee = "s.a:([BLjava/lang/String;)V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "Session::save_game"
+callee = "replace_record_store(&mut self.storage, \"qpmrsp\", &record)"
+
+[[rust_sequence]]
+semantic = "initial UI loading uses the four original slots in source order"
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "load_initial_ui_images"
+callees = [
+  "load_image(state, source, image_slot::MENU_ONLY)",
+  "load_image(state, source, image_slot::UI_FIRST)",
+  "load_image(state, source, image_slot::UI_SECOND)",
+  "load_image(state, source, image_slot::UI_THIRD)",
+]
+
+[[rust_sequence]]
+semantic = "sprite-table parsing consumes every array body and then derives chrome bounds"
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "read_sprite_tables_inner"
+callees = [
+  "read_bootstrap_bytes(input, sprite_count)?",
+  "read_bootstrap_shorts(input, sprite_count)?",
+  "read_bootstrap_shorts(input, sprite_count)?",
+  "read_bootstrap_shorts(input, sprite_count)?",
+  "read_bootstrap_shorts(input, sprite_count)?",
+  "read_bootstrap_bytes(input, sprite_count)?",
+  "read_bootstrap_shorts(input, start_count)?",
+  "read_bootstrap_shorts(input, composite_count)?",
+  "read_bootstrap_shorts(input, composite_count)?",
+  "read_bootstrap_shorts(input, composite_count)?",
+  "composite_part_bounds(state, sprite_id::DIALOG_FRAME, 2, 9)?",
+  "composite_part_bounds(state, sprite_id::DIALOG_FRAME, 4, 0)?",
+  "composite_part_bounds(state, sprite_id::DIALOG_FRAME, 3, 0)?",
+  "layout.chrome_primary_center_x",
+  "layout.chrome_primary_center_y",
+  "layout.chrome_tertiary_center_x",
+  "layout.chrome_tertiary_center_y",
+  "layout.chrome_secondary_center_x",
+  "layout.chrome_secondary_center_y",
+]
+
+[[rust_sequence]]
+semantic = "recursive bounds preserves the anomalous seven-bit child id and depth-as-part argument"
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "composite_part_bounds"
+callees = [
+  "part_end < 0",
+  "composite_part_bounds(state, (part_end as i32) & 127, depth, 0)?",
+  "bounds[0] = iadd(bounds[0], nested[0])",
+]
+
+[[rust_sequence]]
+semantic = "recursive drawing preserves child id and accumulated X/Y offsets"
+file = "transliteration/crates/stalker-game-xlat/src/resource_manager.rs"
+caller = "draw_composite_sprite"
+callees = [
+  "part_reference < 0",
+  "(part_reference as i32) & 0x7fff",
+  "iadd(x, part_x)",
+  "iadd(y, part_y)",
+]
+
+[[rust_sequence]]
+semantic = "settings retain completed prefix assignments before a truncated-record failure"
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "load_settings_record"
+callees = [
+  "runtime.audio.sound_setting = java_array_get(record, 0)? as i8",
+  "runtime.audio.vibration_setting = java_array_get(record, 1)? as i8",
+  "runtime.app.player_count = java_array_get(record, 2)? as i8",
+  "sync_from_audio_settings(runtime)",
+]
+
+[[rust_sequence]]
+semantic = "save captures the record before the sole RMS replacement call"
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "Session::save_game"
+callees = [
+  "self.runtime.app.player_count = 1",
+  "stalker_game_xlat::save::save_game(",
+  "replace_record_store(&mut self.storage, \"qpmrsp\", &record)",
+]
+
+[[rust_sequence]]
+semantic = "RMS replacement tolerates delete failure before recreating one record"
+file = "transliteration/crates/stalker-me/src/rms.rs"
+caller = "replace_record_store"
+callees = [
+  "storage.delete_store(name)",
+  ".open(name, true)",
+  ".add_record(name, record)",
+]

@@ -1,0 +1,22 @@
+[package]
+name = "stalker-me"
+version = "0.1.0"
+edition = "2021"
+
+# The Java ME device runtime the recovered game targets: LCDUI, JSR-184 M3G,
+# RMS, and MMAPI. Backend-agnostic -- it talks to stalker-platform traits, never
+# to winit, wgpu, or the DOM.
+[dependencies]
+stalker-jvm = { path = "../stalker-jvm" }
+stalker-platform = { path = "../stalker-platform" }
+image = { version = "0.25", default-features = false, features = ["png"] }
+# JSR-184 `.m3g` sections are zlib-compressed, so `Loader.load` needs inflate.
+flate2 = "1"
+
+# `stalker-formats` is the analysis-side M3G decoder. It is a **test-only**
+# dependency on purpose: the device runtime must not call it, because a shared
+# decoder cannot disagree with itself. `tests/m3g_differential.rs` runs the two
+# independent decoders over every corpus blob and requires them to agree.
+[dev-dependencies]
+stalker-formats = { path = "../../../crates/stalker-formats" }
+rusqlite = { version = "0.38", features = ["bundled"] }

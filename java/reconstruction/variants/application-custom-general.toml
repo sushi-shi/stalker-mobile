@@ -1,0 +1,309 @@
+schema_version = 1
+
+[owner]
+id = "application_custom_general"
+internal_name = "MainClass"
+lineage = "custom-general"
+canonical_archive = "Stalker_en_motrazrv3x.jar"
+expected_builds = 14
+expected_method_occurrences = 197
+expected_distinct_signatures = 17
+expected_distinct_signature_shapes = 29
+common_exact_signatures = [
+  { obfuscated_name = "a", descriptor = "()Ljava/lang/String;", semantic_name = "getSelectedPlayerName" },
+  { obfuscated_name = "a", descriptor = "()[[B", semantic_name = "getPlayerNameRecords" },
+  { obfuscated_name = "a", descriptor = "([BB)V", semantic_name = "appendPlayerNameRecord" },
+  { obfuscated_name = "b", descriptor = "()V", semantic_name = "refreshCurrentScreen" },
+  { obfuscated_name = "d", descriptor = "()V", semantic_name = "requestRepaint" },
+  { obfuscated_name = "destroyApp", descriptor = "(Z)V", semantic_name = "destroyApp" },
+  { obfuscated_name = "pauseApp", descriptor = "()V", semantic_name = "pauseApp" },
+]
+common_exact_evidence = ["Seven signatures have one normalized body in all 14 custom-general builds"]
+
+[[methods]]
+obfuscated_name = "<init>"
+descriptor = "()V"
+semantic_name = "constructApplication"
+presence = "universal"
+archive_count = 14
+archives_sha256 = "e949c6f162c467cf0ea25d45e106f6580a9c0e427e37c828de56dd958e823a3b"
+evidence = ["Constructs Display/Canvas, reads SiteURL, creates the initial screen/controller graph, and enters LoadingScreen"]
+
+[[methods.shapes]]
+shape_sha256 = "0019e0fa95d8acfb935eec988a64e27f57c0ccead4a511adfb6524d18e0657f3"
+semantic_name = "constructApplicationStaticPlatformSetup"
+classification = "device-policy"
+policy = "custom-general-static-platform-setup"
+archive_count = 5
+archives_sha256 = "6ee863bd9483be0831ecf15a7398fffaad935a2a1e5567dadf78b553751ab43a"
+evidence = ["Uses the static platform setup hook w.a and the wrapped y(ab) gameplay/controller constructor"]
+
+[[methods.shapes]]
+shape_sha256 = "084a0cc3416cfa0ca844ed3afacc47a2449f71f2962a7d40323d51e3e2095c34"
+semantic_name = "constructApplicationInstancePlatformSetup"
+classification = "device-policy"
+policy = "custom-general-instance-platform-setup"
+archive_count = 6
+archives_sha256 = "1a3f3e1115c566437326e0cbb1f6079b4b73dd160dbb7a6b2c97de58109dc68e"
+evidence = ["Constructs the platform helper w as an instance while retaining the wrapped y(ab) gameplay/controller"]
+
+[[methods.shapes]]
+shape_sha256 = "2e9ade1184257d28c487b46a7421df181144a5794f974e0bd692fb2d071dd8f5"
+semantic_name = "constructApplicationLegacyL6"
+classification = "device-policy"
+policy = "legacy-l6-application-construction"
+archive_count = 2
+archives_sha256 = "38ebab8a06a1972fac1503e990e719e31d65006ee3e4e5de889691172d68e27b"
+evidence = ["Uses the L6 k Screen contract and its distinct e/m/v/x/z initial helper classes"]
+
+[[methods.shapes]]
+shape_sha256 = "d37ed6d9e93f7af1dc53b0dc7e8e90a088d797e83b1612eedcaa00f0e5947c91"
+semantic_name = "constructApplicationE398"
+classification = "device-policy"
+policy = "e398-application-construction"
+archive_count = 1
+archives_sha256 = "3c958f8e9aeedc93d607a0cbe72ccbb40c65f721bd4fee7412755790a5f7bd86"
+evidence = ["Uses the E398 direct y gameplay/controller construction and its reduced initial helper set"]
+
+[[methods]]
+obfuscated_name = "a"
+descriptor = "()V"
+semantic_name = "initializeScreens"
+presence = "universal"
+archive_count = 14
+archives_sha256 = "e949c6f162c467cf0ea25d45e106f6580a9c0e427e37c828de56dd958e823a3b"
+evidence = ["Constructs and initializes the remaining screen graph after bootstrap resources are available"]
+
+[[methods.shapes]]
+shape_sha256 = "4278650de8a5d20ba73d356dd18e69648ebdee749d88c87ae7c3cb7297d8684c"
+semantic_name = "initializeStandardSoftwareScreens"
+classification = "device-policy"
+policy = "standard-custom-general-screen-graph"
+archive_count = 8
+archives_sha256 = "0a9efc916114ff4274f65743fe675d5aa38d69bac481b5d6fce44ddff9d78e4d"
+evidence = ["Creates the standard software screen graph and emits the createMainObjects completion diagnostic"]
+
+[[methods.shapes]]
+shape_sha256 = "a7dd4709bf0aeb46b0fabbdd95dc3ddc2369dad0ef28d2f020260697e176dce8"
+semantic_name = "initializeLgSoftwareScreens"
+classification = "device-policy"
+policy = "lg-custom-general-screen-graph"
+archive_count = 3
+archives_sha256 = "00d674b4f5ee022a33331faa82de337fa84584abab528d6d1bc4d95366f878c2"
+evidence = ["Creates the LG field-layout screen graph including five explicit controller/screen implementation fields"]
+
+[[methods.shapes]]
+shape_sha256 = "f5cd850df8c9ec685ba69cfc6274b8dc166e0fc8e73978d5776d89086f43e8ab"
+semantic_name = "initializeLegacyL6SoftwareScreens"
+classification = "device-policy"
+policy = "legacy-l6-screen-graph"
+archive_count = 3
+archives_sha256 = "8fb1ea90db70b163c302570e286d771db1e9abf2977d8a3c7f97a107f38e345d"
+evidence = ["Uses the legacy L6/e398 screen implementation identities and omits the completion diagnostic"]
+
+[[methods]]
+obfuscated_name = "c"
+descriptor = "()V"
+semantic_name = "resumeGameplay"
+presence = "universal"
+archive_count = 14
+archives_sha256 = "e949c6f162c467cf0ea25d45e106f6580a9c0e427e37c828de56dd958e823a3b"
+evidence = ["Clears software gameplay pause state, installs the gameplay screen, and wakes its worker monitor"]
+
+[[methods.shapes]]
+shape_sha256 = "65e4317eec4d92370190f4ce5209cb8c3b134f631c8c9a8ce1c0131e577fcbff"
+semantic_name = "resumeGameplayE398"
+classification = "device-policy"
+policy = "e398-gameplay-resume"
+archive_count = 1
+archives_sha256 = "3c958f8e9aeedc93d607a0cbe72ccbb40c65f721bd4fee7412755790a5f7bd86"
+evidence = ["Additionally clears image slot 40 and forces System.gc before notifying the gameplay worker"]
+
+[[methods.shapes]]
+shape_sha256 = "81917a1b9b57fe895b1895fa6a0958373c68772f5d43da5dad1b5fc43f72c1d6"
+semantic_name = "resumeGameplayStandardSoftware"
+classification = "lineage-adapter"
+policy = "standard-software-gameplay-resume"
+archive_count = 13
+archives_sha256 = "6250e5497c3735c404bfceffd3a65b8265712331242134a0c5856d2718295a5e"
+evidence = ["Clears pause state, installs the gameplay screen, and notifies its worker without E398 image cleanup"]
+
+[[methods]]
+obfuscated_name = "startApp"
+descriptor = "()V"
+semantic_name = "startApp"
+presence = "universal"
+archive_count = 14
+archives_sha256 = "e949c6f162c467cf0ea25d45e106f6580a9c0e427e37c828de56dd958e823a3b"
+evidence = ["Wakes the MIDlet/application monitor on resume; some builds preserve proper monitor ownership while others catch the resulting exception"]
+
+[[methods.shapes]]
+shape_sha256 = "4acc148d130fa1093b40e21c006041761f584590a6e7b10a96c313819b1f3591"
+semantic_name = "startAppSynchronized"
+classification = "device-policy"
+policy = "legacy-l6-synchronized-start"
+archive_count = 2
+archives_sha256 = "38ebab8a06a1972fac1503e990e719e31d65006ee3e4e5de889691172d68e27b"
+evidence = ["Enters the MainClass monitor before notifyAll and catches lifecycle exceptions"]
+
+[[methods.shapes]]
+shape_sha256 = "fb65ff0be5dd79b360a8c9fa2fe580c71f547b937c6aec456bce5d4698e2b4c5"
+semantic_name = "startAppUnsynchronizedNotify"
+classification = "device-policy"
+policy = "custom-general-unsynchronized-start-defect"
+archive_count = 12
+archives_sha256 = "224329d19e977ea638a280f4e2cd03cceb65eae806a698cff88c15aa12f312c9"
+evidence = ["Calls notifyAll without owning the monitor and catches the resulting exception; preservation retains this build defect"]
+
+[[methods]]
+obfuscated_name = "<clinit>"
+descriptor = "()V"
+semantic_name = "initializeDiscardedImageIdTable"
+presence = "variant-only"
+archive_count = 9
+archives_sha256 = "7165dba8f8a340884f02c0960654a53c9cfe6a48b6f40b0d47d9099df76b1612"
+evidence = ["Nine builds contain a static initializer that allocates the observed image-ID byte table without storing it"]
+
+[[methods.shapes]]
+shape_sha256 = "61983d2942773b0a181bb78edc1723dac7ea9c519d35864bb35ebdcf4aec15e0"
+semantic_name = "initializeDiscardedImageIdTable"
+classification = "device-policy"
+policy = "discarded-image-id-table-artifact"
+archive_count = 9
+archives_sha256 = "7165dba8f8a340884f02c0960654a53c9cfe6a48b6f40b0d47d9099df76b1612"
+evidence = ["Allocates IDs 12,13,14,15,16,35,37,38 into an unreferenced local array"]
+
+[[methods]]
+obfuscated_name = "a"
+descriptor = "(I)Ljava/lang/String;"
+semantic_name = "getPlayerName"
+presence = "variant-only"
+archive_count = 6
+archives_sha256 = "73a127ee2335015e1ff1bb8f176b6fa250eb18f94e7a259275a9f43457516617"
+evidence = ["Converts the indexed player-name byte record to a String; the no-argument sibling uses selectedPlayerProfileIndex"]
+
+[[methods.shapes]]
+shape_sha256 = "6644106bf57f17cf672d55d00250e64a55dfc5290663ba9909242ad30fd21584"
+semantic_name = "getPlayerName"
+classification = "device-policy"
+policy = "indexed-player-name-helper"
+archive_count = 6
+archives_sha256 = "73a127ee2335015e1ff1bb8f176b6fa250eb18f94e7a259275a9f43457516617"
+evidence = ["Returns empty for index -1, otherwise converts the exact indexed byte array to chars"]
+
+[[methods]]
+obfuscated_name = "a"
+descriptor = "(Lj;B)V"
+semantic_name = "showScreen"
+presence = "variant-only"
+archive_count = 12
+archives_sha256 = "224329d19e977ea638a280f4e2cd03cceb65eae806a698cff88c15aa12f312c9"
+evidence = ["Twelve builds use the j Screen descriptor; body shapes encode distinct image-eviction policies"]
+
+[[methods.shapes]]
+shape_sha256 = "13418a0931e5431c32deac952584305e199d28ff909311a05ea83ed6480c4584"
+semantic_name = "showScreenRuLgM4410"
+classification = "device-policy"
+policy = "ru-lg-m4410-image-eviction"
+archive_count = 1
+archives_sha256 = "4bd9e6df9b05ed9be59adc6961199817d3b4ecd3d1631f5967ea23a797b57c8b"
+evidence = ["Uses the Russian M4410 selective image eviction set 1,3-8,25 before the common activation gate"]
+
+[[methods.shapes]]
+shape_sha256 = "297da9068db070cd8def5e6dbae3188b7f0f14a362a351ed5a38fbb6cc28529d"
+semantic_name = "showScreenImageSet41"
+classification = "device-policy"
+policy = "software-image-eviction-2-10-41"
+archive_count = 5
+archives_sha256 = "6ee863bd9483be0831ecf15a7398fffaad935a2a1e5567dadf78b553751ab43a"
+evidence = ["Applies the image 2/10/41 residency policy before activation"]
+
+[[methods.shapes]]
+shape_sha256 = "411fa95917e15beb03a2dc3be3aebfc7c009f78ab4599494701c635d253b06cd"
+semantic_name = "showScreenLu8120"
+classification = "device-policy"
+policy = "lu8120-image-eviction-2-10-40"
+archive_count = 1
+archives_sha256 = "121d3caeea52b0431457ac36223d62923335593b2bc76409ee5c66aada81d7cd"
+evidence = ["Applies the Lu8120 image 2/10/40 residency policy before activation"]
+
+[[methods.shapes]]
+shape_sha256 = "6eed8e85be966fc7eb36dc02f22431457e07205e6abc9e5a74aba6046aace249"
+semantic_name = "showScreenV3xSelective"
+classification = "device-policy"
+policy = "v3x-selective-image-eviction"
+archive_count = 3
+archives_sha256 = "3af6f5b5c08f4cf29f1a8fb8bfc4760b5b53c7b17cb08b378122b8c443dc33ad"
+evidence = ["Selectively evicts 2,15,16,17,34,38,39 based on target screen, gameplay panel, and two resource flags"]
+
+[[methods.shapes]]
+shape_sha256 = "e9085d85ab21ec7ca7e3fdcf077c2844b96e262a359ec3be3b165a7955c84015"
+semantic_name = "showScreenLgM4410"
+classification = "device-policy"
+policy = "lg-m4410-image-eviction"
+archive_count = 1
+archives_sha256 = "effe332eb949442260ba88fa11a36176712afcf529092a744395e65482de297d"
+evidence = ["Uses the M4410 selective image eviction set 1,3-8,25 before the common activation gate"]
+
+[[methods.shapes]]
+shape_sha256 = "fac25f6d396c252ed4bef78bd85e77f85c1a5bb97ebedf3aa634e04f93ab991b"
+semantic_name = "showScreenClearImagesFrom10"
+classification = "device-policy"
+policy = "software-clear-images-from-10"
+archive_count = 1
+archives_sha256 = "3c958f8e9aeedc93d607a0cbe72ccbb40c65f721bd4fee7412755790a5f7bd86"
+evidence = ["Clears every resident image from index 10 onward before activation"]
+
+[[methods]]
+obfuscated_name = "a"
+descriptor = "(Lk;B)V"
+semantic_name = "showScreen"
+presence = "variant-only"
+archive_count = 2
+archives_sha256 = "38ebab8a06a1972fac1503e990e719e31d65006ee3e4e5de889691172d68e27b"
+evidence = ["Legacy L6 builds obfuscate the same software Screen contract as k"]
+
+[[methods.shapes]]
+shape_sha256 = "fac25f6d396c252ed4bef78bd85e77f85c1a5bb97ebedf3aa634e04f93ab991b"
+semantic_name = "showScreenClearImagesFrom10"
+classification = "symbol-layout-adapter"
+policy = "legacy-l6-screen-k-clear-images-from-10"
+archive_count = 2
+archives_sha256 = "38ebab8a06a1972fac1503e990e719e31d65006ee3e4e5de889691172d68e27b"
+evidence = ["Normalized body matches the E398 j-descriptor clear-from-10 policy"]
+
+[[methods]]
+obfuscated_name = "b"
+descriptor = "(Lj;B)V"
+semantic_name = "forceShowScreen"
+presence = "variant-only"
+archive_count = 12
+archives_sha256 = "224329d19e977ea638a280f4e2cd03cceb65eae806a698cff88c15aa12f312c9"
+evidence = ["Calls activation but ignores its boolean result before installing/repainting the j Screen"]
+
+[[methods.shapes]]
+shape_sha256 = "408799224aa597c2f3bd0d252e96a7e9c21034e248773acb3d2e0e4d51fb270e"
+semantic_name = "forceShowScreen"
+classification = "symbol-layout-adapter"
+policy = "custom-general-screen-j-force"
+archive_count = 12
+archives_sha256 = "224329d19e977ea638a280f4e2cd03cceb65eae806a698cff88c15aa12f312c9"
+evidence = ["Normalized force-install body shared by all j-descriptor builds"]
+
+[[methods]]
+obfuscated_name = "b"
+descriptor = "(Lk;B)V"
+semantic_name = "forceShowScreen"
+presence = "variant-only"
+archive_count = 2
+archives_sha256 = "38ebab8a06a1972fac1503e990e719e31d65006ee3e4e5de889691172d68e27b"
+evidence = ["Legacy L6 builds use the k Screen descriptor"]
+
+[[methods.shapes]]
+shape_sha256 = "408799224aa597c2f3bd0d252e96a7e9c21034e248773acb3d2e0e4d51fb270e"
+semantic_name = "forceShowScreen"
+classification = "symbol-layout-adapter"
+policy = "legacy-l6-screen-k-force"
+archive_count = 2
+archives_sha256 = "38ebab8a06a1972fac1503e990e719e31d65006ee3e4e5de889691172d68e27b"
+evidence = ["Normalized body is identical to the j-descriptor forceShowScreen implementation"]

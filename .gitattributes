@@ -1,0 +1,6 @@
+# These files preserve whitespace-significant evidence from external sources.
+tools/transliteration/java-me/*.patch whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
+
+# The generated ownership ledger has a final optional TSV column, represented
+# by a trailing tab when it is empty.
+transliteration/audits/generated/*.tsv whitespace=-blank-at-eol

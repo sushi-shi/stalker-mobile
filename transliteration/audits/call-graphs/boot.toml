@@ -1,0 +1,473 @@
+scenario = "boot"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 37
+forbidden_count = 2
+sequence_count = 1
+
+# The two boot frames used to be correct only when LoadingScreen was invoked
+# directly by an oracle. These edges prove the constructor/session path now
+# reaches the same original calls, including the archive bootstrap and the
+# confirmation route.
+
+[[edge]]
+semantic = "Application.<init> -> Placeholder.<init>"
+java_caller = "Main.<init>:()V"
+java_callee = "ae.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "construct_runtime"
+callee = "crate::placeholder::construct_object()"
+
+# The Java Application constructor creates World through class initialisation
+# but never calls `World.loadLocation`. The first location load belongs to NEW
+# GAME's world-mode frames, so a native convenience preload is an extra edge.
+[[forbidden_rust]]
+semantic = "Session construction must not preload a location"
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "open_with_storage_mode"
+callee = "world_runtime::load_location("
+
+[[forbidden_rust]]
+semantic = "Session construction must not seed NEW GAME state"
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "open_with_storage_mode"
+callee = "reset_for_new_game("
+
+[[edge]]
+semantic = "Application.<init> -> Application.showScreen(LoadingScreen, STARTUP_SPLASH)"
+java_caller = "Main.<init>:()V"
+java_callee = "Main.a:(Lj;B)V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "open_with_storage_mode"
+callee = "application::finish_construction("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "finish_construction"
+callee = "show_screen("
+
+[[edge]]
+semantic = "LoadingScreen.render -> LoadingScreen.completeCurrentTransition"
+java_caller = "u.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "u.c:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/loading_screen.rs"
+caller = "render"
+callee = "self.complete_current_transition("
+
+[[edge]]
+semantic = "LoadingScreen.completeCurrentTransition -> LoadingScreen.bootstrapResourcesAndScreens"
+java_caller = "u.c:()V"
+java_callee = "u.e:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/loading_screen.rs"
+caller = "complete_current_transition"
+callee = "LoadingAction::BootstrapResourcesAndScreens"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "apply_loading_action"
+callee = "bootstrap_resources_and_screens("
+
+[[edge]]
+semantic = "LoadingScreen.bootstrapResourcesAndScreens -> Application.initializeScreens"
+java_caller = "u.e:()V"
+java_callee = "Main.a:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "bootstrap_resources_and_screens"
+callee = "initialize_screens_runtime("
+
+[[edge]]
+semantic = "LoadingScreen.bootstrapResourcesAndScreens -> BitmapFont.loadFont"
+java_caller = "u.e:()V"
+java_callee = "h.a:(Ljava/io/DataInputStream;I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "bootstrap_resources_and_screens"
+callee = "crate::bitmap_font::load_font("
+
+[[edge]]
+semantic = "LoadingScreen.bootstrapResourcesAndScreens -> BitmapFont.loadTextTable"
+java_caller = "u.e:()V"
+java_callee = "h.a:(Ljava/io/DataInputStream;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "bootstrap_resources_and_screens"
+callee = "crate::bitmap_font::load_text_table("
+
+[[edge]]
+semantic = "LoadingScreen.bootstrapResourcesAndScreens -> ResourceManager.readSpriteTables"
+java_caller = "u.e:()V"
+java_callee = "s.a:(Ljava/io/DataInputStream;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "bootstrap_resources_and_screens"
+callee = "resource_manager::read_sprite_tables("
+
+[[edge]]
+semantic = "LoadingScreen.bootstrapResourcesAndScreens -> BitmapFont.fontHeight"
+java_caller = "u.e:()V"
+java_callee = "h.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "bootstrap_resources_and_screens"
+callee = "crate::bitmap_font::font_height(&runtime.font, 1)"
+
+[[edge]]
+semantic = "LoadingScreen.bootstrapResourcesAndScreens -> BitmapFont.glyphAdvance"
+java_caller = "u.e:()V"
+java_callee = "h.a:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "bootstrap_resources_and_screens"
+callee = "crate::bitmap_font::glyph_advance(&runtime.font, 1, 10)"
+
+[[edge]]
+semantic = "LoadingScreen.bootstrapResourcesAndScreens -> BitmapFont.initializeNumberSpriteIds"
+java_caller = "u.e:()V"
+java_callee = "h.a:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "bootstrap_resources_and_screens"
+callee = "crate::bitmap_font::initialize_number_sprite_ids(&mut runtime.font)"
+
+[[edge]]
+semantic = "LoadingScreen.bootstrapResourcesAndScreens -> ResourceManager.loadInitialUiImages"
+java_caller = "u.e:()V"
+java_callee = "s.f:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "bootstrap_resources_and_screens"
+callee = "resource_manager::load_initial_ui_images("
+
+[[edge]]
+semantic = "LoadingScreen.bootstrapResourcesAndScreens -> ResourceManager.loadSettings"
+java_caller = "u.e:()V"
+java_callee = "s.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "bootstrap_resources_and_screens"
+callee = "load_settings_record(runtime, settings_record)"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "load_settings_record"
+callee = "runtime.audio.sound_setting = java_array_get(record, 0)? as i8"
+
+[[edge]]
+semantic = "LoadingScreen.bootstrapResourcesAndScreens -> Application.requestRepaint"
+java_caller = "u.e:()V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "bootstrap_resources_and_screens"
+callee = "request_repaint(runtime)"
+
+[[edge]]
+semantic = "LoadingScreen.bootstrapResourcesAndScreens -> IntervalTimer.poll(minimumSplashDeadlineTimer)"
+java_caller = "u.e:()V"
+java_callee = "n.a:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "bootstrap_resources_and_screens"
+callee = "arm_minimum_splash_deadline(clock)"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/loading_screen.rs"
+caller = "arm_minimum_splash_deadline"
+callee = ".poll(clock)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_due_frame"
+callee = "session.startup_continuation_due()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "startup_continuation_due"
+callee = ".loading.startup_continuation_due("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/loading_screen.rs"
+caller = "startup_continuation_due"
+callee = ".pending_deadline_has_passed(clock)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_due_frame"
+callee = "session.frame()"
+
+[[edge]]
+semantic = "LoadingScreen.completeCurrentTransition -> Application.showScreen(ENABLE_SOUND)"
+java_caller = "u.c:()V"
+java_callee = "Main.a:(Lj;B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/loading_screen.rs"
+caller = "complete_current_transition"
+callee = "LoadingAction::FinishStartupTransition"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "apply_loading_action"
+callee = "confirmation_context::ENABLE_SOUND"
+
+[[edge]]
+semantic = "LoadingScreen.completeCurrentTransition -> LoadingScreen.performSynchronousResourceAction"
+java_caller = "u.c:()V"
+java_callee = "u.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/loading_screen.rs"
+caller = "complete_current_transition"
+callee = "LoadingAction::TextTransition"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "apply_loading_action"
+callee = "perform_synchronous_resource_action(runtime)?"
+
+[[edge]]
+semantic = "LoadingScreen.performSynchronousResourceAction -> ResourceManager.saveSettings"
+java_caller = "u.d:()V"
+java_callee = "s.a:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "perform_synchronous_resource_action"
+callee = "save_settings(runtime)"
+
+[[edge]]
+semantic = "LoadingScreen.performSynchronousResourceAction -> ResourceManager.releaseTransientImage"
+java_caller = "u.d:()V"
+java_callee = "s.i:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "perform_synchronous_resource_action"
+callee = "resource_manager::release_transient_image(&mut runtime.resources)"
+
+[[edge]]
+semantic = "LoadingScreen.performSynchronousResourceAction -> Hud.initializeMapLocationPositions"
+java_caller = "u.d:()V"
+java_callee = "x.a:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "perform_synchronous_resource_action"
+callee = "LoadingHostAction::LoadSavedGame"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "load_saved_game"
+callee = "hud::initialize_map_location_positions("
+
+[[edge]]
+semantic = "LoadingScreen.performSynchronousResourceAction -> GameState.enterMapTravelScreen"
+java_caller = "u.d:()V"
+java_callee = "g.e:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "perform_synchronous_resource_action"
+callee = "LoadingHostAction::LoadSavedGame"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "load_saved_game"
+callee = "map_travel::enter_map_travel_screen("
+
+[[edge]]
+semantic = "LoadingScreen.render -> BitmapFont.fontHeight"
+java_caller = "u.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/loading_screen.rs"
+caller = "render"
+callee = "crate::bitmap_font::font_height(font, 0)"
+
+[[edge]]
+semantic = "LoadingScreen.render -> BitmapFont.drawText"
+java_caller = "u.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.a:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/loading_screen.rs"
+caller = "render"
+callee = "crate::bitmap_font::draw_text("
+
+[[edge]]
+semantic = "LoadingScreen.render -> Application.requestRepaint"
+java_caller = "u.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/loading_screen.rs"
+caller = "render"
+callee = "LoadingAction::RequestRepaint"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "apply_loading_action"
+callee = "request_repaint(runtime)"
+
+[[rust_sequence]]
+semantic = "LoadingScreen.bootstrapResourcesAndScreens preserves parse, derived metrics, screen/image/settings publication, repaint, then timer arming"
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "bootstrap_resources_and_screens"
+callees = [
+  "crate::bitmap_font::load_font(&mut runtime.font, input, 0)?",
+  "crate::bitmap_font::load_font(&mut runtime.font, input, 1)?",
+  "crate::bitmap_font::load_text_table(&mut runtime.font, input)?",
+  "resource_manager::read_sprite_tables(",
+  "crate::bitmap_font::font_height(&runtime.font, 1)",
+  "crate::bitmap_font::glyph_advance(&runtime.font, 1, 10)",
+  "crate::bitmap_font::initialize_number_sprite_ids(&mut runtime.font)",
+  "initialize_screens_runtime(runtime)?",
+  "resource_manager::load_initial_ui_images(&mut runtime.resources, source)",
+  "load_settings_record(runtime, settings_record)?",
+  "request_repaint(runtime)",
+  "runtime.loading.arm_minimum_splash_deadline(clock)",
+]
+
+[[edge]]
+semantic = "ConfirmationDialog.keyPressed -> Application.showScreen"
+java_caller = "r.a:(I)V"
+java_callee = "Main.a:(Lj;B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "canvas_key_pressed"
+callee = "show_screen(runtime, screen, next, clock)"
+
+[[edge]]
+semantic = "MainMenuScreen.activate(DISABLE_SOUND) -> ResourceManager.saveSettings"
+java_caller = "y.a:(B)Z"
+java_callee = "s.a:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "activate_main_menu"
+callee = "save_settings(runtime)"
+
+[[edge]]
+semantic = "ResourceManager.saveSettings -> ResourceManager.replaceRecordStore"
+java_caller = "s.a:()V"
+java_callee = "s.a:([BLjava/lang/String;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "save_settings"
+callee = "settings_record = Some"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_router_requests"
+callee = "self.persist_settings_if_requested()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "persist_settings_if_requested"
+callee = "replace_record_store(&mut self.storage, \"qpset\""
+
+[[edge]]
+semantic = "LoadingScreen.performSynchronousResourceAction(START_NEW_GAME) -> World.setWorldMode(UNINITIALIZED)"
+java_caller = "u.d:()V"
+java_callee = "ah.a:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "perform_synchronous_resource_action"
+callee = "LoadingHostAction::StartNewGame"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "perform_loading_host_action"
+callee = "self.start_new_game()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "start_new_game"
+callee = "world_mode::set_world_mode("
+
+[[edge]]
+semantic = "LoadingScreen.performSynchronousResourceAction(START_NEW_GAME) -> World.resetForNewGame"
+java_caller = "u.d:()V"
+java_callee = "ah.a:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "perform_synchronous_resource_action"
+callee = "LoadingHostAction::StartNewGame"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "perform_loading_host_action"
+callee = "self.start_new_game()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "start_new_game"
+callee = "world_mode::reset_for_new_game("
+
+[[edge]]
+semantic = "World.resetForNewGame -> GameState.resetForNewGame"
+java_caller = "ah.a:()V"
+java_callee = "g.a:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "reset_for_new_game"
+callee = "crate::inventory::reset_for_new_game("
+
+[[edge]]
+semantic = "GameState.resetForNewGame -> GameState.activateInventoryItem"
+java_caller = "g.a:()V"
+java_callee = "g.b:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "reset_for_new_game"
+callee = "activate_inventory_item("
+
+[[edge]]
+semantic = "GameState.resetForNewGame -> GameState.resetDialoguePhases"
+java_caller = "g.a:()V"
+java_callee = "g.f:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "reset_for_new_game"
+callee = "reset_dialogue_phases(state)"
+
+[[edge]]
+semantic = "GameState.resetForNewGame -> GameState.addInventoryItem"
+java_caller = "g.a:()V"
+java_callee = "g.a:(S)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "reset_for_new_game"
+callee = "add_inventory_item("
+
+[[edge]]
+semantic = "GameState.activateInventoryItem -> GameState.selectWeaponSlot on New Game"
+java_caller = "g.b:(S)V"
+java_callee = "g.b:(B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "activate_inventory_item"
+callee = "activate_inventory_item_at_location("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "activate_inventory_item_at_location"
+callee = "select_weapon_slot("
+
+[[edge]]
+semantic = "LoadingScreen.performSynchronousResourceAction(LOAD_SAVED_GAME) -> ResourceManager.loadGame"
+java_caller = "u.d:()V"
+java_callee = "s.e:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "perform_synchronous_resource_action"
+callee = "LoadingHostAction::LoadSavedGame"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "perform_loading_host_action"
+callee = "self.load_saved_game()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "Session::load_saved_game"
+callee = "self.load_game_record()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "Session::load_game_record"
+callee = "stalker_game_xlat::save::load_game("
+
+[[edge]]
+semantic = "ResourceManager.loadGame -> GameState.selectWeaponSlot"
+java_caller = "s.e:()V"
+java_callee = "g.b:(B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/save.rs"
+caller = "load_game"
+callee = "crate::inventory::select_weapon_slot("
+
+[[edge]]
+semantic = "GameState.selectWeaponSlot -> Camera.setPerspective on LoadingScreen actions"
+java_caller = "g.b:(B)V"
+java_callee = "javax/microedition/m3g/Camera.setPerspective:(FFFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory.rs"
+caller = "select_weapon_slot"
+callee = "crate::world_camera::set_active_camera_perspective(world, 50.0)?"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs"
+caller = "set_active_camera_perspective"
+callee = ".set_perspective("

@@ -1,0 +1,9 @@
+[package]
+name = "stalker-jvm"
+version = "0.1.0"
+edition = "2021"
+
+# Java language and core-library semantics that the transliterated game depends
+# on. No game logic, no device APIs. Everything here is specified by the JVM
+# spec or java.* javadoc, and is tested against values produced by a real JVM.
+[dependencies]

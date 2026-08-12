@@ -1,0 +1,232 @@
+scenario = "java-diagnostics"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 30
+sequence_count = 0
+
+# Complete Throwable.printStackTrace/System.out.println boundary. Native
+# equivalents use stderr or the loader's structured log where a fallible host
+# operation remains. Explicit adaptations identify retail-only diagnostics or
+# Java failure modes erased by infallible owned Rust representations; the
+# caller body's catch/partial-mutation policy remains hash-locked separately.
+
+[[edge]]
+semantic = "CharacterModelFactory.loadEnemyCharacterModel -> Throwable.printStackTrace"
+java_caller = "z.a:(BB)V"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/character_model_factory.rs"
+caller = "load_enemy_character_model"
+callee = "CharacterModelFactory.load: {error:?}"
+
+[[edge]]
+semantic = "DebugScreen.keyPressed -> Throwable.printStackTrace"
+java_caller = "o.a:(I)V"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+adaptation = { reason = "The second-close RecordStoreNotOpenException is an intentional loop sentinel; Rust performs the same delete sequence without emitting its retail stack trace.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "GameplayScreen.updateAndRenderFrame -> Throwable.printStackTrace"
+java_caller = "aa.c:()V"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "Session::gameplay_frame"
+callee = "eprintln!(\"stalker-linux: GameState.update: {error}\")"
+
+[[edge]]
+semantic = "Hud.loadResources -> Throwable.printStackTrace"
+java_caller = "x.b:()V"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "load_resources"
+callee = "Hud.loadResources: /g2d: {error}"
+
+[[edge]]
+semantic = "ItemCarousel.activate -> Throwable.printStackTrace"
+java_caller = "i.a:(B)Z"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+adaptation = { reason = "Rust preserves the catch's partial counts/content width and successful return but omits this UI-recovery stack trace.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "LoadingScreen.bootstrapResourcesAndScreens -> Throwable.printStackTrace"
+java_caller = "u.e:()V"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "bootstrap_resources_and_screens"
+callee = "eprintln!(\"LoadingScreen.bootstrapResourcesAndScreens: {error}\")"
+
+[[edge]]
+semantic = "MainMenuScreen.activate -> Throwable.printStackTrace"
+java_caller = "y.a:(B)Z"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+adaptation = { reason = "The host reports platformRequest success to the audited continuation, preserving which later calls run; a failed request omits only the device stack trace.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "PlatformUtil.closePackedPngStream -> Throwable.printStackTrace"
+java_caller = "e.b:()V"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+adaptation = { reason = "The owned in-memory Rust stream has no fallible close operation, so Java's IOException diagnostic path cannot arise.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "PlatformUtil.inverseSineDegrees -> Throwable.printStackTrace"
+java_caller = "e.a:(F)F"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+adaptation = { reason = "The port's immutable validated sine tables make the guarded array-failure diagnostic unreachable; all float results are oracle-compared.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "PlayerNameScreen.activate -> Throwable.printStackTrace"
+java_caller = "t.a:(B)Z"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "Session::persist_profile_requests_if_requested"
+callee = "eprintln!(\"stalker-linux: deleteRecordStore(qpmrsp): {error:?}\")"
+
+[[edge]]
+semantic = "ResourceManager.<clinit> -> Throwable.printStackTrace"
+java_caller = "s.<clinit>:()V"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+adaptation = { reason = "A missing splash leaves the same null image slot; Rust omits the class-initializer IOException stack trace.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "ResourceManager.loadGame -> Throwable.printStackTrace"
+java_caller = "s.e:()V"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "Session::load_game_record"
+callee = "eprintln!(\"stalker-linux: ResourceManager.loadGame: {error:?}\")"
+
+[[edge]]
+semantic = "ResourceManager.loadSettings -> Throwable.printStackTrace"
+java_caller = "s.d:()V"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+adaptation = { reason = "The storage adapter preserves the swallowed RecordStoreException and open-handle behavior but omits the retail stack trace.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "ResourceManager.replaceRecordStore -> Throwable.printStackTrace"
+java_caller = "s.a:([BLjava/lang/String;)V"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-me/src/rms.rs"
+caller = "replace_record_store"
+callee = "eprintln!("
+
+[[edge]]
+semantic = "ResourceManager.saveGame -> Throwable.printStackTrace"
+java_caller = "s.c:()V"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+adaptation = { reason = "Writing and closing the owned Vec cannot raise Java's IOException; field order and exact bytes are independently oracle-locked.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "ResourceManager.savePlayerProfiles -> Throwable.printStackTrace"
+java_caller = "s.b:()V"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+adaptation = { reason = "Writing and closing the owned Vec cannot raise Java's IOException; profile de_reference/array failures still propagate at their original positions.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "SettingsScreen.keyPressed -> Throwable.printStackTrace"
+java_caller = "k.a:(I)V"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "Session::persist_profile_requests_if_requested"
+callee = "eprintln!(\"stalker-linux: deleteRecordStore(qpmrsp): {error:?}\")"
+
+[[edge]]
+semantic = "World.createRuntimeObject -> Throwable.printStackTrace"
+java_caller = "ah.a:(BBB)V"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object"
+callee = "World.createRuntimeObject: {error:?}"
+
+[[edge]]
+semantic = "World.drawWorld -> Throwable.printStackTrace"
+java_caller = "ah.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+adaptation = { reason = "The native draw recorder and owned reference rasterizer expose no Java Exception channel; draw-prefix retention remains covered by the frame fault model.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "World.releaseCurrentSublevelRuntime -> Throwable.printStackTrace"
+java_caller = "ah.m:()V"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs"
+caller = "release_current_sublevel_runtime"
+callee = "eprintln!(\"World.releaseCurrentSublevelRuntime: {error}\")"
+
+[[edge]]
+semantic = "World.updateCameraAndEndingCutscene -> Throwable.printStackTrace"
+java_caller = "ah.M:()V"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+adaptation = { reason = "The checked inner body is swallowed at the translated boundary and reported with a native error line rather than a Java-formatted stack trace.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "Z1MeshLoader.createSprite -> Throwable.printStackTrace"
+java_caller = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "create_sprite"
+callee = "Z1MeshLoader.createSprite: {error:?}"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadTexture2D -> Throwable.printStackTrace"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Texture2D;"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/z1_mesh_loader.rs"
+caller = "load_texture_2d"
+callee = "Z1MeshLoader.loadTexture2D: {error:?}"
+
+[[edge]]
+semantic = "Z1MeshLoader.loadZ1Mesh -> Throwable.printStackTrace"
+java_caller = "ac.a:(Ljava/lang/String;)Ljavax/microedition/m3g/Mesh;"
+java_callee = "java/lang/Throwable.printStackTrace:()V"
+adaptation = { reason = "The guarded post-construction appearance/texture binding uses matching owned vectors and cannot raise a Java host exception; texture-load failures retain their own logged catch.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "DebugScreen.keyPressed -> PrintStream.println"
+java_caller = "o.a:(I)V"
+java_callee = "java/io/PrintStream.println:(Ljava/lang/String;)V"
+adaptation = { reason = "Rust omits the retail debug-screen chatter while preserving the destructive RMS branch and all repaint/selection behavior.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "ResourceManager.loadGame -> PrintStream.println"
+java_caller = "s.e:()V"
+java_callee = "java/io/PrintStream.println:(Ljava/lang/String;)V"
+adaptation = { reason = "Rust omits the LOADING RS/RS LOADED stdout banners; the latter's success-only control position is still represented by close and return ordering.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "ResourceManager.loadSettings -> PrintStream.println"
+java_caller = "s.d:()V"
+java_callee = "java/io/PrintStream.println:(Ljava/lang/String;)V"
+adaptation = { reason = "Rust omits the retail settings-load stdout diagnostics; assignments, sync, close and failures retain their audited order.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "ResourceManager.replaceRecordStore -> PrintStream.println"
+java_caller = "s.a:([BLjava/lang/String;)V"
+java_callee = "java/io/PrintStream.println:(Ljava/lang/String;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-me/src/rms.rs"
+caller = "replace_record_store"
+callee = "eprintln!("
+
+[[edge]]
+semantic = "ResourceManager.saveSettings -> PrintStream.println"
+java_caller = "s.a:()V"
+java_callee = "java/io/PrintStream.println:(Ljava/lang/String;)V"
+adaptation = { reason = "Rust omits the post-save settings stdout banner; the record replacement request remains synchronous and ordered first.", audit_classification = "adapted" }
+
+[[edge]]
+semantic = "World.createRuntimeObject -> PrintStream.println"
+java_caller = "ah.a:(BBB)V"
+java_callee = "java/io/PrintStream.println:(Ljava/lang/String;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "create_runtime_object"
+callee = "format!(\"Type= {}\""

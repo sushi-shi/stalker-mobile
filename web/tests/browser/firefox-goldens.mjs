@@ -1,0 +1,523 @@
+import { spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import { mkdtemp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, extname, join, resolve, sep } from "node:path";
+import { createServer as createTcpServer } from "node:net";
+
+const update = process.argv.includes("--update");
+const webRoot = resolve(import.meta.dirname, "../..");
+const distRoot = join(webRoot, "_dist");
+const baselineRoot = join(import.meta.dirname, "snapshots", "firefox-webgl2");
+const resource = "4ba85caf5d17b4fec48070fc18d19073ec8bcf13f4e3f3fa9ff2c471f7e0702c";
+const uazK750 = "0584ffd3b272773097d240d20c86ee32de1ed3be4e3aa441105e8998690ad62d";
+const uazK500 = "9d5e3311a633848651199ee77671d64e2a09505522545d1243a6acc86471be7b";
+const twoRoomLevel = "b0ad2a3f56dc9c62d8491716822784e10b1f80181473b3b7e3a5100915fdf7b3";
+const viewport = { width: 1280, height: 800 };
+const poses = [
+  { name: "room-z1-default", yawOffset: 0, pitch: 0.25 },
+  { name: "room-z1-quarter", yawOffset: Math.PI / 2, pitch: 0.1 },
+  { name: "room-z1-rear", yawOffset: Math.PI, pitch: 0.25 },
+  { name: "room-z1-low", yawOffset: Math.PI * 1.5, pitch: -0.45 },
+];
+const mimeTypes = new Map([
+  [".css", "text/css"], [".html", "text/html"], [".js", "text/javascript"],
+  [".json", "application/json"], [".png", "image/png"], [".svg", "image/svg+xml"],
+  [".wasm", "application/wasm"],
+]);
+
+const delay = (milliseconds) => new Promise((resolveDelay) => setTimeout(resolveDelay, milliseconds));
+
+async function freePort() {
+  return new Promise((resolvePort, reject) => {
+    const server = createTcpServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close((error) => error ? reject(error) : resolvePort(port));
+    });
+  });
+}
+
+async function startStaticServer() {
+  const server = createServer(async (request, response) => {
+    try {
+      const pathname = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
+      const relative = pathname.replace(/^\/+/, "");
+      let target = resolve(distRoot, relative);
+      if (!target.startsWith(`${distRoot}${sep}`) && target !== distRoot) {
+        response.writeHead(403).end();
+        return;
+      }
+      if (pathname.endsWith("/") || (await stat(target).catch(() => null))?.isDirectory()) {
+        target = join(target, "index.html");
+      }
+      const body = await readFile(target);
+      response.writeHead(200, { "content-type": mimeTypes.get(extname(target)) ?? "application/octet-stream" });
+      response.end(body);
+    } catch {
+      response.writeHead(404).end();
+    }
+  });
+  await new Promise((resolveListen, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolveListen);
+  });
+  return server;
+}
+
+async function webdriver(method, endpoint, body) {
+  const response = await fetch(endpoint, {
+    method,
+    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const payload = await response.json();
+  if (!response.ok || payload.value?.error) {
+    throw new Error(payload.value?.message ?? `WebDriver ${method} ${endpoint} failed`);
+  }
+  return payload.value;
+}
+
+async function waitFor(predicate, message, timeout = 30_000) {
+  const deadline = Date.now() + timeout;
+  let last;
+  while (Date.now() < deadline) {
+    last = await predicate();
+    if (last) return last;
+    await delay(100);
+  }
+  throw new Error(`${message}; last result: ${JSON.stringify(last)}`);
+}
+
+/// Refuse to compare goldens against a bundle that predates the renderer.
+///
+/// This harness serves a prebuilt `web/_dist`; it does not build one. So a
+/// renderer change that is never compiled into the bundle leaves this test
+/// reporting "matched 4 goldens" for code it never ran -- which was verified
+/// by gutting the rasteriser's lighting and watching this stay green. The
+/// staleness check is here rather than a `site-build` dependency so the target
+/// stays a fast canary, but it must now say so out loud instead of lying.
+async function assertBundleIsNotStale() {
+  const bundlePath = join(distRoot, "wasm", "stalker-web", "stalker_web_bg.wasm");
+  const bundle = await stat(bundlePath).catch(() => null);
+  if (!bundle) {
+    // Not "skip": a moved bundle would silently disable this check, which is
+    // the same class of failure it exists to catch.
+    throw new Error(`${bundlePath}: no wasm bundle; run \`just site-build\` first`);
+  }
+  const sources = [
+    join(webRoot, "..", "apps", "stalker-museum-wasm", "src"),
+    join(webRoot, "..", "crates", "stalker-gpu", "src"),
+    join(webRoot, "..", "crates", "stalker-scene", "src"),
+    join(webRoot, "..", "crates", "stalker-formats", "src"),
+  ];
+  let newest = 0;
+  let newestPath = "";
+  for (const root of sources) {
+    for (const file of await collectFiles(root)) {
+      const info = await stat(file);
+      if (info.mtimeMs > newest) {
+        newest = info.mtimeMs;
+        newestPath = file;
+      }
+    }
+  }
+  if (newest > bundle.mtimeMs) {
+    throw new Error(
+      `web/_dist is older than ${newestPath}; the goldens would be compared ` +
+      "against a bundle that predates the renderer. Run `just site-build` first.",
+    );
+  }
+}
+
+async function collectFiles(root) {
+  const { readdir } = await import("node:fs/promises");
+  const entries = await readdir(root, { withFileTypes: true });
+  const out = [];
+  for (const entry of entries) {
+    const full = join(root, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...(await collectFiles(full)));
+    } else {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+async function main() {
+  await assertBundleIsNotStale();
+  await stat(join(distRoot, "museum", resource, "index.html"));
+  const levelManifest = JSON.parse(await readFile(join(
+    distRoot,
+    "generated",
+    "derived",
+    twoRoomLevel,
+    "placement-set-0-v5.json",
+  ), "utf8"));
+  const destinationCamera = levelManifest.sections[1].viewpoints[0].camera;
+  const staticServer = await startStaticServer();
+  const staticPort = staticServer.address().port;
+  const driverPort = await freePort();
+  const driver = spawn(process.env.GECKODRIVER_EXECUTABLE_PATH ?? "geckodriver", ["--port", String(driverPort)], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let driverLog = "";
+  driver.stdout.on("data", (chunk) => { driverLog += chunk; });
+  driver.stderr.on("data", (chunk) => { driverLog += chunk; });
+  const driverBase = `http://127.0.0.1:${driverPort}`;
+  let sessionId;
+  const actualRoot = await mkdtemp(join(tmpdir(), "stalker-firefox-goldens-"));
+  try {
+    await waitFor(async () => fetch(`${driverBase}/status`).then((response) => response.ok).catch(() => false), "geckodriver did not start");
+    const created = await webdriver("POST", `${driverBase}/session`, {
+      capabilities: { alwaysMatch: {
+        browserName: "firefox",
+        "moz:firefoxOptions": {
+          binary: process.env.FIREFOX_EXECUTABLE_PATH,
+          args: ["-headless"],
+          prefs: {
+            "browser.cache.disk.enable": false,
+            "browser.cache.memory.enable": false,
+            "gfx.webrender.software": true,
+            "webgl.force-enabled": true,
+          },
+        },
+      } },
+    });
+    sessionId = created.sessionId;
+    const session = `${driverBase}/session/${sessionId}`;
+    await webdriver("POST", `${session}/window/rect`, { x: 0, y: 0, ...viewport });
+    await webdriver("POST", `${session}/url`, {
+      url: `http://127.0.0.1:${staticPort}/museum/${resource}/?textures=set-0&test=1`,
+    });
+    const ready = await waitFor(async () => {
+      const result = await webdriver("POST", `${session}/execute/sync`, {
+        script: "const host=document.querySelector('[data-rust-viewer]'); return {ready:host?.dataset.viewerReady==='true',error:host?.dataset.viewerError,backend:host?.dataset.rendererBackend};",
+        args: [],
+      });
+      if (result.error) throw new Error(`viewer initialization failed: ${result.error}`);
+      return result.ready ? result : false;
+    }, "viewer did not initialize");
+    if (ready.backend !== "webgl2") throw new Error(`expected webgl2, got ${ready.backend}`);
+    const baseState = await webdriver("POST", `${session}/execute/sync`, {
+      script: "document.querySelectorAll('.viewer-toolbar').forEach((toolbar)=>toolbar.style.visibility='hidden'); const viewer=window.__stalkerMuseumViewer; viewer.set_animation_playing(false); viewer.set_animation_time_ms(0); viewer.set_show_back_faces(true); return JSON.parse(viewer.camera_state_json());",
+      args: [],
+    });
+    const element = await webdriver("POST", `${session}/element`, { using: "css selector", value: "[data-rust-viewer] canvas" });
+    const elementId = element["element-6066-11e4-a52e-4f735466cecf"];
+    const failures = [];
+    for (const pose of poses) {
+      await webdriver("POST", `${session}/execute/async`, {
+        script: "const state=arguments[0],done=arguments[1]; const viewer=window.__stalkerMuseumViewer; viewer.set_camera_state_json(JSON.stringify(state)); requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(done)));",
+        args: [{ ...baseState, yaw: baseState.yaw + pose.yawOffset, pitch: pose.pitch }],
+      });
+      const png = await webdriver("GET", `${session}/element/${elementId}/screenshot`);
+      const actualPath = join(actualRoot, `${pose.name}.png`);
+      await writeFile(actualPath, Buffer.from(png, "base64"));
+      const baselinePath = join(baselineRoot, `${pose.name}.png`);
+      if (update) {
+        await mkdir(dirname(baselinePath), { recursive: true });
+        await writeFile(baselinePath, Buffer.from(png, "base64"));
+        continue;
+      }
+      if (!(await stat(baselinePath).catch(() => null))) {
+        failures.push(`${pose.name}: missing baseline (run with --update)`);
+        continue;
+      }
+      const differencePath = join(actualRoot, `${pose.name}.diff.png`);
+      const compared = spawnSync("magick", ["compare", "-metric", "AE", "-fuzz", "1%", baselinePath, actualPath, differencePath], { encoding: "utf8" });
+      const differingPixels = Number.parseInt((compared.stderr || compared.stdout).trim(), 10);
+      const dimensions = await webdriver("POST", `${session}/execute/sync`, {
+        script: "const canvas=document.querySelector('[data-rust-viewer] canvas'); return [canvas.clientWidth,canvas.clientHeight];",
+        args: [],
+      });
+      const allowedPixels = Math.ceil(dimensions[0] * dimensions[1] * 0.001);
+      if (!Number.isFinite(differingPixels) || differingPixels > allowedPixels) {
+        failures.push(`${pose.name}: ${differingPixels} pixels differ (allowed ${allowedPixels}); see ${differencePath}`);
+      }
+    }
+    await webdriver("POST", `${session}/url`, {
+      url: `http://127.0.0.1:${staticPort}/museum/${uazK750}/?test=1`,
+    });
+    await waitFor(async () => webdriver("POST", `${session}/execute/sync`, {
+      script: "return document.querySelector('[data-rust-viewer]')?.dataset.viewerReady==='true';",
+      args: [],
+    }), "UAZ viewer did not initialize");
+    const beforeBuildSwitch = await webdriver("POST", `${session}/execute/sync`, {
+      script: "const viewer=window.__stalkerMuseumViewer,state=JSON.parse(viewer.camera_state_json()); state.yaw+=0.42; state.pitch=-0.31; viewer.set_camera_state_json(JSON.stringify(state)); const model=document.querySelector('[data-model-version]'); const build=document.querySelector('[data-museum-build]'); if(model.options.length!==2||document.querySelectorAll('[data-model-version-link]').length!==2||build.options.length!==47) throw new Error('version/build controls are incomplete'); build.value='Stalker_SEK500.jar'; build.dispatchEvent(new Event('change',{bubbles:true})); return JSON.parse(viewer.camera_state_json());",
+      args: [],
+    });
+    const afterBuildSwitch = await waitFor(async () => {
+      const result = await webdriver("POST", `${session}/execute/sync`, {
+        script: "const host=document.querySelector('[data-rust-viewer]'); if(!location.pathname.includes(arguments[0])||host?.dataset.viewerReady!=='true'||!window.__stalkerMuseumViewer)return null; return {state:JSON.parse(window.__stalkerMuseumViewer.camera_state_json()),build:document.querySelector('[data-museum-build]').value,previous:document.querySelector('[data-museum-previous]').href,next:document.querySelector('[data-museum-next]').href};",
+        args: [uazK500],
+      });
+      return result || false;
+    }, "museum build lens did not route to the SEK500 UAZ");
+    for (const field of ["yaw", "pitch", "distance"]) {
+      if (Math.abs(beforeBuildSwitch[field] - afterBuildSwitch.state[field]) > 1e-5) {
+        throw new Error(`museum build switch changed camera ${field}`);
+      }
+    }
+    if (
+      afterBuildSwitch.build !== "Stalker_SEK500.jar"
+      || !afterBuildSwitch.previous.includes("build=Stalker_SEK500.jar")
+      || !afterBuildSwitch.next.includes("build=Stalker_SEK500.jar")
+    ) throw new Error("museum build lens did not scope exhibit navigation");
+    await webdriver("POST", `${session}/url`, {
+      url: `http://127.0.0.1:${staticPort}/museum/${twoRoomLevel}/?view=3d&objects=set-0&test=1`,
+    });
+    await waitFor(async () => {
+      const result = await webdriver("POST", `${session}/execute/sync`, {
+        script: "const stage=document.querySelector('[data-level-scene-stage]'),loading=document.querySelector('[data-level-loading]'); return {ready:stage?.dataset.viewerReady==='true',error:loading?.textContent?.startsWith('viewer error:')?loading.textContent:null};",
+        args: [],
+      });
+      if (result.error) throw new Error(result.error);
+      return result.ready;
+    }, "two-room level viewer did not initialize", 60_000);
+    const initialSection = levelManifest.initial_section_index;
+    const initialViewpoint = levelManifest.initial_viewpoint_index;
+    const playerCamera = levelManifest.sections
+      .find((section) => section.index === initialSection)
+      ?.viewpoints.find((viewpoint) => viewpoint.index === initialViewpoint)?.camera;
+    const flyBefore = await webdriver("POST", `${session}/execute/sync`, {
+      script: "const viewer=window.__stalkerLevelViewer; viewer.set_animation_playing(false); viewer.set_animation_time_ms(0); const stage=document.querySelector('[data-level-scene-stage]'); return {state:JSON.parse(viewer.camera_state_json()),section:Number(stage.dataset.activeLevelSection),viewpoint:Number(stage.dataset.activeLevelViewpoint)};",
+      args: [],
+    });
+    if (
+      !playerCamera
+      || flyBefore.state.mode !== "fly"
+      || flyBefore.section !== initialSection
+      || flyBefore.viewpoint !== initialViewpoint
+      || !playerCamera.position.every((value, index) => Math.abs(value - flyBefore.state.position[index]) < 1e-5)
+      || Math.abs(playerCamera.yaw_degrees * Math.PI / 180 - flyBefore.state.yaw) >= 1e-5
+    ) throw new Error(`level did not start at the recovered player pose: ${JSON.stringify(flyBefore)}`);
+    const levelCanvas = await webdriver("POST", `${session}/element`, {
+      using: "css selector",
+      value: "[data-level-scene-stage] canvas",
+    });
+    const levelCanvasId = levelCanvas["element-6066-11e4-a52e-4f735466cecf"];
+    await webdriver("POST", `${session}/execute/async`, {
+      script: "const done=arguments[0]; requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(done)));",
+      args: [],
+    });
+    const levelPng = await webdriver("GET", `${session}/element/${levelCanvasId}/screenshot`);
+    const levelName = "level-l0-player-start";
+    const levelActualPath = join(actualRoot, `${levelName}.png`);
+    const levelBaselinePath = join(baselineRoot, `${levelName}.png`);
+    await writeFile(levelActualPath, Buffer.from(levelPng, "base64"));
+    if (update) {
+      await mkdir(dirname(levelBaselinePath), { recursive: true });
+      await writeFile(levelBaselinePath, Buffer.from(levelPng, "base64"));
+    } else if (!(await stat(levelBaselinePath).catch(() => null))) {
+      failures.push(`${levelName}: missing baseline (run with --update)`);
+    } else {
+      const levelDifferencePath = join(actualRoot, `${levelName}.diff.png`);
+      const compared = spawnSync("magick", ["compare", "-metric", "AE", "-fuzz", "1%", levelBaselinePath, levelActualPath, levelDifferencePath], { encoding: "utf8" });
+      const differingPixels = Number.parseInt((compared.stderr || compared.stdout).trim(), 10);
+      const levelDimensions = await webdriver("POST", `${session}/execute/sync`, {
+        script: "const canvas=document.querySelector('[data-level-scene-stage] canvas'); return [canvas.clientWidth,canvas.clientHeight];",
+        args: [],
+      });
+      const allowedPixels = Math.ceil(levelDimensions[0] * levelDimensions[1] * 0.001);
+      if (!Number.isFinite(differingPixels) || differingPixels > allowedPixels) {
+        failures.push(`${levelName}: ${differingPixels} pixels differ (allowed ${allowedPixels}); see ${levelDifferencePath}`);
+      }
+    }
+    await webdriver("POST", `${session}/actions`, { actions: [{
+      type: "pointer",
+      id: "fly-mouse",
+      parameters: { pointerType: "mouse" },
+      actions: [
+        { type: "pointerMove", duration: 0, origin: { "element-6066-11e4-a52e-4f735466cecf": levelCanvasId }, x: 100, y: 100 },
+        { type: "pointerDown", button: 0 },
+        { type: "pointerUp", button: 0 },
+      ],
+    }] });
+    const flyForward = await webdriver("POST", `${session}/execute/sync`, {
+      script: "const canvas=document.querySelector('[data-level-scene-stage] canvas'),state=JSON.parse(window.__stalkerLevelViewer.camera_state_json()); return {state,locked:document.pointerLockElement===canvas};",
+      args: [],
+    });
+    const cosine = Math.cos(flyBefore.state.pitch);
+    const forward = [
+      -Math.sin(flyBefore.state.yaw) * cosine,
+      -Math.cos(flyBefore.state.yaw) * cosine,
+      -Math.sin(flyBefore.state.pitch),
+    ];
+    const signedMovement = (before, after) => after.position
+      .map((value, index) => (value - before.position[index]) * forward[index])
+      .reduce((sum, value) => sum + value, 0);
+    if (!flyForward.locked || signedMovement(flyBefore.state, flyForward.state) <= 0) {
+      throw new Error(`trusted LMB did not capture/move fly camera: ${JSON.stringify(flyForward)}`);
+    }
+    // The first synthetic move after pointer lock engages reports movement
+    // relative to the pre-lock cursor position, so it can carry the wrong sign
+    // regardless of the direction requested. Discard one move, then measure the
+    // next -- the assertion below is unchanged and still fails if rightward
+    // motion turns the camera left.
+    await webdriver("POST", `${session}/actions`, { actions: [{
+      type: "pointer",
+      id: "fly-mouse",
+      parameters: { pointerType: "mouse" },
+      actions: [
+        { type: "pointerMove", duration: 0, origin: "pointer", x: 40, y: 0 },
+      ],
+    }] });
+    const flySettled = await webdriver("POST", `${session}/execute/sync`, {
+      script: "return JSON.parse(window.__stalkerLevelViewer.camera_state_json());",
+      args: [],
+    });
+    await webdriver("POST", `${session}/actions`, { actions: [{
+      type: "pointer",
+      id: "fly-mouse",
+      parameters: { pointerType: "mouse" },
+      actions: [
+        { type: "pointerMove", duration: 0, origin: "pointer", x: 40, y: 0 },
+      ],
+    }] });
+    const flyTurnedRight = await webdriver("POST", `${session}/execute/sync`, {
+      script: "return JSON.parse(window.__stalkerLevelViewer.camera_state_json());",
+      args: [],
+    });
+    if (flyTurnedRight.yaw <= flySettled.yaw) {
+      throw new Error(`rightward mouse motion inverted fly yaw: ${JSON.stringify(flyTurnedRight)}`);
+    }
+    await webdriver("POST", `${session}/actions`, { actions: [{
+      type: "pointer",
+      id: "fly-mouse",
+      parameters: { pointerType: "mouse" },
+      actions: [
+        { type: "pointerDown", button: 2 },
+        { type: "pointerUp", button: 2 },
+      ],
+    }] });
+    const flyBackward = await webdriver("POST", `${session}/execute/sync`, {
+      script: "return JSON.parse(window.__stalkerLevelViewer.camera_state_json());",
+      args: [],
+    });
+    if (signedMovement(flyForward.state, flyBackward) >= 0) {
+      throw new Error(`trusted RMB did not move fly camera backward: ${JSON.stringify(flyBackward)}`);
+    }
+    await webdriver("POST", `${session}/actions`, { actions: [{
+      type: "key",
+      id: "fly-keyboard",
+      actions: [
+        { type: "keyDown", value: "\uE00C" },
+        { type: "keyUp", value: "\uE00C" },
+      ],
+    }] });
+    const flyReleased = await waitFor(async () => webdriver("POST", `${session}/execute/sync`, {
+      script: "const state=JSON.parse(window.__stalkerLevelViewer.camera_state_json()); return document.pointerLockElement===null&&state.mode==='orbit' ? state : null;",
+      args: [],
+    }), "Escape did not release pointer lock and leave fly mode");
+    if (flyReleased.mode !== "orbit") throw new Error("Escape retained fly mode");
+    await webdriver("DELETE", `${session}/actions`).catch(() => {});
+    const beforeLevelBuildSwitch = await webdriver("POST", `${session}/execute/sync`, {
+      script: "const viewer=window.__stalkerLevelViewer,state=JSON.parse(viewer.camera_state_json()); state.mode='fly'; state.position=state.position.map((value,index)=>value+[0.4,-0.2,0.1][index]); state.yaw+=0.37; viewer.set_camera_state_json(JSON.stringify(state)); const selector=document.querySelector('[data-level-set]'); if(selector.options.length!==2)throw new Error('level build selector is incomplete'); selector.value='set-1'; selector.dispatchEvent(new Event('change',{bubbles:true})); return state;",
+      args: [],
+    });
+    const afterLevelBuildSwitch = await waitFor(async () => webdriver("POST", `${session}/execute/sync`, {
+      script: "const stage=document.querySelector('[data-level-scene-stage]'),viewer=window.__stalkerLevelViewer; if(new URL(location.href).searchParams.get('objects')!=='set-1'||stage?.dataset.viewerReady!=='true'||!viewer)return null; return JSON.parse(viewer.camera_state_json());",
+      args: [],
+    }), "level build switch did not restore the camera", 60_000);
+    if (
+      afterLevelBuildSwitch.mode !== "fly"
+      || !afterLevelBuildSwitch.position.every((value, index) => Math.abs(value - beforeLevelBuildSwitch.position[index]) < 1e-5)
+      || Math.abs(afterLevelBuildSwitch.yaw - beforeLevelBuildSwitch.yaw) >= 1e-5
+      || Math.abs(afterLevelBuildSwitch.pitch - beforeLevelBuildSwitch.pitch) >= 1e-5
+    ) throw new Error(`level build switch changed the camera: ${JSON.stringify(afterLevelBuildSwitch)}`);
+    const initialRoom = await webdriver("POST", `${session}/execute/sync`, {
+      script: "const viewer=window.__stalkerLevelViewer,selector=document.querySelector('[data-level-section]'),route=document.querySelector('[data-level-room-links] button'); const state={count:viewer.level_section_count(),section:viewer.level_section(),viewpoints0:viewer.level_viewpoint_count(0),viewpoints1:viewer.level_viewpoint_count(1),options:selector.querySelectorAll('option').length,routes:document.querySelectorAll('[data-level-room-links] button').length,label:route?.textContent}; window.__stalkerLevelViewerIdentity=viewer; viewer.set_show_back_faces(false); route.click(); return state;",
+      args: [],
+    });
+    if (
+      initialRoom.count !== 2
+      || initialRoom.section !== 0
+      || initialRoom.viewpoints0 !== 2
+      || initialRoom.viewpoints1 !== 1
+      || initialRoom.options !== 2
+      || initialRoom.routes !== 1
+      || !initialRoom.label.includes("entry 1")
+    ) throw new Error(`initial multi-room controls are incomplete: ${JSON.stringify(initialRoom)}`);
+    const switchedRoom = await waitFor(async () => webdriver("POST", `${session}/execute/sync`, {
+      script: "const viewer=window.__stalkerLevelViewer,stage=document.querySelector('[data-level-scene-stage]'); if(stage?.dataset.activeLevelSection!=='1')return null; const parameters=new URL(location.href).searchParams; return {same:viewer===window.__stalkerLevelViewerIdentity,section:viewer.level_section(),viewpoint:stage.dataset.activeLevelViewpoint,backFaces:viewer.show_back_faces(),query:parameters.get('section'),queryViewpoint:parameters.get('viewpoint'),routes:document.querySelectorAll('[data-level-room-links] button').length,camera:JSON.parse(viewer.camera_state_json())};",
+      args: [],
+    }), "room selector did not switch the resident level section");
+    const cameraPositionMatches = destinationCamera.position.every(
+      (value, index) => Math.abs(value - switchedRoom.camera.position[index]) < 1e-5,
+    );
+    const cameraYawMatches = Math.abs(
+      destinationCamera.yaw_degrees * Math.PI / 180 - switchedRoom.camera.yaw,
+    ) < 1e-5;
+    if (
+      !switchedRoom.same
+      || switchedRoom.section !== 1
+      || switchedRoom.viewpoint !== "0"
+      || switchedRoom.backFaces
+      || switchedRoom.query !== "1"
+      || switchedRoom.queryViewpoint !== "0"
+      || switchedRoom.routes !== 1
+      || !cameraPositionMatches
+      || !cameraYawMatches
+    ) throw new Error(`room switch reloaded or lost viewer state: ${JSON.stringify(switchedRoom)}`);
+    const dropdownRoom = await webdriver("POST", `${session}/execute/sync`, {
+      script: "const selector=document.querySelector('[data-level-section]'); selector.value='0'; selector.dispatchEvent(new Event('change',{bubbles:true})); const stage=document.querySelector('[data-level-scene-stage]'),parameters=new URL(location.href).searchParams; return {same:window.__stalkerLevelViewer===window.__stalkerLevelViewerIdentity,section:window.__stalkerLevelViewer.level_section(),viewpoint:stage.dataset.activeLevelViewpoint??null,query:parameters.get('section'),queryViewpoint:parameters.get('viewpoint')};",
+      args: [],
+    });
+    if (
+      !dropdownRoom.same
+      || dropdownRoom.section !== 0
+      || dropdownRoom.viewpoint !== null
+      || dropdownRoom.query !== "0"
+      || dropdownRoom.queryViewpoint !== null
+    ) throw new Error(`generic room selection retained stale portal state: ${JSON.stringify(dropdownRoom)}`);
+    await webdriver("POST", `${session}/url`, {
+      url: `http://127.0.0.1:${staticPort}/museum/${twoRoomLevel}/?view=3d&objects=set-0&section=1&viewpoint=0&test=1`,
+    });
+    const deepLinkedRoom = await waitFor(async () => webdriver("POST", `${session}/execute/sync`, {
+      script: "const viewer=window.__stalkerLevelViewer,stage=document.querySelector('[data-level-scene-stage]'),loading=document.querySelector('[data-level-loading]'); if(loading?.textContent?.startsWith('viewer error:'))throw new Error(loading.textContent); if(stage?.dataset.viewerReady!=='true'||!viewer)return null; return {section:viewer.level_section(),viewpoint:stage.dataset.activeLevelViewpoint,camera:JSON.parse(viewer.camera_state_json())};",
+      args: [],
+    }), "deep-linked portal viewpoint did not initialize", 60_000);
+    const deepLinkPositionMatches = destinationCamera.position.every(
+      (value, index) => Math.abs(value - deepLinkedRoom.camera.position[index]) < 1e-5,
+    );
+    const deepLinkYawMatches = Math.abs(
+      destinationCamera.yaw_degrees * Math.PI / 180 - deepLinkedRoom.camera.yaw,
+    ) < 1e-5;
+    if (
+      deepLinkedRoom.section !== 1
+      || deepLinkedRoom.viewpoint !== "0"
+      || !deepLinkPositionMatches
+      || !deepLinkYawMatches
+    ) throw new Error(`deep-linked portal camera is incorrect: ${JSON.stringify(deepLinkedRoom)}`);
+    if (update) {
+      await writeFile(join(baselineRoot, "manifest.json"), `${JSON.stringify({
+        resource,
+        browser: created.capabilities.browserVersion,
+        backend: ready.backend,
+        viewport,
+        device_pixel_ratio: 1,
+        alpha_fuzz: "1%",
+        maximum_differing_pixel_ratio: 0.001,
+        poses,
+      }, null, 2)}\n`);
+      console.log(`updated ${poses.length} Firefox/WebGL2 goldens in ${baselineRoot}`);
+    } else if (failures.length) {
+      throw new Error(`Firefox/WebGL2 golden mismatch:\n${failures.join("\n")}\nactual images: ${actualRoot}`);
+    } else {
+      console.log(`matched ${poses.length} Firefox/WebGL2 multi-angle goldens for Room1_00.z1`);
+    }
+  } finally {
+    if (sessionId) await webdriver("DELETE", `${driverBase}/session/${sessionId}`).catch(() => {});
+    driver.kill("SIGTERM");
+    staticServer.close();
+    if (driver.exitCode && driver.exitCode !== 0) process.stderr.write(driverLog);
+  }
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.stack : error);
+  process.exitCode = 1;
+});

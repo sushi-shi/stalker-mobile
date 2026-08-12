@@ -1,0 +1,51 @@
+# Route: menu-screens -- the 2D screens reachable from the main menu without
+# starting a game: SETTINGS, HELP, ABOUT and the EXIT confirmation.
+#
+# Soft keys are screen-specific. SETTINGS uses the **left** soft key for BACK
+# (`НАЗАД`) and the **right** for SELECT (`ВЫБОР`). InformationScreen uses
+# the **right** soft key for MENU; pressing SOFT1 there is a no-op.
+#
+# These are the cheapest states in the corpus and the ones the exact 2D
+# comparison bites hardest on: they are pure LCDUI, so a single wrong glyph,
+# clip or composite offset is a whole-frame failure.
+#
+# Cost: about 45 s.
+
+# The port models the two paints requested by LoadingScreen's constructor and
+# first render explicitly; the emulator performs both asynchronously during
+# the wall-clock wait.
+wait 6000 frames=5
+tap SOFT1 60 2000 frames=1 settle_frames=8
+
+# SETTINGS is one row right of NEW GAME.
+tap RIGHT 60 900 frames=1 settle_frames=40
+tap FIRE 60 1800 frames=1 settle_frames=30
+shot settings-open layer=2d
+tap DOWN 60 700 frames=1 settle_frames=12
+shot settings-vibration-row layer=2d
+tap SOFT2 60 900 frames=1 settle_frames=12
+shot settings-vibration-toggled layer=2d
+tap SOFT1 60 1500 frames=1 settle_frames=30
+shot settings-closed layer=2d
+
+# HELP, the next row right.
+tap RIGHT 60 900 frames=1 settle_frames=40
+tap FIRE 60 1800 frames=1 settle_frames=30
+shot help-open layer=2d
+tap DOWN 60 700 frames=1 settle_frames=12
+tap DOWN 60 700 frames=1 settle_frames=12
+shot help-scrolled layer=2d
+tap SOFT2 60 1500 frames=1 settle_frames=30
+
+# ABOUT, one further right.
+tap RIGHT 60 900 frames=1 settle_frames=40
+tap FIRE 60 1800 frames=1 settle_frames=30
+shot about-open layer=2d
+tap SOFT2 60 1500 frames=1 settle_frames=30
+
+# EXIT, two further right. The dialog is captured; it is never confirmed,
+# because confirming ends the MIDlet and the rest of the route with it.
+tap RIGHT 60 900 frames=1 settle_frames=40
+tap RIGHT 60 900 frames=1 settle_frames=40
+tap FIRE 60 1800 frames=1 settle_frames=30
+shot exit-confirmation layer=2d

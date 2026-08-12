@@ -1,0 +1,109 @@
+schema_version = 1
+
+# Weapon and damage audio policy (M3G lineage).
+#
+# The 20 M3G builds ship three different combat feedback policies, and in every
+# build the code matches the audio set the archive actually packages. This is
+# the same discipline as enemy-skins.toml: assets and bytecode agree, so nothing
+# is missing and nothing is unused.
+#
+# Two facts are recomputed from the catalogs for every build and decide the
+# tier, so this file cannot drift:
+#   * whether GameState.fireWeapon calls into the build's MMAPI audio class
+#   * whether its constant pool contains 4, the pistol's own track index
+#
+# The tiers are device policy. Each is complete across cz/en/ru, so language
+# plays no part. Nothing here is a fix, a regression, or a later revision: the
+# corpus is a simultaneous port matrix. See docs/VARIATION.md.
+#
+# Consequence for the port: SoundId in the canonical N70 tree names the
+# six-track set only. Twelve of the twenty M3G builds cannot use those names.
+
+[[policies]]
+id = "weapon-audio-pistol-distinct"
+classification = "device-policy"
+archive_count = 8
+audio_track_count = 6
+fires_audio = true
+pistol_has_own_track = true
+damage_vibration_millis = 100
+evidence = [
+  "fireWeapon initialises a local to track 1 and reassigns it to 4 only in the pistol case, then passes it to AudioManager.play",
+  "applyDamage plays track 1 and vibrates for 100 ms",
+  "Each of these builds packages exactly six audio resources, /0.mid plus /1-/5",
+  "Nokia 6111 packages its six tracks as MIDI where 6230i and N70 use AMR at the same indices",
+]
+archives = [
+  "Stalker_cz_nok6111.jar",
+  "Stalker_cz_nok6230i.jar",
+  "Stalker_cz_nokn70.jar",
+  "Stalker_en_nok6111.jar",
+  "Stalker_en_nok6230i.jar",
+  "Stalker_ru_nok6111.jar",
+  "Stalker_ru_nok6230i.jar",
+  "Stalker_ru_nokn70.jar",
+]
+
+[[policies]]
+id = "weapon-audio-single-track"
+classification = "device-policy"
+archive_count = 4
+fires_audio = true
+pistol_has_own_track = false
+damage_vibration_millis = 100
+evidence = [
+  "fireWeapon passes one constant track index to AudioManager.play for every weapon slot, with no per-slot reassignment",
+  "Nokia 6630 plays track 3 and packages twelve resources, carrying both AMR and MIDI at indices 1-4",
+  "Samsung Z140V plays track 1 and packages only three resources",
+  "applyDamage plays a track and vibrates for 100 ms",
+]
+archives = [
+  "Stalker_cz_nok6630_N3250.zip::Stalker_cz_nok6630.jar",
+  "Stalker_en_nok6630.jar",
+  "Stalker_ru_nok6630.jar",
+  "Stalker_ru_samz140v.jar",
+]
+
+[[policies]]
+id = "weapon-audio-silent"
+classification = "device-policy"
+archive_count = 8
+audio_track_count = 3
+fires_audio = false
+pistol_has_own_track = false
+damage_vibration_millis = 200
+evidence = [
+  "fireWeapon calls only randomInt and recordEnemyDefeat; it never reaches the audio class, so firing produces no sound",
+  "applyDamage is nine bytes shorter than in the other tiers because it has no play call at all, and vibrates for 200 ms rather than 100",
+  "Each of these builds packages exactly three audio resources, /0.mid plus /1.amr and /2.amr, so no firing or hit sample exists to play",
+  "The doubled vibration is the only combat feedback these builds emit",
+]
+archives = [
+  "Stalker_cz_nok7370.jar",
+  "Stalker_cz_noke50.zip::Stalker_cz_noke50.jar",
+  "Stalker_cz_noke60.zip::Stalker_cz_noke60.jar",
+  "Stalker_en_nok7370.jar",
+  "Stalker_ru_nok7370.jar",
+  "Stalker_ru_noke50.zip::Stalker_ru_noke50.jar",
+  "Stalker_ru_noke60.zip::Stalker_ru_noke60.jar",
+  "Stalker_ru_noke61.jar",
+]
+
+[notes]
+vibration_compensates_for_silence = """
+The correlation is exact across all 20 M3G builds: every build whose fireWeapon
+emits no sound also doubles the applyDamage vibration from 100 ms to 200 ms, and
+every build that emits sound keeps it at 100 ms. Three audio tracks alone do not
+force silence -- Samsung Z140V also ships three and still plays one of them on
+every shot -- so the silent tier is a deliberate pairing of no combat audio with
+stronger haptics, not a side effect of a small audio set.
+"""
+recoil_camera_is_a_separate_split = """
+Weapon feel varies along a second, differently-partitioned axis. The weapon
+recoil camera kick is a 6-degree rotation over 200 ms in 16 M3G builds, and in
+those builds it is skipped entirely while PlatformUtil.framesPerSecond is below
+10. The four Nokia 6630 and Samsung Z140V builds omit the animation from the
+recovered body altogether and only settle the camera when the 200 ms window
+expires, so firing never moves the view. That set is not the same as any audio
+tier, so the two must not be merged into one device profile.
+"""

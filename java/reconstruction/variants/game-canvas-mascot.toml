@@ -1,0 +1,15 @@
+schema_version = 1
+
+[owner]
+id = "game_canvas_mascot"
+internal_name = "b"
+lineages = ["custom-se"]
+canonical_archive = "Stalker_en_SerK300.jar"
+expected_builds = 9
+expected_methods_per_build = 9
+expected_distinct_method_shapes = 9
+common_exact_ordinals = [0, 1, 2, 3, 4, 5, 6, 7, 8]
+
+# Mascot GameCanvas has one normalized method shape at every ordinal across all
+# nine builds. It remains a separate renderer/input adapter rather than being
+# declared byte-identical to the M3G canvas.

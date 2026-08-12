@@ -1,0 +1,119 @@
+schema_version = 1
+
+# Localisation content policy.
+#
+# `_reference/localization/<lang>/` is a derived artifact and `_reference/` is
+# gitignored, so the provenance of those files lived nowhere. This records it:
+# which build's `d` pack each language directory was extracted from, and the
+# hash of every file that extraction produces.
+#
+# Measured while establishing this: within one language the decoded string
+# table is device-independent. Eight Russian and five Czech `d` packs decode to
+# byte-identical text tables; only the font atlases and sprite tables differ
+# between devices. English resolves to a single pack because only the 6630
+# family ships English at all.
+
+[[languages]]
+id = "en"
+source_archive = "Stalker_en_nok6630.jar"
+data_pack_sha256 = "fa7675ea072c163f7187c59a7ac5da712da9c56078b06bf7570ba54d555e1a54"
+equivalent_data_packs = 1
+evidence = [
+  "Extracting the `d` pack of Stalker_en_nok6630.jar reproduces every file in _reference/localization/en/ byte-identically",
+  "The English table is the only one decoded without placeholders and drives tools/java/generate_semantic_constants.py",
+]
+
+[[languages.files]]
+name = "font-0-glyphs.tsv"
+sha256 = "3c4724aa0f8c80a70260871ee784559d24b4430010adeebca99addd2c4316da9"
+size = 1516
+
+[[languages.files]]
+name = "font-0.png"
+sha256 = "6dce5c08ea4ac694b4f827b8dc869d232696b3120fc6d0866abcd671ab27b0ba"
+size = 491
+
+[[languages.files]]
+name = "font-1-glyphs.tsv"
+sha256 = "3c4724aa0f8c80a70260871ee784559d24b4430010adeebca99addd2c4316da9"
+size = 1516
+
+[[languages.files]]
+name = "font-1.png"
+sha256 = "17d6f622a9366e114a93a1f5903b266b498d26acd97579e728db3d67ba3e1af1"
+size = 491
+
+[[languages.files]]
+name = "text-glyphs.tsv"
+sha256 = "0f017630136c588faedabeb2d49f9c41b475e99995d3d898b1b045d3087df776"
+size = 104716
+
+[[languages]]
+id = "ru"
+source_archive = "Stalker_ru_nokn70.jar"
+data_pack_sha256 = "1aa9c0f94dd5681640ab77e2ad113f72dc396cd8592f6bbc512ff9a1db21de7c"
+equivalent_data_packs = 8
+evidence = [
+  "Extracting the `d` pack of Stalker_ru_nokn70.jar reproduces every file in _reference/localization/ru/ byte-identically",
+  "8 distinct `d` packs decode to this same string table, so the strings are device-independent within the language",
+]
+
+[[languages.files]]
+name = "font-0-glyphs.tsv"
+sha256 = "3c4724aa0f8c80a70260871ee784559d24b4430010adeebca99addd2c4316da9"
+size = 1516
+
+[[languages.files]]
+name = "font-0.png"
+sha256 = "6dce5c08ea4ac694b4f827b8dc869d232696b3120fc6d0866abcd671ab27b0ba"
+size = 491
+
+[[languages.files]]
+name = "font-1-glyphs.tsv"
+sha256 = "3c4724aa0f8c80a70260871ee784559d24b4430010adeebca99addd2c4316da9"
+size = 1516
+
+[[languages.files]]
+name = "font-1.png"
+sha256 = "17d6f622a9366e114a93a1f5903b266b498d26acd97579e728db3d67ba3e1af1"
+size = 491
+
+[[languages.files]]
+name = "text-glyphs.tsv"
+sha256 = "d9d1974902ddb8caa60bb5ea59d0e7270b6a43b785e34828cb031e9defbaf41e"
+size = 142982
+
+[[languages]]
+id = "cz"
+source_archive = "Stalker_cz_nokn70.jar"
+data_pack_sha256 = "25d532291b19ae62c479fbc2636f0562d5f46c033b68021190f0bf8ff8ba9791"
+equivalent_data_packs = 5
+evidence = [
+  "Extracting the `d` pack of Stalker_cz_nokn70.jar reproduces every file in _reference/localization/cz/ byte-identically",
+  "5 distinct `d` packs decode to this same string table, so the strings are device-independent within the language",
+]
+
+[[languages.files]]
+name = "font-0-glyphs.tsv"
+sha256 = "7e8b9832274cb4afbf6cff04cf09ec0686ab904bfc1b7699570ac6b08f3ee567"
+size = 1384
+
+[[languages.files]]
+name = "font-0.png"
+sha256 = "2be942c7fcb337e327fe7cf973306a8ef50edcace560b98496f2ed3da44e90ac"
+size = 491
+
+[[languages.files]]
+name = "font-1-glyphs.tsv"
+sha256 = "7e8b9832274cb4afbf6cff04cf09ec0686ab904bfc1b7699570ac6b08f3ee567"
+size = 1384
+
+[[languages.files]]
+name = "font-1.png"
+sha256 = "36282e81d05836842e349a1fb6c5d193ceb0a6e733800e64d97bc7883f33ada0"
+size = 491
+
+[[languages.files]]
+name = "text-glyphs.tsv"
+sha256 = "24bad29be4b9d4cc6e7c690dbd37992909904bae8cb695ae05abdbaa9caf1b63"
+size = 108544

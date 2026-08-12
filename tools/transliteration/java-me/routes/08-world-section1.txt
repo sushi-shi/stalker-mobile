@@ -1,0 +1,67 @@
+# Route: world-section1 -- the second place the corpus can reach.
+#
+# `/l0` has two sections and three viewpoints (see the level's own
+# `map-v1.json`): section 0 viewpoint 0 at (-5, 1.6, 7), section 0 viewpoint 1
+# at (2, 1.6, -13), and section 1 viewpoint 0 at (243, 1.6, 12). Section 0
+# viewpoint 1 is only ever passed *through*: `World.animateSublevelConnection`
+# walks the camera to it over a wall-clock-timed path and then loads section 1,
+# so it is never a resting pose. This route therefore covers the two poses that
+# exist: the player start and section 1 viewpoint 0.
+#
+# Until `freej2me-plus-node-composite-transform.patch` the emulator could not
+# render this at all. `Node.getTransformTo` accumulated only the `matrix`
+# component of each node's transform, so `Graphics3D.render(World)` always got an
+# identity camera pose. Section 1 sits at x = 243, far outside an origin camera's
+# frustum -- hence the "the transition fires and then the emulator renders no
+# world" signature. With the camera pose reaching the rasteriser, FIRE at the
+# player start moves the emulator to section 1 and it draws it.
+#
+# The port now follows FIRE through the recovered connection scan and reaches
+# section 1 as well. The former `port=unreachable` exemptions are removed. The
+# ground-only poses are stable but deliberately report `no-reference`: they
+# prove live reachability on both sides without pretending that a boundary-free
+# frame supports the structural metric. See docs/RENDERING_TESTS.md.
+#
+# Section 1 holds two live enemies, and that decides which poses can be captured
+# here at all. Their sprites and `Hud`'s 500 ms damage arc run on the wall clock,
+# and `acquireEnemyAim` snaps the yaw to whichever one is active, so a pose with
+# an enemy in frame is not byte-reproducible. The arrival view was measured
+# unstable in two of three capture runs -- 422 and 753 differing pixels, all of
+# them in the horizontal band the two enemies occupy -- and is deliberately NOT
+# a label: a shot that reproduces most of the time is worse than no shot, because
+# the ratchet would record it stable and then fail on the run where it flakes.
+#
+# Pitching to the bound first takes the enemies out of `enemyInsideAimBounds`,
+# which both stops the yaw snap and leaves only static ground in frame. Those
+# three poses reproduce byte for byte, measured across three independent capture
+# runs. They are ground-heavy, so the structural comparison reports them
+# `no-reference`; they prove both executables reach and draw a second place.
+#
+# Cost: about 110 s.
+
+wait 6000 frames=5
+tap SOFT1 60 1500 frames=1 settle_frames=8
+tap FIRE 60 2000 frames=1 settle_frames=30
+wait 62000 frames=400
+tap SOFT2 60 6000 frames=1 settle_frames=60
+shot section0-before-transition layer=3d
+
+# FIRE over the usable connection. On the emulator this is
+# `tryEnterAdjacentLevel` -> `World.tryEnterSublevelConnection(1)`: the camera
+# walks from viewpoint 0 to viewpoint 1 and section 1 is then loaded at its
+# viewpoint 0. The magazine stays at 12/12 because the weapon is never reached.
+tap FIRE 60 9000 frames=1 settle_frames=300
+
+hold DOWN ms=5000 frames=500
+release DOWN ms=2000 frames=20
+shot section1-pitch-down-bound layer=3d
+
+# Section 1 viewpoint 0 records yaw bounds of 44 and 51 degrees, so a long hold
+# saturates against `clampAimYaw` and the pose stops depending on the frame rate.
+hold RIGHT ms=5000 frames=500
+release RIGHT ms=2000 frames=20
+shot section1-yaw-right-bound layer=3d
+
+hold LEFT ms=9000 frames=900
+release LEFT ms=2000 frames=20
+shot section1-yaw-left-bound layer=3d

@@ -1,0 +1,187 @@
+scenario = "hud-dialogue-nested"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 17
+sequence_count = 2
+
+# The existing npc-dialogue scenario proves the live route into
+# Hud.drawDialogueScreen and its title/options children. This tranche closes
+# their direct Java call inventories, including the resource/font calls whose
+# failure is caught by GameplayScreen.updateAndRenderFrame.
+
+[[edge]]
+semantic = "Hud.drawDialogueOptions -> BitmapFont.drawWrappedText"
+java_caller = "x.m:()V"
+java_callee = "h.a:(IIIIILjavax/microedition/lcdui/Graphics;IILjava/util/Vector;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_options"
+callee = "bitmap_font::draw_wrapped_text("
+
+[[edge]]
+semantic = "Hud.drawDialogueOptions -> BitmapFont.fontHeight"
+java_caller = "x.m:()V"
+java_callee = "h.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_options"
+callee = "bitmap_font::font_height(font, font_index)"
+
+[[edge]]
+semantic = "Hud.drawDialogueOptions -> BitmapFont.wrapText"
+java_caller = "x.m:()V"
+java_callee = "h.a:(III)Ljava/util/Vector;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_options"
+callee = "bitmap_font::wrap_text("
+
+[[edge]]
+semantic = "Hud.drawDialogueScreen -> BitmapFont.drawText"
+java_caller = "x.n:()V"
+java_callee = "h.a:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_screen"
+callee = "bitmap_font::draw_text(font, calls, 0, speaker_text_id as i32, 15, label_y, 0)"
+
+[[edge]]
+semantic = "Hud.drawDialogueScreen -> Hud.currentDialogueSpeakerTextId"
+java_caller = "x.n:()V"
+java_callee = "x.a:()S"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_screen"
+callee = "current_dialogue_speaker_text_id(game_state)"
+
+[[edge]]
+semantic = "Hud.drawDialogueScreen -> Hud.drawSoftKeys"
+java_caller = "x.n:()V"
+java_callee = "x.a:(IIIZ)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_screen"
+callee = "draw_soft_keys("
+
+[[edge]]
+semantic = "Hud.drawDialogueScreen -> ResourceManager.compositePartBounds"
+java_caller = "x.n:()V"
+java_callee = "s.a:(III)[I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_screen"
+callee = "resource_manager::composite_part_bounds("
+
+[[edge]]
+semantic = "Hud.drawDialogueScreen -> ResourceManager.drawCompositeSprite"
+java_caller = "x.n:()V"
+java_callee = "s.a:(Ljavax/microedition/lcdui/Graphics;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_screen"
+callee = "resource_manager::draw_composite_sprite("
+
+[[edge]]
+semantic = "Hud.drawDialogueTitle -> BitmapFont.drawWrappedText"
+java_caller = "x.l:()V"
+java_callee = "h.a:(IIIIILjavax/microedition/lcdui/Graphics;IILjava/util/Vector;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_title"
+callee = "bitmap_font::draw_wrapped_text("
+
+[[edge]]
+semantic = "Hud.drawDialogueTitle -> BitmapFont.fontHeight"
+java_caller = "x.l:()V"
+java_callee = "h.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_title"
+callee = "bitmap_font::font_height(font, 0)"
+
+[[edge]]
+semantic = "Hud.drawDialogueTitle -> Hud.resetDialogueTitleScroll"
+java_caller = "x.l:()V"
+java_callee = "x.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_title"
+callee = "reset_dialogue_title_scroll(dialogue, clock)"
+
+[[edge]]
+semantic = "Hud.initializeDialogueTextCache -> BitmapFont.wrapText"
+java_caller = "x.c:()V"
+java_callee = "h.a:(III)Ljava/util/Vector;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "initialize_dialogue_text_cache"
+callee = "bitmap_font::wrap_text(font, text_id as i32, 150, 0)"
+
+[[edge]]
+semantic = "Hud.drawSoftKeys -> BitmapFont.drawText"
+java_caller = "x.a:(IIIZ)V"
+java_callee = "h.a:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_soft_keys"
+callee = "bitmap_font::draw_text("
+
+[[edge]]
+semantic = "Hud.drawSoftKeys -> GameState.isItemEquipped"
+java_caller = "x.a:(IIIZ)V"
+java_callee = "g.a:(S)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_soft_keys"
+callee = "crate::inventory::is_item_equipped("
+
+[[edge]]
+semantic = "Hud.drawSoftKeys -> ResourceManager.compositeHeight"
+java_caller = "x.a:(IIIZ)V"
+java_callee = "s.d:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_soft_keys"
+callee = "resource_manager::composite_height(resources, SOFT_KEY_BAR)"
+
+[[edge]]
+semantic = "Hud.drawSoftKeys -> ResourceManager.compositeWidth"
+java_caller = "x.a:(IIIZ)V"
+java_callee = "s.c:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_soft_keys"
+callee = "resource_manager::composite_width(resources, SOFT_KEY_BAR)"
+
+[[edge]]
+semantic = "Hud.drawSoftKeys -> ResourceManager.drawCompositeSprite"
+java_caller = "x.a:(IIIZ)V"
+java_callee = "s.a:(Ljavax/microedition/lcdui/Graphics;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_soft_keys"
+callee = "resource_manager::draw_composite_sprite("
+
+[[rust_sequence]]
+semantic = "Dialogue frame preserves panel, speaker resolution, optional radio bounds, label, soft keys, title, then options"
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_screen"
+callees = [
+  "resource_manager::draw_composite_sprite(",
+  "current_dialogue_speaker_text_id(game_state)",
+  "resource_manager::composite_part_bounds(",
+  "bitmap_font::draw_text(font, calls, 0, speaker_text_id as i32, 15, label_y, 0)",
+  "draw_soft_keys(",
+  "draw_dialogue_title(",
+  "draw_dialogue_options(",
+]
+
+[[rust_sequence]]
+semantic = "Each dialogue option wraps, publishes its cache entry, measures, then draws"
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_options"
+callees = [
+  "bitmap_font::wrap_text(",
+  "*java_array_mut(&mut dialogue.text_lines, text_id)? = Some(lines.clone())",
+  "bitmap_font::font_height(font, font_index)",
+  "bitmap_font::draw_wrapped_text(",
+]

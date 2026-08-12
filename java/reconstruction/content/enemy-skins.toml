@@ -1,0 +1,62 @@
+schema_version = 1
+
+# Enemy skin content policy (M3G lineage).
+#
+# The M3G builds ship one of two enemy art sets, and the code follows the
+# assets exactly: in all 20 builds the set of `p*.png` names referenced by
+# CharacterModelFactory equals the set actually packaged. There are no missing
+# and no unused skins anywhere in the lineage.
+#
+# This is a content decision, not a language or device one. Czech, English and
+# Russian builds appear in both tiers, and the Nokia 7370 ships a four-faction
+# Russian build alongside single-skin Czech and English builds for the same
+# handset. It is also not a screen-size decision: the tiers cut across every
+# canvas size in the lineage.
+#
+# Consequence for the port: EnemyVariant.bodyTextureName in the canonical N70
+# tree describes the four-faction tier only. Twelve of the twenty M3G builds
+# cannot use that mapping and draw every enemy with one texture.
+
+[[policies]]
+id = "enemy-skins-four-faction"
+classification = "content-policy"
+textures = ["pbandit.png", "pkiller.png", "psoldier.png", "pstalker.png"]
+archive_count = 8
+evidence = [
+  "CharacterModelFactory.applyEnemyBodyTexture selects the texture by enemy variant range",
+  "Each of these builds packages all four textures and references all four in bytecode",
+]
+archives = [
+  "Stalker_cz_nok6630_N3250.zip::Stalker_cz_nok6630.jar",
+  "Stalker_cz_nokn70.jar",
+  "Stalker_en_nok6630.jar",
+  "Stalker_ru_nok6630.jar",
+  "Stalker_ru_nok7370.jar",
+  "Stalker_ru_noke61.jar",
+  "Stalker_ru_nokn70.jar",
+  "Stalker_ru_samz140v.jar",
+]
+
+[[policies]]
+id = "enemy-skins-single"
+classification = "content-policy"
+textures = ["pstalker.png"]
+archive_count = 12
+evidence = [
+  "These builds package only pstalker.png and reference only pstalker.png in bytecode",
+  "Their CharacterModelFactory class shape differs from the four-faction builds",
+]
+archives = [
+  "Stalker_cz_nok6111.jar",
+  "Stalker_cz_nok6230i.jar",
+  "Stalker_cz_nok7370.jar",
+  "Stalker_cz_noke50.zip::Stalker_cz_noke50.jar",
+  "Stalker_cz_noke60.zip::Stalker_cz_noke60.jar",
+  "Stalker_en_nok6111.jar",
+  "Stalker_en_nok6230i.jar",
+  "Stalker_en_nok7370.jar",
+  "Stalker_ru_nok6111.jar",
+  "Stalker_ru_nok6230i.jar",
+  "Stalker_ru_noke50.zip::Stalker_ru_noke50.jar",
+  "Stalker_ru_noke60.zip::Stalker_ru_noke60.jar",
+]

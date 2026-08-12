@@ -1,0 +1,82 @@
+scenario = "final-internal-utilities"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 4
+sequence_count = 2
+forbidden_count = 2
+
+# The final four same-class bytecode edges. Timer reset and packed-PNG chunk
+# assembly have direct Rust calls. The two menu calls are explicit temporal
+# adaptations: Java burns one millisecond on the LCDUI event thread before
+# drawing, while the native presenter paces the completed frame with AutoVsync.
+# Neither render body reads time after the Java call, and the busy-wait retains
+# no game state, so preserving the spin itself would only block the native event
+# loop. Keep that absence checked and reported separately from direct paths.
+
+[[edge]]
+semantic = "IntervalTimer.reset -> IntervalTimer.poll"
+java_caller = "n.a:()V"
+java_callee = "n.a:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/interval_timer.rs"
+caller = "IntervalTimer::reset"
+callee = "self.poll(clock)"
+
+[[edge]]
+semantic = "MainMenuScreen.renderBackward -> MainMenuScreen.busyWaitMillis"
+java_caller = "y.d:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "y.a:(J)V"
+adaptation = { reason = "The one-millisecond state-free device busy-spin is replaced by native AutoVsync presentation pacing after the same draw; no later operation in this Java frame observes the wall clock.", evidence_file = "transliteration/apps/stalker-xlat-runner/src/host.rs", evidence_caller = "Presenter::new", evidence_token = "present_mode: wgpu::PresentMode::AutoVsync" }
+
+[[edge]]
+semantic = "MainMenuScreen.renderForward -> MainMenuScreen.busyWaitMillis"
+java_caller = "y.c:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "y.a:(J)V"
+adaptation = { reason = "The one-millisecond state-free device busy-spin is replaced by native AutoVsync presentation pacing after the same draw; no later operation in this Java frame observes the wall clock.", evidence_file = "transliteration/apps/stalker-xlat-runner/src/host.rs", evidence_caller = "Presenter::new", evidence_token = "present_mode: wgpu::PresentMode::AutoVsync" }
+
+[[edge]]
+semantic = "PlatformUtil.readPackedPngImage -> PlatformUtil.writePngChunk"
+java_caller = "e.a:()Ljavax/microedition/lcdui/Image;"
+java_callee = "e.a:(Ljava/io/DataInputStream;Ljava/io/DataOutputStream;I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "read_packed_png_image"
+callee = "write_png_chunk(input, &mut output, png::IHDR)?"
+
+[[rust_sequence]]
+semantic = "timer reset clears all three fields before its immediate arming poll"
+file = "transliteration/crates/stalker-game-xlat/src/interval_timer.rs"
+caller = "IntervalTimer::reset"
+callees = [
+  "self.expiration_count = 0",
+  "self.first_poll_pending = true",
+  "self.completed = false",
+  "self.poll(clock)",
+]
+
+[[rust_sequence]]
+semantic = "packed PNG reconstruction writes signature, four optional chunks, then fixed IEND"
+file = "transliteration/crates/stalker-game-xlat/src/platform_util.rs"
+caller = "read_packed_png_image"
+callees = [
+  "png::SIGNATURE_HIGH.to_be_bytes()",
+  "png::SIGNATURE_LOW.to_be_bytes()",
+  "write_png_chunk(input, &mut output, png::IHDR)?",
+  "write_png_chunk(input, &mut output, png::PLTE)?",
+  "write_png_chunk(input, &mut output, png::TRNS)?",
+  "write_png_chunk(input, &mut output, png::IDAT)?",
+  "0i32.to_be_bytes()",
+  "png::IEND.to_be_bytes()",
+  "png::IEND_CRC.to_be_bytes()",
+]
+
+[[forbidden_rust]]
+semantic = "forward menu rendering must not reintroduce an event-thread busy-spin"
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "MainMenuScreen::render_forward"
+callee = "busy_wait"
+
+[[forbidden_rust]]
+semantic = "backward menu rendering must not reintroduce an event-thread busy-spin"
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "MainMenuScreen::render_backward"
+callee = "busy_wait"

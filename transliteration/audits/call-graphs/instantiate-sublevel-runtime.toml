@@ -1,0 +1,135 @@
+scenario = "instantiate-sublevel-runtime"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 9
+sequence_count = 2
+
+# Every distinct direct call made by World.instantiateSublevelRuntime and its
+# nested loadCombatEffectSprites helper.  The ordered sequences are the
+# important part of this boundary: a set of reachable callees could not detect
+# the previously omitted counter call inside the helper, nor a counter moved
+# across one of the five object groups.
+
+[[edge]]
+semantic = "World.instantiateSublevelRuntime -> LoadingScreen.collectGarbageAndAdvanceWorldLoadCounter"
+java_caller = "ah.c:(I)V"
+java_callee = "u.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "instantiate_sublevel_runtime"
+callee = "collect_garbage_and_advance_world_load_counter(&mut hud.state.loading_step_count)"
+
+[[edge]]
+semantic = "World.instantiateSublevelRuntime -> World.loadCombatEffectSprites"
+java_caller = "ah.c:(I)V"
+java_callee = "ah.n:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "instantiate_sublevel_runtime"
+callee = "load_combat_effect_sprites(runtime, world, hud)"
+
+[[edge]]
+semantic = "World.instantiateSublevelRuntime -> World.createRuntimeObject"
+java_caller = "ah.c:(I)V"
+java_callee = "ah.a:(BBB)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "instantiate_sublevel_runtime"
+callee = "create_runtime_object("
+
+[[edge]]
+semantic = "World.instantiateSublevelRuntime -> Node.setRenderingEnable"
+java_caller = "ah.c:(I)V"
+java_callee = "javax/microedition/m3g/Node.setRenderingEnable:(Z)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "instantiate_sublevel_runtime"
+callee = "world.scene.set_rendering_enable(group, false)"
+
+[[edge]]
+semantic = "World.loadCombatEffectSprites -> Z1MeshLoader.createSprite"
+java_caller = "ah.n:()V"
+java_callee = "ac.a:(I)Ljavax/microedition/m3g/Sprite3D;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_combat_effect_sprites"
+callee = "create_sprite(runtime, world,"
+
+[[edge]]
+semantic = "World.loadCombatEffectSprites -> Transformable.setScale"
+java_caller = "ah.n:()V"
+java_callee = "javax/microedition/m3g/Transformable.setScale:(FFF)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_combat_effect_sprites"
+callee = "world.scene.set_scale(sprite, 0.6, 0.6, 0.6)"
+
+[[edge]]
+semantic = "World.loadCombatEffectSprites -> Group.addChild"
+java_caller = "ah.n:()V"
+java_callee = "javax/microedition/m3g/Group.addChild:(Ljavax/microedition/m3g/Node;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_combat_effect_sprites"
+callee = "world.scene.add_child(scene_world, sprite)"
+
+[[edge]]
+semantic = "World.loadCombatEffectSprites -> Node.setRenderingEnable"
+java_caller = "ah.n:()V"
+java_callee = "javax/microedition/m3g/Node.setRenderingEnable:(Z)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_combat_effect_sprites"
+callee = "world.scene.set_rendering_enable("
+
+[[edge]]
+semantic = "World.loadCombatEffectSprites -> LoadingScreen.collectGarbageAndAdvanceWorldLoadCounter"
+java_caller = "ah.n:()V"
+java_callee = "u.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_combat_effect_sprites"
+callee = "collect_garbage_and_advance_world_load_counter(&mut hud.state.loading_step_count)"
+
+[[rust_sequence]]
+semantic = "World.instantiateSublevelRuntime preserves five object-group loops and the counter control-flow layout"
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "instantiate_sublevel_runtime"
+callees = [
+  "collect_garbage_and_advance_world_load_counter(&mut hud.state.loading_step_count)",
+  "load_combat_effect_sprites(runtime, world, hud)",
+  "collect_garbage_and_advance_world_load_counter(&mut hud.state.loading_step_count)",
+  "create_runtime_object(",
+  "collect_garbage_and_advance_world_load_counter(&mut hud.state.loading_step_count)",
+  "create_runtime_object(",
+  "collect_garbage_and_advance_world_load_counter(&mut hud.state.loading_step_count)",
+  "world.scene.set_rendering_enable(group, false)",
+  "create_runtime_object(",
+  "collect_garbage_and_advance_world_load_counter(&mut hud.state.loading_step_count)",
+  "create_runtime_object(",
+  "collect_garbage_and_advance_world_load_counter(&mut hud.state.loading_step_count)",
+  "collect_garbage_and_advance_world_load_counter(&mut hud.state.loading_step_count)",
+  "collect_garbage_and_advance_world_load_counter(&mut hud.state.loading_step_count)",
+  "create_runtime_object(",
+]
+
+# The two final counters occur lexically in the light loop's exit arm, before
+# the loop body's create call below them. At runtime every light is created,
+# control returns to the condition, and only then does that exit pair run. The
+# state oracle and live 16-step transition assertion cover that executed order;
+# this sequence locks the source control-flow shape rather than pretending a
+# textual scanner can interpret the loop back-edge.
+
+[[rust_sequence]]
+semantic = "World.loadCombatEffectSprites creates or reuses both sprites around its one counter advance"
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_combat_effect_sprites"
+callees = [
+  "create_sprite(runtime, world, z1_format::SPRITE_BLOOD, None)",
+  "world.scene.set_scale(sprite, 0.6, 0.6, 0.6)",
+  "world.scene.add_child(scene_world, sprite)",
+  "world.scene.set_rendering_enable(marker, false)",
+  "collect_garbage_and_advance_world_load_counter(&mut hud.state.loading_step_count)",
+  "z1_format::SPRITE_MUZZLE_FLASH",
+  "world.scene.add_child(scene_world, sprite)",
+  "world.scene.set_rendering_enable(flash, false)",
+]

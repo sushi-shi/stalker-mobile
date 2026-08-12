@@ -1,0 +1,152 @@
+scenario = "profile-screens"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 15
+forbidden_count = 0
+
+# N70 constructs PlayerNameScreen and SaveSlotScreen, and GameCanvas preserves
+# virtual dispatch for them, but no recovered retail destination table installs
+# either object. These are therefore forced-screen roots in the oracle and
+# native behavioural test, not newly invented player-facing menu routes.
+
+[[edge]]
+semantic = "SaveSlotScreen.<init> -> ListMenuScreen.<init>"
+java_caller = "ag.<init>:()V"
+java_callee = "c.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "Runtime::new"
+callee = "ListMenuScreenState::new("
+
+[[edge]]
+semantic = "SaveSlotScreen.activate -> ListMenuScreen.activate"
+java_caller = "ag.a:(B)Z"
+java_callee = "c.a:(B)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "activate_list"
+callee = "list.activate_base("
+
+[[edge]]
+semantic = "SaveSlotScreen.renderItemRow -> BitmapFont.drawGlyphRange"
+java_caller = "ag.b:(I)V"
+java_callee = "h.a:(I[BIIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "render_item_row"
+callee = "bitmap_font::draw_glyph_range("
+
+[[edge]]
+semantic = "GameCanvas.keyPressed -> active Screen.keyPressed"
+java_caller = "b.keyPressed:(I)V"
+java_callee = "j.a:(I)V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "set_key"
+callee = "application::canvas_key_pressed("
+
+[[edge]]
+semantic = "GameCanvas.keyPressed virtual dispatch -> Screen.keyPressed (PlayerNameScreen raw-code body)"
+java_caller = "b.keyPressed:(I)V"
+java_callee = "j.a:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "canvas_key_pressed"
+callee = "player_name_key_pressed(runtime, code, clock)"
+
+[[edge]]
+semantic = "PlayerNameScreen.keyPressed -> Application.appendPlayerNameRecord"
+java_caller = "t.a:(I)V"
+java_callee = "Main.a:([BB)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "player_name_key_pressed"
+callee = "append_player_name_record(runtime, Some(&name), length)"
+
+[[edge]]
+semantic = "Application.appendPlayerNameRecord -> SaveSlotScreen.appendProfileName"
+java_caller = "Main.a:([BB)V"
+java_callee = "ag.a:([B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "append_player_name_record"
+callee = "append_profile_name(runtime, copied)"
+
+[[edge]]
+semantic = "PlayerNameScreen.keyPressed -> Application.showScreen"
+java_caller = "t.a:(I)V"
+java_callee = "Main.a:(Lj;B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "player_name_key_pressed"
+callee = "show_screen("
+
+[[edge]]
+semantic = "LoadingScreen.performSynchronousResourceAction -> ResourceManager.savePlayerProfiles"
+java_caller = "u.d:()V"
+java_callee = "s.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "perform_synchronous_resource_action"
+callee = "save_player_profiles(runtime)"
+
+[[edge]]
+semantic = "ResourceManager.savePlayerProfiles -> Application.getPlayerNameRecords"
+java_caller = "s.b:()V"
+java_callee = "Main.a:()[[B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "save_player_profiles"
+callee = "get_player_name_records(runtime)"
+
+[[edge]]
+semantic = "ResourceManager.savePlayerProfiles -> ResourceManager.replaceRecordStore(qppla)"
+java_caller = "s.b:()V"
+java_callee = "s.a:([BLjava/lang/String;)V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "apply_router_requests"
+callee = "self.persist_profile_requests_if_requested()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "persist_profile_requests_if_requested"
+callee = "replace_record_store(&mut self.storage, \"qppla\", &bytes)"
+
+[[edge]]
+semantic = "PlayerNameScreen.activate -> SaveSlotScreen.removeProfileAt"
+java_caller = "t.a:(B)Z"
+java_callee = "ag.a:(B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "activate_player_name"
+callee = "remove_profile_at(runtime, 0)"
+
+[[edge]]
+semantic = "SaveSlotScreen.keyPressed -> Application.showScreen"
+java_caller = "ag.a:(I)V"
+java_callee = "Main.a:(Lj;B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "canvas_key_pressed"
+callee = "save_slot_key_pressed(runtime, code, source, world, clock)"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "save_slot_key_pressed"
+callee = "show_screen("
+
+[[edge]]
+semantic = "SaveSlotScreen.keyPressed -> Application.requestRepaint"
+java_caller = "ag.a:(I)V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "save_slot_key_pressed"
+callee = "request_repaint(runtime)"
+
+[[edge]]
+semantic = "SaveSlotScreen.keyPressed -> ListMenuScreen.keyPressed"
+java_caller = "ag.a:(I)V"
+java_callee = "c.a:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "save_slot_key_pressed"
+callee = "list_key_pressed("

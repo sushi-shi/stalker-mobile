@@ -1,0 +1,60 @@
+# Route: world-poses -- the loaded /l0 world from its saturated aim bounds.
+#
+# Aiming is frame-rate dependent, so only saturated poses are comparable
+# ---------------------------------------------------------------------
+#
+# `GameState.handleGameplayInput` calls `World.rotateAim*` **once per rendered
+# frame** while a key is held, stepping 2 degrees, or 8 (10 for down) once
+# `InputState`'s 200 ms acceleration threshold has passed. The emulator runs
+# unlocked at roughly 330 fps and the port advances one frame per script step, so
+# an *intermediate* pose is a different angle on each side and is NOT comparable.
+# A pose that has saturated against `clampAimYaw`/`clampAimPitch` is: both
+# runtimes then hold exactly the recorded bound. Every hold below is an order of
+# magnitude longer than it needs to be for that.
+#
+# `/l0` section 0 has **no enemies at all** -- its four person-shaped figures are
+# `interactive` dialogue triggers, not `enemy` records -- so `acquireEnemyAim`
+# never fires here and nothing interrupts the sweep. Section 1, one transition
+# away in 08-world-section1, is where the enemies are.
+#
+# This corrects the earlier reading of these frames. Three of them used to be
+# declared `same-as` each other, on the evidence that holding RIGHT or UP after a
+# long LEFT hold produced a byte-identical emulator frame, and that was
+# attributed to an auto-aim lock. It was not: `Node.getTransformTo` returned an
+# identity camera pose, so *no* rotation could change *any* frame. With
+# freej2me-plus-node-composite-transform.patch applied the poses are visibly
+# different views, each reproducible across capture passes, and the port had
+# disagreed with the `same-as` claim all along.
+#
+# Cost: about 110 s.
+
+# Two explicit port paints model the constructor-requested repaint and
+# LoadingScreen's second splash paint. FreeJ2ME uses the 6000 ms duration and
+# paints asynchronously, so the extra `frames` unit is port-only.
+wait 6000 frames=5
+tap SOFT1 60 1500 frames=1 settle_frames=8
+tap FIRE 60 2000 frames=1 settle_frames=30
+wait 62000 frames=400
+tap SOFT2 60 6000 frames=1 settle_frames=60
+shot world-player-start layer=3d
+
+# `viewpointRecords[0][0]` records yaw bounds of 54 and 65 degrees; a long hold
+# reaches each of them.
+hold LEFT ms=1500 frames=150
+release LEFT ms=1200 frames=12
+shot world-aim-yaw-left-bound layer=3d
+
+hold RIGHT ms=2500 frames=250
+release RIGHT ms=1200 frames=12
+shot world-aim-yaw-right-bound layer=3d
+
+# Pitch, with the yaw still against its right bound. Up is sky and carries no
+# attributable texel, which the comparison reports as `no-reference` rather than
+# pretending to measure it; down is ground and is a real fourth view.
+hold UP ms=1500 frames=150
+release UP ms=1200 frames=12
+shot world-aim-pitch-up-bound layer=3d
+
+hold DOWN ms=2500 frames=250
+release DOWN ms=1200 frames=12
+shot world-aim-pitch-down-bound layer=3d

@@ -1,0 +1,86 @@
+schema_version = 1
+
+[owner]
+id = "resource_manager_mascot"
+internal_name = "u"
+lineage = "custom-se"
+canonical_archive = "Stalker_en_SerK300.jar"
+expected_builds = 9
+expected_method_occurrences = 225
+expected_distinct_signatures = 25
+expected_distinct_signature_shapes = 28
+common_exact_signatures = [
+  { obfuscated_name = "<clinit>", descriptor = "()V", semantic_name = "initializeStaticResources" },
+  { obfuscated_name = "<init>", descriptor = "()V", semantic_name = "constructor" },
+  { obfuscated_name = "a", descriptor = "()V", semantic_name = "saveSettings" },
+  { obfuscated_name = "a", descriptor = "(I)I", semantic_name = "spriteWidth" },
+  { obfuscated_name = "a", descriptor = "(I)V", semantic_name = "loadImage" },
+  { obfuscated_name = "a", descriptor = "(I)[B", semantic_name = "readBootstrapBytes" },
+  { obfuscated_name = "a", descriptor = "(I)[S", semantic_name = "readBootstrapShorts" },
+  { obfuscated_name = "a", descriptor = "(II)I", semantic_name = "compositePartX" },
+  { obfuscated_name = "a", descriptor = "(III)[I", semantic_name = "compositePartBounds" },
+  { obfuscated_name = "a", descriptor = "(Ljavax/microedition/lcdui/Graphics;III)V", semantic_name = "drawCompositeSprite" },
+  { obfuscated_name = "a", descriptor = "(Ljavax/microedition/lcdui/Graphics;IIII)V", semantic_name = "drawSprite" },
+  { obfuscated_name = "a", descriptor = "([BLjava/lang/String;)V", semantic_name = "replaceRecordStore" },
+  { obfuscated_name = "b", descriptor = "()V", semantic_name = "savePlayerProfiles" },
+  { obfuscated_name = "b", descriptor = "(I)I", semantic_name = "spriteHeight" },
+  { obfuscated_name = "b", descriptor = "(II)I", semantic_name = "compositePartY" },
+  { obfuscated_name = "c", descriptor = "()V", semantic_name = "saveGame" },
+  { obfuscated_name = "c", descriptor = "(I)I", semantic_name = "compositeWidth" },
+  { obfuscated_name = "d", descriptor = "()V", semantic_name = "loadSettings" },
+  { obfuscated_name = "d", descriptor = "(I)I", semantic_name = "compositeHeight" },
+  { obfuscated_name = "e", descriptor = "()V", semantic_name = "loadGame" },
+  { obfuscated_name = "f", descriptor = "()V", semantic_name = "loadInitialUiImages" },
+  { obfuscated_name = "g", descriptor = "()V", semantic_name = "loadInventoryUiImages" },
+  { obfuscated_name = "h", descriptor = "()V", semantic_name = "releaseUiImages" },
+  { obfuscated_name = "i", descriptor = "()V", semantic_name = "releaseTransientImage" },
+]
+common_exact_evidence = [
+  "All nine Mascot builds have the same 25-method set",
+  "Every method except readSpriteTables has one normalized bytecode shape across the complete lineage",
+]
+
+[[methods]]
+obfuscated_name = "a"
+descriptor = "(Ljava/io/DataInputStream;)V"
+semantic_name = "readSpriteTables"
+presence = "universal"
+archive_count = 9
+archives_sha256 = "cdb7f16df55bf13dde8be26a691611b567c47364fea45f65be5fcc94c01b78b2"
+evidence = ["Reads identical sprite/composite table schemas and applies one of four display-layout anchor policies"]
+
+[[methods.shapes]]
+shape_sha256 = "0be3f904e09351c6408427a0e06945bfebee89d0c58d967333d9c07fed8a59ac"
+semantic_name = "readSpriteTablesK500"
+classification = "device-policy"
+policy = "mascot-k500-sprite-layout"
+archive_count = 2
+archives_sha256 = "37864c252a061f6705550cf48576b6b35454090154ffe18f3a98bf5b406da196"
+evidence = ["K500 uses composite/layout indices 25, 2, and 14 and omits the six shared-screen anchor assignments"]
+
+[[methods.shapes]]
+shape_sha256 = "14b85a651750cb8115f26c9f025f807345a935ce1c7ab085f3e9ba2af68b08c2"
+semantic_name = "readSpriteTablesS700"
+classification = "device-policy"
+policy = "mascot-s700-sprite-layout"
+archive_count = 2
+archives_sha256 = "91cbd2e0670a7ac12832529cb0397d36d42f321dbade90a83bb93f40e4c14708"
+evidence = ["S700 derives six shared-screen anchors from composite 50 with nested part 10"]
+
+[[methods.shapes]]
+shape_sha256 = "14c834d4df581fd83a6d5ac70808a0947e1cec2faa3da7cd06115083c95bb529"
+semantic_name = "readSpriteTablesK300"
+classification = "device-policy"
+policy = "mascot-k300-sprite-layout"
+archive_count = 2
+archives_sha256 = "17958c31cdb64548cda27a93b3c0ed31d888175ad5c45bfc4ea37391043f3aa8"
+evidence = ["K300 uses composite/layout indices 27, 2, and 14 and omits the six shared-screen anchor assignments"]
+
+[[methods.shapes]]
+shape_sha256 = "32a6927a8f0caf8c40c75876d666f6a6f874aaf668e4c4984d3ede127c103b9b"
+semantic_name = "readSpriteTablesK700K750"
+classification = "device-policy"
+policy = "mascot-k700-k750-sprite-layout"
+archive_count = 3
+archives_sha256 = "a9d8b9906bff70a12508c16cf57680b22e2f2d8342ff3b4d1fd1546ac467e8dc"
+evidence = ["K700/K750 derives six shared-screen anchors from composite 50 with nested part 9"]

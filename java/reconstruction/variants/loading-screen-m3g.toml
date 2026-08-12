@@ -1,0 +1,143 @@
+schema_version = 1
+
+[owner]
+id = "loading_screen_m3g"
+internal_name = "u"
+lineages = ["m3g"]
+canonical_archive = "Stalker_ru_nokn70.jar"
+expected_builds = 20
+expected_methods_per_build = 10
+expected_distinct_method_shapes = 19
+common_exact_ordinals = [1, 2, 3, 5, 6, 7]
+
+[[methods]]
+ordinal = 0
+obfuscated_name = "<init>"
+descriptor = "(Ljavax/microedition/lcdui/Image;)V"
+semantic_name = "constructLoadingScreen"
+evidence = ["The constructor stores startup timing/state; the 6630/Z140 family adds fields for its staged memory probe"]
+
+[[methods.shapes]]
+shape_sha256 = "d177921c9a1c999463d3a07d24d0aa1c997dbff32feadd3779df8ce9163d864a"
+classification = "device-policy"
+policy = "6630-z140-memory-probe-state"
+archive_count = 4
+archives_sha256 = "48b15241d0874ffd160aa30dd933b57b6d24049f95dfa1f58219632443c592d6"
+evidence = ["Initializes staged-probe counter/flag/time/image state and a 25-unit progress counter in addition to the 3000 ms timer"]
+
+[[methods.shapes]]
+shape_sha256 = "d9a8b3b165e2ef4815f672253ba04cd59f0e3d97f26b203bd77d8ddccda986bd"
+classification = "device-policy"
+policy = "standard-splash-state"
+archive_count = 16
+archives_sha256 = "9bc82046661299b687b211787482b933b5cde4559db12d9a043a8bf326431ec5"
+evidence = ["Stores the supplied splash image and initializes only the 3000 ms minimum-splash timer"]
+
+[[methods]]
+ordinal = 4
+obfuscated_name = "a"
+descriptor = "(Ljavax/microedition/lcdui/Graphics;)V"
+semantic_name = "render"
+evidence = ["Renders startup/transition states; device families vary layout and whether startup first performs a memory probe"]
+
+[[methods.shapes]]
+shape_sha256 = "2727608003ae4d55dcca646bb103600183da82c019feffbb060825470fcadcdd"
+classification = "device-policy"
+policy = "e60-transition-layout"
+archive_count = 2
+archives_sha256 = "51545329c83e5f6bcfaef6fc0fd3e477e32456913d310a80d42cb6aa808aeedc"
+evidence = ["Uses the E60 transition label X offset of 35 rather than the standard 20"]
+
+[[methods.shapes]]
+shape_sha256 = "33cda10484aa3d6beb6a716d48e3a9eb55a5d9d26fa4cebff68f18ad50975141"
+classification = "device-policy"
+policy = "standard-synchronous-loading-render"
+archive_count = 14
+archives_sha256 = "63fad554a736eab3fb139a4c8984e205d1298ea23add1997f6ac01084a95702a"
+evidence = ["Draws the supplied splash for two paints and the standard centered transition label with X offset 20"]
+
+[[methods.shapes]]
+shape_sha256 = "454808558e85b98c5c01132c237c8ab5cf5857928030f0ae706da121767d8863"
+classification = "device-policy"
+policy = "6630-memory-probe-with-audio-preload"
+archive_count = 3
+archives_sha256 = "80ce9c8e4e139b4f895b7252c4a11089b1b8eb3c55cbcb184cbdc3871e90d6fc"
+evidence = ["Shows a localized warning, waits three seconds, probes a 375x375 image, aborts on failure, then loads /i0.png and preloads audio tracks 1 through 7"]
+
+[[methods.shapes]]
+shape_sha256 = "b16c235a674506bf29b748b21b7bfaad640a177a5975ead1ff0d52141519a523"
+classification = "device-policy"
+policy = "samsung-z140-memory-probe"
+archive_count = 1
+archives_sha256 = "26bfcf4b70c82c450fd5a2b3ef268181905743f572434df18e3efd04834d7f71"
+evidence = ["Runs the same localized 375x375 startup memory probe but omits the 6630 audio-track preload loop"]
+
+[[methods]]
+ordinal = 8
+obfuscated_name = "e"
+descriptor = "()V"
+semantic_name = "bootstrapResourcesAndScreens"
+evidence = ["Loads fonts/text/sprite tables, constructs screens, applies image/audio policy, waits for the splash deadline, and selects transient cleanup state"]
+
+[[methods.shapes]]
+shape_sha256 = "2200d5176b02329ff6098456133eccc4d6004f711222e40204e60a3e0fb66af5"
+classification = "device-policy"
+policy = "samsung-z140-bootstrap"
+archive_count = 1
+archives_sha256 = "26bfcf4b70c82c450fd5a2b3ef268181905743f572434df18e3efd04834d7f71"
+evidence = ["Uses ResourceManager slot g and explicitly initializes AudioManager after the Samsung probe"]
+
+[[methods.shapes]]
+shape_sha256 = "59512d9cc3cd87d2481844ee4c319b261f6d0ff367ea6b8a05268aab368479a4"
+classification = "device-policy"
+policy = "6630-bootstrap"
+archive_count = 3
+archives_sha256 = "80ce9c8e4e139b4f895b7252c4a11089b1b8eb3c55cbcb184cbdc3871e90d6fc"
+evidence = ["Uses ResourceManager slot g after render-side audio preloading and does not retain a constructor-owned splash image"]
+
+[[methods.shapes]]
+shape_sha256 = "5f15d66ca8d813674123a47e01764e98c0e01822f16dd370556e96214e51dec7"
+classification = "device-policy"
+policy = "standard-bootstrap"
+archive_count = 13
+archives_sha256 = "c7019e37519b6b2335f0b9b2467189095da1f5d4e365819bae84cdac9594c1d7"
+evidence = ["Uses ResourceManager slot f, waits for the deadline, and clears the constructor-owned splash image"]
+
+[[methods.shapes]]
+shape_sha256 = "7c271665008dcfb37212d8327c2970610ea0e924217eded13445b9196c1b62e2"
+classification = "device-policy"
+policy = "nokia-6111-bootstrap"
+archive_count = 3
+archives_sha256 = "be1b87d70a60cc846bd3886da3bd1d7a319462effe31af391598829dda9c8a86"
+evidence = ["Uses ResourceManager slot f, explicitly initializes AudioManager, waits for the deadline, and clears the splash image"]
+
+[[methods]]
+ordinal = 9
+obfuscated_name = "<clinit>"
+descriptor = "()V"
+semantic_name = "initializeLoadingRoutesAndProbeText"
+evidence = ["Initializes the identical 11-entry route/action tables; probe builds also initialize a font and localized warning lines"]
+
+[[methods.shapes]]
+shape_sha256 = "073d6fffbb28a8cbc97b6782a30d12cfea80c2ddeb06bd550c76af1f4dce5e0d"
+classification = "localization-policy"
+policy = "russian-memory-probe-copy"
+archive_count = 2
+archives_sha256 = "215756018c8f1ddd41d44301b822ad13d4e560a7a21eec49c25878cc601578dd"
+evidence = ["Adds the eight-line Russian low-memory warning and its system font to the common route/action tables"]
+
+[[methods.shapes]]
+shape_sha256 = "1b366edaa83dd6fcd3c979d964f8d4bd885d4ba44ad291547522fd0070a3dd80"
+classification = "localization-policy"
+policy = "english-czech-memory-probe-copy"
+archive_count = 2
+archives_sha256 = "e7c9bbe8f28cf98afd3151dc8feec98d7a0880dbb46edae7e101ade0487fd6df"
+evidence = ["Adds the five-line English low-memory warning and its system font to the common route/action tables"]
+
+[[methods.shapes]]
+shape_sha256 = "44992c770afb2a001d1f49dd6a94e1334e7b8e3a0b286b2af34b0b8a933008f0"
+classification = "device-policy"
+policy = "standard-loading-routes"
+archive_count = 16
+archives_sha256 = "9bc82046661299b687b211787482b933b5cde4559db12d9a043a8bf326431ec5"
+evidence = ["Initializes only the common screen-mode, resource-action, and return-context tables"]

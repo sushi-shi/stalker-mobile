@@ -1,0 +1,153 @@
+schema_version = 1
+
+[owner]
+id = "game_canvas_custom_low"
+internal_name = "a"
+lineage = "custom-low"
+canonical_archive = "Stalker_en_lgc1100.jar"
+expected_builds = 3
+expected_method_occurrences = 27
+expected_distinct_signatures = 9
+expected_distinct_signature_shapes = 14
+common_exact_signatures = [
+  { obfuscated_name = "<clinit>", descriptor = "()V", semantic_name = "initializeCanvasStatics" },
+  { obfuscated_name = "<init>", descriptor = "()V", semantic_name = "constructGameCanvas" },
+  { obfuscated_name = "hideNotify", descriptor = "()V", semantic_name = "hideNotify" },
+  { obfuscated_name = "showNotify", descriptor = "()V", semantic_name = "showNotify" },
+]
+common_exact_evidence = ["All three custom-low builds share construction plus synchronized hide/show lifecycle behavior"]
+
+[[methods]]
+obfuscated_name = "a"
+descriptor = "(I)I"
+semantic_name = "normalizeKeyCode"
+presence = "universal"
+archive_count = 3
+archives_sha256 = "dcb5fe916b90898a9c789c3599cd8a088ea9b4f1ccc473371971ea23c27fe4d8"
+evidence = ["Normalizes raw fire, soft-key, and direction codes for non-gameplay Screens"]
+
+[[methods.shapes]]
+shape_sha256 = "6aabe8446275e71a15f828fab778bf5aa9f59e940de12d02620402db156a02a7"
+semantic_name = "normalizeSgx620KeyCode"
+classification = "device-policy"
+policy = "sgx620-static-hardcoded-key-map"
+archive_count = 1
+archives_sha256 = "5d1f9f22c13738673d01439470dfb34ac00c44ce675014d27e112a28dc30ede2"
+evidence = ["Static SGX620 mapper hardcodes -7/-6 soft actions and -1/-2/-3/-4 directions, returning -1 for unknown codes"]
+
+[[methods.shapes]]
+shape_sha256 = "a989318ef97ee190121af55af0136ffd5ec7c3655133e633e52660f394c00fe8"
+semantic_name = "normalizeLgc1100KeyCode"
+classification = "device-policy"
+policy = "lgc1100-minus203-minus202-key-map"
+archive_count = 2
+archives_sha256 = "5182193b48219ad74912157332c5160b66379efb6bafc2674b4034340215ad1b"
+evidence = ["Maps -203/-202, raw fire, and numeric 5 while delegating other codes to Canvas"]
+
+[[methods]]
+obfuscated_name = "getGameAction"
+descriptor = "(I)I"
+semantic_name = "getGameAction"
+presence = "universal"
+archive_count = 3
+archives_sha256 = "dcb5fe916b90898a9c789c3599cd8a088ea9b4f1ccc473371971ea23c27fe4d8"
+evidence = ["Converts device raw codes to the internal direction/fire/soft-action numbers"]
+
+[[methods.shapes]]
+shape_sha256 = "1578396a32f8c5034d5949a98b16daa58807460c4918dfb1d5db870048b3d79e"
+semantic_name = "getSgx620GameAction"
+classification = "device-policy"
+policy = "sgx620-complete-hardcoded-action-map"
+archive_count = 1
+archives_sha256 = "5d1f9f22c13738673d01439470dfb34ac00c44ce675014d27e112a28dc30ede2"
+evidence = ["Hardcodes SGX620 soft keys, raw/numeric directions, and fire, returning -1 for unknown codes"]
+
+[[methods.shapes]]
+shape_sha256 = "1627dba1258239cd7f9e55f834b595433dbc8eeadc15dbf0b453b4267b4409ce"
+semantic_name = "getLgc1100GameAction"
+classification = "device-policy"
+policy = "lgc1100-minus203-minus202-actions"
+archive_count = 2
+archives_sha256 = "5182193b48219ad74912157332c5160b66379efb6bafc2674b4034340215ad1b"
+evidence = ["Maps -203/-202 to the two internal soft actions and delegates all other codes"]
+
+[[methods]]
+obfuscated_name = "keyPressed"
+descriptor = "(I)V"
+semantic_name = "keyPressed"
+presence = "universal"
+archive_count = 3
+archives_sha256 = "dcb5fe916b90898a9c789c3599cd8a088ea9b4f1ccc473371971ea23c27fe4d8"
+evidence = ["Honors the global input-delay deadline and routes keys by Screen role"]
+
+[[methods.shapes]]
+shape_sha256 = "095e26bc4ec2992bc43018030c04483924e57cc990d233addf37711ff8b0e2db"
+semantic_name = "keyPressedLgc1100"
+classification = "symbol-layout-adapter"
+policy = "lgc1100-screen-graph-and-instance-normalizer"
+archive_count = 2
+archives_sha256 = "5182193b48219ad74912157332c5160b66379efb6bafc2674b4034340215ad1b"
+evidence = ["Uses the LGC1100 h/w/v/r Screen graph and instance key normalizer"]
+
+[[methods.shapes]]
+shape_sha256 = "653302d5a0855dd21ed78b3048b24d1f8fdeda37be55c70fd42816f895c1b275"
+semantic_name = "keyPressedSgx620"
+classification = "symbol-layout-adapter"
+policy = "sgx620-screen-graph-and-static-normalizer"
+archive_count = 1
+archives_sha256 = "5d1f9f22c13738673d01439470dfb34ac00c44ce675014d27e112a28dc30ede2"
+evidence = ["Uses the SGX620 h/w/v/r Screen graph and invokes its static hardcoded normalizer"]
+
+[[methods]]
+obfuscated_name = "keyReleased"
+descriptor = "(I)V"
+semantic_name = "keyReleased"
+presence = "universal"
+archive_count = 3
+archives_sha256 = "dcb5fe916b90898a9c789c3599cd8a088ea9b4f1ccc473371971ea23c27fe4d8"
+evidence = ["Releases the gameplay input latch"]
+
+[[methods.shapes]]
+shape_sha256 = "34e6c9f94880f3784927c603e8067e465b0448fa6323b1b29ed420d0f34958c2"
+semantic_name = "keyReleasedLgc1100"
+classification = "common-semantic-with-policy"
+policy = "lgc1100-normalize-then-release"
+archive_count = 2
+archives_sha256 = "5182193b48219ad74912157332c5160b66379efb6bafc2674b4034340215ad1b"
+evidence = ["For gameplay, invokes normalization and discards its result before releasing the input latch"]
+
+[[methods.shapes]]
+shape_sha256 = "ee9d675ea6c6fef6055233c2cfe31660cb6c829991e21ebf6152833d2131ff0f"
+semantic_name = "keyReleasedSgx620"
+classification = "device-policy"
+policy = "sgx620-direct-gameplay-release"
+archive_count = 1
+archives_sha256 = "5d1f9f22c13738673d01439470dfb34ac00c44ce675014d27e112a28dc30ede2"
+evidence = ["Releases the gameplay input latch without calling the static normalizer"]
+
+[[methods]]
+obfuscated_name = "paint"
+descriptor = "(Ljavax/microedition/lcdui/Graphics;)V"
+semantic_name = "paint"
+presence = "universal"
+archive_count = 3
+archives_sha256 = "dcb5fe916b90898a9c789c3599cd8a088ea9b4f1ccc473371971ea23c27fe4d8"
+evidence = ["Publishes Graphics and renders the active Screen"]
+
+[[methods.shapes]]
+shape_sha256 = "6f7efec416effc51e655ddc92521e47eecdf3ed7b6a902b0c0d132b9cf72cc7a"
+semantic_name = "paintLgc1100"
+classification = "device-policy"
+policy = "lgc1100-preserve-graphics-font"
+archive_count = 2
+archives_sha256 = "5182193b48219ad74912157332c5160b66379efb6bafc2674b4034340215ad1b"
+evidence = ["Renders without first installing the shared UI font"]
+
+[[methods.shapes]]
+shape_sha256 = "ae8f42e1078369bc45e36e8aaff69cf8081e5e2a24431bb36e60e801c50982b2"
+semantic_name = "paintSgx620"
+classification = "device-policy"
+policy = "sgx620-install-shared-font-before-render"
+archive_count = 1
+archives_sha256 = "5d1f9f22c13738673d01439470dfb34ac00c44ce675014d27e112a28dc30ede2"
+evidence = ["Installs the shared UI font on Graphics before rendering"]

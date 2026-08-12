@@ -1,0 +1,908 @@
+scenario = "lcdui-graphics-primitives"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 69
+sequence_count = 0
+
+# Manual source comparison of every remaining Graphics primitive edge. The
+# first Rust hop is the translated caller's ordered draw-call emission. The
+# second is the production native replay operation, so a green manifest cannot
+# be obtained merely by recording a call that the presenter silently drops.
+# Both setStrokeStyle callers pass the Java SOLID constant (0); the replay's
+# explicit no-op is therefore exact for the complete N70 call set.
+
+[[edge]]
+semantic = "CharacterScreen.render -> Graphics.fillRect"
+java_caller = "m.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.fillRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_character"
+callee = "fillRect"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.fill_rect"
+
+[[edge]]
+semantic = "CharacterScreen.render -> Graphics.setClip"
+java_caller = "m.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_character"
+callee = "setClip"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "CharacterScreen.render -> Graphics.setColor"
+java_caller = "m.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_character"
+callee = "setColor"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "DebugScreen.render -> Graphics.drawRect"
+java_caller = "o.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.drawRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/debug_screen.rs"
+caller = "render"
+callee = "drawRect"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.draw_rect"
+
+[[edge]]
+semantic = "DebugScreen.render -> Graphics.setClip"
+java_caller = "o.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/debug_screen.rs"
+caller = "render"
+callee = "setClip"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "DebugScreen.render -> Graphics.setColor"
+java_caller = "o.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/debug_screen.rs"
+caller = "render"
+callee = "setColor"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "EquipmentScreen.render -> Graphics.setClip"
+java_caller = "l.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_equipment"
+callee = "setClip"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "Hud.drawBottomHud -> Graphics.fillRect"
+java_caller = "x.k:()V"
+java_callee = "javax/microedition/lcdui/Graphics.fillRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_bottom_hud"
+callee = "fillRect"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.fill_rect"
+
+[[edge]]
+semantic = "Hud.drawBottomHud -> Graphics.setColor"
+java_caller = "x.k:()V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_bottom_hud"
+callee = "setColor"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "Hud.drawDeathScreen -> Graphics.fillRect"
+java_caller = "x.s:()V"
+java_callee = "javax/microedition/lcdui/Graphics.fillRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_death_screen"
+callee = "fillRect"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.fill_rect"
+
+[[edge]]
+semantic = "Hud.drawDeathScreen -> Graphics.setClip"
+java_caller = "x.s:()V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_death_screen"
+callee = "setClip"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "Hud.drawDeathScreen -> Graphics.setColor"
+java_caller = "x.s:()V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_death_screen"
+callee = "setColor"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "Hud.drawDialogueOptions -> Graphics.setClip"
+java_caller = "x.m:()V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_options"
+callee = "setClip"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "Hud.drawDialogueScreen -> Graphics.fillRect"
+java_caller = "x.n:()V"
+java_callee = "javax/microedition/lcdui/Graphics.fillRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_screen"
+callee = "fillRect"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.fill_rect"
+
+[[edge]]
+semantic = "Hud.drawDialogueScreen -> Graphics.setColor"
+java_caller = "x.n:()V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_screen"
+callee = "setColor"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "Hud.drawDialogueTitle -> Graphics.setClip"
+java_caller = "x.l:()V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_title"
+callee = "setClip"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "Hud.drawHealthAndDamageOverlay -> Graphics.fillRect"
+java_caller = "x.a:(Z)V"
+java_callee = "javax/microedition/lcdui/Graphics.fillRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_health_and_damage_overlay"
+callee = "draw_meter_rows("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.fill_rect"
+
+[[edge]]
+semantic = "Hud.drawHealthAndDamageOverlay -> Graphics.setClip"
+java_caller = "x.a:(Z)V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_health_and_damage_overlay"
+callee = "setClip"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "Hud.drawHealthAndDamageOverlay -> Graphics.setColor"
+java_caller = "x.a:(Z)V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_health_and_damage_overlay"
+callee = "draw_meter_rows("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "Hud.drawLoadingScreen -> Graphics.fillRect"
+java_caller = "x.t:()V"
+java_callee = "javax/microedition/lcdui/Graphics.fillRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_loading_screen"
+callee = "fillRect"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.fill_rect"
+
+[[edge]]
+semantic = "Hud.drawLoadingScreen -> Graphics.setColor"
+java_caller = "x.t:()V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_loading_screen"
+callee = "setColor"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "Hud.drawMapTravelMarker -> Graphics.drawLine"
+java_caller = "x.p:()V"
+java_callee = "javax/microedition/lcdui/Graphics.drawLine:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_map_travel_marker"
+callee = "drawLine"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.draw_line"
+
+[[edge]]
+semantic = "Hud.drawMapTravelMarker -> Graphics.setColor"
+java_caller = "x.p:()V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_map_travel_marker"
+callee = "setColor"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "Hud.drawOpeningNarrative -> Graphics.fillRect"
+java_caller = "x.u:()V"
+java_callee = "javax/microedition/lcdui/Graphics.fillRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_opening_narrative"
+callee = "fillRect"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.fill_rect"
+
+[[edge]]
+semantic = "Hud.drawOpeningNarrative -> Graphics.setClip"
+java_caller = "x.u:()V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_opening_narrative"
+callee = "setClip"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "Hud.drawOpeningNarrative -> Graphics.setColor"
+java_caller = "x.u:()V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_opening_narrative"
+callee = "setColor"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "Hud.drawRadiationBar -> Graphics.fillRect"
+java_caller = "x.j:()V"
+java_callee = "javax/microedition/lcdui/Graphics.fillRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_radiation_bar"
+callee = "draw_meter_rows("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.fill_rect"
+
+[[edge]]
+semantic = "Hud.drawRadiationBar -> Graphics.setColor"
+java_caller = "x.j:()V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_radiation_bar"
+callee = "draw_meter_rows("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "Hud.drawToBeContinuedScreen -> Graphics.fillRect"
+java_caller = "x.r:()V"
+java_callee = "javax/microedition/lcdui/Graphics.fillRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_to_be_continued_screen"
+callee = "fillRect"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.fill_rect"
+
+[[edge]]
+semantic = "Hud.drawToBeContinuedScreen -> Graphics.setClip"
+java_caller = "x.r:()V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_to_be_continued_screen"
+callee = "setClip"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "Hud.drawToBeContinuedScreen -> Graphics.setColor"
+java_caller = "x.r:()V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_to_be_continued_screen"
+callee = "setColor"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "Hud.drawWorldMap -> Graphics.setClip"
+java_caller = "x.o:()V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_world_map_frame"
+callee = "setClip"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "Hud.drawWorldMap -> Graphics.setColor"
+java_caller = "x.o:()V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_world_map"
+callee = "setColor"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "InformationScreen.render -> Graphics.setClip"
+java_caller = "ab.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "InformationScreen::render"
+callee = "setClip"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "InformationScreen.render -> Graphics.setColor"
+java_caller = "ab.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "InformationScreen::render"
+callee = "setColor"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "InformationScreen.renderScrollbar -> Graphics.drawRect"
+java_caller = "ab.c:()V"
+java_callee = "javax/microedition/lcdui/Graphics.drawRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "render_scrollbar"
+callee = "drawRect"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.draw_rect"
+
+[[edge]]
+semantic = "InformationScreen.renderScrollbar -> Graphics.fillRect"
+java_caller = "ab.c:()V"
+java_callee = "javax/microedition/lcdui/Graphics.fillRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "render_scrollbar"
+callee = "fillRect"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.fill_rect"
+
+[[edge]]
+semantic = "InformationScreen.renderScrollbar -> Graphics.setColor"
+java_caller = "ab.c:()V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "render_scrollbar"
+callee = "setColor"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "InventoryController.render -> Graphics.fillRect"
+java_caller = "f.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.fillRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "InventoryScreens::render"
+callee = "fillRect"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.fill_rect"
+
+[[edge]]
+semantic = "InventoryController.render -> Graphics.setColor"
+java_caller = "f.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "InventoryScreens::render"
+callee = "setColor"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "ItemCarousel.drawEquippedItemOutline -> Graphics.drawRect"
+java_caller = "i.a:(Ljavax/microedition/lcdui/Graphics;I)V"
+java_callee = "javax/microedition/lcdui/Graphics.drawRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/item_carousel.rs"
+caller = "draw_equipped_item_outline"
+callee = "drawRect"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.draw_rect"
+
+[[edge]]
+semantic = "ItemCarousel.drawEquippedItemOutline -> Graphics.setClip"
+java_caller = "i.a:(Ljavax/microedition/lcdui/Graphics;I)V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/item_carousel.rs"
+caller = "draw_equipped_item_outline"
+callee = "setClip"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "ItemCarousel.drawEquippedItemOutline -> Graphics.setColor"
+java_caller = "i.a:(Ljavax/microedition/lcdui/Graphics;I)V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/item_carousel.rs"
+caller = "draw_equipped_item_outline"
+callee = "setColor"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "ItemCarousel.drawEquippedItemOutline -> Graphics.setStrokeStyle"
+java_caller = "i.a:(Ljavax/microedition/lcdui/Graphics;I)V"
+java_callee = "javax/microedition/lcdui/Graphics.setStrokeStyle:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/item_carousel.rs"
+caller = "draw_equipped_item_outline"
+callee = "setStrokeStyle 0"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "DrawCall::SetStrokeStyle(_) => {}"
+
+[[edge]]
+semantic = "ItemCarousel.drawEquippedItems -> Graphics.setClip"
+java_caller = "i.c:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/item_carousel.rs"
+caller = "draw_equipped_items"
+callee = "setClip"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "ItemCarousel.drawItems -> Graphics.setClip"
+java_caller = "i.d:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/item_carousel.rs"
+caller = "draw_items"
+callee = "setClip"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "ItemCarousel.drawSelectionOutline -> Graphics.drawRect"
+java_caller = "i.b:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.drawRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/item_carousel.rs"
+caller = "draw_selection_outline"
+callee = "drawRect"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.draw_rect"
+
+[[edge]]
+semantic = "ItemCarousel.drawSelectionOutline -> Graphics.setClip"
+java_caller = "i.b:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/item_carousel.rs"
+caller = "draw_selection_outline"
+callee = "setClip"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "ItemCarousel.drawSelectionOutline -> Graphics.setColor"
+java_caller = "i.b:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/item_carousel.rs"
+caller = "draw_selection_outline"
+callee = "setColor"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "ItemCarousel.drawSelectionOutline -> Graphics.setStrokeStyle"
+java_caller = "i.b:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setStrokeStyle:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/item_carousel.rs"
+caller = "draw_selection_outline"
+callee = "setStrokeStyle 0"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "DrawCall::SetStrokeStyle(_) => {}"
+
+[[edge]]
+semantic = "ItemCarousel.render -> Graphics.setClip"
+java_caller = "i.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/item_carousel.rs"
+caller = "render"
+callee = "setClip"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "ItemTransferScreen.render -> Graphics.setClip"
+java_caller = "w.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "setClip"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "LoadingScreen.render -> Graphics.fillRect"
+java_caller = "u.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.fillRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/loading_screen.rs"
+caller = "LoadingScreen::render"
+callee = "fillRect"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.fill_rect"
+
+[[edge]]
+semantic = "LoadingScreen.render -> Graphics.setColor"
+java_caller = "u.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/loading_screen.rs"
+caller = "LoadingScreen::render"
+callee = "setColor"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "MainMenuScreen.renderBackward -> Graphics.setClip"
+java_caller = "y.d:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render_backward"
+callee = "self.render_transition("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "MainMenuScreen.renderBackward -> Graphics.setColor"
+java_caller = "y.d:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render_backward"
+callee = "self.render_transition("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "MainMenuScreen.renderForward -> Graphics.setClip"
+java_caller = "y.c:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render_forward"
+callee = "self.render_transition("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "MainMenuScreen.renderForward -> Graphics.setColor"
+java_caller = "y.c:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render_forward"
+callee = "self.render_transition("
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "MainMenuScreen.renderStable -> Graphics.fillRect"
+java_caller = "y.b:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.fillRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render_stable"
+callee = "fillRect"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.fill_rect"
+
+[[edge]]
+semantic = "MainMenuScreen.renderStable -> Graphics.setColor"
+java_caller = "y.b:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/main_menu.rs"
+caller = "render_stable"
+callee = "setColor"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "PlayerNameScreen.render -> Graphics.drawRect"
+java_caller = "t.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.drawRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screen_state.rs"
+caller = "render_player_name"
+callee = "drawRect"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.draw_rect"
+
+[[edge]]
+semantic = "PlayerNameScreen.render -> Graphics.fillRect"
+java_caller = "t.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.fillRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screen_state.rs"
+caller = "render_player_name"
+callee = "fillRect"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.fill_rect"
+
+[[edge]]
+semantic = "PlayerNameScreen.render -> Graphics.setColor"
+java_caller = "t.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screen_state.rs"
+caller = "render_player_name"
+callee = "setColor"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_color"
+
+[[edge]]
+semantic = "ScrollableTextScreen.renderLocalizedText -> Graphics.setClip"
+java_caller = "d.a:(IIIZ)[I"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/scrollable_text.rs"
+caller = "render_localized_text"
+callee = "setClip"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "ScrollableTextScreen.renderWrappedBytes -> Graphics.setClip"
+java_caller = "d.a:(I[BIZ)[I"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/scrollable_text.rs"
+caller = "render_wrapped_bytes"
+callee = "setClip"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "TradeScreen.render -> Graphics.setClip"
+java_caller = "q.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "render_exchange"
+callee = "setClip"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/replay.rs"
+caller = "replay"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "World.fillWorldBackground -> Graphics.fillRect"
+java_caller = "ah.b:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.fillRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "fill_world_background"
+callee = "DrawWorldStep::FillRect {"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/frame.rs"
+caller = "render_frame_with_fault"
+callee = "graphics.fill_rect"
+
+[[edge]]
+semantic = "World.fillWorldBackground -> Graphics.setClip"
+java_caller = "ah.b:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "fill_world_background"
+callee = "DrawWorldStep::SetClip {"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/frame.rs"
+caller = "render_frame_with_fault"
+callee = "graphics.set_clip"
+
+[[edge]]
+semantic = "World.fillWorldBackground -> Graphics.setColor"
+java_caller = "ah.b:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_updates.rs"
+caller = "fill_world_background"
+callee = "DrawWorldStep::SetColor(world.background_color)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/frame.rs"
+caller = "render_frame_with_fault"
+callee = "graphics.set_color"

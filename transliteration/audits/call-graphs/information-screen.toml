@@ -1,0 +1,134 @@
+scenario = "information-screen"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 14
+forbidden_count = 0
+
+# Complete production-reachable internal call inventory for InformationScreen.
+# Calls crossing the screen/Application ownership seam are named at the live
+# dispatcher that consumes the screen's stack-only route and repaint result.
+
+[[edge]]
+semantic = "InformationScreen.activate -> FramedScreen.activate"
+java_caller = "ab.a:(B)Z"
+java_callee = "ad.a:(B)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "InformationScreen::activate"
+callee = "self.framed.activate(context)?"
+
+[[edge]]
+semantic = "InformationScreen.keyPressed -> Application.requestRepaint"
+java_caller = "ab.a:(I)V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "canvas_key_pressed"
+callee = "request_repaint(runtime)"
+
+[[edge]]
+semantic = "InformationScreen.keyPressed -> Application.showScreen"
+java_caller = "ab.a:(I)V"
+java_callee = "Main.a:(Lj;B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "canvas_key_pressed"
+callee = "show_screen(runtime, screen, next, clock)"
+
+[[edge]]
+semantic = "InformationScreen.keyPressed -> BitmapFont.fontHeight"
+java_caller = "ab.a:(I)V"
+java_callee = "h.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "InformationScreen::key_pressed"
+callee = "bitmap_font::font_height(font, 1)"
+
+[[edge]]
+semantic = "InformationScreen.render -> BitmapFont.drawWrappedText"
+java_caller = "ab.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.a:(IIIIILjavax/microedition/lcdui/Graphics;IILjava/util/Vector;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "InformationScreen::render"
+callee = "bitmap_font::draw_wrapped_text("
+
+[[edge]]
+semantic = "InformationScreen.render -> BitmapFont.wrapText"
+java_caller = "ab.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.a:(III)Ljava/util/Vector;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "InformationScreen::render"
+callee = "bitmap_font::wrap_text("
+
+[[edge]]
+semantic = "InformationScreen.render -> FramedScreen.render"
+java_caller = "ab.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "ad.a:(Ljavax/microedition/lcdui/Graphics;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "InformationScreen::render"
+callee = ".render(font, layout, resources, statics, image_label, calls)?"
+
+[[edge]]
+semantic = "InformationScreen.render -> InformationScreen.renderCredits"
+java_caller = "ab.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "ab.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "InformationScreen::render"
+callee = "render_credits(font, layout, statics, calls)"
+
+[[edge]]
+semantic = "InformationScreen.render -> InformationScreen.renderScrollbar"
+java_caller = "ab.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "ab.c:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "InformationScreen::render"
+callee = "self.render_scrollbar(font, resources, statics, calls)"
+
+[[edge]]
+semantic = "InformationScreen.renderCredits -> BitmapFont.drawText"
+java_caller = "ab.b:()V"
+java_callee = "h.a:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "render_credits"
+callee = "bitmap_font::draw_text("
+
+[[edge]]
+semantic = "InformationScreen.renderCredits -> BitmapFont.measureTextWithCellSpacing"
+java_caller = "ab.b:()V"
+java_callee = "h.b:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "render_credits"
+callee = "bitmap_font::measure_text_with_cell_spacing("
+
+[[edge]]
+semantic = "InformationScreen.renderScrollbar -> BitmapFont.fontHeight"
+java_caller = "ab.c:()V"
+java_callee = "h.a:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "InformationScreen::render_scrollbar"
+callee = "bitmap_font::font_height(font, 1)"
+
+[[edge]]
+semantic = "InformationScreen.renderScrollbar -> PlatformUtil.absInt"
+java_caller = "ab.c:()V"
+java_callee = "e.b:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "InformationScreen::render_scrollbar"
+callee = "platform_util::abs_int("
+
+[[edge]]
+semantic = "InformationScreen.renderScrollbar -> ResourceManager.compositePartBounds"
+java_caller = "ab.c:()V"
+java_callee = "s.a:(III)[I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "InformationScreen::render_scrollbar"
+callee = "resource_manager::composite_part_bounds("

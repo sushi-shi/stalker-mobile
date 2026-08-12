@@ -1,5 +1,7 @@
 node_modules/
-dist/
-public/generated/
-public/wasm/
+_dist/
+_public/generated/
+_public/wasm/
 .astro/
+_playwright-report/
+_test-results/

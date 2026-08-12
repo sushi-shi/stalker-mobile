@@ -1,0 +1,101 @@
+scenario = "world-parse-model"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 6
+sequence_count = 3
+
+# Remaining World parse/model calls. Java's openPackedPngStream both stores and
+# returns one DataInputStream. Rust's archive adapter returns the sole stream
+# directly because neither parse caller subsequently reads PlatformUtil's
+# static alias; this is a representation change, not a second resource path.
+# Both parsers preserve partial writes inside their Java catch boundaries.
+
+[[edge]]
+semantic = "World.ensureThirdPersonPlayerModel -> World.configureThirdPersonPlayerMaterials"
+java_caller = "ah.o:()V"
+java_callee = "ah.p:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "ensure_third_person_player_model"
+callee = "configure_third_person_player_materials(runtime, world)?"
+
+[[edge]]
+semantic = "World.loadObjectRegistry -> PlatformUtil.openPackedPngStream"
+java_caller = "ah.j:()V"
+java_callee = "e.b:(Ljava/lang/String;)Ljava/io/DataInputStream;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_object_registry"
+callee = "runtime.resources.open(\"/objects\")"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "load_object_registry"
+callee = "crate::world::load_object_registry(world, packed)"
+
+[[edge]]
+semantic = "World.loadObjectRegistry -> World.readLengthPrefixedString"
+java_caller = "ah.j:()V"
+java_callee = "ah.a:(Ljava/io/DataInputStream;)Ljava/lang/String;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world.rs"
+caller = "load_object_registry_inner"
+callee = "read_length_prefixed_string(&mut input)?"
+
+[[edge]]
+semantic = "World.parseLevel -> PlatformUtil.openPackedPngStream"
+java_caller = "ah.b:(I)V"
+java_callee = "e.b:(Ljava/lang/String;)Ljava/io/DataInputStream;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "parse_level"
+callee = "runtime.resources.open(&path)"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "parse_level"
+callee = "crate::world::parse_level(world, packed)"
+
+[[edge]]
+semantic = "World.parseLevel -> World.normalizeLevelCoordinates"
+java_caller = "ah.b:(I)V"
+java_callee = "ah.l:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world.rs"
+caller = "parse_level_inner"
+callee = "normalize_level_coordinates(level)?"
+
+[[edge]]
+semantic = "World.parseLevel -> World.deriveViewpointDestinations"
+java_caller = "ah.b:(I)V"
+java_callee = "ah.k:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/world.rs"
+caller = "parse_level_inner"
+callee = "derive_viewpoint_destinations(level)?"
+
+[[rust_sequence]]
+semantic = "level parsing normalizes coordinates before deriving compact destinations"
+file = "transliteration/crates/stalker-game-xlat/src/world.rs"
+caller = "parse_level_inner"
+callees = [
+  "normalize_level_coordinates(level)?",
+  "derive_viewpoint_destinations(level)?",
+]
+
+[[rust_sequence]]
+semantic = "object registry publishes loaded only after every entry field is consumed"
+file = "transliteration/crates/stalker-game-xlat/src/world.rs"
+caller = "load_object_registry_inner"
+callees = [
+  "read_length_prefixed_string(&mut input)?",
+  "input.read_int()? as f32 / limits::FIXED_POINT_SCALE",
+  "world.objects_loaded = true",
+]
+
+[[rust_sequence]]
+semantic = "third-person construction duplicates the enemy template, applies player materials, then publishes it to the scene"
+file = "transliteration/crates/stalker-game-xlat/src/world_runtime.rs"
+caller = "ensure_third_person_player_model"
+callees = [
+  "world.scene.duplicate(template)",
+  "configure_third_person_player_materials(runtime, world)?",
+  "world.scene.add_child(scene_world, group)",
+]

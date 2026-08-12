@@ -1,0 +1,80 @@
+scenario = "scrollable-text"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 8
+forbidden_count = 0
+
+# This graph locks the complete ScrollableTextScreen dispatcher spine. In
+# particular, render's unconditional repaint was absent from production while
+# helper-only tests were green; keeping that edge explicit prevents recurrence.
+
+[[edge]]
+semantic = "ScrollableTextScreen.render -> ScrollableTextScreen.renderHeaderText"
+java_caller = "d.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "d.a:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/scrollable_text.rs"
+caller = "ScrollableTextScreen::render"
+callee = "self.render_header_text("
+
+[[edge]]
+semantic = "ScrollableTextScreen.render -> ScrollableTextScreen.renderAttributeRows"
+java_caller = "d.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "d.a:([B)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/scrollable_text.rs"
+caller = "ScrollableTextScreen::render"
+callee = "self.render_attribute_rows("
+
+[[edge]]
+semantic = "ScrollableTextScreen.render -> ScrollableTextScreen.renderLocalizedText"
+java_caller = "d.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "d.a:(IIIZ)[I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/scrollable_text.rs"
+caller = "ScrollableTextScreen::render"
+callee = "self.render_localized_text("
+
+[[edge]]
+semantic = "ScrollableTextScreen.render -> ScrollableTextScreen.resetAutoScroll"
+java_caller = "d.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "d.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/scrollable_text.rs"
+caller = "ScrollableTextScreen::render"
+callee = "globals.reset_auto_scroll("
+
+[[edge]]
+semantic = "ScrollableTextScreen.render -> Application.requestRepaint"
+java_caller = "d.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/scrollable_text.rs"
+caller = "ScrollableTextScreen::render"
+callee = "crate::game_canvas::repaint(canvas)"
+
+[[edge]]
+semantic = "ScrollableTextScreen.renderWrappedBytes -> BitmapFont.fitEndIndex"
+java_caller = "d.a:(I[BIZ)[I"
+java_callee = "h.b:(I[BII)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/scrollable_text.rs"
+caller = "ScrollableTextScreen::render_wrapped_bytes"
+callee = "bitmap_font::fit_end_index("
+
+[[edge]]
+semantic = "ScrollableTextScreen.renderHeaderText -> BitmapFont.fitEndIndex"
+java_caller = "d.a:(II)I"
+java_callee = "h.b:(I[BII)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/scrollable_text.rs"
+caller = "ScrollableTextScreen::render_header_text"
+callee = "bitmap_font::fit_end_index("
+
+[[edge]]
+semantic = "ScrollableTextScreen.renderLocalizedText -> BitmapFont.wrapText"
+java_caller = "d.a:(IIIZ)[I"
+java_callee = "h.a:(III)Ljava/util/Vector;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/scrollable_text.rs"
+caller = "ScrollableTextScreen::render_localized_text"
+callee = "bitmap_font::wrap_text("

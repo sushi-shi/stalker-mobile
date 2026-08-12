@@ -1,0 +1,248 @@
+# Route: village interactions -- a fresh game clears the crash-site enemies,
+# backtracks for both overlapping pickups, talks to Botanist, then buys and
+# sells through the camp's basic merchant.
+#
+# This is the player-visible route missing from the earlier oracle suite. It
+# does not seed a save, select a speaker ID, assign aim angles, or enter a world
+# mode directly. Both runtimes receive ordinary keys through their Canvas input
+# path: NEW GAME, the complete opening narrative, the first portal, both live
+# enemies, map travel, Botanist's authored aim window, every dialogue node, and
+# the final return to gameplay.
+#
+# The Java reference renders hundreds of frames during a long key hold while
+# the deterministic port capture renders the explicit `frames=` count. Static
+# camera routes solve that by saturating at a bound. Combat cannot: the enemy
+# patrols out of its aim window between acquisition and FIRE. `java_frames=` is
+# therefore an opt-in release point measured in actual reference paints. It
+# changes no game state and injects the same MIDP press/release events; it makes
+# “sweep, acquire, fire on the next frame” independent of host speed.
+#
+# Cost: about 140 s in FreeJ2ME.
+
+wait 6000 frames=5
+tap SOFT1 60 1500 frames=1 settle_frames=8
+tap FIRE 60 2000 frames=1 settle_frames=30
+wait 62000 frames=400
+tap SOFT2 60 6000 frames=1 settle_frames=20
+
+# From this point the reference painter is gated. Every `java_frames` count is
+# released explicitly while FreeJ2ME's substituted clock advances by this
+# command's exact millisecond budget. This makes both RNG call order and timed
+# world-mode transitions comparable instead of trading one for the other.
+fps 20
+seed 1
+
+# The resting interaction ring enters /l0 section 1. Pitch down one frame into
+# the enemy-height window, sweep both yaw bounds, and fire immediately whenever
+# acquireEnemyAim arrests the sweep. Pistol accuracy is probabilistic, so the
+# sequence gives the first target six ordinary attempts.
+tap FIRE 60 9000 frames=1 settle_frames=180 java_frames=1 java_settle_frames=180
+wait 2000 frames=40 java_frames=40
+seed 1
+hold DOWN ms=4 frames=1 java_frames=1
+release DOWN ms=100 frames=2 java_frames=2
+
+hold LEFT ms=1000 frames=60 java_frames=60
+release LEFT ms=0 frames=0 java_frames=0
+hold RIGHT ms=2000 frames=60 java_frames=60
+release RIGHT ms=0 frames=0 java_frames=0
+tap FIRE 60 700 frames=1 settle_frames=14 java_frames=1 java_settle_frames=14
+hold LEFT ms=1000 frames=60 java_frames=60
+release LEFT ms=0 frames=0 java_frames=0
+hold RIGHT ms=2000 frames=60 java_frames=60
+release RIGHT ms=0 frames=0 java_frames=0
+tap FIRE 60 700 frames=1 settle_frames=14 java_frames=1 java_settle_frames=14
+hold LEFT ms=1000 frames=60 java_frames=60
+release LEFT ms=0 frames=0 java_frames=0
+hold RIGHT ms=2000 frames=60 java_frames=60
+release RIGHT ms=0 frames=0 java_frames=0
+tap FIRE 60 700 frames=1 settle_frames=14 java_frames=1 java_settle_frames=14
+hold LEFT ms=1000 frames=60 java_frames=60
+release LEFT ms=0 frames=0 java_frames=0
+hold RIGHT ms=2000 frames=60 java_frames=60
+release RIGHT ms=0 frames=0 java_frames=0
+tap FIRE 60 700 frames=1 settle_frames=14 java_frames=1 java_settle_frames=14
+hold LEFT ms=1000 frames=60 java_frames=60
+release LEFT ms=0 frames=0 java_frames=0
+hold RIGHT ms=2000 frames=60 java_frames=60
+release RIGHT ms=0 frames=0 java_frames=0
+tap FIRE 60 700 frames=1 settle_frames=14 java_frames=1 java_settle_frames=14
+hold LEFT ms=1000 frames=60 java_frames=60
+release LEFT ms=0 frames=0 java_frames=0
+hold RIGHT ms=2000 frames=60 java_frames=60
+release RIGHT ms=0 frames=0 java_frames=0
+tap FIRE 60 700 frames=1 settle_frames=14 java_frames=1 java_settle_frames=14
+
+# The other patrol is around yaw -23. Establish the authored -51 bound, then
+# take fourteen unaccelerated two-degree steps left and fire without a gap.
+hold RIGHT ms=500 frames=60 java_frames=60
+release RIGHT ms=0 frames=0 java_frames=0
+hold LEFT ms=40 frames=14 java_frames=14
+release LEFT ms=0 frames=0 java_frames=0
+tap FIRE 20 700 frames=1 settle_frames=14 java_frames=1 java_settle_frames=14
+hold RIGHT ms=500 frames=60 java_frames=60
+release RIGHT ms=0 frames=0 java_frames=0
+hold LEFT ms=40 frames=14 java_frames=14
+release LEFT ms=0 frames=0 java_frames=0
+tap FIRE 20 700 frames=1 settle_frames=14 java_frames=1 java_settle_frames=14
+hold RIGHT ms=500 frames=60 java_frames=60
+release RIGHT ms=0 frames=0 java_frames=0
+hold LEFT ms=40 frames=14 java_frames=14
+release LEFT ms=0 frames=0 java_frames=0
+tap FIRE 20 700 frames=1 settle_frames=14 java_frames=1 java_settle_frames=14
+hold RIGHT ms=500 frames=60 java_frames=60
+release RIGHT ms=0 frames=0 java_frames=0
+hold LEFT ms=40 frames=14 java_frames=14
+release LEFT ms=0 frames=0 java_frames=0
+tap FIRE 20 700 frames=1 settle_frames=14 java_frames=1 java_settle_frames=14
+hold RIGHT ms=500 frames=60 java_frames=60
+release RIGHT ms=0 frames=0 java_frames=0
+hold LEFT ms=40 frames=14 java_frames=14
+release LEFT ms=0 frames=0 java_frames=0
+tap FIRE 20 700 frames=1 settle_frames=14 java_frames=1 java_settle_frames=14
+hold RIGHT ms=500 frames=60 java_frames=60
+release RIGHT ms=0 frames=0 java_frames=0
+hold LEFT ms=40 frames=14 java_frames=14
+release LEFT ms=0 frames=0 java_frames=0
+tap FIRE 20 700 frames=1 settle_frames=14 java_frames=1 java_settle_frames=14
+
+# Promotion order is RNG-driven, so sweep the +27 patrol again rather than
+# assuming the -23 patrol was necessarily second.
+hold LEFT ms=1000 frames=60 java_frames=60
+release LEFT ms=0 frames=0 java_frames=0
+hold RIGHT ms=2000 frames=60 java_frames=60
+release RIGHT ms=0 frames=0 java_frames=0
+tap FIRE 60 700 frames=1 settle_frames=14 java_frames=1 java_settle_frames=14
+hold LEFT ms=1000 frames=60 java_frames=60
+release LEFT ms=0 frames=0 java_frames=0
+hold RIGHT ms=2000 frames=60 java_frames=60
+release RIGHT ms=0 frames=0 java_frames=0
+tap FIRE 60 700 frames=1 settle_frames=14 java_frames=1 java_settle_frames=14
+hold LEFT ms=1000 frames=60 java_frames=60
+release LEFT ms=0 frames=0 java_frames=0
+hold RIGHT ms=2000 frames=60 java_frames=60
+release RIGHT ms=0 frames=0 java_frames=0
+tap FIRE 60 700 frames=1 settle_frames=14 java_frames=1 java_settle_frames=14
+hold LEFT ms=1000 frames=60 java_frames=60
+release LEFT ms=0 frames=0 java_frames=0
+hold RIGHT ms=2000 frames=60 java_frames=60
+release RIGHT ms=0 frames=0 java_frames=0
+tap FIRE 60 700 frames=1 settle_frames=14 java_frames=1 java_settle_frames=14
+hold LEFT ms=1000 frames=60 java_frames=60
+release LEFT ms=0 frames=0 java_frames=0
+hold RIGHT ms=2000 frames=60 java_frames=60
+release RIGHT ms=0 frames=0 java_frames=0
+tap FIRE 60 700 frames=1 settle_frames=14 java_frames=1 java_settle_frames=14
+hold LEFT ms=1000 frames=60 java_frames=60
+release LEFT ms=0 frames=0 java_frames=0
+hold RIGHT ms=2000 frames=60 java_frames=60
+release RIGHT ms=0 frames=0 java_frames=0
+tap FIRE 60 700 frames=1 settle_frames=14 java_frames=1 java_settle_frames=14
+
+wait 1000 frames=20 java_frames=20
+expect location=0 section=1 mode=PLAYING map=true health=67 money=100 inventory=1 defeated=2 random=13473819006317
+shot dialogue-combat-finished layer=3d
+
+# Digit 0 traverses the occupied connection back to section 0. From this
+# destination viewpoint, direct MONEY_25 and the code-26 corpse overlap. Pitch
+# -2 selects both vertically, but the entity scan reaches MONEY_25 first at
+# yaw 0. Five LEFT frames then select the corpse at +9.32 degrees. Code 26
+# grants quest item 127 and MONEY_100 directly and clears its own trigger.
+tap NUM0 60 6000 frames=1 settle_frames=120 java_frames=1 java_settle_frames=120
+expect location=0 section=0 mode=PLAYING map=true health=67 money=100 inventory=1 defeated=0 random=13473819006317
+shot pickup-section0-return layer=3d
+hold DOWN ms=4 frames=1 java_frames=1
+release DOWN ms=500 frames=10 java_frames=10
+shot pickup-money-25-in-range layer=3d
+tap FIRE 20 500 frames=1 settle_frames=10 java_frames=1 java_settle_frames=10
+expect location=0 section=0 mode=PLAYING map=true health=67 money=125 inventory=1 defeated=0 random=13473819006317
+shot pickup-money-25 layer=3d
+hold LEFT ms=20 frames=5 java_frames=5
+release LEFT ms=0 frames=0 java_frames=0
+shot pickup-quest-award-in-range layer=3d
+tap FIRE 20 500 frames=1 settle_frames=10 java_frames=1 java_settle_frames=10
+expect location=0 section=0 mode=PLAYING map=true health=67 money=225 inventory=1 quest=127 defeated=0 random=13473819006317
+shot pickup-quest-awarded layer=3d
+
+# A repeat FIRE at the unchanged aim must remain in gameplay rather than award
+# another 100 credits. This proves the live interaction cleared trigger 26.
+tap FIRE 20 500 frames=1 settle_frames=10 java_frames=1 java_settle_frames=10
+expect location=0 section=0 mode=PLAYING map=true health=67 money=225 inventory=1 defeated=0 random=13473819006317
+shot pickup-consumed layer=3d
+
+tap SOFT2 60 500 frames=1 settle_frames=10 java_frames=1 java_settle_frames=10
+expect location=0 section=0 mode=WORLD_MAP map=true health=67 money=225 inventory=1 defeated=0 random=13473819006317
+shot dialogue-map-open layer=2d
+tap RIGHT 60 500 frames=1 settle_frames=10 java_frames=1 java_settle_frames=10
+shot dialogue-map-camp-selected layer=2d
+tap FIRE 60 10000 frames=1 settle_frames=200 java_frames=1 java_settle_frames=200
+expect location=1 section=0 mode=PLAYING map=true health=67 money=225 inventory=1 defeated=0 random=13473819006317
+shot dialogue-camp-arrival layer=3d
+
+# Camp viewpoint 0 has a +35 yaw bound. Botanist is at +28.34 with a +/-5
+# window: saturate left, step right once to +33, then pitch down to -2.
+hold LEFT ms=1000 frames=50 java_frames=50
+release LEFT ms=0 frames=0 java_frames=0
+hold RIGHT ms=4 frames=1 java_frames=1
+release RIGHT ms=0 frames=0 java_frames=0
+hold DOWN ms=4 frames=1 java_frames=1
+release DOWN ms=500 frames=10 java_frames=10
+shot dialogue-botanik-in-range layer=3d
+
+# Wonk/Botanist phase zero is four one-choice nodes. The fourth advance marks
+# the terminal pair; the fifth restores the previous PLAYING mode.
+tap FIRE 20 500 frames=1 settle_frames=10 java_frames=1 java_settle_frames=10
+expect location=1 section=0 mode=DIALOGUE map=true health=67 money=225 inventory=1 defeated=0 random=13473819006317
+shot dialogue-open layer=2d
+tap FIRE 20 500 frames=1 settle_frames=10 java_frames=1 java_settle_frames=10
+shot dialogue-node-1 layer=2d
+tap FIRE 20 500 frames=1 settle_frames=10 java_frames=1 java_settle_frames=10
+shot dialogue-node-2 layer=2d
+tap FIRE 20 500 frames=1 settle_frames=10 java_frames=1 java_settle_frames=10
+shot dialogue-node-3 layer=2d
+tap FIRE 20 500 frames=1 settle_frames=10 java_frames=1 java_settle_frames=10
+shot dialogue-terminal layer=2d
+tap FIRE 20 500 frames=1 settle_frames=10 java_frames=1 java_settle_frames=10
+expect location=1 section=0 mode=PLAYING map=true health=67 money=225 inventory=1 defeated=0 random=13473819006317
+shot dialogue-exit layer=3d
+
+# The basic merchant is interactive 3 at yaw +10.745 and accepts pitch -2.
+# Dialogue leaves the camera at +33/-2, so eleven ordinary RIGHT frames enter
+# the authored +/-5 degree yaw window. FIRE must reach the concrete
+# InventoryController -> TradeScreen route; no screen is installed directly.
+hold RIGHT ms=44 frames=11 java_frames=11
+release RIGHT ms=0 frames=0 java_frames=0
+shot merchant-in-range layer=3d
+tap FIRE 20 500 frames=1 settle_frames=10 java_frames=1 java_settle_frames=10
+expect location=1 section=0 mode=PLAYING map=true health=67 money=225 inventory=1 defeated=0 random=13473819006317
+shot trade-player-panel layer=2d
+
+# UP follows the linked carousel from the player's pistol to the merchant's
+# first item, a 100-credit field first-aid kit. Buying spends 100 of the crash-
+# site rewards and appends the kit after the pistol.
+tap UP 20 500 frames=1 settle_frames=10 java_frames=1 java_settle_frames=10
+shot trade-merchant-panel layer=2d
+tap FIRE 20 500 frames=1 settle_frames=10 java_frames=1 java_settle_frames=10
+expect location=1 section=0 mode=PLAYING map=true health=67 money=125 inventory=2 defeated=0 random=13473819006317
+shot trade-after-buy layer=2d
+
+# Return to the player strip, select the appended kit, and sell it for the
+# recovered integer-halved price. The count returns to one and balance to 175.
+tap UP 20 500 frames=1 settle_frames=10 java_frames=1 java_settle_frames=10
+tap RIGHT 20 500 frames=1 settle_frames=10 java_frames=1 java_settle_frames=10
+shot trade-bought-item-selected layer=2d
+tap FIRE 20 500 frames=1 settle_frames=10 java_frames=1 java_settle_frames=10
+expect location=1 section=0 mode=PLAYING map=true health=67 money=175 inventory=1 defeated=0 random=13473819006317
+shot trade-after-sell layer=2d
+
+# Right-soft returns through InventoryController to live gameplay. Merchant
+# triggers are reusable, so FIRE at the unchanged aim must open the same screen
+# again before the final exit.
+tap SOFT2 20 500 frames=1 settle_frames=10 java_frames=1 java_settle_frames=10
+expect location=1 section=0 mode=PLAYING map=true health=67 money=175 inventory=1 defeated=0 random=13473819006317
+shot trade-exit layer=3d
+tap FIRE 20 500 frames=1 settle_frames=10 java_frames=1 java_settle_frames=10
+shot trade-reopen layer=2d
+tap SOFT2 20 500 frames=1 settle_frames=10 java_frames=1 java_settle_frames=10
+expect location=1 section=0 mode=PLAYING map=true health=67 money=175 inventory=1 defeated=0 random=13473819006317
+shot trade-final-exit layer=3d

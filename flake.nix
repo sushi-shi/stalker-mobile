@@ -8,32 +8,96 @@
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/1559d3daa3ecc813a650b79375ea61b6741b8746";
 
   outputs =
-    { nixpkgs, ... }:
+    { self, nixpkgs, ... }:
     let
       systems = [
         "x86_64-linux"
         "aarch64-linux"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
+      runtimeLibraries =
+        pkgs: with pkgs; [
+          alsa-lib
+          libGL
+          libpulseaudio
+          libxkbcommon
+          udev
+          vulkan-loader
+          wayland
+          libx11
+          libxcursor
+          libxi
+          libxrandr
+        ];
+      stalkerLinux =
+        system:
+        let
+          pkgs = import nixpkgs { inherit system; };
+          libraries = runtimeLibraries pkgs;
+        in
+        pkgs.rustPlatform.buildRustPackage {
+          pname = "stalker-linux";
+          version = "0.1.0";
+          src = ./.;
+
+          cargoLock.lockFile = ./Cargo.lock;
+          cargoBuildFlags = [
+            "--package"
+            "stalker-linux"
+          ];
+          doCheck = false;
+
+          nativeBuildInputs = with pkgs; [
+            makeWrapper
+            pkg-config
+          ];
+          buildInputs = libraries;
+
+          postFixup = ''
+            wrapProgram "$out/bin/stalker-linux" \
+              --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.xdg-utils ]} \
+              --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath libraries}
+          '';
+
+          meta = {
+            description = "Native Linux transliteration of Qplaze's Stalker 1.1.0";
+            mainProgram = "stalker-linux";
+            platforms = systems;
+          };
+        };
     in
     {
+      packages = forAllSystems (
+        system:
+        let
+          game = stalkerLinux system;
+        in
+        {
+          stalker-linux = game;
+          default = game;
+        }
+      );
+
+      apps = forAllSystems (
+        system:
+        let
+          game = {
+            type = "app";
+            program = "${self.packages.${system}.stalker-linux}/bin/stalker-linux";
+            meta.description = "Run Stalker 1.1.0 using a user-supplied N70 JAR";
+          };
+        in
+        {
+          stalker-linux = game;
+          default = game;
+        }
+      );
+
       devShells = forAllSystems (
         system:
         let
           pkgs = import nixpkgs { inherit system; };
-          runtimeLibraries = with pkgs; [
-            alsa-lib
-            libGL
-            libpulseaudio
-            libxkbcommon
-            udev
-            vulkan-loader
-            wayland
-            libx11
-            libxcursor
-            libxi
-            libxrandr
-          ];
+          libraries = runtimeLibraries pkgs;
         in
         {
           default = pkgs.mkShell {
@@ -106,6 +170,9 @@
 
               # Browser encyclopedia and Rust/WASM renderers.
               binaryen
+              chromium
+              firefox
+              geckodriver
               nodejs
               pnpm
               trunk
@@ -121,16 +188,20 @@
               nixfmt
             ];
 
-            LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibraries;
+            LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath libraries;
             JAVA_HOME = "${pkgs.jdk17_headless}";
+            PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = "${pkgs.chromium}/bin/chromium";
+            FIREFOX_EXECUTABLE_PATH = "${pkgs.firefox}/bin/firefox";
+            GECKODRIVER_EXECUTABLE_PATH = "${pkgs.geckodriver}/bin/geckodriver";
+            PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1";
             RUST_BACKTRACE = "1";
 
             shellHook = ''
               echo "S.T.A.L.K.E.R. Mobile development environment"
-              echo "  classify:  python3 tools/classify.py"
-              echo "  catalog:   python3 tools/catalog_resources.py"
-              echo "  decompile: tools/decompile.sh"
-              echo "  test:      (cd port && cargo test)"
+              echo "  classify:  python3 tools/corpus/classify.py"
+              echo "  catalog:   python3 tools/corpus/catalog_resources.py"
+              echo "  decompile: tools/corpus/decompile.sh"
+              echo "  test:      cargo test --workspace"
               echo "  website:   just site-build"
               echo "  all checks: just check"
             '';
@@ -138,6 +209,22 @@
         }
       );
 
-      formatter = forAllSystems (system: (import nixpkgs { inherit system; }).nixfmt);
+      formatter = forAllSystems (
+        system:
+        let
+          pkgs = import nixpkgs { inherit system; };
+        in
+        pkgs.writeShellApplication {
+          name = "stalker-nix-format";
+          runtimeInputs = [ pkgs.nixfmt ];
+          text = ''
+            if [ "$#" -eq 0 ]; then
+              nixfmt flake.nix
+            else
+              nixfmt "$@"
+            fi
+          '';
+        }
+      );
     };
 }

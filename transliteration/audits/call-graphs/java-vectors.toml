@@ -1,0 +1,137 @@
+scenario = "java-vectors"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 14
+sequence_count = 0
+
+# The original uses synchronized Vector as an indexed growable list. All live
+# access is single-threaded on GameCanvas.paint, so Vec preserves construction,
+# append, size and indexed failure semantics. wrappedLinesScratch is overwritten
+# before every read and has no identity observer, so it remains the already
+# audited derived-local ownership exception rather than a second global.
+
+[[edge]]
+semantic = "BitmapFont.drawWrappedText -> Vector.elementAt"
+java_caller = "h.a:(IIIIILjavax/microedition/lcdui/Graphics;IILjava/util/Vector;)V"
+java_callee = "java/util/Vector.elementAt:(I)Ljava/lang/Object;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_wrapped_text"
+callee = "java_array_get(lines, line)"
+
+[[edge]]
+semantic = "BitmapFont.drawWrappedText -> Vector.size"
+java_caller = "h.a:(IIIIILjavax/microedition/lcdui/Graphics;IILjava/util/Vector;)V"
+java_callee = "java/util/Vector.size:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "draw_wrapped_text"
+callee = "lines.len()"
+
+[[edge]]
+semantic = "BitmapFont.wrapText -> Vector.<init>"
+java_caller = "h.a:(III)Ljava/util/Vector;"
+java_callee = "java/util/Vector.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "try_wrap_text"
+callee = "Vec::new()"
+
+[[edge]]
+semantic = "BitmapFont.wrapText -> Vector.addElement"
+java_caller = "h.a:(III)Ljava/util/Vector;"
+java_callee = "java/util/Vector.addElement:(Ljava/lang/Object;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/bitmap_font.rs"
+caller = "try_wrap_text"
+callee = "lines.push("
+
+[[edge]]
+semantic = "Hud.<clinit> -> Vector.<init>"
+java_caller = "x.<clinit>:()V"
+java_callee = "java/util/Vector.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "HudRuntime::default"
+callee = "Vec::new()"
+
+[[edge]]
+semantic = "Hud.drawDialogueOptions -> Vector.size"
+java_caller = "x.m:()V"
+java_callee = "java/util/Vector.size:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_options"
+callee = "lines.len()"
+
+[[edge]]
+semantic = "Hud.drawDialogueTitle -> Vector.size"
+java_caller = "x.l:()V"
+java_callee = "java/util/Vector.size:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_dialogue_title"
+callee = "lines.len()"
+
+[[edge]]
+semantic = "Hud.drawMapLocationLabel -> Vector.size"
+java_caller = "x.q:()V"
+java_callee = "java/util/Vector.size:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_map_location_label"
+callee = "label_lines.len()"
+
+[[edge]]
+semantic = "Hud.drawOpeningNarrative -> Vector.size"
+java_caller = "x.u:()V"
+java_callee = "java/util/Vector.size:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/hud.rs"
+caller = "draw_opening_narrative"
+callee = "lines.len()"
+
+[[edge]]
+semantic = "Hud.initializeOpeningNarrative -> Vector.size"
+java_caller = "x.f:()V"
+java_callee = "java/util/Vector.size:()I"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "initialize_opening_narrative"
+callee = "lines.len()"
+
+[[edge]]
+semantic = "InformationScreen.<init> -> Vector.<init>"
+java_caller = "ab.<init>:()V"
+java_callee = "java/util/Vector.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "InformationScreen::new"
+callee = "Vec::new()"
+
+[[edge]]
+semantic = "InformationScreen.render -> Vector.size"
+java_caller = "ab.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "java/util/Vector.size:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "InformationScreen::render"
+callee = "self.wrapped_lines.len()"
+
+[[edge]]
+semantic = "ScrollableTextScreen.renderLocalizedText -> Vector.size"
+java_caller = "d.a:(IIIZ)[I"
+java_callee = "java/util/Vector.size:()I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/scrollable_text.rs"
+caller = "render_localized_text"
+callee = "lines.len()"
+
+[[edge]]
+semantic = "ScrollableTextScreen.<clinit> -> Vector.<init>"
+java_caller = "d.<clinit>:()V"
+java_callee = "java/util/Vector.<init>:()V"
+[edge.adaptation]
+reason = "wrappedLinesScratch is overwritten before both reads and has no identity observer; each render derives the same temporary Vec locally."
+evidence_file = "transliteration/crates/stalker-game-xlat/src/scrollable_text.rs"
+evidence_caller = "render_localized_text"
+evidence_token = "let lines = bitmap_font::wrap_text"

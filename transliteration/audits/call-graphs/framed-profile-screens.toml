@@ -1,0 +1,198 @@
+scenario = "framed-profile-screens"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 21
+
+# The inherited screen calls matter as much as the leaf bodies.  In particular,
+# PlayerNameScreen uses raw key codes, calls BitmapFont only from selected switch
+# arms, and renders through ConfirmationDialog and FramedScreen before adding
+# its own alphabet grid.  The oracle and native framebuffer canaries exercise
+# this exact virtual chain.
+
+[[edge]]
+semantic = "FramedScreen.<init> -> Object.<init>"
+java_caller = "ad.<init>:()V"
+java_callee = "java/lang/Object.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "confirmation_dialog"
+callee = "FramedScreen {"
+
+[[edge]]
+semantic = "FramedScreen.<init> -> FramedScreen.initializeContentBounds"
+java_caller = "ad.<init>:()V"
+java_callee = "ad.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "construct_runtime"
+callee = "framed.initialize_content_bounds()"
+
+[[edge]]
+semantic = "ConfirmationDialog.activate -> FramedScreen.activate"
+java_caller = "r.a:(B)Z"
+java_callee = "ad.a:(B)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "FramedScreen::activate_confirmation_dialog"
+callee = "self.activate(context)?"
+
+[[edge]]
+semantic = "ConfirmationDialog.<init> -> FramedScreen.<init>"
+java_caller = "r.<init>:()V"
+java_callee = "ad.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "confirmation_dialog"
+callee = "FramedScreen {"
+
+[[edge]]
+semantic = "ConfirmationDialog.render -> BitmapFont.drawText"
+java_caller = "r.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.a:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "FramedScreen::render_confirmation_dialog"
+callee = "bitmap_font::draw_text("
+
+[[edge]]
+semantic = "ConfirmationDialog.render -> FramedScreen.render"
+java_caller = "r.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "ad.a:(Ljavax/microedition/lcdui/Graphics;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "FramedScreen::render_confirmation_dialog"
+callee = "self.render(font, layout, resources, statics, image_label, calls)"
+
+[[edge]]
+semantic = "ConfirmationDialog.render -> Graphics.setColor"
+java_caller = "r.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "FramedScreen::render_confirmation_dialog"
+callee = "setColor 0"
+
+[[edge]]
+semantic = "ConfirmationDialog.render -> Graphics.fillRect"
+java_caller = "r.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.fillRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "FramedScreen::render_confirmation_dialog"
+callee = "fillRect"
+
+[[edge]]
+semantic = "FramedScreen.render -> BitmapFont.drawText"
+java_caller = "ad.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.a:(IIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "FramedScreen::render"
+callee = "bitmap_font::draw_text("
+
+[[edge]]
+semantic = "FramedScreen.render -> ResourceManager.drawCompositeSprite"
+java_caller = "ad.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "s.a:(Ljavax/microedition/lcdui/Graphics;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "FramedScreen::render"
+callee = "resource_manager::draw_composite_sprite("
+
+[[edge]]
+semantic = "FramedScreen.render -> ResourceManager.drawSprite"
+java_caller = "ad.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "s.a:(Ljavax/microedition/lcdui/Graphics;IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "FramedScreen::render"
+callee = "resource_manager::draw_sprite("
+
+[[edge]]
+semantic = "FramedScreen.render -> Graphics.setClip"
+java_caller = "ad.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "FramedScreen::render"
+callee = "setClip"
+
+[[edge]]
+semantic = "FramedScreen.render -> Graphics.setColor"
+java_caller = "ad.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setColor:(I)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "FramedScreen::render"
+callee = "setColor"
+
+[[edge]]
+semantic = "FramedScreen.render -> Graphics.fillRect"
+java_caller = "ad.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.fillRect:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screens.rs"
+caller = "FramedScreen::render"
+callee = "fillRect"
+
+[[edge]]
+semantic = "PlayerNameScreen.activate -> ConfirmationDialog.activate"
+java_caller = "t.a:(B)Z"
+java_callee = "r.a:(B)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "activate_player_name"
+callee = ".activate_confirmation_dialog(context)?"
+
+[[edge]]
+semantic = "PlayerNameScreen.activate -> ResourceManager.savePlayerProfiles"
+java_caller = "t.a:(B)Z"
+java_callee = "s.b:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "activate_player_name"
+callee = "save_player_profiles(runtime)?"
+
+[[edge]]
+semantic = "PlayerNameScreen.keyPressed -> Application.requestRepaint"
+java_caller = "t.a:(I)V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "player_name_key_pressed"
+callee = "request_repaint(runtime)"
+
+[[edge]]
+semantic = "PlayerNameScreen.keyPressed -> BitmapFont.textLength"
+java_caller = "t.a:(I)V"
+java_callee = "h.b:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screen_state.rs"
+caller = "PlayerNameScreen::key_pressed"
+callee = "crate::bitmap_font::text_length("
+
+[[edge]]
+semantic = "PlayerNameScreen.render -> BitmapFont.drawGlyphRange"
+java_caller = "t.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.a:(I[BIIIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screen_state.rs"
+caller = "render_player_name"
+callee = "bitmap_font::draw_glyph_range("
+
+[[edge]]
+semantic = "PlayerNameScreen.render -> BitmapFont.textLength"
+java_caller = "t.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "h.b:(I)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screen_state.rs"
+caller = "render_player_name"
+callee = "bitmap_font::text_length(font, alphabet_text_id)?"
+
+[[edge]]
+semantic = "PlayerNameScreen.render -> ConfirmationDialog.render"
+java_caller = "t.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "r.a:(Ljavax/microedition/lcdui/Graphics;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/screen_state.rs"
+caller = "render_player_name"
+callee = "framed.render_confirmation_dialog("

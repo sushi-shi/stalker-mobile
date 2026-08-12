@@ -1,0 +1,125 @@
+scenario = "inventory-controller-empty-scene"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 11
+forbidden_count = 0
+
+# InventoryController's shared-widget constructor, virtual lifecycle/render
+# dispatch, and the otherwise-unrouted EmptySceneScreen leaf. The forced
+# framed-render oracle and native framebuffer route make the placeholder a
+# behaviorally observed screen rather than treating its missing menu route as
+# permission to omit its body.
+
+[[edge]]
+semantic = "EmptySceneScreen.<init> -> Object.<init>"
+java_caller = "a.<init>:(Lf;)V"
+java_callee = "java/lang/Object.<init>:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "InventoryScreens::new"
+callee = "..Default::default()"
+
+[[edge]]
+semantic = "InventoryController.initialize -> Screen.initialize"
+java_caller = "f.a:()V"
+java_callee = "j.a:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "InventoryScreens::initialize"
+callee = "self.initialize_child("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "initialize_child"
+callee = ".initialize()"
+
+[[edge]]
+semantic = "InventoryController.initializeSharedWidgets -> BitmapFont.copyTextGlyphs"
+java_caller = "f.b:()V"
+java_callee = "h.a:(I)[B"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "InventoryScreens::new"
+callee = "bitmap_font::require_text_glyphs("
+
+[[edge]]
+semantic = "InventoryController.initializeSharedWidgets -> ResourceManager.compositePartX"
+java_caller = "f.b:()V"
+java_callee = "s.a:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "InventoryScreens::new"
+callee = "resource_manager::composite_part_x("
+
+[[edge]]
+semantic = "InventoryController.initializeSharedWidgets -> ResourceManager.compositePartY"
+java_caller = "f.b:()V"
+java_callee = "s.b:(II)I"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "InventoryScreens::new"
+callee = "resource_manager::composite_part_y("
+
+[[edge]]
+semantic = "InventoryController.render -> Screen.render"
+java_caller = "f.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "j.a:(Ljavax/microedition/lcdui/Graphics;)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "InventoryScreens::render"
+callee = "self.empty_scene"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "InventoryScreens::render"
+callee = ".render(input.resources, calls, input.image_label)"
+
+[[edge]]
+semantic = "EmptySceneScreen.render -> ResourceManager.drawCompositeSprite"
+java_caller = "a.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "s.a:(Ljavax/microedition/lcdui/Graphics;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "EmptySceneScreen::render"
+callee = "resource_manager::draw_composite_sprite("
+
+[[edge]]
+semantic = "EmptySceneScreen.render -> Graphics.setClip"
+java_caller = "a.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.setClip:(IIII)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "EmptySceneScreen::render"
+callee = "setClip"
+
+[[edge]]
+semantic = "EmptySceneScreen.render -> Graphics.drawString"
+java_caller = "a.a:(Ljavax/microedition/lcdui/Graphics;)V"
+java_callee = "javax/microedition/lcdui/Graphics.drawString:(Ljava/lang/String;III)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "EmptySceneScreen::render"
+callee = "drawString Empty scene"
+
+[[edge]]
+semantic = "EmptySceneScreen.keyPressed -> Application.showScreen"
+java_caller = "a.a:(I)V"
+java_callee = "Main.a:(Lj;B)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "EmptySceneScreen::key_pressed"
+callee = "EquipmentRoute::PauseMenu"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs"
+caller = "InventoryScreens::key_pressed"
+callee = "InventoryRoute::PauseMenu"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "inventory_key_pressed"
+callee = "InventoryRoute::PauseMenu => show_screen("
+
+[[edge]]
+semantic = "EmptySceneScreen.keyPressed -> Application.requestRepaint"
+java_caller = "a.a:(I)V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "inventory_key_pressed"
+callee = "request_repaint(runtime)"

@@ -1,0 +1,306 @@
+scenario = "application-lifecycle"
+archive = "Stalker_ru_nokn70.jar"
+edge_count = 19
+forbidden_count = 1
+
+# The lifecycle bodies were transliterated and oracle-verified before the Linux
+# host could ever reach them. These paths start at Bevy's real platform
+# messages, cross Session's ownership adapter, and end at the same direct
+# callees as the original N70 bytecode.
+
+[[forbidden_rust]]
+semantic = "A menu-owned notifyDestroyed must not run destroyApp a second time"
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_midlet_shutdown"
+callee = "session.destroy_application()"
+
+[[edge]]
+semantic = "GameCanvas.keyPressed -> GameCanvas.normalizeKeyCode"
+java_caller = "b.keyPressed:(I)V"
+java_callee = "b.a:(I)I"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_input"
+callee = "session.set_key(*key, true)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "set_key"
+callee = "application::canvas_key_pressed("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "canvas_key_pressed"
+callee = "game_canvas::classify_key_pressed("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/game_canvas.rs"
+caller = "classify_key_pressed"
+callee = "normalize_key_code(raw_key_code, device_game_action)"
+
+[[edge]]
+semantic = "GameCanvas.keyPressed -> InputState.setRawKeyPressed"
+java_caller = "b.keyPressed:(I)V"
+java_callee = "af.a:(IZ)V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_input"
+callee = "session.set_key(*key, true)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "set_key"
+callee = "self.input.set_raw_key_pressed(code, true, &self.clock)"
+
+[[edge]]
+semantic = "GameCanvas.keyReleased -> GameCanvas.normalizeKeyCode"
+java_caller = "b.keyReleased:(I)V"
+java_callee = "b.a:(I)I"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_input"
+callee = "session.set_key(*key, false)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "set_key"
+callee = "stalker_game_xlat::game_canvas::key_released("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/game_canvas.rs"
+caller = "key_released"
+callee = "normalize_key_code(raw_key_code, device_game_action)"
+
+[[edge]]
+semantic = "GameCanvas.keyReleased -> InputState.setRawKeyPressed"
+java_caller = "b.keyReleased:(I)V"
+java_callee = "af.a:(IZ)V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_input"
+callee = "session.set_key(*key, false)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "set_key"
+callee = "self.input.set_raw_key_pressed(code, false, &self.clock)"
+
+[[edge]]
+semantic = "Application.startApp -> Application.requestRepaint"
+java_caller = "Main.startApp:()V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_application_lifecycle"
+callee = "session.resume_application()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "resume_application"
+callee = "application::start_app("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "start_app"
+callee = "request_repaint(runtime)"
+
+[[edge]]
+semantic = "Application.pauseApp -> AudioManager.stop"
+java_caller = "Main.pauseApp:()V"
+java_callee = "v.b:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_application_lifecycle"
+callee = "session.pause_application()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "pause_application"
+callee = "application::pause_app("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "pause_app"
+callee = "audio_manager::stop("
+
+[[edge]]
+semantic = "Application.pauseApp -> InputState.clearMappedKeyFlags"
+java_caller = "Main.pauseApp:()V"
+java_callee = "af.a:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_application_lifecycle"
+callee = "session.pause_application()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "pause_application"
+callee = "application::pause_app("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "pause_app"
+callee = "input.clear_mapped_key_flags()"
+
+[[edge]]
+semantic = "Application.destroyApp -> ResourceManager.saveSettings"
+java_caller = "Main.destroyApp:(Z)V"
+java_callee = "s.a:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_close"
+callee = "session.destroy_application()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "destroy_application"
+callee = "application::destroy_app("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "destroy_app"
+callee = "save_settings(runtime)"
+
+[[edge]]
+semantic = "destroy-time ResourceManager.saveSettings -> ResourceManager.replaceRecordStore"
+java_caller = "s.a:()V"
+java_callee = "s.a:([BLjava/lang/String;)V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "destroy_application"
+callee = "self.persist_settings_if_requested()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "persist_settings_if_requested"
+callee = "replace_record_store(&mut self.storage, \"qpset\""
+
+[[edge]]
+semantic = "GameCanvas.hideNotify -> AudioManager.stop"
+java_caller = "b.hideNotify:()V"
+java_callee = "v.b:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_window_visibility"
+callee = "session.hide_canvas()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "hide_canvas"
+callee = "game_canvas::hide_notify("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/game_canvas.rs"
+caller = "hide_notify"
+callee = "audio_manager::stop(audio)"
+
+[[edge]]
+semantic = "GameCanvas.hideNotify -> InputState.clearMappedKeyFlags"
+java_caller = "b.hideNotify:()V"
+java_callee = "af.a:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_window_visibility"
+callee = "session.hide_canvas()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "hide_canvas"
+callee = "game_canvas::hide_notify("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/game_canvas.rs"
+caller = "hide_notify"
+callee = "input.clear_mapped_key_flags()"
+
+[[edge]]
+semantic = "GameCanvas.showNotify -> Application.requestRepaint"
+java_caller = "b.showNotify:()V"
+java_callee = "Main.d:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_window_visibility"
+callee = "session.show_canvas()"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "show_canvas"
+callee = "game_canvas::show_notify("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/game_canvas.rs"
+caller = "show_notify"
+callee = "repaint(canvas)"
+
+[[edge]]
+semantic = "MainMenuScreen.activate(EXIT_APPLICATION) -> Application.destroyApp -> native AppExit"
+java_caller = "y.a:(B)Z"
+java_callee = "Main.destroyApp:(Z)V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "activate_main_menu"
+callee = "destroy_app(runtime)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_midlet_shutdown"
+callee = "exits.write(bevy_app::AppExit::Success)"
+
+[[edge]]
+semantic = "MainMenuScreen.activate(EXIT_APPLICATION) -> MIDlet.notifyDestroyed -> native AppExit"
+java_caller = "y.a:(B)Z"
+java_callee = "javax/microedition/midlet/MIDlet.notifyDestroyed:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "activate_main_menu"
+callee = "notify_destroyed(runtime)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_midlet_shutdown"
+callee = "notify_destroyed_count"
+
+[[edge]]
+semantic = "Application.destroyApp -> MIDlet.notifyDestroyed -> native AppExit"
+java_caller = "Main.destroyApp:(Z)V"
+java_callee = "javax/microedition/midlet/MIDlet.notifyDestroyed:()V"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "destroy_app"
+callee = "notify_destroyed(runtime)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_midlet_shutdown"
+callee = "exits.write(bevy_app::AppExit::Success)"
+
+[[edge]]
+semantic = "UiLayout.<clinit> -> MIDlet.getAppProperty(SiteURL)"
+java_caller = "p.<clinit>:()V"
+java_callee = "javax/microedition/midlet/MIDlet.getAppProperty:(Ljava/lang/String;)Ljava/lang/String;"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/ui_layout.rs"
+caller = "class_init"
+callee = "source.application_property(\"SiteURL\")"
+
+[[edge]]
+semantic = "MainMenuScreen.activate(OPEN_SITE_THEN_EXIT) -> MIDlet.platformRequest -> desktop URL handler"
+java_caller = "y.a:(B)Z"
+java_callee = "javax/microedition/midlet/MIDlet.platformRequest:(Ljava/lang/String;)Z"
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "activate_main_menu"
+callee = "runtime.app.platform_request_count"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_platform_requests"
+callee = "requests.backend.open_url(url)"
+
+[[edge]]
+semantic = "MainMenuScreen.activate(OPEN_SITE_THEN_EXIT) -> successful platformRequest continuation -> Application.destroyApp"
+java_caller = "y.a:(B)Z"
+java_callee = "Main.destroyApp:(Z)V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_platform_requests"
+callee = "session.complete_platform_request(succeeded)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "complete_platform_request"
+callee = "application::complete_platform_request("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "complete_platform_request"
+callee = "destroy_app(runtime)"
+
+[[edge]]
+semantic = "MainMenuScreen.activate(OPEN_SITE_THEN_EXIT) -> caught/successful platformRequest continuation -> Application.resumeGameplay"
+java_caller = "y.a:(B)Z"
+java_callee = "Main.c:()V"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/app.rs"
+caller = "pump_platform_requests"
+callee = "session.complete_platform_request(succeeded)"
+[[edge.rust]]
+file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
+caller = "complete_platform_request"
+callee = "application::complete_platform_request("
+[[edge.rust]]
+file = "transliteration/crates/stalker-game-xlat/src/application.rs"
+caller = "complete_platform_request"
+callee = "resume_gameplay(runtime)"
