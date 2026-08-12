@@ -1,0 +1,363 @@
+//! Headless native evidence for the shared level render path.
+//!
+//! Imports the real N70 archive through the exact production pipeline the
+//! desktop binary uses (`stalker_desktop::load_level`), renders recovered
+//! rooms offscreen through the shared `LevelSceneRenderer`, reads the pixels
+//! back, and applies the same diversity standard as the browser WebGPU test:
+//! full opaque coverage, at least eight distinct colors, and more than a
+//! thousand pixels that differ from the modal room background. Canary PNGs are
+//! written under `CARGO_TARGET_TMPDIR` for human inspection.
+//!
+//! The original archives are intentionally not distributed; the test skips
+//! cleanly when the JAR is absent, like every other corpus test.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use stalker_desktop::{import_content, initial_camera, load_level};
+use stalker_gpu::{CameraView, DepthTexture, LevelSceneRenderer, RgbaImage, SceneFrameParams};
+use stalker_present::{up_axis_vector, Camera};
+
+fn jar_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/Stalker_ru_nokn70.jar")
+}
+
+struct Offscreen {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    depth: DepthTexture,
+    width: u32,
+    height: u32,
+}
+
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+impl Offscreen {
+    fn new(width: u32, height: u32) -> Self {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            // `LowPower` also considers CPU/virtual adapters (llvmpipe), which
+            // keeps this test runnable on machines without a physical GPU.
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        }))
+        .expect("a native wgpu adapter (hardware Vulkan/GL or llvmpipe) is required");
+        eprintln!(
+            "headless adapter: {} ({:?})",
+            adapter.get_info().name,
+            adapter.get_info().backend
+        );
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("native headless device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::default(),
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        }))
+        .expect("device");
+        let depth = DepthTexture::new(&device, width, height, "native headless depth");
+        Self {
+            device,
+            queue,
+            depth,
+            width,
+            height,
+        }
+    }
+
+    /// Renders one frame through the shared renderer and returns tightly
+    /// packed RGBA bytes, mirroring the museum's thumbnail readback.
+    fn capture(&self, renderer: &LevelSceneRenderer, frame: &SceneFrameParams) -> Vec<u8> {
+        renderer.prepare(&self.queue, frame);
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("native headless color"),
+            size: wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bytes_per_row = self.width * 4;
+        let padded_bytes_per_row = bytes_per_row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("native headless readback"),
+            size: u64::from(padded_bytes_per_row) * u64::from(self.height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("native headless encoder"),
+            });
+        renderer.encode(&mut encoder, &view, &self.depth, frame);
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bytes_per_row),
+                    rows_per_image: None,
+                },
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(Some(encoder.finish()));
+        let (sender, receiver) = std::sync::mpsc::channel();
+        readback
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                let _ = sender.send(result);
+            });
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("device poll");
+        receiver
+            .recv()
+            .expect("map callback")
+            .expect("readback map");
+        let mapped = readback.slice(..).get_mapped_range();
+        let mut rgba = Vec::with_capacity((bytes_per_row * self.height) as usize);
+        for row in mapped.chunks_exact(padded_bytes_per_row as usize) {
+            rgba.extend_from_slice(&row[..bytes_per_row as usize]);
+        }
+        drop(mapped);
+        readback.unmap();
+        rgba
+    }
+}
+
+struct CaptureStats {
+    opaque: usize,
+    distinct_colors: usize,
+    foreground_pixels: usize,
+}
+
+fn stats(rgba: &[u8]) -> CaptureStats {
+    let mut histogram = HashMap::<u32, usize>::new();
+    let mut opaque = 0;
+    for pixel in rgba.chunks_exact(4) {
+        let color = (u32::from(pixel[0]) << 16) | (u32::from(pixel[1]) << 8) | u32::from(pixel[2]);
+        *histogram.entry(color).or_default() += 1;
+        if pixel[3] == 255 {
+            opaque += 1;
+        }
+    }
+    let background = histogram.values().copied().max().unwrap_or(0);
+    CaptureStats {
+        opaque,
+        distinct_colors: histogram.len(),
+        foreground_pixels: rgba.len() / 4 - background,
+    }
+}
+
+fn save_canary(name: &str, width: u32, height: u32, rgba: &[u8]) -> PathBuf {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    image::RgbaImage::from_raw(width, height, rgba.to_vec())
+        .expect("canary dimensions")
+        .save(&path)
+        .expect("canary write");
+    eprintln!("canary: {}", path.display());
+    path
+}
+
+/// The same standard the browser WebGPU smoke test applies to the editor's
+/// GPU readback: full coverage, opaque, color variety, and foreground pixels
+/// that differ from the modal room background.
+fn assert_diverse(label: &str, width: u32, height: u32, rgba: &[u8]) {
+    assert_eq!(
+        rgba.len(),
+        (width * height * 4) as usize,
+        "{label}: readback must cover the full target"
+    );
+    let stats = stats(rgba);
+    assert_eq!(
+        stats.opaque,
+        (width * height) as usize,
+        "{label}: every pixel must be opaque"
+    );
+    assert!(
+        stats.distinct_colors >= 8,
+        "{label}: expected at least 8 distinct colors, got {}",
+        stats.distinct_colors
+    );
+    assert!(
+        stats.foreground_pixels > 1_000,
+        "{label}: expected more than 1000 foreground pixels, got {}",
+        stats.foreground_pixels
+    );
+}
+
+#[test]
+fn real_n70_level_renders_natively_with_room_switching_and_animation() {
+    let path = jar_path();
+    if !path.exists() {
+        eprintln!("original archives are intentionally not distributed; skipping");
+        return;
+    }
+    let content = import_content(&std::fs::read(path).expect("read JAR")).expect("import");
+    let loaded = load_level(&content, "levels/l0").expect("load levels/l0");
+    assert!(
+        loaded.texture_warnings.is_empty(),
+        "every archive texture must decode natively: {:?}",
+        loaded.texture_warnings
+    );
+    assert!(
+        loaded.assembled.partitions.sections.len() >= 2,
+        "l0 must recover at least two resident sections"
+    );
+
+    let width = 352;
+    let height = 416;
+    let offscreen = Offscreen::new(width, height);
+    let mut session = loaded.session;
+    let assembled = loaded.assembled;
+    let images = assembled
+        .texture_images
+        .iter()
+        .map(|image| image.as_deref())
+        .collect::<Vec<Option<&RgbaImage>>>();
+    let renderer = LevelSceneRenderer::new(
+        &offscreen.device,
+        &offscreen.queue,
+        FORMAT,
+        assembled.scene,
+        assembled.live_primitives,
+        Some(assembled.partitions),
+        &images,
+        "native headless",
+    )
+    .expect("renderer");
+
+    // The recovered player-start pose: the session opened the level at its
+    // initial section/viewpoint, exactly like the museum and the game.
+    let (mut camera, _) = initial_camera(renderer.scene(), renderer.partitions(), &session);
+    let aspect = width as f32 / height as f32;
+    let frame = |camera: &Camera, session: &stalker_engine::InspectionSession| SceneFrameParams {
+        view: CameraView {
+            view_projection: camera.matrix(aspect),
+            eye_position: camera.position,
+            up: camera.up,
+        },
+        screen_axes: camera.screen_axes(),
+        show_back_faces: true,
+        active_section: Some(session.section_index()),
+        animation_time_ms: session.animation_time_milliseconds(),
+    };
+
+    let start_section = session.section_index();
+    let start = offscreen.capture(&renderer, &frame(&camera, &session));
+    save_canary("native-l0-player-start.png", width, height, &start);
+    assert_diverse("player start", width, height, &start);
+
+    // Animation: the shared clock lives in the session; advancing it must
+    // change the frame when the active room contains animated content.
+    let partitions = renderer.partitions().expect("level partitions");
+    let start_range = partitions
+        .section(start_section)
+        .expect("start partition")
+        .primitive_range
+        .clone();
+    let animated_in_room = renderer.scene().primitives[start_range.clone()]
+        .iter()
+        .any(|primitive| primitive.sprite.is_some());
+    if animated_in_room {
+        session.set_animation_time(500.0);
+        let later = offscreen.capture(&renderer, &frame(&camera, &session));
+        assert_diverse("player start at 500 ms", width, height, &later);
+        assert_ne!(
+            start, later,
+            "advancing the shared animation clock must change the frame"
+        );
+        session.set_animation_time(0.0);
+    } else {
+        eprintln!("note: start room has no sprite animation; skip clock comparison");
+    }
+
+    // Room switching stays resident: select another recovered section through
+    // the shared session, reframe with the shared camera, and require a
+    // genuinely different diverse image.
+    let destination = partitions
+        .sections
+        .iter()
+        .find(|section| section.index != start_section && !section.primitive_range.is_empty())
+        .expect("a second non-empty section")
+        .clone();
+    session
+        .select_section(destination.index, true)
+        .expect("select section");
+    camera.reset(destination.bounds);
+    session.update_camera(camera.inspection_pose());
+    let other_room = offscreen.capture(&renderer, &frame(&camera, &session));
+    save_canary(
+        &format!("native-l0-section-{}.png", destination.index),
+        width,
+        height,
+        &other_room,
+    );
+    assert_diverse("second room", width, height, &other_room);
+    assert_ne!(
+        start, other_room,
+        "switching rooms must change the rendered frame"
+    );
+
+    // Viewpoint entry: the session's recovered pose for the start section.
+    session
+        .select_section(start_section, true)
+        .expect("return to start");
+    let viewpoints = session
+        .level_map()
+        .sections
+        .get(start_section)
+        .map_or(0, |section| section.viewpoints.len());
+    assert!(viewpoints > 0, "l0 start section has recovered viewpoints");
+    session
+        .enter_viewpoint(start_section, 0)
+        .expect("enter viewpoint");
+    let bounds = partitions
+        .section(start_section)
+        .expect("start partition")
+        .bounds;
+    camera.apply_inspection_pose(bounds, session.camera());
+    let viewpoint_view = offscreen.capture(&renderer, &frame(&camera, &session));
+    save_canary("native-l0-viewpoint-0.png", width, height, &viewpoint_view);
+    assert_diverse("viewpoint entry", width, height, &viewpoint_view);
+}
+
+/// The camera the desktop host starts with must be the session's recovered
+/// entry pose, not an arbitrary orbit default -- the same contract the
+/// browser's build-preserved camera golden locks.
+#[test]
+fn the_initial_camera_is_the_recovered_entry_pose() {
+    let path = jar_path();
+    if !path.exists() {
+        eprintln!("original archives are intentionally not distributed; skipping");
+        return;
+    }
+    let content = import_content(&std::fs::read(path).expect("read JAR")).expect("import");
+    let loaded = load_level(&content, "levels/l0").expect("load levels/l0");
+    let (camera, _) = initial_camera(
+        &loaded.assembled.scene,
+        Some(&loaded.assembled.partitions),
+        &loaded.session,
+    );
+    let pose = loaded.session.camera();
+    assert_eq!(camera.position.to_array(), pose.position);
+    assert!((camera.yaw.to_degrees() - pose.yaw_degrees).abs() < 1e-3);
+    assert_eq!(camera.up, up_axis_vector(loaded.assembled.scene.up_axis));
+}

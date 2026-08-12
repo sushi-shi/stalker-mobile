@@ -1,0 +1,750 @@
+//! Native Linux/Windows desktop viewer for recovered levels.
+//!
+//! Thin host only: a winit window, a wgpu surface, and input plumbing. JAR
+//! import, session/navigation state, level assembly, the camera controller,
+//! and every render rule live in the shared crates; this binary drives the
+//! exact same `InspectionSession` + `LevelSceneRenderer` path the headless
+//! test proves and the browser museum mirrors.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Instant;
+
+use glam::Vec2;
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::{
+    DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent,
+};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::{CursorGrabMode, Window, WindowId};
+
+use stalker_desktop::{import_content, initial_camera, level_ids, load_level, LoadedLevel};
+use stalker_engine::InspectionSession;
+use stalker_gpu::{CameraView, DepthTexture, LevelSceneRenderer, RgbaImage, SceneFrameParams};
+use stalker_present::{
+    fly_pointer_direction, Camera, CameraMode, FLY_KEYBOARD_RADII_PER_SECOND,
+    FLY_POINTER_CLICK_RADII, FLY_POINTER_RADII_PER_SECOND,
+};
+use stalker_scene::Bounds;
+
+const USAGE: &str = "\
+USAGE:
+    stalker-desktop --jar <path> [--level <id>] [--list-levels]
+
+OPTIONS:
+    --jar <path>     original N70 game archive (imported automatically)
+    --level <id>     recovered level to open (default: levels/l0)
+    --list-levels    print the archive's recovered level IDs and exit
+
+CONTROLS:
+    orbit: drag LMB rotate, drag RMB pan, wheel zoom
+    Tab    toggle orbit/fly (fly: WASD + Q/E, Shift boost, mouse look,
+           hold LMB/RMB to fly forward/backward)
+    [ / ]  previous / next level section
+    V      enter the section's next recovered viewpoint
+    R      reset the camera to frame the room
+    B      toggle two-sided inspection (show back faces)
+    Space  pause/resume animation
+    Esc    leave fly mode / release the mouse
+";
+
+struct Args {
+    jar: PathBuf,
+    level: String,
+    list_levels: bool,
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut jar = None;
+    let mut level = "levels/l0".to_owned();
+    let mut list_levels = false;
+    let mut arguments = std::env::args().skip(1);
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--jar" => {
+                jar = Some(PathBuf::from(arguments.next().ok_or("--jar needs a path")?));
+            }
+            "--level" => {
+                level = arguments.next().ok_or("--level needs a level id")?;
+            }
+            "--list-levels" => list_levels = true,
+            "--help" | "-h" => return Err(String::new()),
+            other => return Err(format!("unknown argument {other:?}")),
+        }
+    }
+    Ok(Args {
+        jar: jar.ok_or("--jar <path> is required")?,
+        level,
+        list_levels,
+    })
+}
+
+fn main() -> ExitCode {
+    let args = match parse_args() {
+        Ok(args) => args,
+        Err(message) => {
+            if !message.is_empty() {
+                eprintln!("error: {message}\n");
+            }
+            eprint!("{USAGE}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let jar_bytes = match std::fs::read(&args.jar) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("error: cannot read {}: {error}", args.jar.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let content = match import_content(&jar_bytes) {
+        Ok(content) => content,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if args.list_levels {
+        for id in level_ids(&content) {
+            println!("{id}");
+        }
+        return ExitCode::SUCCESS;
+    }
+    let loaded = match load_level(&content, &args.level) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    for warning in &loaded.texture_warnings {
+        eprintln!("warning: {warning}");
+    }
+    println!(
+        "{}: {} sections, {} resident primitives, {} materials, {} lights{}",
+        args.level,
+        loaded.assembled.partitions.sections.len(),
+        loaded.assembled.scene.primitives.len(),
+        loaded.assembled.scene.materials.len(),
+        loaded.assembled.scene.lights.len(),
+        loaded
+            .assembled
+            .scene
+            .animation_duration_ms
+            .map(|duration| format!(", {duration:.0} ms animation loop"))
+            .unwrap_or_default(),
+    );
+    print!("{USAGE}");
+
+    let event_loop = match EventLoop::new() {
+        Ok(event_loop) => event_loop,
+        Err(error) => {
+            eprintln!(
+                "error: cannot reach a display server (Wayland/X11): {error}\n\
+                 the level itself imported and assembled successfully; the headless\n\
+                 render test (`cargo test -p stalker-desktop`) proves the shared\n\
+                 render path without a window."
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+    event_loop.set_control_flow(ControlFlow::Poll);
+    let mut host = HostApp {
+        level_name: args.level,
+        pending: Some(loaded),
+        window: None,
+        gpu: None,
+    };
+    match event_loop.run_app(&mut host) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: event loop failed: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+struct GpuHost {
+    surface: wgpu::Surface<'static>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    config: wgpu::SurfaceConfiguration,
+    renderer: LevelSceneRenderer,
+    depth: DepthTexture,
+    session: InspectionSession,
+    camera: Camera,
+    bounds: Bounds,
+    animation_duration_ms: Option<f32>,
+    animation_playing: bool,
+    show_back_faces: bool,
+    pressed: std::collections::HashSet<KeyCode>,
+    drag_button: Option<MouseButton>,
+    fly_pointer_buttons: u16,
+    last_cursor: Option<Vec2>,
+    last_frame: Option<Instant>,
+    viewpoint_cursor: Option<usize>,
+}
+
+struct HostApp {
+    level_name: String,
+    pending: Option<LoadedLevel>,
+    window: Option<Arc<Window>>,
+    gpu: Option<GpuHost>,
+}
+
+impl HostApp {
+    fn window_title(&self) -> String {
+        match &self.gpu {
+            Some(gpu) => format!(
+                "Stalker {} - section {} ({})",
+                self.level_name,
+                gpu.session.section_index(),
+                match gpu.camera.mode {
+                    CameraMode::Orbit => "orbit",
+                    CameraMode::Fly => "fly",
+                }
+            ),
+            None => format!("Stalker {}", self.level_name),
+        }
+    }
+
+    fn refresh_title(&self) {
+        if let Some(window) = &self.window {
+            window.set_title(&self.window_title());
+        }
+    }
+
+    fn initialize_gpu(&mut self, window: Arc<Window>) -> Result<GpuHost, String> {
+        let loaded = self
+            .pending
+            .take()
+            .ok_or("level was already consumed by an earlier window")?;
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let surface = instance
+            .create_surface(Arc::clone(&window))
+            .map_err(|error| error.to_string())?;
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            // Same rationale as the museum: `LowPower` also considers
+            // CPU/virtual adapters (llvmpipe), which real desktops never
+            // prefer over an integrated or discrete GPU.
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+        }))
+        .map_err(|error| format!("no compatible GPU adapter: {error}"))?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("stalker-desktop device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::default(),
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        }))
+        .map_err(|error| error.to_string())?;
+        let capabilities = surface.get_capabilities(&adapter);
+        let format = capabilities
+            .formats
+            .iter()
+            .copied()
+            .find(wgpu::TextureFormat::is_srgb)
+            .unwrap_or(capabilities.formats[0]);
+        let present_mode = capabilities
+            .present_modes
+            .iter()
+            .copied()
+            .find(|mode| *mode == wgpu::PresentMode::Fifo)
+            .unwrap_or(capabilities.present_modes[0]);
+        let size = window.inner_size();
+        let (width, height) = stalker_scene::fit_render_target(
+            size.width,
+            size.height,
+            device.limits().max_texture_dimension_2d,
+        );
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width,
+            height,
+            present_mode,
+            alpha_mode: capabilities.alpha_modes[0],
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+        };
+        surface.configure(&device, &config);
+        println!(
+            "renderer: {} ({:?})",
+            adapter.get_info().name,
+            adapter.get_info().backend
+        );
+
+        let LoadedLevel {
+            session, assembled, ..
+        } = loaded;
+        let images = assembled
+            .texture_images
+            .iter()
+            .map(|image| image.as_deref())
+            .collect::<Vec<Option<&RgbaImage>>>();
+        let animation_duration_ms = assembled.scene.animation_duration_ms;
+        let renderer = LevelSceneRenderer::new(
+            &device,
+            &queue,
+            format,
+            assembled.scene,
+            assembled.live_primitives,
+            Some(assembled.partitions),
+            &images,
+            "stalker-desktop",
+        )
+        .map_err(|error| error.to_string())?;
+        let (camera, bounds) = initial_camera(renderer.scene(), renderer.partitions(), &session);
+        let depth = DepthTexture::new(&device, width, height, "stalker-desktop depth");
+        Ok(GpuHost {
+            surface,
+            device,
+            queue,
+            config,
+            renderer,
+            depth,
+            session,
+            camera,
+            bounds,
+            animation_duration_ms,
+            animation_playing: animation_duration_ms.is_some(),
+            show_back_faces: true,
+            pressed: std::collections::HashSet::new(),
+            drag_button: None,
+            fly_pointer_buttons: 0,
+            last_cursor: None,
+            last_frame: None,
+            viewpoint_cursor: None,
+        })
+    }
+
+    fn set_fly_mode(&mut self, fly: bool) {
+        let Some(gpu) = self.gpu.as_mut() else {
+            return;
+        };
+        if fly {
+            gpu.camera.mode = CameraMode::Fly;
+            if let Some(window) = &self.window {
+                let grabbed = window
+                    .set_cursor_grab(CursorGrabMode::Locked)
+                    .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined));
+                if grabbed.is_ok() {
+                    window.set_cursor_visible(false);
+                }
+            }
+        } else {
+            gpu.camera.leave_fly();
+            gpu.fly_pointer_buttons = 0;
+            if let Some(window) = &self.window {
+                let _ = window.set_cursor_grab(CursorGrabMode::None);
+                window.set_cursor_visible(true);
+            }
+        }
+        gpu.sync_camera();
+        self.refresh_title();
+    }
+
+    /// Mirrors the museum viewer's section navigation: geometry and textures
+    /// stay resident, the shared session records the move, and the camera
+    /// reframes the destination room.
+    fn step_section(&mut self, step: isize) {
+        let Some(gpu) = self.gpu.as_mut() else {
+            return;
+        };
+        let Some(partitions) = gpu.renderer.partitions() else {
+            return;
+        };
+        let sections = &partitions.sections;
+        if sections.is_empty() {
+            return;
+        }
+        let current = gpu.session.section_index();
+        let position = sections
+            .iter()
+            .position(|section| section.index == current)
+            .unwrap_or(0);
+        let next = (position as isize + step).rem_euclid(sections.len() as isize) as usize;
+        let destination = sections[next].index;
+        let bounds = sections[next].bounds;
+        if let Err(error) = gpu.session.select_section(destination, true) {
+            eprintln!("warning: {error}");
+            return;
+        }
+        let mode = gpu.camera.mode;
+        gpu.camera.reset(bounds);
+        gpu.camera.mode = mode;
+        gpu.bounds = bounds;
+        gpu.viewpoint_cursor = None;
+        gpu.sync_camera();
+        println!("section {destination}");
+        self.refresh_title();
+    }
+
+    /// Enters the current section's next recovered viewpoint at its exact
+    /// recovered position and initial yaw, exactly like the museum.
+    fn cycle_viewpoint(&mut self) {
+        let Some(gpu) = self.gpu.as_mut() else {
+            return;
+        };
+        let section = gpu.session.section_index();
+        let count = gpu
+            .session
+            .level_map()
+            .sections
+            .get(section)
+            .map_or(0, |section| section.viewpoints.len());
+        if count == 0 {
+            println!("section {section} has no recovered viewpoints");
+            return;
+        }
+        let viewpoint = gpu
+            .viewpoint_cursor
+            .map_or(0, |current| (current + 1) % count);
+        let bounds = gpu
+            .renderer
+            .partitions()
+            .and_then(|partitions| partitions.section(section))
+            .map(|partition| partition.bounds)
+            .unwrap_or(gpu.bounds);
+        if let Err(error) = gpu.session.enter_viewpoint(section, viewpoint) {
+            eprintln!("warning: {error}");
+            return;
+        }
+        let pose = gpu.session.camera();
+        gpu.camera.apply_inspection_pose(bounds, pose);
+        gpu.bounds = bounds;
+        gpu.viewpoint_cursor = Some(viewpoint);
+        gpu.sync_camera();
+        println!("section {section} viewpoint {viewpoint}");
+    }
+}
+
+impl GpuHost {
+    fn sync_camera(&mut self) {
+        self.session.update_camera(self.camera.inspection_pose());
+    }
+
+    fn resize(&mut self, width: u32, height: u32) {
+        let (width, height) = stalker_scene::fit_render_target(
+            width,
+            height,
+            self.device.limits().max_texture_dimension_2d,
+        );
+        if width != self.config.width || height != self.config.height {
+            self.config.width = width;
+            self.config.height = height;
+            self.surface.configure(&self.device, &self.config);
+            self.depth = DepthTexture::new(&self.device, width, height, "stalker-desktop depth");
+        }
+    }
+
+    /// The museum's per-frame update: animation clock, fly locomotion, and the
+    /// canonical camera write-back into the shared session.
+    fn update(&mut self) {
+        let now = Instant::now();
+        let delta = self
+            .last_frame
+            .map(|last| (now - last).as_secs_f32().min(0.1))
+            .unwrap_or(0.0);
+        self.last_frame = Some(now);
+        if self.animation_playing && delta > 0.0 {
+            let mut animation_time_ms =
+                self.session.animation_time_milliseconds() + delta * 1_000.0;
+            if let Some(duration) = self
+                .animation_duration_ms
+                .filter(|duration| *duration > 0.0)
+            {
+                animation_time_ms = animation_time_ms.rem_euclid(duration);
+            }
+            self.session.set_animation_time(animation_time_ms);
+        }
+        if self.camera.mode == CameraMode::Fly && delta > 0.0 {
+            let forward = self.camera.forward();
+            let right = forward.cross(self.camera.up).normalize_or_zero();
+            let mut movement = glam::Vec3::ZERO;
+            if self.pressed.contains(&KeyCode::KeyW) {
+                movement += forward;
+            }
+            if self.pressed.contains(&KeyCode::KeyS) {
+                movement -= forward;
+            }
+            if self.pressed.contains(&KeyCode::KeyD) {
+                movement += right;
+            }
+            if self.pressed.contains(&KeyCode::KeyA) {
+                movement -= right;
+            }
+            if self.pressed.contains(&KeyCode::KeyE) {
+                movement += self.camera.up;
+            }
+            if self.pressed.contains(&KeyCode::KeyQ) {
+                movement -= self.camera.up;
+            }
+            let boost = if self.pressed.contains(&KeyCode::ShiftLeft)
+                || self.pressed.contains(&KeyCode::ShiftRight)
+            {
+                4.0
+            } else {
+                1.0
+            };
+            self.camera.position += movement.normalize_or_zero()
+                * self.camera.radius
+                * FLY_KEYBOARD_RADII_PER_SECOND
+                * boost
+                * delta;
+            let pointer_direction = fly_pointer_direction(self.fly_pointer_buttons);
+            self.camera.position += forward
+                * self.camera.radius
+                * FLY_POINTER_RADII_PER_SECOND
+                * pointer_direction
+                * delta;
+        }
+        self.sync_camera();
+    }
+
+    fn frame_params(&self) -> SceneFrameParams {
+        let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
+        SceneFrameParams {
+            view: CameraView {
+                view_projection: self.camera.matrix(aspect),
+                eye_position: self.camera.position,
+                up: self.camera.up,
+            },
+            screen_axes: self.camera.screen_axes(),
+            show_back_faces: self.show_back_faces,
+            active_section: Some(self.session.section_index()),
+            animation_time_ms: self.session.animation_time_milliseconds(),
+        }
+    }
+
+    fn render(&mut self) {
+        self.update();
+        let frame_params = self.frame_params();
+        self.renderer.prepare(&self.queue, &frame_params);
+        let frame = match self.surface.get_current_texture() {
+            Ok(frame) => frame,
+            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                self.surface.configure(&self.device, &self.config);
+                return;
+            }
+            Err(_) => return,
+        };
+        let view = frame.texture.create_view(&Default::default());
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("stalker-desktop frame"),
+            });
+        self.renderer
+            .encode(&mut encoder, &view, &self.depth, &frame_params);
+        self.queue.submit(Some(encoder.finish()));
+        frame.present();
+    }
+}
+
+impl ApplicationHandler for HostApp {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let attributes = Window::default_attributes()
+            .with_title(self.window_title())
+            .with_inner_size(LogicalSize::new(880.0, 1040.0));
+        let window = match event_loop.create_window(attributes) {
+            Ok(window) => Arc::new(window),
+            Err(error) => {
+                eprintln!("error: cannot create a window: {error}");
+                event_loop.exit();
+                return;
+            }
+        };
+        match self.initialize_gpu(Arc::clone(&window)) {
+            Ok(gpu) => {
+                self.window = Some(window);
+                self.gpu = Some(gpu);
+                self.refresh_title();
+            }
+            Err(error) => {
+                eprintln!("error: {error}");
+                event_loop.exit();
+            }
+        }
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        _window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(size) => {
+                if let Some(gpu) = self.gpu.as_mut() {
+                    gpu.resize(size.width, size.height);
+                }
+            }
+            WindowEvent::Focused(false) => {
+                if let Some(gpu) = self.gpu.as_mut() {
+                    gpu.pressed.clear();
+                    gpu.drag_button = None;
+                    gpu.fly_pointer_buttons = 0;
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                let PhysicalKey::Code(code) = event.physical_key else {
+                    return;
+                };
+                let Some(gpu) = self.gpu.as_mut() else {
+                    return;
+                };
+                match event.state {
+                    ElementState::Pressed => {
+                        let fresh = gpu.pressed.insert(code);
+                        if !fresh {
+                            return;
+                        }
+                        match code {
+                            KeyCode::Escape => self.set_fly_mode(false),
+                            KeyCode::Tab => {
+                                let fly = self
+                                    .gpu
+                                    .as_ref()
+                                    .is_some_and(|gpu| gpu.camera.mode == CameraMode::Orbit);
+                                self.set_fly_mode(fly);
+                            }
+                            KeyCode::KeyR | KeyCode::KeyF => {
+                                let bounds = gpu.bounds;
+                                gpu.camera.reset(bounds);
+                                gpu.sync_camera();
+                            }
+                            KeyCode::KeyB => gpu.show_back_faces = !gpu.show_back_faces,
+                            KeyCode::Space => gpu.animation_playing = !gpu.animation_playing,
+                            KeyCode::BracketRight | KeyCode::PageDown => self.step_section(1),
+                            KeyCode::BracketLeft | KeyCode::PageUp => self.step_section(-1),
+                            KeyCode::KeyV => self.cycle_viewpoint(),
+                            _ => {}
+                        }
+                    }
+                    ElementState::Released => {
+                        gpu.pressed.remove(&code);
+                    }
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let Some(gpu) = self.gpu.as_mut() else {
+                    return;
+                };
+                let bit = match button {
+                    MouseButton::Left => 1,
+                    MouseButton::Right => 2,
+                    _ => 0,
+                };
+                match state {
+                    ElementState::Pressed => {
+                        gpu.drag_button = Some(button);
+                        gpu.fly_pointer_buttons |= bit;
+                        if gpu.camera.mode == CameraMode::Fly {
+                            // A short click can begin and end between frames;
+                            // give it the museum's small deterministic step.
+                            let direction = match button {
+                                MouseButton::Left => 1.0,
+                                MouseButton::Right => -1.0,
+                                _ => 0.0,
+                            };
+                            let forward = gpu.camera.forward();
+                            let distance = gpu.camera.radius * FLY_POINTER_CLICK_RADII * direction;
+                            gpu.camera.position += forward * distance;
+                            gpu.camera.target = gpu.camera.position + forward * gpu.camera.distance;
+                        }
+                    }
+                    ElementState::Released => {
+                        gpu.drag_button = None;
+                        gpu.fly_pointer_buttons &= !bit;
+                    }
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let Some(gpu) = self.gpu.as_mut() else {
+                    return;
+                };
+                let current = Vec2::new(position.x as f32, position.y as f32);
+                let delta = gpu
+                    .last_cursor
+                    .map(|last| current - last)
+                    .unwrap_or(Vec2::ZERO);
+                gpu.last_cursor = Some(current);
+                if gpu.camera.mode == CameraMode::Fly {
+                    return;
+                }
+                match gpu.drag_button {
+                    Some(MouseButton::Left) => {
+                        gpu.camera.yaw -= delta.x * 0.008;
+                        gpu.camera.pitch = (gpu.camera.pitch + delta.y * 0.008).clamp(-1.52, 1.52);
+                        gpu.camera.update_orbit_position();
+                    }
+                    Some(MouseButton::Right) => {
+                        // Pan in the scene's own screen plane, like the museum.
+                        let axes = gpu.camera.screen_axes();
+                        let scale = gpu.camera.distance * 0.0018;
+                        gpu.camera.target += (-axes.right * delta.x + axes.up * delta.y) * scale;
+                        gpu.camera.update_orbit_position();
+                    }
+                    _ => {}
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let Some(gpu) = self.gpu.as_mut() else {
+                    return;
+                };
+                if gpu.camera.mode != CameraMode::Orbit {
+                    return;
+                }
+                // Match the museum's exponential zoom; a browser wheel notch
+                // reports ~100 DOM units, winit reports 1 line.
+                let scroll = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => -y * 100.0,
+                    MouseScrollDelta::PixelDelta(position) => -position.y as f32,
+                };
+                gpu.camera.distance = (gpu.camera.distance * (scroll * 0.001).exp())
+                    .clamp(gpu.camera.radius * 0.05, gpu.camera.radius * 100.0);
+                gpu.camera.update_orbit_position();
+            }
+            WindowEvent::RedrawRequested => {
+                if let Some(gpu) = self.gpu.as_mut() {
+                    gpu.render();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: DeviceId,
+        event: DeviceEvent,
+    ) {
+        if let DeviceEvent::MouseMotion { delta } = event {
+            if let Some(gpu) = self.gpu.as_mut() {
+                if gpu.camera.mode == CameraMode::Fly {
+                    gpu.camera.yaw += delta.0 as f32 * 0.003;
+                    gpu.camera.pitch =
+                        (gpu.camera.pitch + delta.1 as f32 * 0.003).clamp(-1.52, 1.52);
+                }
+            }
+        }
+    }
+
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+    }
+}
