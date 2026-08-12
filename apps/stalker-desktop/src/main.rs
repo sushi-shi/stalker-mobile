@@ -38,6 +38,8 @@ OPTIONS:
     --jar <path>     original N70 game archive (imported automatically)
     --level <id>     recovered level to open (default: levels/l0)
     --list-levels    print the archive's recovered level IDs and exit
+    --exit-after-seconds <n>
+                     close the window after n seconds (windowed smoke runs)
 
 CONTROLS:
     orbit: drag LMB rotate, drag RMB pan, wheel zoom
@@ -55,12 +57,14 @@ struct Args {
     jar: PathBuf,
     level: String,
     list_levels: bool,
+    exit_after: Option<std::time::Duration>,
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut jar = None;
     let mut level = "levels/l0".to_owned();
     let mut list_levels = false;
+    let mut exit_after = None;
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
@@ -71,6 +75,17 @@ fn parse_args() -> Result<Args, String> {
                 level = arguments.next().ok_or("--level needs a level id")?;
             }
             "--list-levels" => list_levels = true,
+            "--exit-after-seconds" => {
+                let seconds = arguments
+                    .next()
+                    .ok_or("--exit-after-seconds needs a number")?
+                    .parse::<f64>()
+                    .map_err(|error| format!("invalid --exit-after-seconds: {error}"))?;
+                if !seconds.is_finite() || seconds < 0.0 {
+                    return Err("--exit-after-seconds must be non-negative".into());
+                }
+                exit_after = Some(std::time::Duration::from_secs_f64(seconds));
+            }
             "--help" | "-h" => return Err(String::new()),
             other => return Err(format!("unknown argument {other:?}")),
         }
@@ -79,6 +94,7 @@ fn parse_args() -> Result<Args, String> {
         jar: jar.ok_or("--jar <path> is required")?,
         level,
         list_levels,
+        exit_after,
     })
 }
 
@@ -157,6 +173,8 @@ fn main() -> ExitCode {
         pending: Some(loaded),
         window: None,
         gpu: None,
+        started: Instant::now(),
+        exit_after: args.exit_after,
     };
     match event_loop.run_app(&mut host) {
         Ok(()) => ExitCode::SUCCESS,
@@ -193,6 +211,8 @@ struct HostApp {
     pending: Option<LoadedLevel>,
     window: Option<Arc<Window>>,
     gpu: Option<GpuHost>,
+    started: Instant,
+    exit_after: Option<std::time::Duration>,
 }
 
 impl HostApp {
@@ -742,9 +762,27 @@ impl ApplicationHandler for HostApp {
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self
+            .exit_after
+            .is_some_and(|limit| self.started.elapsed() >= limit)
+        {
+            event_loop.exit();
+            return;
+        }
         if let Some(window) = &self.window {
             window.request_redraw();
         }
+    }
+
+    /// Drops every wgpu object while the display connection is still alive.
+    ///
+    /// `run_app` consumes the event loop, so without this the Wayland display
+    /// is destroyed before the GPU state: wgpu's GL/EGL backend then calls
+    /// `eglTerminate` against a dead `wl_display`, which the NVIDIA
+    /// EGL-Wayland platform answers with a segfault during process exit.
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.gpu = None;
+        self.window = None;
     }
 }
