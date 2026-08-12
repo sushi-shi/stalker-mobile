@@ -163,6 +163,35 @@ test("WebGPU renders a local N70 room and produces editor thumbnails", async ({ 
   expect(levelView.backgroundColor).toBe(0);
   expect(levelView.distinctColors).toBeGreaterThanOrEqual(8);
 
+  // Per-owning-room lighting: with level scope active, changing the *active*
+  // room must not relight a single pixel, because every draw is bound to its
+  // owning room's light slice rather than the active room's.
+  const sectionIndices = await page.$$eval(".editor-room", (rooms) =>
+    rooms.map((room) => Number((room as SVGGElement).dataset.section)));
+  const lightingInvariance = await page.evaluate(async (options) => {
+    const viewer = (window as typeof window & { __stalkerEditorViewer?: any }).__stalkerEditorViewer;
+    const before: Uint8Array = await viewer.capture_thumbnail_rgba(options.width, options.height);
+    viewer.set_level_section(options.otherSection, false);
+    const after: Uint8Array = await viewer.capture_thumbnail_rgba(options.width, options.height);
+    viewer.set_level_section(options.activeSection, false);
+    let differing = 0;
+    for (let index = 0; index < before.length; index += 4) {
+      if (
+        before[index] !== after[index]
+        || before[index + 1] !== after[index + 1]
+        || before[index + 2] !== after[index + 2]
+      ) differing += 1;
+    }
+    return { differing, total: before.length / 4 };
+  }, {
+    width,
+    height,
+    activeSection: sectionIndices[fullestRoom],
+    otherSection: sectionIndices[(fullestRoom + 1) % sectionIndices.length],
+  });
+  console.log("level-scope lighting invariance", lightingInvariance);
+  expect(lightingInvariance.differing).toBe(0);
+
   // Leaving level scope keeps the camera exactly where it was, so the same
   // vantage now draws only the active room; the whole-level frame must show
   // substantially more of the level than the single-room frame. The sky is
