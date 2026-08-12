@@ -56,6 +56,13 @@ The architecture is now executable rather than only proposed:
   offscreen target with direct RGBA readback, and the Chromium WebGPU browser
   test asserts pixel diversity and foreground-vs-background content plus a
   reviewed canary image — never PNG serialization length.
+- The museum viewer renders either the single active section or the whole
+  level at once (`set_render_scope`): level scope draws every resident
+  section in the original shared coordinates with per-owning-section
+  lighting, a black background, derived sky identity with per-scope
+  visibility defaults (`set_sky_visible`), and seamless cross-room free
+  flight. The public level page and the editor preview expose the toggle;
+  section scope remains pixel-identical to the historical path.
 
 This completes the architectural foundation, the first inspection vertical
 slice, and implementation-sequence stage 4: generated thumbnails and editor

@@ -4,6 +4,27 @@ Last updated: 2026-08-13
 
 ## Completed
 
+- Added the whole-level museum render scope (2026-08-13). The museum viewer
+  can now draw every resident section of a level simultaneously in the
+  original shared level coordinates — the `SM_level_editor`-style arrangement
+  — with free flight continuing seamlessly across rooms.
+  `Viewer::set_render_scope("section"|"level")` keeps section scope
+  pixel-identical to the historical path (Firefox goldens unchanged); level
+  scope clears to black, widens only the far clip plane to the level bounds,
+  and lights every draw from its owning section's `light_range` through
+  per-section camera/light uniform bind groups — never the active room's
+  lights and never a merged global set — proven by a pixel gate in which
+  switching the active room in level scope changes 0 of 19,200 pixels.
+  SceneV1 materials carry a derived Z1 sky identity (`Material::is_sky`, the
+  threshold-zero rule) extended to Mascot placements by cross-build name
+  evidence; skies default to hidden in level scope and in board thumbnails
+  (interior detail: 314 colors versus the 26-color enclosing sky box) and to
+  visible in section scope, with `set_sky_visible` overriding. The public
+  level page and the editor preview both expose a whole-level toggle.
+  Verified: WebGPU smoke 4/4 with whole-level foreground coverage 2.5-2.7x
+  the same-vantage single room, camera state bit-equal across scope toggles,
+  Firefox WebGL2 goldens 4/4 unchanged, 803 workspace tests.
+
 - Completed the modern-engine museum/editor stage (2026-08-13). A shared
   `InspectionRuntime` now owns section, viewpoint, canonical camera pose, and
   animation time for the public museum; `LevelPartitions` only describes
