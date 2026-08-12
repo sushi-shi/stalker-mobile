@@ -151,25 +151,34 @@ mod tests {
 
 #[cfg(test)]
 mod drift_tests {
-    /// The museum must not rebuild the screen basis by hand.
+    /// The museum must not rebuild the screen basis or the camera by hand.
     ///
     /// `stalker-web` is `#![cfg(target_arch = "wasm32")]`, so nothing in it
     /// runs under a native `cargo test`. That is precisely how a second copy
-    /// of this computation -- with `Vec3::Y` substituted for the scene's up
-    /// axis -- sat in the orbit-pan handler unnoticed, breaking pan for every
-    /// Z-up Mascot model. A source scan is a blunt guard, but it is the only
-    /// one that runs on this side of the wasm boundary.
+    /// of the screen-basis computation -- with `Vec3::Y` substituted for the
+    /// scene's up axis -- sat in the orbit-pan handler unnoticed, breaking pan
+    /// for every Z-up Mascot model. The whole camera controller now lives in
+    /// `stalker-present`, so the guard is that the museum consumes it rather
+    /// than declaring its own. A source scan is a blunt guard, but it is the
+    /// only one that runs on this side of the wasm boundary.
     #[test]
-    fn the_museum_does_not_rebuild_the_screen_basis() {
+    fn the_museum_does_not_rebuild_the_screen_basis_or_the_camera() {
         let museum = include_str!("../../../apps/stalker-museum-wasm/src/lib.rs");
         assert!(
-            museum.contains("ScreenAxes::from_view"),
-            "the museum must derive its screen plane from the shared layer"
+            museum.contains(".screen_axes()"),
+            "the museum must derive its screen plane from the shared camera"
         );
-        assert!(
-            !museum.contains("cross(Vec3::Y)"),
-            "a screen basis built against a hardcoded axis ignores the \
-             scene's declared up_axis"
-        );
+        for forbidden in [
+            "struct Camera {",
+            "enum CameraMode {",
+            "fn fly_pointer_direction",
+            "ScreenAxes::from_view",
+            "cross(Vec3::Y)",
+        ] {
+            assert!(
+                !museum.contains(forbidden),
+                "stalker-web must use the shared stalker-present camera ({forbidden})"
+            );
+        }
     }
 }

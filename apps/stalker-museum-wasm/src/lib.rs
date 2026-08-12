@@ -3,7 +3,7 @@
 use glam::{Mat4, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -13,21 +13,23 @@ use web_sys::{HtmlCanvasElement, KeyboardEvent, PointerEvent, WheelEvent};
 use wgpu::util::DeviceExt;
 
 use stalker_content::{ContentDatabase, LevelId};
-use stalker_engine::{InspectionCamera, InspectionRuntime, InspectionSection, InspectionSession};
+use stalker_engine::{InspectionCamera, InspectionRuntime, InspectionSession};
 use stalker_exhibit::ExhibitLayoutV1;
 /// The JSR-184 render state -- shader, layouts, uniforms, pipelines, depth,
-/// samplers -- is owned by `stalker-gpu` so the museum viewer and the native
-/// host cannot drift apart. What stays here is museum-specific: the
-/// orbit/fly camera, the canvas surface, browser texture upload, level
-/// partitioning, and the DOM event wiring.
-use stalker_gpu::{
-    CameraUniform, CameraView, Draw, GpuModel, GpuVertex, MaterialUniform, ScreenAxes,
+/// samplers -- is owned by `stalker-gpu`, level assembly and partitions by
+/// `stalker-scene::compose`, and the orbit/fly camera plus render-bundle
+/// extraction by `stalker-present`, so the museum viewer and the native host
+/// cannot drift apart. What stays here is museum-specific: the canvas
+/// surface, browser texture upload, and the DOM event wiring.
+use stalker_gpu::{active_lights, CameraUniform, CameraView, Draw, GpuModel, MaterialUniform};
+use stalker_present::{
+    fly_pointer_direction, level_inspection_runtime, level_render_bundle, up_axis_vector, Camera,
+    CameraMode, Presentation, FLY_KEYBOARD_RADII_PER_SECOND, FLY_POINTER_CLICK_RADII,
+    FLY_POINTER_RADII_PER_SECOND,
 };
-use stalker_present::Presentation;
-
-const FLY_KEYBOARD_RADII_PER_SECOND: f32 = 1.5;
-const FLY_POINTER_RADII_PER_SECOND: f32 = 0.4;
-const FLY_POINTER_CLICK_RADII: f32 = 0.015;
+use stalker_scene::compose::{
+    LevelModelAsset, LevelPartitions, LevelPlacementManifest, LevelSectionPartition, LivePrimitive,
+};
 
 #[derive(Debug, Serialize)]
 struct EditorBoard {
@@ -201,125 +203,13 @@ impl ModernInspection {
 
     /// Renderer-neutral placement data and exact archive asset names for the
     /// editor's live canvas. The browser only decodes the named PNG bytes; all
-    /// placement, camera, and room state remains in Rust.
+    /// placement, camera, and room state remains in Rust -- shared with the
+    /// native host through `stalker_present::level_render_bundle`.
     pub fn render_bundle_json(&self) -> Result<String, JsValue> {
         let session = self.session.borrow();
-        let level = session.level_map();
-        let content = session.content();
-        let profile = stalker_scene::LevelRuntimeProfile::M3g;
-        let graph = level
-            .placement_graph(profile)
+        let bundle = level_render_bundle(&session, stalker_scene::LevelRuntimeProfile::M3g)
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        let mut asset_keys = BTreeMap::<(String, Option<String>), ()>::new();
-        let mut sprite_textures = BTreeMap::<String, ()>::new();
-        let sections = graph
-            .sections
-            .into_iter()
-            .map(|placement_section| {
-                let source = level.sections.get(placement_section.index).ok_or_else(|| {
-                    JsValue::from_str(&format!(
-                        "level section {} is absent",
-                        placement_section.index
-                    ))
-                })?;
-                let instances = placement_section
-                    .instances
-                    .into_iter()
-                    .map(|instance| {
-                        let model = (!instance.model.is_empty() && instance.model != "*")
-                            .then_some(instance.model.clone());
-                        let texture = (!instance.texture.is_empty()
-                            && instance.texture != "null.png")
-                            .then_some(instance.texture.clone())
-                            .filter(|name| content.asset(name).is_some());
-                        if instance.object_type == 1 {
-                            if let Some(texture) = texture.as_ref() {
-                                sprite_textures.insert(texture.clone(), ());
-                            }
-                        } else if let Some(model) = model.as_ref() {
-                            asset_keys.insert((model.clone(), texture.clone()), ());
-                        }
-                        let character_components = if instance.object_type == 4 {
-                            editor_special_character_components(
-                                usize::from(instance.object_index),
-                                model.as_deref().unwrap_or("pers.m3g"),
-                                texture.as_deref(),
-                                instance.render_mode,
-                                instance.flags,
-                                &mut asset_keys,
-                            )?
-                        } else {
-                            Vec::new()
-                        };
-                        Ok(LevelPlacementInstance {
-                            object_type: instance.object_type,
-                            render_mode: instance.render_mode,
-                            flags: instance.flags,
-                            model: editor_resource(model.as_deref().unwrap_or("")),
-                            texture: editor_resource(texture.as_deref().unwrap_or("")),
-                            source_user_ids: if instance.object_type == 3 {
-                                vec![u32::try_from(instance.flags).map_err(|_| {
-                                    JsValue::from_str("M3G mesh object has a negative user ID")
-                                })?]
-                            } else {
-                                Vec::new()
-                            },
-                            texture_override_user_ids: Vec::new(),
-                            sprite: instance.sprite,
-                            animation_time_ms: 0.0,
-                            character_components,
-                            transform: instance.transform,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, JsValue>>()?;
-                let enemies = source
-                    .enemies
-                    .iter()
-                    .map(|enemy| {
-                        let components = editor_enemy_components(enemy.archetype, &mut asset_keys)?;
-                        Ok(LevelPlacementEnemy {
-                            transform: enemy.placement_transform(profile),
-                            components,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, JsValue>>()?;
-                let viewpoints = source
-                    .viewpoints
-                    .iter()
-                    .enumerate()
-                    .map(|(index, _)| LevelPlacementViewpoint {
-                        index,
-                        camera: source
-                            .viewpoint_camera_pose(profile, index)
-                            .expect("enumerated viewpoint has a pose"),
-                    })
-                    .collect();
-                Ok(LevelPlacementSection {
-                    index: source.index,
-                    ambient_light_color: source.ambient_light_color,
-                    ambient_light_intensity: source.ambient_light_intensity,
-                    background_color: source.background_color,
-                    viewpoints,
-                    instances,
-                    enemies,
-                })
-            })
-            .collect::<Result<Vec<_>, JsValue>>()?;
-        let assets = asset_keys
-            .into_keys()
-            .map(|(model, texture)| editor_render_asset(session.content(), model, texture))
-            .collect::<Result<Vec<_>, JsValue>>()?;
-        serde_json::to_string(&EditorRenderBundle {
-            manifest: LevelPlacementManifest {
-                runtime_profile: profile,
-                initial_section_index: level.initial_section_index,
-                initial_viewpoint_index: level.initial_viewpoint_index,
-                sections,
-            },
-            assets,
-            sprite_textures: sprite_textures.into_keys().collect(),
-        })
-        .map_err(|error| JsValue::from_str(&error.to_string()))
+        serde_json::to_string(&bundle).map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
     pub fn asset_bytes(&self, name: String) -> Result<Vec<u8>, JsValue> {
@@ -346,8 +236,9 @@ impl ModernInspection {
         sprite_texture_names: js_sys::Array,
         sprite_texture_images: js_sys::Array,
     ) -> Result<Viewer, JsValue> {
-        let bundle: EditorRenderBundle = serde_json::from_str(&self.render_bundle_json()?)
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        let bundle: stalker_present::LevelRenderBundle =
+            serde_json::from_str(&self.render_bundle_json()?)
+                .map_err(|error| JsValue::from_str(&error.to_string()))?;
         let asset_count = model_names.length();
         if texture_names.length() != asset_count
             || model_formats.length() != asset_count
@@ -389,8 +280,10 @@ impl ModernInspection {
                 (model_name, texture_name),
                 LevelModelAsset {
                     scene: Rc::new(scene),
-                    texture_override_image: texture_images.get(index),
-                    material_texture_images: per_material_images,
+                    texture_override_image: Some(texture_images.get(index)),
+                    material_texture_images: (0..per_material_images.length())
+                        .map(|image_index| Some(per_material_images.get(image_index)))
+                        .collect(),
                 },
             );
         }
@@ -421,141 +314,6 @@ impl ModernInspection {
     }
 }
 
-fn editor_resource(name: &str) -> LevelPlacementResource {
-    LevelPlacementResource {
-        name: name.to_owned(),
-        sha256: (!name.is_empty()).then(|| name.to_owned()),
-    }
-}
-
-fn editor_render_asset(
-    content: &ContentDatabase,
-    model: String,
-    texture: Option<String>,
-) -> Result<EditorRenderAsset, JsValue> {
-    let bytes = content
-        .asset(&model)
-        .ok_or_else(|| JsValue::from_str(&format!("archive model {model} is absent")))?
-        .bytes();
-    let (format, scene) = if model.ends_with(".z1") {
-        ("z1", stalker_scene::from_z1(bytes))
-    } else if model.ends_with(".m3g") {
-        ("m3g", stalker_scene::from_m3g(bytes))
-    } else {
-        return Err(JsValue::from_str(&format!(
-            "archive model {model} has an unsupported format"
-        )));
-    };
-    let scene = scene.map_err(|error| JsValue::from_str(&error.to_string()))?;
-    Ok(EditorRenderAsset {
-        model,
-        texture,
-        format: format.to_owned(),
-        material_textures: scene
-            .materials
-            .iter()
-            .map(|material| {
-                material
-                    .texture
-                    .as_ref()
-                    .filter(|name| content.asset(name).is_some())
-                    .cloned()
-            })
-            .collect(),
-    })
-}
-
-fn editor_character_component(
-    model: &str,
-    texture: Option<&str>,
-    source_user_ids: Vec<u32>,
-    texture_override_user_ids: Vec<u32>,
-    animation_time_ms: f32,
-    asset_keys: &mut BTreeMap<(String, Option<String>), ()>,
-) -> LevelCharacterComponent {
-    asset_keys.insert((model.to_owned(), texture.map(ToOwned::to_owned)), ());
-    LevelCharacterComponent {
-        model: editor_resource(model),
-        texture_override: texture.map(editor_resource),
-        source_user_ids,
-        texture_override_user_ids,
-        animation_time_ms,
-        initially_visible: true,
-    }
-}
-
-fn editor_special_character_components(
-    _object_index: usize,
-    model: &str,
-    texture: Option<&str>,
-    accessory: i8,
-    animation_code: i8,
-    asset_keys: &mut BTreeMap<(String, Option<String>), ()>,
-) -> Result<Vec<LevelCharacterComponent>, JsValue> {
-    let animation_code = u8::try_from(animation_code)
-        .map_err(|_| JsValue::from_str("negative M3G character animation code"))?;
-    let body_ids = (1..=12).collect::<Vec<_>>();
-    let mut components = vec![editor_character_component(
-        model,
-        texture,
-        body_ids.clone(),
-        body_ids,
-        f32::from(animation_code) * 100.0,
-        asset_keys,
-    )];
-    if accessory > 0 {
-        components.push(editor_character_component(
-            model,
-            None,
-            vec![accessory as u32],
-            Vec::new(),
-            f32::from(animation_code) * 100.0,
-            asset_keys,
-        ));
-    }
-    Ok(components)
-}
-
-fn editor_enemy_components(
-    archetype: i8,
-    asset_keys: &mut BTreeMap<(String, Option<String>), ()>,
-) -> Result<Vec<LevelCharacterComponent>, JsValue> {
-    let texture = match archetype {
-        0..=3 => "pbandit.png",
-        4..=6 => "pkiller.png",
-        7..=9 => "pstalker.png",
-        10..=12 => "psoldier.png",
-        _ => return Err(JsValue::from_str("unsupported M3G enemy archetype")),
-    };
-    let accessory = match archetype {
-        0 => 22,
-        1..=3 => archetype + 21,
-        4..=6 => archetype + 18,
-        7..=9 => archetype + 15,
-        10..=12 => archetype + 12,
-        _ => unreachable!(),
-    } as u32;
-    let body_ids = (1..=12).collect::<Vec<_>>();
-    Ok(vec![
-        editor_character_component(
-            "pers.m3g",
-            Some(texture),
-            body_ids.clone(),
-            body_ids,
-            0.0,
-            asset_keys,
-        ),
-        editor_character_component(
-            "pers.m3g",
-            None,
-            vec![accessory],
-            Vec::new(),
-            0.0,
-            asset_keys,
-        ),
-    ])
-}
-
 /// Validates browser-edited museum metadata against immutable rooms imported
 /// from the supplied original archive.
 #[wasm_bindgen]
@@ -569,94 +327,6 @@ pub fn validate_exhibit_layout(
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
     serde_json::to_string(&layout.validate(&content))
         .map_err(|error| JsValue::from_str(&error.to_string()))
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct LevelPlacementManifest {
-    runtime_profile: stalker_scene::LevelRuntimeProfile,
-    #[serde(default)]
-    initial_section_index: Option<usize>,
-    #[serde(default)]
-    initial_viewpoint_index: Option<usize>,
-    sections: Vec<LevelPlacementSection>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct LevelPlacementSection {
-    index: usize,
-    ambient_light_color: u32,
-    ambient_light_intensity: f32,
-    background_color: u32,
-    #[serde(default)]
-    viewpoints: Vec<LevelPlacementViewpoint>,
-    instances: Vec<LevelPlacementInstance>,
-    #[serde(default)]
-    enemies: Vec<LevelPlacementEnemy>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct LevelPlacementViewpoint {
-    index: usize,
-    camera: stalker_scene::LevelViewpointCameraPose,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct LevelPlacementInstance {
-    object_type: i8,
-    render_mode: i8,
-    flags: i8,
-    model: LevelPlacementResource,
-    texture: LevelPlacementResource,
-    #[serde(default)]
-    source_user_ids: Vec<u32>,
-    #[serde(default)]
-    texture_override_user_ids: Vec<u32>,
-    sprite: Option<stalker_scene::ScaledSprite>,
-    #[serde(default)]
-    animation_time_ms: f32,
-    #[serde(default)]
-    character_components: Vec<LevelCharacterComponent>,
-    transform: Option<stalker_scene::NodeTransform>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct LevelPlacementEnemy {
-    transform: stalker_scene::NodeTransform,
-    components: Vec<LevelCharacterComponent>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct LevelCharacterComponent {
-    model: LevelPlacementResource,
-    texture_override: Option<LevelPlacementResource>,
-    #[serde(default)]
-    source_user_ids: Vec<u32>,
-    #[serde(default)]
-    texture_override_user_ids: Vec<u32>,
-    #[serde(default)]
-    animation_time_ms: f32,
-    initially_visible: bool,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct LevelPlacementResource {
-    name: String,
-    sha256: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct EditorRenderAsset {
-    model: String,
-    texture: Option<String>,
-    format: String,
-    material_textures: Vec<Option<String>>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct EditorRenderBundle {
-    manifest: LevelPlacementManifest,
-    assets: Vec<EditorRenderAsset>,
-    sprite_textures: Vec<String>,
 }
 
 /// Evaluates one scene node for the shared instance layout.
@@ -686,137 +356,6 @@ fn camera_view(camera: &Camera, view_projection: Mat4) -> CameraView {
     }
 }
 
-#[derive(Clone)]
-struct LivePrimitive {
-    source_scene: Rc<stalker_scene::Scene>,
-    source_primitive_index: usize,
-    placement: stalker_scene::NodeTransform,
-    phase_offset_ms: f32,
-}
-
-impl LivePrimitive {
-    fn source_time_ms(&self, world_time_ms: f32) -> f32 {
-        world_time_ms + self.phase_offset_ms
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CameraMode {
-    Orbit,
-    Fly,
-}
-
-fn fly_pointer_direction(buttons: u16) -> f32 {
-    f32::from(u8::from(buttons & 1 != 0)) - f32::from(u8::from(buttons & 2 != 0))
-}
-
-struct Camera {
-    mode: CameraMode,
-    target: Vec3,
-    position: Vec3,
-    up: Vec3,
-    yaw: f32,
-    pitch: f32,
-    distance: f32,
-    radius: f32,
-}
-
-impl Camera {
-    fn new(bounds: stalker_scene::Bounds, up: Vec3) -> Self {
-        let target = Vec3::from_array(bounds.center);
-        let radius = bounds.radius.max(0.0001);
-        let mut camera = Self {
-            mode: CameraMode::Orbit,
-            target,
-            position: Vec3::ZERO,
-            up,
-            yaw: 0.75,
-            pitch: 0.35,
-            distance: radius * 2.7,
-            radius,
-        };
-        camera.update_orbit_position();
-        camera
-    }
-
-    fn update_orbit_position(&mut self) {
-        let horizontal = self.distance * self.pitch.cos();
-        let horizontal_forward = if self.up.z > 0.5 { Vec3::Y } else { Vec3::Z };
-        self.position = self.target
-            + Vec3::X * (horizontal * self.yaw.sin())
-            + self.up * (self.distance * self.pitch.sin())
-            + horizontal_forward * (horizontal * self.yaw.cos());
-    }
-
-    fn forward(&self) -> Vec3 {
-        let horizontal_forward = if self.up.z > 0.5 { Vec3::Y } else { Vec3::Z };
-        (-Vec3::X * (self.yaw.sin() * self.pitch.cos())
-            - self.up * self.pitch.sin()
-            - horizontal_forward * (self.yaw.cos() * self.pitch.cos()))
-        .normalize_or_zero()
-    }
-
-    fn view_direction(&self) -> Vec3 {
-        if self.mode == CameraMode::Orbit {
-            (self.target - self.position).normalize_or_zero()
-        } else {
-            self.forward()
-        }
-    }
-
-    /// World-space axes of the screen plane. JSR-184 scaled Sprite3D nodes
-    /// project their local unit X/Y rectangle onto these axes.
-    fn screen_axes(&self) -> ScreenAxes {
-        ScreenAxes::from_view(self.view_direction(), self.up)
-    }
-
-    fn matrix(&self, aspect: f32) -> Mat4 {
-        // A fixed 0.01 near plane paired with a far plane hundreds of model
-        // radii away exhausted Depth24 precision for Mascot's integer-scale
-        // coordinates. Keep the inspection volume proportional to the asset
-        // so adjacent front/back surfaces remain stably ordered.
-        let [near, far] =
-            stalker_scene::inspection_clip_planes(self.radius, self.position.distance(self.target));
-        let projection = Mat4::perspective_rh(50.0f32.to_radians(), aspect.max(0.01), near, far);
-        let target = if self.mode == CameraMode::Orbit {
-            self.target
-        } else {
-            self.position + self.forward()
-        };
-        projection * Mat4::look_at_rh(self.position, target, self.up)
-    }
-
-    fn reset(&mut self, bounds: stalker_scene::Bounds) {
-        *self = Self::new(bounds, self.up);
-    }
-
-    fn leave_fly(&mut self) {
-        if self.mode == CameraMode::Fly {
-            self.mode = CameraMode::Orbit;
-            self.target = self.position + self.forward() * self.distance;
-            self.update_orbit_position();
-        }
-    }
-
-    fn apply_inspection_pose(&mut self, bounds: stalker_scene::Bounds, pose: InspectionCamera) {
-        self.radius = bounds.radius.max(0.0001);
-        self.yaw = pose.yaw_degrees.to_radians();
-        self.pitch = pose.pitch_degrees.to_radians();
-        self.distance = self.radius.max(1.0);
-        self.position = Vec3::from_array(pose.position);
-        self.target = self.position + self.forward() * self.distance;
-    }
-
-    fn inspection_pose(&self) -> InspectionCamera {
-        InspectionCamera {
-            position: self.position.to_array(),
-            yaw_degrees: self.yaw.to_degrees(),
-            pitch_degrees: self.pitch.to_degrees(),
-            free_flight: self.mode == CameraMode::Fly,
-        }
-    }
-}
-
 #[derive(Debug, Serialize, Deserialize)]
 struct CameraState {
     mode: String,
@@ -825,31 +364,6 @@ struct CameraState {
     yaw: f32,
     pitch: f32,
     distance: f32,
-}
-
-fn scene_up_axis(scene: &stalker_scene::Scene) -> Vec3 {
-    match scene.up_axis {
-        stalker_scene::UpAxis::Y => Vec3::Y,
-        stalker_scene::UpAxis::Z => Vec3::Z,
-    }
-}
-
-/// The lights the shader should evaluate this frame.
-///
-/// A level uploads every section's lights once and keeps them resident, so a
-/// room switch is a range selection rather than a re-upload. A standalone model
-/// has no partitions and uses all of its lights.
-fn active_lights<'a>(
-    scene: &'a stalker_scene::Scene,
-    level_partitions: Option<&LevelPartitions>,
-    active_section: Option<usize>,
-) -> &'a [stalker_scene::SceneLight] {
-    level_partitions
-        .zip(active_section)
-        .and_then(|(partitions, section)| partitions.section(section))
-        .map_or(scene.lights.as_slice(), |partition| {
-            &scene.lights[partition.light_range.clone()]
-        })
 }
 
 /// Builds one bind group per recovered material.
@@ -1048,19 +562,6 @@ struct App {
     inspection_state: Option<InspectionState>,
 }
 
-#[derive(Clone)]
-struct LevelSectionPartition {
-    index: usize,
-    primitive_range: Range<usize>,
-    light_range: Range<usize>,
-    bounds: stalker_scene::Bounds,
-    background_color: u32,
-}
-
-struct LevelPartitions {
-    sections: Vec<LevelSectionPartition>,
-}
-
 type AssembledLevelScene = (
     stalker_scene::Scene,
     js_sys::Array,
@@ -1068,14 +569,6 @@ type AssembledLevelScene = (
     LevelPartitions,
     InspectionRuntime,
 );
-
-impl LevelPartitions {
-    fn section(&self, section_index: usize) -> Option<&LevelSectionPartition> {
-        self.sections
-            .iter()
-            .find(|section| section.index == section_index)
-    }
-}
 
 fn canvas_surface_size(canvas: &HtmlCanvasElement, maximum_extent: u32) -> (u32, u32) {
     let ratio = web_sys::window()
@@ -1204,7 +697,7 @@ impl App {
             .and_then(|(partitions, section)| partitions.section(section))
             .map(|partition| partition.bounds)
             .unwrap_or(scene.bounds);
-        let mut camera = Camera::new(bounds, scene_up_axis(&scene));
+        let mut camera = Camera::new(bounds, up_axis_vector(scene.up_axis));
         if let Some(inspection) = inspection_state.as_ref() {
             camera.apply_inspection_pose(bounds, inspection.camera());
         }
@@ -1410,84 +903,21 @@ impl App {
     }
 
     fn background_color(&self) -> wgpu::Color {
-        let Some(color) = self
-            .active_partition()
-            .map(|partition| partition.background_color)
-        else {
-            return wgpu::Color {
-                r: 0.008,
-                g: 0.012,
-                b: 0.008,
-                a: 1.0,
-            };
-        };
-        wgpu::Color {
-            r: f64::from((color >> 16) & 0xff) / 255.0,
-            g: f64::from((color >> 8) & 0xff) / 255.0,
-            b: f64::from(color & 0xff) / 255.0,
-            a: 1.0,
-        }
+        stalker_gpu::level_background_color(
+            self.active_partition()
+                .map(|partition| partition.background_color),
+        )
     }
 
     fn primitive_visible_at(&self, primitive_index: usize) -> bool {
-        if self
-            .active_partition()
-            .is_some_and(|partition| !partition.primitive_range.contains(&primitive_index))
-        {
-            return false;
-        }
-        let animation_time_ms = self.animation_time_ms();
-        self.live_primitives
-            .get(primitive_index)
-            .and_then(Option::as_ref)
-            .map_or_else(
-                || {
-                    self.scene.primitive_visible_at(
-                        &self.scene.primitives[primitive_index],
-                        animation_time_ms,
-                    )
-                },
-                |live| {
-                    live.source_scene.primitive_visible_at(
-                        &live.source_scene.primitives[live.source_primitive_index],
-                        live.source_time_ms(animation_time_ms),
-                    )
-                },
-            )
-    }
-
-    fn gpu_vertices_at(&self, world_time_ms: f32) -> Vec<GpuVertex> {
-        let mut vertices = stalker_gpu::scene_vertices_at(&self.scene, world_time_ms);
-
-        // A placed level primitive is animated by its *source* scene at its own
-        // Java-derived phase offset, not by the flattened combined scene, so it
-        // overwrites its own range after the base evaluation.
-        for (primitive_index, live) in self.live_primitives.iter().enumerate() {
-            let Some(live) = live else {
-                continue;
-            };
-            let source_time_ms = live.source_time_ms(world_time_ms);
-            let source_primitive = &live.source_scene.primitives[live.source_primitive_index];
-            let evaluated = stalker_scene::placed_primitive_vertices_at(
-                &live.source_scene,
-                source_primitive,
-                &live.placement,
-                source_time_ms,
-            );
-            let target_range = self.vertex_ranges[primitive_index].clone();
-            debug_assert_eq!(target_range.len(), evaluated.len());
-            for (target, source) in vertices[target_range].iter_mut().zip(evaluated) {
-                target.position = source.position;
-                target.normal = source.normal;
-                target.texcoord = live.source_scene.primitive_texcoord_at(
-                    source_primitive,
-                    source.texcoord,
-                    source_time_ms,
-                );
-                target.color = source.color;
-            }
-        }
-        vertices
+        stalker_gpu::primitive_visible_at(
+            &self.scene,
+            &self.live_primitives,
+            self.active_partition()
+                .map(|partition| &partition.primitive_range),
+            primitive_index,
+            self.animation_time_ms(),
+        )
     }
 
     fn prepare_gpu_state(&mut self, width: u32, height: u32) {
@@ -1504,7 +934,7 @@ impl App {
                 animation_time_ms,
             )),
         );
-        if self.animation_duration_ms.is_some() || self.camera_aligned.iter().any(|value| *value) {
+        if stalker_gpu::needs_model_stream_update(&self.scene) {
             let models = self
                 .transforms
                 .iter()
@@ -1516,16 +946,13 @@ impl App {
             self.queue
                 .write_buffer(&self.model_buffer, 0, bytemuck::cast_slice(&models));
         }
-        let animated_sprite = self.scene.primitives.iter().any(|primitive| {
-            primitive
-                .sprite
-                .is_some_and(|sprite| sprite.animation_duration_ms().is_some())
-        });
-        if self.scene.skeleton.is_some()
-            || animated_sprite
-            || self.live_primitives.iter().any(Option::is_some)
-        {
-            let vertices = self.gpu_vertices_at(animation_time_ms);
+        if stalker_gpu::needs_vertex_stream_update(&self.scene, &self.live_primitives) {
+            let vertices = stalker_gpu::frame_vertices(
+                &self.scene,
+                &self.live_primitives,
+                &self.vertex_ranges,
+                animation_time_ms,
+            );
             self.queue
                 .write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(&vertices));
         }
@@ -1537,46 +964,26 @@ impl App {
         color_view: &wgpu::TextureView,
         depth: &stalker_gpu::DepthTexture,
     ) {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("museum render pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                depth_slice: None,
-                view: color_view,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(self.background_color()),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: Some(depth.attachment()),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-        });
-        pass.set_bind_group(0, &self.camera_bind_group, &[]);
-        pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-        pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-        for draw in &self.draws {
-            if !self.primitive_visible_at(draw.model_index) {
-                continue;
-            }
-            let model_size = GpuModel::STRIDE;
-            let model_start = draw.model_index as wgpu::BufferAddress * model_size;
-            pass.set_vertex_buffer(
-                1,
-                self.model_buffer
-                    .slice(model_start..model_start + model_size),
-            );
-            let blending_mode = self.material_blending_modes[draw.material_index];
-            let cull_back_faces =
-                !self.show_back_faces && self.material_cull_back_faces[draw.material_index];
-            pass.set_pipeline(self.pipelines.select(cull_back_faces, blending_mode));
-            if let Some(constant) = stalker_gpu::Jsr184Pipelines::blend_constant_for(blending_mode)
-            {
-                pass.set_blend_constant(constant);
-            }
-            pass.set_bind_group(1, &self.material_bind_groups[draw.material_index], &[]);
-            pass.draw_indexed(draw.indices.clone(), 0, 0..1);
-        }
+        stalker_gpu::encode_scene_pass(
+            encoder,
+            color_view,
+            depth,
+            &stalker_gpu::ScenePassResources {
+                pipelines: &self.pipelines,
+                camera_bind_group: &self.camera_bind_group,
+                vertex_buffer: &self.vertex_buffer,
+                model_buffer: &self.model_buffer,
+                index_buffer: &self.index_buffer,
+                draws: &self.draws,
+                material_bind_groups: &self.material_bind_groups,
+                material_blending_modes: &self.material_blending_modes,
+                material_cull_back_faces: &self.material_cull_back_faces,
+                show_back_faces: self.show_back_faces,
+                clear_color: self.background_color(),
+                label: "museum render pass",
+            },
+            |primitive_index| self.primitive_visible_at(primitive_index),
+        );
     }
 
     fn render(&mut self, timestamp_ms: f64) {
@@ -2086,9 +1493,9 @@ fn attach_events(app: &Rc<RefCell<App>>) -> Result<(), JsValue> {
                 // The pan plane must be built against the *scene's* up axis.
                 // This used to hardcode `Vec3::Y`, which tilted the pan out of
                 // plane for every Z-up Mascot model and collapsed it entirely
-                // as the view approached +/-Y. `ScreenAxes::from_view` is the
-                // same computation the sprite path uses, and it is unit-tested
-                // natively -- which this file cannot be, being wasm-only.
+                // as the view approached +/-Y. The shared camera's screen_axes
+                // is the same computation the sprite path uses, and it is
+                // unit-tested natively -- which this wasm-only file cannot be.
                 let axes = app.camera.screen_axes();
                 let scale = app.camera.distance * 0.0018;
                 app.camera.target += (-axes.right * delta.x + axes.up * delta.y) * scale;
@@ -2186,499 +1593,35 @@ fn start_render_loop(app: Rc<RefCell<App>>) -> Result<(), JsValue> {
     Ok(())
 }
 
-struct LevelModelAsset {
-    scene: Rc<stalker_scene::Scene>,
-    texture_override_image: JsValue,
-    material_texture_images: js_sys::Array,
-}
-
-struct LevelSceneSeed {
-    scene: Rc<stalker_scene::Scene>,
-    transform: stalker_scene::NodeTransform,
-    source_user_ids: Vec<u32>,
-    texture_override: Option<String>,
-    texture_override_user_ids: Vec<u32>,
-    animation_time_ms: f32,
-}
-
-impl LevelSceneSeed {
-    fn is_live(&self) -> bool {
-        self.scene.animation_duration_ms.is_some()
-    }
-
-    fn includes(&self, primitive: &stalker_scene::Primitive) -> bool {
-        self.source_user_ids.is_empty()
-            || primitive
-                .source_user_id
-                .is_some_and(|user_id| self.source_user_ids.contains(&user_id))
-    }
-}
-
-struct LevelInstanceDefinition<'a> {
-    model: &'a LevelPlacementResource,
-    texture_override: Option<&'a LevelPlacementResource>,
-    transform: &'a stalker_scene::NodeTransform,
-    source_user_ids: &'a [u32],
-    texture_override_user_ids: &'a [u32],
-    animation_time_ms: f32,
-}
-
-fn append_level_model_instance(
-    scene_seeds: &mut Vec<LevelSceneSeed>,
-    expanded_texture_images: &js_sys::Array,
-    assets: &HashMap<(String, String), LevelModelAsset>,
-    definition: LevelInstanceDefinition<'_>,
-) {
-    let Some(model_sha256) = definition.model.sha256.as_ref() else {
-        return;
-    };
-    let texture_sha256 = definition
-        .texture_override
-        .and_then(|texture| texture.sha256.as_deref())
-        .unwrap_or_default();
-    let Some(asset) = assets.get(&(model_sha256.clone(), texture_sha256.to_owned())) else {
-        return;
-    };
-    for material_index in 0..asset.scene.materials.len() {
-        let override_selected = definition.texture_override_user_ids.is_empty()
-            || asset.scene.primitives.iter().any(|primitive| {
-                primitive.material_index == material_index
-                    && primitive.source_user_id.is_some_and(|user_id| {
-                        definition.texture_override_user_ids.contains(&user_id)
-                    })
-            });
-        let image = if !texture_sha256.is_empty() && override_selected {
-            asset.texture_override_image.clone()
-        } else {
-            asset.material_texture_images.get(material_index as u32)
-        };
-        expanded_texture_images.push(&image);
-    }
-    scene_seeds.push(LevelSceneSeed {
-        scene: Rc::clone(&asset.scene),
-        transform: definition.transform.clone(),
-        source_user_ids: definition.source_user_ids.to_vec(),
-        texture_override: (!texture_sha256.is_empty()).then(|| texture_sha256.to_owned()),
-        texture_override_user_ids: definition.texture_override_user_ids.to_vec(),
-        animation_time_ms: definition.animation_time_ms,
-    });
-}
-
-fn assemble_level_section(
-    manifest: &LevelPlacementManifest,
-    section_index: usize,
-    assets: &HashMap<(String, String), LevelModelAsset>,
-    sprite_textures: &HashMap<String, JsValue>,
-) -> Result<
-    (
-        stalker_scene::Scene,
-        js_sys::Array,
-        Vec<Option<LivePrimitive>>,
-    ),
-    JsValue,
-> {
-    let section = manifest
-        .sections
-        .iter()
-        .find(|section| section.index == section_index)
-        .ok_or_else(|| JsValue::from_str(&format!("level section {section_index} is absent")))?;
-    let mut scene_seeds = Vec::new();
-    let texture_images = js_sys::Array::new();
-    for instance in &section.instances {
-        if matches!(instance.object_type, 1 | 2) {
-            continue;
-        }
-        let Some(transform) = instance.transform.as_ref() else {
-            continue;
-        };
-        if !instance.character_components.is_empty() {
-            for component in &instance.character_components {
-                if !component.initially_visible {
-                    continue;
-                }
-                append_level_model_instance(
-                    &mut scene_seeds,
-                    &texture_images,
-                    assets,
-                    LevelInstanceDefinition {
-                        model: &component.model,
-                        texture_override: component.texture_override.as_ref(),
-                        transform,
-                        source_user_ids: &component.source_user_ids,
-                        texture_override_user_ids: &component.texture_override_user_ids,
-                        animation_time_ms: component.animation_time_ms,
-                    },
-                );
-            }
-            continue;
-        }
-        append_level_model_instance(
-            &mut scene_seeds,
-            &texture_images,
-            assets,
-            LevelInstanceDefinition {
-                model: &instance.model,
-                texture_override: Some(&instance.texture),
-                transform,
-                source_user_ids: &instance.source_user_ids,
-                texture_override_user_ids: &instance.texture_override_user_ids,
-                animation_time_ms: instance.animation_time_ms,
-            },
-        );
-    }
-    // The museum shows every recovered spawn in the selected section as an
-    // archival overlay. Runtime visibility still depends on viewpoint/combat
-    // state, which is preserved in the manifest rather than guessed here.
-    for enemy in &section.enemies {
-        for component in &enemy.components {
-            if !component.initially_visible {
-                continue;
-            }
-            append_level_model_instance(
-                &mut scene_seeds,
-                &texture_images,
-                assets,
-                LevelInstanceDefinition {
-                    model: &component.model,
-                    texture_override: component.texture_override.as_ref(),
-                    transform: &enemy.transform,
-                    source_user_ids: &component.source_user_ids,
-                    texture_override_user_ids: &component.texture_override_user_ids,
-                    animation_time_ms: component.animation_time_ms,
-                },
-            );
-        }
-    }
-    let scene_instances = scene_seeds
-        .iter()
-        .map(|seed| stalker_scene::StaticSceneInstance {
-            scene: &seed.scene,
-            transform: &seed.transform,
-            source_user_ids: (!seed.source_user_ids.is_empty())
-                .then_some(seed.source_user_ids.as_slice()),
-            texture_override: seed.texture_override.as_deref(),
-            texture_override_user_ids: (!seed.texture_override_user_ids.is_empty())
-                .then_some(seed.texture_override_user_ids.as_slice()),
-            time_ms: seed.animation_time_ms,
-            include_invisible_primitives: seed.is_live(),
-        })
-        .collect::<Vec<_>>();
-    let mut scene = if scene_instances.is_empty() {
-        stalker_scene::Scene {
-            source_format: "stalker-assembled-level-scene-v2".into(),
-            up_axis: match manifest.runtime_profile {
-                stalker_scene::LevelRuntimeProfile::M3g => stalker_scene::UpAxis::Y,
-                stalker_scene::LevelRuntimeProfile::Mascot => stalker_scene::UpAxis::Z,
-            },
-            primitives: Vec::new(),
-            materials: Vec::new(),
-            lights: Vec::new(),
-            cull_back_faces: true,
-            two_sided_lighting: false,
-            animation_duration_ms: None,
-            skeleton: None,
-            bounds: stalker_scene::Bounds {
-                minimum: [0.0; 3],
-                maximum: [0.0; 3],
-                center: [0.0; 3],
-                radius: 1.0,
-            },
-        }
-    } else {
-        stalker_scene::assemble_static_scene_instances(&scene_instances)
-            .map_err(|error| JsValue::from_str(&error.to_string()))?
-    };
-    scene.source_format = match manifest.runtime_profile {
-        stalker_scene::LevelRuntimeProfile::Mascot => {
-            "stalker-assembled-mascot-level-scene-v2".into()
-        }
-        stalker_scene::LevelRuntimeProfile::M3g => "stalker-assembled-m3g-level-scene-v2".into(),
-    };
-    let mut live_primitives = Vec::with_capacity(scene.primitives.len());
-    for seed in &scene_seeds {
-        for (source_primitive_index, primitive) in seed.scene.primitives.iter().enumerate() {
-            if !seed.includes(primitive)
-                || (!seed.is_live()
-                    && !seed
-                        .scene
-                        .primitive_visible_at(primitive, seed.animation_time_ms))
-            {
-                continue;
-            }
-            live_primitives.push(seed.is_live().then(|| LivePrimitive {
-                source_scene: Rc::clone(&seed.scene),
-                source_primitive_index,
-                placement: seed.transform.clone(),
-                phase_offset_ms: seed.animation_time_ms,
-            }));
-        }
-        if let Some(duration) = seed.scene.animation_duration_ms {
-            scene.animation_duration_ms = Some(
-                scene
-                    .animation_duration_ms
-                    .map_or(duration, |current| current.max(duration)),
-            );
-        }
-    }
-    if live_primitives.len() != scene.primitives.len() {
-        return Err(JsValue::from_str(
-            "assembled level primitive map disagrees with its source selections",
-        ));
-    }
-    let packed_ambient = section.ambient_light_color;
-    if section.ambient_light_intensity != 0.0 {
-        scene.lights.push(stalker_scene::SceneLight {
-            user_id: 0,
-            mode: 128,
-            transform: stalker_scene::NodeTransform::default(),
-            color: [
-                ((packed_ambient >> 16) & 0xff) as f32 / 255.0,
-                ((packed_ambient >> 8) & 0xff) as f32 / 255.0,
-                (packed_ambient & 0xff) as f32 / 255.0,
-            ],
-            intensity: section.ambient_light_intensity,
-            attenuation: [1.0, 0.0, 0.0],
-            spot_angle_degrees: 45.0,
-            spot_exponent: 0.0,
-            color_animation: None,
-            intensity_animation: None,
-        });
-    }
-    let _background_color = section.background_color;
-    for instance in &section.instances {
-        if instance.object_type != 2 {
-            continue;
-        }
-        let (Some(transform), Some(model_sha256)) =
-            (instance.transform.as_ref(), instance.model.sha256.as_ref())
-        else {
-            continue;
-        };
-        let texture_sha256 = instance.texture.sha256.as_deref().unwrap_or_default();
-        let Some(asset) = assets.get(&(model_sha256.clone(), texture_sha256.to_owned())) else {
-            continue;
-        };
-        let user_id = u32::try_from(instance.flags).map_err(|_| {
-            JsValue::from_str(&format!(
-                "light object has invalid negative M3G user ID {}",
-                instance.flags
-            ))
-        })?;
-        let mut light = asset
-            .scene
-            .lights
-            .iter()
-            .find(|light| light.user_id == user_id)
-            .cloned()
-            .ok_or_else(|| {
-                JsValue::from_str(&format!(
-                    "{} contains no M3G light with user ID {user_id}",
-                    instance.model.name
-                ))
-            })?;
-        let translation_animation = light.transform.translation_animation.take();
-        let orientation_animation = light.transform.orientation_animation.take();
-        light.transform = transform.clone();
-        light.transform.translation_animation = translation_animation;
-        light.transform.orientation_animation = orientation_animation;
-        for duration in [
-            light.transform.translation_animation.as_ref(),
-            light.transform.orientation_animation.as_ref(),
-            light.color_animation.as_ref(),
-            light.intensity_animation.as_ref(),
-        ]
-        .into_iter()
-        .flatten()
-        .map(|channel| channel.duration_ms)
-        {
-            scene.animation_duration_ms = Some(
-                scene
-                    .animation_duration_ms
-                    .map_or(duration, |current| current.max(duration)),
-            );
-        }
-        scene.lights.push(light);
-    }
-    for instance in &section.instances {
-        let (Some(sprite), Some(transform), Some(texture_sha256)) = (
-            instance.sprite,
-            instance.transform.as_ref(),
-            instance.texture.sha256.as_ref(),
-        ) else {
-            continue;
-        };
-        let texture_image = sprite_textures.get(texture_sha256).ok_or_else(|| {
-            JsValue::from_str(&format!(
-                "sprite texture {} ({texture_sha256}) was not loaded",
-                instance.texture.name
-            ))
-        })?;
-        scene
-            .push_m3g_scaled_sprite(
-                texture_sha256.clone(),
-                transform.clone(),
-                instance.render_mode,
-                sprite,
-            )
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        texture_images.push(texture_image);
-    }
-    scene
-        .recalculate_bounds()
-        .map_err(|error| JsValue::from_str(&error.to_string()))?;
-    live_primitives.resize(scene.primitives.len(), None);
-    Ok((scene, texture_images, live_primitives))
-}
+/// One parsed level model plus its browser-decoded texture handles, in the
+/// shared composition's generic asset shape.
+type JsLevelModelAsset = LevelModelAsset<JsValue>;
 
 /// Builds every section from one exact build manifest into a single GPU-ready
-/// scene. Section ranges remain explicit so the viewer can change rooms by
-/// selecting resident primitives and lights instead of rebuilding or reloading.
+/// scene through the shared `stalker-scene` composition, then seeds the shared
+/// navigation runtime for it. Section ranges remain explicit so the viewer can
+/// change rooms by selecting resident primitives and lights instead of
+/// rebuilding or reloading.
 fn assemble_level_scene(
     manifest: &LevelPlacementManifest,
     initial_section_index: usize,
-    assets: &HashMap<(String, String), LevelModelAsset>,
+    assets: &HashMap<(String, String), JsLevelModelAsset>,
     sprite_textures: &HashMap<String, JsValue>,
 ) -> Result<AssembledLevelScene, JsValue> {
-    if let Some(section_index) = manifest.initial_section_index {
-        let initial_section = manifest
-            .sections
-            .iter()
-            .find(|section| section.index == section_index)
-            .ok_or_else(|| JsValue::from_str("initial level section is absent"))?;
-        if let Some(viewpoint_index) = manifest.initial_viewpoint_index {
-            if !initial_section
-                .viewpoints
-                .iter()
-                .any(|viewpoint| viewpoint.index == viewpoint_index)
-            {
-                return Err(JsValue::from_str("initial level viewpoint is absent"));
-            }
-        }
-    } else if manifest.initial_viewpoint_index.is_some() {
-        return Err(JsValue::from_str(
-            "initial level viewpoint has no initial section",
-        ));
-    }
-    let up_axis = match manifest.runtime_profile {
-        stalker_scene::LevelRuntimeProfile::M3g => stalker_scene::UpAxis::Y,
-        stalker_scene::LevelRuntimeProfile::Mascot => stalker_scene::UpAxis::Z,
-    };
-    let mut combined = stalker_scene::Scene {
-        source_format: match manifest.runtime_profile {
-            stalker_scene::LevelRuntimeProfile::Mascot => {
-                "stalker-assembled-mascot-level-scene-v3".into()
-            }
-            stalker_scene::LevelRuntimeProfile::M3g => {
-                "stalker-assembled-m3g-level-scene-v3".into()
-            }
-        },
-        up_axis,
-        primitives: Vec::new(),
-        materials: Vec::new(),
-        lights: Vec::new(),
-        cull_back_faces: true,
-        two_sided_lighting: false,
-        animation_duration_ms: None,
-        skeleton: None,
-        bounds: stalker_scene::Bounds {
-            minimum: [0.0; 3],
-            maximum: [0.0; 3],
-            center: [0.0; 3],
-            radius: 1.0,
-        },
-    };
-    let texture_images = js_sys::Array::new();
-    let mut live_primitives = Vec::new();
-    let mut sections = Vec::with_capacity(manifest.sections.len());
-    let mut inspection_sections = Vec::with_capacity(manifest.sections.len());
-
-    for manifest_section in &manifest.sections {
-        let (mut section, section_images, section_live_primitives) =
-            assemble_level_section(manifest, manifest_section.index, assets, sprite_textures)?;
-        if section.skeleton.is_some() {
-            return Err(JsValue::from_str(
-                "assembled level sections must contain flattened skeletons",
-            ));
-        }
-        if section_images.length() != section.materials.len() as u32 {
-            return Err(JsValue::from_str(&format!(
-                "level section {} has {} materials but {} texture slots",
-                manifest_section.index,
-                section.materials.len(),
-                section_images.length()
-            )));
-        }
-        let primitive_start = combined.primitives.len();
-        let light_start = combined.lights.len();
-        let material_base = combined.materials.len();
-        for primitive in &mut section.primitives {
-            primitive.material_index += material_base;
-        }
-        for image_index in 0..section_images.length() {
-            texture_images.push(&section_images.get(image_index));
-        }
-        combined.primitives.append(&mut section.primitives);
-        combined.materials.append(&mut section.materials);
-        combined.lights.append(&mut section.lights);
-        combined.cull_back_faces &= section.cull_back_faces;
-        combined.two_sided_lighting |= section.two_sided_lighting;
-        if let Some(duration) = section.animation_duration_ms {
-            combined.animation_duration_ms = Some(
-                combined
-                    .animation_duration_ms
-                    .map_or(duration, |current| current.max(duration)),
-            );
-        }
-        live_primitives.extend(section_live_primitives);
-        let default_camera =
-            Camera::new(section.bounds, scene_up_axis(&combined)).inspection_pose();
-        inspection_sections.push(InspectionSection {
-            index: manifest_section.index,
-            default_camera,
-            viewpoints: manifest_section
-                .viewpoints
-                .iter()
-                .map(|viewpoint| {
-                    (
-                        viewpoint.index,
-                        InspectionCamera {
-                            position: viewpoint.camera.position,
-                            yaw_degrees: viewpoint.camera.yaw_degrees,
-                            pitch_degrees: 0.0,
-                            free_flight: false,
-                        },
-                    )
-                })
-                .collect::<BTreeMap<_, _>>(),
-        });
-        sections.push(LevelSectionPartition {
-            index: manifest_section.index,
-            primitive_range: primitive_start..combined.primitives.len(),
-            light_range: light_start..combined.lights.len(),
-            bounds: section.bounds,
-            background_color: manifest_section.background_color,
-        });
-    }
-
-    let initial_viewpoint = (manifest.initial_section_index == Some(initial_section_index))
-        .then_some(manifest.initial_viewpoint_index)
-        .flatten();
-    let inspection_runtime = InspectionRuntime::new(
-        inspection_sections,
-        initial_section_index,
-        initial_viewpoint,
-    )
-    .map_err(|error| JsValue::from_str(&error.to_string()))?;
-    if !combined.primitives.is_empty() {
-        combined
-            .recalculate_bounds()
+    let assembled = stalker_scene::compose::assemble_level_scene(manifest, assets, sprite_textures)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let inspection_runtime =
+        level_inspection_runtime(manifest, &assembled.partitions, initial_section_index)
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let texture_images = js_sys::Array::new();
+    for image in assembled.texture_images {
+        texture_images.push(&image.unwrap_or(JsValue::UNDEFINED));
     }
     Ok((
-        combined,
+        assembled.scene,
         texture_images,
-        live_primitives,
-        LevelPartitions { sections },
+        assembled.live_primitives,
+        assembled.partitions,
         inspection_runtime,
     ))
 }
@@ -2794,8 +1737,10 @@ pub async fn start_level_scene_viewer_json(
             (model_sha256, texture_sha256),
             LevelModelAsset {
                 scene: Rc::new(scene),
-                texture_override_image: texture_images.get(index),
-                material_texture_images: per_material_images,
+                texture_override_image: Some(texture_images.get(index)),
+                material_texture_images: (0..per_material_images.length())
+                    .map(|image_index| Some(per_material_images.get(image_index)))
+                    .collect(),
             },
         );
     }
@@ -2860,17 +1805,4 @@ async fn start_scene_viewer(
     attach_events(&app)?;
     start_render_loop(Rc::clone(&app))?;
     Ok(Viewer { app })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::fly_pointer_direction;
-
-    #[test]
-    fn fly_pointer_buttons_move_in_opposite_directions_and_cancel_together() {
-        assert_eq!(fly_pointer_direction(0), 0.0);
-        assert_eq!(fly_pointer_direction(1), 1.0);
-        assert_eq!(fly_pointer_direction(2), -1.0);
-        assert_eq!(fly_pointer_direction(3), 0.0);
-    }
 }
