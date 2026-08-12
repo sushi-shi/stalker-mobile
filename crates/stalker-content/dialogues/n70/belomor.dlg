@@ -1,0 +1,64 @@
+# Belomor (speaker 13, name slot 349). GameState.java tables
+# belomorDialogueTextIdsPhase0..3 and the BELOMOR arm of advanceDialogue.
+# Phase 2 is entered from commitMapTravelSelection after the
+# cope-belomor-friends mission.
+dialogue belomor {
+  phase 0 {
+    node n0-p0 {
+      say belomor dialogue-line-234;
+      choice dialogue-line-235 -> n1-p1;
+    }
+    node n1-p1 {
+      say belomor dialogue-line-236;
+      choice dialogue-line-237 -> n2-p2;
+    }
+    node n2-p2 {
+      say belomor dialogue-line-238;
+      choice dialogue-line-239 -> n3-p3;
+    }
+    node n3-p3 {
+      say belomor dialogue-line-240;
+      choice dialogue-line-241 -> echo-p3;
+      choice dialogue-line-242 -> x-leave;
+    }
+    # Recovered quirk: accepting calls setWorldMode(previousWorldMode)
+    # twice in one press, landing back in DIALOGUE mode on the same node;
+    # the next press (either choice) closes it through the phase-1 arm.
+    node echo-p3 {
+      do unlock_location cope-belomor-friends;
+      do set_flag map-available;
+      do set_phase belomor 1;
+      say belomor dialogue-line-240;
+      choice dialogue-line-241 -> x-close;
+      choice dialogue-line-242 -> x-close;
+    }
+    node x-close { end; }
+    node x-leave { end; }
+  }
+  phase 1 {
+    node n0-p0 {
+      say belomor dialogue-line-248;
+      end;
+    }
+  }
+  phase 2 {
+    node n0-p0 {
+      say belomor dialogue-line-243;
+      choice dialogue-line-244 -> n1-p1;
+    }
+    node n1-p1 {
+      say belomor dialogue-line-245;
+      choice dialogue-line-246 -> x-done;
+    }
+    node x-done {
+      do set_phase belomor 3;
+      end;
+    }
+  }
+  phase 3 {
+    node n0-p0 {
+      say belomor dialogue-line-247;
+      end;
+    }
+  }
+}

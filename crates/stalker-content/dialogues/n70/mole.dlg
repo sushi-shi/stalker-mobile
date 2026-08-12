@@ -1,0 +1,41 @@
+# Mole (speaker 8, name slot 343). GameState.java table
+# moleDialogueTextIdsPhase0 and the MOLE arm of advanceDialogue.
+# Every answer at the second node costs 50 regardless of balance; the
+# original subtracts without a check and may go negative.
+dialogue mole {
+  phase 0 {
+    node n0-p0 {
+      say mole dialogue-line-169;
+      choice dialogue-line-170 -> n1-p1;
+      choice dialogue-line-179 -> t-p6;
+      choice dialogue-line-181 -> x-leave;
+    }
+    node n1-p1 {
+      say mole dialogue-line-171;
+      choice dialogue-line-172 -> t-p2;
+      choice dialogue-line-174 -> t-p3;
+      choice dialogue-line-176 -> t-p4;
+      choice dialogue-line-178 -> x-leave;
+    }
+    node t-p2 {
+      do reward_money -50;
+      say mole dialogue-line-173;
+      end;
+    }
+    node t-p3 {
+      do reward_money -50;
+      say mole dialogue-line-175;
+      end;
+    }
+    node t-p4 {
+      do reward_money -50;
+      say mole dialogue-line-177;
+      end;
+    }
+    node t-p6 {
+      say mole dialogue-line-180;
+      end;
+    }
+    node x-leave { end; }
+  }
+}

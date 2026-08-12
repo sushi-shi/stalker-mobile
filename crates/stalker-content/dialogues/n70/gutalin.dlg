@@ -1,0 +1,31 @@
+# Gutalin (speaker 11, name slot 348). GameState.java tables
+# gutalinDialogueTextIdsPhase0/1 and the GUTALIN arm of advanceDialogue.
+dialogue gutalin {
+  phase 0 {
+    node n0-p0 {
+      say gutalin dialogue-line-228;
+      # Training only fires with 600 on hand; the original renders the
+      # choice regardless and ignores the press otherwise. Paying falls
+      # through into the phase-1 exit, so slot 230 is never rendered.
+      choice dialogue-line-229 -> x-train when money >= 600;
+      choice dialogue-line-229 -> n0-p0 when money < 600;
+      choice dialogue-line-231 -> t-decline;
+    }
+    node x-train {
+      do reward_money -600;
+      do adjust_attribute player-level 1;
+      do set_phase gutalin 1;
+      end;
+    }
+    node t-decline {
+      say gutalin dialogue-line-232;
+      end;
+    }
+  }
+  phase 1 {
+    node n0-p0 {
+      say gutalin dialogue-line-233;
+      end;
+    }
+  }
+}

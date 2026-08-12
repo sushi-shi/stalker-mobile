@@ -1,0 +1,55 @@
+# Muzzle (speaker 10, name slot 344). GameState.java tables
+# muzzleDialogueTextIdsPhase0..3 and the MUZZLE arm of advanceDialogue.
+# Phase 2 is entered from commitMapTravelSelection after the
+# cope-with-bandits mission.
+dialogue muzzle {
+  phase 0 {
+    node n0-p0 {
+      say muzzle dialogue-line-182;
+      choice dialogue-line-183 -> t-accept;
+      choice dialogue-line-185 -> t-decline;
+      choice dialogue-line-187 -> x-leave;
+    }
+    # Recovered quirk: accepting advances the text cursor once in the
+    # phase-0 arm and once more in the phase-1 fallthrough, so BOTH accept
+    # and decline display slot 186; slot 184 is never rendered.
+    node t-accept {
+      do set_phase muzzle 1;
+      do unlock_location cope-with-bandits;
+      do set_flag map-available;
+      say muzzle dialogue-line-186;
+      end;
+    }
+    node t-decline {
+      say muzzle dialogue-line-186;
+      end;
+    }
+    node x-leave { end; }
+  }
+  phase 1 {
+    node n0-p0 {
+      say muzzle dialogue-line-188;
+      choice dialogue-line-189 -> t-p1;
+    }
+    node t-p1 {
+      say muzzle dialogue-line-190;
+      end;
+    }
+  }
+  phase 2 {
+    # The original fires the reward when this single line is dismissed;
+    # here the actions fire on entry, before the same dismissal.
+    node n0-p0 {
+      say muzzle dialogue-line-191;
+      do set_phase muzzle 3;
+      do give_item mercenary-overalls;
+      end;
+    }
+  }
+  phase 3 {
+    node n0-p0 {
+      say muzzle dialogue-line-192;
+      end;
+    }
+  }
+}

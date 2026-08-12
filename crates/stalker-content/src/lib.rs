@@ -9,6 +9,7 @@ mod dialogue;
 mod id;
 mod import;
 mod localization;
+mod n70;
 
 pub use definitions::{
     DefinitionError, DefinitionSet, EnemyDefinition, ItemDefinition, LocationDefinition,
@@ -27,6 +28,9 @@ pub use localization::{
     n70_legacy_text_map, pseudo_localize, CatalogState, LegacyTextClass, LegacyTextEntry,
     LegacyTextMap, LocaleCatalog, LocalizationError, LocalizationRegistry, LocalizationReport,
     LocalizationSet, MessageSpec, N70_TEXT_SLOT_COUNT,
+};
+pub use n70::{
+    install_n70_dialogues, n70_localization_registry, N70_DIALOGUE_LEDGER, N70_DIALOGUE_SOURCES,
 };
 
 use serde::{Deserialize, Serialize};

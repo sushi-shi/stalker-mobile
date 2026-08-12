@@ -1,0 +1,24 @@
+# Cap (speaker 18, name slot 346). GameState.java table
+# capDialogueTextIdsPhase0 and the CAP arm of advanceDialogue.
+dialogue cap {
+  phase 0 {
+    node n0-p0 {
+      say cap dialogue-line-218;
+      choice dialogue-line-219 -> n1-p1;
+    }
+    node n1-p1 {
+      say cap dialogue-line-220;
+      choice dialogue-line-221 -> n2-p2;
+    }
+    node n2-p2 {
+      say cap dialogue-line-222;
+      choice dialogue-line-223 -> x-done;
+    }
+    node x-done {
+      do unlock_location liquidate-scientist-manikovskiy;
+      do set_flag map-available;
+      do set_entity_trigger cap none;
+      end;
+    }
+  }
+}

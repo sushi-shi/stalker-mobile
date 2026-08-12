@@ -1,0 +1,181 @@
+# Rusty (speaker 6, name slot 337). Source of record:
+# java/src/main/java/defpackage/GameState.java tables
+# rustyDialogueTextIdsPhase0..6 / rustyDialogueChoiceLayoutsByPhase and the
+# RUSTY arm of advanceDialogue; strict Rust mirror in
+# transliteration/crates/stalker-game-xlat/src/dialogue.rs.
+#
+# Node names encode the original coordinates: n<nodeIndex>-p<textPairIndex>
+# is a displayed state, t-p<pair> a terminal line the player dismisses, and
+# x-* an outcome that closes the conversation without showing further text
+# (the original falls through into `setWorldMode(previousWorldMode)` in the
+# same key press, so the moved text cursor is never rendered).
+#
+# Phases 3 and 5 are entered from GameState.commitMapTravelSelection after
+# the forest-road and sewerage missions, not from any dialogue action.
+dialogue rusty {
+  phase 0 {
+    node n0-p0 {
+      say rusty dialogue-line-78;
+      choice dialogue-line-79 -> n1-p1;
+    }
+    node n1-p1 {
+      say rusty dialogue-line-80;
+      choice dialogue-line-81 -> n2-p2;
+    }
+    node n2-p2 {
+      say rusty dialogue-line-82;
+      choice dialogue-line-83 -> n3-p3;
+    }
+    node n3-p3 {
+      say rusty dialogue-line-84;
+      choice dialogue-line-85 -> x-accept;
+      choice dialogue-line-87 -> t-p5;
+      choice dialogue-line-89 -> t-p6;
+    }
+    # Accepting the first job exits immediately; slot 86 is never rendered.
+    node x-accept {
+      do set_phase rusty 2;
+      do unlock_location kill-bandits-forest-road;
+      do set_flag map-available;
+      end;
+    }
+    node t-p5 {
+      say rusty dialogue-line-88;
+      end;
+    }
+    node t-p6 {
+      do set_phase rusty 1;
+      say rusty dialogue-line-90;
+      end;
+    }
+  }
+  phase 1 {
+    node n0-p0 {
+      say rusty dialogue-line-91;
+      choice dialogue-line-92 -> n1-p1;
+      choice dialogue-line-100 -> x-leave;
+    }
+    node n1-p1 {
+      say rusty dialogue-line-93;
+      choice dialogue-line-94 -> x-accept;
+      choice dialogue-line-96 -> t-p3;
+      choice dialogue-line-98 -> t-p4;
+    }
+    # Slot 95 is skipped by the same immediate exit as phase 0's accept.
+    node x-accept {
+      do set_phase rusty 2;
+      do unlock_location kill-bandits-forest-road;
+      do set_flag map-available;
+      end;
+    }
+    node t-p3 {
+      say rusty dialogue-line-97;
+      end;
+    }
+    node t-p4 {
+      # The original writes phase 1 over itself here; preserved verbatim.
+      do set_phase rusty 1;
+      say rusty dialogue-line-99;
+      end;
+    }
+    node x-leave { end; }
+  }
+  phase 2 {
+    node n0-p0 {
+      say rusty dialogue-line-102;
+      end;
+    }
+  }
+  phase 3 {
+    node n0-p0 {
+      say rusty dialogue-line-103;
+      choice dialogue-line-104 -> n1-p1;
+    }
+    node n1-p1 {
+      say rusty dialogue-line-105;
+      choice dialogue-line-106 -> n2-p2;
+    }
+    node n2-p2 {
+      say rusty dialogue-line-107;
+      choice dialogue-line-108 -> n3-p3;
+      choice dialogue-line-112 -> x-radio;
+      choice dialogue-line-114 -> t-p7;
+    }
+    node n3-p3 {
+      say rusty dialogue-line-109;
+      choice dialogue-line-110 -> echo-p3;
+      choice dialogue-line-111 -> echo-p3;
+    }
+    # Recovered quirk: accepting the sewerage job calls
+    # setWorldMode(previousWorldMode) twice in one press, which lands the
+    # game back in DIALOGUE mode showing the same node; the next press
+    # (either choice) closes it through the phase-4 arm.
+    node echo-p3 {
+      do set_phase rusty 4;
+      do unlock_location find-stalker-in-sewerage;
+      do set_flag map-available;
+      say rusty dialogue-line-109;
+      choice dialogue-line-110 -> x-close;
+      choice dialogue-line-111 -> x-close;
+    }
+    node x-close { end; }
+    # Taking the radio deal exits immediately; slot 113 is never rendered.
+    node x-radio {
+      do set_phase rusty 6;
+      do set_flag radio-available;
+      end;
+    }
+    node t-p7 {
+      say rusty dialogue-line-115;
+      end;
+    }
+  }
+  phase 4 {
+    node n0-p0 {
+      say rusty dialogue-line-116;
+      end;
+    }
+  }
+  phase 5 {
+    node n0-p0 {
+      say rusty dialogue-line-117;
+      # Choice 0 only fires after Whistler received a first-aid kit; the
+      # original renders it regardless and ignores the press otherwise.
+      choice dialogue-line-118 -> x-first-aid when flag gave-first-aid-to-whistler;
+      choice dialogue-line-118 -> n0-p0 when not flag gave-first-aid-to-whistler;
+      # Choice 1 only fires when Whistler was NOT helped.
+      choice dialogue-line-120 -> n2-p2 when not flag gave-first-aid-to-whistler;
+      choice dialogue-line-120 -> n0-p0 when flag gave-first-aid-to-whistler;
+    }
+    # Slot 119 is skipped by the immediate phase-6 exit.
+    node x-first-aid {
+      do set_phase rusty 6;
+      do set_flag radio-available;
+      end;
+    }
+    node n2-p2 {
+      say rusty dialogue-line-121;
+      choice dialogue-line-122 -> x-moonlight when has_item moonlight;
+      choice dialogue-line-122 -> n2-p2 when not has_item moonlight;
+      choice dialogue-line-124 -> x-no-artifact;
+    }
+    # Slots 123 and 125 are skipped by the immediate phase-6 exits.
+    node x-moonlight {
+      do set_phase rusty 6;
+      do take_item moonlight;
+      do set_flag radio-available;
+      end;
+    }
+    node x-no-artifact {
+      do set_phase rusty 6;
+      do set_flag radio-available;
+      end;
+    }
+  }
+  phase 6 {
+    node n0-p0 {
+      say rusty dialogue-line-126;
+      end;
+    }
+  }
+}

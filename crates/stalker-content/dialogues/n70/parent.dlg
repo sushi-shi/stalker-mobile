@@ -1,0 +1,123 @@
+# Parent (speaker 9, name slot 345). GameState.java tables
+# parentDialogueTextIdsPhase0..4 and the PARENT arm of advanceDialogue.
+# Phases 2 and 4 are entered from commitMapTravelSelection after the
+# find-battery and exit-point missions. Raw location 9 has no recovered
+# mission name; it is absent from mapLocationOrder and only gates travel.
+dialogue parent {
+  phase 0 {
+    node n0-p0 {
+      say parent dialogue-line-193;
+      choice dialogue-line-194 -> n1-p1;
+    }
+    node n1-p1 {
+      say parent dialogue-line-195;
+      choice dialogue-line-196 -> n2-p2;
+    }
+    node n2-p2 {
+      say parent dialogue-line-197;
+      # Recovered quirk: asking for the job while carrying 500 falls
+      # through into the phase-1 payment arm in the same press, paying
+      # immediately and closing the battery mission it just opened.
+      choice dialogue-line-198 -> x-quest-pay when money >= 500;
+      choice dialogue-line-198 -> t-quest when money < 500;
+      choice dialogue-line-200 -> x-pay when money >= 500;
+      choice dialogue-line-200 -> n2-p2 when money < 500;
+      choice dialogue-line-202 -> t-refuse;
+    }
+    node x-quest-pay {
+      do unlock_location find-battery;
+      do set_flag map-available;
+      do reward_money -500;
+      do unlock_location location-9;
+      do close_location find-battery;
+      do set_phase parent 3;
+      end;
+    }
+    node t-quest {
+      do unlock_location find-battery;
+      do set_flag map-available;
+      do set_phase parent 1;
+      say parent dialogue-line-199;
+      end;
+    }
+    # Paying exits immediately; slot 201 is never rendered.
+    node x-pay {
+      do reward_money -500;
+      do unlock_location location-9;
+      do set_flag map-available;
+      do set_phase parent 3;
+      end;
+    }
+    node t-refuse {
+      say parent dialogue-line-203;
+      end;
+    }
+  }
+  phase 1 {
+    node n0-p0 {
+      say parent dialogue-line-204;
+      choice dialogue-line-205 -> x-pay when money >= 500;
+      choice dialogue-line-205 -> n0-p0 when money < 500;
+      choice dialogue-line-207 -> x-leave;
+    }
+    # Paying exits immediately; slot 206 is never rendered.
+    node x-pay {
+      do reward_money -500;
+      do unlock_location location-9;
+      do set_flag map-available;
+      do close_location find-battery;
+      do set_phase parent 3;
+      end;
+    }
+    node x-leave { end; }
+  }
+  phase 2 {
+    node n0-p0 {
+      say parent dialogue-line-208;
+      choice dialogue-line-209 -> x-battery when has_item battery;
+      choice dialogue-line-209 -> n0-p0 when not has_item battery;
+      choice dialogue-line-211 -> x-pay when money >= 500;
+      choice dialogue-line-211 -> n0-p0 when money < 500;
+      choice dialogue-line-394 -> x-leave;
+    }
+    # Both settled routes exit immediately; slots 210 and 212 are never
+    # rendered.
+    node x-battery {
+      do take_item battery;
+      do unlock_location location-9;
+      do set_flag map-available;
+      do set_phase parent 3;
+      end;
+    }
+    node x-pay {
+      do reward_money -500;
+      do unlock_location location-9;
+      do set_flag map-available;
+      do set_phase parent 3;
+      end;
+    }
+    node x-leave { end; }
+  }
+  phase 3 {
+    node n0-p0 {
+      say parent dialogue-line-213;
+      end;
+    }
+  }
+  phase 4 {
+    node n0-p0 {
+      say parent dialogue-line-214;
+      choice dialogue-line-215 -> n1-p1;
+    }
+    node n1-p1 {
+      say parent dialogue-line-216;
+      choice dialogue-line-217 -> x-done;
+    }
+    node x-done {
+      do unlock_location find-scientist-assistant-kainazovskiy;
+      do set_flag map-available;
+      do set_entity_trigger parent none;
+      end;
+    }
+  }
+}

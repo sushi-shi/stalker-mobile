@@ -1,0 +1,26 @@
+# Wonk (speaker 4, name slot 340). GameState.java table
+# wonkDialogueTextIdsPhase0 and the WONK arm of advanceDialogue.
+dialogue wonk {
+  phase 0 {
+    node n0-p0 {
+      say wonk dialogue-line-144;
+      choice dialogue-line-145 -> n1-p1;
+    }
+    node n1-p1 {
+      say wonk dialogue-line-146;
+      choice dialogue-line-147 -> n2-p2;
+    }
+    node n2-p2 {
+      say wonk dialogue-line-148;
+      choice dialogue-line-149 -> n3-p3;
+    }
+    node n3-p3 {
+      say wonk dialogue-line-150;
+      choice dialogue-line-151 -> t-p4;
+    }
+    node t-p4 {
+      say wonk dialogue-line-152;
+      end;
+    }
+  }
+}

@@ -1,0 +1,45 @@
+# Galosh (speaker 7, name slot 338). GameState.java tables
+# galoshDialogueTextIdsPhase0/1 and the GALOSH arm of advanceDialogue.
+# Phase 1 is entered from commitMapTravelSelection after the bandits'-base
+# artifact mission, not from any dialogue action.
+dialogue galosh {
+  phase 0 {
+    node n0-p0 {
+      say galosh dialogue-line-127;
+      choice dialogue-line-128 -> t-p1;
+      choice dialogue-line-130 -> t-p2;
+      choice dialogue-line-132 -> t-p3;
+      choice dialogue-line-134 -> t-p4;
+      choice dialogue-line-154 -> x-leave;
+    }
+    node t-p1 {
+      say galosh dialogue-line-129;
+      end;
+    }
+    node t-p2 {
+      say galosh dialogue-line-131;
+      end;
+    }
+    node t-p3 {
+      say galosh dialogue-line-133;
+      end;
+    }
+    node t-p4 {
+      do unlock_location find-artifact-bandits-base;
+      do set_flag map-available;
+      say galosh dialogue-line-153;
+      end;
+    }
+    node x-leave { end; }
+  }
+  phase 1 {
+    node n0-p0 {
+      say galosh dialogue-line-155;
+      choice dialogue-line-156 -> t-p1;
+    }
+    node t-p1 {
+      say galosh dialogue-line-157;
+      end;
+    }
+  }
+}

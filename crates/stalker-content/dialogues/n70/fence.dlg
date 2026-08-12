@@ -1,0 +1,33 @@
+# Fence (speaker 5, name slot 339). GameState.java tables
+# fenceDialogueTextIdsPhase0/1 and the FENCE arm of advanceDialogue.
+dialogue fence {
+  phase 0 {
+    node n0-p0 {
+      say fence dialogue-line-135;
+      choice dialogue-line-136 -> n1-p1;
+    }
+    node n1-p1 {
+      say fence dialogue-line-137;
+      choice dialogue-line-138 -> n2-p2;
+    }
+    node n2-p2 {
+      say fence dialogue-line-139;
+      choice dialogue-line-140 -> x-deal;
+      choice dialogue-line-142 -> x-decline;
+    }
+    # Accepting falls through into the phase-1 exit in the same press, so
+    # slot 141 is never rendered.
+    node x-deal {
+      do set_phase fence 1;
+      do adjust_attribute experience 70;
+      end;
+    }
+    node x-decline { end; }
+  }
+  phase 1 {
+    node n0-p0 {
+      say fence dialogue-line-143;
+      end;
+    }
+  }
+}

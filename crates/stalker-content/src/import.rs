@@ -229,7 +229,7 @@ impl ContentDatabase {
             ));
         }
 
-        Ok(Self {
+        let mut database = Self {
             fingerprint,
             profile: ContentProfile::FaithfulN70,
             assets,
@@ -239,7 +239,13 @@ impl ContentDatabase {
             levels,
             level_by_id,
             legacy_text_count,
-        })
+        };
+        // The recovered conversation graphs are part of the N70 profile, not
+        // of the archive bytes; every successful import carries them.
+        crate::install_n70_dialogues(&mut database).map_err(|error| {
+            ImportError::one("jar.dialogues", format!("cannot install dialogues: {error}"))
+        })?;
+        Ok(database)
     }
 
     pub fn fingerprint(&self) -> ContentFingerprint {

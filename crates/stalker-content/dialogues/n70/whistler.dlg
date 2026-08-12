@@ -1,0 +1,45 @@
+# Whistler (speaker 16, name slot 341). GameState.java table
+# whistlerDialogueTextIdsPhase0 and the WHISTLER arm of advanceDialogue.
+# The original removes a field first-aid kit in preference to a military
+# one; both branches share the same visible choice text.
+dialogue whistler {
+  phase 0 {
+    node n0-p0 {
+      say whistler dialogue-line-158;
+      choice dialogue-line-159 -> n1-p1;
+    }
+    node n1-p1 {
+      say whistler dialogue-line-160;
+      choice dialogue-line-161 -> t-give-field when has_item field-first-aid-kit;
+      choice dialogue-line-161 -> t-give-military when not has_item field-first-aid-kit and has_item military-first-aid-kit;
+      choice dialogue-line-161 -> n1-p1 when not has_item field-first-aid-kit and not has_item military-first-aid-kit;
+      choice dialogue-line-163 -> t-refuse;
+    }
+    node t-give-field {
+      do set_flag gave-first-aid-to-whistler;
+      do take_item field-first-aid-kit;
+      do set_entity_trigger whistler none;
+      do set_flag map-available;
+      say whistler dialogue-line-162;
+      end;
+    }
+    node t-give-military {
+      do set_flag gave-first-aid-to-whistler;
+      do take_item military-first-aid-kit;
+      do set_entity_trigger whistler none;
+      do set_flag map-available;
+      say whistler dialogue-line-162;
+      end;
+    }
+    # Refusing pays out anyway: item 141 is MONEY_250, which the original
+    # inventory converts straight into balance, plus the Moonlight artifact.
+    node t-refuse {
+      do reward_money 250;
+      do give_item moonlight;
+      do set_entity_trigger whistler none;
+      do set_flag map-available;
+      say whistler dialogue-line-164;
+      end;
+    }
+  }
+}

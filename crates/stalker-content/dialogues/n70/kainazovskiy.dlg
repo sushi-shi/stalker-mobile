@@ -1,0 +1,67 @@
+# Kainazovskiy (speaker 14, name slot 351). GameState.java tables
+# kainazovskiyDialogueTextIdsPhase0..2 and the KAINAZOVSKIY arm of
+# advanceDialogue. Phase 2 is written by Kobold's phase-0 conversation.
+dialogue kainazovskiy {
+  phase 0 {
+    node n0-p0 {
+      say kainazovskiy dialogue-line-261;
+      choice dialogue-line-262 -> n1-p1;
+    }
+    node n1-p1 {
+      say kainazovskiy dialogue-line-263;
+      # Choice 0 only advances after the player agreed to kill
+      # Manikovskiy; the original ignores the press otherwise. The text
+      # cursor skips the dead -1 pair, resuming at node 4.
+      choice dialogue-line-264 -> n4-p3 when flag chose-to-kill-manikovskiy;
+      choice dialogue-line-264 -> n1-p1 when not flag chose-to-kill-manikovskiy;
+      choice dialogue-line-265 -> n4-p3;
+    }
+    node n4-p3 {
+      say kainazovskiy dialogue-line-266;
+      choice dialogue-line-267 -> n5-p4;
+    }
+    node n5-p4 {
+      say kainazovskiy dialogue-line-268;
+      choice dialogue-line-269 -> n6-p5;
+    }
+    node n6-p5 {
+      say kainazovskiy dialogue-line-270;
+      choice dialogue-line-271 -> x-done;
+    }
+    node x-done {
+      do unlock_location find-scientist-assistant-kainazovskiy;
+      do set_flag map-available;
+      do set_phase kainazovskiy 1;
+      end;
+    }
+  }
+  phase 1 {
+    node n0-p0 {
+      say kainazovskiy dialogue-line-272;
+      choice dialogue-line-273 -> n1-p1;
+    }
+    node n1-p1 {
+      say kainazovskiy dialogue-line-274;
+      choice dialogue-line-275 -> x-done;
+    }
+    node x-done {
+      do unlock_location find-scientist-assistant-kainazovskiy;
+      do set_flag map-available;
+      # The original writes phase 1 over itself here; preserved verbatim.
+      do set_phase kainazovskiy 1;
+      end;
+    }
+  }
+  phase 2 {
+    node n0-p0 {
+      say kainazovskiy dialogue-line-289;
+      choice dialogue-line-290 -> x-done;
+    }
+    node x-done {
+      do set_entity_trigger kainazovskiy none;
+      do set_phase kobold 2;
+      do give_item quest-item-128;
+      end;
+    }
+  }
+}

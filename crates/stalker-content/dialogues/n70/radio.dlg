@@ -1,0 +1,37 @@
+# Radio (speaker 21, name slot 387). GameState.java tables
+# radioDialogueTextIdsPhase0/1 and the RADIO arm of advanceDialogue.
+# The conversation is reachable only while the radio-available flag is
+# raised; each broadcast lowers it again.
+dialogue radio {
+  phase 0 {
+    node n0-p0 {
+      say radio dialogue-line-301;
+      choice dialogue-line-302 -> t-p1;
+    }
+    node t-p1 {
+      do unlock_location find-commander-bandits-den;
+      do set_flag map-available;
+      do clear_flag radio-available;
+      do set_phase radio 1;
+      say radio dialogue-line-303;
+      end;
+    }
+  }
+  phase 1 {
+    node n0-p0 {
+      say radio dialogue-line-304;
+      choice dialogue-line-305 -> n1-p1;
+    }
+    node n1-p1 {
+      say radio dialogue-line-306;
+      choice dialogue-line-307 -> t-p2;
+    }
+    node t-p2 {
+      do unlock_location arrive-to-exit-point;
+      do set_flag map-available;
+      do clear_flag radio-available;
+      say radio dialogue-line-308;
+      end;
+    }
+  }
+}

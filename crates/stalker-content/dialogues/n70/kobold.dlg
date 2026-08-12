@@ -1,0 +1,61 @@
+# Kobold (speaker 19, name slot 352). GameState.java tables
+# koboldDialogueTextIdsPhase0..2 and the KOBOLD arm of advanceDialogue.
+# The persisted phase STARTS at 1 on a new game (koboldDialoguePhase = 1);
+# phase 0 becomes current only after the finale jump, and phase 2 is
+# written by Kainazovskiy's phase-2 conversation and by
+# World.beginEndingCutscene.
+dialogue kobold {
+  phase 0 {
+    node n0-p0 {
+      say kobold dialogue-line-276;
+      choice dialogue-line-277 -> n1-p1;
+    }
+    node n1-p1 {
+      say kobold dialogue-line-278;
+      choice dialogue-line-279 -> x-done;
+    }
+    node x-done {
+      do set_entity_trigger kobold none;
+      do give_item quest-item-127;
+      do set_phase kainazovskiy 2;
+      end;
+    }
+  }
+  phase 1 {
+    node n0-p0 {
+      say kobold dialogue-line-280;
+      choice dialogue-line-281 -> n1-p1;
+    }
+    node n1-p1 {
+      say kobold dialogue-line-282;
+      choice dialogue-line-283 -> n2-p2;
+    }
+    node n2-p2 {
+      say kobold dialogue-line-284;
+      choice dialogue-line-285 -> n3-p3;
+    }
+    node n3-p3 {
+      say kobold dialogue-line-286;
+      choice dialogue-line-287 -> x-travel;
+    }
+    # The travel system owns the closed/repeatable bookkeeping for the
+    # requested location, exactly as commitMapTravelSelection does.
+    node x-travel {
+      do set_phase kobold 0;
+      do travel_to_location location-16;
+      do set_entity_trigger kobold none;
+      end;
+    }
+  }
+  phase 2 {
+    # The original clears the trigger and raises endingCutsceneActive when
+    # this single line is dismissed into PLAYING mode; here the actions
+    # fire on entry, before the same dismissal.
+    node n0-p0 {
+      say kobold dialogue-line-288;
+      do set_entity_trigger kobold none;
+      do set_flag ending-cutscene-active;
+      end;
+    }
+  }
+}

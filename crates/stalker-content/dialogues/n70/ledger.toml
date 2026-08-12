@@ -1,0 +1,347 @@
+# N70 dialogue conversion ledger.
+#
+# One entry per recovered conversation in the Russian Nokia N70 build.
+# `speaker_id` and `name_text_slot` come from DialogueSpeaker.java;
+# per-phase text tables and the advance state machines come from
+# GameState.java (beginDialogue/advanceDialogue) with the strict Rust
+# mirror in transliteration/crates/stalker-game-xlat/src/dialogue.rs.
+#
+# `table_slots` lists every real slot (dead -1 entries excluded) in the
+# speaker's per-phase text tables. `referenced_slots` are the slots the DSL
+# source displays; `skipped_slots` are present in the tables but never
+# rendered by the original, each with the recovered reason:
+#   immediate-exit  the advancing press also restores the previous world
+#                   mode, so the moved text cursor is never drawn;
+#   unreachable     no advance path moves the text cursor onto the slot.
+# `crates/stalker-content/tests/n70_dialogues.rs` validates this file
+# against the compiled graphs, and
+# `crates/stalker-engine/tests/n70_dialogue_oracle.rs` validates it against
+# the transliteration tables and drives every branch differentially.
+#
+# Verification chain: Java bytecode <-> named Java is covered by the
+# existing `dialogue-advance`/`dialogue-render` scenarios of
+# `just port-oracle-check`; named Java <-> strict transliteration by the
+# same oracle; transliteration <-> this DSL + live engine runtime by the
+# per-branch differential test above. `verified = true` means every branch
+# of every listed phase passed that differential under the listed seeds.
+#
+# Known modeling decisions (apply to the marked dialogues):
+#   entry-actions       for phases whose original layout is empty and whose
+#                       dismissal fires effects (muzzle phase 2, kobold
+#                       phase 2), the DSL fires the same effects when the
+#                       node is entered; the state after the conversation
+#                       closes is identical, and the differential compares
+#                       at that point.
+#   equip-deferred      the original deactivates an equipped artifact
+#                       before removing it (Moonlight, Battery); the modern
+#                       inventory has no equipment model yet, so take_item
+#                       covers the unequipped case and the equipped variant
+#                       is deferred to the inventory subsystem migration.
+#   travel-bookkeeping  travel_to_location leaves closed/repeatable
+#                       bookkeeping for the target location to the travel
+#                       system, exactly as commitMapTravelSelection does.
+#   ending-binding      trigger_ending stands for `playerCount = 0` plus
+#                       the timed ENDING mode of the Ghost finale; the
+#                       profile erasure is a host concern bound to the
+#                       ending trigger.
+
+[[dialogues]]
+id = "wonk"
+speaker_id = 4
+name_text_slot = 340
+phases = [0]
+initial_phase = 0
+external_phase_entries = []
+table_slots = [144, 145, 146, 147, 148, 149, 150, 151, 152]
+referenced_slots = [144, 145, 146, 147, 148, 149, 150, 151, 152]
+skipped_slots = []
+verified = true
+notes = ""
+
+[[dialogues]]
+id = "fence"
+speaker_id = 5
+name_text_slot = 339
+phases = [0, 1]
+initial_phase = 0
+external_phase_entries = []
+table_slots = [135, 136, 137, 138, 139, 140, 141, 142, 143]
+referenced_slots = [135, 136, 137, 138, 139, 140, 142, 143]
+skipped_slots = [{ slot = 141, reason = "immediate-exit" }]
+verified = true
+notes = ""
+
+[[dialogues]]
+id = "rusty"
+speaker_id = 6
+name_text_slot = 337
+phases = [0, 1, 2, 3, 4, 5, 6]
+initial_phase = 0
+external_phase_entries = [
+    { phase = 3, source = "GameState.commitMapTravelSelection, forest-road mission complete" },
+    { phase = 5, source = "GameState.commitMapTravelSelection, sewerage-stalker mission complete" },
+]
+table_slots = [
+    78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90,
+    91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101,
+    102,
+    103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115,
+    116,
+    117, 118, 119, 120, 121, 122, 123, 124, 125,
+    126,
+]
+referenced_slots = [
+    78, 79, 80, 81, 82, 83, 84, 85, 87, 88, 89, 90,
+    91, 92, 93, 94, 96, 97, 98, 99, 100,
+    102,
+    103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 114, 115,
+    116,
+    117, 118, 120, 121, 122, 124,
+    126,
+]
+skipped_slots = [
+    { slot = 86, reason = "immediate-exit" },
+    { slot = 95, reason = "immediate-exit" },
+    { slot = 101, reason = "unreachable" },
+    { slot = 113, reason = "immediate-exit" },
+    { slot = 119, reason = "immediate-exit" },
+    { slot = 123, reason = "immediate-exit" },
+    { slot = 125, reason = "immediate-exit" },
+]
+verified = true
+notes = "phase 3 accept re-displays its node once (double setWorldMode quirk); phase 5 Moonlight handover is equip-deferred"
+
+[[dialogues]]
+id = "galosh"
+speaker_id = 7
+name_text_slot = 338
+phases = [0, 1]
+initial_phase = 0
+external_phase_entries = [
+    { phase = 1, source = "GameState.commitMapTravelSelection, bandits-base artifact mission complete" },
+]
+table_slots = [127, 128, 129, 130, 131, 132, 133, 134, 153, 154, 155, 156, 157]
+referenced_slots = [127, 128, 129, 130, 131, 132, 133, 134, 153, 154, 155, 156, 157]
+skipped_slots = []
+verified = true
+notes = ""
+
+[[dialogues]]
+id = "mole"
+speaker_id = 8
+name_text_slot = 343
+phases = [0]
+initial_phase = 0
+external_phase_entries = []
+table_slots = [169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181]
+referenced_slots = [169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181]
+skipped_slots = []
+verified = true
+notes = "answers cost 50 without a balance check; money may go negative as in the original"
+
+[[dialogues]]
+id = "parent"
+speaker_id = 9
+name_text_slot = 345
+phases = [0, 1, 2, 3, 4]
+initial_phase = 0
+external_phase_entries = [
+    { phase = 2, source = "GameState.commitMapTravelSelection, find-battery mission complete" },
+    { phase = 4, source = "GameState.commitMapTravelSelection, exit-point mission complete" },
+]
+table_slots = [
+    193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203,
+    204, 205, 206, 207,
+    208, 209, 210, 211, 212, 394,
+    213,
+    214, 215, 216, 217,
+]
+referenced_slots = [
+    193, 194, 195, 196, 197, 198, 199, 200, 202, 203,
+    204, 205, 207,
+    208, 209, 211, 394,
+    213,
+    214, 215, 216, 217,
+]
+skipped_slots = [
+    { slot = 201, reason = "immediate-exit" },
+    { slot = 206, reason = "immediate-exit" },
+    { slot = 210, reason = "immediate-exit" },
+    { slot = 212, reason = "immediate-exit" },
+]
+verified = true
+notes = "phase 0 quest request with 500 on hand pays immediately (phase-1 fallthrough); Battery handover is equip-deferred; raw location 9 has no recovered mission name"
+
+[[dialogues]]
+id = "muzzle"
+speaker_id = 10
+name_text_slot = 344
+phases = [0, 1, 2, 3]
+initial_phase = 0
+external_phase_entries = [
+    { phase = 2, source = "GameState.commitMapTravelSelection, cope-with-bandits mission complete" },
+]
+table_slots = [182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192]
+referenced_slots = [182, 183, 185, 186, 187, 188, 189, 190, 191, 192]
+skipped_slots = [{ slot = 184, reason = "immediate-exit" }]
+verified = true
+notes = "phase 0 accept and decline both display slot 186 (double cursor advance); phase 2 reward is entry-actions"
+
+[[dialogues]]
+id = "gutalin"
+speaker_id = 11
+name_text_slot = 348
+phases = [0, 1]
+initial_phase = 0
+external_phase_entries = []
+table_slots = [228, 229, 230, 231, 232, 233]
+referenced_slots = [228, 229, 231, 232, 233]
+skipped_slots = [{ slot = 230, reason = "immediate-exit" }]
+verified = true
+notes = ""
+
+[[dialogues]]
+id = "hose"
+speaker_id = 12
+name_text_slot = 350
+phases = [0, 1, 2]
+initial_phase = 0
+external_phase_entries = [
+    { phase = 2, source = "GameState.commitMapTravelSelection, sewerage-CD mission complete" },
+]
+table_slots = [249, 250, 251, 252, 253, 254, 255, 256, 257, 258, 259, 260]
+referenced_slots = [249, 250, 251, 252, 254, 255, 256, 257, 258, 259, 260]
+skipped_slots = [{ slot = 253, reason = "immediate-exit" }]
+verified = true
+notes = "delivery writes phase -1 (EXHAUSTED); beginDialogue then opens nothing, so the graph has no phase -1 and the dispatcher must honor the guard"
+
+[[dialogues]]
+id = "belomor"
+speaker_id = 13
+name_text_slot = 349
+phases = [0, 1, 2, 3]
+initial_phase = 0
+external_phase_entries = [
+    { phase = 2, source = "GameState.commitMapTravelSelection, belomor-friends mission complete" },
+]
+table_slots = [234, 235, 236, 237, 238, 239, 240, 241, 242, 248, 243, 244, 245, 246, 247]
+referenced_slots = [234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248]
+skipped_slots = []
+verified = true
+notes = "phase 0 accept re-displays its node once (double setWorldMode quirk)"
+
+[[dialogues]]
+id = "kainazovskiy"
+speaker_id = 14
+name_text_slot = 351
+phases = [0, 1, 2]
+initial_phase = 0
+external_phase_entries = [
+    { phase = 2, source = "Kobold phase 0 completion (set_phase kainazovskiy 2)" },
+]
+table_slots = [
+    261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271,
+    272, 273, 274, 275,
+    289, 290,
+]
+referenced_slots = [
+    261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271,
+    272, 273, 274, 275,
+    289, 290,
+]
+skipped_slots = []
+verified = true
+notes = ""
+
+[[dialogues]]
+id = "coward"
+speaker_id = 15
+name_text_slot = 342
+phases = [0]
+initial_phase = 0
+external_phase_entries = []
+table_slots = [165, 166, 167, 168]
+referenced_slots = [165, 166, 167, 168]
+skipped_slots = []
+verified = true
+notes = ""
+
+[[dialogues]]
+id = "whistler"
+speaker_id = 16
+name_text_slot = 341
+phases = [0]
+initial_phase = 0
+external_phase_entries = []
+table_slots = [158, 159, 160, 161, 162, 163, 164]
+referenced_slots = [158, 159, 160, 161, 162, 163, 164]
+skipped_slots = []
+verified = true
+notes = "item 141 in the refuse branch is MONEY_250, converted straight to balance by the original inventory; modeled as reward_money 250"
+
+[[dialogues]]
+id = "manikovskiy"
+speaker_id = 17
+name_text_slot = 347
+phases = [0]
+initial_phase = 0
+external_phase_entries = []
+table_slots = [224, 225, 226, 227]
+referenced_slots = [224, 225, 226, 227]
+skipped_slots = []
+verified = true
+notes = "the radio reward raises radio-available; it never enters the inventory"
+
+[[dialogues]]
+id = "cap"
+speaker_id = 18
+name_text_slot = 346
+phases = [0]
+initial_phase = 0
+external_phase_entries = []
+table_slots = [218, 219, 220, 221, 222, 223]
+referenced_slots = [218, 219, 220, 221, 222, 223]
+skipped_slots = []
+verified = true
+notes = ""
+
+[[dialogues]]
+id = "kobold"
+speaker_id = 19
+name_text_slot = 352
+phases = [0, 1, 2]
+initial_phase = 1
+external_phase_entries = [
+    { phase = 2, source = "Kainazovskiy phase 2 completion and World.beginEndingCutscene" },
+]
+table_slots = [276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288]
+referenced_slots = [276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288]
+skipped_slots = []
+verified = true
+notes = "the persisted phase starts at 1; phase 1 finale jump is travel-bookkeeping; phase 2 is entry-actions"
+
+[[dialogues]]
+id = "ghost"
+speaker_id = 20
+name_text_slot = 353
+phases = [0]
+initial_phase = 0
+external_phase_entries = []
+table_slots = [291, 292, 293, 294, 295, 296, 297, 298, 299, 300]
+referenced_slots = [291, 292, 293, 294, 295, 296, 297, 298, 299, 300]
+skipped_slots = []
+verified = true
+notes = "begun by World's ending-cutscene second phase; final node is ending-binding"
+
+[[dialogues]]
+id = "radio"
+speaker_id = 21
+name_text_slot = 387
+phases = [0, 1]
+initial_phase = 0
+external_phase_entries = []
+table_slots = [301, 302, 303, 304, 305, 306, 307, 308]
+referenced_slots = [301, 302, 303, 304, 305, 306, 307, 308]
+skipped_slots = []
+verified = true
+notes = "reachable only while radio-available is raised; each broadcast lowers it"

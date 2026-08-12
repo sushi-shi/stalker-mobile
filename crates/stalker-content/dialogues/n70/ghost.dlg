@@ -1,0 +1,33 @@
+# Ghost (speaker 20, name slot 353). GameState.java table
+# ghostDialogueTextIdsPhase0 and the GHOST arm of advanceDialogue. Begun
+# by World's ending-cutscene second phase; the last node erases the save
+# profiles and shows the timed ending screen, represented by the typed
+# ending trigger.
+dialogue ghost {
+  phase 0 {
+    node n0-p0 {
+      say ghost dialogue-line-291;
+      choice dialogue-line-292 -> n1-p1;
+    }
+    node n1-p1 {
+      say ghost dialogue-line-293;
+      choice dialogue-line-294 -> n2-p2;
+    }
+    node n2-p2 {
+      say ghost dialogue-line-295;
+      choice dialogue-line-296 -> n3-p3;
+    }
+    node n3-p3 {
+      say ghost dialogue-line-297;
+      choice dialogue-line-298 -> n4-p4;
+    }
+    node n4-p4 {
+      say ghost dialogue-line-299;
+      choice dialogue-line-300 -> x-ending;
+    }
+    node x-ending {
+      do trigger_ending;
+      end;
+    }
+  }
+}

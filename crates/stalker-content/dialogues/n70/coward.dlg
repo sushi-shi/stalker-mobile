@@ -1,0 +1,20 @@
+# Coward (speaker 15, name slot 342). GameState.java table
+# cowardDialogueTextIdsPhase0 and the COWARD arm of advanceDialogue.
+dialogue coward {
+  phase 0 {
+    node n0-p0 {
+      say coward dialogue-line-165;
+      choice dialogue-line-166 -> n1-p1;
+    }
+    node n1-p1 {
+      say coward dialogue-line-167;
+      choice dialogue-line-168 -> x-done;
+    }
+    node x-done {
+      do unlock_location go-to-stalkers-camp;
+      do set_flag map-available;
+      do set_entity_trigger coward none;
+      end;
+    }
+  }
+}

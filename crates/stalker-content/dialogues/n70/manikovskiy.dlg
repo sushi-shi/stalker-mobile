@@ -1,0 +1,27 @@
+# Manikovskiy (speaker 17, name slot 347). GameState.java table
+# manikovskiyDialogueTextIdsPhase0 and the MANIKOVSKIY arm of
+# advanceDialogue. The trigger is cleared before either branch, and the
+# kill branch hands over the radio (a flag, not an inventory item).
+dialogue manikovskiy {
+  phase 0 {
+    node n0-p0 {
+      say manikovskiy dialogue-line-224;
+      choice dialogue-line-225 -> x-kill;
+      choice dialogue-line-226 -> t-spare;
+    }
+    node x-kill {
+      do set_entity_trigger manikovskiy none;
+      do set_flag chose-to-kill-manikovskiy;
+      do set_flag radio-available;
+      end;
+    }
+    node t-spare {
+      do set_entity_trigger manikovskiy none;
+      do unlock_location find-scientist-assistant-kainazovskiy;
+      do set_flag map-available;
+      do adjust_attribute experience 400;
+      say manikovskiy dialogue-line-227;
+      end;
+    }
+  }
+}

@@ -1,0 +1,51 @@
+# Hose (speaker 12, name slot 350). GameState.java tables
+# hoseDialogueTextIdsPhase0..2 and the HOSE arm of advanceDialogue.
+# Phase 2 is entered from commitMapTravelSelection after the CD mission.
+# Delivering the CD writes phase -1 (EXHAUSTED); beginDialogue then
+# returns without opening, so no phase -1 exists in this graph and the
+# interaction dispatcher must honor the guard.
+dialogue hose {
+  phase 0 {
+    node n0-p0 {
+      say hose dialogue-line-249;
+      choice dialogue-line-250 -> n1-p1;
+    }
+    node n1-p1 {
+      say hose dialogue-line-251;
+      choice dialogue-line-252 -> x-accept;
+      choice dialogue-line-254 -> t-decline;
+    }
+    # Accepting falls through into the phase-1 exit in the same press, so
+    # slot 253 is never rendered.
+    node x-accept {
+      do set_phase hose 1;
+      do unlock_location find-cd-in-sewerage;
+      do set_flag map-available;
+      end;
+    }
+    node t-decline {
+      say hose dialogue-line-255;
+      end;
+    }
+  }
+  phase 1 {
+    node n0-p0 {
+      say hose dialogue-line-256;
+      choice dialogue-line-257 -> x-leave;
+    }
+    node x-leave { end; }
+  }
+  phase 2 {
+    node n0-p0 {
+      say hose dialogue-line-258;
+      choice dialogue-line-259 -> t-p1;
+    }
+    node t-p1 {
+      do reward_money 2000;
+      do set_entity_trigger hose none;
+      do set_phase hose -1;
+      say hose dialogue-line-260;
+      end;
+    }
+  }
+}
