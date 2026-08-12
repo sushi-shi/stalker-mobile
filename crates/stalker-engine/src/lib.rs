@@ -133,6 +133,12 @@ struct CampaignState {
     dialogue_phases: BTreeMap<String, i32>,
     inventory: BTreeMap<String, u32>,
     money: i32,
+    attributes: BTreeMap<String, i32>,
+    entity_triggers: BTreeMap<String, String>,
+    unlocked_locations: BTreeSet<String>,
+    closed_locations: BTreeSet<String>,
+    pending_travel_location: Option<String>,
+    ending_triggered: bool,
 }
 
 #[derive(Resource, Debug, Clone, Copy)]
@@ -349,6 +355,12 @@ impl GameSession {
             dialogue_phases: campaign.dialogue_phases,
             inventory: campaign.inventory,
             money: campaign.money,
+            attributes: campaign.attributes,
+            entity_triggers: campaign.entity_triggers,
+            unlocked_locations: campaign.unlocked_locations,
+            closed_locations: campaign.closed_locations,
+            pending_travel_location: campaign.pending_travel_location,
+            ending_triggered: campaign.ending_triggered,
             entities,
             active_dialogue,
         }
@@ -400,6 +412,20 @@ impl GameSession {
                 })
                 .collect::<Result<_, _>>()?,
             money: snapshot.money,
+            attributes: snapshot.attributes.clone(),
+            entity_triggers: snapshot
+                .entity_triggers
+                .iter()
+                .map(|(id, trigger)| {
+                    EntityId::new(id.clone())
+                        .map(|id| (id, trigger.clone()))
+                        .map_err(|error| EngineError::Save(error.to_string()))
+                })
+                .collect::<Result<_, _>>()?,
+            unlocked_locations: snapshot.unlocked_locations.clone(),
+            closed_locations: snapshot.closed_locations.clone(),
+            pending_travel_location: snapshot.pending_travel_location.clone(),
+            ending_triggered: snapshot.ending_triggered,
             ..DialogueContext::default()
         };
         self.world.insert_resource(CampaignState {
@@ -408,6 +434,12 @@ impl GameSession {
             dialogue_phases: snapshot.dialogue_phases,
             inventory: snapshot.inventory,
             money: snapshot.money,
+            attributes: snapshot.attributes,
+            entity_triggers: snapshot.entity_triggers,
+            unlocked_locations: snapshot.unlocked_locations,
+            closed_locations: snapshot.closed_locations,
+            pending_travel_location: snapshot.pending_travel_location,
+            ending_triggered: snapshot.ending_triggered,
         });
         self.dialogue = active_dialogue
             .map(|state| {
@@ -558,6 +590,17 @@ impl GameSession {
             .map(|(id, count)| (id.as_str().to_owned(), *count))
             .collect();
         campaign.money = self.dialogue_context.money;
+        campaign.attributes = self.dialogue_context.attributes.clone();
+        campaign.entity_triggers = self
+            .dialogue_context
+            .entity_triggers
+            .iter()
+            .map(|(id, trigger)| (id.as_str().to_owned(), trigger.clone()))
+            .collect();
+        campaign.unlocked_locations = self.dialogue_context.unlocked_locations.clone();
+        campaign.closed_locations = self.dialogue_context.closed_locations.clone();
+        campaign.pending_travel_location = self.dialogue_context.pending_travel_location.clone();
+        campaign.ending_triggered = self.dialogue_context.ending_triggered;
     }
 }
 
@@ -579,6 +622,12 @@ pub struct GameSnapshot {
     pub dialogue_phases: BTreeMap<String, i32>,
     pub inventory: BTreeMap<String, u32>,
     pub money: i32,
+    pub attributes: BTreeMap<String, i32>,
+    pub entity_triggers: BTreeMap<String, String>,
+    pub unlocked_locations: BTreeSet<String>,
+    pub closed_locations: BTreeSet<String>,
+    pub pending_travel_location: Option<String>,
+    pub ending_triggered: bool,
     pub entities: Vec<EntitySnapshot>,
     pub active_dialogue: Option<DialogueView>,
 }
@@ -1060,6 +1109,12 @@ mod tests {
                 dialogue_phases: BTreeMap::new(),
                 inventory: BTreeMap::new(),
                 money: 0,
+                attributes: BTreeMap::new(),
+                entity_triggers: BTreeMap::new(),
+                unlocked_locations: BTreeSet::new(),
+                closed_locations: BTreeSet::new(),
+                pending_travel_location: None,
+                ending_triggered: false,
                 entities: Vec::new(),
                 active_dialogue: None,
             },

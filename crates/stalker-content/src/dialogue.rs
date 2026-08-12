@@ -40,6 +40,12 @@ pub enum Condition {
         comparison: Comparison,
         value: i32,
     },
+    /// Player money comparison (`GameState.moneyBalance` gates in N70
+    /// dialogues, e.g. Parent's 500 and Gutalin's 600 checks).
+    Money {
+        comparison: Comparison,
+        value: i32,
+    },
     Not {
         value: Box<Condition>,
     },
@@ -63,6 +69,21 @@ pub enum Action {
     StartCombat,
     SetEntityTrigger { entity: EntityId, trigger: String },
     RewardMoney { amount: i32 },
+    /// Adds a signed delta to a named campaign attribute such as
+    /// `experience` or `player-level` (N70 quest XP and Gutalin's training).
+    AdjustAttribute { id: String, delta: i32 },
+    /// `GameState.unlockMapLocation(id)` equivalent for one named location.
+    /// The recovered helper also raises the map flag; N70 dialogue sources
+    /// pair this action with `set_flag map-available` explicitly so the flag
+    /// keeps a single owner.
+    UnlockLocation { location: String },
+    /// `World.locationClosed[id] = true` for one named location.
+    CloseLocation { location: String },
+    /// Requests map travel to a named location; the travel system applies
+    /// its own closed/repeatable bookkeeping (Kobold's finale jump).
+    TravelToLocation { location: String },
+    /// Triggers the campaign ending sequence (Ghost's final node).
+    TriggerEnding,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -722,6 +743,35 @@ impl Parser {
                     amount: self.number()?,
                 })
             }
+            "adjust_attribute" => {
+                self.keyword("adjust_attribute")?;
+                Ok(Action::AdjustAttribute {
+                    id: self.word()?.0,
+                    delta: self.number()?,
+                })
+            }
+            "unlock_location" => {
+                self.keyword("unlock_location")?;
+                Ok(Action::UnlockLocation {
+                    location: self.word()?.0,
+                })
+            }
+            "close_location" => {
+                self.keyword("close_location")?;
+                Ok(Action::CloseLocation {
+                    location: self.word()?.0,
+                })
+            }
+            "travel_to_location" => {
+                self.keyword("travel_to_location")?;
+                Ok(Action::TravelToLocation {
+                    location: self.word()?.0,
+                })
+            }
+            "trigger_ending" => {
+                self.keyword("trigger_ending")?;
+                Ok(Action::TriggerEnding)
+            }
             value => Err(self.error_here(format!("unknown action {value}"))),
         }
     }
@@ -809,6 +859,13 @@ impl Parser {
                 self.keyword("attribute")?;
                 Ok(Condition::Attribute {
                     id: self.word()?.0,
+                    comparison: self.comparison()?,
+                    value: self.number()?,
+                })
+            }
+            "money" => {
+                self.keyword("money")?;
+                Ok(Condition::Money {
                     comparison: self.comparison()?,
                     value: self.number()?,
                 })
@@ -981,6 +1038,81 @@ mod tests {
         let rendered = error.to_string();
         assert!(rendered.contains("absent node"));
         assert!(rendered.contains("unregistered key"));
+    }
+
+    #[test]
+    fn parses_the_recovered_n70_condition_and_action_vocabulary() {
+        let source = r#"
+          dialogue quartermaster {
+            phase 0 {
+              node start {
+                choice pay -> paid when money >= 600 and not flag trained;
+                choice pay -> start when money < 600;
+                choice leave -> gone;
+              }
+              node paid {
+                do reward_money -600;
+                do adjust_attribute player-level 1;
+                do unlock_location find-battery;
+                do close_location find-battery;
+                do travel_to_location location-16;
+                do trigger_ending;
+                end;
+              }
+              node gone { end; }
+            }
+          }
+        "#;
+        let graph = compile_dialogue(source, None).unwrap();
+        let start = &graph.phases["0"].nodes[&EntityId::new("start").unwrap()];
+        assert_eq!(
+            start.choices[0].condition,
+            Some(Condition::All {
+                values: vec![
+                    Condition::Money {
+                        comparison: Comparison::GreaterOrEqual,
+                        value: 600,
+                    },
+                    Condition::Not {
+                        value: Box::new(Condition::Flag {
+                            id: "trained".into(),
+                        }),
+                    },
+                ],
+            })
+        );
+        let paid = &graph.phases["0"].nodes[&EntityId::new("paid").unwrap()];
+        assert_eq!(
+            paid.actions,
+            vec![
+                Action::RewardMoney { amount: -600 },
+                Action::AdjustAttribute {
+                    id: "player-level".into(),
+                    delta: 1,
+                },
+                Action::UnlockLocation {
+                    location: "find-battery".into(),
+                },
+                Action::CloseLocation {
+                    location: "find-battery".into(),
+                },
+                Action::TravelToLocation {
+                    location: "location-16".into(),
+                },
+                Action::TriggerEnding,
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_money_conditions_and_location_actions() {
+        for source in [
+            "dialogue t { phase 0 { node a { choice k -> b when money 500; } node b { end; } } }",
+            "dialogue t { phase 0 { node a { do unlock_location; end; } } }",
+            "dialogue t { phase 0 { node a { do adjust_attribute experience; end; } } }",
+        ] {
+            assert!(compile_dialogue(source, None).is_err(), "{source}");
+        }
     }
 
     #[test]

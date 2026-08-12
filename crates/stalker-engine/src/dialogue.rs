@@ -25,6 +25,14 @@ pub struct DialogueContext {
     pub combat_started: bool,
     pub entity_triggers: BTreeMap<EntityId, String>,
     pub money: i32,
+    /// Locations unlocked on the world map (`World.locationUnlocked`).
+    pub unlocked_locations: BTreeSet<String>,
+    /// Locations closed to travel (`World.locationClosed`).
+    pub closed_locations: BTreeSet<String>,
+    /// Location a dialogue asked the travel system to load next.
+    pub pending_travel_location: Option<String>,
+    /// Set when a dialogue triggered the campaign ending sequence.
+    pub ending_triggered: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -219,6 +227,7 @@ fn evaluate(condition: &Condition, context: &DialogueContext) -> bool {
             *comparison,
             *value,
         ),
+        Condition::Money { comparison, value } => compare(context.money, *comparison, *value),
         Condition::Not { value } => !evaluate(value, context),
         Condition::All { values } => values.iter().all(|value| evaluate(value, context)),
         Condition::Any { values } => values.iter().any(|value| evaluate(value, context)),
@@ -276,6 +285,20 @@ fn apply(action: &Action, context: &mut DialogueContext) -> Result<(), DialogueR
                 .insert(entity.clone(), trigger.clone());
         }
         Action::RewardMoney { amount } => context.money = context.money.wrapping_add(*amount),
+        Action::AdjustAttribute { id, delta } => {
+            let value = context.attributes.entry(id.clone()).or_default();
+            *value = value.wrapping_add(*delta);
+        }
+        Action::UnlockLocation { location } => {
+            context.unlocked_locations.insert(location.clone());
+        }
+        Action::CloseLocation { location } => {
+            context.closed_locations.insert(location.clone());
+        }
+        Action::TravelToLocation { location } => {
+            context.pending_travel_location = Some(location.clone());
+        }
+        Action::TriggerEnding => context.ending_triggered = true,
     }
     Ok(())
 }
@@ -363,5 +386,53 @@ mod tests {
         assert_eq!(context.inventory[&ItemId::new("first-aid").unwrap()], 2);
         assert!(context.flags.contains("helped-botanik"));
         assert_eq!(context.money, 40);
+    }
+
+    #[test]
+    fn money_conditions_gate_choices_and_campaign_actions_mutate_context() {
+        let source = r#"
+            dialogue gutalin-like {
+              phase 0 {
+                node start {
+                  choice train -> trained when money >= 600;
+                  choice train -> start when money < 600;
+                  choice leave -> left;
+                }
+                node trained {
+                  do reward_money -600;
+                  do adjust_attribute player-level 1;
+                  do unlock_location find-battery;
+                  do close_location find-battery;
+                  do travel_to_location location-16;
+                  do trigger_ending;
+                  end;
+                }
+                node left { end; }
+              }
+            }
+        "#;
+        let graph = Arc::new(compile_dialogue(source, None).unwrap());
+        let mut context = DialogueContext::default();
+        let mut machine = DialogueMachine::start(Arc::clone(&graph), 0, &mut context).unwrap();
+
+        // Below the threshold the pay choice self-loops instead of firing.
+        let view = machine.view(&context).unwrap();
+        assert_eq!(view.choices.len(), 2);
+        machine.choose(0, &mut context).unwrap();
+        assert!(!machine.is_finished());
+        assert_eq!(context.money, 0);
+
+        context.money = 600;
+        machine.choose(0, &mut context).unwrap();
+        assert!(machine.is_finished());
+        assert_eq!(context.money, 0);
+        assert_eq!(context.attributes["player-level"], 1);
+        assert!(context.unlocked_locations.contains("find-battery"));
+        assert!(context.closed_locations.contains("find-battery"));
+        assert_eq!(
+            context.pending_travel_location.as_deref(),
+            Some("location-16")
+        );
+        assert!(context.ending_triggered);
     }
 }
