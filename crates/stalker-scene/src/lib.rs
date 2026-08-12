@@ -232,6 +232,31 @@ impl Material {
     }
 }
 
+/// Identifies a placed sky model by its recovered registry/archive name.
+///
+/// The material rule above only reaches the M3G lineage, whose Z1 sky
+/// materials are threshold-zero. The Mascot builds place sky models as plain
+/// scenery with generic materials, so the placement name is the only
+/// recovered identity -- and it is corroborated across builds: the M3G object
+/// registries bind `Sky1_00.z1`..`Sky3_00.z1`, which are exactly the three
+/// blobs `Material::is_sky` proves, and the Mascot registries bind the
+/// same-named `.mbac` models in the same level slots. `sky3_00.mbac` survives
+/// only in the archive (absent from the object tables), matching the
+/// reference renderer's reviewed special case.
+///
+/// The name comes from the recovered object registry or archive directory,
+/// never from filesystem guessing; a corpus test pins the exact set of names
+/// this can ever match.
+pub fn is_sky_model_name(name: &str) -> bool {
+    let basename = name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(name)
+        .to_ascii_lowercase();
+    basename.starts_with("sky")
+        && (basename.ends_with(".z1") || basename.ends_with(".mbac") || basename.ends_with(".m3g"))
+}
+
 fn default_true() -> bool {
     true
 }
@@ -4035,6 +4060,79 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The name-based placement identity is pinned to the corpus: on Z1
+    /// occurrences it must agree exactly with the proven material rule, it
+    /// must never match an M3G occurrence, and on Mascot occurrences it may
+    /// select only the recovered sky models -- the same-named cross-build
+    /// counterparts of the three proven Z1 sky meshes.
+    #[test]
+    fn sky_model_names_bind_exactly_to_the_proven_sky_meshes() {
+        let database = rusqlite::Connection::open("../../_reference/resources.sqlite3").unwrap();
+        let mut statement = database
+            .prepare(
+                "SELECT DISTINCT r.sha256, r.kind, o.path FROM occurrences o \
+                 JOIN resources r ON r.id=o.resource_id \
+                 WHERE r.kind IN ('custom/z1', 'model/mascot-mbac', 'model/m3g') \
+                 ORDER BY r.sha256, o.path",
+            )
+            .unwrap();
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert!(!rows.is_empty());
+        let proven_z1_skies = [
+            "056c1a82e96ef623bc01407e6990f2de8f5e7c30954b596900332fbd0bea1a1a",
+            "1666017415cdfa39fe3c458a379c37f69a3da7db83c9728c5b2c5784194f5244",
+            "6c3c409a3103561aab75c152c10c4b9b64d7820b8472183fc587e94b18a54da7",
+        ];
+        let mut mascot_sky_blobs = std::collections::BTreeSet::new();
+        for (sha256, kind, path) in rows {
+            match kind.as_str() {
+                "custom/z1" => assert_eq!(
+                    is_sky_model_name(&path),
+                    proven_z1_skies.contains(&sha256.as_str()),
+                    "Z1 name rule and material rule disagree for {path} ({sha256})"
+                ),
+                "model/m3g" => assert!(
+                    !is_sky_model_name(&path),
+                    "M3G occurrence {path} wrongly matches the sky name rule"
+                ),
+                _ => {
+                    if is_sky_model_name(&path) {
+                        mascot_sky_blobs.insert((
+                            path.rsplit(['/', '\\'])
+                                .next()
+                                .expect("split yields at least one segment")
+                                .to_ascii_lowercase(),
+                            sha256.clone(),
+                        ));
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            mascot_sky_blobs
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<std::collections::BTreeSet<_>>(),
+            std::collections::BTreeSet::from(["sky1_00.mbac", "sky2_00.mbac", "sky3_00.mbac"]),
+            "the Mascot sky set must stay exactly the recovered cross-build sky names"
+        );
+        assert_eq!(
+            mascot_sky_blobs.len(),
+            6,
+            "each Mascot sky name has exactly its two build-variant blobs"
+        );
     }
 
     #[test]

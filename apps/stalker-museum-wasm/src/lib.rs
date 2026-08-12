@@ -407,13 +407,14 @@ impl ModernInspection {
             );
         }
         let section_index = self.session.borrow().section_index();
-        let (scene, images, live, partitions, _) =
+        let (scene, images, live, sky, partitions, _) =
             assemble_level_scene(&bundle.manifest, section_index, &assets, &sprite_textures)?;
         start_scene_viewer(
             canvas,
             scene,
             images,
             live,
+            sky,
             Some(partitions),
             Some(InspectionState::Session(Rc::clone(&self.session))),
         )
@@ -1109,6 +1110,7 @@ type AssembledLevelScene = (
     stalker_scene::Scene,
     js_sys::Array,
     Vec<Option<LivePrimitive>>,
+    Vec<bool>,
     LevelPartitions,
     InspectionRuntime,
 );
@@ -1132,11 +1134,13 @@ fn canvas_surface_size(canvas: &HtmlCanvasElement, maximum_extent: u32) -> (u32,
 }
 
 impl App {
+    #[allow(clippy::too_many_arguments)] // internal seam mirroring the wasm-bindgen entry points.
     async fn new(
         canvas: HtmlCanvasElement,
         scene: stalker_scene::Scene,
         texture_images: &js_sys::Array,
         mut live_primitives: Vec<Option<LivePrimitive>>,
+        placed_sky_primitives: Vec<bool>,
         level_partitions: Option<LevelPartitions>,
         inspection_state: Option<InspectionState>,
     ) -> Result<Self, JsValue> {
@@ -1145,6 +1149,13 @@ impl App {
         } else if live_primitives.len() != scene.primitives.len() {
             return Err(JsValue::from_str(
                 "live primitive map does not match the assembled scene",
+            ));
+        }
+        if !placed_sky_primitives.is_empty()
+            && placed_sky_primitives.len() != scene.primitives.len()
+        {
+            return Err(JsValue::from_str(
+                "sky primitive map does not match the assembled scene",
             ));
         }
         let transforms = scene
@@ -1331,10 +1342,20 @@ impl App {
                 })
             })
             .collect();
+        // Material identity (the Z1 threshold-zero rule) unioned with the
+        // placement-name identity the level assembly recovered for Mascot
+        // skies; standalone scenes have only the material half.
         let primitive_is_sky = scene
             .primitives
             .iter()
-            .map(|primitive| scene.materials[primitive.material_index].is_sky())
+            .enumerate()
+            .map(|(primitive_index, primitive)| {
+                scene.materials[primitive.material_index].is_sky()
+                    || placed_sky_primitives
+                        .get(primitive_index)
+                        .copied()
+                        .unwrap_or(false)
+            })
             .collect();
         let material_bind_groups =
             material_bind_groups(&device, &queue, &pipelines.layouts, &scene, texture_images);
@@ -2406,6 +2427,9 @@ struct LevelSceneSeed {
     texture_override: Option<String>,
     texture_override_user_ids: Vec<u32>,
     animation_time_ms: f32,
+    /// Placement-name sky identity (`stalker_scene::is_sky_model_name`),
+    /// covering the Mascot sky models whose materials carry no Z1 marker.
+    is_sky: bool,
 }
 
 impl LevelSceneSeed {
@@ -2468,22 +2492,25 @@ fn append_level_model_instance(
         texture_override: (!texture_sha256.is_empty()).then(|| texture_sha256.to_owned()),
         texture_override_user_ids: definition.texture_override_user_ids.to_vec(),
         animation_time_ms: definition.animation_time_ms,
+        is_sky: stalker_scene::is_sky_model_name(&definition.model.name),
     });
 }
+
+/// One assembled section: its flattened scene, per-material texture images,
+/// live-animation sources, and per-primitive sky identities.
+type AssembledSectionScene = (
+    stalker_scene::Scene,
+    js_sys::Array,
+    Vec<Option<LivePrimitive>>,
+    Vec<bool>,
+);
 
 fn assemble_level_section(
     manifest: &LevelPlacementManifest,
     section_index: usize,
     assets: &HashMap<(String, String), LevelModelAsset>,
     sprite_textures: &HashMap<String, JsValue>,
-) -> Result<
-    (
-        stalker_scene::Scene,
-        js_sys::Array,
-        Vec<Option<LivePrimitive>>,
-    ),
-    JsValue,
-> {
+) -> Result<AssembledSectionScene, JsValue> {
     let section = manifest
         .sections
         .iter()
@@ -2602,6 +2629,7 @@ fn assemble_level_section(
         stalker_scene::LevelRuntimeProfile::M3g => "stalker-assembled-m3g-level-scene-v2".into(),
     };
     let mut live_primitives = Vec::with_capacity(scene.primitives.len());
+    let mut sky_primitives = Vec::with_capacity(scene.primitives.len());
     for seed in &scene_seeds {
         for (source_primitive_index, primitive) in seed.scene.primitives.iter().enumerate() {
             if !seed.includes(primitive)
@@ -2618,6 +2646,8 @@ fn assemble_level_section(
                 placement: seed.transform.clone(),
                 phase_offset_ms: seed.animation_time_ms,
             }));
+            sky_primitives
+                .push(seed.is_sky || seed.scene.materials[primitive.material_index].is_sky());
         }
         if let Some(duration) = seed.scene.animation_duration_ms {
             scene.animation_duration_ms = Some(
@@ -2734,7 +2764,9 @@ fn assemble_level_section(
         .recalculate_bounds()
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
     live_primitives.resize(scene.primitives.len(), None);
-    Ok((scene, texture_images, live_primitives))
+    // Sprites appended above are never sky meshes.
+    sky_primitives.resize(scene.primitives.len(), false);
+    Ok((scene, texture_images, live_primitives, sky_primitives))
 }
 
 /// Builds every section from one exact build manifest into a single GPU-ready
@@ -2796,11 +2828,12 @@ fn assemble_level_scene(
     };
     let texture_images = js_sys::Array::new();
     let mut live_primitives = Vec::new();
+    let mut sky_primitives = Vec::new();
     let mut sections = Vec::with_capacity(manifest.sections.len());
     let mut inspection_sections = Vec::with_capacity(manifest.sections.len());
 
     for manifest_section in &manifest.sections {
-        let (mut section, section_images, section_live_primitives) =
+        let (mut section, section_images, section_live_primitives, section_sky_primitives) =
             assemble_level_section(manifest, manifest_section.index, assets, sprite_textures)?;
         if section.skeleton.is_some() {
             return Err(JsValue::from_str(
@@ -2837,6 +2870,7 @@ fn assemble_level_scene(
             );
         }
         live_primitives.extend(section_live_primitives);
+        sky_primitives.extend(section_sky_primitives);
         let default_camera =
             Camera::new(section.bounds, scene_up_axis(&combined)).inspection_pose();
         inspection_sections.push(InspectionSection {
@@ -2885,6 +2919,7 @@ fn assemble_level_scene(
         combined,
         texture_images,
         live_primitives,
+        sky_primitives,
         LevelPartitions { sections },
         inspection_runtime,
     ))
@@ -2905,7 +2940,16 @@ pub async fn start_z1_viewer(
 ) -> Result<Viewer, JsValue> {
     let scene =
         stalker_scene::from_z1(&data).map_err(|error| JsValue::from_str(&error.to_string()))?;
-    start_scene_viewer(canvas, scene, texture_images, Vec::new(), None, None).await
+    start_scene_viewer(
+        canvas,
+        scene,
+        texture_images,
+        Vec::new(),
+        Vec::new(),
+        None,
+        None,
+    )
+    .await
 }
 
 #[wasm_bindgen]
@@ -2916,7 +2960,16 @@ pub async fn start_m3g_viewer(
 ) -> Result<Viewer, JsValue> {
     let scene =
         stalker_scene::from_m3g(&data).map_err(|error| JsValue::from_str(&error.to_string()))?;
-    start_scene_viewer(canvas, scene, texture_images, Vec::new(), None, None).await
+    start_scene_viewer(
+        canvas,
+        scene,
+        texture_images,
+        Vec::new(),
+        Vec::new(),
+        None,
+        None,
+    )
+    .await
 }
 
 #[wasm_bindgen]
@@ -2927,7 +2980,16 @@ pub async fn start_scene_viewer_json(
 ) -> Result<Viewer, JsValue> {
     let scene = serde_json::from_slice(&data)
         .map_err(|error| JsValue::from_str(&format!("invalid SceneV1 JSON: {error}")))?;
-    start_scene_viewer(canvas, scene, texture_images, Vec::new(), None, None).await
+    start_scene_viewer(
+        canvas,
+        scene,
+        texture_images,
+        Vec::new(),
+        Vec::new(),
+        None,
+        None,
+    )
+    .await
 }
 
 /// Builds one archival room from an exact build-bound placement manifest. It
@@ -3018,24 +3080,33 @@ pub async fn start_level_scene_viewer_json(
             sprite_texture_images.get(index),
         );
     }
-    let (scene, expanded_texture_images, live_primitives, level_partitions, inspection_runtime) =
-        assemble_level_scene(&manifest, section_index, &assets, &sprite_textures)?;
+    let (
+        scene,
+        expanded_texture_images,
+        live_primitives,
+        sky_primitives,
+        level_partitions,
+        inspection_runtime,
+    ) = assemble_level_scene(&manifest, section_index, &assets, &sprite_textures)?;
     start_scene_viewer(
         canvas,
         scene,
         expanded_texture_images,
         live_primitives,
+        sky_primitives,
         Some(level_partitions),
         Some(InspectionState::Runtime(inspection_runtime)),
     )
     .await
 }
 
+#[allow(clippy::too_many_arguments)] // internal seam mirroring the wasm-bindgen entry points.
 async fn start_scene_viewer(
     canvas: HtmlCanvasElement,
     scene: stalker_scene::Scene,
     texture_images: js_sys::Array,
     live_primitives: Vec<Option<LivePrimitive>>,
+    placed_sky_primitives: Vec<bool>,
     level_partitions: Option<LevelPartitions>,
     inspection_state: Option<InspectionState>,
 ) -> Result<Viewer, JsValue> {
@@ -3059,6 +3130,7 @@ async fn start_scene_viewer(
             scene,
             &texture_images,
             live_primitives,
+            placed_sky_primitives,
             level_partitions,
             inspection_state,
         )

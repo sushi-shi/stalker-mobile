@@ -85,9 +85,16 @@ export async function openLevel(
   const stage = page.locator("[data-level-scene-stage]");
   await expect
     .poll(async () => {
-      const error = await stage.locator("[data-level-loading]").textContent().catch(() => null);
+      // The ready attribute is probed first: a successfully started viewer
+      // *removes* its loading node, and an auto-waiting textContent() on the
+      // removed node would hang the poll instead of resolving it.
+      if (await stage.getAttribute("data-viewer-ready") === "true") return "ready";
+      const error = await stage
+        .locator("[data-level-loading]")
+        .textContent({ timeout: 250 })
+        .catch(() => null);
       if (error?.startsWith("viewer error:")) return error;
-      return await stage.getAttribute("data-viewer-ready") === "true" ? "ready" : "pending";
+      return "pending";
     }, { timeout: 60_000, message: "level viewer should become ready or report its initialization error" })
     .toBe("ready");
   return { stage, canvas: stage.locator("canvas") };
