@@ -11,11 +11,16 @@ crate-type = ["cdylib", "rlib"]
 bytemuck = { version = "1", features = ["derive", "min_const_generics"] }
 console_error_panic_hook = "0.1"
 glam = "0.30"
+futures-channel = "0.3"
 js-sys = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+stalker-content = { path = "../../crates/stalker-content" }
+stalker-engine = { path = "../../crates/stalker-engine" }
+stalker-exhibit = { path = "../../crates/stalker-exhibit" }
+stalker-present = { path = "../../crates/stalker-present" }
 stalker-scene = { path = "../../crates/stalker-scene" }
-wasm-bindgen = "0.2"
+wasm-bindgen = "=0.2.121"
 wasm-bindgen-futures = "0.4"
 wgpu = { version = "27", features = ["webgl"] }
 stalker-gpu = { path = "../../crates/stalker-gpu" }
@@ -23,6 +28,7 @@ stalker-gpu = { path = "../../crates/stalker-gpu" }
 [dependencies.web-sys]
 version = "0.3"
 features = [
+    "console",
     "Document",
     "Element",
     "Event",

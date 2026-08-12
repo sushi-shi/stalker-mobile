@@ -1,0 +1,12 @@
+[package]
+name = "stalker-present"
+version = "0.1.0"
+edition = "2021"
+description = "Shared presentation snapshots and cameras for game and museum"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+stalker-content = { path = "../stalker-content" }
+stalker-engine = { path = "../stalker-engine" }
+stalker-scene = { path = "../stalker-scene" }
+

@@ -22,6 +22,12 @@ test:
     just java-check
     cargo test --workspace
 
+# Check the platform-neutral modern runtime and its real-JAR vertical slice.
+modern-check:
+    cargo test -p stalker-content -p stalker-engine -p stalker-present -p stalker-exhibit
+    cargo check -p stalker-web --target wasm32-unknown-unknown
+    cd web && pnpm check
+
 # Rebuild bytecode-level Java symbol fingerprints and match candidates.
 java-symbols:
     python3 tools/corpus/catalog_java_symbols.py

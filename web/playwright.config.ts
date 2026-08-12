@@ -65,7 +65,19 @@ export default defineConfig({
       use: {
         launchOptions: {
           executablePath: chromium,
-          args: [...deterministicArgs, "--enable-unsafe-webgpu"],
+          // Vulkan compositing on SwiftShader is required, not cosmetic:
+          // without it viz has no SharedImageBackingFactory that can serve
+          // WebGPU swapchain usage, the first canvas present fails
+          // ("Could not find SharedImageBackingFactory ...
+          // WebGPUSwapBufferProvider"), and Chromium then destroys the
+          // GPUDevice, which rejects every later mapAsync readback with
+          // "A valid external Instance reference no longer exists".
+          args: [
+            ...deterministicArgs,
+            "--enable-unsafe-webgpu",
+            "--enable-features=Vulkan",
+            "--use-vulkan=swiftshader",
+          ],
         },
       },
     },

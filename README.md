@@ -57,18 +57,20 @@ The Qplaze splash advances automatically after roughly three seconds.
 ## Repository
 
 ```text
-transliteration/  strict Rust translation and native game
+transliteration/  strict Rust translation and current native game
 java/             reviewed, buildable Java reconstruction
-crates/           formats, scenes, GPU, and reference renderer
+crates/           formats, modern engine/content/presentation, scenes, GPU
 apps/             museum viewer and site exporter
 web/              encyclopedia and museum frontend
 tools/            development and preservation tooling
 docs/             architecture, formats, variants, and research notes
 ```
 
-The transliteration is an executable behavioral specification. A future
-maintainable game will reuse the shared Rust systems without preserving the
-original Java architecture.
+The transliteration is an executable behavioral specification. The new
+maintainable implementation lives in `stalker-content`, `stalker-engine`,
+`stalker-present`, and `stalker-exhibit`; it does not preserve the original
+Java architecture or depend on the transliteration at runtime. Its staged
+implementation contract is [docs/MODERN_ENGINE_PLAN.md](docs/MODERN_ENGINE_PLAN.md).
 
 ## Development
 
@@ -78,6 +80,7 @@ Enter the complete environment and use the short top-level workflows:
 nix develop
 just game /path/to/Stalker_ru_nokn70.jar
 just website
+just modern-check
 just test
 just check
 ```

@@ -1,0 +1,367 @@
+use serde::{Deserialize, Serialize};
+use stalker_content::{
+    Action, Comparison, Condition, DialogueGraph, DialogueId, DialogueNode, EntityId, ItemId,
+    LevelId, Speech, TextKey, Transition,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    sync::Arc,
+};
+
+/// Mutable values visible to the dialogue condition/action vocabulary.
+///
+/// This is ordinary campaign state, not an ECS component. Keeping it explicit
+/// makes dialogue traces deterministic and independently comparable with the
+/// recovered Java behavior.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DialogueContext {
+    pub flags: BTreeSet<String>,
+    pub world_flags: BTreeSet<String>,
+    pub inventory: BTreeMap<ItemId, u32>,
+    pub dialogue_phases: BTreeMap<DialogueId, i32>,
+    pub attributes: BTreeMap<String, i32>,
+    pub current_level: Option<LevelId>,
+    pub combat_started: bool,
+    pub entity_triggers: BTreeMap<EntityId, String>,
+    pub money: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VisibleChoice {
+    pub text: TextKey,
+    pub target: EntityId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DialogueView {
+    pub dialogue: DialogueId,
+    pub phase: String,
+    pub node: EntityId,
+    pub speech: Vec<Speech>,
+    pub choices: Vec<VisibleChoice>,
+    pub finished: bool,
+}
+
+/// Deterministic interpreter for the compiled, closed dialogue IR.
+pub struct DialogueMachine {
+    graph: Arc<DialogueGraph>,
+    phase: String,
+    node: EntityId,
+    finished: bool,
+}
+
+impl DialogueMachine {
+    pub fn start(
+        graph: Arc<DialogueGraph>,
+        phase: i32,
+        context: &mut DialogueContext,
+    ) -> Result<Self, DialogueRuntimeError> {
+        let phase = phase.to_string();
+        let node = graph
+            .phases
+            .get(&phase)
+            .ok_or_else(|| DialogueRuntimeError::MissingPhase(phase.clone()))?
+            .entry
+            .clone();
+        let mut machine = Self {
+            graph,
+            phase,
+            node,
+            finished: false,
+        };
+        machine.enter_current(context)?;
+        Ok(machine)
+    }
+
+    pub fn resume(
+        graph: Arc<DialogueGraph>,
+        state: &DialogueView,
+    ) -> Result<Self, DialogueRuntimeError> {
+        if graph.id != state.dialogue {
+            return Err(DialogueRuntimeError::GraphMismatch);
+        }
+        if !graph
+            .phases
+            .get(&state.phase)
+            .is_some_and(|phase| phase.nodes.contains_key(&state.node))
+        {
+            return Err(DialogueRuntimeError::MissingNode(state.node.clone()));
+        }
+        Ok(Self {
+            graph,
+            phase: state.phase.clone(),
+            node: state.node.clone(),
+            finished: state.finished,
+        })
+    }
+
+    pub fn view(&self, context: &DialogueContext) -> Result<DialogueView, DialogueRuntimeError> {
+        let node = self.current_node()?;
+        let choices = if self.finished {
+            Vec::new()
+        } else {
+            node.choices
+                .iter()
+                .filter(|choice| {
+                    choice
+                        .condition
+                        .as_ref()
+                        .is_none_or(|condition| evaluate(condition, context))
+                })
+                .map(|choice| VisibleChoice {
+                    text: choice.text.clone(),
+                    target: choice.target.clone(),
+                })
+                .collect()
+        };
+        Ok(DialogueView {
+            dialogue: self.graph.id.clone(),
+            phase: self.phase.clone(),
+            node: self.node.clone(),
+            speech: node.speech.clone(),
+            choices,
+            finished: self.finished,
+        })
+    }
+
+    pub fn choose(
+        &mut self,
+        visible_index: usize,
+        context: &mut DialogueContext,
+    ) -> Result<(), DialogueRuntimeError> {
+        if self.finished {
+            return Err(DialogueRuntimeError::Finished);
+        }
+        let target = {
+            let node = self.current_node()?;
+            node.choices
+                .iter()
+                .filter(|choice| {
+                    choice
+                        .condition
+                        .as_ref()
+                        .is_none_or(|condition| evaluate(condition, context))
+                })
+                .nth(visible_index)
+                .map(|choice| choice.target.clone())
+                .ok_or(DialogueRuntimeError::MissingChoice(visible_index))?
+        };
+        self.node = target;
+        self.enter_current(context)
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.finished
+    }
+
+    fn current_node(&self) -> Result<&DialogueNode, DialogueRuntimeError> {
+        self.graph
+            .phases
+            .get(&self.phase)
+            .and_then(|phase| phase.nodes.get(&self.node))
+            .ok_or_else(|| DialogueRuntimeError::MissingNode(self.node.clone()))
+    }
+
+    fn enter_current(&mut self, context: &mut DialogueContext) -> Result<(), DialogueRuntimeError> {
+        // The compiler rejects unapproved closed cycles. The runtime bound
+        // still turns corrupt or hand-built IR into an error instead of a hang.
+        for _ in 0..1_024 {
+            let (actions, transition, has_choices) = {
+                let node = self.current_node()?;
+                (
+                    node.actions.clone(),
+                    node.transition.clone(),
+                    !node.choices.is_empty(),
+                )
+            };
+            for action in &actions {
+                apply(action, context)?;
+            }
+            if has_choices {
+                return Ok(());
+            }
+            match transition {
+                Some(Transition::Goto { target }) => self.node = target,
+                Some(Transition::End) => {
+                    self.finished = true;
+                    return Ok(());
+                }
+                None => return Err(DialogueRuntimeError::OpenNode(self.node.clone())),
+            }
+        }
+        Err(DialogueRuntimeError::TransitionLimit)
+    }
+}
+
+fn evaluate(condition: &Condition, context: &DialogueContext) -> bool {
+    match condition {
+        Condition::True => true,
+        Condition::False => false,
+        Condition::Flag { id } => context.flags.contains(id),
+        Condition::WorldFlag { id } => context.world_flags.contains(id),
+        Condition::HasItem { item } => context.inventory.get(item).copied().unwrap_or(0) > 0,
+        Condition::DialoguePhase {
+            dialogue,
+            comparison,
+            value,
+        } => compare(
+            context.dialogue_phases.get(dialogue).copied().unwrap_or(0),
+            *comparison,
+            *value,
+        ),
+        Condition::Attribute {
+            id,
+            comparison,
+            value,
+        } => compare(
+            context.attributes.get(id).copied().unwrap_or(0),
+            *comparison,
+            *value,
+        ),
+        Condition::Not { value } => !evaluate(value, context),
+        Condition::All { values } => values.iter().all(|value| evaluate(value, context)),
+        Condition::Any { values } => values.iter().any(|value| evaluate(value, context)),
+    }
+}
+
+fn compare(left: i32, comparison: Comparison, right: i32) -> bool {
+    match comparison {
+        Comparison::Equal => left == right,
+        Comparison::NotEqual => left != right,
+        Comparison::Less => left < right,
+        Comparison::LessOrEqual => left <= right,
+        Comparison::Greater => left > right,
+        Comparison::GreaterOrEqual => left >= right,
+    }
+}
+
+fn apply(action: &Action, context: &mut DialogueContext) -> Result<(), DialogueRuntimeError> {
+    match action {
+        Action::SetFlag { id } => {
+            context.flags.insert(id.clone());
+        }
+        Action::ClearFlag { id } => {
+            context.flags.remove(id);
+        }
+        Action::GiveItem { item, count } => {
+            let value = context.inventory.entry(item.clone()).or_default();
+            *value = value
+                .checked_add(*count)
+                .ok_or(DialogueRuntimeError::CountOverflow)?;
+        }
+        Action::TakeItem { item, count } => {
+            let available = context.inventory.get(item).copied().unwrap_or(0);
+            if available < *count {
+                return Err(DialogueRuntimeError::InsufficientItem {
+                    item: item.clone(),
+                    requested: *count,
+                    available,
+                });
+            }
+            if available == *count {
+                context.inventory.remove(item);
+            } else {
+                context.inventory.insert(item.clone(), available - count);
+            }
+        }
+        Action::SetDialoguePhase { dialogue, phase } => {
+            context.dialogue_phases.insert(dialogue.clone(), *phase);
+        }
+        Action::Travel { level } => context.current_level = Some(level.clone()),
+        Action::StartCombat => context.combat_started = true,
+        Action::SetEntityTrigger { entity, trigger } => {
+            context
+                .entity_triggers
+                .insert(entity.clone(), trigger.clone());
+        }
+        Action::RewardMoney { amount } => context.money = context.money.wrapping_add(*amount),
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DialogueRuntimeError {
+    MissingPhase(String),
+    MissingNode(EntityId),
+    MissingChoice(usize),
+    OpenNode(EntityId),
+    Finished,
+    CountOverflow,
+    InsufficientItem {
+        item: ItemId,
+        requested: u32,
+        available: u32,
+    },
+    TransitionLimit,
+    GraphMismatch,
+}
+
+impl fmt::Display for DialogueRuntimeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingPhase(phase) => write!(formatter, "dialogue phase {phase} is absent"),
+            Self::MissingNode(node) => write!(formatter, "dialogue node {node} is absent"),
+            Self::MissingChoice(index) => {
+                write!(formatter, "visible dialogue choice {index} is absent")
+            }
+            Self::OpenNode(node) => write!(formatter, "dialogue node {node} has no exit"),
+            Self::Finished => formatter.write_str("dialogue has already ended"),
+            Self::CountOverflow => formatter.write_str("dialogue item count overflowed"),
+            Self::InsufficientItem {
+                item,
+                requested,
+                available,
+            } => write!(
+                formatter,
+                "dialogue tried to take {requested} of {item}, but only {available} are present"
+            ),
+            Self::TransitionLimit => {
+                formatter.write_str("dialogue automatic transition limit exceeded")
+            }
+            Self::GraphMismatch => formatter.write_str("dialogue state belongs to another graph"),
+        }
+    }
+}
+
+impl std::error::Error for DialogueRuntimeError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stalker_content::compile_dialogue;
+
+    #[test]
+    fn conditions_filter_choices_and_actions_mutate_campaign_state() {
+        let source = r#"
+            dialogue botanik {
+              phase 0 {
+                node start {
+                  choice help -> helped when attribute reputation >= 5;
+                  choice leave -> left;
+                }
+                node helped {
+                  do give_item first-aid 2;
+                  do set_flag helped-botanik;
+                  do reward_money 40;
+                  say botanik thanks;
+                  end;
+                }
+                node left { end; }
+              }
+            }
+        "#;
+        let graph = Arc::new(compile_dialogue(source, None).unwrap());
+        let mut context = DialogueContext::default();
+        let mut machine = DialogueMachine::start(Arc::clone(&graph), 0, &mut context).unwrap();
+        assert_eq!(machine.view(&context).unwrap().choices.len(), 1);
+
+        context.attributes.insert("reputation".into(), 5);
+        assert_eq!(machine.view(&context).unwrap().choices.len(), 2);
+        machine.choose(0, &mut context).unwrap();
+        assert!(machine.view(&context).unwrap().finished);
+        assert_eq!(context.inventory[&ItemId::new("first-aid").unwrap()], 2);
+        assert!(context.flags.contains("helped-botanik"));
+        assert_eq!(context.money, 40);
+    }
+}
