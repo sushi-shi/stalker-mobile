@@ -706,6 +706,29 @@ enum CameraMode {
     Fly,
 }
 
+/// What one frame draws from a resident level.
+///
+/// `Section` is the historical museum view: the active room's primitives and
+/// lights only, cleared to that room's recovered background color. `Level`
+/// draws every resident room at once in the original shared level coordinate
+/// space -- the arrangement the reference level editor shows -- against black,
+/// with each primitive lit by its *owning* room's lights. The active section
+/// stays meaningful in both scopes for camera framing, labels, and thumbnails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RenderScope {
+    Section,
+    Level,
+}
+
+impl RenderScope {
+    /// Sky meshes are room-enclosing boxes: shown inside one room they are its
+    /// recovered sky, shown across a whole level they occlude every
+    /// neighbouring room, so each scope carries its own default.
+    fn default_sky_visible(self) -> bool {
+        self == Self::Section
+    }
+}
+
 fn fly_pointer_direction(buttons: u16) -> f32 {
     f32::from(u8::from(buttons & 1 != 0)) - f32::from(u8::from(buttons & 2 != 0))
 }
@@ -770,13 +793,19 @@ impl Camera {
         ScreenAxes::from_view(self.view_direction(), self.up)
     }
 
-    fn matrix(&self, aspect: f32) -> Mat4 {
+    fn matrix(&self, aspect: f32, far_radius: Option<f32>) -> Mat4 {
         // A fixed 0.01 near plane paired with a far plane hundreds of model
         // radii away exhausted Depth24 precision for Mascot's integer-scale
         // coordinates. Keep the inspection volume proportional to the asset
         // so adjacent front/back surfaces remain stably ordered.
-        let [near, far] =
-            stalker_scene::inspection_clip_planes(self.radius, self.position.distance(self.target));
+        let distance = self.position.distance(self.target);
+        let [near, far] = stalker_scene::inspection_clip_planes(self.radius, distance);
+        // Whole-level scope must keep distant rooms inside the frustum while
+        // preserving the active room's near plane, so only the far plane is
+        // widened -- through the same shared clip contract, never a constant.
+        let far = far_radius.map_or(far, |far_radius| {
+            far.max(stalker_scene::inspection_clip_planes(far_radius, distance)[1])
+        });
         let projection = Mat4::perspective_rh(50.0f32.to_radians(), aspect.max(0.01), near, far);
         let target = if self.mode == CameraMode::Orbit {
             self.target
@@ -1029,6 +1058,21 @@ struct App {
     material_cull_back_faces: Vec<bool>,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
+    /// One camera uniform per resident level section, sharing the camera pose
+    /// but holding only that section's `light_range`. Level scope binds these
+    /// per draw so every room is lit by its own lights -- never by the active
+    /// room's, and never by a global merge that could exceed the shader's
+    /// light array. Empty for standalone (non-level) scenes.
+    section_camera_buffers: Vec<wgpu::Buffer>,
+    section_camera_bind_groups: Vec<wgpu::BindGroup>,
+    /// Partition slot owning each primitive, aligned with
+    /// `LevelPartitions::sections`. `None` for standalone scenes.
+    primitive_partition_slots: Vec<Option<usize>>,
+    /// Per-primitive Z1 sky identity, carried into draw metadata once at
+    /// assembly instead of re-derived per frame.
+    primitive_is_sky: Vec<bool>,
+    render_scope: RenderScope,
+    sky_visible: bool,
     depth: stalker_gpu::DepthTexture,
     camera: Camera,
     bounds: stalker_scene::Bounds,
@@ -1224,7 +1268,7 @@ impl App {
             usage: wgpu::BufferUsages::INDEX,
         });
         let camera_uniform = CameraUniform::new(
-            &camera_view(&camera, camera.matrix(width as f32 / height as f32)),
+            &camera_view(&camera, camera.matrix(width as f32 / height as f32, None)),
             true,
             active_lights(&scene, level_partitions.as_ref(), active_section),
             0.0,
@@ -1240,6 +1284,58 @@ impl App {
             &camera_buffer,
             "museum camera bind group",
         );
+        // Level scope needs one resident camera uniform per section so each
+        // draw can select its owning room's light slice; the pose fields are
+        // rewritten every level-scope frame.
+        let section_camera_buffers =
+            level_partitions
+                .as_ref()
+                .map_or_else(Vec::new, |partitions| {
+                    partitions
+                        .sections
+                        .iter()
+                        .map(|partition| {
+                            stalker_gpu::camera_uniform_buffer(
+                                &device,
+                                &CameraUniform::new(
+                                    &camera_view(
+                                        &camera,
+                                        camera.matrix(width as f32 / height as f32, None),
+                                    ),
+                                    true,
+                                    &scene.lights[partition.light_range.clone()],
+                                    0.0,
+                                ),
+                                "museum section camera",
+                            )
+                        })
+                        .collect()
+                });
+        let section_camera_bind_groups = section_camera_buffers
+            .iter()
+            .map(|buffer| {
+                pipelines.layouts.camera_bind_group(
+                    &device,
+                    buffer,
+                    "museum section camera bind group",
+                )
+            })
+            .collect();
+        let primitive_partition_slots = (0..scene.primitives.len())
+            .map(|primitive_index| {
+                level_partitions.as_ref().and_then(|partitions| {
+                    partitions
+                        .sections
+                        .iter()
+                        .position(|partition| partition.primitive_range.contains(&primitive_index))
+                })
+            })
+            .collect();
+        let primitive_is_sky = scene
+            .primitives
+            .iter()
+            .map(|primitive| scene.materials[primitive.material_index].is_sky())
+            .collect();
         let material_bind_groups =
             material_bind_groups(&device, &queue, &pipelines.layouts, &scene, texture_images);
         let material_blending_modes = scene
@@ -1274,6 +1370,12 @@ impl App {
             material_cull_back_faces,
             camera_buffer,
             camera_bind_group,
+            section_camera_buffers,
+            section_camera_bind_groups,
+            primitive_partition_slots,
+            primitive_is_sky,
+            render_scope: RenderScope::Section,
+            sky_visible: RenderScope::Section.default_sky_visible(),
             depth,
             camera,
             bounds,
@@ -1301,6 +1403,23 @@ impl App {
         self.inspection_state
             .as_ref()
             .map(InspectionState::section_index)
+    }
+
+    /// The bounds the camera frames on reset: the active room in section
+    /// scope, the whole resident level in level scope -- the reference level
+    /// editor's all-rooms arrangement.
+    fn framing_bounds(&self) -> stalker_scene::Bounds {
+        if self.render_scope == RenderScope::Level {
+            self.scene.bounds
+        } else {
+            self.bounds
+        }
+    }
+
+    /// Level scope widens only the far clip plane to the whole level so
+    /// distant rooms stay visible during cross-room flight.
+    fn far_clip_radius(&self) -> Option<f32> {
+        (self.render_scope == RenderScope::Level).then_some(self.scene.bounds.radius)
     }
 
     fn active_partition(&self) -> Option<&LevelSectionPartition> {
@@ -1410,6 +1529,11 @@ impl App {
     }
 
     fn background_color(&self) -> wgpu::Color {
+        // The reference level editor shows the all-rooms arrangement against
+        // black; per-room recovered backgrounds only apply to section scope.
+        if self.render_scope == RenderScope::Level {
+            return wgpu::Color::BLACK;
+        }
         let Some(color) = self
             .active_partition()
             .map(|partition| partition.background_color)
@@ -1430,10 +1554,16 @@ impl App {
     }
 
     fn primitive_visible_at(&self, primitive_index: usize) -> bool {
-        if self
-            .active_partition()
-            .is_some_and(|partition| !partition.primitive_range.contains(&primitive_index))
+        // Level scope draws every section; section scope keeps the historical
+        // active-partition filter.
+        if self.render_scope == RenderScope::Section
+            && self
+                .active_partition()
+                .is_some_and(|partition| !partition.primitive_range.contains(&primitive_index))
         {
+            return false;
+        }
+        if !self.sky_visible && self.primitive_is_sky[primitive_index] {
             return false;
         }
         let animation_time_ms = self.animation_time_ms();
@@ -1493,17 +1623,39 @@ impl App {
     fn prepare_gpu_state(&mut self, width: u32, height: u32) {
         let animation_time_ms = self.animation_time_ms();
         let active_section = self.active_section_index();
-        let matrix = self.camera.matrix(width as f32 / height as f32);
+        let matrix = self
+            .camera
+            .matrix(width as f32 / height as f32, self.far_clip_radius());
+        let view = camera_view(&self.camera, matrix);
         self.queue.write_buffer(
             &self.camera_buffer,
             0,
             bytemuck::bytes_of(&CameraUniform::new(
-                &camera_view(&self.camera, matrix),
+                &view,
                 self.show_back_faces,
                 active_lights(&self.scene, self.level_partitions.as_ref(), active_section),
                 animation_time_ms,
             )),
         );
+        // Level scope refreshes every section's camera uniform with the shared
+        // pose and that section's own light slice, so a draw is lit by the
+        // room that placed it rather than by the active room.
+        if self.render_scope == RenderScope::Level {
+            if let Some(partitions) = self.level_partitions.as_ref() {
+                for (slot, partition) in partitions.sections.iter().enumerate() {
+                    self.queue.write_buffer(
+                        &self.section_camera_buffers[slot],
+                        0,
+                        bytemuck::bytes_of(&CameraUniform::new(
+                            &view,
+                            self.show_back_faces,
+                            &self.scene.lights[partition.light_range.clone()],
+                            animation_time_ms,
+                        )),
+                    );
+                }
+            }
+        }
         if self.animation_duration_ms.is_some() || self.camera_aligned.iter().any(|value| *value) {
             let models = self
                 .transforms
@@ -1555,9 +1707,23 @@ impl App {
         pass.set_bind_group(0, &self.camera_bind_group, &[]);
         pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
         pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+        // Which camera uniform (and therefore which room's lights) is bound.
+        // `None` is the shared active-section uniform bound above; section
+        // scope never rebinds, keeping its command stream identical.
+        let mut bound_camera_slot: Option<usize> = None;
         for draw in &self.draws {
             if !self.primitive_visible_at(draw.model_index) {
                 continue;
+            }
+            if self.render_scope == RenderScope::Level {
+                let slot = self.primitive_partition_slots[draw.model_index];
+                if slot != bound_camera_slot {
+                    let bind_group = slot
+                        .map(|slot| &self.section_camera_bind_groups[slot])
+                        .unwrap_or(&self.camera_bind_group);
+                    pass.set_bind_group(0, bind_group, &[]);
+                    bound_camera_slot = slot;
+                }
             }
             let model_size = GpuModel::STRIDE;
             let model_start = draw.model_index as wgpu::BufferAddress * model_size;
@@ -1676,9 +1842,50 @@ impl Viewer {
 
     pub fn reset_camera(&self) {
         let mut app = self.app.borrow_mut();
-        let bounds = app.bounds;
+        let bounds = app.framing_bounds();
         app.camera.reset(bounds);
         app.sync_inspection_camera();
+    }
+
+    /// Selects what a level frame draws: `"section"` renders only the active
+    /// room against its recovered background; `"level"` renders every
+    /// resident room simultaneously against black, each lit by its own
+    /// section's lights. Entering a scope applies its default sky-mesh
+    /// visibility; `set_sky_visible` may override it afterwards. The camera
+    /// is deliberately left untouched so switching scope mid-flight never
+    /// snaps the view.
+    pub fn set_render_scope(&self, scope: &str) -> Result<(), JsValue> {
+        let mut app = self.app.borrow_mut();
+        let scope = match scope {
+            "section" => RenderScope::Section,
+            "level" => RenderScope::Level,
+            _ => return Err(JsValue::from_str("render scope must be section or level")),
+        };
+        if scope == RenderScope::Level && app.level_partitions.is_none() {
+            return Err(JsValue::from_str("viewer is not a level scene"));
+        }
+        app.render_scope = scope;
+        app.sky_visible = scope.default_sky_visible();
+        Ok(())
+    }
+
+    pub fn render_scope(&self) -> String {
+        match self.app.borrow().render_scope {
+            RenderScope::Section => "section",
+            RenderScope::Level => "level",
+        }
+        .to_owned()
+    }
+
+    /// Shows or hides the recovered sky meshes (the Z1 threshold-zero
+    /// white-emissive room boxes). They enclose whole rooms, so hiding them
+    /// is how a multi-room view or an outside-in thumbnail sees interiors.
+    pub fn set_sky_visible(&self, visible: bool) {
+        self.app.borrow_mut().sky_visible = visible;
+    }
+
+    pub fn sky_visible(&self) -> bool {
+        self.app.borrow().sky_visible
     }
 
     /// Selects an already-uploaded level section. Geometry, textures, viewer
@@ -2147,7 +2354,7 @@ fn attach_events(app: &Rc<RefCell<App>>) -> Result<(), JsValue> {
         }
         app.pressed_keys.insert(event.code());
         if event.code() == "KeyR" || event.code() == "KeyF" {
-            let bounds = app.bounds;
+            let bounds = app.framing_bounds();
             app.camera.reset(bounds);
         }
     })?;
