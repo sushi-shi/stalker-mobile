@@ -1,0 +1,447 @@
+---
+import Layout from "../../../layouts/Layout.astro";
+const base = import.meta.env.BASE_URL;
+---
+
+<Layout title="Exhibit editor · S.T.A.L.K.E.R. Mobile Archive" museum>
+  <div class="page exhibit-editor" data-exhibit-editor data-wasm={`${base}wasm/stalker-web/stalker_web.js`}>
+    <header class="page-heading">
+      <div><div class="eyebrow">local museum SDK</div><h1>Exhibit editor</h1></div>
+      <p>Arrange recovered rooms and author museum metadata. Original game data remains immutable and never leaves this browser.</p>
+    </header>
+
+    <section class="editor-import" aria-labelledby="editor-import-title">
+      <div>
+        <h2 id="editor-import-title">1. Load your archive</h2>
+        <p>Select a compatible N70 JAR. It is parsed locally by the shared Rust content library.</p>
+      </div>
+      <label>game JAR <input data-editor-jar type="file" accept=".jar,application/java-archive,application/zip" /></label>
+      <label>level
+        <select data-editor-level disabled>
+          {Array.from({ length: 17 }, (_, index) => <option value={`levels/l${index}`}>l{index}</option>)}
+        </select>
+      </label>
+      <output data-editor-status>Waiting for a JAR.</output>
+    </section>
+
+    <div class="editor-workspace" hidden data-editor-workspace>
+      <section class="editor-board-panel" aria-labelledby="editor-board-title">
+        <div class="editor-toolbar">
+          <div><h2 id="editor-board-title">Room board</h2><small>Drag rooms; click to inspect.</small></div>
+          <button type="button" data-editor-undo disabled>Undo</button>
+          <button type="button" data-editor-redo disabled>Redo</button>
+          <button type="button" data-editor-fit>Fit</button>
+        </div>
+        <svg data-editor-board class="editor-board" viewBox="0 0 1000 700" role="img" aria-label="Recovered room graph"></svg>
+      </section>
+
+      <aside class="editor-inspector">
+        <h2>Inspection</h2>
+        <dl class="metadata" data-editor-room-details></dl>
+        <div class="editor-preview" data-editor-preview>
+          <div class="editor-preview-heading"><strong>Live shared renderer</strong><span data-editor-renderer></span></div>
+          <canvas data-editor-canvas aria-label="Live 3D room inspection"></canvas>
+          <pre data-editor-snapshot></pre>
+        </div>
+        <div class="editor-actions">
+          <button type="button" data-editor-entry disabled>Use as entry</button>
+          <button type="button" data-editor-bookmark disabled>Capture camera bookmark</button>
+          <button type="button" data-editor-annotation disabled>Add annotation</button>
+          <button type="button" data-editor-portal-start disabled>Start portal here</button>
+          <button type="button" data-editor-portal-end disabled>Finish portal here</button>
+        </div>
+      </aside>
+
+      <section class="editor-document" aria-labelledby="editor-document-title">
+        <div class="editor-toolbar">
+          <div><h2 id="editor-document-title">Exhibit document</h2><small>Only this JSON is authored; recovered rooms are references.</small></div>
+          <button type="button" data-editor-validate>Validate</button>
+          <button type="button" data-editor-export>Export JSON</button>
+          <label class="button-file">Import JSON<input data-editor-import type="file" accept="application/json,.json" /></label>
+        </div>
+        <label>exhibit ID <input data-editor-id value="new-exhibit" pattern="[a-z][a-z0-9_-]*" /></label>
+        <label>title key <input data-editor-title value="exhibit-new" pattern="[a-z][a-z0-9._/-]*" /></label>
+        <textarea data-editor-json spellcheck="false" aria-label="Exhibit JSON"></textarea>
+        <div class="editor-diagnostics" data-editor-diagnostics aria-live="polite"></div>
+      </section>
+    </div>
+  </div>
+</Layout>
+
+<script>
+  type RoomRef = { level: string; section: number };
+  type BoardRoom = { room: RoomRef; board_position: [number, number]; presentation_order: number; visible: boolean };
+  type LayoutDocument = {
+    id: string;
+    title: string;
+    entry: { room: RoomRef; viewpoint: number | null };
+    rooms: BoardRoom[];
+    portals: Array<{ id: string; from: { room: RoomRef; viewpoint: number | null }; to: { room: RoomRef; viewpoint: number | null }; label: string | null }>;
+    bookmarks: Array<{ id: string; room: RoomRef; label: string; camera: unknown }>;
+    routes: Array<{ id: string; bookmarks: string[] }>;
+    annotations: Array<{ id: string; room: RoomRef; label: string; world_anchor: [number, number, number] | null }>;
+  };
+  type Board = {
+    level: string;
+    initial_section: number | null;
+    initial_viewpoint: number | null;
+    bounds: { minimum: [number, number, number]; maximum: [number, number, number]; center: [number, number, number]; radius: number };
+    rooms: Array<{ section: number; board_position: [number, number]; heading_degrees: number; viewpoints: number; instances: number; enemies: number }>;
+    connections: Array<{ from_section: number; from_viewpoint: number | null; to_section: number; to_viewpoint: number | null; kind: string }>;
+  };
+
+  const host = document.querySelector<HTMLElement>("[data-exhibit-editor]")!;
+  const jarInput = host.querySelector<HTMLInputElement>("[data-editor-jar]")!;
+  const levelSelect = host.querySelector<HTMLSelectElement>("[data-editor-level]")!;
+  const status = host.querySelector<HTMLOutputElement>("[data-editor-status]")!;
+  const workspace = host.querySelector<HTMLElement>("[data-editor-workspace]")!;
+  const svg = host.querySelector<SVGSVGElement>("[data-editor-board]")!;
+  const details = host.querySelector<HTMLElement>("[data-editor-room-details]")!;
+  const snapshotOutput = host.querySelector<HTMLElement>("[data-editor-snapshot]")!;
+  let previewCanvas = host.querySelector<HTMLCanvasElement>("[data-editor-canvas]")!;
+  const rendererOutput = host.querySelector<HTMLElement>("[data-editor-renderer]")!;
+  const jsonEditor = host.querySelector<HTMLTextAreaElement>("[data-editor-json]")!;
+  const diagnostics = host.querySelector<HTMLElement>("[data-editor-diagnostics]")!;
+  const idInput = host.querySelector<HTMLInputElement>("[data-editor-id]")!;
+  const titleInput = host.querySelector<HTMLInputElement>("[data-editor-title]")!;
+  const undoButton = host.querySelector<HTMLButtonElement>("[data-editor-undo]")!;
+  const redoButton = host.querySelector<HTMLButtonElement>("[data-editor-redo]")!;
+  const roomButtons = ["entry", "bookmark", "annotation", "portal-start", "portal-end"]
+    .map((name) => host.querySelector<HTMLButtonElement>(`[data-editor-${name}]`)!) as HTMLButtonElement[];
+
+  let wasm: any;
+  let jarBytes: Uint8Array | null = null;
+  let inspection: any;
+  let viewer: any;
+  let board: Board | null = null;
+  let layout: LayoutDocument | null = null;
+  let selectedSection: number | null = null;
+  let portalStart: RoomRef | null = null;
+  let past: LayoutDocument[] = [];
+  let future: LayoutDocument[] = [];
+  let dragStart: { section: number; point: DOMPoint; original: [number, number] } | null = null;
+  const roomThumbnails = new Map<number, string>();
+  const imageCache = new Map<string, Promise<ImageBitmap>>();
+
+  const clone = <T,>(value: T): T => structuredClone(value);
+  const setStatus = (message: string, error = false) => {
+    status.value = message;
+    status.classList.toggle("error", error);
+  };
+  const selectedRoom = (): RoomRef | null => selectedSection === null || !board
+    ? null
+    : { level: board.level, section: selectedSection };
+  const commit = (operation: (draft: LayoutDocument) => void) => {
+    if (!layout) return;
+    past.push(clone(layout));
+    future = [];
+    operation(layout);
+    syncDocument();
+  };
+  const syncDocument = () => {
+    if (!layout) return;
+    idInput.value = layout.id;
+    titleInput.value = layout.title;
+    jsonEditor.value = JSON.stringify(layout, null, 2);
+    undoButton.disabled = past.length === 0;
+    redoButton.disabled = future.length === 0;
+    renderBoard();
+  };
+  const roomPosition = (section: number): [number, number] => {
+    const room = layout?.rooms.find((candidate) => candidate.room.level === board?.level && candidate.room.section === section);
+    return room?.board_position ?? [0, 0];
+  };
+  const boardPoint = (event: PointerEvent) => {
+    const point = svg.createSVGPoint();
+    point.x = event.clientX;
+    point.y = event.clientY;
+    return point.matrixTransform(svg.getScreenCTM()!.inverse());
+  };
+  const fitBoard = () => {
+    if (!layout?.rooms.length) return;
+    const xs = layout.rooms.map((room) => room.board_position[0]);
+    const ys = layout.rooms.map((room) => room.board_position[1]);
+    const minimumX = Math.min(...xs) - 90;
+    const minimumY = Math.min(...ys) - 70;
+    svg.setAttribute("viewBox", `${minimumX} ${minimumY} ${Math.max(...xs) - minimumX + 90} ${Math.max(...ys) - minimumY + 70}`);
+  };
+  const renderBoard = () => {
+    if (!board || !layout) return;
+    svg.replaceChildren();
+    const namespace = "http://www.w3.org/2000/svg";
+    for (const connection of board.connections) {
+      const [x1, y1] = roomPosition(connection.from_section);
+      const [x2, y2] = roomPosition(connection.to_section);
+      const line = document.createElementNS(namespace, "line");
+      line.setAttribute("x1", String(x1)); line.setAttribute("y1", String(y1));
+      line.setAttribute("x2", String(x2)); line.setAttribute("y2", String(y2));
+      line.classList.add("recovered-connection");
+      svg.append(line);
+    }
+    for (const portal of layout.portals) {
+      if (portal.from.room.level !== board.level || portal.to.room.level !== board.level) continue;
+      const [x1, y1] = roomPosition(portal.from.room.section);
+      const [x2, y2] = roomPosition(portal.to.room.section);
+      const line = document.createElementNS(namespace, "line");
+      line.setAttribute("x1", String(x1)); line.setAttribute("y1", String(y1));
+      line.setAttribute("x2", String(x2)); line.setAttribute("y2", String(y2));
+      line.classList.add("museum-connection");
+      svg.append(line);
+    }
+    for (const room of board.rooms) {
+      const [x, y] = roomPosition(room.section);
+      const group = document.createElementNS(namespace, "g");
+      group.dataset.section = String(room.section);
+      group.classList.add("editor-room");
+      if (selectedSection === room.section) group.classList.add("selected");
+      if (layout.entry.room.level === board.level && layout.entry.room.section === room.section) group.classList.add("entry");
+      group.setAttribute("transform", `translate(${x} ${y})`);
+      const thumbnail = roomThumbnails.get(room.section);
+      group.innerHTML = `<rect x="-46" y="-38" width="92" height="76" rx="3"></rect>${thumbnail ? `<image href="${thumbnail}" x="-43" y="-35" width="86" height="48" preserveAspectRatio="xMidYMid slice"></image>` : ""}<text y="25">room ${room.section}</text><text class="room-count" y="35">${room.instances} obj · ${room.enemies} npc</text>`;
+      group.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        group.setPointerCapture(event.pointerId);
+        dragStart = { section: room.section, point: boardPoint(event), original: [...roomPosition(room.section)] };
+      });
+      group.addEventListener("pointermove", (event) => {
+        if (!dragStart || dragStart.section !== room.section || !layout) return;
+        const point = boardPoint(event);
+        const target = layout.rooms.find((candidate) => candidate.room.level === board!.level && candidate.room.section === room.section)!;
+        target.board_position = [dragStart.original[0] + point.x - dragStart.point.x, dragStart.original[1] + point.y - dragStart.point.y];
+        group.setAttribute("transform", `translate(${target.board_position[0]} ${target.board_position[1]})`);
+        jsonEditor.value = JSON.stringify(layout, null, 2);
+      });
+      group.addEventListener("pointerup", async () => {
+        if (dragStart && dragStart.original.some((value, index) => value !== roomPosition(room.section)[index])) {
+          const current = clone(layout!);
+          const previous = clone(current);
+          previous.rooms.find((candidate) => candidate.room.level === board!.level && candidate.room.section === room.section)!.board_position = dragStart.original;
+          past.push(previous); future = []; layout = current; syncDocument();
+        }
+        dragStart = null;
+        await selectRoom(room.section);
+      });
+      svg.append(group);
+    }
+  };
+  const selectRoom = async (section: number) => {
+    selectedSection = section;
+    if (viewer) viewer.set_level_section(section, true);
+    else inspection.enter_section(section);
+    const room = board!.rooms.find((candidate) => candidate.section === section)!;
+    details.innerHTML = `<dt>level</dt><dd>${board!.level}</dd><dt>section</dt><dd>${section}</dd><dt>viewpoints</dt><dd>${room.viewpoints}</dd><dt>instances</dt><dd>${room.instances}</dd><dt>enemies</dt><dd>${room.enemies}</dd>`;
+    const snapshot = JSON.parse(inspection.render_snapshot_json());
+    snapshotOutput.textContent = JSON.stringify({ camera: snapshot.camera, clear_color: snapshot.clear_color, animation_ms: snapshot.animation_time_milliseconds }, null, 2);
+    roomButtons.forEach((button) => button.disabled = false);
+    if (viewer) rendererOutput.dataset.primitives = String(viewer.level_section_primitive_count());
+    renderBoard();
+  };
+  const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  const decodeArchiveImage = (name: string): Promise<ImageBitmap> => {
+    const cached = imageCache.get(name);
+    if (cached) return cached;
+    const decoded = createImageBitmap(new Blob([inspection.asset_bytes(name)], { type: "image/png" }));
+    imageCache.set(name, decoded);
+    return decoded;
+  };
+  const startLiveViewer = async () => {
+    const bundle = JSON.parse(inspection.render_bundle_json()) as {
+      assets: Array<{ model: string; texture: string | null; format: string; material_textures: Array<string | null> }>;
+      sprite_textures: string[];
+    };
+    const modelNames: string[] = [];
+    const textureNames: string[] = [];
+    const formats: string[] = [];
+    const modelData: Uint8Array[] = [];
+    const textureImages: Array<ImageBitmap | null> = [];
+    const materialImages: Array<Array<ImageBitmap | null>> = [];
+    for (const asset of bundle.assets) {
+      modelNames.push(asset.model);
+      textureNames.push(asset.texture ?? "");
+      formats.push(asset.format);
+      modelData.push(inspection.asset_bytes(asset.model));
+      textureImages.push(asset.texture ? await decodeArchiveImage(asset.texture) : null);
+      materialImages.push(await Promise.all(asset.material_textures.map((name) => name ? decodeArchiveImage(name) : Promise.resolve(null))));
+    }
+    const spriteImages = await Promise.all(bundle.sprite_textures.map(decodeArchiveImage));
+    viewer = await inspection.start_viewer(
+      previewCanvas,
+      modelNames,
+      textureNames,
+      formats,
+      modelData,
+      textureImages,
+      materialImages,
+      bundle.sprite_textures,
+      spriteImages,
+    );
+    rendererOutput.textContent = viewer.renderer_backend();
+    rendererOutput.dataset.primitives = String(viewer.level_section_primitive_count());
+    previewCanvas.dataset.renderReady = "true";
+    if (new URL(window.location.href).searchParams.get("test") === "1") {
+      // Deliberately test-only: browser pixel checks read the same RGBA
+      // capture path that produces the room thumbnails.
+      (window as typeof window & { __stalkerEditorViewer?: unknown }).__stalkerEditorViewer = viewer;
+    }
+  };
+  const generateRoomThumbnails = async (restoreSection: number) => {
+    roomThumbnails.clear();
+    for (const room of board!.rooms) {
+      viewer.set_level_section(room.section, true);
+      await nextFrame();
+      const width = 160;
+      const height = 120;
+      const rgba = await viewer.capture_thumbnail_rgba(width, height);
+      const thumbnailCanvas = document.createElement("canvas");
+      thumbnailCanvas.width = width;
+      thumbnailCanvas.height = height;
+      const context = thumbnailCanvas.getContext("2d")!;
+      context.putImageData(new ImageData(new Uint8ClampedArray(rgba), width, height), 0, 0);
+      roomThumbnails.set(room.section, thumbnailCanvas.toDataURL("image/png"));
+      renderBoard();
+    }
+    await selectRoom(restoreSection);
+  };
+  const loadLevel = async () => {
+    if (!jarBytes) return;
+    setStatus(`Loading ${levelSelect.value}…`);
+    try {
+      if (viewer) {
+        viewer.stop();
+        const replacement = previewCanvas.cloneNode(false) as HTMLCanvasElement;
+        previewCanvas.replaceWith(replacement);
+        previewCanvas = replacement;
+      }
+      inspection = new wasm.ModernInspection(jarBytes, levelSelect.value);
+      viewer = null;
+      imageCache.clear();
+      roomThumbnails.clear();
+      board = JSON.parse(inspection.level_board_json());
+      const scale = Math.max(1, Math.max(board!.bounds?.radius ?? 1, 1));
+      const importedRooms = board!.rooms.map((room, index) => ({
+          room: { level: board!.level, section: room.section },
+          board_position: [room.board_position[0] / scale * 360, room.board_position[1] / scale * 360],
+          presentation_order: (layout?.rooms.length ?? 0) + index,
+          visible: true,
+        })) as BoardRoom[];
+      if (!layout) {
+        layout = {
+          id: idInput.value,
+          title: titleInput.value,
+          entry: { room: { level: board!.level, section: board!.initial_section ?? 0 }, viewpoint: board!.initial_viewpoint },
+          rooms: importedRooms,
+          portals: [], bookmarks: [], routes: [], annotations: [],
+        };
+        past = []; future = []; portalStart = null;
+      } else if (!layout.rooms.some((room) => room.room.level === board!.level)) {
+        past.push(clone(layout));
+        future = [];
+        layout.rooms.push(...importedRooms);
+      }
+      selectedSection = null;
+      workspace.hidden = false;
+      syncDocument(); fitBoard();
+      const entrySection = layout.entry.room.level === board!.level ? layout.entry.room.section : board!.initial_section ?? 0;
+      await selectRoom(entrySection);
+      setStatus(`Building shared 3D scene for ${board!.rooms.length} rooms…`);
+      await startLiveViewer();
+      await generateRoomThumbnails(entrySection);
+      setStatus(`Loaded ${board!.rooms.length} rooms from ${board!.level}; live 3D and thumbnails are ready.`);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error), true);
+    }
+  };
+
+  jarInput.addEventListener("change", async () => {
+    const file = jarInput.files?.[0];
+    if (!file) return;
+    try {
+      setStatus("Starting Rust/WASM importer…");
+      wasm ??= await import(/* @vite-ignore */ host.dataset.wasm!);
+      await wasm.default();
+      jarBytes = new Uint8Array(await file.arrayBuffer());
+      layout = null;
+      levelSelect.disabled = false;
+      await loadLevel();
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error), true);
+    }
+  });
+  levelSelect.addEventListener("change", loadLevel);
+  host.querySelector("[data-editor-fit]")!.addEventListener("click", fitBoard);
+  undoButton.addEventListener("click", () => {
+    if (!layout || !past.length) return;
+    future.push(clone(layout)); layout = past.pop()!; syncDocument();
+  });
+  redoButton.addEventListener("click", () => {
+    if (!layout || !future.length) return;
+    past.push(clone(layout)); layout = future.pop()!; syncDocument();
+  });
+  idInput.addEventListener("change", () => commit((draft) => draft.id = idInput.value));
+  titleInput.addEventListener("change", () => commit((draft) => draft.title = titleInput.value));
+  host.querySelector("[data-editor-entry]")!.addEventListener("click", () => {
+    const room = selectedRoom(); if (room) commit((draft) => draft.entry = { room, viewpoint: null });
+  });
+  host.querySelector("[data-editor-bookmark]")!.addEventListener("click", () => {
+    const room = selectedRoom(); if (!room) return;
+    const snapshot = JSON.parse(inspection.render_snapshot_json());
+    commit((draft) => draft.bookmarks.push({ id: `camera-${draft.bookmarks.length + 1}`, room, label: `bookmark-${draft.bookmarks.length + 1}`, camera: snapshot.camera }));
+  });
+  host.querySelector("[data-editor-annotation]")!.addEventListener("click", () => {
+    const room = selectedRoom(); if (!room) return;
+    commit((draft) => draft.annotations.push({ id: `note-${draft.annotations.length + 1}`, room, label: `annotation-${draft.annotations.length + 1}`, world_anchor: null }));
+  });
+  host.querySelector("[data-editor-portal-start]")!.addEventListener("click", () => {
+    portalStart = selectedRoom();
+    diagnostics.textContent = portalStart ? `Portal start: ${portalStart.level} room ${portalStart.section}. Select another room.` : "";
+  });
+  host.querySelector("[data-editor-portal-end]")!.addEventListener("click", () => {
+    const destination = selectedRoom(); if (!portalStart || !destination) return;
+    const source = portalStart; portalStart = null;
+    commit((draft) => draft.portals.push({ id: `portal-${draft.portals.length + 1}`, from: { room: source, viewpoint: null }, to: { room: destination, viewpoint: null }, label: null }));
+  });
+  host.querySelector("[data-editor-validate]")!.addEventListener("click", () => {
+    if (!layout) return;
+    try {
+      const result = JSON.parse(inspection.validate_exhibit_json(new TextEncoder().encode(JSON.stringify(layout))));
+      diagnostics.replaceChildren();
+      if (!result.diagnostics.length) diagnostics.textContent = "Valid exhibit document.";
+      for (const diagnostic of result.diagnostics) {
+        const item = document.createElement("button");
+        item.type = "button"; item.textContent = `${diagnostic.code}: ${diagnostic.message}`;
+        diagnostics.append(item);
+      }
+    } catch (error) {
+      diagnostics.textContent = error instanceof Error ? error.message : String(error);
+    }
+  });
+  host.querySelector("[data-editor-export]")!.addEventListener("click", () => {
+    if (!layout) return;
+    const link = document.createElement("a");
+    link.download = `${layout.id}.json`;
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(layout, null, 2)], { type: "application/json" }));
+    link.click(); URL.revokeObjectURL(link.href);
+  });
+  host.querySelector<HTMLInputElement>("[data-editor-import]")!.addEventListener("change", async (event) => {
+    const file = (event.currentTarget as HTMLInputElement).files?.[0]; if (!file || !layout) return;
+    try {
+      const imported = JSON.parse(await file.text()) as LayoutDocument;
+      inspection.validate_exhibit_json(new TextEncoder().encode(JSON.stringify(imported)));
+      past.push(clone(layout)); layout = imported; future = []; syncDocument();
+      diagnostics.textContent = "Imported and validated.";
+    } catch (error) {
+      diagnostics.textContent = error instanceof Error ? error.message : String(error);
+    }
+  });
+  jsonEditor.addEventListener("change", () => {
+    if (!layout) return;
+    try {
+      const parsed = JSON.parse(jsonEditor.value) as LayoutDocument;
+      inspection.validate_exhibit_json(new TextEncoder().encode(jsonEditor.value));
+      past.push(clone(layout)); layout = parsed; future = []; syncDocument();
+      diagnostics.textContent = "JSON applied and validated.";
+    } catch (error) {
+      diagnostics.textContent = error instanceof Error ? error.message : String(error);
+    }
+  });
+</script>

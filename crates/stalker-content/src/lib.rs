@@ -1,0 +1,79 @@
+//! Validated, platform-neutral content for the modern runtime.
+//!
+//! This crate owns the boundary between original JAR bytes and modern typed
+//! data. It has no filesystem or browser dependency: callers provide bytes and
+//! receive a [`ContentDatabase`] or structured diagnostics.
+
+mod definitions;
+mod dialogue;
+mod id;
+mod import;
+mod localization;
+
+pub use definitions::{
+    DefinitionError, DefinitionSet, EnemyDefinition, ItemDefinition, LocationDefinition,
+    NpcDefinition, WeaponDefinition,
+};
+pub use dialogue::{
+    compile_dialogue, Action, Comparison, Condition, DialogueChoice, DialogueCompileError,
+    DialogueGraph, DialogueNode, DialoguePhase, Speech, Transition,
+};
+pub use id::{DialogueId, EntityId, ExhibitId, ItemId, LevelId, StableIdError, TextKey};
+pub use import::{
+    AssetKind, AssetRecord, ContentDatabase, ContentError, ContentFingerprint, ContentProfile,
+    ImportError, ImportedLevel,
+};
+pub use localization::{
+    n70_legacy_text_map, pseudo_localize, CatalogState, LegacyTextClass, LegacyTextEntry,
+    LegacyTextMap, LocaleCatalog, LocalizationError, LocalizationRegistry, LocalizationReport,
+    LocalizationSet, MessageSpec, N70_TEXT_SLOT_COUNT,
+};
+
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+/// Byte span in a human-authored source file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceSpan {
+    pub start: usize,
+    pub end: usize,
+    pub line: usize,
+    pub column: usize,
+}
+
+/// One source-linked validation problem.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Diagnostic {
+    pub code: String,
+    pub message: String,
+    pub span: Option<SourceSpan>,
+}
+
+impl Diagnostic {
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+            span: None,
+        }
+    }
+
+    pub fn at(mut self, span: SourceSpan) -> Self {
+        self.span = Some(span);
+        self
+    }
+}
+
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(span) = self.span {
+            write!(
+                formatter,
+                "{} at {}:{}: {}",
+                self.code, span.line, span.column, self.message
+            )
+        } else {
+            write!(formatter, "{}: {}", self.code, self.message)
+        }
+    }
+}

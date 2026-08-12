@@ -21,7 +21,10 @@ const exhibitGroups = [...resourcesByKind].map(([kind, resources]) => ({
   <div class="page museum-index">
     <header class="page-heading">
       <div><div class="eyebrow">interactive exhibits</div><h1>Museum</h1></div>
-      <p>Choose an artifact, then move through related resources with the exhibit controls.</p>
+      <div>
+        <p>Choose an artifact, then move through related resources with the exhibit controls.</p>
+        <a class="button-link" href={`${import.meta.env.BASE_URL}museum/editor/`}>Open exhibit editor</a>
+      </div>
     </header>
     <label class="museum-index-build-control">
       museum build

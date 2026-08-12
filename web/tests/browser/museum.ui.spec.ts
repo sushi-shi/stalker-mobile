@@ -7,6 +7,8 @@ import {
   cameraState,
   levelCameraState,
 } from "./helpers";
+import { existsSync } from "node:fs";
+import path from "node:path";
 
 const grass = "15913695d01d2b3a1fbe9f102de8b35ae8daae0bb7c027f6ffac58d4f05f3825";
 const countryHouse = "f53aa977ebab9ae27d41f5e3236cc5a56f57cf15ed77eb03d1dcca42a0e23c49";
@@ -14,6 +16,70 @@ const tinyPng = "1b4514ce5ac6902005648c3c4f2224657028b34c127005ea5bef119fac27118
 const uazK750 = "0584ffd3b272773097d240d20c86ee32de1ed3be4e3aa441105e8998690ad62d";
 const uazK500 = "9d5e3311a633848651199ee77671d64e2a09505522545d1243a6acc86471be7b";
 const twoRoomLevel = "b0ad2a3f56dc9c62d8491716822784e10b1f80181473b3b7e3a5100915fdf7b3";
+
+test("museum exposes the local exhibit editor without bundled game resources", async ({ page, browserErrors: _browserErrors }) => {
+  await page.goto("/museum/", { waitUntil: "networkidle" });
+  await expect(page.getByRole("link", { name: "Open exhibit editor" })).toHaveAttribute("href", "/museum/editor/");
+  await page.getByRole("link", { name: "Open exhibit editor" }).click();
+  await expect(page.getByRole("heading", { name: "Exhibit editor" })).toBeVisible();
+  await expect(page.locator("[data-editor-workspace]")).toBeHidden();
+  await expect(page.locator("[data-editor-status]")).toHaveText("Waiting for a JAR.");
+  expect(await page.locator("[data-editor-jar]").getAttribute("value")).toBeNull();
+});
+
+test("local JAR drives room editing, inspection, validation, and JSON export", async ({ page, browserErrors: _browserErrors }) => {
+  const jar = path.resolve("../_originals/Stalker_ru_nokn70.jar");
+  test.skip(!existsSync(jar), "original archives are intentionally not distributed");
+  await page.goto("/museum/editor/?test=1", { waitUntil: "networkidle" });
+  await page.locator("[data-editor-jar]").setInputFiles(jar);
+  await expect(page.locator("[data-editor-workspace]")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".editor-room")).not.toHaveCount(0);
+  await expect(page.locator("[data-editor-status]")).toContainText("Loaded");
+  await expect(page.locator("[data-editor-canvas]")).toHaveAttribute("data-render-ready", "true");
+  await expect(page.locator("[data-editor-renderer]")).toHaveText(/webgl2|webgpu/);
+  await expect(page.locator(".editor-room image")).toHaveCount(await page.locator(".editor-room").count());
+  // Real-readback assertion instead of PNG serialization length: a flat
+  // clear-only capture has one color and no pixels differing from the room
+  // background (the most frequent color in the capture).
+  const capture = await page.evaluate(async () => {
+    const viewer = (window as typeof window & { __stalkerEditorViewer?: any }).__stalkerEditorViewer;
+    if (!viewer) throw new Error("editor viewer handle was not published");
+    const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(160, 120);
+    const histogram = new Map<number, number>();
+    for (let index = 0; index < rgba.length; index += 4) {
+      const color = (rgba[index] << 16) | (rgba[index + 1] << 8) | rgba[index + 2];
+      histogram.set(color, (histogram.get(color) ?? 0) + 1);
+    }
+    return {
+      distinctColors: histogram.size,
+      foregroundPixels: rgba.length / 4 - Math.max(...histogram.values()),
+    };
+  });
+  expect(capture.distinctColors).toBeGreaterThanOrEqual(8);
+  expect(capture.foregroundPixels).toBeGreaterThan(1_000);
+
+  const firstRoom = page.locator(".editor-room").first();
+  await firstRoom.click();
+  await expect(page.locator("[data-editor-snapshot]")).toContainText("camera");
+  await page.locator("[data-editor-portal-start]").click();
+  await page.locator("[data-editor-level]").selectOption("levels/l1");
+  await expect(page.locator("[data-editor-status]")).toContainText("levels/l1");
+  await page.locator(".editor-room").first().click();
+  await page.locator("[data-editor-portal-end]").click();
+  await page.locator("[data-editor-bookmark]").click();
+  await page.locator("[data-editor-annotation]").click();
+  await page.locator("[data-editor-validate]").click();
+  await expect(page.locator("[data-editor-diagnostics]")).toHaveText("Valid exhibit document.");
+  expect(await page.locator("[data-editor-json]").inputValue()).toContain("camera-1");
+  expect(await page.locator("[data-editor-json]").inputValue()).toContain("note-1");
+  expect(await page.locator("[data-editor-json]").inputValue()).toContain("portal-1");
+  expect(await page.locator("[data-editor-json]").inputValue()).toContain("levels/l0");
+  expect(await page.locator("[data-editor-json]").inputValue()).toContain("levels/l1");
+
+  const download = page.waitForEvent("download");
+  await page.locator("[data-editor-export]").click();
+  expect((await download).suggestedFilename()).toBe("new-exhibit.json");
+});
 
 test("museum lists every recovered map and restores its browsing position", async ({ page, browserErrors: _browserErrors }) => {
   await page.goto("/museum/", { waitUntil: "networkidle" });

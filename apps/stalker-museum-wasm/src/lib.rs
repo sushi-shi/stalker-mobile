@@ -3,14 +3,18 @@
 use glam::{Mat4, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlCanvasElement, KeyboardEvent, PointerEvent, WheelEvent};
 use wgpu::util::DeviceExt;
 
+use stalker_content::{ContentDatabase, LevelId};
+use stalker_engine::{InspectionCamera, InspectionRuntime, InspectionSection, InspectionSession};
+use stalker_exhibit::ExhibitLayoutV1;
 /// The JSR-184 render state -- shader, layouts, uniforms, pipelines, depth,
 /// samplers -- is owned by `stalker-gpu` so the museum viewer and the native
 /// host cannot drift apart. What stays here is museum-specific: the
@@ -19,12 +23,555 @@ use wgpu::util::DeviceExt;
 use stalker_gpu::{
     CameraUniform, CameraView, Draw, GpuModel, GpuVertex, MaterialUniform, ScreenAxes,
 };
+use stalker_present::Presentation;
 
 const FLY_KEYBOARD_RADII_PER_SECOND: f32 = 1.5;
 const FLY_POINTER_RADII_PER_SECOND: f32 = 0.4;
 const FLY_POINTER_CLICK_RADII: f32 = 0.015;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize)]
+struct EditorBoard {
+    level: String,
+    initial_section: Option<usize>,
+    initial_viewpoint: Option<usize>,
+    bounds: stalker_scene::Bounds,
+    rooms: Vec<EditorRoom>,
+    connections: Vec<EditorConnection>,
+}
+
+#[derive(Debug, Serialize)]
+struct EditorRoom {
+    section: usize,
+    board_position: [f32; 2],
+    heading_degrees: f32,
+    viewpoints: usize,
+    instances: usize,
+    enemies: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct EditorConnection {
+    from_section: usize,
+    from_viewpoint: Option<usize>,
+    to_section: usize,
+    to_viewpoint: Option<usize>,
+    kind: String,
+}
+
+/// Browser-facing proof of the shared import/inspection/presentation path.
+///
+/// The existing GPU viewer is migrated incrementally, but new museum/editor
+/// code can already load an original JAR and navigate its real rooms without
+/// reimplementing level state in TypeScript.
+#[wasm_bindgen]
+pub struct ModernInspection {
+    session: Rc<RefCell<InspectionSession>>,
+}
+
+#[wasm_bindgen]
+impl ModernInspection {
+    #[wasm_bindgen(constructor)]
+    pub fn new(jar_bytes: Vec<u8>, level_id: String) -> Result<ModernInspection, JsValue> {
+        let content = Arc::new(
+            ContentDatabase::import_jar(&jar_bytes)
+                .map_err(|error| JsValue::from_str(&error.to_string()))?,
+        );
+        let level =
+            LevelId::new(level_id).map_err(|error| JsValue::from_str(&error.to_string()))?;
+        let session = InspectionSession::open_level(content, &level)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        Ok(Self {
+            session: Rc::new(RefCell::new(session)),
+        })
+    }
+
+    pub fn enter_section(&self, section: usize) -> Result<(), JsValue> {
+        self.session
+            .borrow_mut()
+            .enter_section(section)
+            .map_err(|error| JsValue::from_str(&error.to_string()))
+    }
+
+    pub fn enter_viewpoint(&self, section: usize, viewpoint: usize) -> Result<(), JsValue> {
+        self.session
+            .borrow_mut()
+            .enter_viewpoint(section, viewpoint)
+            .map_err(|error| JsValue::from_str(&error.to_string()))
+    }
+
+    pub fn set_free_camera(
+        &self,
+        x: f32,
+        y: f32,
+        z: f32,
+        yaw_degrees: f32,
+        pitch_degrees: f32,
+    ) -> Result<(), JsValue> {
+        if ![x, y, z, yaw_degrees, pitch_degrees]
+            .iter()
+            .all(|value| value.is_finite())
+        {
+            return Err(JsValue::from_str("camera values must be finite"));
+        }
+        self.session.borrow_mut().set_free_camera(InspectionCamera {
+            position: [x, y, z],
+            yaw_degrees,
+            pitch_degrees: pitch_degrees.clamp(-89.0, 89.0),
+            free_flight: true,
+        });
+        Ok(())
+    }
+
+    pub fn advance_animation(&self, elapsed_milliseconds: f32) {
+        self.session
+            .borrow_mut()
+            .advance_animation(elapsed_milliseconds);
+    }
+
+    pub fn inspection_snapshot_json(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.session.borrow().snapshot())
+            .map_err(|error| JsValue::from_str(&error.to_string()))
+    }
+
+    pub fn render_snapshot_json(&self) -> Result<String, JsValue> {
+        let snapshot = self.session.borrow().snapshot();
+        serde_json::to_string(&Presentation::extract_inspection(&snapshot))
+            .map_err(|error| JsValue::from_str(&error.to_string()))
+    }
+
+    /// Returns the recovered room graph used by the exhibit editor. Board
+    /// coordinates are seeded from real section anchors and may be rearranged
+    /// only in exhibit metadata.
+    pub fn level_board_json(&self) -> Result<String, JsValue> {
+        let session = self.session.borrow();
+        let level = session.level_map();
+        let rooms = level
+            .sections
+            .iter()
+            .map(|section| EditorRoom {
+                section: section.index,
+                board_position: [section.anchor[0], section.anchor[2]],
+                heading_degrees: section.heading_degrees,
+                viewpoints: section.viewpoints.len(),
+                instances: section.instances.len(),
+                enemies: section.enemies.len(),
+            })
+            .collect();
+        let mut connections = Vec::new();
+        for section in &level.sections {
+            for (viewpoint_index, viewpoint) in section.viewpoints.iter().enumerate() {
+                if let Some(destination) = viewpoint.destination_section_index {
+                    connections.push(EditorConnection {
+                        from_section: section.index,
+                        from_viewpoint: Some(viewpoint_index),
+                        to_section: destination,
+                        to_viewpoint: viewpoint.destination_viewpoint_index,
+                        kind: "viewpoint".into(),
+                    });
+                }
+            }
+            if let Some(destination) = section.link.and_then(|link| link.section_index) {
+                connections.push(EditorConnection {
+                    from_section: section.index,
+                    from_viewpoint: None,
+                    to_section: destination,
+                    to_viewpoint: None,
+                    kind: "section_link".into(),
+                });
+            }
+        }
+        let snapshot = session.snapshot();
+        serde_json::to_string(&EditorBoard {
+            level: snapshot.level.as_str().to_owned(),
+            initial_section: level.initial_section_index,
+            initial_viewpoint: level.initial_viewpoint_index,
+            bounds: level.bounds,
+            rooms,
+            connections,
+        })
+        .map_err(|error| JsValue::from_str(&error.to_string()))
+    }
+
+    pub fn validate_exhibit_json(&self, layout_json: Vec<u8>) -> Result<String, JsValue> {
+        let layout = ExhibitLayoutV1::from_json(&layout_json)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        serde_json::to_string(&layout.validate(self.session.borrow().content()))
+            .map_err(|error| JsValue::from_str(&error.to_string()))
+    }
+
+    /// Renderer-neutral placement data and exact archive asset names for the
+    /// editor's live canvas. The browser only decodes the named PNG bytes; all
+    /// placement, camera, and room state remains in Rust.
+    pub fn render_bundle_json(&self) -> Result<String, JsValue> {
+        let session = self.session.borrow();
+        let level = session.level_map();
+        let content = session.content();
+        let profile = stalker_scene::LevelRuntimeProfile::M3g;
+        let graph = level
+            .placement_graph(profile)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        let mut asset_keys = BTreeMap::<(String, Option<String>), ()>::new();
+        let mut sprite_textures = BTreeMap::<String, ()>::new();
+        let sections = graph
+            .sections
+            .into_iter()
+            .map(|placement_section| {
+                let source = level.sections.get(placement_section.index).ok_or_else(|| {
+                    JsValue::from_str(&format!(
+                        "level section {} is absent",
+                        placement_section.index
+                    ))
+                })?;
+                let instances = placement_section
+                    .instances
+                    .into_iter()
+                    .map(|instance| {
+                        let model = (!instance.model.is_empty() && instance.model != "*")
+                            .then_some(instance.model.clone());
+                        let texture = (!instance.texture.is_empty()
+                            && instance.texture != "null.png")
+                            .then_some(instance.texture.clone())
+                            .filter(|name| content.asset(name).is_some());
+                        if instance.object_type == 1 {
+                            if let Some(texture) = texture.as_ref() {
+                                sprite_textures.insert(texture.clone(), ());
+                            }
+                        } else if let Some(model) = model.as_ref() {
+                            asset_keys.insert((model.clone(), texture.clone()), ());
+                        }
+                        let character_components = if instance.object_type == 4 {
+                            editor_special_character_components(
+                                usize::from(instance.object_index),
+                                model.as_deref().unwrap_or("pers.m3g"),
+                                texture.as_deref(),
+                                instance.render_mode,
+                                instance.flags,
+                                &mut asset_keys,
+                            )?
+                        } else {
+                            Vec::new()
+                        };
+                        Ok(LevelPlacementInstance {
+                            object_type: instance.object_type,
+                            render_mode: instance.render_mode,
+                            flags: instance.flags,
+                            model: editor_resource(model.as_deref().unwrap_or("")),
+                            texture: editor_resource(texture.as_deref().unwrap_or("")),
+                            source_user_ids: if instance.object_type == 3 {
+                                vec![u32::try_from(instance.flags).map_err(|_| {
+                                    JsValue::from_str("M3G mesh object has a negative user ID")
+                                })?]
+                            } else {
+                                Vec::new()
+                            },
+                            texture_override_user_ids: Vec::new(),
+                            sprite: instance.sprite,
+                            animation_time_ms: 0.0,
+                            character_components,
+                            transform: instance.transform,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, JsValue>>()?;
+                let enemies = source
+                    .enemies
+                    .iter()
+                    .map(|enemy| {
+                        let components = editor_enemy_components(enemy.archetype, &mut asset_keys)?;
+                        Ok(LevelPlacementEnemy {
+                            transform: enemy.placement_transform(profile),
+                            components,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, JsValue>>()?;
+                let viewpoints = source
+                    .viewpoints
+                    .iter()
+                    .enumerate()
+                    .map(|(index, _)| LevelPlacementViewpoint {
+                        index,
+                        camera: source
+                            .viewpoint_camera_pose(profile, index)
+                            .expect("enumerated viewpoint has a pose"),
+                    })
+                    .collect();
+                Ok(LevelPlacementSection {
+                    index: source.index,
+                    ambient_light_color: source.ambient_light_color,
+                    ambient_light_intensity: source.ambient_light_intensity,
+                    background_color: source.background_color,
+                    viewpoints,
+                    instances,
+                    enemies,
+                })
+            })
+            .collect::<Result<Vec<_>, JsValue>>()?;
+        let assets = asset_keys
+            .into_keys()
+            .map(|(model, texture)| editor_render_asset(session.content(), model, texture))
+            .collect::<Result<Vec<_>, JsValue>>()?;
+        serde_json::to_string(&EditorRenderBundle {
+            manifest: LevelPlacementManifest {
+                runtime_profile: profile,
+                initial_section_index: level.initial_section_index,
+                initial_viewpoint_index: level.initial_viewpoint_index,
+                sections,
+            },
+            assets,
+            sprite_textures: sprite_textures.into_keys().collect(),
+        })
+        .map_err(|error| JsValue::from_str(&error.to_string()))
+    }
+
+    pub fn asset_bytes(&self, name: String) -> Result<Vec<u8>, JsValue> {
+        self.session
+            .borrow()
+            .content()
+            .asset(&name)
+            .map(|asset| asset.bytes().to_vec())
+            .ok_or_else(|| JsValue::from_str(&format!("archive asset {name} is absent")))
+    }
+
+    /// Starts the public museum's resident level renderer while sharing this
+    /// editor object's existing InspectionSession.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn start_viewer(
+        &self,
+        canvas: HtmlCanvasElement,
+        model_names: js_sys::Array,
+        texture_names: js_sys::Array,
+        model_formats: js_sys::Array,
+        model_data: js_sys::Array,
+        texture_images: js_sys::Array,
+        material_texture_images: js_sys::Array,
+        sprite_texture_names: js_sys::Array,
+        sprite_texture_images: js_sys::Array,
+    ) -> Result<Viewer, JsValue> {
+        let bundle: EditorRenderBundle = serde_json::from_str(&self.render_bundle_json()?)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        let asset_count = model_names.length();
+        if texture_names.length() != asset_count
+            || model_formats.length() != asset_count
+            || model_data.length() != asset_count
+            || texture_images.length() != asset_count
+            || material_texture_images.length() != asset_count
+        {
+            return Err(JsValue::from_str(
+                "editor model, texture, format, data, and image arrays disagree",
+            ));
+        }
+        let mut assets = HashMap::new();
+        for index in 0..asset_count {
+            let model_name = array_string(&model_names, index, "model name")?;
+            let texture_name = array_string(&texture_names, index, "texture name")?;
+            let format = array_string(&model_formats, index, "model format")?;
+            let bytes = model_data
+                .get(index)
+                .dyn_into::<js_sys::Uint8Array>()
+                .map_err(|_| JsValue::from_str(&format!("model data {index} is not Uint8Array")))?
+                .to_vec();
+            let scene = match format.as_str() {
+                "z1" => stalker_scene::from_z1(&bytes),
+                "m3g" => stalker_scene::from_m3g(&bytes),
+                _ => {
+                    return Err(JsValue::from_str(&format!(
+                        "unsupported editor model format {format}"
+                    )))
+                }
+            }
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+            let per_material_images = material_texture_images
+                .get(index)
+                .dyn_into::<js_sys::Array>()
+                .map_err(|_| {
+                    JsValue::from_str(&format!("material texture images {index} is not an Array"))
+                })?;
+            assets.insert(
+                (model_name, texture_name),
+                LevelModelAsset {
+                    scene: Rc::new(scene),
+                    texture_override_image: texture_images.get(index),
+                    material_texture_images: per_material_images,
+                },
+            );
+        }
+        if sprite_texture_names.length() != sprite_texture_images.length() {
+            return Err(JsValue::from_str(
+                "editor sprite texture names and images disagree",
+            ));
+        }
+        let mut sprite_textures = HashMap::new();
+        for index in 0..sprite_texture_names.length() {
+            sprite_textures.insert(
+                array_string(&sprite_texture_names, index, "sprite texture name")?,
+                sprite_texture_images.get(index),
+            );
+        }
+        let section_index = self.session.borrow().section_index();
+        let (scene, images, live, partitions, _) =
+            assemble_level_scene(&bundle.manifest, section_index, &assets, &sprite_textures)?;
+        start_scene_viewer(
+            canvas,
+            scene,
+            images,
+            live,
+            Some(partitions),
+            Some(InspectionState::Session(Rc::clone(&self.session))),
+        )
+        .await
+    }
+}
+
+fn editor_resource(name: &str) -> LevelPlacementResource {
+    LevelPlacementResource {
+        name: name.to_owned(),
+        sha256: (!name.is_empty()).then(|| name.to_owned()),
+    }
+}
+
+fn editor_render_asset(
+    content: &ContentDatabase,
+    model: String,
+    texture: Option<String>,
+) -> Result<EditorRenderAsset, JsValue> {
+    let bytes = content
+        .asset(&model)
+        .ok_or_else(|| JsValue::from_str(&format!("archive model {model} is absent")))?
+        .bytes();
+    let (format, scene) = if model.ends_with(".z1") {
+        ("z1", stalker_scene::from_z1(bytes))
+    } else if model.ends_with(".m3g") {
+        ("m3g", stalker_scene::from_m3g(bytes))
+    } else {
+        return Err(JsValue::from_str(&format!(
+            "archive model {model} has an unsupported format"
+        )));
+    };
+    let scene = scene.map_err(|error| JsValue::from_str(&error.to_string()))?;
+    Ok(EditorRenderAsset {
+        model,
+        texture,
+        format: format.to_owned(),
+        material_textures: scene
+            .materials
+            .iter()
+            .map(|material| {
+                material
+                    .texture
+                    .as_ref()
+                    .filter(|name| content.asset(name).is_some())
+                    .cloned()
+            })
+            .collect(),
+    })
+}
+
+fn editor_character_component(
+    model: &str,
+    texture: Option<&str>,
+    source_user_ids: Vec<u32>,
+    texture_override_user_ids: Vec<u32>,
+    animation_time_ms: f32,
+    asset_keys: &mut BTreeMap<(String, Option<String>), ()>,
+) -> LevelCharacterComponent {
+    asset_keys.insert((model.to_owned(), texture.map(ToOwned::to_owned)), ());
+    LevelCharacterComponent {
+        model: editor_resource(model),
+        texture_override: texture.map(editor_resource),
+        source_user_ids,
+        texture_override_user_ids,
+        animation_time_ms,
+        initially_visible: true,
+    }
+}
+
+fn editor_special_character_components(
+    _object_index: usize,
+    model: &str,
+    texture: Option<&str>,
+    accessory: i8,
+    animation_code: i8,
+    asset_keys: &mut BTreeMap<(String, Option<String>), ()>,
+) -> Result<Vec<LevelCharacterComponent>, JsValue> {
+    let animation_code = u8::try_from(animation_code)
+        .map_err(|_| JsValue::from_str("negative M3G character animation code"))?;
+    let body_ids = (1..=12).collect::<Vec<_>>();
+    let mut components = vec![editor_character_component(
+        model,
+        texture,
+        body_ids.clone(),
+        body_ids,
+        f32::from(animation_code) * 100.0,
+        asset_keys,
+    )];
+    if accessory > 0 {
+        components.push(editor_character_component(
+            model,
+            None,
+            vec![accessory as u32],
+            Vec::new(),
+            f32::from(animation_code) * 100.0,
+            asset_keys,
+        ));
+    }
+    Ok(components)
+}
+
+fn editor_enemy_components(
+    archetype: i8,
+    asset_keys: &mut BTreeMap<(String, Option<String>), ()>,
+) -> Result<Vec<LevelCharacterComponent>, JsValue> {
+    let texture = match archetype {
+        0..=3 => "pbandit.png",
+        4..=6 => "pkiller.png",
+        7..=9 => "pstalker.png",
+        10..=12 => "psoldier.png",
+        _ => return Err(JsValue::from_str("unsupported M3G enemy archetype")),
+    };
+    let accessory = match archetype {
+        0 => 22,
+        1..=3 => archetype + 21,
+        4..=6 => archetype + 18,
+        7..=9 => archetype + 15,
+        10..=12 => archetype + 12,
+        _ => unreachable!(),
+    } as u32;
+    let body_ids = (1..=12).collect::<Vec<_>>();
+    Ok(vec![
+        editor_character_component(
+            "pers.m3g",
+            Some(texture),
+            body_ids.clone(),
+            body_ids,
+            0.0,
+            asset_keys,
+        ),
+        editor_character_component(
+            "pers.m3g",
+            None,
+            vec![accessory],
+            Vec::new(),
+            0.0,
+            asset_keys,
+        ),
+    ])
+}
+
+/// Validates browser-edited museum metadata against immutable rooms imported
+/// from the supplied original archive.
+#[wasm_bindgen]
+pub fn validate_exhibit_layout(
+    jar_bytes: Vec<u8>,
+    layout_json: Vec<u8>,
+) -> Result<String, JsValue> {
+    let content = ContentDatabase::import_jar(&jar_bytes)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let layout = ExhibitLayoutV1::from_json(&layout_json)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    serde_json::to_string(&layout.validate(&content))
+        .map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 struct LevelPlacementManifest {
     runtime_profile: stalker_scene::LevelRuntimeProfile,
     #[serde(default)]
@@ -34,7 +581,7 @@ struct LevelPlacementManifest {
     sections: Vec<LevelPlacementSection>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct LevelPlacementSection {
     index: usize,
     ambient_light_color: u32,
@@ -47,13 +594,13 @@ struct LevelPlacementSection {
     enemies: Vec<LevelPlacementEnemy>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct LevelPlacementViewpoint {
     index: usize,
     camera: stalker_scene::LevelViewpointCameraPose,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct LevelPlacementInstance {
     object_type: i8,
     render_mode: i8,
@@ -72,13 +619,13 @@ struct LevelPlacementInstance {
     transform: Option<stalker_scene::NodeTransform>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct LevelPlacementEnemy {
     transform: stalker_scene::NodeTransform,
     components: Vec<LevelCharacterComponent>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct LevelCharacterComponent {
     model: LevelPlacementResource,
     texture_override: Option<LevelPlacementResource>,
@@ -91,10 +638,25 @@ struct LevelCharacterComponent {
     initially_visible: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct LevelPlacementResource {
     name: String,
     sha256: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct EditorRenderAsset {
+    model: String,
+    texture: Option<String>,
+    format: String,
+    material_textures: Vec<Option<String>>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct EditorRenderBundle {
+    manifest: LevelPlacementManifest,
+    assets: Vec<EditorRenderAsset>,
+    sprite_textures: Vec<String>,
 }
 
 /// Evaluates one scene node for the shared instance layout.
@@ -236,17 +798,22 @@ impl Camera {
         }
     }
 
-    fn enter_viewpoint(
-        &mut self,
-        bounds: stalker_scene::Bounds,
-        pose: stalker_scene::LevelViewpointCameraPose,
-    ) {
+    fn apply_inspection_pose(&mut self, bounds: stalker_scene::Bounds, pose: InspectionCamera) {
         self.radius = bounds.radius.max(0.0001);
         self.yaw = pose.yaw_degrees.to_radians();
-        self.pitch = 0.0;
+        self.pitch = pose.pitch_degrees.to_radians();
         self.distance = self.radius.max(1.0);
         self.position = Vec3::from_array(pose.position);
         self.target = self.position + self.forward() * self.distance;
+    }
+
+    fn inspection_pose(&self) -> InspectionCamera {
+        InspectionCamera {
+            position: self.position.to_array(),
+            yaw_degrees: self.yaw.to_degrees(),
+            pitch_degrees: self.pitch.to_degrees(),
+            free_flight: self.mode == CameraMode::Fly,
+        }
     }
 }
 
@@ -275,10 +842,14 @@ fn scene_up_axis(scene: &stalker_scene::Scene) -> Vec3 {
 fn active_lights<'a>(
     scene: &'a stalker_scene::Scene,
     level_partitions: Option<&LevelPartitions>,
+    active_section: Option<usize>,
 ) -> &'a [stalker_scene::SceneLight] {
-    level_partitions.map_or(scene.lights.as_slice(), |partitions| {
-        &scene.lights[partitions.active().light_range.clone()]
-    })
+    level_partitions
+        .zip(active_section)
+        .and_then(|(partitions, section)| partitions.section(section))
+        .map_or(scene.lights.as_slice(), |partition| {
+            &scene.lights[partition.light_range.clone()]
+        })
 }
 
 /// Builds one bind group per recovered material.
@@ -352,6 +923,91 @@ fn material_bind_groups(
         .collect()
 }
 
+enum InspectionState {
+    Runtime(InspectionRuntime),
+    Session(Rc<RefCell<InspectionSession>>),
+}
+
+impl InspectionState {
+    fn section_index(&self) -> usize {
+        match self {
+            Self::Runtime(runtime) => runtime.section_index(),
+            Self::Session(session) => session.borrow().section_index(),
+        }
+    }
+
+    fn camera(&self) -> InspectionCamera {
+        match self {
+            Self::Runtime(runtime) => runtime.camera(),
+            Self::Session(session) => session.borrow().camera(),
+        }
+    }
+
+    fn select_section(&mut self, section: usize, reset_camera: bool) -> Result<(), JsValue> {
+        match self {
+            Self::Runtime(runtime) => runtime
+                .select_section(section, reset_camera)
+                .map_err(|error| JsValue::from_str(&error.to_string())),
+            Self::Session(session) => session
+                .borrow_mut()
+                .select_section(section, reset_camera)
+                .map_err(|error| JsValue::from_str(&error.to_string())),
+        }
+    }
+
+    fn enter_viewpoint(&mut self, section: usize, viewpoint: usize) -> Result<(), JsValue> {
+        match self {
+            Self::Runtime(runtime) => runtime
+                .enter_viewpoint(section, viewpoint)
+                .map_err(|error| JsValue::from_str(&error.to_string())),
+            Self::Session(session) => session
+                .borrow_mut()
+                .enter_viewpoint(section, viewpoint)
+                .map_err(|error| JsValue::from_str(&error.to_string())),
+        }
+    }
+
+    fn update_camera(&mut self, camera: InspectionCamera) {
+        match self {
+            Self::Runtime(runtime) => runtime.update_camera(camera),
+            Self::Session(session) => session.borrow_mut().update_camera(camera),
+        }
+    }
+
+    fn animation_time_milliseconds(&self) -> f32 {
+        match self {
+            Self::Runtime(runtime) => runtime.animation_time_milliseconds(),
+            Self::Session(session) => session.borrow().animation_time_milliseconds(),
+        }
+    }
+
+    fn set_animation_time(&mut self, milliseconds: f32) {
+        match self {
+            Self::Runtime(runtime) => runtime.set_animation_time(milliseconds),
+            Self::Session(session) => session.borrow_mut().set_animation_time(milliseconds),
+        }
+    }
+
+    fn section_count(&self) -> usize {
+        match self {
+            Self::Runtime(runtime) => runtime.section_count(),
+            Self::Session(session) => session.borrow().level_map().sections.len(),
+        }
+    }
+
+    fn viewpoint_count(&self, section: usize) -> Option<usize> {
+        match self {
+            Self::Runtime(runtime) => runtime.viewpoint_count(section),
+            Self::Session(session) => session
+                .borrow()
+                .level_map()
+                .sections
+                .get(section)
+                .map(|section| section.viewpoints.len()),
+        }
+    }
+}
+
 struct App {
     canvas: HtmlCanvasElement,
     renderer_backend: &'static str,
@@ -382,11 +1038,14 @@ struct App {
     last_pointer: Vec2,
     last_frame_ms: f64,
     animation_duration_ms: Option<f32>,
-    animation_time_ms: f32,
+    standalone_animation_time_ms: f32,
     animation_playing: bool,
+    running: bool,
+    capture_in_progress: bool,
     show_back_faces: bool,
     scene: stalker_scene::Scene,
     level_partitions: Option<LevelPartitions>,
+    inspection_state: Option<InspectionState>,
 }
 
 #[derive(Clone)]
@@ -396,12 +1055,10 @@ struct LevelSectionPartition {
     light_range: Range<usize>,
     bounds: stalker_scene::Bounds,
     background_color: u32,
-    viewpoints: Vec<(usize, stalker_scene::LevelViewpointCameraPose)>,
 }
 
 struct LevelPartitions {
     sections: Vec<LevelSectionPartition>,
-    active: usize,
 }
 
 type AssembledLevelScene = (
@@ -409,19 +1066,14 @@ type AssembledLevelScene = (
     js_sys::Array,
     Vec<Option<LivePrimitive>>,
     LevelPartitions,
+    InspectionRuntime,
 );
 
 impl LevelPartitions {
-    fn active(&self) -> &LevelSectionPartition {
-        &self.sections[self.active]
-    }
-
-    fn activate(&mut self, section_index: usize) -> Option<&LevelSectionPartition> {
-        self.active = self
-            .sections
+    fn section(&self, section_index: usize) -> Option<&LevelSectionPartition> {
+        self.sections
             .iter()
-            .position(|section| section.index == section_index)?;
-        Some(self.active())
+            .find(|section| section.index == section_index)
     }
 }
 
@@ -442,6 +1094,7 @@ impl App {
         texture_images: &js_sys::Array,
         mut live_primitives: Vec<Option<LivePrimitive>>,
         level_partitions: Option<LevelPartitions>,
+        inspection_state: Option<InspectionState>,
     ) -> Result<Self, JsValue> {
         if live_primitives.is_empty() {
             live_primitives.resize(scene.primitives.len(), None);
@@ -542,11 +1195,19 @@ impl App {
             contents: bytemuck::cast_slice(&vertices),
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
+        let active_section = inspection_state
+            .as_ref()
+            .map(InspectionState::section_index);
         let bounds = level_partitions
             .as_ref()
-            .map(|partitions| partitions.active().bounds)
+            .zip(active_section)
+            .and_then(|(partitions, section)| partitions.section(section))
+            .map(|partition| partition.bounds)
             .unwrap_or(scene.bounds);
-        let camera = Camera::new(bounds, scene_up_axis(&scene));
+        let mut camera = Camera::new(bounds, scene_up_axis(&scene));
+        if let Some(inspection) = inspection_state.as_ref() {
+            camera.apply_inspection_pose(bounds, inspection.camera());
+        }
         let models = transforms
             .iter()
             .zip(&camera_aligned)
@@ -565,7 +1226,7 @@ impl App {
         let camera_uniform = CameraUniform::new(
             &camera_view(&camera, camera.matrix(width as f32 / height as f32)),
             true,
-            active_lights(&scene, level_partitions.as_ref()),
+            active_lights(&scene, level_partitions.as_ref(), active_section),
             0.0,
         );
         let camera_buffer =
@@ -622,15 +1283,51 @@ impl App {
             last_pointer: Vec2::ZERO,
             last_frame_ms: 0.0,
             animation_duration_ms: scene.animation_duration_ms,
-            animation_time_ms: 0.0,
+            standalone_animation_time_ms: 0.0,
             animation_playing: scene.animation_duration_ms.is_some(),
+            running: true,
+            capture_in_progress: false,
             // Museum rotation is two-sided by default. Both orientations draw
             // in one depth-tested pass, so the nearest surface wins; recovered
             // source culling remains available as an explicit comparison mode.
             show_back_faces: true,
             scene,
             level_partitions,
+            inspection_state,
         })
+    }
+
+    fn active_section_index(&self) -> Option<usize> {
+        self.inspection_state
+            .as_ref()
+            .map(InspectionState::section_index)
+    }
+
+    fn active_partition(&self) -> Option<&LevelSectionPartition> {
+        self.level_partitions
+            .as_ref()?
+            .section(self.active_section_index()?)
+    }
+
+    fn animation_time_ms(&self) -> f32 {
+        self.inspection_state.as_ref().map_or(
+            self.standalone_animation_time_ms,
+            InspectionState::animation_time_milliseconds,
+        )
+    }
+
+    fn set_animation_time_ms(&mut self, time_ms: f32) {
+        if let Some(inspection) = self.inspection_state.as_mut() {
+            inspection.set_animation_time(time_ms);
+        } else {
+            self.standalone_animation_time_ms = time_ms.max(0.0);
+        }
+    }
+
+    fn sync_inspection_camera(&mut self) {
+        if let Some(inspection) = self.inspection_state.as_mut() {
+            inspection.update_camera(self.camera.inspection_pose());
+        }
     }
 
     fn resize(&mut self) {
@@ -655,13 +1352,14 @@ impl App {
         };
         self.last_frame_ms = timestamp_ms;
         if self.animation_playing && delta > 0.0 {
-            self.animation_time_ms += delta * 1_000.0;
+            let mut animation_time_ms = self.animation_time_ms() + delta * 1_000.0;
             if let Some(duration) = self
                 .animation_duration_ms
                 .filter(|duration| *duration > 0.0)
             {
-                self.animation_time_ms = self.animation_time_ms.rem_euclid(duration);
+                animation_time_ms = animation_time_ms.rem_euclid(duration);
             }
+            self.set_animation_time_ms(animation_time_ms);
         }
         if self.camera.mode == CameraMode::Fly && delta > 0.0 {
             let forward = self.camera.forward();
@@ -708,13 +1406,13 @@ impl App {
                 * pointer_direction
                 * delta;
         }
+        self.sync_inspection_camera();
     }
 
     fn background_color(&self) -> wgpu::Color {
         let Some(color) = self
-            .level_partitions
-            .as_ref()
-            .map(|partitions| partitions.active().background_color)
+            .active_partition()
+            .map(|partition| partition.background_color)
         else {
             return wgpu::Color {
                 r: 0.008,
@@ -732,14 +1430,13 @@ impl App {
     }
 
     fn primitive_visible_at(&self, primitive_index: usize) -> bool {
-        if self.level_partitions.as_ref().is_some_and(|partitions| {
-            !partitions
-                .active()
-                .primitive_range
-                .contains(&primitive_index)
-        }) {
+        if self
+            .active_partition()
+            .is_some_and(|partition| !partition.primitive_range.contains(&primitive_index))
+        {
             return false;
         }
+        let animation_time_ms = self.animation_time_ms();
         self.live_primitives
             .get(primitive_index)
             .and_then(Option::as_ref)
@@ -747,13 +1444,13 @@ impl App {
                 || {
                     self.scene.primitive_visible_at(
                         &self.scene.primitives[primitive_index],
-                        self.animation_time_ms,
+                        animation_time_ms,
                     )
                 },
                 |live| {
                     live.source_scene.primitive_visible_at(
                         &live.source_scene.primitives[live.source_primitive_index],
-                        live.source_time_ms(self.animation_time_ms),
+                        live.source_time_ms(animation_time_ms),
                     )
                 },
             )
@@ -793,20 +1490,18 @@ impl App {
         vertices
     }
 
-    fn render(&mut self, timestamp_ms: f64) {
-        self.resize();
-        self.update(timestamp_ms);
-        let matrix = self
-            .camera
-            .matrix(self.config.width as f32 / self.config.height as f32);
+    fn prepare_gpu_state(&mut self, width: u32, height: u32) {
+        let animation_time_ms = self.animation_time_ms();
+        let active_section = self.active_section_index();
+        let matrix = self.camera.matrix(width as f32 / height as f32);
         self.queue.write_buffer(
             &self.camera_buffer,
             0,
             bytemuck::bytes_of(&CameraUniform::new(
                 &camera_view(&self.camera, matrix),
                 self.show_back_faces,
-                active_lights(&self.scene, self.level_partitions.as_ref()),
-                self.animation_time_ms,
+                active_lights(&self.scene, self.level_partitions.as_ref(), active_section),
+                animation_time_ms,
             )),
         );
         if self.animation_duration_ms.is_some() || self.camera_aligned.iter().any(|value| *value) {
@@ -815,7 +1510,7 @@ impl App {
                 .iter()
                 .zip(&self.camera_aligned)
                 .map(|(transform, aligned)| {
-                    gpu_model(transform, self.animation_time_ms, &self.camera, *aligned)
+                    gpu_model(transform, animation_time_ms, &self.camera, *aligned)
                 })
                 .collect::<Vec<_>>();
             self.queue
@@ -830,10 +1525,67 @@ impl App {
             || animated_sprite
             || self.live_primitives.iter().any(Option::is_some)
         {
-            let vertices = self.gpu_vertices_at(self.animation_time_ms);
+            let vertices = self.gpu_vertices_at(animation_time_ms);
             self.queue
                 .write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(&vertices));
         }
+    }
+
+    fn encode_scene_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        color_view: &wgpu::TextureView,
+        depth: &stalker_gpu::DepthTexture,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("museum render pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                depth_slice: None,
+                view: color_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(self.background_color()),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(depth.attachment()),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_bind_group(0, &self.camera_bind_group, &[]);
+        pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+        pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+        for draw in &self.draws {
+            if !self.primitive_visible_at(draw.model_index) {
+                continue;
+            }
+            let model_size = GpuModel::STRIDE;
+            let model_start = draw.model_index as wgpu::BufferAddress * model_size;
+            pass.set_vertex_buffer(
+                1,
+                self.model_buffer
+                    .slice(model_start..model_start + model_size),
+            );
+            let blending_mode = self.material_blending_modes[draw.material_index];
+            let cull_back_faces =
+                !self.show_back_faces && self.material_cull_back_faces[draw.material_index];
+            pass.set_pipeline(self.pipelines.select(cull_back_faces, blending_mode));
+            if let Some(constant) = stalker_gpu::Jsr184Pipelines::blend_constant_for(blending_mode)
+            {
+                pass.set_blend_constant(constant);
+            }
+            pass.set_bind_group(1, &self.material_bind_groups[draw.material_index], &[]);
+            pass.draw_indexed(draw.indices.clone(), 0, 0..1);
+        }
+    }
+
+    fn render(&mut self, timestamp_ms: f64) {
+        if self.capture_in_progress {
+            return;
+        }
+        self.resize();
+        self.update(timestamp_ms);
+        self.prepare_gpu_state(self.config.width, self.config.height);
         let frame = match self.surface.get_current_texture() {
             Ok(frame) => frame,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
@@ -848,56 +1600,7 @@ impl App {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("museum frame"),
             });
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("museum render pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    // New in wgpu 25: 2D targets have no depth slice.
-                    depth_slice: None,
-                    view: &view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(self.background_color()),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(self.depth.attachment()),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            pass.set_bind_group(0, &self.camera_bind_group, &[]);
-            pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-            pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            // In museum mode both orientations participate in the same depth
-            // test. This is materially different from drawing recovered front
-            // faces first and filling stencil holes later: a nearer back-facing
-            // surface must be allowed to beat a farther front-facing surface.
-            for draw in &self.draws {
-                if !self.primitive_visible_at(draw.model_index) {
-                    continue;
-                }
-                let model_size = GpuModel::STRIDE;
-                let model_start = draw.model_index as wgpu::BufferAddress * model_size;
-                pass.set_vertex_buffer(
-                    1,
-                    self.model_buffer
-                        .slice(model_start..model_start + model_size),
-                );
-                let blending_mode = self.material_blending_modes[draw.material_index];
-                // `show_back_faces` is the museum's inspection override; with it
-                // off the recovered per-material culling decides.
-                let cull_back_faces =
-                    !self.show_back_faces && self.material_cull_back_faces[draw.material_index];
-                pass.set_pipeline(self.pipelines.select(cull_back_faces, blending_mode));
-                if let Some(constant) =
-                    stalker_gpu::Jsr184Pipelines::blend_constant_for(blending_mode)
-                {
-                    pass.set_blend_constant(constant);
-                }
-                pass.set_bind_group(1, &self.material_bind_groups[draw.material_index], &[]);
-                pass.draw_indexed(draw.indices.clone(), 0, 0..1);
-            }
-        }
+        self.encode_scene_pass(&mut encoder, &view, &self.depth);
         self.queue.submit(Some(encoder.finish()));
         frame.present();
     }
@@ -908,12 +1611,40 @@ pub struct Viewer {
     app: Rc<RefCell<App>>,
 }
 
+struct RenderCaptureGuard {
+    app: Rc<RefCell<App>>,
+}
+
+impl RenderCaptureGuard {
+    fn acquire(app: &Rc<RefCell<App>>) -> Result<Self, JsValue> {
+        let mut state = app.borrow_mut();
+        if state.capture_in_progress {
+            return Err(JsValue::from_str("another renderer capture is in progress"));
+        }
+        state.capture_in_progress = true;
+        drop(state);
+        Ok(Self {
+            app: Rc::clone(app),
+        })
+    }
+}
+
+impl Drop for RenderCaptureGuard {
+    fn drop(&mut self) {
+        self.app.borrow_mut().capture_in_progress = false;
+    }
+}
+
 #[wasm_bindgen]
 impl Viewer {
     /// Reports the backend that actually created the adapter. Browser tests
     /// use this instead of assuming that a launch flag selected WebGPU/GL.
     pub fn renderer_backend(&self) -> String {
         self.app.borrow().renderer_backend.to_owned()
+    }
+
+    pub fn stop(&self) {
+        self.app.borrow_mut().running = false;
     }
 
     pub fn set_camera_mode(&self, mode: &str) -> Result<(), JsValue> {
@@ -931,6 +1662,7 @@ impl Viewer {
             }
             _ => return Err(JsValue::from_str("camera mode must be orbit or fly")),
         }
+        app.sync_inspection_camera();
         Ok(())
     }
 
@@ -946,6 +1678,7 @@ impl Viewer {
         let mut app = self.app.borrow_mut();
         let bounds = app.bounds;
         app.camera.reset(bounds);
+        app.sync_inspection_camera();
     }
 
     /// Selects an already-uploaded level section. Geometry, textures, viewer
@@ -970,11 +1703,10 @@ impl Viewer {
             .ok_or_else(|| {
                 JsValue::from_str(&format!("level section {section_index} is absent"))
             })?;
-        let _ = app
-            .level_partitions
+        app.inspection_state
             .as_mut()
-            .expect("section lookup proved level partitions exist")
-            .activate(section_index);
+            .ok_or_else(|| JsValue::from_str("viewer is not a level scene"))?
+            .select_section(section_index, reset_camera)?;
         app.bounds = section.bounds;
         if reset_camera {
             let mode = app.camera.mode;
@@ -983,6 +1715,7 @@ impl Viewer {
         } else {
             app.camera.radius = section.bounds.radius.max(0.0001);
         }
+        app.sync_inspection_camera();
         Ok(())
     }
 
@@ -1008,56 +1741,183 @@ impl Viewer {
             .ok_or_else(|| {
                 JsValue::from_str(&format!("level section {section_index} is absent"))
             })?;
-        let pose = section
-            .viewpoints
-            .iter()
-            .find(|(index, _)| *index == viewpoint_index)
-            .map(|(_, pose)| *pose)
-            .ok_or_else(|| {
-                JsValue::from_str(&format!(
-                    "level section {section_index} viewpoint {viewpoint_index} is absent"
-                ))
-            })?;
-        let _ = app
-            .level_partitions
+        app.inspection_state
             .as_mut()
-            .expect("section lookup proved level partitions exist")
-            .activate(section_index);
+            .ok_or_else(|| JsValue::from_str("viewer is not a level scene"))?
+            .enter_viewpoint(section_index, viewpoint_index)?;
+        let pose = app
+            .inspection_state
+            .as_ref()
+            .expect("viewpoint entry proved inspection state exists")
+            .camera();
         app.bounds = section.bounds;
-        app.camera.enter_viewpoint(section.bounds, pose);
+        app.camera.apply_inspection_pose(section.bounds, pose);
+        app.sync_inspection_camera();
         Ok(())
     }
 
     pub fn level_viewpoint_count(&self, section_index: usize) -> Result<usize, JsValue> {
         self.app
             .borrow()
-            .level_partitions
+            .inspection_state
             .as_ref()
-            .and_then(|partitions| {
-                partitions
-                    .sections
-                    .iter()
-                    .find(|section| section.index == section_index)
-            })
-            .map(|section| section.viewpoints.len())
+            .and_then(|inspection| inspection.viewpoint_count(section_index))
             .ok_or_else(|| JsValue::from_str(&format!("level section {section_index} is absent")))
     }
 
     pub fn level_section(&self) -> Result<usize, JsValue> {
         self.app
             .borrow()
-            .level_partitions
+            .inspection_state
             .as_ref()
-            .map(|partitions| partitions.active().index)
+            .map(InspectionState::section_index)
             .ok_or_else(|| JsValue::from_str("viewer is not a level scene"))
     }
 
     pub fn level_section_count(&self) -> usize {
         self.app
             .borrow()
-            .level_partitions
+            .inspection_state
             .as_ref()
-            .map_or(0, |partitions| partitions.sections.len())
+            .map_or(0, InspectionState::section_count)
+    }
+
+    pub fn level_section_primitive_count(&self) -> usize {
+        self.app
+            .borrow()
+            .active_partition()
+            .map_or(0, |partition| partition.primitive_range.len())
+    }
+
+    /// Renders the current room into a copyable offscreen target and returns
+    /// tightly packed RGBA pixels. Browser canvas serialization is not used:
+    /// WebGPU/WebGL may discard a swapchain image immediately after present.
+    ///
+    /// The readback buffer is `MAP_READ | COPY_DST` and receives the texture
+    /// copy directly; WebGPU permits that combination, and it avoids
+    /// `wgpu::util::DownloadBuffer`'s intermediate buffer-to-buffer copy.
+    pub async fn capture_thumbnail_rgba(
+        &self,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, JsValue> {
+        if width == 0 || height == 0 || width > 2_048 || height > 2_048 {
+            return Err(JsValue::from_str(
+                "thumbnail dimensions must be between 1 and 2048",
+            ));
+        }
+        let _capture_guard = RenderCaptureGuard::acquire(&self.app)?;
+        let bytes_per_row = width
+            .checked_mul(4)
+            .ok_or_else(|| JsValue::from_str("thumbnail row size overflow"))?;
+        let padded_bytes_per_row = bytes_per_row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        // The offscreen texture and depth attachment stay alive in this tuple
+        // until the mapping resolves; the submitted pass reads them on the
+        // GPU timeline after this function has already awaited.
+        let (readback, format, device, _texture, _depth) = {
+            let mut app = self.app.borrow_mut();
+            app.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            app.prepare_gpu_state(width, height);
+            let texture = app.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("museum thumbnail color"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: app.config.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let color_view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let depth = stalker_gpu::DepthTexture::new(
+                &app.device,
+                width,
+                height,
+                "museum thumbnail depth",
+            );
+            let buffer_size = u64::from(padded_bytes_per_row) * u64::from(height);
+            let readback = app.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("museum thumbnail readback"),
+                size: buffer_size,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut encoder = app
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("museum thumbnail encoder"),
+                });
+            app.encode_scene_pass(&mut encoder, &color_view, &depth);
+            encoder.copy_texture_to_buffer(
+                texture.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded_bytes_per_row),
+                        rows_per_image: None,
+                    },
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+            app.queue.submit(Some(encoder.finish()));
+            (
+                readback,
+                app.config.format,
+                app.device.clone(),
+                texture,
+                depth,
+            )
+        };
+        if let Some(error) = device.pop_error_scope().await {
+            return Err(JsValue::from_str(&format!(
+                "thumbnail GPU validation failed: {error}"
+            )));
+        }
+        let (map_sender, map_receiver) = futures_channel::oneshot::channel();
+        readback
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                let _ = map_sender.send(result);
+            });
+        map_receiver
+            .await
+            .map_err(|_| JsValue::from_str("thumbnail readback callback was dropped"))?
+            .map_err(|error| {
+                JsValue::from_str(&format!(
+                    "thumbnail readback failed for {format:?}: {error}"
+                ))
+            })?;
+        let bgra = matches!(
+            format,
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+        );
+        let rgba = {
+            let mapped = readback.slice(..).get_mapped_range();
+            let mut rgba = Vec::with_capacity(bytes_per_row as usize * height as usize);
+            for row in mapped.chunks_exact(padded_bytes_per_row as usize) {
+                let row = &row[..bytes_per_row as usize];
+                if bgra {
+                    for pixel in row.chunks_exact(4) {
+                        rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+                    }
+                } else {
+                    rgba.extend_from_slice(row);
+                }
+            }
+            rgba
+        };
+        readback.unmap();
+        Ok(rgba)
     }
 
     /// Serializes only the user's inspection transform so a texture/build
@@ -1107,6 +1967,7 @@ impl Viewer {
         if app.camera.mode == CameraMode::Orbit {
             app.camera.update_orbit_position();
         }
+        app.sync_inspection_camera();
         Ok(())
     }
 
@@ -1126,10 +1987,11 @@ impl Viewer {
 
     pub fn set_animation_time_ms(&self, time_ms: f32) {
         let mut app = self.app.borrow_mut();
-        app.animation_time_ms = app
+        let normalized = app
             .animation_duration_ms
             .filter(|duration| *duration > 0.0)
             .map_or(0.0, |duration| time_ms.rem_euclid(duration));
+        app.set_animation_time_ms(normalized);
     }
 
     pub fn animation_duration_ms(&self) -> f32 {
@@ -1137,7 +1999,7 @@ impl Viewer {
     }
 
     pub fn animation_time_ms(&self) -> f32 {
-        self.app.borrow().animation_time_ms
+        self.app.borrow().animation_time_ms()
     }
 }
 
@@ -1303,6 +2165,9 @@ fn start_render_loop(app: Rc<RefCell<App>>) -> Result<(), JsValue> {
     let callback_clone = Rc::clone(&callback);
     let app_clone = Rc::clone(&app);
     *callback_clone.borrow_mut() = Some(Closure::wrap(Box::new(move |timestamp: f64| {
+        if !app_clone.borrow().running {
+            return;
+        }
         app_clone.borrow_mut().render(timestamp);
         if let (Some(window), Some(callback)) = (web_sys::window(), callback.borrow().as_ref()) {
             let _ = window.request_animation_frame(callback.as_ref().unchecked_ref());
@@ -1725,6 +2590,7 @@ fn assemble_level_scene(
     let texture_images = js_sys::Array::new();
     let mut live_primitives = Vec::new();
     let mut sections = Vec::with_capacity(manifest.sections.len());
+    let mut inspection_sections = Vec::with_capacity(manifest.sections.len());
 
     for manifest_section in &manifest.sections {
         let (mut section, section_images, section_live_primitives) =
@@ -1764,26 +2630,45 @@ fn assemble_level_scene(
             );
         }
         live_primitives.extend(section_live_primitives);
+        let default_camera =
+            Camera::new(section.bounds, scene_up_axis(&combined)).inspection_pose();
+        inspection_sections.push(InspectionSection {
+            index: manifest_section.index,
+            default_camera,
+            viewpoints: manifest_section
+                .viewpoints
+                .iter()
+                .map(|viewpoint| {
+                    (
+                        viewpoint.index,
+                        InspectionCamera {
+                            position: viewpoint.camera.position,
+                            yaw_degrees: viewpoint.camera.yaw_degrees,
+                            pitch_degrees: 0.0,
+                            free_flight: false,
+                        },
+                    )
+                })
+                .collect::<BTreeMap<_, _>>(),
+        });
         sections.push(LevelSectionPartition {
             index: manifest_section.index,
             primitive_range: primitive_start..combined.primitives.len(),
             light_range: light_start..combined.lights.len(),
             bounds: section.bounds,
             background_color: manifest_section.background_color,
-            viewpoints: manifest_section
-                .viewpoints
-                .iter()
-                .map(|viewpoint| (viewpoint.index, viewpoint.camera))
-                .collect(),
         });
     }
 
-    let active = sections
-        .iter()
-        .position(|section| section.index == initial_section_index)
-        .ok_or_else(|| {
-            JsValue::from_str(&format!("level section {initial_section_index} is absent"))
-        })?;
+    let initial_viewpoint = (manifest.initial_section_index == Some(initial_section_index))
+        .then_some(manifest.initial_viewpoint_index)
+        .flatten();
+    let inspection_runtime = InspectionRuntime::new(
+        inspection_sections,
+        initial_section_index,
+        initial_viewpoint,
+    )
+    .map_err(|error| JsValue::from_str(&error.to_string()))?;
     if !combined.primitives.is_empty() {
         combined
             .recalculate_bounds()
@@ -1793,7 +2678,8 @@ fn assemble_level_scene(
         combined,
         texture_images,
         live_primitives,
-        LevelPartitions { sections, active },
+        LevelPartitions { sections },
+        inspection_runtime,
     ))
 }
 
@@ -1812,7 +2698,7 @@ pub async fn start_z1_viewer(
 ) -> Result<Viewer, JsValue> {
     let scene =
         stalker_scene::from_z1(&data).map_err(|error| JsValue::from_str(&error.to_string()))?;
-    start_scene_viewer(canvas, scene, texture_images, Vec::new(), None).await
+    start_scene_viewer(canvas, scene, texture_images, Vec::new(), None, None).await
 }
 
 #[wasm_bindgen]
@@ -1823,7 +2709,7 @@ pub async fn start_m3g_viewer(
 ) -> Result<Viewer, JsValue> {
     let scene =
         stalker_scene::from_m3g(&data).map_err(|error| JsValue::from_str(&error.to_string()))?;
-    start_scene_viewer(canvas, scene, texture_images, Vec::new(), None).await
+    start_scene_viewer(canvas, scene, texture_images, Vec::new(), None, None).await
 }
 
 #[wasm_bindgen]
@@ -1834,7 +2720,7 @@ pub async fn start_scene_viewer_json(
 ) -> Result<Viewer, JsValue> {
     let scene = serde_json::from_slice(&data)
         .map_err(|error| JsValue::from_str(&format!("invalid SceneV1 JSON: {error}")))?;
-    start_scene_viewer(canvas, scene, texture_images, Vec::new(), None).await
+    start_scene_viewer(canvas, scene, texture_images, Vec::new(), None, None).await
 }
 
 /// Builds one archival room from an exact build-bound placement manifest. It
@@ -1925,7 +2811,7 @@ pub async fn start_level_scene_viewer_json(
             sprite_texture_images.get(index),
         );
     }
-    let (scene, expanded_texture_images, live_primitives, level_partitions) =
+    let (scene, expanded_texture_images, live_primitives, level_partitions, inspection_runtime) =
         assemble_level_scene(&manifest, section_index, &assets, &sprite_textures)?;
     start_scene_viewer(
         canvas,
@@ -1933,6 +2819,7 @@ pub async fn start_level_scene_viewer_json(
         expanded_texture_images,
         live_primitives,
         Some(level_partitions),
+        Some(InspectionState::Runtime(inspection_runtime)),
     )
     .await
 }
@@ -1943,6 +2830,7 @@ async fn start_scene_viewer(
     texture_images: js_sys::Array,
     live_primitives: Vec<Option<LivePrimitive>>,
     level_partitions: Option<LevelPartitions>,
+    inspection_state: Option<InspectionState>,
 ) -> Result<Viewer, JsValue> {
     std::panic::set_hook(Box::new(|panic| {
         console_error_panic_hook::hook(panic);
@@ -1965,6 +2853,7 @@ async fn start_scene_viewer(
             &texture_images,
             live_primitives,
             level_partitions,
+            inspection_state,
         )
         .await?,
     ));

@@ -1,0 +1,325 @@
+# Modern Rust game engine and museum runtime
+
+## Objective
+
+Build a platform-neutral Rust engine beside the strict transliteration. The
+transliteration remains the executable specification and differential oracle;
+production code must never depend on it at runtime.
+
+The modern engine will:
+
+- run the N70-faithful game on Linux, Windows, and WASM;
+- import a user-supplied JAR automatically;
+- use ECS only for dynamic world objects;
+- store definitions, assets, and dialogue graphs in typed arenas and external
+  data;
+- provide mechanically verifiable localization coverage;
+- share world loading, animation, rendering, cameras, and navigation with the
+  museum;
+- include a browser museum-layout editor inspired by `SM_level_editor.webp`;
+- preserve the original presentation on a scalable logical canvas; and
+- default to faithful behavior, with behavior-changing optimizations requiring
+  separate review.
+
+Observationally equivalent internal optimizations are allowed.
+
+## Implementation status
+
+The architecture is now executable rather than only proposed:
+
+- `stalker-content` imports an N70 JAR from bounded in-memory bytes into typed
+  asset and level arenas, defines stable IDs and strict TOML definition tables,
+  compiles/validates the dialogue DSL, accounts for all 395 legacy text slots,
+  and validates/formats real Fluent catalogs.
+- `stalker-engine` provides private hybrid ECS storage, an explicit faithful
+  schedule, deterministic input/time/RNG boundaries, typed dialogue execution,
+  current-format saves without a schema-version field, and a read-only
+  `InspectionSession`.
+- `stalker-present` provides the 176x208 faithful logical canvas, shared render
+  snapshots, and unrestricted free-camera behavior.
+- `stalker-exhibit` provides validated immutable-room references, portals,
+  bookmarks, annotations, routes, JSON exchange, and undo/redo state.
+- The WASM museum exports the shared JAR importer and inspection/presentation
+  path. `InspectionRuntime` is the single owner of section, viewpoint, camera
+  pose, and animation state for the public museum; resident GPU partitions are
+  immutable render ranges rather than another navigation state machine.
+  Corpus tests exercise a real N70 JAR through import, room inspection,
+  presentation extraction, and exhibit validation.
+- `/museum/editor/` is a local, JAR-backed exhibit editor. Its room board and
+  connections come from `InspectionSession`, it can accumulate rooms across
+  maps, author cross-map portals, entries, camera bookmarks and annotations,
+  undo/redo edits, validate through `stalker-exhibit`, and import/export the
+  exhibit JSON. The editor now loads exact model/texture bytes from that JAR
+  into the same resident wgpu level renderer as the public museum and shares
+  its `InspectionSession` with the canvas and inspector. Renderer-backed room
+  thumbnails are not working yet: offscreen readback currently fails in
+  Chromium WebGPU, and the interim browser checks are not pixel-sensitive.
+
+This completes the architectural foundation and the first inspection vertical
+slice. Implementation-sequence stage 4 is not complete: it still requires live
+editor pixels and generated thumbnails to pass pixel-sensitive browser
+verification. Stage 3's native half is also outstanding — the modern desktop
+runtime does not exist, so the shared section renders only through the
+museum/WASM inspection path. Original dialogue conversion (stage 2) remains
+undone despite the DSL/compiler foundation. The gameplay slice, native and
+WASM game frontends, and remaining subsystem migration are outstanding below.
+
+## Architecture
+
+### Production crates
+
+Add these libraries:
+
+- `stalker-content`: stable content IDs, typed definitions, JAR import, dialogue
+  compiler, localization validation, and typed asset arenas.
+- `stalker-engine`: game and inspection sessions, internal `bevy_ecs` world,
+  campaign state, combat, AI, inventory, dialogue, transitions, clocks, RNG,
+  and saves.
+- `stalker-present`: camera controllers, faithful UI layout, Unicode text
+  shaping, render extraction, and renderer-facing snapshots.
+- `stalker-exhibit`: museum exhibit documents, annotations, cross-map
+  navigation, camera bookmarks, and validation.
+
+Retain and evolve:
+
+- `stalker-formats` for original binary formats;
+- `stalker-scene` for renderer-neutral scenes, levels, placements, and
+  animation;
+- `stalker-gpu` for common wgpu rendering; and
+- `stalker-render` as the deterministic CPU reference.
+
+Add a shared Linux/Windows desktop frontend and a WASM game frontend. Refactor
+the museum into a thin consumer of the shared libraries.
+
+### Ownership and ECS
+
+Use ECS for the player, NPCs, enemies, pickups, interactives, triggers,
+projectiles, and temporary effects.
+
+Use typed generational arenas for models, textures, audio, fonts, level
+definitions, dialogue graphs, and immutable item, enemy, and location
+definitions.
+
+Use ordinary resources for campaign progress, inventory, active level, clock,
+RNG, localization, settings, and render configuration.
+
+Serialized content uses stable string IDs. Compact handles and
+`bevy_ecs::Entity` remain private. ECS schedules use explicit named stages
+derived from the transliteration's observable ordering; order-dependent systems
+must not rely on implicit parallel scheduling.
+
+### Platform boundary
+
+The engine receives normalized `InputCommand` values and emits `HostCommand`
+events. Narrow host capabilities cover asset input, clocks, save storage,
+audio, vibration, logging, and external URL requests.
+
+Native uses winit/wgpu and platform application storage. WASM uses a canvas,
+browser file selection, WebAudio, and IndexedDB. Both use the same importer,
+simulation, cameras, shaders, and render extraction.
+
+### Automatic JAR import
+
+```text
+JAR bytes -> bounded legacy parsers -> validated ContentDatabase -> typed arenas
+```
+
+Native accepts `--jar`; WASM uses a file picker and may cache the imported
+database in IndexedDB. No manual unpacking is exposed.
+
+The initial implementation supports the N70 content profile. Asset-source
+abstractions must not prevent future overlays, but no mod resolver, scripting
+ABI, or general content-pack system will be built now.
+
+### Data-driven definitions
+
+Move items, equipment, weapons, ammunition, balance, enemy archetypes,
+locations, NPCs, menu/layout tables, audio bindings, animation bindings, and
+dialogue/quest graphs out of Rust control flow. Use TOML for simple tables and
+policies. Algorithms remain Rust code.
+
+## Dialogue DSL
+
+Do not store dialogue graphs as JSON. Provide a small source language with:
+
+- `dialogue` and `phase` declarations;
+- stable `node` IDs;
+- `say` statements with a speaker and localization key;
+- `choice` statements with a localization key and destination;
+- typed `when` conditions and `do` actions;
+- `goto`; and
+- `end`.
+
+Conditions form a small typed boolean expression language over inventory,
+flags, attributes, quest/dialogue phases, and world state. Actions use a closed
+typed vocabulary for rewards, inventory, flags, phase changes, travel, combat
+state, and entity triggers.
+
+The compiler produces typed `DialogueGraph` IR with source spans and no runtime
+string interpretation. It rejects missing or duplicate nodes, accidental
+unreachable nodes, invalid arguments, cycles without an exit policy, missing
+localization keys, and invalid terminal paths. It also emits readable graph and
+trace representations for review.
+
+Every original dialogue must be represented in the DSL and have its branch
+traces checked against Java and the strict transliteration. Arbitrary scripting
+is out of scope; new typed conditions and actions can be added later.
+
+## Verifiable localization
+
+Use Fluent catalogs with a checked semantic-key registry and three related
+inventories.
+
+### Legacy text map
+
+Account for all 395 original text slots. Each slot is mapped to a semantic key,
+classified as an intentional blank/sentinel, or documented as unused. Coverage
+is hash-locked to the supported JAR text table. Missing and duplicate
+classifications fail validation.
+
+### Localization key registry
+
+Define every semantic key and its required variables/selectors. Dialogue,
+menus, items, HUD definitions, and production Rust may reference only registered
+keys. Generate typed `TextKey` constants for Rust callers.
+
+### Locale catalogs
+
+Every key must have the expected variables and selectors. Duplicate, unknown,
+stale, and incompatible messages are errors. Reports show translated, missing,
+stale, and invalid counts by subsystem.
+
+Locales have explicit states:
+
+- `draft` locales may be incomplete and are available only in development or
+  translator previews, with fallback and visible diagnostics;
+- `release` locales require complete key and variable-signature coverage before
+  appearing in the player-facing language selector.
+
+Add pseudo-localization for expansion, Unicode, wrapping, and missing-key
+tests. Use the original bitmap font when it covers the imported language and a
+modern Unicode shaping/font-fallback path for additional languages.
+
+## Saves
+
+Use one typed, locale-independent `SaveGame` representation containing a
+content fingerprint, stable content IDs, campaign/world state, player and
+inventory state, dialogue/quest progress, and profile settings.
+
+Store native saves in the application-data directory and browser saves in
+IndexedDB. Do not build a speculative schema or migration framework; a future
+incompatible change may be rejected explicitly when it is actually introduced.
+Legacy RMS compatibility is out of scope.
+
+## Public library interfaces
+
+Expose behavior-oriented APIs rather than internal storage:
+
+- `ContentDatabase::import_jar(...)`;
+- `GameSession::new(...)`;
+- `GameSession::advance(time, commands) -> FrameEvents`;
+- `GameSession::snapshot() -> GameSnapshot`;
+- `InspectionSession::open_level(...)`;
+- `InspectionSession::enter_section(...)`;
+- `InspectionSession::enter_viewpoint(...)`;
+- `InspectionSession::set_free_camera(...)`;
+- `Presentation::extract(snapshot) -> RenderSnapshot`; and
+- `ExhibitLayoutV1::validate(content)`.
+
+`GameSession` simulates gameplay. `InspectionSession` loads identical assets,
+rooms, lights, cameras, and animation but disables AI, combat, campaign
+mutation, and gameplay transitions unless explicitly enabled.
+
+## Museum exhibit SDK
+
+The editor authors museum metadata, not gameplay levels. `ExhibitLayoutV1`
+contains stable exhibit and localization IDs, references to recovered maps and
+sections, two-dimensional room-board positions, cross-map museum portals, entry
+cameras, named camera bookmarks, optional guided routes, labels, annotations,
+presentation order, and visibility settings.
+
+It cannot modify recovered geometry, placements, enemies, triggers, or legacy
+bytes.
+
+The browser editor provides:
+
+- a top-down room board resembling `SM_level_editor.webp`;
+- renderer-generated room thumbnails;
+- draggable room arrangement;
+- connection lines and endpoint labels;
+- cross-map portal editing;
+- shared live 3D preview;
+- orbit and unrestricted free-fly cameras;
+- camera bookmark capture;
+- annotation editing;
+- undo/redo;
+- validation with clickable diagnostics;
+- JSON import/export for `ExhibitLayoutV1`; and
+- play-preview through the real museum runtime.
+
+Museum visitors retain unrestricted free-flight independently of authored
+cameras and tours.
+
+## Implementation sequence
+
+1. Add the new crate boundaries, stable IDs, commands, events, snapshots, host
+   traits, portability gates, dependency guards, and `FaithfulN70` profile.
+2. Implement automatic JAR import, TOML definitions, the dialogue DSL and
+   compiler, original dialogue conversion, the 395-slot ledger, typed text-key
+   registry, Fluent validation, locale states, and pseudo-localization.
+   **Partially implemented:** the import, DSL, ledger, and localization
+   foundations exist; original dialogue conversion has not started.
+3. Load a complete level into typed arenas and display the same section on
+   Linux, Windows, WASM, and in the museum through shared inspection and render
+   APIs. **Partially implemented:** typed arenas and the museum/WASM
+   inspection path exist; the Linux/Windows native frontend has not been
+   started.
+4. Move museum levels to `InspectionSession` and implement resident navigation
+   plus the exhibit-layout editor. **Partially implemented:** the public
+   renderer uses shared inspection state, and the editor uses the same
+   resident renderer and session for live 3D, navigation, and bookmarks.
+   Generated thumbnails currently fail GPU readback, and browser verification
+   is not yet pixel-sensitive.
+5. Implement a gameplay slice covering player state, one NPC dialogue,
+   inventory, one enemy encounter, damage/death, and one section transition;
+   compare it against Java and the transliteration.
+6. Migrate progression, all dialogues, trade, equipment, upgrades, map travel,
+   enemy AI, combat, radiation, endings, menus, persistence, audio, and
+   presentation subsystem by subsystem.
+7. Finish native/browser adapters and packaging, run the complete campaign and
+   visual gates, then make the modern engine the default while retaining the
+   transliteration as a reference executable.
+
+## Acceptance criteria
+
+- Every supported JAR imports without manual extraction.
+- Malformed content produces structured source-linked diagnostics.
+- All 395 original text slots are accounted for.
+- Every release locale has complete keys and compatible variable signatures.
+- Draft locales remain hidden from normal language selection.
+- Pseudo-localization traverses every reachable screen and dialogue.
+- Every dialogue compiles, validates, and matches original branch traces.
+- ECS schedules remain deterministic under virtual clocks and seeded RNG.
+- State traces agree with Java and the strict transliteration.
+- A fresh profile can complete every ending and major optional branch.
+- Desktop, WASM, museum, and editor consume the same render snapshots and
+  shaders.
+- Existing CPU snapshots and browser goldens remain active.
+- Exhibit layouts round-trip, validate, restore bookmarks, cross maps, and
+  preserve unrestricted free flight.
+- Modern saves round-trip on native and IndexedDB, and incompatible content is
+  rejected clearly.
+- CI checks Linux, Windows, and `wasm32-unknown-unknown`.
+
+## Fixed assumptions
+
+- Faithful N70 behavior is the default.
+- Internal optimizations are allowed only when observably equivalent.
+- Deliberate gameplay changes require separate policy review.
+- The initial engine supports the original campaign, not a general mod
+  ecosystem.
+- No scripting language, Rust plugin ABI, original-format level export, or
+  legacy save compatibility is included.
+- The museum editor changes exhibit metadata only.
+- Presentation uses a scalable faithful logical canvas, not a responsive
+  redesign.

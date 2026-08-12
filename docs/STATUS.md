@@ -4,6 +4,49 @@ Last updated: 2026-08-12
 
 ## Completed
 
+- Advanced the modern-engine museum/editor stage (2026-08-12); the stage is
+  not yet complete. A shared `InspectionRuntime` now owns section, viewpoint,
+  canonical camera pose, and animation time for the public museum;
+  `LevelPartitions` only describes immutable resident GPU primitive/light
+  ranges. The JAR-backed exhibit editor resolves exact N70 model and PNG bytes
+  through `stalker-content`, assembles all rooms through the existing Rust
+  scene pipeline, runs the same wgpu viewer while sharing its
+  `InspectionSession` with inspector and bookmark operations, and replaces the
+  canvas safely when changing maps. The direct-JAR browser path also exposed
+  and fixed handling of M3G's literal no-texture token `none`. Outstanding
+  before the stage is complete: renderer-produced room thumbnails currently
+  fail Chromium WebGPU buffer readback, and the browser evidence is not yet
+  pixel-sensitive.
+
+- Added the first usable browser exhibit-editor slice (2026-08-12) at
+  `/museum/editor/`. It requires a user-supplied JAR and keeps its bytes local;
+  Rust/WASM imports all recovered levels and exposes the actual room graph,
+  connections, cameras, and inspection/render snapshots. The SVG board starts
+  from recovered section anchors, supports draggable arrangements and
+  multi-map documents, and authors museum-only entries, camera bookmarks,
+  annotations, and cross-map portals without modifying level data. Undo/redo,
+  strict Rust-side validation, editable JSON, and import/export work. Focused
+  Chromium tests load the real N70 JAR, cross from l0 to l1, author metadata,
+  validate it, and download the result. The reproducible WASM build was also
+  repaired by pinning the crate to the Nix-provided `wasm-bindgen` CLI.
+
+- Started the maintainable modern Rust implementation (2026-08-12) as four
+  platform-neutral libraries beside the strict transliteration. The first
+  vertical slice imports the user-supplied N70 JAR directly into bounded typed
+  arenas, opens any recovered level/section/viewpoint through a read-only
+  inspection session, extracts one shared render snapshot, and validates
+  museum-only layouts against immutable room data. The path is corpus-tested
+  with the real 17-level/395-text-slot N70 archive and compiles into the WASM
+  museum API. The content layer also has strict TOML definition tables, a
+  compiled typed dialogue DSL plus bounded interpreter, the complete legacy
+  text ledger, real Fluent parsing/formatting, release/draft locale gates, and
+  pseudo-localization. The engine foundation keeps ECS entities private,
+  exposes stable IDs/commands/events/snapshots, pins the faithful schedule,
+  and uses a single current save representation with no schema/version or
+  migration machinery. `just modern-check` and Linux/Windows/WASM CI gates
+  cover the new boundary. Gameplay migration and the exhibit-editor UI remain
+  outstanding; see `docs/MODERN_ENGINE_PLAN.md`.
+
 - Closed the complete authored item-interaction denominator for N70
   (2026-08-12). Of the 64 level interactives, exactly 30 use an `ItemId` as
   their trigger: 21 ordinary 101-126 items open the concrete one-item transfer
