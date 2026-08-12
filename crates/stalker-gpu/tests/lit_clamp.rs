@@ -187,7 +187,7 @@ fn over_unity_light_sums_clamp_before_texture_modulation() {
     // Center pixel of the fullscreen quad: a mid-grey surface under a white
     // ambient of intensity 3. Clamped lighting gives 0.5 * min(3, 1) = 0.5
     // -> 127/128. The defect this locks out gave 0.5 * 3 saturated to 255.
-    let row = usize::from(u16::from(size as u16 / 2)) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
+    let row = (size as usize / 2) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
     let pixel = &mapped[row + (size as usize / 2) * 4..][..4];
     assert!(
         (126..=130).contains(&pixel[0]) && pixel[0] == pixel[1] && pixel[1] == pixel[2],
