@@ -107,6 +107,7 @@ const placementSets = resource.level_object_sets
                 <button type="button" data-level-camera="fly" aria-pressed="true">fly</button>
                 <button type="button" data-level-camera="reset">frame</button>
                 <button type="button" data-level-back-faces aria-pressed="true">back faces</button>
+                <button type="button" data-level-scope aria-pressed="false" title="Render every connected room at once and fly between them">whole level</button>
                 <div class="animation-controls" data-level-animation-controls hidden>
                   <button type="button" data-level-animation-toggle aria-pressed="true">pause</button>
                   <label>
@@ -562,6 +563,20 @@ const placementSets = resource.level_object_sets
           const show = backFaces.getAttribute("aria-pressed") !== "true";
           viewer.set_show_back_faces(show);
           backFaces.setAttribute("aria-pressed", String(show));
+        });
+        // Whole-level scope renders every connected room at once (each lit by
+        // its own section, skies hidden, black background) and leaves the
+        // camera untouched so flight continues seamlessly across rooms.
+        const scopeToggle = sceneStage.querySelector("[data-level-scope]");
+        const updateScopeToggle = () => {
+          const scope = viewer.render_scope();
+          scopeToggle?.setAttribute("aria-pressed", String(scope === "level"));
+          sceneStage.dataset.renderScope = scope;
+        };
+        updateScopeToggle();
+        scopeToggle?.addEventListener("click", () => {
+          viewer.set_render_scope(scopeToggle.getAttribute("aria-pressed") === "true" ? "section" : "level");
+          updateScopeToggle();
         });
         const animationControls = sceneStage.querySelector("[data-level-animation-controls]");
         const animationToggle = sceneStage.querySelector("[data-level-animation-toggle]");

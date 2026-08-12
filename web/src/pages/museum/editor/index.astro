@@ -39,7 +39,7 @@ const base = import.meta.env.BASE_URL;
         <h2>Inspection</h2>
         <dl class="metadata" data-editor-room-details></dl>
         <div class="editor-preview" data-editor-preview>
-          <div class="editor-preview-heading"><strong>Live shared renderer</strong><span data-editor-renderer></span></div>
+          <div class="editor-preview-heading"><strong>Live shared renderer</strong><span data-editor-renderer></span><button type="button" data-editor-scope aria-pressed="false" hidden title="Render every room of the level at once">whole level</button></div>
           <canvas data-editor-canvas aria-label="Live 3D room inspection"></canvas>
           <pre data-editor-snapshot></pre>
         </div>
@@ -100,6 +100,7 @@ const base = import.meta.env.BASE_URL;
   const snapshotOutput = host.querySelector<HTMLElement>("[data-editor-snapshot]")!;
   let previewCanvas = host.querySelector<HTMLCanvasElement>("[data-editor-canvas]")!;
   const rendererOutput = host.querySelector<HTMLElement>("[data-editor-renderer]")!;
+  const scopeToggle = host.querySelector<HTMLButtonElement>("[data-editor-scope]")!;
   const jsonEditor = host.querySelector<HTMLTextAreaElement>("[data-editor-json]")!;
   const diagnostics = host.querySelector<HTMLElement>("[data-editor-diagnostics]")!;
   const idInput = host.querySelector<HTMLInputElement>("[data-editor-id]")!;
@@ -278,6 +279,8 @@ const base = import.meta.env.BASE_URL;
     rendererOutput.textContent = viewer.renderer_backend();
     rendererOutput.dataset.primitives = String(viewer.level_section_primitive_count());
     previewCanvas.dataset.renderReady = "true";
+    scopeToggle.hidden = false;
+    scopeToggle.setAttribute("aria-pressed", String(viewer.render_scope() === "level"));
     if (new URL(window.location.href).searchParams.get("test") === "1") {
       // Deliberately test-only: browser pixel checks read the same RGBA
       // capture path that produces the room thumbnails.
@@ -286,6 +289,13 @@ const base = import.meta.env.BASE_URL;
   };
   const generateRoomThumbnails = async (restoreSection: number) => {
     roomThumbnails.clear();
+    // Board thumbnails frame each room from outside, where its recovered sky
+    // box would occlude the whole interior; capture in section scope with the
+    // sky hidden so room contents are visible, then restore the user's scope
+    // (which re-applies that scope's default sky visibility).
+    const scope = viewer.render_scope();
+    viewer.set_render_scope("section");
+    viewer.set_sky_visible(false);
     for (const room of board!.rooms) {
       viewer.set_level_section(room.section, true);
       await nextFrame();
@@ -300,6 +310,7 @@ const base = import.meta.env.BASE_URL;
       roomThumbnails.set(room.section, thumbnailCanvas.toDataURL("image/png"));
       renderBoard();
     }
+    viewer.set_render_scope(scope);
     await selectRoom(restoreSection);
   };
   const loadLevel = async () => {
@@ -368,6 +379,15 @@ const base = import.meta.env.BASE_URL;
     }
   });
   levelSelect.addEventListener("change", loadLevel);
+  scopeToggle.addEventListener("click", () => {
+    if (!viewer) return;
+    const level = viewer.render_scope() !== "level";
+    viewer.set_render_scope(level ? "level" : "section");
+    // Entering whole-level scope frames the complete room arrangement; the
+    // in-scene camera controls remain live for closer inspection.
+    if (level) viewer.reset_camera();
+    scopeToggle.setAttribute("aria-pressed", String(level));
+  });
   host.querySelector("[data-editor-fit]")!.addEventListener("click", fitBoard);
   undoButton.addEventListener("click", () => {
     if (!layout || !past.length) return;
