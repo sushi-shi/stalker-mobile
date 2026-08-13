@@ -1,0 +1,78 @@
+# Reviewed overload resolutions for tools/java/validate_java_numeric_shape.py.
+#
+# The validator matches original methods to canonical ones by semantic name
+# and arity. Seven original methods land on canonical *overload pairs* of the
+# same arity, which the arity key cannot split, so their arithmetic was
+# skipped and compared to nothing. Each entry below is a hand-reviewed
+# pairing that names the canonical overload carrying the original method's
+# arithmetic, keyed by the original's raw descriptor.
+#
+# Two overload shapes occur:
+#
+#   * `GameState.hasInventoryItem` -- the original itself has two methods
+#     (`g.b(I)Z` and `g.d(S)Z`) whose canonical twins keep the exact same
+#     descriptors. The pairing is descriptor-for-descriptor; no adapter.
+#
+#   * Enum introduction -- one original method whose canonical twin was split
+#     into a raw-typed delegating adapter (same descriptor as the original)
+#     plus a typed body (`ItemType`/`WorldMode`/`RuntimeObjectRole`
+#     parameter). The body carries all of the original's arithmetic; the
+#     `adapter` key names the delegator, and the validator fails if the
+#     adapter ever grows a numeric opcode of its own, because that arithmetic
+#     would be compared to nothing.
+#
+# The enum conversion helpers on the adapter path
+# (`ItemType.fromRawIdOrNull`, `World$WorldMode.fromSerializedCode`,
+# `RuntimeObjectRole.fromSerializedCode`) each contain exactly one `iadd`:
+# the lookup loop's counter increment. That is enum-introduction bookkeeping
+# with no original counterpart -- the original switches on the primitive
+# directly -- and no operand of any game computation flows through it.
+#
+# This file is hand-reviewed, not generated; --update-ratchet does not touch
+# it. Review a new entry against original bytecode before adding it.
+
+[[resolved]]
+method = "GameState.hasInventoryItem"
+original = "(I)Z"
+canonical = "(I)Z"
+
+[[resolved]]
+method = "GameState.hasInventoryItem"
+original = "(S)Z"
+canonical = "(S)Z"
+
+[[resolved]]
+method = "GameState.itemWeightTenths"
+original = "(S)S"
+canonical = "(Ldefpackage/ItemType;)S"
+adapter = "(S)S"
+
+[[resolved]]
+method = "GameState.itemPrice"
+original = "(S)S"
+canonical = "(Ldefpackage/ItemType;)S"
+adapter = "(S)S"
+
+[[resolved]]
+method = "ItemCarousel.itemSpriteId"
+original = "(S)I"
+canonical = "(Ldefpackage/ItemType;)I"
+adapter = "(S)I"
+
+[[resolved]]
+method = "World.createRuntimeObject"
+original = "(BBB)V"
+canonical = "(BBLdefpackage/RuntimeObjectRole;)V"
+adapter = "(BBB)V"
+
+[[resolved]]
+method = "World.setWorldMode"
+original = "(S)V"
+canonical = "(Ldefpackage/World$WorldMode;)V"
+adapter = "(S)V"
+
+[[resolved]]
+method = "World.setTimedWorldMode"
+original = "(SI)V"
+canonical = "(Ldefpackage/World$WorldMode;I)V"
+adapter = "(SI)V"

@@ -26,6 +26,7 @@ reordered = [
     "PlatformUtil.recordFrame",
     "PlayerNameScreen.keyPressed",
     "PlayerNameScreen.render",
+    "World.createRuntimeObject",
     "World.updateActiveEnemyAimBounds",
     "World.updateCameraAndEndingCutscene",
     "World.updateNearbyConnections",
@@ -34,11 +35,4 @@ reordered = [
 ]
 
 ambiguous = [
-    "GameState.hasInventoryItem/1",
-    "GameState.itemPrice/1",
-    "GameState.itemWeightTenths/1",
-    "ItemCarousel.itemSpriteId/1",
-    "World.createRuntimeObject/3",
-    "World.setTimedWorldMode/2",
-    "World.setWorldMode/1",
 ]

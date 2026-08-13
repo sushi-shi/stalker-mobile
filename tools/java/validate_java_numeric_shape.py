@@ -30,7 +30,12 @@ Deliberately excluded, because the reconstruction is expected to change them:
 
 Methods are matched by semantic name and arity via `mappings.tiny`. Ambiguous
 matches (same name, same arity, several descriptors) are reported and skipped
-rather than guessed.
+rather than guessed -- unless a hand-reviewed pairing exists in
+`numeric-shape-resolutions.toml`. A resolution names the canonical overload
+carrying the original's arithmetic (for enum-introduction splits, the typed
+body) and, where the split introduced a raw-typed delegating adapter, requires
+that adapter to stay free of numeric opcodes: arithmetic appearing there would
+be compared to nothing.
 
 Two categories are **not** failures but must not grow silently, so both are
 ratcheted in `java/reconstruction/mappings/m3g-n70/numeric-shape.toml`:
@@ -266,12 +271,23 @@ RATCHET = (
     Path(__file__).resolve().parents[2]
     / "java" / "reconstruction" / "mappings" / "m3g-n70" / "numeric-shape.toml"
 )
+RESOLUTIONS = RATCHET.with_name("numeric-shape-resolutions.toml")
 
 
 def load_ratchet() -> dict[str, list[str]]:
     if not RATCHET.exists():
         return {}
     return tomllib.loads(RATCHET.read_text())
+
+
+def load_resolutions() -> dict[tuple[str, str], dict[str, str]]:
+    """Reads reviewed overload pairings: (method, original desc) -> entry."""
+    if not RESOLUTIONS.exists():
+        return {}
+    resolutions: dict[tuple[str, str], dict[str, str]] = {}
+    for entry in tomllib.loads(RESOLUTIONS.read_text()).get("resolved", []):
+        resolutions[(entry["method"], entry["original"])] = entry
+    return resolutions
 
 
 def check_ratchet(reordered: list[str], ambiguous: list[str], update: bool) -> bool:
@@ -351,6 +367,7 @@ def main() -> int:
     classes_toml = tomllib.loads((CANONICAL / "classes.toml").read_text())
     archive = ORIGINALS / classes_toml["archive"]
     mappings = parse_mappings(CANONICAL / "mappings.tiny")
+    resolutions = load_resolutions()
 
     failures: list[str] = []
     reordered: list[str] = []
@@ -407,19 +424,62 @@ def main() -> int:
                     candidates = canonical_by_key.get(
                         (semantic_name, descriptor_arity(raw_descriptor)), []
                     )
-                    if len(candidates) != 1:
-                        ambiguous.append(
-                            f"{semantic}.{semantic_name}/"
-                            f"{descriptor_arity(raw_descriptor)} "
-                            f"-> {len(candidates)} candidates"
+                    if len(candidates) == 1:
+                        canonical = candidates[0]
+                    else:
+                        resolution = resolutions.get(
+                            (f"{semantic}.{semantic_name}", raw_descriptor)
                         )
-                        ambiguous_names.append(
-                            f"{semantic}.{semantic_name}/"
-                            f"{descriptor_arity(raw_descriptor)}"
-                        )
-                        continue
+                        if resolution is None:
+                            ambiguous.append(
+                                f"{semantic}.{semantic_name}/"
+                                f"{descriptor_arity(raw_descriptor)} "
+                                f"-> {len(candidates)} candidates"
+                            )
+                            ambiguous_names.append(
+                                f"{semantic}.{semantic_name}/"
+                                f"{descriptor_arity(raw_descriptor)}"
+                            )
+                            continue
 
-                    canonical = candidates[0]
+                        bodies = [
+                            method for method in candidates
+                            if method.descriptor == resolution["canonical"]
+                        ]
+                        if len(bodies) != 1:
+                            failures.append(
+                                f"{semantic}.{semantic_name}: resolution names "
+                                f"canonical {resolution['canonical']} but "
+                                f"{len(bodies)} overloads match it"
+                            )
+                            continue
+                        canonical = bodies[0]
+
+                        adapter_descriptor = resolution.get("adapter")
+                        if adapter_descriptor is not None:
+                            adapters = [
+                                method for method in candidates
+                                if method.descriptor == adapter_descriptor
+                            ]
+                            if len(adapters) != 1:
+                                failures.append(
+                                    f"{semantic}.{semantic_name}: resolution "
+                                    f"names adapter {adapter_descriptor} but "
+                                    f"{len(adapters)} overloads match it"
+                                )
+                                continue
+                            if adapters[0].opcodes:
+                                # The adapter is the half of the split this
+                                # gate never compares to the original, so any
+                                # arithmetic it grows would be invisible.
+                                failures.append(
+                                    f"{semantic}.{semantic_name}: the "
+                                    f"delegating adapter {adapter_descriptor} "
+                                    "must stay free of numeric opcodes but "
+                                    "has: "
+                                    + " ".join(adapters[0].opcodes)
+                                )
+                                continue
                     compared += 1
                     if canonical.opcodes == original.opcodes:
                         if arguments.verbose:
