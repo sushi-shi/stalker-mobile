@@ -362,7 +362,11 @@ impl Reference {
         let opened = effects
             .iter()
             .any(|effect| matches!(effect, GameplayInputEffect::BeginDialogueHud));
-        assert!(opened, "{}: reference conversation opens", scenario.dialogue);
+        assert!(
+            opened,
+            "{}: reference conversation opens",
+            scenario.dialogue
+        );
         // The recorded `BeginDialogueHud` tail enters world mode 9.
         world_mode::set_world_mode(&mut world, WorldMode::Dialogue);
         Self {
@@ -434,8 +438,13 @@ impl Reference {
             world_mode::set_world_mode(&mut self.world, previous);
             return;
         }
-        xdialogue::advance_dialogue(&mut self.state, &mut self.world, &mut self.hud, &mut self.effects)
-            .unwrap();
+        xdialogue::advance_dialogue(
+            &mut self.state,
+            &mut self.world,
+            &mut self.hud,
+            &mut self.effects,
+        )
+        .unwrap();
     }
 
     fn dismiss(&mut self) {
@@ -481,7 +490,7 @@ fn content() -> Option<&'static Arc<ContentDatabase>> {
     CONTENT
         .get_or_init(|| {
             let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../_originals/Stalker_ru_nokn70.jar");
+                .join("../../../_originals/Stalker_ru_nokn70.jar");
             let bytes = fs::read(path).ok()?;
             Some(Arc::new(ContentDatabase::import_jar(&bytes).unwrap()))
         })
@@ -525,11 +534,8 @@ fn candidate_begin(content: &Arc<ContentDatabase>, scenario: &Scenario) -> GameS
         active_dialogue: None,
     };
     game.restore(SaveGame { snapshot }).unwrap();
-    game.start_dialogue(
-        &DialogueId::new(scenario.dialogue).unwrap(),
-        scenario.phase,
-    )
-    .unwrap();
+    game.start_dialogue(&DialogueId::new(scenario.dialogue).unwrap(), scenario.phase)
+        .unwrap();
     game
 }
 
@@ -552,8 +558,11 @@ fn replay(
         assert!(reference.open(), "{context}: reference still open");
         compare_views(&context, &reference.view(), &view);
         reference.press(choice);
-        game.advance(100 * (step as u64 + 1), [InputCommand::DialogueChoice { index: choice }])
-            .unwrap();
+        game.advance(
+            100 * (step as u64 + 1),
+            [InputCommand::DialogueChoice { index: choice }],
+        )
+        .unwrap();
     }
     (reference, game)
 }
@@ -565,11 +574,19 @@ fn compare_views(context: &str, reference: &RefView, candidate: &DialogueView) {
     assert!(!reference.terminal, "{context}: reference is not terminal");
 }
 
-fn assert_states_match(context: &str, scenario: &Scenario, reference: &Reference, game: &mut GameSession) {
+fn assert_states_match(
+    context: &str,
+    scenario: &Scenario,
+    reference: &Reference,
+    game: &mut GameSession,
+) {
     let snapshot = game.snapshot();
     let fields = &reference.state.fields;
 
-    assert_eq!(fields.money_balance as i32, snapshot.money, "{context}: money");
+    assert_eq!(
+        fields.money_balance as i32, snapshot.money,
+        "{context}: money"
+    );
     assert_eq!(
         fields.experience_points as i32,
         snapshot.attributes.get("experience").copied().unwrap_or(0),
@@ -577,7 +594,11 @@ fn assert_states_match(context: &str, scenario: &Scenario, reference: &Reference
     );
     assert_eq!(
         fields.player_level as i32,
-        snapshot.attributes.get("player-level").copied().unwrap_or(0),
+        snapshot
+            .attributes
+            .get("player-level")
+            .copied()
+            .unwrap_or(0),
         "{context}: player level"
     );
     for key in snapshot.attributes.keys() {
@@ -588,8 +609,14 @@ fn assert_states_match(context: &str, scenario: &Scenario, reference: &Reference
     }
 
     for (flag, expected) in [
-        ("gave-first-aid-to-whistler", fields.gave_first_aid_to_whistler),
-        ("chose-to-kill-manikovskiy", fields.chose_to_kill_manikovskiy),
+        (
+            "gave-first-aid-to-whistler",
+            fields.gave_first_aid_to_whistler,
+        ),
+        (
+            "chose-to-kill-manikovskiy",
+            fields.chose_to_kill_manikovskiy,
+        ),
         ("radio-available", fields.radio_available),
         ("map-available", fields.map_available),
         ("ending-cutscene-active", fields.ending_cutscene_active),
@@ -601,7 +628,10 @@ fn assert_states_match(context: &str, scenario: &Scenario, reference: &Reference
         );
     }
     for flag in &snapshot.flags {
-        assert!(KNOWN_FLAGS.contains(&flag.as_str()), "{context}: unexpected flag {flag}");
+        assert!(
+            KNOWN_FLAGS.contains(&flag.as_str()),
+            "{context}: unexpected flag {flag}"
+        );
     }
 
     for (name, speaker, initial) in SPEAKERS {
@@ -644,7 +674,10 @@ fn assert_states_match(context: &str, scenario: &Scenario, reference: &Reference
             .0
     });
     for raw in 0..level_limits::MAX_LOCATIONS {
-        let name = LOCATIONS.iter().find(|(id, _)| *id == raw).map(|(_, name)| *name);
+        let name = LOCATIONS
+            .iter()
+            .find(|(id, _)| *id == raw)
+            .map(|(_, name)| *name);
         let unlocked = reference.world.location_unlocked[raw];
         let closed = reference.world.location_closed[raw];
         match name {
@@ -663,31 +696,55 @@ fn assert_states_match(context: &str, scenario: &Scenario, reference: &Reference
                 }
             }
             None => {
-                assert!(!unlocked && !closed, "{context}: unnamed location {raw} moved");
+                assert!(
+                    !unlocked && !closed,
+                    "{context}: unnamed location {raw} moved"
+                );
             }
         }
     }
     match pending_raw {
         Some(raw) => {
-            assert_eq!(reference.world.world_mode, WorldMode::LoadRequested, "{context}: travel");
-            assert_eq!(reference.world.current_location_id, raw as i32, "{context}: travel target");
-            assert!(reference.world.location_closed[raw], "{context}: travel closes the location");
+            assert_eq!(
+                reference.world.world_mode,
+                WorldMode::LoadRequested,
+                "{context}: travel"
+            );
+            assert_eq!(
+                reference.world.current_location_id, raw as i32,
+                "{context}: travel target"
+            );
+            assert!(
+                reference.world.location_closed[raw],
+                "{context}: travel closes the location"
+            );
             assert!(!reference.world.location_repeatable[raw]);
         }
         None => {
-            assert_ne!(reference.world.world_mode, WorldMode::LoadRequested, "{context}: no travel");
+            assert_ne!(
+                reference.world.world_mode,
+                WorldMode::LoadRequested,
+                "{context}: no travel"
+            );
         }
     }
 
     let trigger = world_updates::get_dialogue_trigger_code(&reference.world, 0).unwrap();
     let own = EntityId::new(scenario.dialogue).unwrap();
     assert_eq!(
-        snapshot.entity_triggers.get(own.as_str()).map(String::as_str),
+        snapshot
+            .entity_triggers
+            .get(own.as_str())
+            .map(String::as_str),
         (trigger == 0).then_some("none"),
         "{context}: entity trigger"
     );
     for entity in snapshot.entity_triggers.keys() {
-        assert_eq!(entity, own.as_str(), "{context}: unexpected trigger {entity}");
+        assert_eq!(
+            entity,
+            own.as_str(),
+            "{context}: unexpected trigger {entity}"
+        );
     }
 
     let reference_ending = reference.world.world_mode == WorldMode::Ending;
@@ -699,7 +756,10 @@ fn assert_states_match(context: &str, scenario: &Scenario, reference: &Reference
         reference_ending,
         "{context}: ending effects agree"
     );
-    assert_eq!(snapshot.ending_triggered, reference_ending, "{context}: ending");
+    assert_eq!(
+        snapshot.ending_triggered, reference_ending,
+        "{context}: ending"
+    );
 }
 
 #[derive(Default)]
@@ -738,7 +798,11 @@ fn explore(
                 "{context}: reference shows no further choices"
             );
             let (speech, choices) = candidate_view_slots(&view);
-            assert_eq!(speech, vec![reference_view.speech], "{context}: terminal speech");
+            assert_eq!(
+                speech,
+                vec![reference_view.speech],
+                "{context}: terminal speech"
+            );
             assert!(choices.is_empty(), "{context}: terminal has no choices");
             reference.dismiss();
         } else {
@@ -748,7 +812,10 @@ fn explore(
             );
         }
         assert!(!reference.open(), "{context}: reference closed");
-        assert!(game.close_finished_dialogue(), "{context}: candidate closed");
+        assert!(
+            game.close_finished_dialogue(),
+            "{context}: candidate closed"
+        );
         assert_states_match(&context, scenario, &reference, &mut game);
         stats.paths += 1;
         return;
@@ -775,8 +842,15 @@ fn explore(
                     [InputCommand::DialogueChoice { index }],
                 )
                 .unwrap();
-            assert!(inert_reference.open(), "{inert_context}: reference unchanged");
-            assert_eq!(inert_reference.view(), reference_view, "{inert_context}: view");
+            assert!(
+                inert_reference.open(),
+                "{inert_context}: reference unchanged"
+            );
+            assert_eq!(
+                inert_reference.view(),
+                reference_view,
+                "{inert_context}: view"
+            );
             assert_eq!(
                 normalized(inert_game.snapshot()),
                 before,
@@ -823,7 +897,11 @@ fn every_branch_of_every_dialogue_matches_the_transliteration() {
         stats.steps
     );
     assert!(stats.paths >= 100, "walked {} complete paths", stats.paths);
-    assert!(stats.inert_edges >= 10, "took {} inert edges", stats.inert_edges);
+    assert!(
+        stats.inert_edges >= 10,
+        "took {} inert edges",
+        stats.inert_edges
+    );
 }
 
 /// Hose's delivered state is phase -1 (`EXHAUSTED`): the original
@@ -836,7 +914,13 @@ fn exhausted_hose_opens_no_conversation_on_either_side() {
     let mut world = World::default();
     state.fields.hose_dialogue_phase = -1;
     let mut effects = Vec::new();
-    xdialogue::begin_dialogue(&mut state, &mut world, &mut effects, xdialogue::speaker::HOSE, 0);
+    xdialogue::begin_dialogue(
+        &mut state,
+        &mut world,
+        &mut effects,
+        xdialogue::speaker::HOSE,
+        0,
+    );
     assert!(effects.is_empty());
     assert!(state.fields.dialogue_text_ids.is_none());
 
@@ -846,7 +930,9 @@ fn exhausted_hose_opens_no_conversation_on_either_side() {
     let graph = content.dialogue(&DialogueId::new("hose").unwrap()).unwrap();
     assert!(!graph.phases.contains_key("-1"));
     let mut game = GameSession::new(Arc::clone(content), GameConfig::default()).unwrap();
-    assert!(game.start_dialogue(&DialogueId::new("hose").unwrap(), -1).is_err());
+    assert!(game
+        .start_dialogue(&DialogueId::new("hose").unwrap(), -1)
+        .is_err());
 }
 
 #[derive(Debug, Deserialize)]
@@ -901,4 +987,3 @@ fn ledger_tables_match_the_transliterated_dialogue_tables() {
         assert_eq!(slots, expected, "{} table slots", entry.id);
     }
 }
-

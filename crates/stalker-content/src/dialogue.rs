@@ -60,28 +60,57 @@ pub enum Condition {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Action {
-    SetFlag { id: String },
-    ClearFlag { id: String },
-    GiveItem { item: ItemId, count: u32 },
-    TakeItem { item: ItemId, count: u32 },
-    SetDialoguePhase { dialogue: DialogueId, phase: i32 },
-    Travel { level: crate::LevelId },
+    SetFlag {
+        id: String,
+    },
+    ClearFlag {
+        id: String,
+    },
+    GiveItem {
+        item: ItemId,
+        count: u32,
+    },
+    TakeItem {
+        item: ItemId,
+        count: u32,
+    },
+    SetDialoguePhase {
+        dialogue: DialogueId,
+        phase: i32,
+    },
+    Travel {
+        level: crate::LevelId,
+    },
     StartCombat,
-    SetEntityTrigger { entity: EntityId, trigger: String },
-    RewardMoney { amount: i32 },
+    SetEntityTrigger {
+        entity: EntityId,
+        trigger: String,
+    },
+    RewardMoney {
+        amount: i32,
+    },
     /// Adds a signed delta to a named campaign attribute such as
     /// `experience` or `player-level` (N70 quest XP and Gutalin's training).
-    AdjustAttribute { id: String, delta: i32 },
+    AdjustAttribute {
+        id: String,
+        delta: i32,
+    },
     /// `GameState.unlockMapLocation(id)` equivalent for one named location.
     /// The recovered helper also raises the map flag; N70 dialogue sources
     /// pair this action with `set_flag map-available` explicitly so the flag
     /// keeps a single owner.
-    UnlockLocation { location: String },
+    UnlockLocation {
+        location: String,
+    },
     /// `World.locationClosed[id] = true` for one named location.
-    CloseLocation { location: String },
+    CloseLocation {
+        location: String,
+    },
     /// Requests map travel to a named location; the travel system applies
     /// its own closed/repeatable bookkeeping (Kobold's finale jump).
-    TravelToLocation { location: String },
+    TravelToLocation {
+        location: String,
+    },
     /// Triggers the campaign ending sequence (Ghost's final node).
     TriggerEnding,
 }

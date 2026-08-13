@@ -2827,6 +2827,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "stalker-dialogue-oracle"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "stalker-content",
+ "stalker-engine",
+ "stalker-game-xlat",
+ "toml",
+]
+
+[[package]]
 name = "stalker-engine"
 version = "0.1.0"
 dependencies = [
@@ -2834,9 +2845,7 @@ dependencies = [
  "serde",
  "serde_json",
  "stalker-content",
- "stalker-game-xlat",
  "stalker-scene",
- "toml",
 ]
 
 [[package]]

@@ -25,10 +25,16 @@ pub const N70_DIALOGUE_SOURCES: [(&str, &str); 18] = [
     ("gutalin", include_str!("../dialogues/n70/gutalin.dlg")),
     ("hose", include_str!("../dialogues/n70/hose.dlg")),
     ("belomor", include_str!("../dialogues/n70/belomor.dlg")),
-    ("kainazovskiy", include_str!("../dialogues/n70/kainazovskiy.dlg")),
+    (
+        "kainazovskiy",
+        include_str!("../dialogues/n70/kainazovskiy.dlg"),
+    ),
     ("coward", include_str!("../dialogues/n70/coward.dlg")),
     ("whistler", include_str!("../dialogues/n70/whistler.dlg")),
-    ("manikovskiy", include_str!("../dialogues/n70/manikovskiy.dlg")),
+    (
+        "manikovskiy",
+        include_str!("../dialogues/n70/manikovskiy.dlg"),
+    ),
     ("cap", include_str!("../dialogues/n70/cap.dlg")),
     ("kobold", include_str!("../dialogues/n70/kobold.dlg")),
     ("ghost", include_str!("../dialogues/n70/ghost.dlg")),

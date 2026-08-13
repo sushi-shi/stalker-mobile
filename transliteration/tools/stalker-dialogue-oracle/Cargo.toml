@@ -1,0 +1,16 @@
+[package]
+name = "stalker-dialogue-oracle"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Differential branch verification of the N70 dialogue pack against the strict transliteration"
+
+# Test-only crate: the modern production crates must never list the
+# transliteration in their manifests (tools/tests/test_modern_runtime_boundaries.py),
+# so the differential oracle that needs BOTH sides lives here.
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+stalker-content = { path = "../../../crates/stalker-content" }
+stalker-engine = { path = "../../../crates/stalker-engine" }
+stalker-game-xlat = { path = "../../crates/stalker-game-xlat" }
+toml = "0.8"

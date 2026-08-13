@@ -17,5 +17,6 @@ members = [
     "transliteration/crates/stalker-me",
     "transliteration/crates/stalker-platform",
     "transliteration/tools/stalker-ast-audit",
+    "transliteration/tools/stalker-dialogue-oracle",
 ]
 resolver = "2"
