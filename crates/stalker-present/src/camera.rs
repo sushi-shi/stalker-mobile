@@ -31,6 +31,48 @@ pub fn fly_pointer_direction(buttons: u16) -> f32 {
     f32::from(u8::from(buttons & 1 != 0)) - f32::from(u8::from(buttons & 2 != 0))
 }
 
+/// Smooth locality-based fly-speed radius for multi-room flight.
+///
+/// The historical rule scaled fly speed by the *active* section's bounds
+/// radius, which snapped abruptly when navigation switched rooms and never
+/// updated at all while flying across room or map boundaries in a whole-level
+/// or whole-exhibit view. This replaces it with a blend over every resident
+/// room sphere `(center, radius)`: each room votes for its own radius with the
+/// weight `(r / (d + r))^2`, where `d` is the camera's distance to the room
+/// center. The weight is `1` at a room's center, `1/4` at its boundary, and
+/// falls off with the inverse square of distance beyond it, so
+///
+/// - the result is continuous in `position` -- crossing a room or map
+///   boundary can never snap the speed;
+/// - near a room's center that room's own scale dominates;
+/// - far from everything the blend stays bounded between the smallest and
+///   largest room radius.
+///
+/// Rooms with a non-finite or non-positive radius are skipped; with no usable
+/// rooms the caller's `fallback` (historically the camera's framing radius)
+/// is returned unchanged, so standalone model viewers keep their behavior.
+pub fn locality_fly_radius(rooms: &[(Vec3, f32)], position: Vec3, fallback: f32) -> f32 {
+    let mut weighted = 0.0f32;
+    let mut total = 0.0f32;
+    for (center, radius) in rooms {
+        if !radius.is_finite() || *radius <= 0.0 || !center.is_finite() {
+            continue;
+        }
+        let distance = position.distance(*center);
+        if !distance.is_finite() {
+            continue;
+        }
+        let weight = (radius / (distance + radius)).powi(2);
+        weighted += weight * radius;
+        total += weight;
+    }
+    if total > 0.0 {
+        weighted / total
+    } else {
+        fallback
+    }
+}
+
 /// The scene's vertical axis as a world vector.
 pub fn up_axis_vector(up_axis: UpAxis) -> Vec3 {
     match up_axis {
@@ -253,6 +295,52 @@ mod tests {
         assert_eq!(fly_pointer_direction(1), 1.0);
         assert_eq!(fly_pointer_direction(2), -1.0);
         assert_eq!(fly_pointer_direction(3), 0.0);
+    }
+
+    /// The locality fly radius is continuous across room boundaries -- no
+    /// speed snap when flying from one room (or map) into another -- and it
+    /// approaches each room's own scale near that room's center.
+    #[test]
+    fn locality_fly_radius_is_smooth_and_locally_dominated() {
+        let rooms = [
+            (Vec3::new(0.0, 0.0, 0.0), 2.0),
+            (Vec3::new(100.0, 0.0, 0.0), 40.0),
+        ];
+        // Near each center, that room's radius dominates the blend.
+        let near_small = locality_fly_radius(&rooms, Vec3::new(0.1, 0.0, 0.0), 1.0);
+        let near_large = locality_fly_radius(&rooms, Vec3::new(99.0, 0.0, 0.0), 1.0);
+        assert!(near_small < 8.0, "small room dominates: {near_small}");
+        assert!(near_large > 30.0, "large room dominates: {near_large}");
+        // Continuity: walking the whole span in small steps never jumps.
+        let mut previous = locality_fly_radius(&rooms, Vec3::ZERO, 1.0);
+        for step in 1..=1_000 {
+            let position = Vec3::new(step as f32 * 0.1, 0.0, 0.0);
+            let current = locality_fly_radius(&rooms, position, 1.0);
+            assert!(
+                (current - previous).abs() < 0.5,
+                "speed snapped at {position:?}: {previous} -> {current}"
+            );
+            assert!(current >= 2.0 - 1e-4 && current <= 40.0 + 1e-4);
+            previous = current;
+        }
+    }
+
+    /// Without usable rooms the caller's fallback radius (historically the
+    /// camera's framing radius) is preserved, so standalone model viewers and
+    /// degenerate partitions keep their existing fly speed.
+    #[test]
+    fn locality_fly_radius_falls_back_without_usable_rooms() {
+        assert_eq!(locality_fly_radius(&[], Vec3::ZERO, 3.5), 3.5);
+        let degenerate = [
+            (Vec3::ZERO, 0.0),
+            (Vec3::ZERO, -1.0),
+            (Vec3::ZERO, f32::NAN),
+            (Vec3::new(f32::INFINITY, 0.0, 0.0), 1.0),
+        ];
+        assert_eq!(locality_fly_radius(&degenerate, Vec3::ZERO, 3.5), 3.5);
+        // A single valid room among degenerates wins.
+        let mixed = [(Vec3::ZERO, 0.0), (Vec3::ZERO, 7.0)];
+        assert_eq!(locality_fly_radius(&mixed, Vec3::ZERO, 3.5), 7.0);
     }
 
     /// A Z-up scene orbits around Z: the fallback horizontal axis switches so

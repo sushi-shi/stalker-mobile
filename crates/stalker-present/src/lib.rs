@@ -7,8 +7,9 @@ pub mod camera;
 pub mod level;
 
 pub use camera::{
-    fly_pointer_direction, profile_up_axis, up_axis_vector, Camera, CameraMode,
-    FLY_KEYBOARD_RADII_PER_SECOND, FLY_POINTER_CLICK_RADII, FLY_POINTER_RADII_PER_SECOND,
+    fly_pointer_direction, locality_fly_radius, profile_up_axis, up_axis_vector, Camera,
+    CameraMode, FLY_KEYBOARD_RADII_PER_SECOND, FLY_POINTER_CLICK_RADII,
+    FLY_POINTER_RADII_PER_SECOND,
 };
 pub use level::{
     level_inspection_runtime, level_inspection_sections, level_render_bundle, LevelBundleError,
