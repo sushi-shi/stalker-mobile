@@ -2825,6 +2825,7 @@ dependencies = [
  "glam 0.30.10",
  "image",
  "pollster",
+ "stalker-audio",
  "stalker-content",
  "stalker-engine",
  "stalker-gpu",

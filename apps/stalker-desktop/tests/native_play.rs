@@ -329,6 +329,11 @@ fn native_play_mode_drives_the_recovered_slice_with_pixels() {
     let mut harness = Harness::open(&content, "levels/l0");
     assert_eq!(harness.play.screen_name(), "main_menu");
     harness.step(Vec::new());
+    // The recovered SHOW_WITH_MUSIC arm: entering the main menu started the
+    // menu music on the single channel.
+    let audio = harness.play.audio.stats();
+    assert_eq!(audio.started.get("menu-music"), Some(&1));
+    assert_eq!(audio.active.as_deref(), Some("menu-music"));
     let menu = harness.capture();
     save_png("native-play-menu.png", &menu);
     // The menu is opaque chrome: the composited GPU frame must be
@@ -345,6 +350,11 @@ fn native_play_mode_drives_the_recovered_slice_with_pixels() {
     harness.chrome_input(ChromeInput::Fire);
     assert_eq!(harness.play.screen_name(), "narrative");
     harness.step(Vec::new());
+    // Leaving the menu stops the channel (the recovered LOAD_LOCATION stop
+    // of the new-game path).
+    let audio = harness.play.audio.stats();
+    assert!(audio.stop_commands >= 1);
+    assert_eq!(audio.active, None);
     let narrative = harness.capture();
     save_png("native-play-narrative.png", &narrative);
     harness.chrome_input(ChromeInput::SoftRight);
@@ -388,6 +398,17 @@ fn native_play_mode_drives_the_recovered_slice_with_pixels() {
     harness.step(Vec::new());
     let ammo_after = harness.gameplay().player.weapon_ammo_by_slot[0];
     assert_eq!(ammo_after, ammo_before - 1, "one shot consumed one round");
+    // The recovered trigger table, engine-to-host: waiting out the initial
+    // weapon-switch animation played its midpoint cue, and the Fort-12 shot
+    // played the pistol track. Nothing unmapped reached the director.
+    // (The footstep walk cue and the location-load stops are not asserted:
+    // the engine does not emit them yet — see the missing-emission audit.)
+    let audio = harness.play.audio.stats();
+    assert!(audio.started.get("weapon-switch").copied().unwrap_or(0) >= 1);
+    assert_eq!(audio.started.get("pistol-fire"), Some(&1));
+    assert_eq!(audio.active.as_deref(), Some("pistol-fire"));
+    assert!(audio.unknown_assets.is_empty());
+    assert!(audio.suppressed_plays == 0 && audio.suppressed_vibrations == 0);
     let hud_after = harness.capture();
     save_png("native-play-hud-fired.png", &hud_after);
     let bottom = 208 - 26; // BOTTOM_HUD composite height

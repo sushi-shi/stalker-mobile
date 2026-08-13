@@ -9,6 +9,8 @@
 //! `ImageBitmap`s. The binary and the headless render test both load through
 //! [`load_level`], so the test exercises the live production path.
 
+pub mod audio;
+
 use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
@@ -255,7 +257,8 @@ pub fn initial_camera(
 // play test so they cannot drift.
 // ---------------------------------------------------------------------------
 
-use stalker_engine::{GameEvent, GameSession, InputCommand};
+use stalker_audio::director::{AudioDirector, AudioSink, CountingSink, ScreenKind, SinkOp};
+use stalker_engine::{GameEvent, GameSession, HostCommand, InputCommand};
 use stalker_present::driver::{GamePresenter, LivePose};
 use stalker_present::hud::{render_hud, ChromeFrame, HudState};
 use stalker_present::pack::ChromePack;
@@ -286,6 +289,15 @@ pub struct NativePlay {
     level_map: Option<Arc<stalker_scene::LevelMap>>,
     /// Game events of the last advanced frame, drained by the host.
     pub events: Vec<GameEvent>,
+    /// The shared playback policy (recovered single channel, gates, menu
+    /// music) and its honest counters.
+    pub audio: AudioDirector,
+    /// The platform endpoint; a counting sink until the windowed host
+    /// installs an audible one, so headless runs stay device-free.
+    audio_sink: Box<dyn AudioSink>,
+    /// Non-audio host commands drained from the engine, kept visible for
+    /// the host instead of silently dropped.
+    pub host_commands: Vec<HostCommand>,
 }
 
 impl NativePlay {
@@ -328,7 +340,39 @@ impl NativePlay {
             flow: PlayChrome::new(save_available),
             level_map,
             events: Vec::new(),
+            audio: AudioDirector::default(),
+            audio_sink: Box::new(CountingSink::default()),
+            host_commands: Vec::new(),
         })
+    }
+
+    /// Installs the platform playback endpoint (the windowed host's audible
+    /// sink); the policy and counters stay in [`Self::audio`].
+    pub fn set_audio_sink(&mut self, sink: Box<dyn AudioSink>) {
+        self.audio_sink = sink;
+    }
+
+    /// The recovered `hideNotify`/`pauseApp` behavior: losing the window
+    /// stops whatever is sounding.
+    pub fn host_focus_lost(&mut self) {
+        let mut ops = Vec::new();
+        self.audio.stop(&mut ops);
+        self.apply_audio_ops(&ops);
+    }
+
+    fn apply_audio_ops(&mut self, ops: &[SinkOp]) {
+        for op in ops {
+            self.audio_sink.apply(op);
+        }
+    }
+
+    fn screen_kind(&self) -> ScreenKind {
+        match self.flow.screen {
+            ChromeScreen::MainMenu(_) => ScreenKind::MainMenu,
+            ChromeScreen::Narrative(_) => ScreenKind::Narrative,
+            ChromeScreen::Playing => ScreenKind::Playing,
+            ChromeScreen::List(_) => ScreenKind::List,
+        }
     }
 
     /// Whether the engine session advances this frame (menus and the
@@ -405,6 +449,11 @@ impl NativePlay {
         commands: Vec<InputCommand>,
         wall_now: i64,
     ) -> Result<Option<GameFrame>, DesktopError> {
+        // The menu-music edge runs on every host frame, engine active or
+        // not — the menu itself never advances the session.
+        let mut audio_ops = Vec::new();
+        let screen = self.screen_kind();
+        self.audio.observe_screen(screen, &mut audio_ops);
         if self.gameplay_active() {
             let events = self
                 .session
@@ -412,8 +461,21 @@ impl NativePlay {
                 .map_err(|error| DesktopError(error.to_string()))?;
             let snapshot = self.session.snapshot();
             self.hud.observe(&events.game, &snapshot, wall_now);
+            for command in events.host {
+                match command {
+                    HostCommand::PlayAudio { asset, volume } => {
+                        self.audio.play(&asset, volume, &mut audio_ops)
+                    }
+                    HostCommand::StopAudio => self.audio.stop(&mut audio_ops),
+                    HostCommand::Vibrate { milliseconds } => {
+                        self.audio.vibrate(milliseconds, &mut audio_ops)
+                    }
+                    other => self.host_commands.push(other),
+                }
+            }
             self.events.extend(events.game);
         }
+        self.apply_audio_ops(&audio_ops);
         let snapshot = self.session.snapshot();
         self.surface.begin_frame();
         if !self

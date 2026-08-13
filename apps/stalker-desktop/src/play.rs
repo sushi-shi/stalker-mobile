@@ -56,7 +56,7 @@ pub fn run(
         loaded.assembled.scene.primitives.len(),
     );
     let save_available = save_file.exists();
-    let play = match NativePlay::new(
+    let mut play = match NativePlay::new(
         Arc::clone(&content),
         level_id,
         &loaded.assembled,
@@ -69,6 +69,14 @@ pub fn run(
             return ExitCode::FAILURE;
         }
     };
+    // The audible endpoint: the five AMR effects byte-exact through ffplay's
+    // proven AMR-NB decoder, the menu music through the shared placeholder
+    // synthesizer (exact notes/timing, documented approximate timbre). A
+    // preparation failure degrades to counted-but-silent playback.
+    match stalker_desktop::audio::NativeAudioSink::new(&content) {
+        Ok(sink) => play.set_audio_sink(Box::new(sink)),
+        Err(error) => eprintln!("warning: audio is silent (counting only): {error}"),
+    }
     let event_loop = match EventLoop::new() {
         Ok(event_loop) => event_loop,
         Err(error) => {
@@ -552,6 +560,9 @@ impl ApplicationHandler for PlayApp {
             WindowEvent::Focused(false) => {
                 if let Some(gpu) = self.gpu.as_mut() {
                     gpu.held_aim.clear();
+                    // The recovered hideNotify behavior: losing the canvas
+                    // stops whatever is sounding.
+                    gpu.play.host_focus_lost();
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {

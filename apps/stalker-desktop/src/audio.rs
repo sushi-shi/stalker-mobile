@@ -1,0 +1,207 @@
+//! Audible native endpoint for the shared audio director.
+//!
+//! Policy (which track, when, at what gain) lives in
+//! `stalker_audio::director`; this module only executes [`SinkOp`]s. The
+//! dev shell provides no ALSA pkg-config for an in-process cpal/rodio
+//! output, so playback follows the pattern the transliteration runner
+//! established: one external `ffplay` process per start, killed by the next
+//! start or stop — exactly the recovered stop-before-start single channel.
+//!
+//! Per track:
+//! - the five AMR effects are validated by the shared RFC 4867 parser and
+//!   extracted byte-exact; `ffplay` (the dev shell's ffmpeg lineage)
+//!   carries the proven AMR-NB ACELP decoder;
+//! - the MIDI menu track is rendered by the shared placeholder synthesizer
+//!   to a WAV once at load, so both hosts sound the same documented
+//!   approximation (exact notes and timing, placeholder timbre).
+//!
+//! Vibration has no desktop hardware: the command drains visibly as a
+//! counted stderr line. Any preparation or spawn failure degrades to
+//! counted-but-silent with a one-time warning; the director's stats stay
+//! honest either way.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use stalker_audio::director::{AudioSink, SinkOp};
+use stalker_audio::tracks::TrackId;
+use stalker_content::ContentDatabase;
+
+static NEXT_AUDIO_DIRECTORY: AtomicU64 = AtomicU64::new(0);
+
+struct PreparedTrack {
+    file: PathBuf,
+    duration_millis: u32,
+}
+
+/// The desktop playback endpoint.
+pub struct NativeAudioSink {
+    directory: PathBuf,
+    tracks: [Option<PreparedTrack>; 6],
+    active: Option<Child>,
+    warned: BTreeSet<String>,
+    /// Vibrations drained on hardware that cannot vibrate.
+    pub vibrations_drained: u32,
+}
+
+/// Minimal RIFF/WAVE wrapper for mono 16-bit PCM.
+fn wav_bytes(samples: &[f32], sample_rate: u32) -> Vec<u8> {
+    let data_len = (samples.len() * 2) as u32;
+    let mut bytes = Vec::with_capacity(44 + samples.len() * 2);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    bytes.extend_from_slice(&1u16.to_le_bytes()); // mono
+    bytes.extend_from_slice(&sample_rate.to_le_bytes());
+    bytes.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_len.to_le_bytes());
+    for &sample in samples {
+        let value = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes
+}
+
+impl NativeAudioSink {
+    /// Prepares the six recovered tracks from an imported archive.
+    /// Preparation failures are per-track warnings, not errors: the game
+    /// keeps running with the remaining tracks (or none).
+    pub fn new(content: &ContentDatabase) -> Result<Self, String> {
+        let serial = NEXT_AUDIO_DIRECTORY.fetch_add(1, Ordering::Relaxed);
+        let directory = std::env::temp_dir().join(format!(
+            "stalker-play-audio-{}-{serial}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory)
+            .map_err(|error| format!("{}: {error}", directory.display()))?;
+        let mut sink = Self {
+            directory,
+            tracks: Default::default(),
+            active: None,
+            warned: BTreeSet::new(),
+            vibrations_drained: 0,
+        };
+        for track in TrackId::ALL {
+            match sink.prepare(content, track) {
+                Ok(prepared) => sink.tracks[track.index()] = Some(prepared),
+                Err(error) => eprintln!(
+                    "warning: audio track {} ({}) is silent: {error}",
+                    track.index(),
+                    track.engine_asset()
+                ),
+            }
+        }
+        Ok(sink)
+    }
+
+    fn prepare(&self, content: &ContentDatabase, track: TrackId) -> Result<PreparedTrack, String> {
+        let name = track.archive_asset();
+        let bytes = content
+            .asset(name)
+            .ok_or_else(|| format!("archive asset {name} is absent"))?
+            .bytes();
+        if track.is_midi() {
+            let song = stalker_audio::midi::parse(bytes).map_err(|error| error.to_string())?;
+            let rendered = stalker_audio::synth::render(&song);
+            let file = self.directory.join(format!("{}.wav", track.index()));
+            std::fs::write(
+                &file,
+                wav_bytes(&rendered, stalker_audio::synth::SAMPLE_RATE),
+            )
+            .map_err(|error| format!("{}: {error}", file.display()))?;
+            Ok(PreparedTrack {
+                file,
+                duration_millis: (song.duration_us / 1_000) as u32,
+            })
+        } else {
+            let parsed = stalker_audio::amr::parse(bytes).map_err(|error| error.to_string())?;
+            let file = self.directory.join(name);
+            std::fs::write(&file, bytes).map_err(|error| format!("{}: {error}", file.display()))?;
+            Ok(PreparedTrack {
+                file,
+                duration_millis: parsed.duration_millis(),
+            })
+        }
+    }
+
+    /// The prepared duration of one track, when it prepared.
+    pub fn track_duration_millis(&self, track: TrackId) -> Option<u32> {
+        self.tracks[track.index()]
+            .as_ref()
+            .map(|prepared| prepared.duration_millis)
+    }
+
+    fn warn_once(&mut self, key: String) {
+        if self.warned.insert(key.clone()) {
+            eprintln!("warning: {key}");
+        }
+    }
+
+    fn stop_active(&mut self) {
+        if let Some(mut child) = self.active.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    fn start(&mut self, track: TrackId, gain: f32) {
+        self.stop_active();
+        let Some(prepared) = &self.tracks[track.index()] else {
+            self.warn_once(format!(
+                "audio track {} was not prepared; playing silently",
+                track.engine_asset()
+            ));
+            return;
+        };
+        let volume = (gain.clamp(0.0, 1.0) * 100.0).round() as i32;
+        match Command::new("ffplay")
+            .args([
+                "-nodisp",
+                "-autoexit",
+                "-loglevel",
+                "quiet",
+                "-volume",
+                &volume.to_string(),
+            ])
+            .arg(&prepared.file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(child) => self.active = Some(child),
+            Err(error) => self.warn_once(format!("ffplay unavailable, audio is silent: {error}")),
+        }
+    }
+}
+
+impl AudioSink for NativeAudioSink {
+    fn apply(&mut self, op: &SinkOp) {
+        match op {
+            SinkOp::StopActive => self.stop_active(),
+            SinkOp::Start { track, gain } => self.start(*track, *gain),
+            SinkOp::Vibrate { millis } => {
+                // No vibrator on desktop: drain visibly.
+                self.vibrations_drained += 1;
+                eprintln!(
+                    "audio: vibrate {millis} ms (desktop no-op #{})",
+                    self.vibrations_drained
+                );
+            }
+        }
+    }
+}
+
+impl Drop for NativeAudioSink {
+    fn drop(&mut self) {
+        self.stop_active();
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}

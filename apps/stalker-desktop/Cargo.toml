@@ -8,6 +8,7 @@ description = "Native Linux/Windows desktop frontend for the shared Stalker leve
 glam = "0.30"
 image = { version = "0.25", default-features = false, features = ["bmp", "png"] }
 pollster = "0.4"
+stalker-audio = { path = "../../crates/stalker-audio" }
 stalker-content = { path = "../../crates/stalker-content" }
 stalker-engine = { path = "../../crates/stalker-engine" }
 stalker-gpu = { path = "../../crates/stalker-gpu" }
