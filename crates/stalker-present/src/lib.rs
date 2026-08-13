@@ -5,6 +5,10 @@
 
 pub mod camera;
 pub mod level;
+pub mod pack;
+pub mod sprites;
+pub mod surface;
+pub mod text;
 
 pub use camera::{
     fly_pointer_direction, locality_fly_radius, profile_up_axis, up_axis_vector, Camera,
