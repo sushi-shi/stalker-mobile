@@ -385,6 +385,271 @@ test("WebGPU renders a two-map exhibit with rooms from both maps in one capture"
   await expect(page.locator("[data-editor-canvas]")).toHaveAttribute("data-render-ready", "true");
 });
 
+// The play page's engine-state hook: the same public GameSnapshot the
+// engine's native tests consume, read through the ModernGame handle.
+const playGameplay = (page: Page) =>
+  page.evaluate(() => {
+    const game = (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame;
+    if (!game) throw new Error("play game handle was not published");
+    const snapshot = JSON.parse(game.snapshot_json());
+    return { gameplay: snapshot.gameplay, level: snapshot.level, random: snapshot.random_state };
+  });
+
+// Queues engine InputCommands through the exact boundary the page's own
+// pointer-lock mouse handler feeds (headless Chromium cannot deliver real
+// pointer-lock movement deltas deterministically).
+const queuePlayInput = (page: Page, commands: Array<Record<string, unknown>>) =>
+  page.evaluate((queued) => {
+    (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.queue_input_json(
+      JSON.stringify(queued),
+    );
+  }, commands);
+
+// A real Space keypress through the page's recovered key mapping. Focus is
+// blurred first so Space cannot re-activate the last clicked button.
+const pressFire = async (page: Page) => {
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
+  await page.keyboard.press("Space");
+};
+
+// One capture from a fixed observation camera beside bandit 0's recovered
+// spawn (its rail viewpoint hides both bandits behind a tree and the camp
+// tent -- the encounter genuinely fights from cover). The camera is set and
+// the capture guard acquired in one synchronous JS sequence, so the render
+// loop cannot restore the gameplay camera in between; the next game frame
+// restores it afterwards. `slot` stashes the RGBA for a later pixel diff.
+const bandit0Observation = (page: Page, slot: string) =>
+  page.evaluate(async (options) => {
+    const viewer = (window as unknown as Record<string, any>).__stalkerPlayViewer;
+    viewer.set_camera_state_json(JSON.stringify({
+      mode: "fly",
+      target: [237, 1, 7],
+      position: [237, 1, 8],
+      yaw: 0,
+      pitch: 0,
+      distance: 1,
+    }));
+    const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(352, 416);
+    const stash = window as unknown as Record<string, unknown>;
+    const previous = stash[options.slot] as Uint8Array | undefined;
+    let differing = 0;
+    if (previous) {
+      for (let index = 0; index < rgba.length; index += 4) {
+        if (
+          previous[index] !== rgba[index]
+          || previous[index + 1] !== rgba[index + 1]
+          || previous[index + 2] !== rgba[index + 2]
+        ) differing += 1;
+      }
+    }
+    stash[options.slot] = rgba;
+    const histogram = new Set<number>();
+    for (let index = 0; index < rgba.length; index += 4) {
+      histogram.add((rgba[index] << 16) | (rgba[index + 1] << 8) | rgba[index + 2]);
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = 352;
+    canvas.height = 416;
+    const context = canvas.getContext("2d")!;
+    context.putImageData(new ImageData(new Uint8ClampedArray(rgba), 352, 416), 0, 0);
+    return { distinctColors: histogram.size, differing, png: canvas.toDataURL("image/png") };
+  }, { slot });
+
+test("WebGPU plays the live gameplay slice on the play page", async ({ page, browserErrors: _browserErrors }, testInfo) => {
+  test.setTimeout(300_000);
+  const jar = path.resolve("../_originals/Stalker_ru_nokn70.jar");
+  test.skip(!existsSync(jar), "original archives are intentionally not distributed");
+
+  // Menu -> new game on l0, the campaign's recovered starting location.
+  await page.goto("/play/?test=1", { waitUntil: "networkidle" });
+  await page.locator("[data-play-jar]").setInputFiles(jar);
+  await expect(page.locator("[data-play-menu]")).toBeVisible({ timeout: 60_000 });
+  await page.locator("[data-play-new]").click();
+  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
+  await expect(page.locator("[data-play-renderer]")).toHaveText("webgpu");
+
+  // Live-rendered pixels from the real readback path at the faithful
+  // 176x208 logical size: genuine color variety, not a clear-only frame.
+  const camp = await captureViewer(page, "__stalkerPlayViewer", 176, 208);
+  savePng(testInfo.outputPath("play-l0-camp.png"), camp.png);
+  expect(camp.bytes).toBe(176 * 208 * 4);
+  expect(camp.opaque).toBe(176 * 208);
+  expect(camp.distinctColors).toBeGreaterThanOrEqual(8);
+  expect(camp.foregroundPixels).toBeGreaterThan(1_000);
+
+  // Travel: aim at the recovered connection toward the bandit room and use
+  // the fire key to enter it, waiting out the recovered transition modes.
+  for (let attempt = 0; attempt < 150; attempt += 1) {
+    const { gameplay } = await playGameplay(page);
+    if (gameplay.current_section === 1 && gameplay.mode === "playing") break;
+    if (gameplay.mode === "playing" && gameplay.current_section === 0) {
+      if (gameplay.connections.inside_aim[1]) {
+        await pressFire(page);
+      } else {
+        const pitch =
+          (gameplay.connections.min_pitch_degrees[1] + gameplay.connections.max_pitch_degrees[1]) / 2;
+        await queuePlayInput(page, [{
+          kind: "aim",
+          yaw_delta: gameplay.connections.yaw_degrees[1] - gameplay.aim.yaw_degrees,
+          pitch_delta: pitch - gameplay.aim.pitch_degrees,
+        }]);
+      }
+    }
+    await page.waitForTimeout(200);
+  }
+  const arrival = await playGameplay(page);
+  expect(arrival.gameplay.current_section, "the fire key entered the recovered connection").toBe(1);
+  const bandits = await captureViewer(page, "__stalkerPlayViewer", 352, 416);
+  savePng(testInfo.outputPath("play-l0-bandits.png"), bandits.png);
+  expect(bandits.distinctColors).toBeGreaterThanOrEqual(8);
+  expect(bandits.foregroundPixels).toBeGreaterThan(1_000);
+  // Positive render evidence for the live bandit: an observation capture
+  // beside its spawn, resolved through the same resident scene the game
+  // camera draws.
+  const banditLive = await bandit0Observation(page, "__stalkerBandit0Rgba");
+  savePng(testInfo.outputPath("play-l0-bandit-live.png"), banditLive.png);
+  expect(banditLive.distinctColors).toBeGreaterThanOrEqual(8);
+
+  // Combat: follow the live enemy runtime's aim windows and fire with the
+  // real key mapping until both bandits fall. Ammo consumption is the
+  // state-visible consequence beside the defeats themselves. Bandit 0's
+  // recovered stance point stands in the open (bandit 1's cover point sits
+  // behind the camp tent), so the aimed canary is captured on bandit 0.
+  const ammoSeen = new Set<number>();
+  let aimedCanary = false;
+  for (let attempt = 0; attempt < 400; attempt += 1) {
+    const { gameplay } = await playGameplay(page);
+    ammoSeen.add(gameplay.player.weapon_ammo_by_slot[0]);
+    if (gameplay.defeated[1].every(Boolean)) break;
+    if (gameplay.mode === "playing") {
+      const active = gameplay.enemies.active;
+      if (gameplay.player.hostile_target_in_crosshair) {
+        if (active === 0 && !aimedCanary) {
+          // The aim snap has locked onto the exposed bandit: capture once
+          // before the shot lands.
+          aimedCanary = true;
+          const aimed = await captureViewer(page, "__stalkerPlayViewer", 352, 416);
+          savePng(testInfo.outputPath("play-l0-bandit-aimed.png"), aimed.png);
+          expect(aimed.distinctColors).toBeGreaterThanOrEqual(8);
+        }
+        await pressFire(page);
+      } else if (active >= 0 && !gameplay.defeated[1][active]) {
+        const pitch =
+          (gameplay.enemies.min_pitch_degrees[active] + gameplay.enemies.max_pitch_degrees[active]) / 2;
+        await queuePlayInput(page, [{
+          kind: "aim",
+          yaw_delta: gameplay.enemies.yaw_degrees[active] - gameplay.aim.yaw_degrees,
+          pitch_delta: pitch - gameplay.aim.pitch_degrees,
+        }]);
+      }
+    }
+    await page.waitForTimeout(150);
+  }
+  const afterCombat = await playGameplay(page);
+  expect(afterCombat.gameplay.defeated[1].every(Boolean), "both bandits were defeated").toBe(true);
+  expect(aimedCanary, "the aimed-bandit canary was captured").toBe(true);
+  expect(afterCombat.gameplay.cleared_sections[1], "the encounter section cleared").toBe(true);
+  // The defeat is pixel-visible: the same observation camera now sees the
+  // corpse holding the recovered death-end frame instead of the live stance.
+  const banditCorpse = await bandit0Observation(page, "__stalkerBandit0Rgba");
+  savePng(testInfo.outputPath("play-l0-bandit-corpse.png"), banditCorpse.png);
+  expect(banditCorpse.differing, "the defeat changed the rendered enemy").toBeGreaterThan(1_000);
+  expect(Math.min(...ammoSeen), "firing consumed pistol ammo").toBeLessThan(12);
+  // The HUD reflects the same engine numbers.
+  await expect
+    .poll(async () => {
+      const hudAmmo = Number(await page.locator("[data-play-hud]").getAttribute("data-ammo"));
+      const { gameplay } = await playGameplay(page);
+      return hudAmmo === gameplay.player.weapon_ammo_by_slot[0] ? "consistent" : `hud ${hudAmmo}`;
+    })
+    .toBe("consistent");
+  console.log("play combat evidence", {
+    ammoSeen: [...ammoSeen],
+    defeated: afterCombat.gameplay.defeated[1],
+    health: afterCombat.gameplay.player.current_health,
+  });
+
+  // Save, spend ammo, restore: the engine's SaveGame bytes round-trip the
+  // whole gameplay state in the browser.
+  await page.locator("[data-play-save]").click();
+  const saved = await playGameplay(page);
+  const savedAmmo = saved.gameplay.player.weapon_ammo_by_slot[0];
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const { gameplay } = await playGameplay(page);
+    if (gameplay.mode === "playing" && gameplay.player.weapon_ammo_by_slot[0] !== savedAmmo) break;
+    await pressFire(page);
+    await page.waitForTimeout(150);
+  }
+  expect((await playGameplay(page)).gameplay.player.weapon_ammo_by_slot[0]).not.toBe(savedAmmo);
+  await page.locator("[data-play-restore]").click();
+  await expect
+    .poll(async () => (await playGameplay(page)).gameplay.player.weapon_ammo_by_slot[0])
+    .toBe(savedAmmo);
+  expect((await playGameplay(page)).gameplay.defeated).toEqual(saved.gameplay.defeated);
+
+  // Dialogue: a fresh game on l1, whose recovered spawn section is the camp.
+  // Aim at the speaker-range interactive (Wonk, speaker code 4) and press
+  // fire to open the ledger-bound conversation.
+  await page.locator("[data-play-level]").selectOption("levels/l1");
+  await page.locator("[data-play-new]").click();
+  // The restart replaces the canvas and republishes the hooks; wait for the
+  // new session (its level) rather than a stale render-ready attribute.
+  await expect
+    .poll(async () => (await playGameplay(page)).level, { timeout: 120_000 })
+    .toBe("levels/l1");
+  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
+  const campCodes = (await playGameplay(page)).gameplay.interactive_trigger_codes[0] as number[];
+  // The camp carries several speakers (galosh 7, fence 5, rusty 6, wonk 4);
+  // engage Wonk so the asserted lines are his ledger slots.
+  const speakerIndex = campCodes.findIndex((code) => code === 4);
+  expect(speakerIndex, "the camp section carries the Wonk speaker").toBeGreaterThanOrEqual(0);
+  for (let attempt = 0; attempt < 150; attempt += 1) {
+    const { gameplay } = await playGameplay(page);
+    if (gameplay.mode === "dialogue") break;
+    if (gameplay.mode === "playing") {
+      if (gameplay.interactives.inside_aim[speakerIndex]) {
+        await pressFire(page);
+      } else {
+        const pitch =
+          (gameplay.interactives.min_pitch_degrees[speakerIndex]
+            + gameplay.interactives.max_pitch_degrees[speakerIndex]) / 2;
+        await queuePlayInput(page, [{
+          kind: "aim",
+          yaw_delta: gameplay.interactives.yaw_degrees[speakerIndex] - gameplay.aim.yaw_degrees,
+          pitch_delta: pitch - gameplay.aim.pitch_degrees,
+        }]);
+      }
+    }
+    await page.waitForTimeout(150);
+  }
+  expect((await playGameplay(page)).gameplay.mode).toBe("dialogue");
+
+  // The dialogue box shows Wonk's recovered opening line: ledger slot 144
+  // (`wonk` phase 0, node n0-p0), drawn through the original bitmap font.
+  const dialogueBox = page.locator("[data-play-dialogue]");
+  await expect(dialogueBox).toBeVisible();
+  const speechLine = page.locator("[data-play-dialogue-speech] canvas").first();
+  await expect(speechLine).toHaveAttribute("data-key", "dialogue-line-144");
+  await expect(speechLine).toHaveAttribute("data-slot", "144");
+  const inkedPixels = await speechLine.evaluate((element) => {
+    const lineCanvas = element as HTMLCanvasElement;
+    const context = lineCanvas.getContext("2d")!;
+    const pixels = context.getImageData(0, 0, lineCanvas.width, lineCanvas.height).data;
+    let inked = 0;
+    for (let index = 3; index < pixels.length; index += 4) {
+      if (pixels[index] > 0) inked += 1;
+    }
+    return inked;
+  });
+  expect(inkedPixels, "the recovered glyphs actually draw").toBeGreaterThan(100);
+  await page.locator(".play-frame").screenshot({ path: testInfo.outputPath("play-l1-wonk-dialogue.png") });
+
+  // Choice selection advances the recovered graph: n0-p0 -> n1-p1 (slot 146).
+  await page.locator('[data-play-choice="0"]').click();
+  await expect(page.locator("[data-play-dialogue-speech] canvas").first())
+    .toHaveAttribute("data-slot", "146", { timeout: 15_000 });
+});
+
 test("WebGPU whole-level scope on the public level page keeps flight seamless", async ({ page, browserErrors: _browserErrors }, testInfo) => {
   test.setTimeout(120_000);
   const { stage } = await openLevel(page, twoRoomLevel);

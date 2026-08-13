@@ -150,9 +150,10 @@ impl crate::App {
             let Some(live) = live.as_mut() else {
                 continue;
             };
-            // The recovered runtime poses characters and enemies at a fixed
-            // animation frame; the composed loop is museum presentation.
-            // Holding source time at the assembly phase freezes the pose.
+            // The recovered runtime poses characters at their fixed record
+            // frame and enemies through the stance/death pose clock the frame
+            // extraction derives; the composed loop is museum presentation.
+            // Source time is world time plus phase, so the phase pins it.
             let base = game
                 .base_phase_offsets_ms
                 .get(index)
@@ -163,6 +164,7 @@ impl crate::App {
                 if game.primitive_slots.get(index).copied().flatten() == game.active_slot {
                     if let Some(enemy) = frame.enemies.get(enemy_index) {
                         live.placement.translation = enemy.position;
+                        live.phase_offset_ms = enemy.pose_time_ms - world_time_ms;
                     }
                 }
             }
@@ -397,9 +399,10 @@ impl ModernGame {
             .map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
-    /// The active dialogue as ledger keys/slots plus recovered glyph runs
-    /// (font 0, the dialogue speech font; the page draws selected/unselected
-    /// choices from the same runs).
+    /// The active dialogue as ledger keys/slots plus recovered glyph runs:
+    /// speech through font 0 and choices through font 1, the recovered
+    /// speech/unselected-option faces (`drawDialogueTitle` /
+    /// `drawDialogueOptions`).
     pub fn dialogue_json(&self) -> Result<String, JsValue> {
         let session = self.session.borrow();
         let view = session
@@ -432,7 +435,7 @@ impl ModernGame {
                 choices: view
                     .choices
                     .iter()
-                    .map(|choice| dialogue_line(&self.data_pack, 0, "", choice.text.as_str()))
+                    .map(|choice| dialogue_line(&self.data_pack, 1, "", choice.text.as_str()))
                     .collect(),
             },
         };

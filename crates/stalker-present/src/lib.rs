@@ -110,13 +110,96 @@ pub struct RenderSnapshot {
 }
 
 /// One enemy of the active section as the resident level renderer must draw
-/// it this frame: the live interpolated position and whether the recovered
-/// runtime draws it at all (spawn-connection gating plus defeat, keeping the
-/// 500 ms death window visible).
+/// it this frame: the live interpolated position, whether the recovered
+/// runtime draws it at all (spawn-connection gating -- defeated enemies
+/// remain as corpses, as the original keeps them), and the recovered
+/// character-animation frame to pose `pers.m3g` at.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EnemyFrame {
     pub position: [f32; 3],
     pub visible: bool,
+    /// The recovered `Scene.animate` frame for this enemy's composed
+    /// character group (`animateEnemyMovement` / `animateEnemyDeath`):
+    /// stance-window interpolation across the movement cycle, the death fall
+    /// during the 500 ms window, and the frame-2000 corpse hold after it.
+    pub pose_time_ms: f32,
+}
+
+/// `stanceAnimationWindow(byte)`: the recovered per-stance animation window
+/// of the shared `pers.m3g` timeline.
+fn stance_animation_window(stance: i8) -> (i32, i32) {
+    match stance {
+        0 => (300, 500),
+        1 => (900, 1100),
+        2 => (0, 200),
+        3 => (1200, 1400),
+        4 => (600, 800),
+        _ => (0, 0),
+    }
+}
+
+/// The recovered pose clock of one enemy, derived statelessly from the
+/// engine's public gameplay state with the original's integer arithmetic.
+fn enemy_pose_time_ms(gameplay: &stalker_engine::GameplayState, index: usize) -> f32 {
+    let now = gameplay.simulation_time_millis as i32;
+    let stance = gameplay.enemies.direction.get(index).copied().unwrap_or(-1);
+    let dying = gameplay.enemies.dying == index as i8;
+    let defeated = gameplay
+        .defeated
+        .get(gameplay.current_section)
+        .and_then(|section| section.get(index))
+        .copied()
+        .unwrap_or(false);
+    if defeated || dying {
+        // `animateEnemyDeath`: the fall interpolates to frame 2000 across the
+        // 500 ms window; past it the corpse holds the final frame.
+        if !dying {
+            return 2000.0;
+        }
+        let (start, end) = match stance {
+            0 | 4 => (1500, 2000),
+            1..=3 => (1700, 2000),
+            _ => (0, 0),
+        };
+        let elapsed = (500
+            - (gameplay
+                .enemies
+                .death_ends_at_millis
+                .get(index)
+                .copied()
+                .unwrap_or(0)
+                - now))
+            .clamp(0, 500);
+        return (start + (end - start) * elapsed / 500) as f32;
+    }
+    let (start, end) = stance_animation_window(stance);
+    if stance < 0 {
+        // Between stances the original leaves the last animated frame, which
+        // the retreat interpolation ends at the window start.
+        return start as f32;
+    }
+    let cycle = gameplay.enemies.movement_cycle_millis;
+    let elapsed = cycle
+        - (gameplay
+            .enemies
+            .cycle_ends_at_millis
+            .get(index)
+            .copied()
+            .unwrap_or(0)
+            - now);
+    let half = cycle / 2;
+    if elapsed > half - 750 && elapsed < half + 750 {
+        return end as f32;
+    }
+    let span = half - 750;
+    if span <= 0 || elapsed > cycle {
+        return start as f32;
+    }
+    if elapsed <= span {
+        return (start + (end - start) * elapsed.max(0) / span) as f32;
+    }
+    let remaining = cycle - elapsed;
+    (start + (end - start) * remaining.max(0) / span) as f32
 }
 
 /// The dynamic gameplay state a resident level renderer needs each frame,
@@ -230,14 +313,11 @@ impl Presentation {
     pub fn extract_game_frame(snapshot: &GameSnapshot) -> Option<GameFrame> {
         let gameplay = snapshot.gameplay.as_ref()?;
         let section_index = gameplay.current_section;
-        let defeated = gameplay.defeated.get(section_index);
         let enemies = (0..gameplay.enemies.count)
             .map(|index| {
-                let defeated = defeated
-                    .and_then(|section| section.get(index))
-                    .copied()
-                    .unwrap_or(false);
-                let dying = gameplay.enemies.dying == index as i8;
+                // Spawn-connection gating only: defeated enemies remain as
+                // corpses at the recovered death-end frame, as the original
+                // keeps them.
                 let spawned = gameplay
                     .enemies
                     .visible
@@ -251,7 +331,8 @@ impl Presentation {
                         .get(index)
                         .copied()
                         .unwrap_or([0.0; 3]),
-                    visible: spawned && (!defeated || dying),
+                    visible: spawned,
+                    pose_time_ms: enemy_pose_time_ms(gameplay, index),
                 }
             })
             .collect();
@@ -480,7 +561,7 @@ mod tests {
         assert_eq!(frame.mode, PlayMode::Playing);
         // Enemy 0: spawned and alive -> drawn at its live position.
         // Enemy 1: spawn-connection gated -> hidden.
-        // Enemy 2: defeated but inside its death window (dying) -> still drawn.
+        // Enemy 2: defeated and dying -> drawn falling.
         assert_eq!(
             frame
                 .enemies
@@ -491,6 +572,13 @@ mod tests {
         );
         assert_eq!(frame.enemies[0].position, [1.0, 0.0, 2.0]);
 
+        // Recovered poses: enemy 0 (stance 2, cycle expiring at t=0 with the
+        // clock at 1250 -> past the cycle) idles at its window start; enemy 2
+        // is mid-death-fall (stance 2 -> 1700..2000 over 500 ms, elapsed
+        // clamps to the full window with the deadline in the past -> 2000).
+        assert_eq!(frame.enemies[0].pose_time_ms, 0.0);
+        assert_eq!(frame.enemies[2].pose_time_ms, 2_000.0);
+
         let mut fallen = slice_snapshot();
         fallen.gameplay.as_mut().unwrap().enemies.dying = -1;
         let frame = Presentation::extract_game_frame(&fallen).unwrap();
@@ -500,9 +588,34 @@ mod tests {
                 .iter()
                 .map(|enemy| enemy.visible)
                 .collect::<Vec<_>>(),
-            [true, false, false],
-            "a defeated enemy past its death window is no longer drawn"
+            [true, false, true],
+            "a defeated enemy past its death window remains as a corpse"
         );
+        assert_eq!(
+            frame.enemies[2].pose_time_ms, 2_000.0,
+            "the corpse holds the recovered death-end frame"
+        );
+
+        // Mid-cycle movement poses: a live enemy inside the damage window
+        // holds the stance window's end frame; on the approach it
+        // interpolates with the original integer arithmetic.
+        let mut moving = slice_snapshot();
+        {
+            let gameplay = moving.gameplay.as_mut().unwrap();
+            // stance 3 -> window (1200, 1400); cycle 2000, half 1000.
+            gameplay.enemies.direction[0] = 3;
+            // elapsed = 2000 - (ends_at - now) = 1000 -> damage window.
+            gameplay.enemies.cycle_ends_at_millis[0] = 2_250;
+        }
+        let frame = Presentation::extract_game_frame(&moving).unwrap();
+        assert_eq!(frame.enemies[0].pose_time_ms, 1_400.0);
+        {
+            let gameplay = moving.gameplay.as_mut().unwrap();
+            // elapsed = 125 of the 250 approach span -> halfway through.
+            gameplay.enemies.cycle_ends_at_millis[0] = 3_125;
+        }
+        let frame = Presentation::extract_game_frame(&moving).unwrap();
+        assert_eq!(frame.enemies[0].pose_time_ms, 1_300.0);
     }
 
     #[test]
