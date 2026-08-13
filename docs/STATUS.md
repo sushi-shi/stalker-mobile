@@ -4,6 +4,27 @@ Last updated: 2026-08-13
 
 ## Completed
 
+- Closed Layer 2.5: the canonical tree now matches the N70 bytecode's
+  numeric shape (2026-08-13). `just java-numeric-shape-check` reports 402
+  methods across 35 classes with 0 ambiguous, 18 reviewed reordered, and 0
+  different-arithmetic methods, and runs inside `just check` via
+  `java-check`. The seven ambiguous entries were arity-only overload pairs,
+  resolved by reviewed pairings in
+  `java/reconstruction/mappings/m3g-n70/numeric-shape-resolutions.toml`; the
+  validator now compares the named body and fails if a delegating adapter
+  grows numeric opcodes (negative-tested). Hand-reviewing the 18 reordered
+  methods surfaced one real defect the multiset acceptance had hidden:
+  `World.animateSublevelConnection` computed `(base + aimYaw) + delta` where
+  the bytecode computes `base + (aimYaw + delta)` — float addition is not
+  associative, so camera yaw sat one ULP off during the first 500 ms of
+  every sublevel transition, invisible to the oracles because both sides ran
+  recovered code. Canonical Java and the transliteration now restore the
+  original grouping with bit-exact guards on both sides (0x423c51ec vs
+  0x423c51eb, verified to fail against the unfixed source). Remaining
+  recorded leftover: per-basic-block ordering verification (advanceDialogue
+  was reviewed at pattern level); detail and classification tables in
+  `docs/PORT_PROGRESS.md`.
+
 - Converted every recovered N70 dialogue into the DSL with per-branch live
   oracle verification (2026-08-13). All 18 conversations (44 phases) live as
   DSL data in `crates/stalker-content/dialogues/n70/`, installed
@@ -1765,8 +1786,9 @@ Last updated: 2026-08-13
 
 ## Next
 
-**TODO (Layer 2.5): the canonical tree does not yet match the bytecode
-arithmetically.** Naming completeness and literal accounting do not imply that
+**Layer 2.5 is closed (2026-08-13): the canonical tree matches the
+bytecode's numeric shape.** Naming completeness and literal accounting do
+not imply that
 the recovered source computes what the original computed. A reconstruction can
 type-check, compile, pass every existing gate, and still be wrong.
 
@@ -1788,21 +1810,21 @@ original class files. Those opcodes survive renaming, constant substitution, and
 enum introduction, but not a lost widening. Current state:
 
 ```
-compared 394 methods across 35 classes; 7 ambiguous, 18 reordered, 5 with different arithmetic
+compared 402 methods across 35 classes; 0 ambiguous, 18 reordered (all reviewed), 0 with different arithmetic
 ```
 
-The five outstanding differences are `World.updateCameraAndEndingCutscene`
-(missing `fsub`×2, `i2f`×3 — the same lost-widening class),
-`ItemCarousel.drawItems` (missing `iadd`×10), `BitmapFont.
-drawGlyphRangeWithDecimalPoint` (`iadd`×1), `Hud.drawOpeningNarrative`
-(`isub`×1), and `PlatformUtil.findSineIndex` (`fcmpl` → `fcmpg`, NaN-only). The
-18 "reordered" methods have identical arithmetic in a different order, which is
-what an if/else swap or a reversed comparison looks like, and are recorded rather
-than failed. The check is intentionally **not** in `just check` until it is
-green. Detail and leftover work: `docs/PORT_PROGRESS.md`.
+The check runs inside `just check` via `java-check`. The five formerly
+different-arithmetic methods are fixed and guarded, the seven ambiguous
+entries were arity-only overload pairs resolved by reviewed pairings (the
+validator now compares the named body and fails if a delegating adapter
+grows numeric opcodes), and the reordered review caught and fixed the
+`World.animateSublevelConnection` float-grouping defect with bit-exact
+guards on both the Java and Rust sides. Remaining recorded leftover:
+per-basic-block ordering verification. Classification tables and detail:
+`docs/PORT_PROGRESS.md`.
 
-This blocks transliterating `GameState`/`World` for the Rust port, since that
-work takes the canonical tree as its specification.
+Transliterating `GameState`/`World` is no longer blocked on arithmetic
+trust.
 
 **TODO (Layer 3): execute the recovered N70 code paths, not just load them.**
 Layer 2 is finished - every literal and local in the canonical tree is named or
