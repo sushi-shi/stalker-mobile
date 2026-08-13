@@ -9,4 +9,5 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 stalker-content = { path = "../stalker-content" }
 stalker-present = { path = "../stalker-present" }
+stalker-scene = { path = "../stalker-scene" }
 
