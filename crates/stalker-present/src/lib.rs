@@ -4,8 +4,10 @@
 //! [`RenderSnapshot`] into platform events and `stalker-gpu` draw calls.
 
 pub mod camera;
+pub mod hud;
 pub mod level;
 pub mod pack;
+pub mod screens;
 pub mod sprites;
 pub mod surface;
 pub mod text;

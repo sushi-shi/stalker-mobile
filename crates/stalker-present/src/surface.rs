@@ -199,10 +199,10 @@ impl Surface {
         // Straight-alpha source-over, matching the platform image compositor.
         let alpha = source[3] as u32;
         let inverse = 255 - alpha;
-        for channel in 0..3 {
+        for (channel, &value) in source.iter().enumerate().take(3) {
             let destination = self.rgba[offset + channel] as u32;
             self.rgba[offset + channel] =
-                ((source[channel] as u32 * alpha + destination * inverse) / 255) as u8;
+                ((value as u32 * alpha + destination * inverse) / 255) as u8;
         }
         let destination_alpha = self.rgba[offset + 3] as u32;
         self.rgba[offset + 3] = (alpha + destination_alpha * inverse / 255) as u8;

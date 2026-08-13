@@ -1,0 +1,1063 @@
+//! The recovered in-game presentation (`Hud`), drawn on the shared surface.
+//!
+//! Every coordinate, color, and timing rule follows the reviewed named Java
+//! with N70 bytecode as authority. State the engine deliberately does not
+//! simulate — the muzzle-flash pending latch, the 500 ms damage-overlay
+//! window, the money notification — is reconstructed here from the engine's
+//! public events and snapshots ([`HudState::observe`]); everything else reads
+//! the `GameplayState` fields directly.
+//!
+//! Known approximations (documented, not hidden):
+//! - The money notification originally expires after `framesPerSecond` paint
+//!   frames (~1 s at the device rate); here it expires after 1000 ms of wall
+//!   time.
+//! - The radio-speaker auto-scroll ticks per rendered frame, as the original
+//!   ticks per paint.
+//! - `World.thirdPersonTransitionActive` (map-arrival cutscenes) has no
+//!   engine-side state yet; the weapon/reticle layer is always drawn.
+
+use stalker_engine::locations::{location_name, MAP_LOCATION_ORDER};
+use stalker_engine::{GameEvent, GameSnapshot, GameplayState, PlayMode};
+use stalker_scene::LevelMap;
+
+use crate::pack::ChromePack;
+use crate::sprites::{
+    composite_height, composite_id, composite_part_bounds, composite_width, draw_composite,
+    draw_sprite, sprite_id,
+};
+use crate::surface::Surface;
+use crate::text::{
+    draw_text, draw_unsigned_integer, draw_wrapped_text, key_slot, measure_text_with_cell_spacing,
+    wrap_text,
+};
+use crate::{FAITHFUL_LOGICAL_HEIGHT as HEIGHT_U32, FAITHFUL_LOGICAL_WIDTH as WIDTH_U32};
+
+const WIDTH: i32 = WIDTH_U32 as i32;
+const HEIGHT: i32 = HEIGHT_U32 as i32;
+
+/// The ledger text ids the HUD draws (`TextId`).
+pub mod text_id {
+    pub const LEFT_SOFT_MENU: usize = 1;
+    pub const MAP: usize = 38;
+    pub const LOADING: usize = 41;
+    pub const MONEY_SYMBOL: usize = 66;
+    pub const TO_BE: usize = 368;
+    pub const CONTINUED: usize = 369;
+    pub const YOU_ARE_KILLED: usize = 370;
+    pub const SKIP: usize = 371;
+    pub const AMMO_SEPARATOR: usize = 377;
+    pub const PERIMETER_IS_LEFT_BEHIND: usize = 378;
+    pub const PLACE_OF_ACCIDENT: usize = 385;
+    pub const CAMP: usize = 386;
+    pub const RADIO_NAME: usize = 387;
+    pub const RADIO_SOFT: usize = 388;
+    pub const WEAPON_TOGGLE: usize = 389;
+    pub const MAP_CONFIRM: usize = 390;
+}
+
+/// `Hud.dialogueOptionsTopY` / `dialogueOptionsBottomY`.
+const DIALOGUE_OPTIONS_TOP_Y: i32 = HEIGHT / 2 + 6;
+const DIALOGUE_OPTIONS_BOTTOM_Y: i32 = DIALOGUE_OPTIONS_TOP_Y + 66;
+/// `Hud.mapLabelWidth`.
+const MAP_LABEL_WIDTH: i32 = WIDTH / 2;
+
+/// `dialogueSpeakerTextId`: speaker/trigger code to the name ledger slot.
+pub fn speaker_text_id(code: i16) -> Option<usize> {
+    Some(match code {
+        4 => 340,  // wonk
+        5 => 339,  // fence
+        6 => 337,  // rusty
+        7 => 338,  // galosh
+        8 => 343,  // mole
+        9 => 345,  // parent
+        10 => 344, // muzzle
+        11 => 348, // gutalin
+        12 => 350, // hose
+        13 => 349, // belomor
+        14 => 351, // kainazovskiy
+        15 => 342, // coward
+        16 => 341, // whistler
+        17 => 347, // manikovskiy
+        18 => 346, // cap
+        19 => 352, // kobold
+        20 => 353, // ghost
+        21 => 387, // radio
+        _ => return None,
+    })
+}
+
+/// The engine's dialogue speakers are entity names; the recovered HUD needs
+/// the same ledger slots `currentDialogueSpeakerTextId` selects.
+pub fn speaker_name_text_id(name: &str) -> Option<usize> {
+    Some(match name {
+        "wonk" => 340,
+        "fence" => 339,
+        "rusty" => 337,
+        "galosh" => 338,
+        "mole" => 343,
+        "parent" => 345,
+        "muzzle" => 344,
+        "gutalin" => 348,
+        "hose" => 350,
+        "belomor" => 349,
+        "kainazovskiy" => 351,
+        "coward" => 342,
+        "whistler" => 341,
+        "manikovskiy" => 347,
+        "cap" => 346,
+        "kobold" => 352,
+        "ghost" => 353,
+        "radio" => 387,
+        _ => return None,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Stateless derivations from the engine's public gameplay state.
+// ---------------------------------------------------------------------------
+
+/// `World.findNearbyDialogueTrigger()`, evaluated statelessly: the first
+/// interactive inside the aim window with a live trigger code.
+pub fn nearby_dialogue_trigger(gameplay: &GameplayState) -> Option<usize> {
+    let codes = gameplay
+        .interactive_trigger_codes
+        .get(gameplay.current_section)?;
+    codes.iter().enumerate().find_map(|(index, code)| {
+        (gameplay.interactives.inside_aim.get(index).copied() == Some(true) && *code != 0)
+            .then_some(index)
+    })
+}
+
+/// `World.findNearbyUsableSublevelConnection()`, evaluated statelessly.
+pub fn nearby_usable_connection(
+    gameplay: &GameplayState,
+    map: &LevelMap,
+    inventory_has: &dyn Fn(i16) -> bool,
+) -> bool {
+    let Some(section) = map
+        .sections
+        .iter()
+        .find(|section| section.index == gameplay.current_section)
+    else {
+        return false;
+    };
+    section
+        .viewpoints
+        .iter()
+        .enumerate()
+        .any(|(index, viewpoint)| {
+            index as i8 != gameplay.current_connection
+                && gameplay.connections.inside_aim.get(index).copied() == Some(true)
+                && (gameplay.connections.needs_no_item.get(index).copied() == Some(true)
+                    || viewpoint
+                        .transition_index
+                        .is_some_and(|required| inventory_has(i16::from(required))))
+        })
+}
+
+/// `Hud.interactionLockVisible` as `updateNearbyConnections` computes it: the
+/// last inside-aim connection decides, gated on the cleared/no-enemies rule.
+pub fn interaction_lock_visible(gameplay: &GameplayState) -> bool {
+    let cleared = gameplay
+        .cleared_by_location
+        .get(gameplay.current_location.max(0) as usize)
+        .and_then(|sections| sections.get(gameplay.current_section))
+        .copied()
+        .unwrap_or(false);
+    if !cleared && gameplay.enemies.visible_undefeated != 0 {
+        return false;
+    }
+    let mut lock = false;
+    for (index, inside) in gameplay.connections.inside_aim.iter().enumerate() {
+        if *inside {
+            lock = !gameplay
+                .connections
+                .needs_no_item
+                .get(index)
+                .copied()
+                .unwrap_or(true);
+        }
+    }
+    lock
+}
+
+/// `World.targetLockIconVisible`: hidden only during an active death fall.
+pub fn target_lock_icon_visible(gameplay: &GameplayState) -> bool {
+    gameplay.enemies.dying < 0
+}
+
+/// `World.isActiveEnemyOnRight()`.
+pub fn is_active_enemy_on_right(gameplay: &GameplayState) -> bool {
+    let active = gameplay.enemies.active;
+    active >= 0
+        && gameplay
+            .enemies
+            .yaw_degrees
+            .get(active as usize)
+            .copied()
+            .unwrap_or(0.0)
+            - gameplay.aim.yaw_degrees
+            >= 0.0
+}
+
+// ---------------------------------------------------------------------------
+// Presentation-only latches (`Hud`/`GameState` statics the engine does not
+// simulate), reconstructed from public events and snapshots.
+// ---------------------------------------------------------------------------
+
+/// Dialogue-screen presentation state (`Hud`'s dialogue statics plus the
+/// selection that lives in `GameState.selectedDialogueChoice`).
+#[derive(Debug, Clone, Default)]
+pub struct DialogueChromeState {
+    /// Selected option (`GameState.selectedDialogueChoice`), reset on node
+    /// entry; moved by the host's up/down input.
+    pub selected: usize,
+    node_key: String,
+    title_scroll_started_at: i64,
+    title_scroll_offset: i32,
+    title_last_step_at: i32,
+    title_draw_y: i32,
+    options_scroll_offset: i32,
+    overflow_latched: bool,
+    previous_selected: usize,
+    auto_scroll_ticks: i32,
+}
+
+impl DialogueChromeState {
+    fn reset(&mut self, node_key: String, wall_now: i64) {
+        *self = Self {
+            node_key,
+            title_scroll_started_at: wall_now,
+            ..Self::default()
+        };
+    }
+}
+
+/// The `Hud` statics the engine treats as presentation.
+#[derive(Debug, Clone, Default)]
+pub struct HudState {
+    pub damage_overlay_active: bool,
+    pub damage_overlay_until: i32,
+    recoil_active: bool,
+    recoil_started_at: i32,
+    muzzle_flash_pending: bool,
+    /// `(amount, shown_at_wall_ms)`.
+    money_notification: Option<(i32, i64)>,
+    last_money: Option<i32>,
+    pub dialogue: DialogueChromeState,
+}
+
+impl HudState {
+    /// Folds one frame's engine events and snapshot into the recovered
+    /// presentation latches. Call once per advanced frame, before rendering.
+    pub fn observe(&mut self, events: &[GameEvent], snapshot: &GameSnapshot, wall_now: i64) {
+        let Some(gameplay) = snapshot.gameplay.as_ref() else {
+            return;
+        };
+        let sim = gameplay.simulation_time_millis as i32;
+        for event in events {
+            match event {
+                // `fireWeapon`: muzzleFlashPending + weaponRecoil* in one
+                // write.
+                GameEvent::Fired => {
+                    self.muzzle_flash_pending = true;
+                    self.recoil_active = true;
+                    self.recoil_started_at = sim;
+                }
+                // `applyDamage`: the 500 ms overlay window on the frozen-able
+                // simulation clock.
+                GameEvent::PlayerDamaged { .. } => {
+                    self.damage_overlay_active = true;
+                    self.damage_overlay_until = sim + 500;
+                }
+                _ => {}
+            }
+        }
+        // `updateWeaponRecoilCamera`'s 200 ms release.
+        if self.recoil_active && sim - self.recoil_started_at > 200 {
+            self.recoil_active = false;
+        }
+        // Money pickups notify (`startMoneyNotification`); other money flows
+        // (dialogue rewards, trade) never run in Playing mode.
+        if let Some(last) = self.last_money {
+            let delta = snapshot.money - last;
+            if delta > 0 && gameplay.mode == PlayMode::Playing {
+                self.money_notification = Some((delta, wall_now));
+            }
+        }
+        self.last_money = Some(snapshot.money);
+        if let Some((_, shown_at)) = self.money_notification {
+            if wall_now - shown_at > 1_000 {
+                self.money_notification = None;
+            }
+        }
+        // Dialogue node changes reset the selection and both scroll clocks
+        // (`initializeDialogueTextCache` + `resetDialogueTitleScroll`).
+        match snapshot.active_dialogue.as_ref() {
+            Some(view) => {
+                let node_key = format!("{}#{}", view.phase, view.node.as_str());
+                if self.dialogue.node_key != node_key {
+                    self.dialogue.reset(node_key, wall_now);
+                }
+            }
+            None => {
+                if !self.dialogue.node_key.is_empty() {
+                    self.dialogue = DialogueChromeState::default();
+                }
+            }
+        }
+    }
+}
+
+/// Everything one chrome frame reads.
+pub struct ChromeFrame<'a> {
+    pub snapshot: &'a GameSnapshot,
+    /// The loaded level map, for the usable-connection reticle rule.
+    pub level_map: Option<&'a LevelMap>,
+    /// Wall-clock milliseconds (`System.currentTimeMillis` flows).
+    pub wall_now: i64,
+}
+
+impl<'a> ChromeFrame<'a> {
+    fn inventory_has(&self, raw: i16) -> bool {
+        self.snapshot
+            .inventory
+            .get(&stalker_engine::items::item_name(raw))
+            .copied()
+            .unwrap_or(0)
+            > 0
+    }
+}
+
+/// `Hud.render()`: the per-mode dispatch. Draws one frame of recovered chrome
+/// onto `surface` (call [`Surface::begin_frame`] first).
+pub fn render_hud(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    frame: &ChromeFrame<'_>,
+    state: &mut HudState,
+) {
+    let Some(gameplay) = frame.snapshot.gameplay.as_ref() else {
+        return;
+    };
+    match gameplay.mode {
+        PlayMode::LoadLocation | PlayMode::FinalizeSublevelConnection | PlayMode::LoadRequested => {
+            draw_loading_screen(surface, pack);
+        }
+        _ if frame.snapshot.flags.contains("ending-cutscene-active") => {}
+        PlayMode::Ending => draw_to_be_continued(surface, pack),
+        PlayMode::Death => draw_death_screen(surface, pack),
+        PlayMode::WorldMap => draw_world_map(surface, pack, frame, gameplay),
+        PlayMode::Dialogue => draw_dialogue_screen(surface, pack, frame, gameplay, state),
+        PlayMode::Playing | PlayMode::SublevelConnection => {
+            if gameplay.player.zoom_active {
+                draw_aim_reticle(surface, pack, gameplay, 2);
+            } else {
+                draw_weapon_and_muzzle_flash(surface, pack, gameplay, state);
+                let trigger = nearby_dialogue_trigger(gameplay);
+                let connection = frame.level_map.is_some_and(|map| {
+                    nearby_usable_connection(gameplay, map, &|raw| frame.inventory_has(raw))
+                });
+                if trigger.is_some() || connection {
+                    draw_aim_reticle(surface, pack, gameplay, 0);
+                } else if interaction_lock_visible(gameplay) {
+                    draw_interaction_lock(surface, pack, gameplay);
+                } else {
+                    draw_aim_reticle(surface, pack, gameplay, 1);
+                }
+            }
+            draw_bottom_hud(surface, pack, frame, gameplay);
+            draw_health_and_damage_overlay(surface, pack, gameplay, state);
+            if gameplay.player.anti_radiation_active {
+                draw_radiation_bar(surface, pack, gameplay);
+            }
+            if let Some((amount, _)) = state.money_notification {
+                draw_money_notification(surface, pack, amount);
+            }
+        }
+    }
+}
+
+/// `drawWeaponAndMuzzleFlash(byte)`.
+fn draw_weapon_and_muzzle_flash(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    gameplay: &GameplayState,
+    state: &mut HudState,
+) {
+    let slot = gameplay.player.current_weapon_slot.max(0) as usize;
+    let Some(sprite) = pack.weapons.get(slot) else {
+        return;
+    };
+    let sim = gameplay.simulation_time_millis as i32;
+    let base = (HEIGHT - composite_height(pack, composite_id::WEAPON_READOUT)) + 10;
+    let x = WIDTH - sprite.width as i32;
+    let mut y = base - sprite.height as i32;
+    if state.recoil_active || state.muzzle_flash_pending {
+        let (dx, dy) = match gameplay.player.current_weapon_slot {
+            1 => (25, 10), // AK-47
+            2 => (10, 25), // Groza OC-14
+            3 => (10, 20), // Enfield L85S
+            _ => (0, 0),
+        };
+        surface.draw_image(
+            &pack.muzzle_flash,
+            (x + dx) - (pack.muzzle_flash.width as i32 >> 1),
+            (y + dy) - (pack.muzzle_flash.height as i32 >> 1),
+            0,
+        );
+        state.muzzle_flash_pending = false;
+    }
+    if gameplay.player.reload_animation_active {
+        let elapsed = sim - gameplay.player.reload_started_at_millis;
+        let duration = 1_000;
+        if elapsed <= duration {
+            y = if elapsed <= duration / 2 {
+                y + (((base - sprite.height as i32) * elapsed) / duration)
+            } else {
+                base - ((sprite.height as i32 * elapsed) / duration)
+            };
+        }
+    }
+    if gameplay.player.switch_animation_active {
+        let elapsed = sim - gameplay.player.switch_started_at_millis;
+        let duration = 1_000;
+        if elapsed <= duration {
+            if elapsed <= duration / 2 {
+                let previous_slot = gameplay.player.previous_weapon_slot.max(0) as usize;
+                if let Some(previous) = pack.weapons.get(previous_slot) {
+                    surface.draw_image(
+                        previous,
+                        WIDTH - previous.width as i32,
+                        (base - previous.height as i32)
+                            + ((((base - previous.height as i32) - 10) * elapsed) / duration),
+                        0,
+                    );
+                }
+                return;
+            }
+            y = base - ((sprite.height as i32 * elapsed) / duration);
+        }
+    }
+    surface.draw_image(sprite, x, y, 0);
+}
+
+/// `drawAimReticleAndTargetName(byte)`.
+fn draw_aim_reticle(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    gameplay: &GameplayState,
+    reticle: usize,
+) {
+    let Some(sprite) = pack.reticles.get(reticle) else {
+        return;
+    };
+    let x = (WIDTH / 2) - (sprite.width as i32 / 2);
+    let y = (HEIGHT / 2) - (sprite.height as i32 / 2);
+    surface.draw_image(sprite, x, y, 0);
+    if reticle != 0 {
+        return;
+    }
+    let Some(trigger) = nearby_dialogue_trigger(gameplay) else {
+        return;
+    };
+    let code = gameplay
+        .interactive_trigger_codes
+        .get(gameplay.current_section)
+        .and_then(|codes| codes.get(trigger))
+        .copied()
+        .unwrap_or(0);
+    let Some(name_id) = speaker_text_id(code) else {
+        return;
+    };
+    let font = pack.font(0);
+    let width = measure_text_with_cell_spacing(&pack.data.text, font, name_id);
+    draw_text(
+        surface,
+        &pack.data.text,
+        font,
+        name_id,
+        ((WIDTH / 2) - (width / 2)) + 5,
+        y - font.height(),
+        0,
+    );
+}
+
+/// `drawInteractionLock()`.
+fn draw_interaction_lock(surface: &mut Surface, pack: &ChromePack, gameplay: &GameplayState) {
+    if target_lock_icon_visible(gameplay) {
+        surface.draw_image(
+            &pack.lock,
+            (WIDTH / 2) - (pack.lock.width as i32 / 2),
+            (HEIGHT / 2) - (pack.lock.height as i32 / 2),
+            0,
+        );
+    }
+}
+
+/// `drawSoftKeys(int, int, int, boolean)`.
+pub fn draw_soft_keys(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    gameplay: &GameplayState,
+    left: i32,
+    right: i32,
+    center_text: i32,
+    draw_center: bool,
+) {
+    let bar_width = composite_width(pack, composite_id::SOFT_KEY_BAR);
+    let bar_height = composite_height(pack, composite_id::SOFT_KEY_BAR);
+    let in_connection = gameplay.mode == PlayMode::SublevelConnection;
+    if left == 1 {
+        let (x, y) = if draw_center {
+            (bar_width / 4, (HEIGHT - bar_height) + 1)
+        } else {
+            draw_composite(surface, pack, composite_id::SOFT_KEY_BAR, 0, 0);
+            (bar_width / 4, (HEIGHT - bar_height) + 2)
+        };
+        if center_text != -1 {
+            let font = if in_connection { 1 } else { 0 };
+            draw_text(
+                surface,
+                &pack.data.text,
+                pack.font(font),
+                center_text.max(0) as usize,
+                x,
+                y,
+                0,
+            );
+        }
+        return;
+    }
+    if right == 1 {
+        let (x, y) = if draw_center {
+            (WIDTH - ((3 * bar_width) / 4), (HEIGHT - bar_height) + 1)
+        } else {
+            draw_composite(surface, pack, composite_id::WEAPON_READOUT, 0, 0);
+            (WIDTH - ((3 * bar_width) / 4), (HEIGHT - bar_height) + 2)
+        };
+        if center_text != -1 {
+            let rifle_equipped = gameplay
+                .player
+                .equipped_item_ids_by_slot
+                .iter()
+                .any(|&item| item == 117 || item == 118 || item == 119);
+            let font = if (center_text != text_id::WEAPON_TOGGLE as i32 || rifle_equipped)
+                && !in_connection
+            {
+                0
+            } else {
+                1
+            };
+            draw_text(
+                surface,
+                &pack.data.text,
+                pack.font(font),
+                center_text.max(0) as usize,
+                x,
+                y,
+                0,
+            );
+        }
+    }
+}
+
+/// `drawBottomHud()`.
+fn draw_bottom_hud(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    frame: &ChromeFrame<'_>,
+    gameplay: &GameplayState,
+) {
+    let bar_height = composite_height(pack, composite_id::SOFT_KEY_BAR);
+    surface.set_color(0);
+    surface.fill_rect(0, HEIGHT - (bar_height >> 1), WIDTH, bar_height >> 1);
+    surface.draw_image(&pack.hud_frame, 0, 0, 0);
+    let readout_x = ((WIDTH / 2) - 36) + 7;
+    let bottom_y = HEIGHT - composite_height(pack, composite_id::BOTTOM_HUD);
+    draw_soft_keys(surface, pack, gameplay, 1, 0, 1, true);
+    let right_label = if frame.snapshot.flags.contains("radio-available") {
+        text_id::RADIO_SOFT as i32
+    } else if frame.snapshot.flags.contains("map-available") {
+        text_id::MAP as i32
+    } else {
+        text_id::WEAPON_TOGGLE as i32
+    };
+    // The original calls the left arm twice before the right arm; preserved.
+    draw_soft_keys(surface, pack, gameplay, 1, 0, 1, true);
+    draw_soft_keys(surface, pack, gameplay, 0, 1, right_label, true);
+    let font1 = pack.font(1);
+    let separator_width =
+        measure_text_with_cell_spacing(&pack.data.text, font1, text_id::AMMO_SEPARATOR);
+    let ammo = gameplay
+        .player
+        .weapon_ammo_by_slot
+        .get(gameplay.player.current_weapon_slot.max(0) as usize)
+        .copied()
+        .unwrap_or(0);
+    let ammo_x = (readout_x + 24)
+        - if ammo / 10 > 0 {
+            separator_width * 2
+        } else {
+            separator_width + 1
+        };
+    let text_y =
+        (bottom_y + (composite_height(pack, composite_id::BOTTOM_HUD) / 2)) - (font1.height() / 2);
+    draw_unsigned_integer(surface, font1, ammo, ammo_x, text_y, 0);
+    draw_text(
+        surface,
+        &pack.data.text,
+        font1,
+        text_id::AMMO_SEPARATOR,
+        readout_x + 24,
+        text_y,
+        0,
+    );
+    let magazine = match gameplay.player.current_weapon_slot {
+        0 => 12,
+        1 => 30,
+        2 => 20,
+        3 => 25,
+        _ => 0,
+    };
+    draw_unsigned_integer(
+        surface,
+        font1,
+        magazine,
+        readout_x + 24 + separator_width,
+        text_y,
+        0,
+    );
+}
+
+/// `drawHealthAndDamageOverlay(boolean)` with `showDamageFlash == false`.
+fn draw_health_and_damage_overlay(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    gameplay: &GameplayState,
+    state: &mut HudState,
+) {
+    surface.set_clip(0, 0, WIDTH, HEIGHT);
+    if state.damage_overlay_active {
+        if gameplay.simulation_time_millis as i32 >= state.damage_overlay_until {
+            state.damage_overlay_active = false;
+        }
+        let overlay = &pack.damage_overlay;
+        let y = (HEIGHT / 2) - (overlay.height as i32 / 2);
+        if gameplay.radiation_damage_active {
+            surface.draw_image(overlay, 0, y, 0);
+            surface.draw_region(
+                overlay,
+                0,
+                0,
+                overlay.width as i32,
+                overlay.height as i32,
+                2,
+                WIDTH - overlay.width as i32,
+                y,
+                0,
+            );
+        } else if is_active_enemy_on_right(gameplay) {
+            surface.draw_image(overlay, 0, y, 0);
+        } else {
+            surface.draw_region(
+                overlay,
+                0,
+                0,
+                overlay.width as i32,
+                overlay.height as i32,
+                2,
+                WIDTH - overlay.width as i32,
+                y,
+                0,
+            );
+        }
+    }
+    let maximum = gameplay.player.maximum_health.max(1);
+    let bar_width = (55 * gameplay.player.current_health) / maximum;
+    let bounds = composite_part_bounds(pack, composite_id::HEALTH_OVERLAY, 1, 0);
+    let bar_x = bounds[0] + 1;
+    let bar_y = (bounds[1] + (composite_height(pack, composite_id::HEALTH_OVERLAY) / 2)) - 1;
+    for row in 0..3 {
+        surface.set_color(if row == 1 { 15_704_963 } else { 9_251_614 });
+        surface.fill_rect(bar_x, bar_y + row, bar_width, 1);
+    }
+}
+
+/// `drawRadiationBar()`.
+fn draw_radiation_bar(surface: &mut Surface, pack: &ChromePack, gameplay: &GameplayState) {
+    let icon_x = composite_part_bounds(pack, composite_id::RADIATION_BAR, 0, 0)[0];
+    let part = composite_part_bounds(pack, composite_id::RADIATION_BAR, 1, 0);
+    let half = composite_height(pack, composite_id::RADIATION_BAR) / 2;
+    let mid_y = (part[1] + half) - 1;
+    let bar_x = part[0] + 1;
+    let bar_width = (55 * gameplay.player.anti_radiation_remaining_millis) / 20_000;
+    surface.draw_image(&pack.radiation_icon, icon_x, mid_y - (half - 1), 0);
+    for row in 0..3 {
+        surface.set_color(if row == 1 { 2_670_136 } else { 1_594_115 });
+        surface.fill_rect(bar_x, mid_y + row, bar_width, 1);
+    }
+}
+
+/// `drawMoneyNotification()` (duration approximated on the wall clock).
+fn draw_money_notification(surface: &mut Surface, pack: &ChromePack, amount: i32) {
+    // The original's `< 100` branch is dead: `< 1000` overrides it.
+    let digits = if amount >= 1_000 { 4 } else { 3 };
+    let x = WIDTH - (6 * digits);
+    let y = HEIGHT / 2;
+    let font = pack.font(0);
+    draw_unsigned_integer(surface, font, amount, x, y, 0);
+    draw_text(
+        surface,
+        &pack.data.text,
+        font,
+        text_id::MONEY_SYMBOL,
+        WIDTH - 6,
+        y,
+        0,
+    );
+}
+
+/// `drawLoadingScreen()`.
+pub fn draw_loading_screen(surface: &mut Surface, pack: &ChromePack) {
+    surface.set_color(0);
+    surface.fill_rect(0, 0, WIDTH, HEIGHT);
+    let font = pack.font(0);
+    draw_text(
+        surface,
+        &pack.data.text,
+        font,
+        text_id::LOADING,
+        (WIDTH / 2) - 20,
+        (HEIGHT / 2) - (font.height() / 2),
+        0,
+    );
+}
+
+fn font0_glyph10_width(pack: &ChromePack) -> i32 {
+    pack.font(0)
+        .glyph_width
+        .get(10)
+        .copied()
+        .map(i32::from)
+        .unwrap_or(0)
+}
+
+/// `drawDeathScreen()`.
+fn draw_death_screen(surface: &mut Surface, pack: &ChromePack) {
+    surface.set_clip(0, 0, WIDTH, HEIGHT);
+    surface.set_color(0);
+    surface.fill_rect(0, 0, WIDTH, HEIGHT);
+    draw_text(
+        surface,
+        &pack.data.text,
+        pack.font(0),
+        text_id::YOU_ARE_KILLED,
+        (WIDTH / 2) - ((font0_glyph10_width(pack) * 9) / 2),
+        HEIGHT / 2,
+        0,
+    );
+}
+
+/// `drawToBeContinuedScreen()`.
+fn draw_to_be_continued(surface: &mut Surface, pack: &ChromePack) {
+    surface.set_clip(0, 0, WIDTH, HEIGHT);
+    surface.set_color(0);
+    surface.fill_rect(0, 0, WIDTH, HEIGHT);
+    let glyph10 = font0_glyph10_width(pack);
+    let font = pack.font(0);
+    draw_text(
+        surface,
+        &pack.data.text,
+        font,
+        text_id::TO_BE,
+        ((WIDTH / 2) - ((glyph10 * 11) / 2)) - 5,
+        (HEIGHT / 2) - font.height(),
+        0,
+    );
+    draw_text(
+        surface,
+        &pack.data.text,
+        font,
+        text_id::CONTINUED,
+        ((WIDTH / 2) - ((glyph10 * 7) / 2)) - 5,
+        (HEIGHT / 2) + font.height(),
+        0,
+    );
+}
+
+/// `Hud.mapLocationPositions`: marker part bounds 4..=19 (location 16 shares
+/// part 19 with location 15, a preserved duplicate).
+fn map_location_position(pack: &ChromePack, location: i32) -> (i32, i32) {
+    let part = (location + 4).min(19);
+    let bounds = composite_part_bounds(pack, composite_id::MAP_LOCATION_MARKERS, part, 0);
+    (bounds[0], bounds[1])
+}
+
+fn location_available(snapshot: &GameSnapshot, location: i32) -> bool {
+    let name = location_name(location);
+    snapshot.unlocked_locations.contains(&name) && !snapshot.closed_locations.contains(&name)
+}
+
+/// `GameState.mapLocationTextIndex`.
+fn map_location_text_index(location: i32) -> i32 {
+    MAP_LOCATION_ORDER
+        .iter()
+        .position(|&entry| i32::from(entry) == location)
+        .map(|index| index as i32)
+        .unwrap_or(-1)
+}
+
+/// `drawWorldMap()` plus `drawMapTravelMarker()` and
+/// `drawMapLocationLabel()`.
+fn draw_world_map(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    frame: &ChromeFrame<'_>,
+    gameplay: &GameplayState,
+) {
+    surface.set_clip(0, 0, WIDTH, HEIGHT);
+    if let Some(background) = pack.image(12) {
+        surface.draw_image(background, 0, 0, 0);
+    }
+    // drawMapTravelMarker.
+    surface.set_color(65_280);
+    let (selected_x, selected_y) = map_location_position(pack, gameplay.selected_location);
+    if gameplay.travel.active {
+        let elapsed = (frame.wall_now - gameplay.travel.started_at_millis) as i32;
+        let (start_x, start_y) =
+            map_location_position(pack, i32::from(gameplay.travel.start_location));
+        let dx = selected_x - start_x;
+        let dy = selected_y - start_y;
+        let duration = (1_000 * ((dx * dx + dy * dy) as f64).sqrt() as i32) / 30;
+        if elapsed > duration || duration <= 0 {
+            surface.draw_line(selected_x, 0, selected_x, HEIGHT);
+            surface.draw_line(0, selected_y, WIDTH, selected_y);
+        } else {
+            draw_sprite(
+                surface,
+                pack,
+                sprite_id::MAP_TRAVEL_MARKER,
+                start_x + ((dx * elapsed) / duration),
+                start_y + ((dy * elapsed) / duration),
+                0,
+            );
+        }
+    }
+    surface.draw_line(selected_x, 0, selected_x, HEIGHT);
+    surface.draw_line(0, selected_y, WIDTH, selected_y);
+    for location in 0..17 {
+        if location_available(frame.snapshot, location)
+            || location == gameplay.current_location
+            || i32::from(gameplay.travel.start_location) == location
+        {
+            let repeatable = frame
+                .snapshot
+                .repeatable_locations
+                .contains(&location_name(location));
+            let marker = if repeatable || location == 0 {
+                sprite_id::MAP_MARKER_CURRENT
+            } else {
+                sprite_id::MAP_MARKER_UNVISITED
+            };
+            let (x, y) = map_location_position(pack, location);
+            draw_sprite(surface, pack, marker, x - 5, y - 5, 0);
+        }
+    }
+    // drawMapLocationLabel. The original caches the wrapped label on
+    // selection change; recomputing each frame is steady-state identical.
+    let font0 = pack.font(0);
+    let selected = gameplay.selected_location;
+    let text_index = map_location_text_index(selected) + 354;
+    let label_id = if selected == 0 {
+        Some(text_id::PLACE_OF_ACCIDENT)
+    } else if text_index >= 354 {
+        Some(text_index as usize)
+    } else if selected == 1 || selected == 6 || selected == 12 {
+        Some(text_id::CAMP)
+    } else {
+        None
+    };
+    if let Some(label_id) = label_id {
+        let lines = wrap_text(&pack.data.text, font0, label_id, MAP_LABEL_WIDTH);
+        let y = (HEIGHT - composite_height(pack, composite_id::SOFT_KEY_BAR))
+            - (font0.height() * (lines.len() as i32 + 1));
+        draw_wrapped_text(
+            surface,
+            &pack.data.text,
+            font0,
+            label_id,
+            5,
+            y,
+            0,
+            &lines,
+            0,
+            -1,
+        );
+    }
+    draw_composite(surface, pack, composite_id::WORLD_MAP, 0, 0);
+    draw_soft_keys(
+        surface,
+        pack,
+        gameplay,
+        0,
+        1,
+        text_id::MAP_CONFIRM as i32,
+        true,
+    );
+}
+
+/// `drawDialogueScreen()` with `drawDialogueTitle()` and
+/// `drawDialogueOptions()`.
+fn draw_dialogue_screen(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    frame: &ChromeFrame<'_>,
+    gameplay: &GameplayState,
+    state: &mut HudState,
+) {
+    surface.set_color(0);
+    surface.fill_rect(0, 0, WIDTH, HEIGHT);
+    let Some(view) = frame.snapshot.active_dialogue.as_ref() else {
+        return;
+    };
+    draw_composite(surface, pack, composite_id::DIALOGUE_SPEAKER_AREA, 0, -3);
+    let speaker_id = view
+        .speech
+        .last()
+        .and_then(|speech| speaker_name_text_id(speech.speaker.as_str()));
+    let mut name_y = 5;
+    if speaker_id == Some(text_id::RADIO_NAME) {
+        name_y += composite_part_bounds(pack, composite_id::DIALOGUE_PANEL, 3, 0)[3]
+            + composite_part_bounds(pack, composite_id::DIALOGUE_PANEL, 4, 0)[3]
+            + composite_part_bounds(pack, composite_id::DIALOGUE_PANEL, 5, 0)[3];
+    }
+    if let Some(speaker_id) = speaker_id {
+        draw_text(
+            surface,
+            &pack.data.text,
+            pack.font(0),
+            speaker_id,
+            15,
+            name_y,
+            0,
+        );
+    }
+    draw_soft_keys(surface, pack, gameplay, 0, 1, text_id::SKIP as i32, true);
+
+    let is_radio = speaker_id == Some(text_id::RADIO_NAME);
+    let font0 = pack.font(0);
+
+    // drawDialogueTitle: the current node's speech line, wrapped at 150 and
+    // auto-scrolled after four seconds when it overflows the 66-pixel band.
+    if let Some(title_slot) = view
+        .speech
+        .last()
+        .and_then(|speech| key_slot(speech.text.as_str()))
+    {
+        let lines = wrap_text(&pack.data.text, font0, title_slot, 150);
+        let line_height = font0.height();
+        let band_lines = 66 / line_height.max(1);
+        let total_height = line_height * lines.len() as i32;
+        let dialogue = &mut state.dialogue;
+        if lines.len() as i32 > band_lines {
+            let elapsed = (frame.wall_now - dialogue.title_scroll_started_at) as i32;
+            if elapsed >= 4_000 && elapsed - dialogue.title_last_step_at >= 200 {
+                dialogue.title_last_step_at = elapsed;
+                dialogue.title_scroll_offset += line_height / 4;
+                dialogue.title_draw_y = (12 + line_height) - dialogue.title_scroll_offset;
+                if dialogue.title_scroll_offset > total_height {
+                    dialogue.title_draw_y = 12 + line_height;
+                    dialogue.title_scroll_started_at = frame.wall_now;
+                    dialogue.title_scroll_offset = 0;
+                    dialogue.title_last_step_at = 0;
+                }
+            } else if dialogue.title_draw_y == 0 {
+                dialogue.title_draw_y = 12 + line_height;
+            }
+        } else {
+            dialogue.title_draw_y = 12 + line_height;
+        }
+        surface.set_clip(10, 12 + line_height, 150, 65);
+        draw_wrapped_text(
+            surface,
+            &pack.data.text,
+            font0,
+            title_slot,
+            10,
+            state.dialogue.title_draw_y,
+            0,
+            &lines,
+            0,
+            -1,
+        );
+    }
+
+    // drawDialogueOptions.
+    surface.set_clip(10, DIALOGUE_OPTIONS_TOP_Y, 150, 65);
+    if view.finished || view.choices.is_empty() {
+        return;
+    }
+    let dialogue = &mut state.dialogue;
+    if dialogue.selected != dialogue.previous_selected {
+        dialogue.overflow_latched = false;
+    }
+    dialogue.previous_selected = dialogue.selected;
+    let mut pen_y = DIALOGUE_OPTIONS_TOP_Y;
+    for (index, choice) in view.choices.iter().enumerate() {
+        let Some(slot) = key_slot(choice.text.as_str()) else {
+            continue;
+        };
+        let selected = index == dialogue.selected || is_radio;
+        let mut font_index = if selected { 0 } else { 1 };
+        let font = pack.font(font_index);
+        let lines = wrap_text(&pack.data.text, font, slot, 150);
+        let line_height = font.height();
+        let block_height = lines.len() as i32 * line_height;
+        let overflows = pen_y + block_height >= DIALOGUE_OPTIONS_BOTTOM_Y;
+        if pen_y - dialogue.options_scroll_offset < DIALOGUE_OPTIONS_TOP_Y
+            && index == dialogue.selected
+            && !is_radio
+        {
+            dialogue.options_scroll_offset = 0;
+        }
+        if overflows && !dialogue.overflow_latched {
+            font_index = 1;
+        }
+        if is_radio {
+            font_index = 0;
+        }
+        if is_radio && overflows {
+            dialogue.auto_scroll_ticks += 1;
+            if dialogue.auto_scroll_ticks >= 50 {
+                dialogue.options_scroll_offset += line_height >> 3;
+                if (pen_y + block_height) - dialogue.options_scroll_offset
+                    <= DIALOGUE_OPTIONS_TOP_Y + 33
+                {
+                    dialogue.options_scroll_offset = 0;
+                    dialogue.auto_scroll_ticks = 0;
+                }
+            }
+        }
+        let draw_font = pack.font(font_index);
+        let draw_lines = wrap_text(&pack.data.text, draw_font, slot, 150);
+        draw_wrapped_text(
+            surface,
+            &pack.data.text,
+            draw_font,
+            slot,
+            10,
+            pen_y - dialogue.options_scroll_offset,
+            0,
+            &draw_lines,
+            0,
+            -1,
+        );
+        if overflows && index == dialogue.selected && !dialogue.overflow_latched && !is_radio {
+            dialogue.options_scroll_offset = (pen_y + block_height) - DIALOGUE_OPTIONS_BOTTOM_Y;
+            dialogue.overflow_latched = true;
+            return;
+        }
+        pen_y += block_height + (line_height / 2);
+    }
+}

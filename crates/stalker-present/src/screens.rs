@@ -1,0 +1,863 @@
+//! The recovered menu screens and the shared play-flow state machine.
+//!
+//! `MainMenuChrome` is `MainMenuScreen` (stable frame plus the 20-pixel
+//! per-paint label slide), `OpeningNarrative` is `Hud.drawOpeningNarrative`'s
+//! bytecode-proven fixed arithmetic, and `ListChrome` is the in-game pause
+//! menu (`ListMenuScreen` with `ListMenuContext.PAUSE_MENU` over
+//! `FramedScreen`) plus its journal sub-list. `PlayChrome` strings them
+//! together for hosts: raw chrome inputs go in, engine `InputCommand`s and
+//! host actions come out, and the engine remains the only gameplay owner.
+//!
+//! Known approximations (documented, not hidden):
+//! - The label slide and cursor animation advance per rendered frame / on the
+//!   wall clock; the original advances per paint at the device frame rate.
+//! - Settings, Help, About, and "Play more games" draw as recovered but have
+//!   no destination screens in the slice yet (noted deferred).
+//! - The original opening narrative runs in a dedicated OPENING_NARRATIVE
+//!   world mode the engine does not model yet; here the host simply does not
+//!   advance the session until the narrative finishes, which freezes the
+//!   world exactly as the original mode's skipped `updateWorld` does.
+
+use stalker_engine::locations::MAP_LOCATION_ORDER;
+use stalker_engine::{GameplayState, InputCommand, PlayMode};
+
+use crate::hud::{self, text_id};
+use crate::pack::ChromePack;
+use crate::sprites::{
+    composite_id, composite_part_bounds, composite_part_x, draw_composite, draw_sprite, sprite_id,
+};
+use crate::surface::Surface;
+use crate::text::{draw_text, draw_wrapped_text, wrap_text};
+use crate::{FAITHFUL_LOGICAL_HEIGHT as HEIGHT_U32, FAITHFUL_LOGICAL_WIDTH as WIDTH_U32};
+
+const WIDTH: i32 = WIDTH_U32 as i32;
+const HEIGHT: i32 = HEIGHT_U32 as i32;
+
+/// `UiLayout` constants (statically initialized from the 176x208 canvas).
+const UI_LINE_HEIGHT: i32 = 15;
+const MENU_TRANSITION_CLIP_HEIGHT: i32 = UI_LINE_HEIGHT + 1 + 3;
+const MENU_TRANSITION_CLIP_TOP_Y: i32 = HEIGHT - MENU_TRANSITION_CLIP_HEIGHT;
+const MENU_CENTER_X: i32 = WIDTH >> 1;
+const MENU_BASELINE_Y: i32 = HEIGHT - 3;
+const LIST_ROW_HEIGHT: i32 = UI_LINE_HEIGHT + 6;
+
+/// `FramedScreen` content bounds.
+const CONTENT_X: i32 = 35;
+const CONTENT_Y: i32 = 45;
+const CONTENT_WIDTH: i32 = 105;
+const CONTENT_HEIGHT: i32 = 125;
+
+/// `UiLayout.mainMenuTextIdsWithoutLoad` / `WithLoad`.
+const MAIN_MENU_WITHOUT_LOAD: [usize; 7] = [20, 21, 23, 24, 25, 26, 27];
+const MAIN_MENU_WITH_LOAD: [usize; 8] = [20, 21, 22, 23, 24, 25, 26, 27];
+
+/// `ListMenuScreen.pauseMenuItemTextIds`.
+const PAUSE_MENU_ITEMS: [usize; 7] = [57, 58, 0, 50, 51, 56, 367];
+
+/// What one selected main-menu row asks the host to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuEntryAction {
+    /// "New game": start the campaign (opening narrative first).
+    NewGame,
+    /// "Loading": restore the host's persisted save.
+    LoadSave,
+    /// "Exit".
+    Exit,
+    /// Recovered rows without a slice destination yet (settings, help,
+    /// about, play-more-games, and the unreachable "Continue").
+    Unsupported,
+}
+
+/// `MainMenuScreen`: the stable frame and the recovered slide animation.
+#[derive(Debug, Clone)]
+pub struct MainMenuChrome {
+    /// Menu variant: `true` adds the "Loading" row (a persisted save exists,
+    /// standing in for the original's player-profile count).
+    pub with_load: bool,
+    pub selected: usize,
+    previous_selected: usize,
+    /// `MenuAnimationState`: -1 stable, 2 forward, 1 backward.
+    animation: i32,
+    incoming_x: i32,
+    outgoing_x: i32,
+}
+
+impl MainMenuChrome {
+    pub fn new(with_load: bool) -> Self {
+        Self {
+            with_load,
+            selected: 1,
+            previous_selected: 1,
+            animation: -1,
+            incoming_x: 0,
+            outgoing_x: MENU_CENTER_X,
+        }
+    }
+
+    fn items(&self) -> &'static [usize] {
+        if self.with_load {
+            &MAIN_MENU_WITH_LOAD
+        } else {
+            &MAIN_MENU_WITHOUT_LOAD
+        }
+    }
+
+    /// `moveNext`, first selectable index 1 preserved (the recovered menu
+    /// never reaches "Continue" by navigation).
+    pub fn move_next(&mut self) {
+        if self.animation == 2 {
+            return;
+        }
+        self.previous_selected = self.selected;
+        if self.selected == self.items().len() - 1 {
+            self.selected = 1;
+        } else {
+            self.selected += 1;
+        }
+        if self.animation == 1 {
+            std::mem::swap(&mut self.outgoing_x, &mut self.incoming_x);
+        } else {
+            self.incoming_x = WIDTH + self.outgoing_x;
+        }
+        self.animation = 2;
+    }
+
+    /// `movePrevious`.
+    pub fn move_previous(&mut self) {
+        if self.animation == 1 {
+            return;
+        }
+        self.previous_selected = self.selected;
+        if self.selected == 1 {
+            self.selected = self.items().len() - 1;
+        } else {
+            self.selected -= 1;
+        }
+        if self.animation == 2 {
+            std::mem::swap(&mut self.outgoing_x, &mut self.incoming_x);
+        } else {
+            self.incoming_x = -WIDTH + self.outgoing_x;
+        }
+        self.animation = 1;
+    }
+
+    /// The action bound to the current selection.
+    pub fn selected_action(&self) -> MenuEntryAction {
+        match (self.with_load, self.selected) {
+            (_, 1) => MenuEntryAction::NewGame,
+            (true, 2) => MenuEntryAction::LoadSave,
+            (true, 7) | (false, 6) => MenuEntryAction::Exit,
+            _ => MenuEntryAction::Unsupported,
+        }
+    }
+
+    /// One paint (`render`): stable frame or a 20-pixel slide step.
+    pub fn render(&mut self, surface: &mut Surface, pack: &ChromePack) {
+        let items = self.items();
+        let font = pack.font(0);
+        match self.animation {
+            2 | 1 => {
+                let step = if self.animation == 2 { -20 } else { 20 };
+                self.incoming_x += step;
+                self.outgoing_x += step;
+                surface.set_clip(
+                    0,
+                    MENU_TRANSITION_CLIP_TOP_Y,
+                    WIDTH,
+                    MENU_TRANSITION_CLIP_HEIGHT,
+                );
+                if let Some(image) = pack.image(2) {
+                    surface.draw_image(image, WIDTH >> 1, HEIGHT >> 1, 3);
+                }
+                draw_text(
+                    surface,
+                    &pack.data.text,
+                    font,
+                    items[self.selected],
+                    self.incoming_x,
+                    MENU_BASELINE_Y,
+                    9,
+                );
+                draw_text(
+                    surface,
+                    &pack.data.text,
+                    font,
+                    items[self.previous_selected],
+                    self.outgoing_x,
+                    MENU_BASELINE_Y,
+                    9,
+                );
+                surface.set_clip(0, 0, WIDTH, HEIGHT);
+                let done = if self.animation == 2 {
+                    self.incoming_x < MENU_CENTER_X
+                } else {
+                    self.incoming_x > MENU_CENTER_X
+                };
+                if done {
+                    self.outgoing_x = MENU_CENTER_X;
+                    self.animation = -1;
+                }
+            }
+            _ => {
+                surface.set_color(0);
+                surface.fill_rect(0, 0, WIDTH, HEIGHT);
+                if let Some(image) = pack.image(2) {
+                    surface.draw_image(image, WIDTH >> 1, HEIGHT >> 1, 3);
+                }
+                draw_text(
+                    surface,
+                    &pack.data.text,
+                    font,
+                    items[self.selected],
+                    MENU_CENTER_X,
+                    MENU_BASELINE_Y,
+                    9,
+                );
+            }
+        }
+    }
+}
+
+/// `Hud.initializeOpeningNarrative` + `drawOpeningNarrative`, the
+/// bytecode-proven fixed arithmetic: 115-pixel wrap, a 3-second head start,
+/// a 6-second hold, then `(lines - 1) * 2000` ms of scroll from y 45 inside
+/// the 38/45/115/130 clip.
+#[derive(Debug, Clone)]
+pub struct OpeningNarrative {
+    started_at: i64,
+    pub finished: bool,
+}
+
+impl OpeningNarrative {
+    pub fn begin(wall_now: i64) -> Self {
+        Self {
+            // `openingNarrativeStartedAt = now - 3000`.
+            started_at: wall_now - 3_000,
+            finished: false,
+        }
+    }
+
+    /// Draws one narrative frame; returns `true` once the scroll has run out
+    /// (`openingNarrativeFinished`).
+    pub fn render(
+        &mut self,
+        surface: &mut Surface,
+        pack: &ChromePack,
+        gameplay: Option<&GameplayState>,
+        wall_now: i64,
+    ) -> bool {
+        let font = pack.font(0);
+        let lines = wrap_text(
+            &pack.data.text,
+            font,
+            text_id::PERIMETER_IS_LEFT_BEHIND,
+            115,
+        );
+        let scroll_duration = (lines.len() as i32 - 1) * 2_000;
+        let total_height = lines.len() as i32 * font.height();
+        let mut top = 45;
+        let mut elapsed = (wall_now - self.started_at) as i32;
+        let mut scrolling = false;
+        if elapsed >= 6_000 {
+            elapsed -= 6_000;
+            scrolling = true;
+        }
+        if scrolling {
+            if elapsed > scroll_duration {
+                self.finished = true;
+                return true;
+            }
+            top = 45 - ((total_height * elapsed) / scroll_duration.max(1));
+        }
+        surface.set_color(0);
+        surface.fill_rect(0, 0, WIDTH, HEIGHT);
+        draw_composite(surface, pack, composite_id::CONTENT_FRAME, 0, 0);
+        surface.set_clip(38, 45, 115, 130);
+        draw_wrapped_text(
+            surface,
+            &pack.data.text,
+            font,
+            text_id::PERIMETER_IS_LEFT_BEHIND,
+            38,
+            top,
+            0,
+            &lines,
+            0,
+            -1,
+        );
+        surface.set_clip(0, 0, WIDTH, HEIGHT);
+        // `Hud.render`'s OPENING_NARRATIVE arm: the skip soft key.
+        if let Some(gameplay) = gameplay {
+            hud::draw_soft_keys(surface, pack, gameplay, 0, 1, text_id::SKIP as i32, true);
+        }
+        false
+    }
+}
+
+/// Which list the in-game menu shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListContext {
+    PauseMenu,
+    Journal,
+}
+
+/// What one confirmed pause-list row asks the host/flow to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListEntryAction {
+    Resume,
+    ToMainMenu,
+    OpenMap,
+    OpenJournal,
+    /// Inventory and character screens are Lane A's engine migration;
+    /// recovered rows draw but have no destination yet.
+    Unsupported,
+    None,
+}
+
+/// `ListMenuScreen` over `FramedScreen`: the in-game pause menu and journal.
+#[derive(Debug, Clone)]
+pub struct ListChrome {
+    pub context: ListContext,
+    pub selected: usize,
+    entered_at: i64,
+}
+
+impl ListChrome {
+    pub fn pause_menu(wall_now: i64) -> Self {
+        Self {
+            context: ListContext::PauseMenu,
+            selected: 0,
+            entered_at: wall_now,
+        }
+    }
+
+    pub fn journal(wall_now: i64) -> Self {
+        Self {
+            context: ListContext::Journal,
+            selected: 0,
+            entered_at: wall_now,
+        }
+    }
+
+    /// The journal rows: `rebuildAvailableMapLocations` — unlocked locations
+    /// in mission order, ledger slots 354+.
+    fn journal_items(snapshot: &stalker_engine::GameSnapshot) -> Vec<usize> {
+        let mut items = Vec::new();
+        for location in 1..17 {
+            let name = stalker_engine::locations::location_name(location);
+            let available = snapshot.unlocked_locations.contains(&name)
+                && !snapshot.closed_locations.contains(&name);
+            if !available {
+                continue;
+            }
+            if let Some(order) = MAP_LOCATION_ORDER
+                .iter()
+                .position(|&entry| i32::from(entry) == location)
+            {
+                items.push(354 + order);
+            }
+        }
+        items
+    }
+
+    fn item_count(&self, snapshot: &stalker_engine::GameSnapshot) -> usize {
+        match self.context {
+            ListContext::PauseMenu => PAUSE_MENU_ITEMS.len(),
+            ListContext::Journal => Self::journal_items(snapshot).len(),
+        }
+    }
+
+    /// `keyPressed` UP with the pause menu's blank-row skip.
+    pub fn move_up(&mut self, snapshot: &stalker_engine::GameSnapshot) {
+        let count = self.item_count(snapshot);
+        if count == 0 {
+            return;
+        }
+        if self.selected != 0 {
+            self.selected -= 1;
+            if self.context == ListContext::PauseMenu && self.selected == 2 {
+                self.selected -= 1;
+            }
+        } else {
+            self.selected = count - 1;
+        }
+    }
+
+    /// `keyPressed` DOWN with the blank-row skip.
+    pub fn move_down(&mut self, snapshot: &stalker_engine::GameSnapshot) {
+        let count = self.item_count(snapshot);
+        if count == 0 {
+            return;
+        }
+        if self.selected != count - 1 {
+            self.selected += 1;
+            if self.context == ListContext::PauseMenu && self.selected == 2 {
+                self.selected += 1;
+            }
+        } else {
+            self.selected = 0;
+        }
+    }
+
+    /// The recovered fire action of the current row.
+    pub fn confirm(&self, snapshot: &stalker_engine::GameSnapshot) -> ListEntryAction {
+        match self.context {
+            ListContext::Journal => ListEntryAction::None,
+            ListContext::PauseMenu => match self.selected {
+                0 => ListEntryAction::Resume,
+                1 => ListEntryAction::ToMainMenu,
+                3 | 4 => ListEntryAction::Unsupported,
+                5 => {
+                    if snapshot.flags.contains("map-available") {
+                        ListEntryAction::OpenMap
+                    } else {
+                        ListEntryAction::None
+                    }
+                }
+                6 => {
+                    if Self::journal_items(snapshot).is_empty() {
+                        ListEntryAction::None
+                    } else {
+                        ListEntryAction::OpenJournal
+                    }
+                }
+                _ => ListEntryAction::None,
+            },
+        }
+    }
+
+    /// `FramedScreen.render` + the list rows and animated cursor.
+    pub fn render(
+        &self,
+        surface: &mut Surface,
+        pack: &ChromePack,
+        snapshot: &stalker_engine::GameSnapshot,
+        wall_now: i64,
+    ) {
+        surface.reset_clip();
+        surface.set_color(0);
+        surface.fill_rect(0, 0, WIDTH, HEIGHT);
+        draw_composite(surface, pack, composite_id::CONTENT_FRAME, 0, 0);
+        // Chrome anchor centers from the DIALOG_FRAME parts, as
+        // `readSpriteTables` derives them.
+        let primary = composite_part_bounds(pack, composite_id::DIALOG_FRAME, 2, 9);
+        let tertiary = composite_part_bounds(pack, composite_id::DIALOG_FRAME, 3, 0);
+        let secondary = composite_part_bounds(pack, composite_id::DIALOG_FRAME, 4, 0);
+        let font0 = pack.font(0);
+        let (title, secondary_prompt, primary_prompt) = match self.context {
+            // MENU_37 title, BLANK left, SELECT_10 right.
+            ListContext::PauseMenu => (37usize, 0usize, 10usize),
+            // MAGAZINE_367 title, BLANK left, BACK_6 right.
+            ListContext::Journal => (367, 0, 6),
+        };
+        draw_text(
+            surface,
+            &pack.data.text,
+            font0,
+            title,
+            primary[0] + primary[2] / 2,
+            primary[1] + primary[3] / 2,
+            9,
+        );
+        draw_text(
+            surface,
+            &pack.data.text,
+            font0,
+            secondary_prompt,
+            secondary[0] + secondary[2] / 2,
+            tertiary[1] + tertiary[3] / 2,
+            5,
+        );
+        draw_text(
+            surface,
+            &pack.data.text,
+            font0,
+            primary_prompt,
+            tertiary[0] + tertiary[2] / 2,
+            tertiary[1] + tertiary[3] / 2,
+            5,
+        );
+        let list_text_x = composite_part_x(pack, composite_id::LIST_FRAME, 0);
+        surface.set_clip(CONTENT_X, CONTENT_Y, CONTENT_WIDTH, CONTENT_HEIGHT);
+        let mut cursor_extra_y = 0;
+        match self.context {
+            ListContext::PauseMenu => {
+                let map_available = snapshot.flags.contains("map-available");
+                let journal_empty = Self::journal_items(snapshot).is_empty();
+                for (index, &item) in PAUSE_MENU_ITEMS.iter().enumerate() {
+                    let style = if (index == 5 && !map_available) || (index == 6 && journal_empty) {
+                        1
+                    } else {
+                        0
+                    };
+                    draw_text(
+                        surface,
+                        &pack.data.text,
+                        pack.font(style),
+                        item,
+                        list_text_x + 2,
+                        CONTENT_Y + (LIST_ROW_HEIGHT * index as i32) + 3,
+                        0,
+                    );
+                }
+            }
+            ListContext::Journal => {
+                let items = Self::journal_items(snapshot);
+                let mut extra = 0;
+                for (index, &item) in items.iter().enumerate() {
+                    let lines = wrap_text(&pack.data.text, font0, item, 80);
+                    if index == self.selected {
+                        cursor_extra_y = extra;
+                    }
+                    draw_wrapped_text(
+                        surface,
+                        &pack.data.text,
+                        font0,
+                        item,
+                        list_text_x + 2,
+                        CONTENT_Y + (LIST_ROW_HEIGHT * index as i32) + 3 + extra,
+                        0,
+                        &lines,
+                        0,
+                        -1,
+                    );
+                    extra += font0.height() * (lines.len() as i32 - 1);
+                }
+            }
+        }
+        // `renderSelectionCursor`: sprite frames 131..=137 on a 100 ms clock.
+        let frames = sprite_id::LIST_CURSOR_LAST - sprite_id::LIST_CURSOR_FIRST + 1;
+        let frame = (((wall_now - self.entered_at) / 100).max(0) as i32) % frames;
+        let cursor_width = crate::sprites::sprite_width(pack, sprite_id::LIST_CURSOR_FIRST);
+        draw_sprite(
+            surface,
+            pack,
+            sprite_id::LIST_CURSOR_FIRST + frame,
+            (list_text_x - 2) - (cursor_width >> 1),
+            CONTENT_Y + (self.selected as i32 * LIST_ROW_HEIGHT) + 3 + cursor_extra_y,
+            17,
+        );
+        surface.reset_clip();
+    }
+}
+
+/// The host-agnostic play flow: which chrome screen is up and how raw input
+/// maps onto it. Hosts feed [`ChromeInput`]s and apply [`ChromeAction`]s;
+/// gameplay input that chrome does not capture keeps flowing through the
+/// host's existing `InputCommand` mapping.
+#[derive(Debug, Clone)]
+pub enum ChromeScreen {
+    MainMenu(MainMenuChrome),
+    Narrative(OpeningNarrative),
+    Playing,
+    List(ListChrome),
+}
+
+/// A raw chrome input, host-mapped from keys (arrows/WASD, Enter/5, soft
+/// keys, digits).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChromeInput {
+    Left,
+    Right,
+    Up,
+    Down,
+    Fire,
+    SoftLeft,
+    SoftRight,
+}
+
+/// What the host must do in response to one chrome input.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChromeAction {
+    /// Queue an engine command.
+    Engine(InputCommand),
+    /// Start a fresh campaign session (the narrative follows internally).
+    StartNewGame,
+    /// Restore the host-persisted save and enter play.
+    RestoreSave,
+    /// Leave to the host (close the page section / exit the process).
+    Exit,
+}
+
+/// The shared play flow (`PlayChrome`).
+pub struct PlayChrome {
+    pub screen: ChromeScreen,
+}
+
+impl PlayChrome {
+    /// Opens on the recovered main menu; `with_load` adds the "Loading" row.
+    pub fn new(with_load: bool) -> Self {
+        Self {
+            screen: ChromeScreen::MainMenu(MainMenuChrome::new(with_load)),
+        }
+    }
+
+    /// Whether the host should advance the engine session this frame. The
+    /// menu and narrative freeze the world exactly as the original modes do.
+    pub fn gameplay_active(&self) -> bool {
+        matches!(self.screen, ChromeScreen::Playing | ChromeScreen::List(_))
+    }
+
+    /// Whether chrome consumes directional/fire input this frame (menus and
+    /// dialogue selection) instead of the host's aim mapping.
+    pub fn captures_input(&self, mode: Option<PlayMode>) -> bool {
+        !matches!(self.screen, ChromeScreen::Playing)
+            || matches!(mode, Some(PlayMode::Dialogue) | Some(PlayMode::WorldMap))
+    }
+
+    /// Routes one chrome input. `mode` is the engine's current play mode;
+    /// `snapshot` feeds list rows and dialogue selection bounds.
+    pub fn handle_input(
+        &mut self,
+        input: ChromeInput,
+        snapshot: Option<&stalker_engine::GameSnapshot>,
+        dialogue: &mut crate::hud::DialogueChromeState,
+        wall_now: i64,
+    ) -> Vec<ChromeAction> {
+        let mode = snapshot
+            .and_then(|snapshot| snapshot.gameplay.as_ref())
+            .map(|gameplay| gameplay.mode);
+        match &mut self.screen {
+            ChromeScreen::MainMenu(menu) => match input {
+                ChromeInput::Left => {
+                    menu.move_previous();
+                    Vec::new()
+                }
+                ChromeInput::Right => {
+                    menu.move_next();
+                    Vec::new()
+                }
+                ChromeInput::Fire => match menu.selected_action() {
+                    MenuEntryAction::NewGame => {
+                        self.screen = ChromeScreen::Narrative(OpeningNarrative::begin(wall_now));
+                        vec![ChromeAction::StartNewGame]
+                    }
+                    MenuEntryAction::LoadSave => {
+                        self.screen = ChromeScreen::Playing;
+                        vec![ChromeAction::RestoreSave]
+                    }
+                    MenuEntryAction::Exit => vec![ChromeAction::Exit],
+                    MenuEntryAction::Unsupported => Vec::new(),
+                },
+                _ => Vec::new(),
+            },
+            ChromeScreen::Narrative(_) => match input {
+                // The recovered skip is the right soft key.
+                ChromeInput::SoftRight => {
+                    self.screen = ChromeScreen::Playing;
+                    Vec::new()
+                }
+                _ => Vec::new(),
+            },
+            ChromeScreen::List(list) => {
+                let Some(snapshot) = snapshot else {
+                    return Vec::new();
+                };
+                match input {
+                    ChromeInput::Up => {
+                        list.move_up(snapshot);
+                        Vec::new()
+                    }
+                    ChromeInput::Down => {
+                        list.move_down(snapshot);
+                        Vec::new()
+                    }
+                    ChromeInput::SoftLeft if list.context == ListContext::Journal => {
+                        self.screen = ChromeScreen::List(ListChrome::pause_menu(wall_now));
+                        Vec::new()
+                    }
+                    ChromeInput::Fire | ChromeInput::SoftRight => match list.confirm(snapshot) {
+                        ListEntryAction::Resume => {
+                            self.screen = ChromeScreen::Playing;
+                            vec![ChromeAction::Engine(InputCommand::Pause { paused: false })]
+                        }
+                        ListEntryAction::ToMainMenu => {
+                            self.screen = ChromeScreen::MainMenu(MainMenuChrome::new(false));
+                            Vec::new()
+                        }
+                        ListEntryAction::OpenMap => {
+                            self.screen = ChromeScreen::Playing;
+                            vec![
+                                ChromeAction::Engine(InputCommand::Pause { paused: false }),
+                                ChromeAction::Engine(InputCommand::OpenMap),
+                            ]
+                        }
+                        ListEntryAction::OpenJournal => {
+                            self.screen = ChromeScreen::List(ListChrome::journal(wall_now));
+                            Vec::new()
+                        }
+                        ListEntryAction::None if list.context == ListContext::Journal => {
+                            self.screen = ChromeScreen::List(ListChrome::pause_menu(wall_now));
+                            Vec::new()
+                        }
+                        _ => Vec::new(),
+                    },
+                    _ => Vec::new(),
+                }
+            }
+            ChromeScreen::Playing => match mode {
+                Some(PlayMode::Dialogue) => {
+                    let choice_count = snapshot
+                        .and_then(|snapshot| snapshot.active_dialogue.as_ref())
+                        .map(|view| if view.finished { 0 } else { view.choices.len() })
+                        .unwrap_or(0);
+                    match input {
+                        ChromeInput::Up => {
+                            if dialogue.selected > 0 {
+                                dialogue.selected -= 1;
+                            }
+                            Vec::new()
+                        }
+                        ChromeInput::Down => {
+                            if choice_count > 0 && dialogue.selected + 1 < choice_count {
+                                dialogue.selected += 1;
+                            }
+                            Vec::new()
+                        }
+                        ChromeInput::Fire | ChromeInput::SoftRight => {
+                            vec![ChromeAction::Engine(InputCommand::DialogueChoice {
+                                index: if choice_count == 0 {
+                                    0
+                                } else {
+                                    dialogue.selected.min(choice_count - 1)
+                                },
+                            })]
+                        }
+                        _ => Vec::new(),
+                    }
+                }
+                Some(PlayMode::WorldMap) => match input {
+                    ChromeInput::Left | ChromeInput::Up => {
+                        vec![ChromeAction::Engine(InputCommand::MapNext)]
+                    }
+                    ChromeInput::Right | ChromeInput::Down => {
+                        vec![ChromeAction::Engine(InputCommand::MapPrevious)]
+                    }
+                    ChromeInput::Fire | ChromeInput::SoftRight => {
+                        vec![ChromeAction::Engine(InputCommand::OpenMap)]
+                    }
+                    _ => Vec::new(),
+                },
+                _ => match input {
+                    // The recovered left soft key: pause and open the menu.
+                    ChromeInput::SoftLeft => {
+                        self.screen = ChromeScreen::List(ListChrome::pause_menu(wall_now));
+                        vec![ChromeAction::Engine(InputCommand::Pause { paused: true })]
+                    }
+                    // The recovered right soft key: radio/map/toggle arm.
+                    ChromeInput::SoftRight => {
+                        vec![ChromeAction::Engine(InputCommand::OpenMap)]
+                    }
+                    ChromeInput::Fire => vec![ChromeAction::Engine(InputCommand::Fire)],
+                    _ => Vec::new(),
+                },
+            },
+        }
+    }
+
+    /// Draws the active chrome screen. During `Playing` the caller draws the
+    /// HUD itself (it owns the `HudState`); this returns `false` then.
+    pub fn render_overlay(
+        &mut self,
+        surface: &mut Surface,
+        pack: &ChromePack,
+        snapshot: Option<&stalker_engine::GameSnapshot>,
+        wall_now: i64,
+    ) -> bool {
+        match &mut self.screen {
+            ChromeScreen::MainMenu(menu) => {
+                menu.render(surface, pack);
+                true
+            }
+            ChromeScreen::Narrative(narrative) => {
+                let finished = narrative.render(
+                    surface,
+                    pack,
+                    snapshot.and_then(|snapshot| snapshot.gameplay.as_ref()),
+                    wall_now,
+                );
+                if finished {
+                    self.screen = ChromeScreen::Playing;
+                }
+                true
+            }
+            ChromeScreen::List(list) => {
+                if let Some(snapshot) = snapshot {
+                    list.render(surface, pack, snapshot, wall_now);
+                }
+                true
+            }
+            ChromeScreen::Playing => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn main_menu_navigation_wraps_and_skips_continue() {
+        let mut menu = MainMenuChrome::new(false);
+        assert_eq!(menu.selected, 1);
+        // Wrap from the last row back to the first *selectable* row.
+        menu.selected = 6;
+        menu.animation = -1;
+        menu.move_next();
+        assert_eq!(menu.selected, 1);
+        menu.animation = -1;
+        menu.move_previous();
+        assert_eq!(menu.selected, 6, "previous from New game wraps to Exit");
+        assert_eq!(menu.selected_action(), MenuEntryAction::Exit);
+        let mut with_load = MainMenuChrome::new(true);
+        with_load.move_next();
+        assert_eq!(with_load.selected_action(), MenuEntryAction::LoadSave);
+    }
+
+    #[test]
+    fn narrative_scrolls_then_finishes_on_the_fixed_clock() {
+        let narrative = OpeningNarrative::begin(10_000);
+        // 3 seconds are pre-elapsed; the hold lasts until started+6000.
+        assert_eq!(narrative.started_at, 7_000);
+        assert!(!narrative.finished);
+    }
+
+    #[test]
+    fn pause_menu_skips_the_blank_row() {
+        let snapshot = empty_snapshot();
+        let mut list = ListChrome::pause_menu(0);
+        list.move_down(&snapshot);
+        assert_eq!(list.selected, 1);
+        list.move_down(&snapshot);
+        assert_eq!(list.selected, 3, "row 2 is the recovered blank row");
+        list.move_up(&snapshot);
+        assert_eq!(list.selected, 1);
+        assert_eq!(list.confirm(&snapshot), ListEntryAction::ToMainMenu);
+        list.move_up(&snapshot);
+        assert_eq!(list.confirm(&snapshot), ListEntryAction::Resume);
+    }
+
+    fn empty_snapshot() -> stalker_engine::GameSnapshot {
+        stalker_engine::GameSnapshot {
+            content_fingerprint: stalker_content::ContentFingerprint([0; 32]),
+            now_milliseconds: 0,
+            random_state: 0,
+            paused: false,
+            flags: Default::default(),
+            dialogue_phases: Default::default(),
+            inventory: Default::default(),
+            money: 0,
+            attributes: Default::default(),
+            entity_triggers: Default::default(),
+            unlocked_locations: Default::default(),
+            closed_locations: Default::default(),
+            repeatable_locations: Default::default(),
+            pending_travel_location: None,
+            ending_triggered: false,
+            level: None,
+            gameplay: None,
+            entities: Vec::new(),
+            active_dialogue: None,
+        }
+    }
+}

@@ -1,0 +1,300 @@
+//! Corpus evidence for the recovered presentation chrome.
+//!
+//! Loads the real N70 archive, runs a live `GameSession` frame, and asserts
+//! recovered pixels: the exact three-row health-bar colors at the recovered
+//! composite coordinates, the HUD frame image, reticle sprite ink at the
+//! screen center, the recovered full-screen text screens, the main menu, and
+//! the opening narrative frame. The CPU reference renderer (`stalker-render`)
+//! covers 3D scenes only, so these 2D screens are proven by exact-coordinate
+//! canaries against the recovered arithmetic rather than by a differential
+//! image comparison; PNG canaries land in `CARGO_TARGET_TMPDIR`.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use stalker_content::{ContentDatabase, LevelId};
+use stalker_engine::{GameConfig, GameEvent, GameSession};
+use stalker_present::hud::{render_hud, ChromeFrame, HudState};
+use stalker_present::pack::ChromePack;
+use stalker_present::screens::{ChromeInput, ChromeScreen, MainMenuChrome, PlayChrome};
+use stalker_present::sprites::{composite_height, composite_id, composite_part_bounds};
+use stalker_present::surface::Surface;
+use stalker_present::{FAITHFUL_LOGICAL_HEIGHT, FAITHFUL_LOGICAL_WIDTH};
+
+fn jar_bytes() -> Option<Vec<u8>> {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/Stalker_ru_nokn70.jar");
+    std::fs::read(path).ok()
+}
+
+fn surface() -> Surface {
+    let mut surface = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
+    surface.begin_frame();
+    surface
+}
+
+fn inked_pixels(surface: &Surface) -> usize {
+    surface
+        .rgba()
+        .chunks_exact(4)
+        .filter(|pixel| pixel[3] > 0)
+        .count()
+}
+
+fn save_png(name: &str, surface: &Surface) {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let image =
+        image::RgbaImage::from_raw(surface.width(), surface.height(), surface.rgba().to_vec())
+            .unwrap();
+    image.save(&path).unwrap();
+    eprintln!("chrome canary: {}", path.display());
+}
+
+#[test]
+fn real_jar_hud_chrome_draws_the_recovered_pixels() {
+    let Some(jar) = jar_bytes() else {
+        return;
+    };
+    let content = Arc::new(ContentDatabase::import_jar(&jar).unwrap());
+    let pack = ChromePack::from_content(&content).unwrap();
+    let mut session = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
+    session
+        .load_level(&LevelId::new("levels/l0").unwrap())
+        .unwrap();
+    let events = session.advance(16, Vec::new()).unwrap();
+    let snapshot = session.snapshot();
+    let mut state = HudState::default();
+    state.observe(&events.game, &snapshot, 0);
+
+    let mut hud = surface();
+    let map = session.level_world().map(|world| Arc::clone(world.map()));
+    render_hud(
+        &mut hud,
+        &pack,
+        &ChromeFrame {
+            snapshot: &snapshot,
+            level_map: map.as_deref(),
+            wall_now: 0,
+        },
+        &mut state,
+    );
+    save_png("hud-playing.png", &hud);
+
+    // The health bar: 55 * 100/100 wide, three one-pixel rows at the
+    // recovered HEALTH_OVERLAY part-1 coordinates, outer rows 9251614 and
+    // the center row 15704963.
+    let bounds = composite_part_bounds(&pack, composite_id::HEALTH_OVERLAY, 1, 0);
+    let bar_x = (bounds[0] + 1) as u32;
+    let bar_y =
+        ((bounds[1] + composite_height(&pack, composite_id::HEALTH_OVERLAY) / 2) - 1) as u32;
+    let outer = [
+        (9_251_614u32 >> 16) as u8,
+        (9_251_614u32 >> 8) as u8,
+        9_251_614u32 as u8,
+        255,
+    ];
+    let center = [
+        (15_704_963u32 >> 16) as u8,
+        (15_704_963u32 >> 8) as u8,
+        15_704_963u32 as u8,
+        255,
+    ];
+    for column in [0u32, 27, 54] {
+        assert_eq!(hud.pixel(bar_x + column, bar_y), outer, "top row {column}");
+        assert_eq!(
+            hud.pixel(bar_x + column, bar_y + 1),
+            center,
+            "center row {column}"
+        );
+        assert_eq!(
+            hud.pixel(bar_x + column, bar_y + 2),
+            outer,
+            "bottom row {column}"
+        );
+    }
+    // Past the recovered 55-pixel width the frame artwork shows through:
+    // neither bar color continues.
+    for row in 0..3 {
+        let past = hud.pixel(bar_x + 55, bar_y + row);
+        assert_ne!(past, outer, "bar row {row} ends at 55 pixels");
+        assert_ne!(past, center, "bar row {row} ends at 55 pixels");
+    }
+
+    // The HUD frame image draws at the origin; the reticle inks pixels near
+    // the screen center; the ammo readout inks the bottom band.
+    assert!(
+        inked_pixels(&hud) > 2_000,
+        "HUD chrome inked {} pixels",
+        inked_pixels(&hud)
+    );
+    let mut reticle_ink = 0;
+    for y in 84..124 {
+        for x in 68..108 {
+            if hud.pixel(x, y)[3] > 0 {
+                reticle_ink += 1;
+            }
+        }
+    }
+    assert!(reticle_ink > 20, "reticle ink at center: {reticle_ink}");
+
+    // Weapon overlay: the pistol sprite occupies the lower-right corner.
+    let weapon = &pack.weapons[0];
+    let base = (208 - composite_height(&pack, composite_id::WEAPON_READOUT)) + 10;
+    let weapon_x = 176 - weapon.width as i32;
+    let weapon_y = base - weapon.height as i32;
+    let mut weapon_ink = 0;
+    for y in weapon_y.max(0)..(weapon_y + weapon.height as i32).min(208) {
+        for x in weapon_x.max(0)..176 {
+            if hud.pixel(x as u32, y as u32)[3] > 0 {
+                weapon_ink += 1;
+            }
+        }
+    }
+    assert!(weapon_ink > 100, "weapon overlay ink: {weapon_ink}");
+
+    // A damaged frame draws the mirrored damage overlay pair on radiation.
+    let mut damaged = state.clone();
+    let gameplay = snapshot.gameplay.as_ref().unwrap();
+    let sim = gameplay.simulation_time_millis as i32;
+    damaged.observe(&[GameEvent::PlayerDamaged { amount: 5 }], &snapshot, 0);
+    assert!(damaged.damage_overlay_active);
+    assert_eq!(damaged.damage_overlay_until, sim + 500);
+}
+
+#[test]
+fn real_jar_full_screen_modes_draw_the_recovered_screens() {
+    let Some(jar) = jar_bytes() else {
+        return;
+    };
+    let content = Arc::new(ContentDatabase::import_jar(&jar).unwrap());
+    let pack = ChromePack::from_content(&content).unwrap();
+    let mut session = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
+    session
+        .load_level(&LevelId::new("levels/l0").unwrap())
+        .unwrap();
+    session.advance(16, Vec::new()).unwrap();
+    let mut snapshot = session.snapshot();
+    let mut state = HudState::default();
+
+    // Death screen: full black with the recovered centered text.
+    snapshot.gameplay.as_mut().unwrap().mode = stalker_engine::PlayMode::Death;
+    let mut death = surface();
+    render_hud(
+        &mut death,
+        &pack,
+        &ChromeFrame {
+            snapshot: &snapshot,
+            level_map: None,
+            wall_now: 0,
+        },
+        &mut state,
+    );
+    save_png("hud-death.png", &death);
+    assert_eq!(
+        death.pixel(2, 2),
+        [0, 0, 0, 255],
+        "death screen fills black"
+    );
+    let ink = inked_pixels(&death);
+    assert_eq!(
+        ink,
+        (176 * 208) as usize,
+        "full-screen mode covers the canvas"
+    );
+    let mut text_ink = 0;
+    for y in 100..118 {
+        for x in 40..140 {
+            let pixel = death.pixel(x, y);
+            if pixel != [0, 0, 0, 255] && pixel[3] > 0 {
+                text_ink += 1;
+            }
+        }
+    }
+    assert!(text_ink > 50, "death text ink: {text_ink}");
+
+    // Loading screen.
+    snapshot.gameplay.as_mut().unwrap().mode = stalker_engine::PlayMode::LoadLocation;
+    let mut loading = surface();
+    render_hud(
+        &mut loading,
+        &pack,
+        &ChromeFrame {
+            snapshot: &snapshot,
+            level_map: None,
+            wall_now: 0,
+        },
+        &mut state,
+    );
+    save_png("hud-loading.png", &loading);
+    let mut loading_ink = 0;
+    for y in 90..114 {
+        for x in 50..130 {
+            let pixel = loading.pixel(x, y);
+            if pixel != [0, 0, 0, 255] && pixel[3] > 0 {
+                loading_ink += 1;
+            }
+        }
+    }
+    assert!(loading_ink > 30, "loading text ink: {loading_ink}");
+}
+
+#[test]
+fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
+    let Some(jar) = jar_bytes() else {
+        return;
+    };
+    let content = Arc::new(ContentDatabase::import_jar(&jar).unwrap());
+    let pack = ChromePack::from_content(&content).unwrap();
+
+    // The stable main menu: i2.png centered plus the selected label at the
+    // recovered baseline.
+    let mut menu = MainMenuChrome::new(false);
+    let mut frame = surface();
+    menu.render(&mut frame, &pack);
+    save_png("menu-stable.png", &frame);
+    assert_eq!(
+        inked_pixels(&frame),
+        (176 * 208) as usize,
+        "menu fills the canvas"
+    );
+    let mut label_ink = 0;
+    for y in 190..208 {
+        for x in 0..176 {
+            let pixel = frame.pixel(x, y);
+            if pixel[3] > 0 && pixel != [0, 0, 0, 255] {
+                label_ink += 1;
+            }
+        }
+    }
+    assert!(label_ink > 40, "menu label band ink: {label_ink}");
+
+    // The play flow: fire on "New game" enters the narrative, whose frame
+    // draws the CONTENT_FRAME composite and the wrapped intro text.
+    let mut chrome = PlayChrome::new(false);
+    let mut dialogue = stalker_present::hud::DialogueChromeState::default();
+    let actions = chrome.handle_input(ChromeInput::Fire, None, &mut dialogue, 10_000);
+    assert_eq!(
+        actions,
+        vec![stalker_present::screens::ChromeAction::StartNewGame]
+    );
+    assert!(matches!(chrome.screen, ChromeScreen::Narrative(_)));
+    let mut narrative_frame = surface();
+    let done = chrome.render_overlay(&mut narrative_frame, &pack, None, 10_100);
+    assert!(done, "the narrative frame is an overlay");
+    save_png("narrative.png", &narrative_frame);
+    let mut text_ink = 0;
+    for y in 45..175 {
+        for x in 38..153 {
+            let pixel = narrative_frame.pixel(x, y);
+            if pixel[3] > 0 && pixel != [0, 0, 0, 255] {
+                text_ink += 1;
+            }
+        }
+    }
+    assert!(text_ink > 200, "narrative text ink: {text_ink}");
+
+    // Skipping with the right soft key ends the narrative.
+    let actions = chrome.handle_input(ChromeInput::SoftRight, None, &mut dialogue, 10_200);
+    assert!(actions.is_empty());
+    assert!(matches!(chrome.screen, ChromeScreen::Playing));
+}
