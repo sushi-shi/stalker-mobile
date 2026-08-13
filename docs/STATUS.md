@@ -4,6 +4,30 @@ Last updated: 2026-08-13
 
 ## Completed
 
+- Migrated the world-flow subsystems with frame-exact verification
+  (2026-08-13): map travel (availability tables with the current-location
+  override, arrival-time mission XP and phase writes, the input arms' exact
+  wrap quirks, the 1000*pixelDistance/30 journey clock over the seventeen
+  recovered `/d` marker positions, load-frame timing, and loadLocation's
+  campaign half — mapAvailable and quest slots drop on every load while
+  per-location cleared tables persist), quest-item-gated connections,
+  radiation (oracle-exercised on l5's recovered radioactive marsh: tick
+  cadence, truncating suit mitigation, anti-rad drain/refill, overlay
+  release; the class-0 arm has no recovered instance and stays
+  unit-test-only), progression (XP bands compared every frame; kobold phase
+  flow end-to-end), and the complete ending state machine (FINALIZE trigger
+  through timed phases to typed EndingTriggered/CampaignCompleted with no
+  save on the finale path, asserted). The frame comparison surfaced three
+  recovered statics the migration had missed — damage-window persistence
+  across loads, visibility freeze during the cutscene, and hostile-attack
+  gating in its second phase — now preserved. Quirks demonstrated: map
+  rewards pay on every open (990 XP over three opens), l1's empty spawn
+  section re-grants the map item from its clear-reward table. Gameplay
+  oracle now runs 8 frame-differential scenarios; the dialogue oracle 342
+  branch tests. Deferred: merchant/pickup screens and inventory UI, the
+  radio broadcast flow, the retail save/continue route, ending
+  presentation visuals.
+
 - Added cross-map exhibit rendering (2026-08-13). `RenderScope::Exhibit`
   places multiple assembled levels in one scene using the exhibit board
   arrangement: board X/Y map onto the runtime profile's ground plane with a

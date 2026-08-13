@@ -306,7 +306,10 @@ cameras and tours.
    oracle coverage carry into stage 6.
 6. Migrate progression, all dialogues, trade, equipment, upgrades, map travel,
    enemy AI, combat, radiation, endings, menus, persistence, audio, and
-   presentation subsystem by subsystem.
+   presentation subsystem by subsystem. **In progress:** dialogues, map
+   travel, gated connections, radiation, progression, and ending state are
+   migrated and frame-differentially verified; trade/equipment/upgrades,
+   radio, menus, persistence routes, audio, and presentation remain.
 7. Finish native/browser adapters and packaging, run the complete campaign and
    visual gates, then make the modern engine the default while retaining the
    transliteration as a reference executable.
