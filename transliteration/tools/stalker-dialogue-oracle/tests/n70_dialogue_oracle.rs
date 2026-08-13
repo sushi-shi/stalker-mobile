@@ -528,6 +528,7 @@ fn candidate_begin(content: &Arc<ContentDatabase>, scenario: &Scenario) -> GameS
         entity_triggers: BTreeMap::new(),
         unlocked_locations: BTreeSet::new(),
         closed_locations: BTreeSet::new(),
+        repeatable_locations: BTreeSet::new(),
         pending_travel_location: None,
         ending_triggered: false,
         level: None,
