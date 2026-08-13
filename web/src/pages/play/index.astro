@@ -286,6 +286,17 @@ const base = import.meta.env.BASE_URL;
     });
     window.addEventListener("keyup", (event) => held.delete(event.code));
     window.addEventListener("blur", () => held.clear());
+    // The recovered hideNotify behavior: a hidden page stops whatever is
+    // sounding (the original stopped audio when the canvas lost the screen).
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && game) {
+        try {
+          game.host_hidden();
+        } catch (error) {
+          console.error(error);
+        }
+      }
+    });
   };
 
   const attachCanvasInput = () => {

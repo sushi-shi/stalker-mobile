@@ -162,7 +162,10 @@ impl WebAudioSink {
     fn stop_active(&mut self) {
         self.pending_music = None;
         if let Some(source) = self.active.take() {
-            let _ = source.stop_with_when(0.0);
+            // The subclass duplicates of `stop` are deprecated in web-sys;
+            // the base `AudioScheduledSourceNode::stop` is the live binding.
+            let scheduled: &web_sys::AudioScheduledSourceNode = source.as_ref();
+            let _ = scheduled.stop();
         }
     }
 

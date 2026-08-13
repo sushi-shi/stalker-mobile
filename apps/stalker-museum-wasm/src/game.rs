@@ -495,6 +495,15 @@ impl ModernGame {
         self.audio.borrow_mut().sink.resume_from_gesture();
     }
 
+    /// The recovered `hideNotify`/`pauseApp` behavior: a hidden page stops
+    /// whatever is sounding.
+    pub fn host_hidden(&self) {
+        let mut audio = self.audio.borrow_mut();
+        let mut ops = Vec::new();
+        audio.director.stop(&mut ops);
+        audio.apply(&ops);
+    }
+
     /// The honest audio state: the shared director's counters plus the
     /// WebAudio sink's readiness, for the page panel and the browser tests.
     pub fn audio_stats_json(&self) -> Result<String, JsValue> {
