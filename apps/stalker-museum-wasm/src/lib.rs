@@ -844,6 +844,9 @@ struct App {
     /// driver advances the session each frame and owns the per-frame dynamic
     /// state (camera pose, enemy visibility and positions).
     game: Option<GameDriver>,
+    /// The recovered chrome compositor of a live game: the CPU-rasterized
+    /// 176x208 presentation uploaded and blended over the 3D frame.
+    overlay: Option<stalker_gpu::OverlayRenderer>,
     /// The fixed logical surface of the faithful 176x208 canvas; `None` keeps
     /// the museum's client-size x device-pixel-ratio surface.
     fixed_surface: Option<(u32, u32)>,
@@ -1095,6 +1098,16 @@ impl App {
             .map(|material| material.cull_back_faces.unwrap_or(scene.cull_back_faces))
             .collect();
         let depth = stalker_gpu::DepthTexture::new(&device, width, height, "museum depth texture");
+        // A live game composites the recovered 176x208 chrome over the frame.
+        let overlay = game.as_ref().map(|_| {
+            stalker_gpu::OverlayRenderer::new(
+                &device,
+                format,
+                stalker_present::FAITHFUL_LOGICAL_WIDTH,
+                stalker_present::FAITHFUL_LOGICAL_HEIGHT,
+                "play chrome",
+            )
+        });
         // A cross-map exhibit scene opens directly in exhibit scope (its only
         // scope) with that scope's hidden-sky default.
         let render_scope = if exhibit_level_count.is_some() {
@@ -1152,6 +1165,7 @@ impl App {
             level_partitions,
             inspection_state,
             game,
+            overlay,
             fixed_surface,
         })
     }
@@ -1401,6 +1415,20 @@ impl App {
         }
     }
 
+    /// The scene pass plus, for a live game, the chrome overlay pass — the
+    /// same composition the swapchain frame and every capture use.
+    fn encode_frame(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        color_view: &wgpu::TextureView,
+        depth: &stalker_gpu::DepthTexture,
+    ) {
+        self.encode_scene_pass(encoder, color_view, depth);
+        if let Some(overlay) = self.overlay.as_ref() {
+            overlay.encode(encoder, color_view);
+        }
+    }
+
     fn encode_scene_pass(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -1456,7 +1484,7 @@ impl App {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("museum frame"),
             });
-        self.encode_scene_pass(&mut encoder, &view, &self.depth);
+        self.encode_frame(&mut encoder, &view, &self.depth);
         self.queue.submit(Some(encoder.finish()));
         frame.present();
     }
@@ -1798,7 +1826,7 @@ impl Viewer {
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("museum thumbnail encoder"),
                 });
-            app.encode_scene_pass(&mut encoder, &color_view, &depth);
+            app.encode_frame(&mut encoder, &color_view, &depth);
             encoder.copy_texture_to_buffer(
                 texture.as_image_copy(),
                 wgpu::TexelCopyBufferInfo {

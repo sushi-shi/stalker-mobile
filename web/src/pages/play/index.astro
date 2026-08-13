@@ -10,7 +10,8 @@ const base = import.meta.env.BASE_URL;
       <p>
         Run the recovered game in your browser. The archive is parsed locally by the shared Rust
         engine; rendering uses the same resident level renderer as the museum on the faithful
-        176×208 logical canvas.
+        176×208 logical canvas, with the recovered HUD, menus, and dialogue screens drawn by the
+        shared presentation chrome.
       </p>
     </header>
 
@@ -24,31 +25,28 @@ const base = import.meta.env.BASE_URL;
     </section>
 
     <section class="play-menu" hidden data-play-menu aria-labelledby="play-menu-title">
-      <h2 id="play-menu-title">2. Menu</h2>
+      <h2 id="play-menu-title">2. Start</h2>
       <label>location
         <select data-play-level>
           {Array.from({ length: 17 }, (_, index) => <option value={`levels/l${index}`}>l{index}</option>)}
         </select>
       </label>
-      <button type="button" data-play-new>New game</button>
+      <button type="button" data-play-new>Open the game</button>
       <label class="button-file">Load save<input data-play-load type="file" accept="application/json,.json" /></label>
       <p class="play-note">
-        Playable slice: aim with the mouse (click the view to lock the pointer) or the recovered
-        key model (arrows / WASD step 2°, accelerating to 8° — 10° looking down — after a 200 ms
-        hold). Fire/interact with click, Space, Enter or 5. R reloads, H uses a first-aid kit,
-        P pauses, digits choose dialogue options.
+        The recovered main menu opens on the canvas: ←/→ choose, Enter/Space/5 confirm. In game:
+        aim with the mouse (click the view to lock the pointer) or the recovered key model
+        (arrows / WASD step 2°, accelerating to 8° — 10° looking down — after a 200 ms hold).
+        Fire/interact with click or Enter/Space/5. Q/Escape is the left soft key (pause menu),
+        E/M the right (radio/map/weapon). In dialogue: ↑/↓ select, Enter confirms. R reloads,
+        H uses a first-aid kit, P pauses.
       </p>
     </section>
 
     <section class="play-stage" hidden data-play-stage>
       <div class="play-frame">
         <canvas data-play-canvas width="176" height="208" aria-label="Live game view"></canvas>
-        <div class="play-hud" data-play-hud aria-live="off"></div>
-        <div class="play-dialogue" hidden data-play-dialogue>
-          <div data-play-dialogue-speech></div>
-          <div data-play-dialogue-choices role="listbox"></div>
-        </div>
-        <div class="play-over" hidden data-play-over>GAME OVER</div>
+        <div class="play-hud" data-play-hud aria-hidden="true"></div>
       </div>
       <div class="play-side">
         <dl class="metadata">
@@ -99,54 +97,11 @@ const base = import.meta.env.BASE_URL;
     background: #000;
     display: block;
   }
+  /* Invisible state carrier for tests and assistive tech; the visual HUD is
+     the recovered chrome drawn inside the canvas. */
   .play-hud {
     position: absolute;
-    top: 4px;
-    left: 6px;
-    right: 6px;
-    color: #d7e4c9;
-    font: 700 14px/1.3 monospace;
-    text-shadow: 0 1px 2px #000;
-    pointer-events: none;
-    white-space: pre-line;
-  }
-  .play-dialogue {
-    position: absolute;
-    left: 4%;
-    right: 4%;
-    bottom: 4%;
-    background: rgba(8, 12, 8, 0.88);
-    border: 1px solid #4a5a40;
-    padding: 8px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .play-dialogue canvas {
-    display: block;
-    image-rendering: pixelated;
-  }
-  .play-dialogue [data-play-dialogue-choices] button {
-    display: block;
-    width: 100%;
-    text-align: left;
-    background: transparent;
-    border: 1px solid transparent;
-    padding: 2px 4px;
-    cursor: pointer;
-  }
-  .play-dialogue [data-play-dialogue-choices] button:hover,
-  .play-dialogue [data-play-dialogue-choices] button:focus-visible {
-    border-color: #93a883;
-  }
-  .play-over {
-    position: absolute;
     inset: 0;
-    display: grid;
-    place-items: center;
-    color: #e05c4a;
-    font: 700 32px/1 monospace;
-    background: rgba(0, 0, 0, 0.55);
     pointer-events: none;
   }
   .play-side {
@@ -170,16 +125,6 @@ const base = import.meta.env.BASE_URL;
     section_index: number;
     paused: boolean;
   } | null;
-  type Glyph = { glyph: number; source_x: number; source_y: number; width: number; advance: number };
-  type DialogueLine = { key: string; slot: number | null; speaker: string; glyphs: Glyph[] };
-  type Dialogue = {
-    active: boolean;
-    dialogue: string | null;
-    finished: boolean;
-    speech: DialogueLine[];
-    choices: DialogueLine[];
-  };
-  type FontMetrics = { height: number; spacing: number; fallback_width: number; space_glyph: number | null };
 
   const host = document.querySelector<HTMLElement>("[data-play]")!;
   const jarInput = host.querySelector<HTMLInputElement>("[data-play-jar]")!;
@@ -191,10 +136,6 @@ const base = import.meta.env.BASE_URL;
   const stage = host.querySelector<HTMLElement>("[data-play-stage]")!;
   let canvas = host.querySelector<HTMLCanvasElement>("[data-play-canvas]")!;
   const hudOutput = host.querySelector<HTMLElement>("[data-play-hud]")!;
-  const dialogueBox = host.querySelector<HTMLElement>("[data-play-dialogue]")!;
-  const speechBox = host.querySelector<HTMLElement>("[data-play-dialogue-speech]")!;
-  const choicesBox = host.querySelector<HTMLElement>("[data-play-dialogue-choices]")!;
-  const overOutput = host.querySelector<HTMLElement>("[data-play-over]")!;
   const rendererOutput = host.querySelector<HTMLElement>("[data-play-renderer]")!;
   const eventsOutput = host.querySelector<HTMLElement>("[data-play-events]")!;
   const saveButton = host.querySelector<HTMLButtonElement>("[data-play-save]")!;
@@ -210,9 +151,7 @@ const base = import.meta.env.BASE_URL;
   let lastSave: Uint8Array | null = null;
   let paused = false;
   let running = false;
-  let lastDialogueJson = "";
   let recentEvents: string[] = [];
-  const fonts: Array<{ atlas: ImageBitmap; metrics: FontMetrics } | null> = [null, null];
 
   const setStatus = (message: string, error = false) => {
     status.value = message;
@@ -220,10 +159,35 @@ const base = import.meta.env.BASE_URL;
   };
 
   // ------------------------------------------------------------------
-  // Input: the page maps keys and pointer movement to engine
-  // InputCommands; nothing here simulates gameplay. Aim uses the
-  // recovered key model (2 degrees per frame, 8 -- 10 looking down --
-  // after a 200 ms hold) plus pointer-lock mouse aiming.
+  // Save persistence: engine SaveGame bytes in IndexedDB, keyed by level.
+  // No schema machinery — one object store of byte arrays.
+  // ------------------------------------------------------------------
+  const openSaveDb = () =>
+    new Promise<IDBDatabase | null>((resolve) => {
+      const request = indexedDB.open("stalker-play", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("saves");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => resolve(null);
+    });
+  const persistSave = async (level: string, bytes: Uint8Array) => {
+    const db = await openSaveDb();
+    if (!db) return;
+    db.transaction("saves", "readwrite").objectStore("saves").put(bytes, level);
+  };
+  const loadPersistedSave = async (level: string) =>
+    new Promise<Uint8Array | null>((resolve) => {
+      openSaveDb().then((db) => {
+        if (!db) return resolve(null);
+        const request = db.transaction("saves", "readonly").objectStore("saves").get(level);
+        request.onsuccess = () => resolve(request.result instanceof Uint8Array ? request.result : null);
+        request.onerror = () => resolve(null);
+      });
+    });
+
+  // ------------------------------------------------------------------
+  // Input. The recovered chrome flow (main menu, narrative, pause menu,
+  // dialogue selection, map screen) takes its keys first; everything it
+  // does not capture flows through the recovered aim/command model.
   // ------------------------------------------------------------------
   const held = new Map<string, number>();
   let queued: Array<Record<string, unknown>> = [];
@@ -256,24 +220,56 @@ const base = import.meta.env.BASE_URL;
     return [yaw, pitch];
   };
 
+  const applyChromeAction = async (action: string) => {
+    switch (action) {
+      case "new_game":
+        recentEvents = [];
+        eventsOutput.textContent = "";
+        break;
+      case "restore_save": {
+        const persisted = lastSave ?? (await loadPersistedSave(levelSelect.value));
+        if (persisted && game) {
+          try {
+            game.restore_save_bytes(persisted);
+            saveStatus.value = "Restored the persisted save.";
+          } catch (error) {
+            saveStatus.value = error instanceof Error ? error.message : String(error);
+          }
+        }
+        break;
+      }
+      case "exit":
+        if (viewer) viewer.stop();
+        running = false;
+        stage.hidden = true;
+        setStatus("Left the game. Open it again from the menu above.");
+        break;
+    }
+  };
+
   // Window listeners attach once; canvas listeners re-attach when a restart
   // replaces the canvas element.
   const attachWindowInput = () => {
     window.addEventListener("keydown", (event) => {
       if (!running || event.repeat) return;
+      // The recovered chrome flow first: menus, narrative, dialogue
+      // selection, map screen, soft keys.
+      try {
+        const routed = JSON.parse(game.chrome_key(event.code)) as { handled: boolean; action: string };
+        if (routed.handled) {
+          event.preventDefault();
+          if (routed.action !== "none") void applyChromeAction(routed.action);
+          return;
+        }
+      } catch (error) {
+        console.error(error);
+      }
       if (AIM_KEYS[event.code]) {
         held.set(event.code, performance.now());
         event.preventDefault();
         return;
       }
       switch (event.code) {
-        case "Space":
-        case "Enter":
-        case "NumpadEnter":
-        case "Digit5":
-          queued.push({ kind: "fire" });
-          event.preventDefault();
-          break;
         case "KeyR":
           queued.push({ kind: "reload" });
           break;
@@ -284,12 +280,6 @@ const base = import.meta.env.BASE_URL;
           paused = !paused;
           queued.push({ kind: "pause", paused });
           break;
-        default: {
-          const digit = /^Digit([1-9])$/.exec(event.code);
-          if (digit && dialogueBox.hidden === false) {
-            queued.push({ kind: "dialogue_choice", index: Number(digit[1]) - 1 });
-          }
-        }
       }
     });
     window.addEventListener("keyup", (event) => held.delete(event.code));
@@ -300,11 +290,18 @@ const base = import.meta.env.BASE_URL;
     canvas.addEventListener("pointerdown", (event) => {
       if (!running) return;
       event.preventDefault();
-      if (document.pointerLockElement !== canvas) {
-        canvas.requestPointerLock();
-        return;
+      try {
+        // In free play the first click only acquires the pointer lock, as
+        // before; locked clicks and chrome screens act as the confirm key.
+        if (game.chrome_screen() === "playing" && document.pointerLockElement !== canvas) {
+          canvas.requestPointerLock();
+          return;
+        }
+        const routed = JSON.parse(game.chrome_key("Enter")) as { handled: boolean; action: string };
+        if (routed.handled && routed.action !== "none") void applyChromeAction(routed.action);
+      } catch (error) {
+        console.error(error);
       }
-      queued.push({ kind: "fire" });
     });
     canvas.addEventListener("pointermove", (event) => {
       if (!running || document.pointerLockElement !== canvas) return;
@@ -316,140 +313,40 @@ const base = import.meta.env.BASE_URL;
   };
 
   // ------------------------------------------------------------------
-  // Dialogue overlay: recovered glyph runs drawn through the original
-  // bitmap-font atlases (font 0 speech, font 1 choices), wrapped at the
-  // recovered 150-pixel dialogue width.
-  // ------------------------------------------------------------------
-  const SCALE = 3;
-  const WRAP_WIDTH = 150;
-
-  const wrapGlyphs = (glyphs: Glyph[], space: number | null): Glyph[][] => {
-    const lines: Glyph[][] = [];
-    let line: Glyph[] = [];
-    let width = 0;
-    let wordStart = 0;
-    for (const glyph of glyphs) {
-      if (width + glyph.advance > WRAP_WIDTH && line.length > 0) {
-        // Break at the last space of the line when one exists.
-        let breakAt = line.length;
-        for (let index = line.length - 1; index >= wordStart; index -= 1) {
-          if (space !== null && line[index].glyph === space) {
-            breakAt = index;
-            break;
-          }
-        }
-        const carried = breakAt < line.length ? line.splice(breakAt + 1) : [];
-        if (breakAt < line.length && line[breakAt]?.glyph === space) line.splice(breakAt, 1);
-        lines.push(line);
-        line = carried;
-        width = carried.reduce((total, carriedGlyph) => total + carriedGlyph.advance, 0);
-        wordStart = 0;
-      }
-      line.push(glyph);
-      width += glyph.advance;
-      if (space !== null && glyph.glyph === space) wordStart = line.length;
-    }
-    if (line.length) lines.push(line);
-    return lines;
-  };
-
-  const renderGlyphLine = (line: DialogueLine, fontIndex: number): HTMLCanvasElement => {
-    const font = fonts[fontIndex]!;
-    const rows = wrapGlyphs(line.glyphs, font.metrics.space_glyph);
-    const target = document.createElement("canvas");
-    target.width = WRAP_WIDTH * SCALE;
-    target.height = Math.max(1, rows.length) * (font.metrics.height + 2) * SCALE;
-    target.style.width = `${WRAP_WIDTH * SCALE}px`;
-    const context = target.getContext("2d")!;
-    context.imageSmoothingEnabled = false;
-    rows.forEach((row, rowIndex) => {
-      let x = 0;
-      const y = rowIndex * (font.metrics.height + 2) * SCALE;
-      for (const glyph of row) {
-        if (glyph.width > 0) {
-          context.drawImage(
-            font.atlas,
-            glyph.source_x,
-            glyph.source_y,
-            glyph.width,
-            font.metrics.height,
-            x,
-            y,
-            glyph.width * SCALE,
-            font.metrics.height * SCALE,
-          );
-        }
-        x += glyph.advance * SCALE;
-      }
-    });
-    target.dataset.slot = line.slot === null ? "" : String(line.slot);
-    target.dataset.key = line.key;
-    return target;
-  };
-
-  const renderDialogue = (dialogue: Dialogue) => {
-    dialogueBox.hidden = !dialogue.active;
-    if (!dialogue.active) return;
-    speechBox.replaceChildren();
-    for (const line of dialogue.speech) speechBox.append(renderGlyphLine(line, 0));
-    choicesBox.replaceChildren();
-    if (dialogue.finished) {
-      const done = document.createElement("button");
-      done.type = "button";
-      done.dataset.playChoice = "0";
-      done.textContent = "▸ continue";
-      done.addEventListener("click", () => queued.push({ kind: "dialogue_choice", index: 0 }));
-      choicesBox.append(done);
-      return;
-    }
-    dialogue.choices.forEach((choice, index) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.dataset.playChoice = String(index);
-      button.append(renderGlyphLine(choice, 1));
-      button.addEventListener("click", () => queued.push({ kind: "dialogue_choice", index }));
-      choicesBox.append(button);
-    });
-  };
-
-  // ------------------------------------------------------------------
-  // Frame loop: queue input into the engine, then reflect its public
-  // snapshots (HUD numbers, dialogue view, events) into the DOM.
+  // Frame loop: queue input into the engine, then mirror its public
+  // snapshot into data attributes (state hooks; the visual HUD is the
+  // recovered chrome inside the canvas).
   // ------------------------------------------------------------------
   const pump = () => {
     if (!running || !game) return;
-    const now = performance.now();
-    const [keyYaw, keyPitch] = keyAimDeltas(now);
-    const yaw = keyYaw + pointerYaw;
-    const pitch = keyPitch + pointerPitch;
-    pointerYaw = 0;
-    pointerPitch = 0;
-    if (yaw !== 0 || pitch !== 0) queued.push({ kind: "aim", yaw_delta: yaw, pitch_delta: pitch });
-    if (queued.length) {
-      game.queue_input_json(JSON.stringify(queued));
-      queued = [];
-    }
     try {
+      if (game.chrome_screen() === "playing") {
+        const now = performance.now();
+        const [keyYaw, keyPitch] = keyAimDeltas(now);
+        const yaw = keyYaw + pointerYaw;
+        const pitch = keyPitch + pointerPitch;
+        pointerYaw = 0;
+        pointerPitch = 0;
+        if (yaw !== 0 || pitch !== 0) queued.push({ kind: "aim", yaw_delta: yaw, pitch_delta: pitch });
+      } else {
+        pointerYaw = 0;
+        pointerPitch = 0;
+        queued = [];
+      }
+      if (queued.length) {
+        game.queue_input_json(JSON.stringify(queued));
+        queued = [];
+      }
       const hud: Hud = JSON.parse(game.hud_json());
       if (hud) {
-        hudOutput.textContent =
-          `HP ${hud.health}/${hud.maximum_health} · AMMO ${hud.ammo} · $${hud.money}\n` +
-          `LVL ${hud.player_level} · XP ${hud.experience} · room ${hud.section_index}` +
-          `${hud.paused ? " · PAUSED" : ""}${hud.mode !== "playing" && hud.mode !== "dialogue" ? ` · ${hud.mode}` : ""}`;
         hudOutput.dataset.ammo = String(hud.ammo);
         hudOutput.dataset.health = String(hud.health);
+        hudOutput.dataset.money = String(hud.money);
         hudOutput.dataset.mode = hud.mode;
       }
-      const dialogueJson = game.dialogue_json();
-      if (dialogueJson !== lastDialogueJson) {
-        lastDialogueJson = dialogueJson;
-        renderDialogue(JSON.parse(dialogueJson));
-      }
+      hudOutput.dataset.screen = game.chrome_screen();
       const events: Array<{ kind: string } & Record<string, unknown>> = JSON.parse(game.drain_events_json());
-      for (const event of events) {
-        if (event.kind === "game_over") overOutput.hidden = false;
-        recentEvents.push(event.kind);
-      }
+      for (const event of events) recentEvents.push(event.kind);
       if (events.length) {
         recentEvents = recentEvents.slice(-6);
         eventsOutput.textContent = recentEvents.join(", ");
@@ -462,23 +359,15 @@ const base = import.meta.env.BASE_URL;
 
   // ------------------------------------------------------------------
   // Boot: JAR -> ModernGame -> decoded assets -> shared resident viewer.
+  // The recovered main menu then runs on the canvas.
   // ------------------------------------------------------------------
   const decodeArchiveImage = (name: string): Promise<ImageBitmap> =>
     createImageBitmap(new Blob([game.asset_bytes(name)], { type: "image/png" }));
 
-  const loadFonts = async () => {
-    for (const index of [0, 1]) {
-      fonts[index] = {
-        atlas: await createImageBitmap(new Blob([game.font_atlas_png(index)], { type: "image/png" })),
-        metrics: JSON.parse(game.font_metrics_json(index)) as FontMetrics,
-      };
-    }
-  };
-
   const startGame = async () => {
     if (!jarBytes) return;
     try {
-      setStatus(`Starting a new game on ${levelSelect.value}…`);
+      setStatus(`Opening the recovered game on ${levelSelect.value}…`);
       if (viewer) {
         viewer.stop();
         viewer = null;
@@ -488,13 +377,10 @@ const base = import.meta.env.BASE_URL;
         attachCanvasInput();
       }
       running = false;
-      overOutput.hidden = true;
-      dialogueBox.hidden = true;
-      lastDialogueJson = "";
       recentEvents = [];
       eventsOutput.textContent = "";
       game = new wasm.ModernGame(jarBytes, levelSelect.value);
-      await loadFonts();
+      game.set_save_available(Boolean(lastSave ?? (await loadPersistedSave(levelSelect.value))));
       const bundle = JSON.parse(game.render_bundle_json()) as {
         assets: Array<{ model: string; texture: string | null; format: string; material_textures: Array<string | null> }>;
         sprite_textures: string[];
@@ -546,7 +432,7 @@ const base = import.meta.env.BASE_URL;
         (window as typeof window & { __stalkerPlayGame?: unknown }).__stalkerPlayGame = game;
       }
       requestAnimationFrame(pump);
-      setStatus(`Playing ${levelSelect.value}. Click the view to aim with the mouse.`);
+      setStatus(`The recovered menu is on the canvas. ←/→ choose, Enter starts ${levelSelect.value}.`);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error), true);
     }
@@ -561,7 +447,7 @@ const base = import.meta.env.BASE_URL;
       await wasm.default();
       jarBytes = new Uint8Array(await file.arrayBuffer());
       menu.hidden = false;
-      setStatus("Archive ready. Start a new game or load a save.");
+      setStatus("Archive ready. Open the game or load a save.");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error), true);
     }
@@ -574,7 +460,8 @@ const base = import.meta.env.BASE_URL;
       lastSave = new Uint8Array(game.save_bytes());
       restoreButton.disabled = false;
       downloadButton.disabled = false;
-      saveStatus.value = `Saved ${lastSave.length} bytes (engine SaveGame).`;
+      void persistSave(levelSelect.value, lastSave);
+      saveStatus.value = `Saved ${lastSave.length} bytes (engine SaveGame, persisted).`;
     } catch (error) {
       saveStatus.value = error instanceof Error ? error.message : String(error);
     }
@@ -583,8 +470,6 @@ const base = import.meta.env.BASE_URL;
     if (!game || !lastSave) return;
     try {
       game.restore_save_bytes(lastSave);
-      lastDialogueJson = "";
-      overOutput.hidden = true;
       saveStatus.value = "Restored the in-memory save.";
     } catch (error) {
       saveStatus.value = error instanceof Error ? error.message : String(error);
@@ -612,6 +497,7 @@ const base = import.meta.env.BASE_URL;
         await startGame();
       }
       game.restore_save_bytes(bytes);
+      game.chrome_skip_to_play();
       lastSave = bytes;
       restoreButton.disabled = false;
       downloadButton.disabled = false;

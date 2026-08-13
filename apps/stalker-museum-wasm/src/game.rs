@@ -27,6 +27,10 @@ use stalker_engine::{
 };
 use stalker_formats::data_pack::DataPack;
 use stalker_present::driver::GamePresenter;
+use stalker_present::hud::{render_hud, ChromeFrame, HudState};
+use stalker_present::pack::ChromePack;
+use stalker_present::screens::{ChromeAction, ChromeInput, PlayChrome};
+use stalker_present::surface::Surface;
 use stalker_present::{world_render_bundle, GameFrame, Presentation};
 use stalker_scene::compose::LevelModelAsset;
 
@@ -35,10 +39,35 @@ use crate::{array_string, start_scene_viewer, Viewer};
 /// The per-frame link between the render loop and the live session. The
 /// `Rc` cells are shared with the [`ModernGame`] handle so the page can queue
 /// commands and drain events without holding the app.
+/// The recovered presentation chrome of one live game: decoded assets, the
+/// per-frame latches, the play-flow state machine, and the CPU surface the
+/// overlay pass uploads. Shared between the [`ModernGame`] handle (input)
+/// and the render loop's [`GameDriver`] (drawing).
+pub(crate) struct ChromeContext {
+    pack: ChromePack,
+    surface: Surface,
+    hud: HudState,
+    flow: PlayChrome,
+    level_map: Option<Arc<stalker_scene::LevelMap>>,
+    /// The render loop's last timestamp, so input handling shares one wall
+    /// clock with drawing (`performance.now()` milliseconds).
+    wall_now_ms: i64,
+}
+
+impl ChromeContext {
+    /// Whether the engine session should advance this frame; menus and the
+    /// opening narrative freeze the world exactly as the original modes do.
+    pub(crate) fn gameplay_active(&self) -> bool {
+        self.flow.gameplay_active()
+    }
+}
+
 pub(crate) struct GameDriver {
     session: Rc<RefCell<GameSession>>,
     pending: Rc<RefCell<Vec<InputCommand>>>,
     events: Rc<RefCell<Vec<GameEvent>>>,
+    /// The recovered chrome, shared with the page-facing handle.
+    chrome: Rc<RefCell<ChromeContext>>,
     /// The shared composition-identity presenter: enemy/character maps,
     /// assembly phase offsets, and partition slots live in `stalker-present`
     /// so the browser and native hosts apply identical per-frame poses.
@@ -88,23 +117,63 @@ impl crate::App {
         let Some(game) = self.game.as_mut() else {
             return;
         };
+        let wall_now = timestamp_ms.max(0.0) as i64;
+        let mut chrome = game.chrome.borrow_mut();
+        chrome.wall_now_ms = wall_now;
         let commands: Vec<InputCommand> = game.pending.borrow_mut().drain(..).collect();
+        let advance = chrome.gameplay_active();
         let snapshot = {
             let mut session = game.session.borrow_mut();
-            match session.advance(timestamp_ms.max(0.0) as u64, commands) {
-                Ok(events) => {
-                    // Host commands (audio, vibration) are dropped for now:
-                    // the play page has no audio host yet.
-                    game.events.borrow_mut().extend(events.game);
-                }
-                Err(error) => {
-                    web_sys::console::error_1(&JsValue::from_str(&format!(
-                        "game frame failed: {error}"
-                    )));
+            if advance {
+                match session.advance(timestamp_ms.max(0.0) as u64, commands) {
+                    Ok(events) => {
+                        let snapshot = session.snapshot();
+                        chrome.hud.observe(&events.game, &snapshot, wall_now);
+                        // Host commands (audio, vibration) are dropped for
+                        // now: the play page has no audio host yet.
+                        game.events.borrow_mut().extend(events.game);
+                    }
+                    Err(error) => {
+                        web_sys::console::error_1(&JsValue::from_str(&format!(
+                            "game frame failed: {error}"
+                        )));
+                    }
                 }
             }
             session.snapshot()
         };
+        // Rasterize this frame's recovered chrome and hand it to the
+        // overlay pass: menu/narrative/pause screens, or the in-game HUD.
+        {
+            let ChromeContext {
+                pack,
+                surface,
+                hud,
+                flow,
+                level_map,
+                ..
+            } = &mut *chrome;
+            surface.begin_frame();
+            if !flow.render_overlay(surface, pack, Some(&snapshot), wall_now) {
+                render_hud(
+                    surface,
+                    pack,
+                    &ChromeFrame {
+                        snapshot: &snapshot,
+                        level_map: level_map.as_deref(),
+                        wall_now,
+                    },
+                    hud,
+                );
+            }
+            if let Some(overlay) = self.overlay.as_ref() {
+                overlay.update(&self.queue, surface.rgba());
+            }
+        }
+        drop(chrome);
+        if !advance {
+            return;
+        }
         let Some(frame) = Presentation::extract_game_frame(&snapshot) else {
             return;
         };
@@ -146,26 +215,15 @@ impl crate::App {
     }
 }
 
-/// One glyph of a recovered text slot: its atlas source rectangle and the
-/// advance that follows it. A negative glyph index draws nothing but still
-/// advances by the font's fallback width (`BitmapFont.drawGlyph`).
-#[derive(Debug, Serialize)]
-struct GlyphRect {
-    glyph: i32,
-    source_x: i32,
-    source_y: i32,
-    width: i32,
-    advance: i32,
-}
-
 /// One dialogue line, resolved from its localization key to the recovered
-/// slot and the glyph run the overlay draws through the original atlas.
+/// slot and the glyph run a DOM renderer can draw through the original
+/// atlas. The projection itself is the shared `stalker_present::text` layer.
 #[derive(Debug, Serialize)]
 struct DialogueLine {
     key: String,
     slot: Option<usize>,
     speaker: String,
-    glyphs: Vec<GlyphRect>,
+    glyphs: Vec<stalker_present::text::GlyphRect>,
 }
 
 #[derive(Debug, Serialize)]
@@ -177,72 +235,15 @@ struct DialogueOverlay {
     choices: Vec<DialogueLine>,
 }
 
-#[derive(Debug, Serialize)]
-struct FontMetrics {
-    height: i32,
-    spacing: i32,
-    fallback_width: i32,
-    /// The word-break glyph: the first glyph of the intentionally blank
-    /// slot 63, exactly as the recovered wrap uses it.
-    space_glyph: Option<i32>,
-}
-
-/// The `dialogue-line-<slot>` / `legacy-text-<slot>` key convention of the
-/// 395-slot N70 ledger.
-fn key_slot(key: &str) -> Option<usize> {
-    key.rsplit_once('-')
-        .and_then(|(prefix, digits)| {
-            matches!(prefix, "dialogue-line" | "legacy-text").then(|| digits.parse().ok())
-        })
-        .flatten()
-}
-
-fn glyph_run(pack: &DataPack, font_index: usize, slot: usize) -> Vec<GlyphRect> {
-    let Some(font) = pack.fonts.get(font_index) else {
-        return Vec::new();
-    };
-    let Some(entry) = pack.text.entry(slot) else {
-        return Vec::new();
-    };
-    entry
-        .iter()
-        .map(|&raw| {
-            let mut glyph = i32::from(raw as i8);
-            // `BitmapFont`'s wrapped-glyph mask, preserved defect included.
-            if glyph <= -13 {
-                glyph &= 0xff;
-            }
-            let spacing = i32::from(font.spacing);
-            if glyph < 0 || glyph as usize >= font.glyph_width.len() {
-                return GlyphRect {
-                    glyph,
-                    source_x: 0,
-                    source_y: 0,
-                    width: 0,
-                    advance: i32::from(font.fallback_width) + spacing,
-                };
-            }
-            let index = glyph as usize;
-            let width = i32::from(font.glyph_width[index]);
-            GlyphRect {
-                glyph,
-                source_x: i32::from(font.glyph_x[index]),
-                source_y: i32::from(font.glyph_y[index]),
-                width,
-                advance: width + spacing,
-            }
-        })
-        .collect()
-}
-
 fn dialogue_line(pack: &DataPack, font_index: usize, speaker: &str, key: &str) -> DialogueLine {
-    let slot = key_slot(key);
+    let slot = stalker_present::text::key_slot(key);
     DialogueLine {
         key: key.to_owned(),
         slot,
         speaker: speaker.to_owned(),
         glyphs: slot
-            .map(|slot| glyph_run(pack, font_index, slot))
+            .zip(pack.fonts.get(font_index))
+            .map(|(slot, font)| stalker_present::text::glyph_run(&pack.text, font, slot))
             .unwrap_or_default(),
     }
 }
@@ -260,6 +261,7 @@ pub struct ModernGame {
     pending: Rc<RefCell<Vec<InputCommand>>>,
     events: Rc<RefCell<Vec<GameEvent>>>,
     data_pack: DataPack,
+    chrome: Rc<RefCell<ChromeContext>>,
 }
 
 #[wasm_bindgen]
@@ -286,6 +288,20 @@ impl ModernGame {
         session
             .load_level(&level)
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        let pack = ChromePack::from_content(&content)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        let level_map = session.level_world().map(|world| Arc::clone(world.map()));
+        let chrome = Rc::new(RefCell::new(ChromeContext {
+            pack,
+            surface: Surface::new(
+                stalker_present::FAITHFUL_LOGICAL_WIDTH,
+                stalker_present::FAITHFUL_LOGICAL_HEIGHT,
+            ),
+            hud: HudState::default(),
+            flow: PlayChrome::new(false),
+            level_map,
+            wall_now_ms: 0,
+        }));
         Ok(Self {
             session: Rc::new(RefCell::new(session)),
             content,
@@ -293,7 +309,112 @@ impl ModernGame {
             pending: Rc::new(RefCell::new(Vec::new())),
             events: Rc::new(RefCell::new(Vec::new())),
             data_pack,
+            chrome,
         })
+    }
+
+    /// Marks whether a persisted save exists, which adds the recovered
+    /// "Loading" main-menu row (the original's player-profile gate).
+    pub fn set_save_available(&self, available: bool) {
+        let mut chrome = self.chrome.borrow_mut();
+        if let stalker_present::screens::ChromeScreen::MainMenu(menu) = &mut chrome.flow.screen {
+            if menu.with_load != available {
+                *menu = stalker_present::screens::MainMenuChrome::new(available);
+            }
+        }
+    }
+
+    /// Routes one keyboard code through the recovered chrome flow. Returns
+    /// `{"handled": bool, "action": "none"|"new_game"|"restore_save"|"exit"}`;
+    /// unhandled keys stay with the page's aim/command mapping.
+    pub fn chrome_key(&self, code: String) -> Result<String, JsValue> {
+        let input = match code.as_str() {
+            "ArrowLeft" | "KeyA" | "Digit4" => ChromeInput::Left,
+            "ArrowRight" | "KeyD" | "Digit6" => ChromeInput::Right,
+            "ArrowUp" | "KeyW" | "Digit2" => ChromeInput::Up,
+            "ArrowDown" | "KeyS" | "Digit8" => ChromeInput::Down,
+            "Space" | "Enter" | "NumpadEnter" | "Digit5" => ChromeInput::Fire,
+            "Escape" | "KeyQ" | "F1" => ChromeInput::SoftLeft,
+            "KeyE" | "KeyM" | "F2" => ChromeInput::SoftRight,
+            _ => return Ok(r#"{"handled":false,"action":"none"}"#.to_owned()),
+        };
+        let snapshot = self.session.borrow_mut().snapshot();
+        let mut chrome = self.chrome.borrow_mut();
+        let mode = snapshot.gameplay.as_ref().map(|gameplay| gameplay.mode);
+        // In free play the directional keys belong to the page's recovered
+        // aim model; chrome takes them only on its own screens.
+        if !chrome.flow.captures_input(mode)
+            && matches!(
+                input,
+                ChromeInput::Left | ChromeInput::Right | ChromeInput::Up | ChromeInput::Down
+            )
+        {
+            return Ok(r#"{"handled":false,"action":"none"}"#.to_owned());
+        }
+        let ChromeContext {
+            hud,
+            flow,
+            wall_now_ms,
+            ..
+        } = &mut *chrome;
+        let actions = flow.handle_input(input, Some(&snapshot), &mut hud.dialogue, *wall_now_ms);
+        let mut page_action = "none";
+        let mut reset = false;
+        for action in actions {
+            match action {
+                ChromeAction::Engine(command) => self.pending.borrow_mut().push(command),
+                ChromeAction::StartNewGame => {
+                    reset = true;
+                    page_action = "new_game";
+                }
+                ChromeAction::RestoreSave => page_action = "restore_save",
+                ChromeAction::Exit => page_action = "exit",
+            }
+        }
+        drop(chrome);
+        if reset {
+            // Reset the campaign in place through the recovered new-game
+            // path; the resident scene stays loaded.
+            self.reset_session()?;
+        }
+        Ok(format!(r#"{{"handled":true,"action":"{page_action}"}}"#))
+    }
+
+    fn reset_session(&self) -> Result<(), JsValue> {
+        let mut fresh = GameSession::new(Arc::clone(&self.content), GameConfig::default())
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        fresh
+            .load_level(&self.level)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        let mut chrome = self.chrome.borrow_mut();
+        chrome.level_map = fresh.level_world().map(|world| Arc::clone(world.map()));
+        chrome.hud = HudState::default();
+        *self.session.borrow_mut() = fresh;
+        self.pending.borrow_mut().clear();
+        self.events.borrow_mut().clear();
+        Ok(())
+    }
+
+    /// The rasterized chrome overlay of the last frame, for tests.
+    pub fn chrome_rgba(&self) -> Vec<u8> {
+        self.chrome.borrow().surface.rgba().to_vec()
+    }
+
+    /// The active chrome screen name, for tests and page state.
+    pub fn chrome_screen(&self) -> String {
+        match &self.chrome.borrow().flow.screen {
+            stalker_present::screens::ChromeScreen::MainMenu(_) => "main_menu",
+            stalker_present::screens::ChromeScreen::Narrative(_) => "narrative",
+            stalker_present::screens::ChromeScreen::Playing => "playing",
+            stalker_present::screens::ChromeScreen::List(_) => "list",
+        }
+        .to_owned()
+    }
+
+    /// Jumps the chrome flow straight into gameplay (the archival page's
+    /// direct-start affordance and the test hook).
+    pub fn chrome_skip_to_play(&self) {
+        self.chrome.borrow_mut().flow.screen = stalker_present::screens::ChromeScreen::Playing;
     }
 
     /// The generalized static bundle for the loaded level, extracted from the
@@ -414,17 +535,10 @@ impl ModernGame {
             self.data_pack.fonts.get(font_index).ok_or_else(|| {
                 JsValue::from_str(&format!("archive font {font_index} is absent"))
             })?;
-        serde_json::to_string(&FontMetrics {
-            height: i32::from(font.height),
-            spacing: i32::from(font.spacing),
-            fallback_width: i32::from(font.fallback_width),
-            space_glyph: self
-                .data_pack
-                .text
-                .entry(63)
-                .and_then(|entry| entry.first())
-                .map(|&glyph| i32::from(glyph as i8)),
-        })
+        serde_json::to_string(&stalker_present::text::font_metrics(
+            &self.data_pack.text,
+            font,
+        ))
         .map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
@@ -561,6 +675,7 @@ impl ModernGame {
             session: Rc::clone(&self.session),
             pending: Rc::clone(&self.pending),
             events: Rc::clone(&self.events),
+            chrome: Rc::clone(&self.chrome),
             presenter,
             hidden_primitives: vec![false; primitive_count],
             frame: None,

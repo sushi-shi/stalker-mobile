@@ -22,6 +22,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 use stalker_desktop::{import_content, initial_camera, level_ids, load_level, LoadedLevel};
+mod play;
 use stalker_engine::InspectionSession;
 use stalker_gpu::{
     CameraView, DepthTexture, LevelSceneRenderer, RenderScope, RgbaImage, SceneFrameParams,
@@ -34,12 +35,16 @@ use stalker_scene::Bounds;
 
 const USAGE: &str = "\
 USAGE:
-    stalker-desktop --jar <path> [--level <id>] [--list-levels]
+    stalker-desktop --jar <path> [--level <id>] [--list-levels] [--play]
 
 OPTIONS:
     --jar <path>     original N70 game archive (imported automatically)
     --level <id>     recovered level to open (default: levels/l0)
     --list-levels    print the archive's recovered level IDs and exit
+    --play           play the recovered game slice (176x208 logical canvas,
+                     recovered menus/HUD, engine InputCommand key model)
+    --save-file <path>
+                     play-mode save file (default: stalker-save.json)
     --exit-after-seconds <n>
                      close the window after n seconds (windowed smoke runs)
 
@@ -61,6 +66,8 @@ struct Args {
     jar: PathBuf,
     level: String,
     list_levels: bool,
+    play: bool,
+    save_file: PathBuf,
     exit_after: Option<std::time::Duration>,
 }
 
@@ -68,6 +75,8 @@ fn parse_args() -> Result<Args, String> {
     let mut jar = None;
     let mut level = "levels/l0".to_owned();
     let mut list_levels = false;
+    let mut play = false;
+    let mut save_file = PathBuf::from("stalker-save.json");
     let mut exit_after = None;
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
@@ -79,6 +88,10 @@ fn parse_args() -> Result<Args, String> {
                 level = arguments.next().ok_or("--level needs a level id")?;
             }
             "--list-levels" => list_levels = true,
+            "--play" => play = true,
+            "--save-file" => {
+                save_file = PathBuf::from(arguments.next().ok_or("--save-file needs a path")?);
+            }
             "--exit-after-seconds" => {
                 let seconds = arguments
                     .next()
@@ -98,6 +111,8 @@ fn parse_args() -> Result<Args, String> {
         jar: jar.ok_or("--jar <path> is required")?,
         level,
         list_levels,
+        play,
+        save_file,
         exit_after,
     })
 }
@@ -132,6 +147,9 @@ fn main() -> ExitCode {
             println!("{id}");
         }
         return ExitCode::SUCCESS;
+    }
+    if args.play {
+        return play::run(content, &args.level, &args.save_file, args.exit_after);
     }
     let loaded = match load_level(&content, &args.level) {
         Ok(loaded) => loaded,

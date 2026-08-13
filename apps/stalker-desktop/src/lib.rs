@@ -105,19 +105,55 @@ fn decode_texture(
     decoded
 }
 
-/// Opens one recovered level and assembles it through the shared composition:
-/// session, render bundle, parsed models, decoded textures, resident scene.
-pub fn load_level(
+/// One imported level ready for the native play host: the live game session
+/// (the single gameplay owner), the shared render bundle from its own
+/// `LevelWorld`, and the assembled resident scene — the same path the
+/// browser play page drives.
+pub struct LoadedGame {
+    pub session: stalker_engine::GameSession,
+    pub bundle: LevelRenderBundle,
+    pub assembled: AssembledLevelScene<TextureHandle>,
+    pub texture_warnings: Vec<String>,
+}
+
+/// Opens one recovered level as a live game through the recovered new-game
+/// path and assembles its resident scene through the shared composition.
+pub fn load_game(
     content: &Arc<ContentDatabase>,
     level_id: &str,
-) -> Result<LoadedLevel, DesktopError> {
+) -> Result<LoadedGame, DesktopError> {
     let level = LevelId::new(level_id.to_owned())
         .map_err(|error| DesktopError(format!("invalid level id {level_id:?}: {error}")))?;
-    let session = InspectionSession::open_level(Arc::clone(content), &level)
+    let mut session = stalker_engine::GameSession::new(
+        Arc::clone(content),
+        stalker_engine::GameConfig::default(),
+    )
+    .map_err(|error| DesktopError(error.to_string()))?;
+    session
+        .load_level(&level)
         .map_err(|error| DesktopError(error.to_string()))?;
-    let bundle = level_render_bundle(&session, LevelRuntimeProfile::M3g)
-        .map_err(|error| DesktopError(error.to_string()))?;
+    let bundle = {
+        let world = session
+            .level_world()
+            .ok_or_else(|| DesktopError("the game session has no level world".into()))?;
+        stalker_present::world_render_bundle(world, session.content(), LevelRuntimeProfile::M3g)
+            .map_err(|error| DesktopError(error.to_string()))?
+    };
+    let (assembled, texture_warnings) = assemble_bundle(content, &bundle)?;
+    Ok(LoadedGame {
+        session,
+        bundle,
+        assembled,
+        texture_warnings,
+    })
+}
 
+/// Decodes a bundle's models and textures and assembles the resident scene:
+/// the shared tail of [`load_level`] and [`load_game`].
+fn assemble_bundle(
+    content: &Arc<ContentDatabase>,
+    bundle: &LevelRenderBundle,
+) -> Result<(AssembledLevelScene<TextureHandle>, Vec<String>), DesktopError> {
     let mut warnings = Vec::new();
     let mut cache = HashMap::new();
     let mut assets = HashMap::new();
@@ -172,11 +208,27 @@ pub fn load_level(
     let assembled =
         stalker_scene::compose::assemble_level_scene(&bundle.manifest, &assets, &sprite_textures)
             .map_err(|error| DesktopError(error.to_string()))?;
+    Ok((assembled, warnings))
+}
+
+/// Opens one recovered level and assembles it through the shared composition:
+/// session, render bundle, parsed models, decoded textures, resident scene.
+pub fn load_level(
+    content: &Arc<ContentDatabase>,
+    level_id: &str,
+) -> Result<LoadedLevel, DesktopError> {
+    let level = LevelId::new(level_id.to_owned())
+        .map_err(|error| DesktopError(format!("invalid level id {level_id:?}: {error}")))?;
+    let session = InspectionSession::open_level(Arc::clone(content), &level)
+        .map_err(|error| DesktopError(error.to_string()))?;
+    let bundle = level_render_bundle(&session, LevelRuntimeProfile::M3g)
+        .map_err(|error| DesktopError(error.to_string()))?;
+    let (assembled, texture_warnings) = assemble_bundle(content, &bundle)?;
     Ok(LoadedLevel {
         session,
         bundle,
         assembled,
-        texture_warnings: warnings,
+        texture_warnings,
     })
 }
 
@@ -195,4 +247,203 @@ pub fn initial_camera(
     let mut camera = Camera::new(bounds, up_axis_vector(scene.up_axis));
     camera.apply_inspection_pose(bounds, session.camera());
     (camera, bounds)
+}
+
+// ---------------------------------------------------------------------------
+// Native play driver: the desktop equivalent of the browser play page's
+// GameDriver + chrome context, shared by the windowed host and the headless
+// play test so they cannot drift.
+// ---------------------------------------------------------------------------
+
+use stalker_engine::{GameEvent, GameSession, InputCommand};
+use stalker_present::driver::{GamePresenter, LivePose};
+use stalker_present::hud::{render_hud, ChromeFrame, HudState};
+use stalker_present::pack::ChromePack;
+use stalker_present::screens::{ChromeAction, ChromeInput, ChromeScreen, PlayChrome};
+use stalker_present::surface::Surface;
+use stalker_present::{GameFrame, Presentation};
+
+/// What the host must do in response to routed chrome input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayHostAction {
+    /// Leave the game (close the window / end the test).
+    Exit,
+    /// Restore the host-persisted save, if one exists.
+    RestoreSave,
+}
+
+/// One live native game: the engine session, the shared pose presenter, and
+/// the recovered chrome.
+pub struct NativePlay {
+    content: Arc<ContentDatabase>,
+    level_id: String,
+    pub session: GameSession,
+    pub presenter: GamePresenter,
+    pack: ChromePack,
+    surface: Surface,
+    pub hud: HudState,
+    pub flow: PlayChrome,
+    level_map: Option<Arc<stalker_scene::LevelMap>>,
+    /// Game events of the last advanced frame, drained by the host.
+    pub events: Vec<GameEvent>,
+}
+
+impl NativePlay {
+    /// Builds the driver over an already-loaded game's assembly and its
+    /// live session. `save_available` adds the recovered "Loading"
+    /// main-menu row.
+    pub fn new(
+        content: Arc<ContentDatabase>,
+        level_id: &str,
+        assembled: &AssembledLevelScene<TextureHandle>,
+        session: GameSession,
+        save_available: bool,
+    ) -> Result<Self, DesktopError> {
+        let pack =
+            ChromePack::from_content(&content).map_err(|error| DesktopError(error.to_string()))?;
+        let base_phase_offsets = assembled
+            .live_primitives
+            .iter()
+            .map(|live| live.as_ref().map_or(0.0, |live| live.phase_offset_ms))
+            .collect();
+        let presenter = GamePresenter::new(
+            assembled.enemy_primitives.clone(),
+            assembled.character_primitives.clone(),
+            base_phase_offsets,
+            &assembled.partitions,
+            assembled.scene.primitives.len(),
+        );
+        let level_map = session.level_world().map(|world| Arc::clone(world.map()));
+        Ok(Self {
+            content,
+            level_id: level_id.to_owned(),
+            session,
+            presenter,
+            pack,
+            surface: Surface::new(
+                stalker_present::FAITHFUL_LOGICAL_WIDTH,
+                stalker_present::FAITHFUL_LOGICAL_HEIGHT,
+            ),
+            hud: HudState::default(),
+            flow: PlayChrome::new(save_available),
+            level_map,
+            events: Vec::new(),
+        })
+    }
+
+    /// Whether the engine session advances this frame (menus and the
+    /// narrative freeze the world exactly as the original modes do).
+    pub fn gameplay_active(&self) -> bool {
+        self.flow.gameplay_active()
+    }
+
+    /// The active chrome screen name (for titles, tests, and hosts).
+    pub fn screen_name(&self) -> &'static str {
+        match self.flow.screen {
+            ChromeScreen::MainMenu(_) => "main_menu",
+            ChromeScreen::Narrative(_) => "narrative",
+            ChromeScreen::Playing => "playing",
+            ChromeScreen::List(_) => "list",
+        }
+    }
+
+    /// Routes one chrome input; engine commands queue into `pending`, and
+    /// host-level actions come back. A `StartNewGame` resets the campaign in
+    /// place through the recovered new-game path.
+    pub fn chrome_input(
+        &mut self,
+        input: ChromeInput,
+        pending: &mut Vec<InputCommand>,
+        wall_now: i64,
+    ) -> Result<Vec<PlayHostAction>, DesktopError> {
+        let snapshot = self.session.snapshot();
+        let actions =
+            self.flow
+                .handle_input(input, Some(&snapshot), &mut self.hud.dialogue, wall_now);
+        let mut host_actions = Vec::new();
+        for action in actions {
+            match action {
+                ChromeAction::Engine(command) => pending.push(command),
+                ChromeAction::StartNewGame => self.reset_session()?,
+                ChromeAction::RestoreSave => host_actions.push(PlayHostAction::RestoreSave),
+                ChromeAction::Exit => host_actions.push(PlayHostAction::Exit),
+            }
+        }
+        Ok(host_actions)
+    }
+
+    /// Whether chrome consumes directional/fire input this frame instead of
+    /// the host's aim mapping.
+    pub fn captures_input(&mut self) -> bool {
+        let mode = self.session.gameplay().map(|gameplay| gameplay.mode);
+        self.flow.captures_input(mode)
+    }
+
+    fn reset_session(&mut self) -> Result<(), DesktopError> {
+        let mut fresh = GameSession::new(
+            Arc::clone(&self.content),
+            stalker_engine::GameConfig::default(),
+        )
+        .map_err(|error| DesktopError(error.to_string()))?;
+        let level =
+            LevelId::new(self.level_id.clone()).map_err(|error| DesktopError(error.to_string()))?;
+        fresh
+            .load_level(&level)
+            .map_err(|error| DesktopError(error.to_string()))?;
+        self.level_map = fresh.level_world().map(|world| Arc::clone(world.map()));
+        self.hud = HudState::default();
+        self.session = fresh;
+        Ok(())
+    }
+
+    /// One host frame: advance the engine when gameplay is active, fold
+    /// events into the HUD latches, rasterize the recovered chrome, and
+    /// return the extracted game frame (for camera and poses).
+    pub fn advance(
+        &mut self,
+        now_ms: u64,
+        commands: Vec<InputCommand>,
+        wall_now: i64,
+    ) -> Result<Option<GameFrame>, DesktopError> {
+        if self.gameplay_active() {
+            let events = self
+                .session
+                .advance(now_ms, commands)
+                .map_err(|error| DesktopError(error.to_string()))?;
+            let snapshot = self.session.snapshot();
+            self.hud.observe(&events.game, &snapshot, wall_now);
+            self.events.extend(events.game);
+        }
+        let snapshot = self.session.snapshot();
+        self.surface.begin_frame();
+        if !self
+            .flow
+            .render_overlay(&mut self.surface, &self.pack, Some(&snapshot), wall_now)
+        {
+            render_hud(
+                &mut self.surface,
+                &self.pack,
+                &ChromeFrame {
+                    snapshot: &snapshot,
+                    level_map: self.level_map.as_deref(),
+                    wall_now,
+                },
+                &mut self.hud,
+            );
+        }
+        if !self.gameplay_active() {
+            return Ok(None);
+        }
+        Ok(Presentation::extract_game_frame(&snapshot))
+    }
+
+    /// The per-primitive poses of one extracted frame.
+    pub fn frame_poses(&self, frame: &GameFrame) -> Vec<LivePose> {
+        self.presenter.frame_poses(frame)
+    }
+
+    /// The rasterized 176x208 chrome of the last frame.
+    pub fn chrome_rgba(&self) -> &[u8] {
+        self.surface.rgba()
+    }
 }

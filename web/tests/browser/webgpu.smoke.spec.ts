@@ -412,6 +412,37 @@ const pressFire = async (page: Page) => {
   await page.keyboard.press("Space");
 };
 
+const pressKey = async (page: Page, code: string) => {
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
+  await page.keyboard.press(code);
+};
+
+// The recovered chrome flow's active screen (main_menu/narrative/playing/list).
+const chromeScreen = (page: Page) =>
+  page.evaluate(() => (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.chrome_screen());
+
+// Drives the recovered main menu into gameplay: fire on the default
+// "New game" row, then the right-soft-key narrative skip.
+const enterPlaying = async (page: Page) => {
+  await expect.poll(() => chromeScreen(page)).toBe("main_menu");
+  await pressKey(page, "Enter");
+  await expect.poll(() => chromeScreen(page)).toBe("narrative");
+  await pressKey(page, "KeyE");
+  await expect.poll(() => chromeScreen(page)).toBe("playing");
+};
+
+// Exact-coordinate pixels from the composited 176x208 frame (scene pass plus
+// the recovered chrome overlay), as 0xRRGGBB.
+const capturePixels = (page: Page, points: Array<[number, number]>) =>
+  page.evaluate(async (probe) => {
+    const viewer = (window as unknown as Record<string, any>).__stalkerPlayViewer;
+    const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(176, 208);
+    return probe.map(([x, y]) => {
+      const offset = (y * 176 + x) * 4;
+      return (rgba[offset] << 16) | (rgba[offset + 1] << 8) | rgba[offset + 2];
+    });
+  }, points);
+
 // One capture from a fixed observation camera beside bandit 0's recovered
 // spawn (its rail viewpoint hides both bandits behind a tree and the camp
 // tent -- the encounter genuinely fights from cover). The camera is set and
@@ -468,6 +499,19 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
   await expect(page.locator("[data-play-renderer]")).toHaveText("webgpu");
 
+  // The recovered main menu opens on the canvas: full-frame artwork with
+  // the selected label at the recovered baseline, drawn by the shared
+  // chrome and composited by the overlay pass.
+  const menuFrame = await captureViewer(page, "__stalkerPlayViewer", 176, 208);
+  savePng(testInfo.outputPath("play-main-menu.png"), menuFrame.png);
+  expect(await chromeScreen(page)).toBe("main_menu");
+  expect(menuFrame.distinctColors).toBeGreaterThanOrEqual(8);
+  expect(menuFrame.foregroundPixels).toBeGreaterThan(2_000);
+
+  // New game -> the bytecode-proven opening narrative -> gameplay, through
+  // the recovered key flow.
+  await enterPlaying(page);
+
   // Live-rendered pixels from the real readback path at the faithful
   // 176x208 logical size: genuine color variety, not a clear-only frame.
   const camp = await captureViewer(page, "__stalkerPlayViewer", 176, 208);
@@ -476,6 +520,21 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   expect(camp.opaque).toBe(176 * 208);
   expect(camp.distinctColors).toBeGreaterThanOrEqual(8);
   expect(camp.foregroundPixels).toBeGreaterThan(1_000);
+
+  // Recovered HUD chrome pixels at exact recovered coordinates: the
+  // three-row health bar at the HEALTH_OVERLAY part-1 anchor (x 20, rows
+  // 13..15), outer rows #8d2b1e, center row #efa383, 55 pixels wide at
+  // full health (columns 20..74).
+  const [barTop, barCenter, barEnd, pastBar] = await capturePixels(page, [
+    [20, 13],
+    [20, 14],
+    [74, 13],
+    [75, 13],
+  ]);
+  expect(barTop).toBe(0x8d2b1e);
+  expect(barCenter).toBe(0xefa383);
+  expect(barEnd).toBe(0x8d2b1e);
+  expect(pastBar).not.toBe(0x8d2b1e);
 
   // Travel: aim at the recovered connection toward the bandit room and use
   // the fire key to enter it, waiting out the recovered transition modes.
@@ -601,6 +660,7 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
     .poll(async () => (await playGameplay(page)).level, { timeout: 120_000 })
     .toBe("levels/l1");
   await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
+  await enterPlaying(page);
   const campCodes = (await playGameplay(page)).gameplay.interactive_trigger_codes[0] as number[];
   // The camp carries several speakers (galosh 7, fence 5, rusty 6, wonk 4);
   // engage Wonk so the asserted lines are his ledger slots.
@@ -627,30 +687,51 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   }
   expect((await playGameplay(page)).gameplay.mode).toBe("dialogue");
 
-  // The dialogue box shows Wonk's recovered opening line: ledger slot 144
-  // (`wonk` phase 0, node n0-p0), drawn through the original bitmap font.
-  const dialogueBox = page.locator("[data-play-dialogue]");
-  await expect(dialogueBox).toBeVisible();
-  const speechLine = page.locator("[data-play-dialogue-speech] canvas").first();
-  await expect(speechLine).toHaveAttribute("data-key", "dialogue-line-144");
-  await expect(speechLine).toHaveAttribute("data-slot", "144");
-  const inkedPixels = await speechLine.evaluate((element) => {
-    const lineCanvas = element as HTMLCanvasElement;
-    const context = lineCanvas.getContext("2d")!;
-    const pixels = context.getImageData(0, 0, lineCanvas.width, lineCanvas.height).data;
-    let inked = 0;
-    for (let index = 3; index < pixels.length; index += 4) {
-      if (pixels[index] > 0) inked += 1;
-    }
-    return inked;
+  // The recovered dialogue screen draws in-canvas: Wonk's opening line is
+  // ledger slot 144 (`wonk` phase 0, node n0-p0), projected through the
+  // shared glyph layer; the screen fills black with the speaker panel and
+  // the wrapped title inside the recovered 10/27/150/65 clip.
+  const dialogueState = await page.evaluate(() => {
+    const game = (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame;
+    return JSON.parse(game.dialogue_json());
   });
-  expect(inkedPixels, "the recovered glyphs actually draw").toBeGreaterThan(100);
-  await page.locator(".play-frame").screenshot({ path: testInfo.outputPath("play-l1-wonk-dialogue.png") });
+  expect(dialogueState.active).toBe(true);
+  expect(dialogueState.speech.at(-1).slot).toBe(144);
+  const dialogueFrame = await captureViewer(page, "__stalkerPlayViewer", 176, 208);
+  savePng(testInfo.outputPath("play-l1-wonk-dialogue.png"), dialogueFrame.png);
+  const dialogueInk = await page.evaluate(async () => {
+    const viewer = (window as unknown as Record<string, any>).__stalkerPlayViewer;
+    const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(176, 208);
+    let titleInk = 0;
+    for (let y = 27; y < 92; y += 1) {
+      for (let x = 10; x < 160; x += 1) {
+        const offset = (y * 176 + x) * 4;
+        if ((rgba[offset] | rgba[offset + 1] | rgba[offset + 2]) !== 0) titleInk += 1;
+      }
+    }
+    let border = 0;
+    for (const [x, y] of [[2, 100], [173, 100], [88, 2]] as Array<[number, number]>) {
+      const offset = (y * 176 + x) * 4;
+      if ((rgba[offset] | rgba[offset + 1] | rgba[offset + 2]) === 0) border += 1;
+    }
+    return { titleInk, blackBorder: border };
+  });
+  // Wonk's recovered opening line is short ("-Тише!"): modest but genuine ink.
+  expect(dialogueInk.titleInk, "the recovered title glyphs draw in-canvas").toBeGreaterThan(50);
+  expect(dialogueInk.blackBorder, "the dialogue screen fills black").toBe(3);
 
-  // Choice selection advances the recovered graph: n0-p0 -> n1-p1 (slot 146).
-  await page.locator('[data-play-choice="0"]').click();
-  await expect(page.locator("[data-play-dialogue-speech] canvas").first())
-    .toHaveAttribute("data-slot", "146", { timeout: 15_000 });
+  // Fire confirms the selected option through the recovered input model:
+  // n0-p0 -> n1-p1 (slot 146).
+  await pressKey(page, "Enter");
+  await expect
+    .poll(async () => {
+      const game = await page.evaluate(() => {
+        const handle = (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame;
+        return JSON.parse(handle.dialogue_json());
+      });
+      return game.speech.at(-1)?.slot;
+    }, { timeout: 15_000 })
+    .toBe(146);
 });
 
 test("WebGPU whole-level scope on the public level page keeps flight seamless", async ({ page, browserErrors: _browserErrors }, testInfo) => {

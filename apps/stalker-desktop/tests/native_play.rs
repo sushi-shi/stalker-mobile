@@ -1,0 +1,542 @@
+//! Headless native evidence for the desktop play mode.
+//!
+//! Drives the exact shared path the `--play` host uses — `load_game`,
+//! `NativePlay`, `LevelSceneRenderer` plus the chrome `OverlayRenderer` on
+//! the 176x208 logical canvas — with engine `InputCommand`s, and asserts
+//! both state and pixels to the same standard as the browser play test:
+//! recovered menu -> narrative -> gameplay flow, exact recovered health-bar
+//! colors at the recovered coordinates, ammo readout changes after firing,
+//! the recovered section transition through the aimed connection, and the
+//! recovered dialogue screen on l1 where the composited GPU frame must be
+//! byte-identical to the CPU chrome reference. Canary PNGs land in
+//! `CARGO_TARGET_TMPDIR`.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use stalker_desktop::{import_content, load_game, NativePlay};
+use stalker_engine::{InputCommand, InspectionCamera};
+use stalker_gpu::{
+    CameraView, DepthTexture, LevelSceneRenderer, OverlayRenderer, RgbaImage, SceneFrameParams,
+};
+use stalker_present::screens::ChromeInput;
+use stalker_present::{up_axis_vector, Camera, GameFrame};
+
+const WIDTH: u32 = 176;
+const HEIGHT: u32 = 208;
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+fn jar_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/Stalker_ru_nokn70.jar")
+}
+
+struct Offscreen {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    depth: DepthTexture,
+}
+
+impl Offscreen {
+    fn new() -> Self {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        }))
+        .expect("a native wgpu adapter (hardware Vulkan/GL or llvmpipe) is required");
+        eprintln!(
+            "headless play adapter: {} ({:?})",
+            adapter.get_info().name,
+            adapter.get_info().backend
+        );
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("native play device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::default(),
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        }))
+        .expect("device");
+        let depth = DepthTexture::new(&device, WIDTH, HEIGHT, "native play depth");
+        Self {
+            device,
+            queue,
+            depth,
+        }
+    }
+
+    /// One composited frame — scene pass plus chrome overlay — read back as
+    /// tightly packed RGBA, exactly what the play host presents.
+    fn capture(
+        &self,
+        renderer: &LevelSceneRenderer,
+        overlay: &OverlayRenderer,
+        frame: &SceneFrameParams,
+        chrome_rgba: &[u8],
+    ) -> Vec<u8> {
+        renderer.prepare(&self.queue, frame);
+        overlay.update(&self.queue, chrome_rgba);
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("native play color"),
+            size: wgpu::Extent3d {
+                width: WIDTH,
+                height: HEIGHT,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bytes_per_row = WIDTH * 4;
+        let padded = bytes_per_row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("native play readback"),
+            size: u64::from(padded) * u64::from(HEIGHT),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("native play encoder"),
+            });
+        renderer.encode(&mut encoder, &view, &self.depth, frame);
+        overlay.encode(&mut encoder, &view);
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: None,
+                },
+            },
+            wgpu::Extent3d {
+                width: WIDTH,
+                height: HEIGHT,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(Some(encoder.finish()));
+        let slice = readback.slice(..);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        receiver
+            .recv()
+            .expect("map callback")
+            .expect("readback map");
+        let mapped = slice.get_mapped_range();
+        let mut rgba = Vec::with_capacity((bytes_per_row * HEIGHT) as usize);
+        for row in mapped.chunks_exact(padded as usize) {
+            rgba.extend_from_slice(&row[..bytes_per_row as usize]);
+        }
+        drop(mapped);
+        readback.unmap();
+        rgba
+    }
+}
+
+fn pixel(rgba: &[u8], x: u32, y: u32) -> u32 {
+    let offset = ((y * WIDTH + x) * 4) as usize;
+    (u32::from(rgba[offset]) << 16)
+        | (u32::from(rgba[offset + 1]) << 8)
+        | u32::from(rgba[offset + 2])
+}
+
+fn save_png(name: &str, rgba: &[u8]) {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    image::RgbaImage::from_raw(WIDTH, HEIGHT, rgba.to_vec())
+        .unwrap()
+        .save(&path)
+        .unwrap();
+    eprintln!("play canary: {}", path.display());
+}
+
+/// The shared frame parameters of the play host for one extracted frame.
+fn frame_params(
+    camera: &Camera,
+    frame: Option<&GameFrame>,
+    fallback_section: usize,
+) -> SceneFrameParams {
+    SceneFrameParams {
+        view: CameraView {
+            view_projection: camera.matrix(WIDTH as f32 / HEIGHT as f32),
+            eye_position: camera.position,
+            up: camera.up,
+        },
+        screen_axes: camera.screen_axes(),
+        show_back_faces: true,
+        active_section: Some(
+            frame
+                .map(|frame| frame.section_index)
+                .unwrap_or(fallback_section),
+        ),
+        animation_time_ms: frame
+            .map(|frame| frame.animation_time_milliseconds)
+            .unwrap_or(0.0),
+    }
+}
+
+struct Harness {
+    offscreen: Offscreen,
+    renderer: LevelSceneRenderer,
+    overlay: OverlayRenderer,
+    play: NativePlay,
+    camera: Camera,
+    now_ms: u64,
+    last_frame: Option<GameFrame>,
+}
+
+impl Harness {
+    fn open(content: &Arc<stalker_content::ContentDatabase>, level: &str) -> Self {
+        let loaded = load_game(content, level).expect("game loads");
+        let offscreen = Offscreen::new();
+        let images = loaded
+            .assembled
+            .texture_images
+            .iter()
+            .map(|image| image.as_deref())
+            .collect::<Vec<Option<&RgbaImage>>>();
+        let scene_bounds = loaded.assembled.scene.bounds;
+        let up_axis = loaded.assembled.scene.up_axis;
+        let play = NativePlay::new(
+            Arc::clone(content),
+            level,
+            &loaded.assembled,
+            loaded.session,
+            false,
+        )
+        .expect("play driver");
+        let renderer = LevelSceneRenderer::new(
+            &offscreen.device,
+            &offscreen.queue,
+            FORMAT,
+            loaded.assembled.scene,
+            loaded.assembled.live_primitives,
+            loaded.assembled.sky_primitives,
+            Some(loaded.assembled.partitions),
+            &images,
+            "native play",
+        )
+        .expect("renderer");
+        let overlay = OverlayRenderer::new(
+            &offscreen.device,
+            FORMAT,
+            WIDTH,
+            HEIGHT,
+            "native play chrome",
+        );
+        let camera = Camera::new(scene_bounds, up_axis_vector(up_axis));
+        Self {
+            offscreen,
+            renderer,
+            overlay,
+            play,
+            camera,
+            now_ms: 0,
+            last_frame: None,
+        }
+    }
+
+    /// One host frame: 100 ms of wall/simulation time, the given commands,
+    /// pose application, camera update.
+    fn step(&mut self, commands: Vec<InputCommand>) {
+        self.now_ms += 100;
+        let wall = self.now_ms as i64;
+        let frame = self
+            .play
+            .advance(self.now_ms, commands, wall)
+            .expect("frame advances");
+        if let Some(frame) = frame {
+            for pose in self.play.frame_poses(&frame) {
+                self.renderer
+                    .set_primitive_hidden(pose.primitive_index, pose.hidden);
+                self.renderer
+                    .set_live_phase_offset_ms(pose.primitive_index, pose.phase_offset_ms);
+                if let Some(translation) = pose.translation {
+                    self.renderer
+                        .set_live_translation(pose.primitive_index, translation);
+                }
+            }
+            let bounds = self
+                .renderer
+                .partitions()
+                .and_then(|partitions| partitions.section(frame.section_index))
+                .map(|partition| partition.bounds)
+                .unwrap_or(self.renderer.scene().bounds);
+            self.camera.apply_inspection_pose(
+                bounds,
+                InspectionCamera {
+                    position: frame.camera.position,
+                    yaw_degrees: frame.camera.yaw_degrees,
+                    pitch_degrees: frame.camera.pitch_degrees,
+                    free_flight: false,
+                },
+            );
+            self.last_frame = Some(frame);
+        }
+    }
+
+    fn chrome_input(&mut self, input: ChromeInput) {
+        let mut pending = Vec::new();
+        let wall = self.now_ms as i64;
+        self.play
+            .chrome_input(input, &mut pending, wall)
+            .expect("chrome input");
+        // Deliver queued engine commands with the next frame.
+        self.step(pending);
+    }
+
+    fn capture(&self) -> Vec<u8> {
+        let section = self
+            .play
+            .session
+            .gameplay()
+            .map(|gameplay| gameplay.current_section)
+            .unwrap_or(0);
+        self.offscreen.capture(
+            &self.renderer,
+            &self.overlay,
+            &frame_params(&self.camera, self.last_frame.as_ref(), section),
+            self.play.chrome_rgba(),
+        )
+    }
+
+    fn gameplay(&self) -> &stalker_engine::GameplayState {
+        self.play.session.gameplay().expect("gameplay state")
+    }
+}
+
+#[test]
+fn native_play_mode_drives_the_recovered_slice_with_pixels() {
+    if !jar_path().exists() {
+        return; // original archives are intentionally not distributed
+    }
+    let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
+
+    // --- l0: menu -> narrative -> gameplay, HUD chrome, section travel. ---
+    let mut harness = Harness::open(&content, "levels/l0");
+    assert_eq!(harness.play.screen_name(), "main_menu");
+    harness.step(Vec::new());
+    let menu = harness.capture();
+    save_png("native-play-menu.png", &menu);
+    // The menu is opaque chrome: the composited GPU frame must be
+    // byte-identical to the CPU chrome reference.
+    let chrome = harness.play.chrome_rgba().to_vec();
+    let mismatched = menu
+        .chunks_exact(4)
+        .zip(chrome.chunks_exact(4))
+        .filter(|(gpu, cpu)| gpu[..3] != cpu[..3])
+        .count();
+    assert_eq!(mismatched, 0, "main menu composites byte-identically");
+
+    // New game -> the bytecode-proven narrative -> skip -> playing.
+    harness.chrome_input(ChromeInput::Fire);
+    assert_eq!(harness.play.screen_name(), "narrative");
+    harness.step(Vec::new());
+    let narrative = harness.capture();
+    save_png("native-play-narrative.png", &narrative);
+    harness.chrome_input(ChromeInput::SoftRight);
+    assert_eq!(harness.play.screen_name(), "playing");
+    for _ in 0..3 {
+        harness.step(Vec::new());
+    }
+    let hud = harness.capture();
+    save_png("native-play-hud.png", &hud);
+    // Exact recovered health-bar pixels (HEALTH_OVERLAY part 1: x 20,
+    // rows 13..15; outer #8d2b1e, center #efa383; 55 wide at full health).
+    assert_eq!(pixel(&hud, 20, 13), 0x8d2b1e);
+    assert_eq!(pixel(&hud, 20, 14), 0xefa383);
+    assert_eq!(pixel(&hud, 74, 13), 0x8d2b1e);
+    assert_ne!(pixel(&hud, 75, 13), 0x8d2b1e);
+    // The 3D world shows through the chrome: genuine color variety.
+    let distinct = hud
+        .chunks_exact(4)
+        .map(|pixel| (u32::from(pixel[0]) << 16) | (u32::from(pixel[1]) << 8) | u32::from(pixel[2]))
+        .collect::<std::collections::HashSet<_>>();
+    assert!(distinct.len() >= 8, "composited colors: {}", distinct.len());
+
+    // Firing consumes pistol ammo and redraws the ammo readout. Wait out
+    // the recovered initial weapon-switch animation (fire is faithfully
+    // refused while it runs), and aim well away from every recovered
+    // connection/interactive window so the fire key reaches `fireWeapon`
+    // rather than an interaction.
+    for _ in 0..20 {
+        if !harness.gameplay().player.switch_animation_active {
+            break;
+        }
+        harness.step(Vec::new());
+    }
+    harness.step(vec![InputCommand::Aim {
+        yaw_delta: 0.0,
+        pitch_delta: 25.0,
+    }]);
+    let ammo_before = harness.gameplay().player.weapon_ammo_by_slot[0];
+    let readout_before: Vec<u8> = harness.capture();
+    harness.step(vec![InputCommand::Fire]);
+    harness.step(Vec::new());
+    let ammo_after = harness.gameplay().player.weapon_ammo_by_slot[0];
+    assert_eq!(ammo_after, ammo_before - 1, "one shot consumed one round");
+    let hud_after = harness.capture();
+    save_png("native-play-hud-fired.png", &hud_after);
+    let bottom = 208 - 26; // BOTTOM_HUD composite height
+    let mut readout_changed = 0;
+    for y in bottom..208u32 {
+        for x in 59..120u32 {
+            if pixel(&readout_before, x, y) != pixel(&hud_after, x, y) {
+                readout_changed += 1;
+            }
+        }
+    }
+    assert!(
+        readout_changed > 4,
+        "the ammo readout redrew ({readout_changed} pixels changed)"
+    );
+
+    // Travel: aim into the recovered connection window toward section 1 and
+    // enter it with fire, waiting out the transition modes. (Reset the aim
+    // pitch from the ammo canary first.)
+    harness.step(vec![InputCommand::Aim {
+        yaw_delta: 0.0,
+        pitch_delta: -25.0,
+    }]);
+    for _ in 0..300 {
+        let gameplay = harness.gameplay();
+        if gameplay.current_section == 1 && gameplay.mode == stalker_engine::PlayMode::Playing {
+            break;
+        }
+        let mut commands = Vec::new();
+        if gameplay.mode == stalker_engine::PlayMode::Playing && gameplay.current_section == 0 {
+            if gameplay
+                .connections
+                .inside_aim
+                .get(1)
+                .copied()
+                .unwrap_or(false)
+            {
+                commands.push(InputCommand::Fire);
+            } else {
+                let yaw = gameplay.connections.yaw_degrees[1] - gameplay.aim.yaw_degrees;
+                let pitch = (gameplay.connections.min_pitch_degrees[1]
+                    + gameplay.connections.max_pitch_degrees[1])
+                    / 2.0
+                    - gameplay.aim.pitch_degrees;
+                commands.push(InputCommand::Aim {
+                    yaw_delta: yaw,
+                    pitch_delta: pitch,
+                });
+            }
+        }
+        harness.step(commands);
+    }
+    assert_eq!(
+        harness.gameplay().current_section,
+        1,
+        "the fire key entered the recovered connection"
+    );
+    let bandits = harness.capture();
+    save_png("native-play-bandits.png", &bandits);
+
+    // --- l1: the recovered dialogue screen. ---
+    let mut harness = Harness::open(&content, "levels/l1");
+    harness.step(Vec::new());
+    harness.chrome_input(ChromeInput::Fire);
+    harness.chrome_input(ChromeInput::SoftRight);
+    assert_eq!(harness.play.screen_name(), "playing");
+    let codes =
+        harness.gameplay().interactive_trigger_codes[harness.gameplay().current_section].clone();
+    let speaker_index = codes
+        .iter()
+        .position(|&code| code == 4)
+        .expect("the camp section carries the Wonk speaker");
+    for _ in 0..300 {
+        let gameplay = harness.gameplay();
+        if gameplay.mode == stalker_engine::PlayMode::Dialogue {
+            break;
+        }
+        let mut commands = Vec::new();
+        if gameplay.mode == stalker_engine::PlayMode::Playing {
+            if gameplay
+                .interactives
+                .inside_aim
+                .get(speaker_index)
+                .copied()
+                .unwrap_or(false)
+            {
+                commands.push(InputCommand::Fire);
+            } else {
+                let yaw =
+                    gameplay.interactives.yaw_degrees[speaker_index] - gameplay.aim.yaw_degrees;
+                let pitch = (gameplay.interactives.min_pitch_degrees[speaker_index]
+                    + gameplay.interactives.max_pitch_degrees[speaker_index])
+                    / 2.0
+                    - gameplay.aim.pitch_degrees;
+                commands.push(InputCommand::Aim {
+                    yaw_delta: yaw,
+                    pitch_delta: pitch,
+                });
+            }
+        }
+        harness.step(commands);
+    }
+    let snapshot = harness.play.session.snapshot();
+    let dialogue = snapshot.active_dialogue.as_ref().expect("dialogue opened");
+    assert_eq!(
+        stalker_present::text::key_slot(dialogue.speech.last().unwrap().text.as_str()),
+        Some(144),
+        "Wonk's recovered opening line is ledger slot 144"
+    );
+    harness.step(Vec::new());
+    let dialogue_frame = harness.capture();
+    save_png("native-play-dialogue.png", &dialogue_frame);
+    // The dialogue screen is opaque chrome: the composited GPU frame must be
+    // byte-identical to the CPU chrome reference (the differential check the
+    // 2D screens support).
+    let chrome = harness.play.chrome_rgba().to_vec();
+    let mismatched = dialogue_frame
+        .chunks_exact(4)
+        .zip(chrome.chunks_exact(4))
+        .filter(|(gpu, cpu)| gpu[..3] != cpu[..3])
+        .count();
+    assert_eq!(
+        mismatched, 0,
+        "the dialogue screen composites byte-identically"
+    );
+    // The recovered title glyphs draw inside the 10/27/150/65 clip.
+    let mut title_ink = 0;
+    for y in 27..92u32 {
+        for x in 10..160u32 {
+            if pixel(&dialogue_frame, x, y) != 0 {
+                title_ink += 1;
+            }
+        }
+    }
+    // Wonk's recovered opening line is short ("-Тише!"), so the band holds
+    // modest but genuine glyph ink.
+    assert!(title_ink > 50, "dialogue title ink: {title_ink}");
+
+    // Fire confirms the selected option: n0-p0 -> n1-p1 (slot 146).
+    harness.chrome_input(ChromeInput::Fire);
+    harness.step(Vec::new());
+    let snapshot = harness.play.session.snapshot();
+    let dialogue = snapshot
+        .active_dialogue
+        .as_ref()
+        .expect("dialogue advanced");
+    assert_eq!(
+        stalker_present::text::key_slot(dialogue.speech.last().unwrap().text.as_str()),
+        Some(146),
+        "the recovered graph advanced to slot 146"
+    );
+}
