@@ -1,0 +1,11 @@
+[package]
+name = "stalker-audio"
+version = "0.1.0"
+edition = "2021"
+description = "Recovered N70 audio model: track table, AMR/SMF container parsers, placeholder synth, and the shared host playback director"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }

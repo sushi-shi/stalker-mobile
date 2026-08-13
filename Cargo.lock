@@ -2795,6 +2795,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "stalker-audio"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "zip",
+]
+
+[[package]]
 name = "stalker-content"
 version = "0.1.0"
 dependencies = [

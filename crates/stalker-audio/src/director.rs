@@ -1,0 +1,352 @@
+//! The shared host playback policy.
+//!
+//! Both hosts drain the engine's `PlayAudio`/`StopAudio`/`Vibrate` host
+//! commands into one [`AudioDirector`], which applies the recovered
+//! `AudioManager` policy — a single channel where every start interrupts the
+//! active track, sound/vibration enable gates, and the menu-music trigger
+//! that lives in screen flow rather than in the engine — and emits platform
+//! [`SinkOp`]s plus honest counters. The platform sinks (WebAudio, external
+//! decoder processes, or the counting sink the headless tests use) only
+//! execute operations; policy never lives in a sink.
+//!
+//! Menu music: the recovered `MainMenuContext.SHOW_WITH_MUSIC` arms cover
+//! every recovered entry into the main menu (boot, name entry, and the
+//! death/ending return), so the director starts track 0 on the edge into
+//! the menu screen. The original stops it via `setWorldMode(LOAD_LOCATION)`
+//! when a campaign starts loading; the modern engine does not emit that
+//! stop yet, so the director stops the channel on the edge that leaves the
+//! menu — the same audible result for every recovered flow.
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
+use crate::tracks::{gain_for_level, TrackId, NORMAL_LEVEL};
+
+/// The chrome screen the host currently shows, for the menu-music edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenKind {
+    MainMenu,
+    Narrative,
+    Playing,
+    List,
+}
+
+/// One operation for a platform sink.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SinkOp {
+    /// Stop and rewind whatever is sounding (the `stop()` half of the
+    /// recovered `play`, and every explicit stop).
+    StopActive,
+    /// Start one track from its beginning at a linear gain.
+    Start { track: TrackId, gain: f32 },
+    /// Vibrate for the given duration.
+    Vibrate { millis: u32 },
+}
+
+/// A platform playback endpoint.
+pub trait AudioSink {
+    fn apply(&mut self, op: &SinkOp);
+}
+
+/// The sink for headless tests and hosts without an audio device: counts
+/// every operation and keeps the last started track.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct CountingSink {
+    pub starts: BTreeMap<TrackId, u32>,
+    pub stops: u32,
+    pub vibrations: u32,
+    pub vibration_millis: u64,
+    pub last_started: Option<TrackId>,
+}
+
+impl AudioSink for CountingSink {
+    fn apply(&mut self, op: &SinkOp) {
+        match op {
+            SinkOp::StopActive => self.stops += 1,
+            SinkOp::Start { track, .. } => {
+                *self.starts.entry(*track).or_default() += 1;
+                self.last_started = Some(*track);
+            }
+            SinkOp::Vibrate { millis } => {
+                self.vibrations += 1;
+                self.vibration_millis += u64::from(*millis);
+            }
+        }
+    }
+}
+
+/// Honest counters for pages, titles, and Playwright hooks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AudioStats {
+    /// Starts per engine asset name.
+    pub started: BTreeMap<String, u32>,
+    /// The track currently holding the single channel.
+    pub active: Option<String>,
+    /// Explicit stop commands (excluding the implicit stop-before-start).
+    pub stop_commands: u32,
+    /// Vibrations that passed the enable/zero gates.
+    pub vibrations: u32,
+    pub vibration_millis: u64,
+    /// `PlayAudio` asset names that resolve to no recovered track.
+    pub unknown_assets: BTreeMap<String, u32>,
+    /// Plays refused because sound is disabled.
+    pub suppressed_plays: u32,
+    /// Vibrations refused by the enable/zero gates.
+    pub suppressed_vibrations: u32,
+}
+
+/// The shared playback policy state.
+#[derive(Debug, Clone)]
+pub struct AudioDirector {
+    /// `AudioManager.soundEnabled`, default enabled.
+    pub sound_enabled: bool,
+    /// `AudioManager.vibrationEnabled`, default enabled.
+    pub vibration_enabled: bool,
+    active: Option<TrackId>,
+    screen: Option<ScreenKind>,
+    started: BTreeMap<String, u32>,
+    stop_commands: u32,
+    vibrations: u32,
+    vibration_millis: u64,
+    unknown_assets: BTreeMap<String, u32>,
+    suppressed_plays: u32,
+    suppressed_vibrations: u32,
+}
+
+impl Default for AudioDirector {
+    fn default() -> Self {
+        Self {
+            sound_enabled: true,
+            vibration_enabled: true,
+            active: None,
+            screen: None,
+            started: BTreeMap::new(),
+            stop_commands: 0,
+            vibrations: 0,
+            vibration_millis: 0,
+            unknown_assets: BTreeMap::new(),
+            suppressed_plays: 0,
+            suppressed_vibrations: 0,
+        }
+    }
+}
+
+impl AudioDirector {
+    /// One engine `PlayAudio { asset, volume }`. Mirrors the recovered
+    /// `play`: refused entirely when sound is off (no stop either), and a
+    /// successful start always interrupts the active track first.
+    pub fn play(&mut self, asset: &str, volume: f32, ops: &mut Vec<SinkOp>) {
+        if !self.sound_enabled {
+            self.suppressed_plays += 1;
+            return;
+        }
+        let Some(track) = TrackId::from_engine_asset(asset) else {
+            *self.unknown_assets.entry(asset.to_owned()).or_default() += 1;
+            return;
+        };
+        ops.push(SinkOp::StopActive);
+        ops.push(SinkOp::Start {
+            track,
+            gain: volume.clamp(0.0, 1.0),
+        });
+        self.active = Some(track);
+        *self
+            .started
+            .entry(track.engine_asset().to_owned())
+            .or_default() += 1;
+    }
+
+    /// One engine `StopAudio` (or a host-level stop such as focus loss —
+    /// the recovered `hideNotify`/`pauseApp` behavior).
+    pub fn stop(&mut self, ops: &mut Vec<SinkOp>) {
+        ops.push(SinkOp::StopActive);
+        self.stop_commands += 1;
+        self.active = None;
+    }
+
+    /// One engine `Vibrate { milliseconds }`; the zero-duration and
+    /// disabled gates are the recovered `vibrate` guards.
+    pub fn vibrate(&mut self, millis: u32, ops: &mut Vec<SinkOp>) {
+        if !self.vibration_enabled || millis == 0 {
+            self.suppressed_vibrations += 1;
+            return;
+        }
+        ops.push(SinkOp::Vibrate { millis });
+        self.vibrations += 1;
+        self.vibration_millis += u64::from(millis);
+    }
+
+    /// Observes the chrome screen once per host frame and drives the
+    /// menu-music edges (see the module note).
+    pub fn observe_screen(&mut self, screen: ScreenKind, ops: &mut Vec<SinkOp>) {
+        let previous = self.screen.replace(screen);
+        if previous == Some(screen) {
+            return;
+        }
+        if screen == ScreenKind::MainMenu {
+            self.play(
+                TrackId::MenuMusic.engine_asset(),
+                gain_for_level(NORMAL_LEVEL),
+                ops,
+            );
+        } else if previous == Some(ScreenKind::MainMenu) {
+            self.stop(ops);
+        }
+    }
+
+    /// The track currently holding the single channel.
+    pub fn active(&self) -> Option<TrackId> {
+        self.active
+    }
+
+    pub fn stats(&self) -> AudioStats {
+        AudioStats {
+            started: self.started.clone(),
+            active: self.active.map(|track| track.engine_asset().to_owned()),
+            stop_commands: self.stop_commands,
+            vibrations: self.vibrations,
+            vibration_millis: self.vibration_millis,
+            unknown_assets: self.unknown_assets.clone(),
+            suppressed_plays: self.suppressed_plays,
+            suppressed_vibrations: self.suppressed_vibrations,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The complete engine-emission table the modern engine sends today,
+    /// plus the two recovered names it does not emit yet (footstep, menu
+    /// music): every name resolves to its recovered track.
+    #[test]
+    fn the_engine_trigger_table_resolves_to_the_recovered_tracks() {
+        for (asset, expected) in [
+            ("rifle-fire", TrackId::RifleFire),
+            ("pistol-fire", TrackId::PistolFire),
+            ("weapon-reload", TrackId::WeaponReload),
+            ("weapon-switch", TrackId::WeaponSwitch),
+            ("footstep", TrackId::Footstep),
+            ("menu-music", TrackId::MenuMusic),
+        ] {
+            let mut director = AudioDirector::default();
+            let mut ops = Vec::new();
+            director.play(asset, 1.0, &mut ops);
+            assert_eq!(
+                ops,
+                vec![
+                    SinkOp::StopActive,
+                    SinkOp::Start {
+                        track: expected,
+                        gain: 1.0
+                    }
+                ],
+                "{asset}"
+            );
+            assert_eq!(director.active(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn every_start_interrupts_the_active_track_first() {
+        let mut director = AudioDirector::default();
+        let mut sink = CountingSink::default();
+        let mut ops = Vec::new();
+        director.play("pistol-fire", 0.8, &mut ops);
+        director.play("footstep", 0.5, &mut ops);
+        for op in &ops {
+            sink.apply(op);
+        }
+        assert_eq!(sink.stops, 2, "each play stopped the channel first");
+        assert_eq!(sink.starts.get(&TrackId::PistolFire), Some(&1));
+        assert_eq!(sink.starts.get(&TrackId::Footstep), Some(&1));
+        assert_eq!(sink.last_started, Some(TrackId::Footstep));
+        assert_eq!(director.active(), Some(TrackId::Footstep));
+    }
+
+    #[test]
+    fn disabled_sound_refuses_plays_without_stopping_the_channel() {
+        let mut director = AudioDirector {
+            sound_enabled: false,
+            ..Default::default()
+        };
+        let mut ops = Vec::new();
+        director.play("rifle-fire", 1.0, &mut ops);
+        assert!(ops.is_empty(), "the recovered play refuses outright");
+        assert_eq!(director.stats().suppressed_plays, 1);
+        assert_eq!(director.active(), None);
+    }
+
+    #[test]
+    fn unknown_assets_are_counted_not_guessed() {
+        let mut director = AudioDirector::default();
+        let mut ops = Vec::new();
+        director.play("radio-static", 1.0, &mut ops);
+        assert!(ops.is_empty());
+        assert_eq!(
+            director.stats().unknown_assets.get("radio-static"),
+            Some(&1)
+        );
+    }
+
+    #[test]
+    fn the_vibration_gates_are_the_recovered_guards() {
+        let mut director = AudioDirector::default();
+        let mut ops = Vec::new();
+        director.vibrate(0, &mut ops);
+        assert!(ops.is_empty(), "zero duration is refused");
+        director.vibrate(100, &mut ops);
+        assert_eq!(ops, vec![SinkOp::Vibrate { millis: 100 }]);
+        director.vibration_enabled = false;
+        director.vibrate(100, &mut ops);
+        assert_eq!(ops.len(), 1, "disabled vibration is refused");
+        let stats = director.stats();
+        assert_eq!(stats.vibrations, 1);
+        assert_eq!(stats.vibration_millis, 100);
+        assert_eq!(stats.suppressed_vibrations, 2);
+    }
+
+    #[test]
+    fn menu_music_starts_on_the_menu_edge_and_stops_on_leaving() {
+        let mut director = AudioDirector::default();
+        let mut ops = Vec::new();
+        director.observe_screen(ScreenKind::MainMenu, &mut ops);
+        assert_eq!(
+            ops,
+            vec![
+                SinkOp::StopActive,
+                SinkOp::Start {
+                    track: TrackId::MenuMusic,
+                    gain: 0.8
+                }
+            ]
+        );
+        ops.clear();
+        // Staying on the menu re-triggers nothing.
+        director.observe_screen(ScreenKind::MainMenu, &mut ops);
+        assert!(ops.is_empty());
+        // Leaving into the narrative stops the channel (the recovered
+        // LOAD_LOCATION stop of the new-game path).
+        director.observe_screen(ScreenKind::Narrative, &mut ops);
+        assert_eq!(ops, vec![SinkOp::StopActive]);
+        ops.clear();
+        // Playing -> menu (the death/ending return) starts it again.
+        director.observe_screen(ScreenKind::Playing, &mut ops);
+        assert!(ops.is_empty());
+        director.observe_screen(ScreenKind::MainMenu, &mut ops);
+        assert_eq!(director.stats().started.get("menu-music"), Some(&2));
+    }
+
+    #[test]
+    fn disabled_sound_also_silences_the_menu_edge() {
+        let mut director = AudioDirector {
+            sound_enabled: false,
+            ..Default::default()
+        };
+        let mut ops = Vec::new();
+        director.observe_screen(ScreenKind::MainMenu, &mut ops);
+        assert!(ops.is_empty());
+    }
+}

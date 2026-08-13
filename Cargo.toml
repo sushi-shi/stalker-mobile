@@ -3,6 +3,7 @@ members = [
     "apps/stalker-desktop",
     "apps/stalker-museum-wasm",
     "apps/stalker-site-export",
+    "crates/stalker-audio",
     "crates/stalker-formats",
     "crates/stalker-content",
     "crates/stalker-engine",
