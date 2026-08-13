@@ -4,6 +4,31 @@ Last updated: 2026-08-13
 
 ## Completed
 
+- Converted every recovered N70 dialogue into the DSL with per-branch live
+  oracle verification (2026-08-13). All 18 conversations (44 phases) live as
+  DSL data in `crates/stalker-content/dialogues/n70/`, installed
+  automatically by JAR import; the machine-checked ledger accounts for the
+  full dialogue text range 78..=308 plus 394 (217 slots referenced, 15
+  skipped with reviewed reasons) and fails on drift against the compiled
+  graphs, the transliterated tables, and the archive text table. The branch
+  oracle (`transliteration/tools/stalker-dialogue-oracle`) walks every
+  choice sequence of all 44 phases under reviewed seeds — 102 complete
+  paths, 14 inert gated edges, 291 stepwise comparisons — through the live
+  engine path (`import_jar` → `GameSession::advance` → `dialogue_view`),
+  comparing rendered text slots and full campaign state against the strict
+  transliteration, whose dialogue behavior is itself bytecode-gated by
+  `port-oracle-check`. The oracle caught two real conversion errors (Rusty
+  phase 3's same-press accept arm; Kainazovskiy unlocking
+  `mapLocationOrder[12]`) and preserved recovered quirks as data (the
+  double-`setWorldMode` re-open, Muzzle showing slot 186 on both answers,
+  Rusty phase 5's dead Moonlight negotiation, `removeInventoryItem` never
+  scanning slot 0). The typed vocabulary grew by evidence-backed money
+  conditions and `adjust_attribute`/`unlock_location`/`close_location`/
+  `travel_to_location`/`trigger_ending` actions. Deferred items (equipment
+  Battery deactivation, entry-vs-dismissal timing for two empty-layout
+  phases, travel/ending bookkeeping owned by future systems, semantic key
+  renaming) are recorded in the ledger with reasons.
+
 - Landed the modern native Linux desktop frontend and unified both hosts on
   shared execution (2026-08-13, merge 364c9da). `apps/stalker-desktop` is a
   thin winit/wgpu host: `cargo run -p stalker-desktop -- --jar

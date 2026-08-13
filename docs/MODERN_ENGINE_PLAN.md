@@ -72,9 +72,9 @@ project reports no adapter environment-wide, which blocks that one suite for
 environmental — not code — reasons). Stage 3's native half now exists for Linux: `apps/stalker-desktop` drives the
 same imported level, `InspectionSession`, and shared render layers as the
 museum (Windows remains untested; the host is winit/wgpu-portable). Original
-dialogue conversion (stage 2) remains undone despite the DSL/compiler
-foundation. The gameplay slice, the WASM game frontend, and remaining
-subsystem migration are outstanding below.
+dialogue conversion (stage 2) is complete with live-path branch oracles.
+The gameplay slice, the WASM game frontend, and remaining subsystem
+migration are outstanding below.
 
 ## Architecture
 
@@ -279,8 +279,10 @@ cameras and tours.
 2. Implement automatic JAR import, TOML definitions, the dialogue DSL and
    compiler, original dialogue conversion, the 395-slot ledger, typed text-key
    registry, Fluent validation, locale states, and pseudo-localization.
-   **Partially implemented:** the import, DSL, ledger, and localization
-   foundations exist; original dialogue conversion has not started.
+   **Implemented:** import, DSL, ledger, localization, and the complete
+   original dialogue conversion with live-path branch oracles; a few dialogue
+   effects are deferred to future equipment/travel/ending systems and
+   recorded with reasons in the dialogue ledger.
 3. Load a complete level into typed arenas and display the same section on
    Linux, Windows, WASM, and in the museum through shared inspection and render
    APIs. **Implemented for Linux/WASM/museum:** `apps/stalker-desktop` and
