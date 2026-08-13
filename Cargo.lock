@@ -3009,6 +3009,7 @@ dependencies = [
  "stalker-content",
  "stalker-engine",
  "stalker-exhibit",
+ "stalker-formats",
  "stalker-gpu",
  "stalker-present",
  "stalker-scene",

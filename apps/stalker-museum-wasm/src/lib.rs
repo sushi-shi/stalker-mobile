@@ -1,5 +1,8 @@
 #![cfg(target_arch = "wasm32")]
 
+mod game;
+
+use game::GameDriver;
 use glam::{Mat4, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -321,6 +324,7 @@ impl ModernInspection {
             Some(partitions),
             Some(InspectionState::Session(Rc::clone(&self.session))),
             None,
+            None,
         )
         .await
     }
@@ -471,6 +475,7 @@ impl ModernInspection {
             Some(exhibit.partitions),
             None,
             Some(exhibit.levels.len()),
+            None,
         )
         .await
     }
@@ -834,6 +839,14 @@ struct App {
     scene: stalker_scene::Scene,
     level_partitions: Option<LevelPartitions>,
     inspection_state: Option<InspectionState>,
+    /// Live game driver: present when this viewer renders a `GameSession`
+    /// through the generalized bundle path instead of an inspection. The
+    /// driver advances the session each frame and owns the per-frame dynamic
+    /// state (camera pose, enemy visibility and positions).
+    game: Option<GameDriver>,
+    /// The fixed logical surface of the faithful 176x208 canvas; `None` keeps
+    /// the museum's client-size x device-pixel-ratio surface.
+    fixed_surface: Option<(u32, u32)>,
 }
 
 type AssembledLevelScene = (
@@ -866,7 +879,16 @@ impl App {
         level_partitions: Option<LevelPartitions>,
         inspection_state: Option<InspectionState>,
         exhibit_level_count: Option<usize>,
+        game: Option<GameDriver>,
     ) -> Result<Self, JsValue> {
+        // A live game renders on the faithful N70 logical canvas; the page
+        // upscales it by an integer factor with pixelated CSS scaling.
+        let fixed_surface = game.as_ref().map(|_| {
+            (
+                stalker_present::FAITHFUL_LOGICAL_WIDTH,
+                stalker_present::FAITHFUL_LOGICAL_HEIGHT,
+            )
+        });
         if live_primitives.is_empty() {
             live_primitives.resize(scene.primitives.len(), None);
         } else if live_primitives.len() != scene.primitives.len() {
@@ -964,8 +986,9 @@ impl App {
             .copied()
             .find(|mode| *mode == wgpu::PresentMode::Fifo)
             .unwrap_or(capabilities.present_modes[0]);
-        let (width, height) =
-            canvas_surface_size(&canvas, device.limits().max_texture_dimension_2d);
+        let (width, height) = fixed_surface.unwrap_or_else(|| {
+            canvas_surface_size(&canvas, device.limits().max_texture_dimension_2d)
+        });
         canvas.set_width(width);
         canvas.set_height(height);
         let config = wgpu::SurfaceConfiguration {
@@ -1128,10 +1151,15 @@ impl App {
             scene,
             level_partitions,
             inspection_state,
+            game,
+            fixed_surface,
         })
     }
 
     fn active_section_index(&self) -> Option<usize> {
+        if let Some(game) = &self.game {
+            return Some(game.section_index());
+        }
         self.inspection_state
             .as_ref()
             .map(InspectionState::section_index)
@@ -1181,6 +1209,11 @@ impl App {
     }
 
     fn animation_time_ms(&self) -> f32 {
+        if let Some(game) = &self.game {
+            // The game's world clock (frozen while paused or in dialogue) is
+            // what recovered world animation advances on.
+            return game.animation_time_ms();
+        }
         self.inspection_state.as_ref().map_or(
             self.standalone_animation_time_ms,
             InspectionState::animation_time_milliseconds,
@@ -1188,6 +1221,9 @@ impl App {
     }
 
     fn set_animation_time_ms(&mut self, time_ms: f32) {
+        if self.game.is_some() {
+            return;
+        }
         if let Some(inspection) = self.inspection_state.as_mut() {
             inspection.set_animation_time(time_ms);
         } else {
@@ -1202,6 +1238,11 @@ impl App {
     }
 
     fn resize(&mut self) {
+        // The faithful game canvas never follows the client size; the page
+        // scales the fixed logical surface up instead.
+        if self.fixed_surface.is_some() {
+            return;
+        }
         let (width, height) =
             canvas_surface_size(&self.canvas, self.device.limits().max_texture_dimension_2d);
         if width != self.config.width || height != self.config.height {
@@ -1216,6 +1257,7 @@ impl App {
     }
 
     fn update(&mut self, timestamp_ms: f64) {
+        self.update_game(timestamp_ms);
         let delta = if self.last_frame_ms == 0.0 {
             0.0
         } else {
@@ -1291,6 +1333,11 @@ impl App {
     }
 
     fn primitive_visible_at(&self, primitive_index: usize) -> bool {
+        if let Some(game) = &self.game {
+            if game.enemy_primitive_hidden(primitive_index) {
+                return false;
+            }
+        }
         scoped_primitive_visible_at(
             &self.scene,
             &self.live_primitives,
@@ -2143,6 +2190,7 @@ pub async fn start_z1_viewer(
         None,
         None,
         None,
+        None,
     )
     .await
 }
@@ -2164,6 +2212,7 @@ pub async fn start_m3g_viewer(
         None,
         None,
         None,
+        None,
     )
     .await
 }
@@ -2182,6 +2231,7 @@ pub async fn start_scene_viewer_json(
         texture_images,
         Vec::new(),
         Vec::new(),
+        None,
         None,
         None,
         None,
@@ -2296,6 +2346,7 @@ pub async fn start_level_scene_viewer_json(
         Some(level_partitions),
         Some(InspectionState::Runtime(inspection_runtime)),
         None,
+        None,
     )
     .await
 }
@@ -2310,6 +2361,7 @@ async fn start_scene_viewer(
     level_partitions: Option<LevelPartitions>,
     inspection_state: Option<InspectionState>,
     exhibit_level_count: Option<usize>,
+    game: Option<GameDriver>,
 ) -> Result<Viewer, JsValue> {
     std::panic::set_hook(Box::new(|panic| {
         console_error_panic_hook::hook(panic);
@@ -2335,10 +2387,16 @@ async fn start_scene_viewer(
             level_partitions,
             inspection_state,
             exhibit_level_count,
+            game,
         )
         .await?,
     ));
-    attach_events(&app)?;
+    // A live game receives input through the engine's InputCommand boundary
+    // (the page maps keys/pointer to commands); the museum camera events
+    // would fight the gameplay camera every frame.
+    if app.borrow().game.is_none() {
+        attach_events(&app)?;
+    }
     start_render_loop(Rc::clone(&app))?;
     Ok(Viewer { app })
 }

@@ -17,6 +17,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 stalker-content = { path = "../../crates/stalker-content" }
 stalker-engine = { path = "../../crates/stalker-engine" }
+stalker-formats = { path = "../../crates/stalker-formats" }
 stalker-exhibit = { path = "../../crates/stalker-exhibit" }
 stalker-present = { path = "../../crates/stalker-present" }
 stalker-scene = { path = "../../crates/stalker-scene" }
