@@ -2953,10 +2953,12 @@ name = "stalker-present"
 version = "0.1.0"
 dependencies = [
  "glam 0.30.10",
+ "image",
  "serde",
  "serde_json",
  "stalker-content",
  "stalker-engine",
+ "stalker-formats",
  "stalker-scene",
 ]
 
