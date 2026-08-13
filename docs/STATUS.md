@@ -4,6 +4,36 @@ Last updated: 2026-08-13
 
 ## Completed
 
+- Recovered the faithful 176x208 presentation and shipped desktop play mode
+  (2026-08-13). All 2D chrome now rasterizes in shared Rust
+  (`stalker-present`: an LCDUI Graphics subset with all eight MIDP
+  transforms, the full BitmapFont engine with exact wrapText and packed
+  anchors, ChromePack decoding, and `hud.rs` as a draw-for-draw port of
+  `Hud.render`) so browser and native pixels come from one code path. In:
+  the weapon overlay with recovered reload/switch slides and per-slot
+  muzzle-flash offsets, three reticle states, the interaction lock with its
+  death-fall gate, soft keys with the recovered double left-arm call, the
+  three-row health bar at its exact colors/anchors, radiation bar, mirrored
+  500 ms damage overlays, world-map screen with the wall-clock travel
+  marker, dialogue screen with the scrolling-title clock and overflow
+  latch, main menu (first-selectable-index-1 preserved — "Continue"
+  unreachable by navigation, as shipped), pause/journal menus, and
+  `drawOpeningNarrative`'s bytecode-proven arithmetic. Opaque dialogue and
+  menu screens are asserted BYTE-IDENTICAL between the composited GPU frame
+  and the CPU chrome reference in both the native headless test and the
+  browser test. `stalker-desktop --play` delivers the recovered
+  menu→narrative→game flow natively (input-driven headless evidence: a real
+  shot consuming ammo — fire faithfully refused during the recovered
+  initial weapon-switch second — and the l1 Wonk dialogue with
+  byte-identical chrome); the play page's DOM overlays are replaced by
+  canvas chrome, and IndexedDB save persistence feeds the recovered menu.
+  Documented approximations: money-notification lifetime in wall time with
+  a delta heuristic (no engine event), per-frame instead of per-paint
+  animation ticks, `thirdPersonTransitionActive` not exposed. Engine-side
+  notes for the economy/interaction lane: consumed type-4 pickup hiding
+  needs a per-interactive primitive map; transition camera legs need
+  interpolated extraction; narrative/menu as true engine modes.
+
 - Shipped the browser game frontend: the modern engine is playable at
   `/play/` (2026-08-13). `stalker-present::world_render_bundle` generalizes
   render extraction over the shared `LevelWorld` (a live `GameSession` and
