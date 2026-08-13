@@ -645,11 +645,10 @@ fn assert_states_match(
     }
 
     let reference_items = reference.item_counts();
-    for (raw, _) in reference_items.iter().zip(std::iter::repeat(())) {
+    for raw in reference_items.keys() {
         assert!(
-            ITEMS.iter().any(|(id, _)| id == raw.0),
-            "{context}: reference holds unmapped item {}",
-            raw.0
+            ITEMS.iter().any(|(id, _)| id == raw),
+            "{context}: reference holds unmapped item {raw}"
         );
     }
     for (raw, name) in ITEMS {
@@ -944,6 +943,7 @@ struct Ledger {
 struct LedgerEntry {
     id: String,
     speaker_id: i16,
+    name_text_slot: usize,
     phases: Vec<i32>,
     initial_phase: i32,
     table_slots: Vec<usize>,
@@ -963,6 +963,12 @@ fn ledger_tables_match_the_transliterated_dialogue_tables() {
             xdialogue::choice_layout_count(&state, entry.speaker_id),
             entry.phases.len(),
             "{} phase count",
+            entry.id
+        );
+        assert_eq!(
+            stalker_game_xlat::hud::dialogue_speaker_text_id(entry.speaker_id) as usize,
+            entry.name_text_slot,
+            "{} display-name slot",
             entry.id
         );
         assert_eq!(

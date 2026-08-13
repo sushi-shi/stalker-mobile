@@ -15,8 +15,9 @@
 #   unreachable     no advance path moves the text cursor onto the slot.
 # `crates/stalker-content/tests/n70_dialogues.rs` validates this file
 # against the compiled graphs, and
-# `crates/stalker-engine/tests/n70_dialogue_oracle.rs` validates it against
-# the transliteration tables and drives every branch differentially.
+# `transliteration/tools/stalker-dialogue-oracle/tests/n70_dialogue_oracle.rs`
+# validates it against the transliteration tables and drives every branch
+# differentially.
 #
 # Verification chain: Java bytecode <-> named Java is covered by the
 # existing `dialogue-advance`/`dialogue-render` scenarios of
@@ -32,11 +33,16 @@
 #                       node is entered; the state after the conversation
 #                       closes is identical, and the differential compares
 #                       at that point.
-#   equip-deferred      the original deactivates an equipped artifact
-#                       before removing it (Moonlight, Battery); the modern
+#   equip-deferred      the original deactivates the equipped Battery
+#                       before removing it (Parent phase 2); the modern
 #                       inventory has no equipment model yet, so take_item
 #                       covers the unequipped case and the equipped variant
 #                       is deferred to the inventory subsystem migration.
+#   numeric-domain      original balances/XP are Java shorts; the modern
+#                       campaign uses i32. Behavior is compared within the
+#                       recovered value ranges; short overflow wrapping is
+#                       an engine-wide numeric-domain policy, not a
+#                       per-dialogue behavior.
 #   travel-bookkeeping  travel_to_location leaves closed/repeatable
 #                       bookkeeping for the target location to the travel
 #                       system, exactly as commitMapTravelSelection does.
@@ -173,7 +179,7 @@ skipped_slots = [
     { slot = 212, reason = "immediate-exit" },
 ]
 verified = true
-notes = "phase 0 quest request with 500 on hand pays immediately (phase-1 fallthrough); Battery handover is equip-deferred; raw location 9 has no recovered mission name"
+notes = "phase 0 quest request with 500 on hand pays immediately (phase-1 fallthrough); phase 2 Battery handover is equip-deferred; raw location 9 has no recovered mission name"
 
 [[dialogues]]
 id = "muzzle"
