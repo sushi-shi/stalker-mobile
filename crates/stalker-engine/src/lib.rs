@@ -8,14 +8,17 @@ mod dialogue;
 mod gameplay;
 pub mod items;
 mod level;
+pub mod locations;
 mod random;
 
 pub use dialogue::{
     DialogueContext, DialogueMachine, DialogueRuntimeError, DialogueView, VisibleChoice,
 };
 pub use gameplay::{
-    AimState, ConnectionState, EncounterState, GameplayState, InteractiveState, PlayMode,
-    PlayerCombat, TransitionState, DEATH_MODE_MILLIS, ENEMY_MOVEMENT_CYCLE_MILLIS,
+    available_map_journal, has_alternative_map_location, is_map_location_available, AimState,
+    ConnectionState, EncounterState, EndingState, GameplayState, InteractiveState, PlayMode,
+    PlayerCombat, TransitionState, TravelState, DEATH_MODE_MILLIS, ENDING_MODE_MILLIS,
+    ENEMY_MOVEMENT_CYCLE_MILLIS, MAX_SECTIONS,
 };
 pub use level::LevelWorld;
 pub use random::JavaRandom;
@@ -43,14 +46,31 @@ pub enum BehaviorProfile {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum InputCommand {
-    Move { right: f32, forward: f32 },
-    Aim { yaw_delta: f32, pitch_delta: f32 },
+    Move {
+        right: f32,
+        forward: f32,
+    },
+    Aim {
+        yaw_delta: f32,
+        pitch_delta: f32,
+    },
     Fire,
     Activate,
     Reload,
     UseFirstAid,
-    DialogueChoice { index: usize },
-    Pause { paused: bool },
+    DialogueChoice {
+        index: usize,
+    },
+    Pause {
+        paused: bool,
+    },
+    /// The right soft key's map arm: opens the world map when it is
+    /// available; on the map screen the same key confirms the selection.
+    OpenMap,
+    /// Left/up on the map screen: the next available location.
+    MapNext,
+    /// Right/down on the map screen: the previous available location.
+    MapPrevious,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -66,16 +86,41 @@ pub enum HostCommand {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum GameEvent {
-    Activated { entity: EntityId },
+    Activated {
+        entity: EntityId,
+    },
     Fired,
-    Paused { paused: bool },
-    DialogueAdvanced { choice: usize },
-    DialogueStarted { dialogue: DialogueId },
-    EnemyDefeated { enemy: usize },
-    PlayerDamaged { amount: i32 },
+    Paused {
+        paused: bool,
+    },
+    DialogueAdvanced {
+        choice: usize,
+    },
+    DialogueStarted {
+        dialogue: DialogueId,
+    },
+    EnemyDefeated {
+        enemy: usize,
+    },
+    PlayerDamaged {
+        amount: i32,
+    },
     PlayerDied,
     GameOver,
-    SectionEntered { section: usize },
+    SectionEntered {
+        section: usize,
+    },
+    /// A location load finished: map travel or the kobold finale jump
+    /// arrived and the destination level is live.
+    LocationLoaded {
+        location: i32,
+    },
+    /// Ghost's final line fired `trigger_ending`: the campaign is in the
+    /// timed ENDING mode and the host must erase the continue profile
+    /// (`playerCount = 0`).
+    EndingTriggered,
+    /// The ENDING deadline expired; the reference returns to the menu.
+    CampaignCompleted,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -157,6 +202,7 @@ struct CampaignState {
     entity_triggers: BTreeMap<String, String>,
     unlocked_locations: BTreeSet<String>,
     closed_locations: BTreeSet<String>,
+    repeatable_locations: BTreeSet<String>,
     pending_travel_location: Option<String>,
     ending_triggered: bool,
 }
@@ -214,6 +260,9 @@ pub struct GameSession {
     level: Option<LevelWorld>,
     /// Faithful N70 simulation state for the loaded level.
     gameplay: Option<GameplayState>,
+    /// The seventeen map-marker pixel positions recovered from the `/d`
+    /// composite table; the map-travel duration derives from them.
+    map_positions: Option<[[i32; 2]; locations::LOCATION_COUNT]>,
 }
 
 impl GameSession {
@@ -238,6 +287,7 @@ impl GameSession {
                 maximum: 100,
             },
         ));
+        let map_positions = locations::map_location_positions(&content);
         Ok(Self {
             content,
             profile: config.profile,
@@ -246,6 +296,7 @@ impl GameSession {
             dialogue_context: DialogueContext::default(),
             level: None,
             gameplay: None,
+            map_positions,
         })
     }
 
@@ -315,6 +366,7 @@ impl GameSession {
             let mut random = self.world.resource_mut::<RandomState>();
             GameplayState::new_game(
                 level.map(),
+                locations::location_of_level(level_id),
                 &mut self.dialogue_context,
                 &mut random.0,
                 &initial_phases,
@@ -594,6 +646,9 @@ impl GameSession {
                 InputCommand::UseFirstAid => input.use_first_aid = true,
                 InputCommand::DialogueChoice { index } => input.dialogue_choice = Some(index),
                 InputCommand::Pause { paused } => pause = Some(paused),
+                InputCommand::OpenMap => input.open_map = true,
+                InputCommand::MapNext => input.map_next = true,
+                InputCommand::MapPrevious => input.map_previous = true,
             }
         }
         if let Some(paused) = pause {
@@ -627,6 +682,7 @@ impl GameSession {
                     dialogue
                         .choose(index, &mut self.dialogue_context)
                         .map_err(|error| EngineError::Dialogue(error.to_string()))?;
+                    self.consume_dialogue_world_actions();
                     self.sync_dialogue_context();
                     self.world
                         .resource_mut::<PendingEvents>()
@@ -643,6 +699,7 @@ impl GameSession {
                 .map(),
         );
         let mut effects = FrameEffects::default();
+        let map_positions = self.map_positions;
         {
             let gameplay = self
                 .gameplay
@@ -657,11 +714,20 @@ impl GameSession {
                 &input,
                 now_milliseconds as i64,
                 paused,
+                map_positions.as_ref(),
                 &mut effects,
             );
         }
         self.sync_dialogue_context();
 
+        if effects.unpause {
+            self.world.resource_mut::<CampaignState>().paused = false;
+        }
+        // A LOAD_LOCATION frame performs the location load before it returns:
+        // the shared `LevelWorld::build`, then the campaign-state half.
+        if let Some(location) = effects.load_location.take() {
+            self.perform_location_load(location, &mut effects)?;
+        }
         if let Some(speaker) = effects.begin_dialogue_speaker.take() {
             self.begin_speaker_dialogue(speaker)?;
         }
@@ -680,6 +746,89 @@ impl GameSession {
             self.sync_presentation_views();
         }
         Ok(())
+    }
+
+    /// `advanceWorldMode`'s `LOAD_LOCATION` arm, session half: build the
+    /// destination level through the one shared construction and hand it to
+    /// the gameplay world's `relocate`.
+    fn perform_location_load(
+        &mut self,
+        location: i32,
+        effects: &mut FrameEffects,
+    ) -> Result<(), EngineError> {
+        let level_id = locations::level_of_location(location)
+            .map_err(|error| EngineError::Save(error.to_string()))?;
+        let level = LevelWorld::build(&self.content, &level_id)?;
+        {
+            let gameplay = self
+                .gameplay
+                .as_mut()
+                .expect("perform_location_load is gated on gameplay");
+            let mut random = self.world.resource_mut::<RandomState>();
+            gameplay.relocate(
+                level.map(),
+                location,
+                &mut self.dialogue_context,
+                &mut random.0,
+                effects,
+            );
+        }
+        self.level = Some(level);
+        self.sync_dialogue_context();
+        effects.game.push(GameEvent::LocationLoaded { location });
+        Ok(())
+    }
+
+    /// Applies the campaign consequences a dialogue press deferred to the
+    /// world systems: `set_entity_trigger ... none` spends the interactive
+    /// that opened the conversation, `travel_to_location` performs the
+    /// recovered kobold finale jump, and `trigger_ending` arms the timed
+    /// ENDING mode after Ghost's last line.
+    fn consume_dialogue_world_actions(&mut self) {
+        let Some(gameplay) = self.gameplay.as_mut() else {
+            return;
+        };
+        // clearDialogueEntityTrigger: the level table is the storage, so a
+        // spent speaker stays spent for the rest of the section's life.
+        if let Some(view) = self
+            .dialogue
+            .as_ref()
+            .and_then(|dialogue| dialogue.view(&self.dialogue_context).ok())
+        {
+            let spent = EntityId::new(view.dialogue.as_str())
+                .ok()
+                .and_then(|entity| self.dialogue_context.entity_triggers.get(&entity))
+                .is_some_and(|trigger| trigger == "none");
+            if spent {
+                if let Some(index) = gameplay.active_dialogue_interactive {
+                    let section = gameplay.current_section;
+                    if let Some(code) =
+                        gameplay.interactive_trigger_codes[section].get_mut(index.max(0) as usize)
+                    {
+                        *code = 0;
+                    }
+                }
+            }
+        }
+        // The kobold finale jump: straight to LOAD_REQUESTED, no map screen
+        // and no save.
+        if let Some(name) = self.dialogue_context.pending_travel_location.take() {
+            if let Some(location) = locations::location_id(&name) {
+                gameplay.travel_directly_to(&mut self.dialogue_context, location);
+                self.dialogue = None;
+            }
+        }
+        // Ghost's final line: `playerCount = 0` plus the timed ENDING mode.
+        if self.dialogue_context.ending_triggered && gameplay.mode == PlayMode::Dialogue {
+            gameplay.timed_mode_deadline_millis =
+                (gameplay.simulation_time_millis as i32).wrapping_add(ENDING_MODE_MILLIS);
+            gameplay.mode = PlayMode::Ending;
+            self.dialogue = None;
+            self.world
+                .resource_mut::<PendingEvents>()
+                .game
+                .push(GameEvent::EndingTriggered);
+        }
     }
 
     /// Starts the ledger-bound conversation for a level speaker trigger.
@@ -745,6 +894,7 @@ impl GameSession {
             entity_triggers: campaign.entity_triggers,
             unlocked_locations: campaign.unlocked_locations,
             closed_locations: campaign.closed_locations,
+            repeatable_locations: campaign.repeatable_locations,
             pending_travel_location: campaign.pending_travel_location,
             ending_triggered: campaign.ending_triggered,
             level: self.level.as_ref().map(|level| level.level_id().clone()),
@@ -818,6 +968,7 @@ impl GameSession {
                 .collect::<Result<_, _>>()?,
             unlocked_locations: snapshot.unlocked_locations.clone(),
             closed_locations: snapshot.closed_locations.clone(),
+            repeatable_locations: snapshot.repeatable_locations.clone(),
             pending_travel_location: snapshot.pending_travel_location.clone(),
             ending_triggered: snapshot.ending_triggered,
             ..DialogueContext::default()
@@ -832,6 +983,7 @@ impl GameSession {
             entity_triggers: snapshot.entity_triggers,
             unlocked_locations: snapshot.unlocked_locations,
             closed_locations: snapshot.closed_locations,
+            repeatable_locations: snapshot.repeatable_locations,
             pending_travel_location: snapshot.pending_travel_location,
             ending_triggered: snapshot.ending_triggered,
         });
@@ -882,9 +1034,14 @@ impl GameSession {
                 } => aim = [yaw_delta, pitch_delta],
                 InputCommand::Fire => fire = true,
                 InputCommand::Activate => activate = true,
-                // Reload and first-aid use are gameplay-world commands; the
-                // legacy stage path has no weapons to reload.
-                InputCommand::Reload | InputCommand::UseFirstAid => {}
+                // Reload, first-aid use, and the map keys are gameplay-world
+                // commands; the legacy stage path has neither weapons nor a
+                // world map.
+                InputCommand::Reload
+                | InputCommand::UseFirstAid
+                | InputCommand::OpenMap
+                | InputCommand::MapNext
+                | InputCommand::MapPrevious => {}
                 InputCommand::DialogueChoice { index } => dialogue_choice = Some(index),
                 InputCommand::Pause { paused } => pause = Some(paused),
             }
@@ -1001,6 +1158,7 @@ impl GameSession {
             .collect();
         campaign.unlocked_locations = self.dialogue_context.unlocked_locations.clone();
         campaign.closed_locations = self.dialogue_context.closed_locations.clone();
+        campaign.repeatable_locations = self.dialogue_context.repeatable_locations.clone();
         campaign.pending_travel_location = self.dialogue_context.pending_travel_location.clone();
         campaign.ending_triggered = self.dialogue_context.ending_triggered;
     }
@@ -1028,6 +1186,7 @@ pub struct GameSnapshot {
     pub entity_triggers: BTreeMap<String, String>,
     pub unlocked_locations: BTreeSet<String>,
     pub closed_locations: BTreeSet<String>,
+    pub repeatable_locations: BTreeSet<String>,
     pub pending_travel_location: Option<String>,
     pub ending_triggered: bool,
     /// The loaded level and its faithful gameplay state, when a level world
@@ -1490,6 +1649,7 @@ mod tests {
                 entity_triggers: BTreeMap::new(),
                 unlocked_locations: BTreeSet::new(),
                 closed_locations: BTreeSet::new(),
+                repeatable_locations: BTreeSet::new(),
                 pending_travel_location: None,
                 ending_triggered: false,
                 level: None,

@@ -29,6 +29,9 @@ pub struct DialogueContext {
     pub unlocked_locations: BTreeSet<String>,
     /// Locations closed to travel (`World.locationClosed`).
     pub closed_locations: BTreeSet<String>,
+    /// Locations that stay open after every visit (`World.locationRepeatable`)
+    /// — the three camps, re-marked by `commitMapTravelSelection` on arrival.
+    pub repeatable_locations: BTreeSet<String>,
     /// Location a dialogue asked the travel system to load next.
     pub pending_travel_location: Option<String>,
     /// Set when a dialogue triggered the campaign ending sequence.

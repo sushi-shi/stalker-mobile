@@ -37,30 +37,31 @@ pub const WEAPON_TRANSITION_DURATION_MILLIS: i32 = 1000;
 pub const DEATH_MODE_MILLIS: i32 = 3000;
 /// `angleBetween2dRays`'s zero-length-ray sentinel.
 pub const DEGENERATE_ANGLE: f32 = -500.0;
+/// `World.MAX_SECTIONS`: the fixed width of the per-location cleared table.
+pub const MAX_SECTIONS: usize = 15;
+/// `setTimedWorldMode(ENDING, 5000)` after Ghost's final line.
+pub const ENDING_MODE_MILLIS: i32 = 5000;
 
-/// The world modes the gameplay slice models (`WorldMode`).
+/// The world modes the gameplay world models (`WorldMode`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlayMode {
+    /// `LOAD_REQUESTED` (-2): a location load was asked for; the next frame
+    /// routes it to `LoadLocation`.
+    LoadRequested,
+    /// `LOAD_LOCATION` (0): this frame performs the location load.
+    LoadLocation,
     Playing,
     SublevelConnection,
     FinalizeSublevelConnection,
     Death,
+    /// `WORLD_MAP` (5): the map-travel screen. `updateAndRenderFrame` skips
+    /// `World.updateWorld` entirely while it is up, so the simulation clock
+    /// freezes; the marker animation runs on the wall clock.
+    WorldMap,
     Dialogue,
-}
-
-impl PlayMode {
-    /// `GameplayScreen.updateAndRenderFrame`'s world-update mode list
-    /// restricted to the modes this slice can be in.
-    fn world_updates(self) -> bool {
-        matches!(
-            self,
-            Self::Playing
-                | Self::SublevelConnection
-                | Self::FinalizeSublevelConnection
-                | Self::Death
-        )
-    }
+    /// `ENDING` (11): the timed final screen after Ghost's last line.
+    Ending,
 }
 
 /// Player combat statics from `GameState` that neither the dialogue context
@@ -251,6 +252,29 @@ impl Default for TransitionState {
     }
 }
 
+/// The map-travel marker animation (`Hud.mapTravel*`). It runs on the host
+/// wall clock, exactly as the original's `startMapTravelAnimation` reads
+/// `System.currentTimeMillis()` rather than the frozen simulation clock.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct TravelState {
+    pub active: bool,
+    pub started_at_millis: i64,
+    pub start_location: i8,
+    /// `Hud.mapTravelCompletePending`: the marker reached the destination on
+    /// the previous paint; the next `GameState.update` saves and loads.
+    pub complete_pending: bool,
+}
+
+/// The ending-cutscene clock state (`World.endingCutscene*`). The camera and
+/// player tableau are presentation; the phase boundaries and the Ghost
+/// dialogue they open are campaign state.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct EndingState {
+    pub cutscene_started_at_millis: i32,
+    pub second_phase: bool,
+    pub second_phase_started_at_millis: i32,
+}
+
 /// The complete faithful gameplay state for one loaded level.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GameplayState {
@@ -279,10 +303,28 @@ pub struct GameplayState {
     pub interactive_trigger_codes: Vec<Vec<i16>>,
     /// Section-clear reward items per section; awarded rewards become 0.
     pub clear_reward_items: Vec<Vec<i16>>,
-    pub cleared_sections: Vec<bool>,
+    /// `World.sublevelClearedByLocation[17][15]`: cleared flags persist per
+    /// location across travel even though `enemyDefeatedBySublevel` resets
+    /// on every location load — the preserved respawn quirk.
+    pub cleared_by_location: Vec<Vec<bool>>,
     pub defeated: Vec<Vec<bool>>,
     pub last_radiation_tick_millis: i32,
     pub radiation_damage_active: bool,
+    /// `World.currentLocationId`, moved at travel-confirm time — before the
+    /// destination level is loaded, exactly as `handleMapTravelInput` does.
+    pub current_location: i32,
+    /// `World.selectedMapLocationId`.
+    pub selected_location: i32,
+    /// The mode the map screen returns to when confirming on the location
+    /// the player is standing on (`World.previousWorldMode`).
+    pub map_return_mode: PlayMode,
+    /// `World.mapTravelOriginSublevelId`.
+    pub map_travel_origin_section: i8,
+    pub travel: TravelState,
+    pub ending: EndingState,
+    /// The interactive index that opened the live conversation
+    /// (`GameState.dialogueEntityIndex`), for `clearDialogueEntityTrigger`.
+    pub active_dialogue_interactive: Option<i8>,
 }
 
 /// Commands the faithful input stage consumes in one frame.
@@ -294,6 +336,13 @@ pub struct FrameInput {
     pub reload: bool,
     pub use_first_aid: bool,
     pub dialogue_choice: Option<usize>,
+    /// The right soft key's map arm (`EnterMapTravelScreen`); on the map
+    /// screen the same key confirms.
+    pub open_map: bool,
+    /// Left/up on the map screen: the next available location.
+    pub map_next: bool,
+    /// Right/down on the map screen: the previous available location.
+    pub map_previous: bool,
 }
 
 /// Host-visible effects the frame pushed.
@@ -304,6 +353,12 @@ pub struct FrameEffects {
     /// A speaker-range dialogue trigger fired; the session must start the
     /// bound conversation and enter `Dialogue` mode.
     pub begin_dialogue_speaker: Option<i16>,
+    /// `advanceWorldMode`'s `LOAD_LOCATION` arm asked for this location's
+    /// level; the session performs the shared `LevelWorld::build` and calls
+    /// [`GameplayState::relocate`] in the same frame.
+    pub load_location: Option<i32>,
+    /// Leaving the map screen onto the world clears `simulationPaused`.
+    pub unpause: bool,
 }
 
 impl FrameEffects {
@@ -367,11 +422,59 @@ fn set_attribute(context: &mut DialogueContext, key: &str, value: i32) {
     context.attributes.insert(key.to_owned(), value);
 }
 
+/// `isMapLocationAvailable(int)` over the campaign-owned location tables.
+///
+/// The current location is always available, whatever the three tables say:
+/// the trailing `|| currentLocationId == locationId` overrides a closed
+/// entry.
+pub fn is_map_location_available(
+    context: &DialogueContext,
+    current_location: i32,
+    location: i32,
+) -> bool {
+    let name = crate::locations::location_name(location);
+    (!context.closed_locations.contains(&name)
+        && (context.repeatable_locations.contains(&name)
+            || context.unlocked_locations.contains(&name)))
+        || current_location == location
+}
+
+/// `hasAlternativeMapLocation()` — is there anywhere else to go? Starts at 1,
+/// so being at location 0 with nothing unlocked answers no and the selection
+/// keys do nothing at all.
+pub fn has_alternative_map_location(context: &DialogueContext, current_location: i32) -> bool {
+    (1..crate::locations::LOCATION_COUNT as i32).any(|location| {
+        location != current_location
+            && is_map_location_available(context, current_location, location)
+    })
+}
+
+/// `rebuildAvailableMapLocations()` as a derived query: the journal rows of
+/// `(mission text ID, location)` pairs, in scan order. Starts at location 1,
+/// so the crash site never appears, and a location absent from the mission
+/// order is skipped because its text index is -1.
+pub fn available_map_journal(context: &DialogueContext, current_location: i32) -> Vec<(i32, i8)> {
+    let mut rows = Vec::new();
+    for location in 1..crate::locations::LOCATION_COUNT as i32 {
+        if is_map_location_available(context, current_location, location) {
+            let order_index = crate::locations::map_location_text_index(location);
+            if order_index != -1 {
+                rows.push((
+                    order_index + crate::locations::MISSION_TEXT_BASE,
+                    location as i8,
+                ));
+            }
+        }
+    }
+    rows
+}
+
 impl GameplayState {
     /// `resetForNewGame` + `loadLocation`'s level-scoped state, then the
     /// first `loadSublevelRuntime` for the initial section and viewpoint.
     pub fn new_game(
         map: &LevelMap,
+        location: i32,
         context: &mut DialogueContext,
         random: &mut JavaRandom,
         initial_phases: &BTreeMap<String, i32>,
@@ -384,8 +487,20 @@ impl GameplayState {
         set_attribute(context, "player-level", 1);
         context.flags.remove("radio-available");
         context.flags.remove("map-available");
+        context.flags.remove("ending-cutscene-active");
         context.flags.remove("gave-first-aid-to-whistler");
         context.flags.remove("chose-to-kill-manikovskiy");
+        context.ending_triggered = false;
+        context.pending_travel_location = None;
+        // World.resetForNewGame's three location tables: everything locked
+        // and open, with the first camp (`locationRepeatable[1] = true`) the
+        // one place a fresh game can already travel back to.
+        context.unlocked_locations.clear();
+        context.closed_locations.clear();
+        context.repeatable_locations.clear();
+        context
+            .repeatable_locations
+            .insert(crate::locations::location_name(1));
         context.dialogue_phases.clear();
         for (dialogue, phase) in initial_phases {
             if *phase != 0 {
@@ -438,7 +553,7 @@ impl GameplayState {
                         .collect()
                 })
                 .collect(),
-            cleared_sections: vec![false; map.sections.len()],
+            cleared_by_location: vec![vec![false; MAX_SECTIONS]; crate::locations::LOCATION_COUNT],
             defeated: map
                 .sections
                 .iter()
@@ -446,6 +561,13 @@ impl GameplayState {
                 .collect(),
             last_radiation_tick_millis: 0,
             radiation_damage_active: false,
+            current_location: location,
+            selected_location: location,
+            map_return_mode: PlayMode::Playing,
+            map_travel_origin_section: 0,
+            travel: TravelState::default(),
+            ending: EndingState::default(),
+            active_dialogue_interactive: None,
         };
 
         // resetForNewGame's tail: the pistol lands in slot 0 and is activated,
@@ -987,7 +1109,7 @@ impl GameplayState {
         if !self.enemies.inside_aim[index]
             || self.defeated[self.current_section][index]
             || !self.enemies.visible[index]
-            || self.cleared_sections[self.current_section]
+            || self.cleared_by_location[self.current_location as usize][self.current_section]
         {
             self.aim.snap_active = false;
             return false;
@@ -1043,19 +1165,22 @@ impl GameplayState {
     fn update_sublevel_cleared(&mut self, map: &LevelMap) {
         let enemy_count = self.section(map).enemies.len();
         if enemy_count == 0 {
-            self.cleared_sections[self.current_section] = true;
+            self.cleared_by_location[self.current_location as usize][self.current_section] = true;
         }
         let defeated = self.defeated[self.current_section]
             .iter()
             .filter(|defeated| **defeated)
             .count();
-        self.cleared_sections[self.current_section] = defeated == enemy_count;
+        self.cleared_by_location[self.current_location as usize][self.current_section] =
+            defeated == enemy_count;
     }
 
     /// `updateNearbyConnections()`: +/-10 degree yaw window against an `int`
     /// truncation of the stored yaw, gated on the mid-combat lock.
     fn update_nearby_connections(&mut self, map: &LevelMap) {
-        if !self.cleared_sections[self.current_section] && self.enemies.visible_undefeated != 0 {
+        if !self.cleared_by_location[self.current_location as usize][self.current_section]
+            && self.enemies.visible_undefeated != 0
+        {
             return;
         }
         let count = self.section(map).viewpoints.len();
@@ -1071,7 +1196,9 @@ impl GameplayState {
 
     /// `updateNearbyInteractives()`: +/-5.0 degree float window.
     fn update_nearby_interactives(&mut self, map: &LevelMap) {
-        if !self.cleared_sections[self.current_section] && self.enemies.visible_undefeated != 0 {
+        if !self.cleared_by_location[self.current_location as usize][self.current_section]
+            && self.enemies.visible_undefeated != 0
+        {
             return;
         }
         let count = self.interactive_trigger_codes[self.current_section].len();
@@ -1087,15 +1214,25 @@ impl GameplayState {
 
     /// `findNearbyUsableSublevelConnection()`: a query that records its
     /// answer.
-    fn find_nearby_usable_sublevel_connection(&mut self, map: &LevelMap) -> bool {
+    ///
+    /// `connectionNeedsNoItem` short-circuits before the quest-item search,
+    /// so a free connection never consults the quest slots; a gated one is
+    /// unlocked *for you* exactly when its recovered required item ID sits
+    /// among the carried quest items.
+    fn find_nearby_usable_sublevel_connection(
+        &mut self,
+        map: &LevelMap,
+        context: &DialogueContext,
+    ) -> bool {
         let section = self.section(map);
-        for (index, _viewpoint) in section.viewpoints.iter().enumerate() {
+        for (index, viewpoint) in section.viewpoints.iter().enumerate() {
             if index as i8 != self.current_connection
                 && self.connections.inside_aim[index]
-                && self.connections.needs_no_item[index]
+                && (self.connections.needs_no_item[index]
+                    || viewpoint
+                        .transition_index
+                        .is_some_and(|required| has_item(context, i16::from(required))))
             {
-                // The quest-item unlock branch is deferred with the quest
-                // system; every slice connection needs no item.
                 self.connections.nearby_connection = index as i8;
                 return true;
             }
@@ -1145,6 +1282,7 @@ impl GameplayState {
                 if let Some(phase) = phase {
                     if phase >= 0 {
                         self.mode = PlayMode::Dialogue;
+                        self.active_dialogue_interactive = Some(entity_index);
                         effects.begin_dialogue_speaker = Some(trigger);
                     }
                 }
@@ -1175,7 +1313,9 @@ impl GameplayState {
     /// `tryEnterSublevelConnection(byte)`, including the dead-connection
     /// quirk that records `transitionStartViewpointIndex` before bailing.
     fn try_enter_sublevel_connection(&mut self, map: &LevelMap, connection_index: i8) {
-        if !(self.cleared_sections[self.current_section] || self.enemies.visible_undefeated == 0) {
+        if !(self.cleared_by_location[self.current_location as usize][self.current_section]
+            || self.enemies.visible_undefeated == 0)
+        {
             return;
         }
         self.transition.start_viewpoint = self.current_connection;
@@ -1282,16 +1422,20 @@ impl GameplayState {
         let section_index = self.current_section;
         let section = &map.sections[section_index];
         let count = section.enemies.len();
+        // `World.enemyMovementCycleMillis` is a static: 2000 from
+        // `resetForNewGame`, 500 from `beginEndingCutscene`, and never reset
+        // by a section or location load.
+        let movement_cycle_millis = self.enemies.movement_cycle_millis;
         self.enemies = EncounterState {
             count,
             visible: vec![false; count.max(10)],
             inside_aim: vec![false; count.max(10)],
             direction: vec![2; count.max(10)],
             cycle_ends_at_millis: vec![
-                self.simulation_time_millis as i32
-                    + ENEMY_MOVEMENT_CYCLE_MILLIS;
+                self.simulation_time_millis as i32 + movement_cycle_millis;
                 count.max(10)
             ],
+            movement_cycle_millis,
             death_ends_at_millis: vec![self.simulation_time_millis as i32 + 500; count.max(10)],
             yaw_degrees: vec![0.0; count.max(10)],
             min_pitch_degrees: vec![0.0; count.max(10)],
@@ -1347,7 +1491,9 @@ impl GameplayState {
         self.configure_camera_and_aim_bounds(map);
     }
 
-    /// `advanceWorldMode` `FINALIZE_SUBLEVEL_CONNECTION` arm.
+    /// `advanceWorldMode` `FINALIZE_SUBLEVEL_CONNECTION` arm, including the
+    /// recovered ending trigger: arriving at the last location's section 6
+    /// through arrival viewpoint 0 begins the ending cutscene.
     fn finalize_sublevel_connection(
         &mut self,
         map: &LevelMap,
@@ -1360,6 +1506,358 @@ impl GameplayState {
         effects.game.push(GameEvent::SectionEntered {
             section: self.current_section,
         });
+        if self.current_location == crate::locations::LOCATION_COUNT as i32 - 1
+            && self.current_section == 6
+            && self.current_connection == 0
+        {
+            self.begin_ending_cutscene(context, effects);
+        }
+    }
+
+    /// `World.beginEndingCutscene()`'s state half: Kobold's phase moves to 2,
+    /// his finale conversation opens synchronously, the enemy movement cycle
+    /// accelerates to 500 ms, and the cutscene clock starts. The third-person
+    /// tableau setup is presentation.
+    fn begin_ending_cutscene(&mut self, context: &mut DialogueContext, effects: &mut FrameEffects) {
+        context.dialogue_phases.insert(
+            stalker_content::DialogueId::new("kobold").expect("ledger dialogue IDs are stable"),
+            2,
+        );
+        // `beginDialogue(KOBOLD, 0)`: entity index 0 is recorded for the
+        // trigger clear even though section 6 has no interactives.
+        self.mode = PlayMode::Dialogue;
+        self.active_dialogue_interactive = Some(0);
+        effects.begin_dialogue_speaker = Some(19);
+        self.enemies.movement_cycle_millis = 500;
+        self.ending.cutscene_started_at_millis = self.simulation_time_millis as i32;
+    }
+
+    /// `updateCameraAndEndingCutscene()`'s campaign-state half for ordinary
+    /// play frames: the two timed cutscene phases and the Ghost handoff. The
+    /// camera/tableau motion is presentation and lives with the renderer.
+    fn update_ending_cutscene(
+        &mut self,
+        context: &mut DialogueContext,
+        effects: &mut FrameEffects,
+    ) {
+        let cutscene_active = context.flags.contains("ending-cutscene-active");
+        if cutscene_active && !self.ending.second_phase {
+            let elapsed =
+                self.simulation_time_millis as i32 - self.ending.cutscene_started_at_millis;
+            if elapsed > 6_000 {
+                self.ending.second_phase_started_at_millis = self.simulation_time_millis as i32;
+                self.ending.second_phase = true;
+            }
+            return;
+        }
+        if !self.ending.second_phase {
+            return;
+        }
+        let elapsed =
+            self.simulation_time_millis as i32 - self.ending.second_phase_started_at_millis;
+        if elapsed > 3_750 {
+            context.flags.remove("ending-cutscene-active");
+            // `beginDialogue(GHOST, 0)`.
+            self.mode = PlayMode::Dialogue;
+            self.active_dialogue_interactive = Some(0);
+            effects.begin_dialogue_speaker = Some(20);
+            self.ending.second_phase = false;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Map travel (GameState.isMapLocationAvailable / enterMapTravelScreen /
+    // commitMapTravelSelection / handleMapTravelInput and the WORLD_MAP
+    // mode's marker animation).
+    // ------------------------------------------------------------------
+
+    /// `enterMapTravelScreen()`.
+    pub(crate) fn enter_map_travel_screen(&mut self, context: &mut DialogueContext) {
+        self.map_return_mode = self.mode;
+        self.mode = PlayMode::WorldMap;
+        self.commit_map_travel_selection(context);
+    }
+
+    /// `commitMapTravelSelection()`.
+    ///
+    /// Runs on *arrival*, not on departure: it fires the moment the map
+    /// opens, with `currentLocationId` already moved to wherever the last
+    /// journey ended, so the mission rewards below are paid for the location
+    /// the player has just reached — and are paid **again on every map open**
+    /// while standing there with the map available, the preserved farmable
+    /// quirk. The whole reward and closing half is gated on `mapAvailable`.
+    fn commit_map_travel_selection(&mut self, context: &mut DialogueContext) {
+        self.selected_location = self.current_location;
+        if !context.flags.contains("map-available") {
+            return;
+        }
+        let current = self.current_location;
+        let name = crate::locations::location_name(current);
+        let repeatable = crate::locations::CAMP_LOCATIONS.contains(&current);
+        if repeatable {
+            context.repeatable_locations.insert(name.clone());
+            context.closed_locations.remove(&name);
+        } else {
+            context.repeatable_locations.remove(&name);
+            context.closed_locations.insert(name);
+        }
+        let mut phase = |dialogue: &str, value: i32| {
+            context.dialogue_phases.insert(
+                stalker_content::DialogueId::new(dialogue).expect("ledger dialogue IDs are stable"),
+                value,
+            );
+        };
+        let order = crate::locations::MAP_LOCATION_ORDER;
+        let mut experience = 0i32;
+        if current == i32::from(order[0]) {
+            phase("rusty", 3);
+            experience = 20;
+        }
+        if current == i32::from(order[1]) {
+            phase("rusty", 5);
+            experience = 90;
+        }
+        if current == i32::from(order[2]) {
+            phase("galosh", 1);
+            experience = 40;
+        }
+        if current == i32::from(order[3]) {
+            experience = 110;
+        }
+        if current == i32::from(order[5]) {
+            phase("muzzle", 2);
+            experience = 25;
+        }
+        if current == i32::from(order[6]) {
+            phase("parent", 2);
+            experience = 155;
+        }
+        if current == i32::from(order[7]) {
+            experience = 250;
+        }
+        if current == i32::from(order[9]) {
+            phase("parent", 4);
+            experience = 32;
+        }
+        if current == i32::from(order[10]) {
+            phase("belomor", 2);
+            experience = 135;
+        }
+        if current == i32::from(order[11]) {
+            phase("hose", 2);
+            experience = 330;
+        }
+        if current == i32::from(order[12]) {
+            experience = 375;
+        }
+        if experience != 0 {
+            let total = attribute(context, "experience").wrapping_add(experience);
+            set_attribute(context, "experience", total);
+        }
+    }
+
+    /// `handleMapTravelInput()`'s three arms, in the recovered order.
+    fn handle_map_travel_input(
+        &mut self,
+        context: &mut DialogueContext,
+        input: &FrameInput,
+        now_milliseconds: i64,
+        effects: &mut FrameEffects,
+    ) {
+        // Confirm: right soft key, fire, or digit 5 — ignored entirely while
+        // the marker is moving.
+        if input.fire || input.open_map {
+            if self.travel.active {
+                return;
+            }
+            if self.selected_location == self.current_location {
+                // A world is always loaded in the engine's flows; the
+                // post-`unloadWorld` fall-through belongs to the load-game
+                // route, which is out of this scope.
+                self.mode = self.map_return_mode;
+                effects.unpause = true;
+                return;
+            }
+            if !is_map_location_available(context, self.current_location, self.selected_location) {
+                return;
+            }
+            // startMapTravelAnimation: the wall clock, not the frozen
+            // simulation clock.
+            self.travel.started_at_millis = now_milliseconds;
+            self.travel.start_location = self.current_location as i8;
+            self.travel.active = true;
+            self.map_travel_origin_section = self.current_section as i8;
+            self.current_location = self.selected_location;
+            return;
+        }
+
+        if input.map_next {
+            // The next available location, wrapping past 16 to 1; the inner
+            // arm resets to 0 at 16 so the scan can reach location 0 from
+            // the top even though the forward wrap never starts there.
+            if has_alternative_map_location(context, self.current_location) {
+                loop {
+                    self.selected_location += 1;
+                    if self.selected_location > crate::locations::LOCATION_COUNT as i32 - 1 {
+                        self.selected_location = 1;
+                    }
+                    if is_map_location_available(
+                        context,
+                        self.current_location,
+                        self.selected_location,
+                    ) {
+                        break;
+                    } else if self.selected_location == crate::locations::LOCATION_COUNT as i32 - 1
+                    {
+                        self.selected_location = 0;
+                    }
+                }
+            }
+        }
+
+        if input.map_previous {
+            // The previous available location. Its floor is 0 only when the
+            // player stands at the crash site, and the scan then breaks on
+            // reaching 0 whether or not it is available.
+            let at_start_location = self.current_location == 0;
+            if has_alternative_map_location(context, self.current_location) {
+                loop {
+                    self.selected_location -= 1;
+                    if self.selected_location < if at_start_location { 0 } else { 1 } {
+                        self.selected_location = crate::locations::LOCATION_COUNT as i32 - 1;
+                    }
+                    if at_start_location && self.selected_location == 0 {
+                        break;
+                    }
+                    if is_map_location_available(
+                        context,
+                        self.current_location,
+                        self.selected_location,
+                    ) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// `Hud.drawMapTravelMarker`'s completion half: the map paint at the end
+    /// of a WORLD_MAP frame detects the marker's arrival on the wall clock.
+    /// The duration is `1000 * pixelDistance / 30`, and the *current*
+    /// selection supplies the endpoint — moving the selection mid-journey
+    /// changes the remaining duration, exactly as the original recomputes it
+    /// every paint.
+    fn detect_travel_completion(
+        &mut self,
+        now_milliseconds: i64,
+        map_positions: Option<&[[i32; 2]; crate::locations::LOCATION_COUNT]>,
+    ) {
+        if self.mode != PlayMode::WorldMap || !self.travel.active {
+            return;
+        }
+        let elapsed = now_milliseconds.wrapping_sub(self.travel.started_at_millis) as i32;
+        let duration = map_positions
+            .map(|positions| {
+                let start = positions[self.travel.start_location.max(0) as usize];
+                let end = positions[self.selected_location.max(0) as usize];
+                let dx = end[0] - start[0];
+                let dy = end[1] - start[1];
+                let distance = ((dx * dx + dy * dy) as f64).sqrt() as i32;
+                1000 * distance / 30
+            })
+            .unwrap_or(0);
+        if elapsed > duration || duration <= 0 {
+            self.travel.active = false;
+            self.travel.complete_pending = true;
+            self.travel.start_location = -1;
+        }
+    }
+
+    /// `loadLocation`'s campaign-state half over the freshly built shared
+    /// level construction, mid-campaign (no `resetForNewGame`).
+    ///
+    /// `resetLocationRuntimeState` is the recovered surprise: every location
+    /// load drops the map (`mapAvailable = false`), wipes the five quest
+    /// slots, and resets the defeated table — while the per-location cleared
+    /// table persists.
+    pub(crate) fn relocate(
+        &mut self,
+        map: &LevelMap,
+        location: i32,
+        context: &mut DialogueContext,
+        random: &mut JavaRandom,
+        effects: &mut FrameEffects,
+    ) {
+        self.current_location = location;
+        // resetLocationRuntimeState.
+        context.flags.remove("map-available");
+        for raw in item_id::QUEST_ITEM_127..=item_id::QUEST_ITEM_129 {
+            context.inventory.remove(&typed_item(raw));
+        }
+        self.defeated = map
+            .sections
+            .iter()
+            .map(|section| vec![false; section.enemies.len()])
+            .collect();
+        // parseLevel rebuilds the interactive trigger and reward tables and
+        // republishes the level's own arrival section and viewpoint.
+        self.interactive_trigger_codes = map
+            .sections
+            .iter()
+            .map(|section| {
+                section
+                    .instances
+                    .iter()
+                    .filter(|instance| {
+                        instance.kind == stalker_scene::LevelInstanceKind::Interactive
+                    })
+                    .map(|instance| i16::from(instance.state.unwrap_or(0)))
+                    .collect()
+            })
+            .collect();
+        self.clear_reward_items = map
+            .sections
+            .iter()
+            .map(|section| {
+                section
+                    .indices
+                    .iter()
+                    .map(|reward| i16::from(*reward))
+                    .collect()
+            })
+            .collect();
+        self.current_section = map.initial_section_index.unwrap_or(0);
+        self.current_connection = map.initial_viewpoint_index.unwrap_or(0) as i8;
+        // resetActiveSublevelState's aim and radiation baselines.
+        self.aim = AimState::default();
+        self.last_radiation_tick_millis = self.simulation_time_millis as i32;
+        self.transition = TransitionState::default();
+        self.active_dialogue_interactive = None;
+        self.load_sublevel_runtime(map, context, random, effects);
+        self.mode = PlayMode::Playing;
+        effects.game.push(GameEvent::SectionEntered {
+            section: self.current_section,
+        });
+    }
+
+    /// The kobold finale jump: `travel_to_location` without the map screen.
+    /// The closed/repeatable bookkeeping for the target runs at departure,
+    /// exactly as the recovered KOBOLD phase-1 arm computes it inline, and
+    /// the world is left asking to load (`LOAD_REQUESTED`); no save is
+    /// written on this path.
+    pub(crate) fn travel_directly_to(&mut self, context: &mut DialogueContext, location: i32) {
+        self.map_travel_origin_section = self.current_section as i8;
+        self.current_location = location;
+        let name = crate::locations::location_name(location);
+        let repeatable = crate::locations::CAMP_LOCATIONS.contains(&location);
+        if repeatable {
+            context.repeatable_locations.insert(name.clone());
+            context.closed_locations.remove(&name);
+        } else {
+            context.repeatable_locations.remove(&name);
+            context.closed_locations.insert(name);
+        }
+        self.mode = PlayMode::LoadRequested;
     }
 
     // ------------------------------------------------------------------
@@ -1570,8 +2068,9 @@ impl GameplayState {
 
     /// One faithful frame at wall-clock time `now_milliseconds`. Dialogue
     /// mode input is handled by the session (the dialogue machine lives
-    /// there); this method freezes the world clock during it exactly as the
-    /// original's mode list does.
+    /// there); `updateAndRenderFrame` skips `World.updateWorld` entirely for
+    /// the DIALOGUE and WORLD_MAP screens, so the world clock freezes during
+    /// both exactly as the original's mode list does.
     #[allow(clippy::too_many_arguments)]
     pub fn frame(
         &mut self,
@@ -1581,10 +2080,29 @@ impl GameplayState {
         input: &FrameInput,
         now_milliseconds: i64,
         paused: bool,
+        map_positions: Option<&[[i32; 2]; crate::locations::LOCATION_COUNT]>,
         effects: &mut FrameEffects,
     ) {
         // GameState.update: handleGameplayInput first, unconditionally.
-        self.handle_gameplay_input(map, context, random, input, paused, effects);
+        self.handle_gameplay_input(
+            map,
+            context,
+            random,
+            input,
+            now_milliseconds,
+            paused,
+            effects,
+        );
+
+        // `if (Hud.mapTravelCompletePending)`: the marker reached the
+        // destination on the previous paint. The save is written and the
+        // world is asked to load `currentLocationId`, which the confirm arm
+        // has already moved to the chosen location.
+        if self.travel.complete_pending {
+            self.travel.complete_pending = false;
+            effects.host.push(HostCommand::PersistSave);
+            self.mode = PlayMode::LoadRequested;
+        }
 
         // Weapon-transition midpoint sounds, both gated on one latch.
         let elapsed_since_reload =
@@ -1616,21 +2134,31 @@ impl GameplayState {
 
         // World.updateWorld for the mode selected *before* the update. The
         // three load modes take the early return: `advanceWorldMode` only,
-        // no clock update and no timed-mode expiry.
+        // no clock update and no timed-mode expiry. WORLD_MAP and DIALOGUE
+        // never reach `updateWorld` at all.
         let frame_mode = self.mode;
-        if frame_mode == PlayMode::FinalizeSublevelConnection {
-            self.advance_world_mode(map, context, random, effects);
-        } else if frame_mode.world_updates() {
-            // updateClocks.
-            self.frame_delta_millis = 250
-                .min(now_milliseconds.wrapping_sub(self.last_wall_clock_millis) as i32)
-                .max(0);
-            self.last_wall_clock_millis = now_milliseconds;
-            if !paused {
-                self.simulation_time_millis += i64::from(self.frame_delta_millis);
+        match frame_mode {
+            PlayMode::LoadRequested
+            | PlayMode::LoadLocation
+            | PlayMode::FinalizeSublevelConnection => {
+                self.advance_world_mode(map, context, random, effects);
             }
-            self.advance_world_mode(map, context, random, effects);
-            self.expire_timed_world_mode(effects);
+            PlayMode::Playing
+            | PlayMode::SublevelConnection
+            | PlayMode::Death
+            | PlayMode::Ending => {
+                // updateClocks.
+                self.frame_delta_millis = 250
+                    .min(now_milliseconds.wrapping_sub(self.last_wall_clock_millis) as i32)
+                    .max(0);
+                self.last_wall_clock_millis = now_milliseconds;
+                if !paused {
+                    self.simulation_time_millis += i64::from(self.frame_delta_millis);
+                }
+                self.advance_world_mode(map, context, random, effects);
+                self.expire_timed_world_mode(effects);
+            }
+            PlayMode::WorldMap | PlayMode::Dialogue => {}
         }
 
         // Hud.drawWeaponAndMuzzleFlash's animation releases.
@@ -1646,33 +2174,50 @@ impl GameplayState {
         {
             self.player.switch_animation_active = false;
         }
+
+        // The map screen's own paint (drawMapTravelScreen) closes the frame;
+        // its marker-arrival test is the completion latch the next frame's
+        // update consumes.
+        self.detect_travel_completion(now_milliseconds, map_positions);
     }
 
-    /// `handleGameplayInput()`'s slice arms.
+    /// `handleGameplayInput()`'s recovered arms.
+    #[allow(clippy::too_many_arguments)]
     fn handle_gameplay_input(
         &mut self,
         map: &LevelMap,
         context: &mut DialogueContext,
         random: &mut JavaRandom,
         input: &FrameInput,
+        now_milliseconds: i64,
         paused: bool,
         effects: &mut FrameEffects,
     ) {
         if matches!(
             self.mode,
-            PlayMode::SublevelConnection | PlayMode::Death | PlayMode::FinalizeSublevelConnection
-        ) {
+            PlayMode::SublevelConnection
+                | PlayMode::Death
+                | PlayMode::Ending
+                | PlayMode::FinalizeSublevelConnection
+                | PlayMode::LoadLocation
+                | PlayMode::LoadRequested
+        ) || context.flags.contains("ending-cutscene-active")
+        {
             return;
         }
         if self.mode != PlayMode::Playing {
-            // Dialogue-mode choices are handled by the session.
+            // `case WORLD_MAP:` -> handleMapTravelInput(). Dialogue-mode
+            // choices are handled by the session.
+            if self.mode == PlayMode::WorldMap {
+                self.handle_map_travel_input(context, input, now_milliseconds, effects);
+            }
             return;
         }
         if paused {
             return;
         }
         if input.fire {
-            if self.find_nearby_usable_sublevel_connection(map) {
+            if self.find_nearby_usable_sublevel_connection(map, context) {
                 let connection = self.connections.nearby_connection;
                 self.try_enter_adjacent_level(map, connection);
             } else if self.find_nearby_dialogue_trigger() {
@@ -1680,6 +2225,18 @@ impl GameplayState {
                 self.dispatch_world_entity_interaction(context, entity, effects);
             } else {
                 self.fire_weapon(context, random, effects);
+            }
+        }
+        // The right soft key's recovered arm order: radio first, then the
+        // map, then the weapon toggle. The radio broadcast and the toggle
+        // are deferred with their subsystems; the map arm is live.
+        if input.open_map {
+            if self.player.zoom_active {
+                self.player.zoom_active = false;
+            }
+            if !context.flags.contains("radio-available") && context.flags.contains("map-available")
+            {
+                self.enter_map_travel_screen(context);
             }
         }
         if input.aim_yaw_delta != 0.0 && !self.aim.snap_active {
@@ -1746,7 +2303,7 @@ impl GameplayState {
         self.player.reload_started_at_millis = self.simulation_time_millis as i32;
     }
 
-    /// `advanceWorldMode()`'s slice arms.
+    /// `advanceWorldMode()`'s recovered arms.
     fn advance_world_mode(
         &mut self,
         map: &LevelMap,
@@ -1755,6 +2312,15 @@ impl GameplayState {
         effects: &mut FrameEffects,
     ) {
         match self.mode {
+            // LOAD_REQUESTED routes to LOAD_LOCATION; the next frame loads.
+            PlayMode::LoadRequested => {
+                self.mode = PlayMode::LoadLocation;
+            }
+            // The session performs the shared `LevelWorld::build` and calls
+            // `relocate` before this frame returns to the caller.
+            PlayMode::LoadLocation => {
+                effects.load_location = Some(self.current_location);
+            }
             PlayMode::Playing => {
                 self.update_sublevel_cleared(map);
                 self.update_enemy_visibility(map);
@@ -1769,6 +2335,9 @@ impl GameplayState {
                     self.mode = PlayMode::Death;
                     effects.game.push(GameEvent::PlayerDied);
                 }
+                // The camera update runs last — after the death check —
+                // and carries the ending cutscene's timed state machine.
+                self.update_ending_cutscene(context, effects);
             }
             PlayMode::SublevelConnection => {
                 self.advance_sublevel_connection(map, effects);
@@ -1776,17 +2345,22 @@ impl GameplayState {
             PlayMode::FinalizeSublevelConnection => {
                 self.finalize_sublevel_connection(map, context, random, effects);
             }
-            PlayMode::Death | PlayMode::Dialogue => {}
+            // Cases 4 (DEATH) and 5 (WORLD_MAP) are bare returns in the
+            // bytecode; DIALOGUE and ENDING fall outside the tableswitch.
+            PlayMode::Death | PlayMode::WorldMap | PlayMode::Dialogue | PlayMode::Ending => {}
         }
     }
 
     /// `expireTimedWorldMode()`: the deadline is compared every frame with no
-    /// armed flag.
+    /// armed flag. Only DEATH and ENDING have cases; both return the game to
+    /// the menu, which the session reports as its terminal events.
     fn expire_timed_world_mode(&mut self, effects: &mut FrameEffects) {
-        if self.mode == PlayMode::Death
-            && self.simulation_time_millis as i32 >= self.timed_mode_deadline_millis
-        {
-            effects.game.push(GameEvent::GameOver);
+        if self.simulation_time_millis as i32 >= self.timed_mode_deadline_millis {
+            match self.mode {
+                PlayMode::Death => effects.game.push(GameEvent::GameOver),
+                PlayMode::Ending => effects.game.push(GameEvent::CampaignCompleted),
+                _ => {}
+            }
         }
     }
 }
@@ -1971,6 +2545,7 @@ mod tests {
         let mut effects = FrameEffects::default();
         let state = GameplayState::new_game(
             &map,
+            0,
             &mut context,
             &mut random,
             &BTreeMap::from([("kobold".to_owned(), 1)]),
@@ -2076,5 +2651,176 @@ mod tests {
                 .contains_key(&ItemId::new("item-140").unwrap()),
             "money pickups consume themselves"
         );
+    }
+
+    /// A fresh game after `resetForNewGame`: only location 1 is repeatable
+    /// and location 0 is where the player stands, so exactly those two are
+    /// available — and the crash site never appears in the journal.
+    #[test]
+    fn a_fresh_game_offers_exactly_one_destination_and_an_empty_journal() {
+        let (_, context, _) = fresh();
+        let available: Vec<i32> = (0..17)
+            .filter(|id| is_map_location_available(&context, 0, *id))
+            .collect();
+        assert_eq!(available, vec![0, 1], "the crash site and the first camp");
+        assert!(has_alternative_map_location(&context, 0));
+        // Location 1 is repeatable but absent from `mapLocationOrder`, so the
+        // journal is empty on a fresh game.
+        assert!(available_map_journal(&context, 0).is_empty());
+    }
+
+    /// A closed location is unavailable — unless you are standing on it.
+    #[test]
+    fn the_current_location_overrides_a_closed_entry() {
+        let mut context = DialogueContext::default();
+        let name = crate::locations::location_name(5);
+        context.unlocked_locations.insert(name.clone());
+        context.closed_locations.insert(name);
+        assert!(!is_map_location_available(&context, 0, 5));
+        assert!(is_map_location_available(&context, 5, 5));
+    }
+
+    /// Confirming while the marker is moving is ignored; confirming on the
+    /// location you are standing on returns to the previous mode instead of
+    /// travelling; and confirming a reachable destination moves
+    /// `currentLocationId` immediately while the marker only catches up
+    /// later.
+    #[test]
+    fn map_confirm_arms_follow_the_recovered_branches() {
+        let (mut state, mut context, _) = fresh();
+        context.flags.insert("map-available".to_owned());
+        state.enter_map_travel_screen(&mut context);
+        assert_eq!(state.mode, PlayMode::WorldMap);
+        assert_eq!(state.selected_location, 0);
+
+        // Mid-journey confirms are consumed without restarting the journey.
+        state.travel.active = true;
+        state.current_location = 3;
+        state.selected_location = 5;
+        let confirm = FrameInput {
+            fire: true,
+            ..FrameInput::default()
+        };
+        let mut effects = FrameEffects::default();
+        state.handle_map_travel_input(&mut context, &confirm, 7_000, &mut effects);
+        assert_eq!(state.current_location, 3, "the journey did not restart");
+
+        // Confirming where you stand returns to the previous mode.
+        state.travel.active = false;
+        state.selected_location = 3;
+        state.handle_map_travel_input(&mut context, &confirm, 7_000, &mut effects);
+        assert_eq!(state.mode, PlayMode::Playing);
+        assert!(effects.unpause);
+
+        // Confirming a reachable destination starts the wall-clock journey.
+        state.enter_map_travel_screen(&mut context);
+        state.current_location = 0;
+        state.selected_location = 1;
+        state.current_section = 2;
+        let mut effects = FrameEffects::default();
+        state.handle_map_travel_input(&mut context, &confirm, 9_000, &mut effects);
+        assert!(state.travel.active);
+        assert_eq!(state.travel.started_at_millis, 9_000);
+        assert_eq!(state.travel.start_location, 0);
+        assert_eq!(state.map_travel_origin_section, 2);
+        assert_eq!(state.current_location, 1);
+    }
+
+    /// `commitMapTravelSelection` pays the arrival reward only once the map
+    /// is available, and closes a non-camp location behind the player.
+    #[test]
+    fn arriving_pays_the_mission_reward_and_closes_the_location() {
+        let (mut state, mut context, _) = fresh();
+        // Location 3 is `mapLocationOrder[0]`, worth 20 experience.
+        state.current_location = 3;
+        state.commit_map_travel_selection(&mut context);
+        assert_eq!(
+            attribute(&context, "experience"),
+            0,
+            "nothing is paid before the map is unlocked"
+        );
+
+        context.flags.insert("map-available".to_owned());
+        state.commit_map_travel_selection(&mut context);
+        assert_eq!(attribute(&context, "experience"), 20);
+        assert_eq!(
+            context
+                .dialogue_phases
+                .get(&stalker_content::DialogueId::new("rusty").unwrap()),
+            Some(&3)
+        );
+        let name = crate::locations::location_name(3);
+        assert!(context.closed_locations.contains(&name));
+        assert!(!context.repeatable_locations.contains(&name));
+
+        // Location 6 is a camp: repeatable, never closed.
+        state.current_location = 6;
+        state.commit_map_travel_selection(&mut context);
+        let camp = crate::locations::location_name(6);
+        assert!(context.repeatable_locations.contains(&camp));
+        assert!(!context.closed_locations.contains(&camp));
+    }
+
+    /// The forward scan wraps past 16 to 1 and can only reach location 0
+    /// through the inner reset at 16; the backward scan's floor depends on
+    /// standing at the crash site.
+    #[test]
+    fn map_selection_wraps_follow_the_recovered_scans() {
+        let (mut state, mut context, _) = fresh();
+        state.mode = PlayMode::WorldMap;
+        // Fresh game at location 0: available locations are 0 and 1.
+        state.current_location = 0;
+        state.selected_location = 0;
+        let next = FrameInput {
+            map_next: true,
+            ..FrameInput::default()
+        };
+        let previous = FrameInput {
+            map_previous: true,
+            ..FrameInput::default()
+        };
+        let mut effects = FrameEffects::default();
+        state.handle_map_travel_input(&mut context, &next, 0, &mut effects);
+        assert_eq!(state.selected_location, 1);
+        // Forward again: the scan passes 2..16 (all unavailable), resets to 0
+        // at 16 — a transient the loop immediately increments past — and
+        // comes to rest back on 1. The forward scan can never rest on 0.
+        state.handle_map_travel_input(&mut context, &next, 0, &mut effects);
+        assert_eq!(state.selected_location, 1);
+        // Backward at the crash site: from 1 the floor breaks at 0 whether
+        // or not it is available; from 0 the scan wraps to 16 and walks down
+        // to available 1.
+        state.handle_map_travel_input(&mut context, &previous, 0, &mut effects);
+        assert_eq!(
+            state.selected_location, 0,
+            "the crash-site floor breaks at 0"
+        );
+        state.handle_map_travel_input(&mut context, &previous, 0, &mut effects);
+        assert_eq!(state.selected_location, 1);
+
+        // Away from the crash site the backward floor is 1.
+        state.current_location = 6;
+        context
+            .repeatable_locations
+            .insert(crate::locations::location_name(6));
+        state.selected_location = 6;
+        state.handle_map_travel_input(&mut context, &previous, 0, &mut effects);
+        assert_eq!(state.selected_location, 1);
+    }
+
+    /// The kobold finale jump: departure-time bookkeeping and the load
+    /// request, with no save on this path.
+    #[test]
+    fn the_direct_travel_jump_closes_the_target_and_requests_the_load() {
+        let (mut state, mut context, _) = fresh();
+        state.current_location = 15;
+        state.current_section = 8;
+        state.travel_directly_to(&mut context, 16);
+        assert_eq!(state.current_location, 16);
+        assert_eq!(state.map_travel_origin_section, 8);
+        assert_eq!(state.mode, PlayMode::LoadRequested);
+        let name = crate::locations::location_name(16);
+        assert!(context.closed_locations.contains(&name));
+        assert!(!context.repeatable_locations.contains(&name));
     }
 }
