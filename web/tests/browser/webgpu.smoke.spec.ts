@@ -224,6 +224,167 @@ test("WebGPU renders a local N70 room and produces editor thumbnails", async ({ 
   expect(levelView.distinctColors).toBeGreaterThanOrEqual(sectionFromSameVantage.distinctColors);
 });
 
+test("WebGPU renders a two-map exhibit with rooms from both maps in one capture", async ({ page, browserErrors: _browserErrors }, testInfo) => {
+  test.setTimeout(240_000);
+  const jar = path.resolve("../_originals/Stalker_ru_nokn70.jar");
+  test.skip(!existsSync(jar), "original archives are intentionally not distributed");
+  await page.goto("/museum/editor/?test=1", { waitUntil: "networkidle" });
+  // Open directly on l4 and accumulate l5 -- the two largest recovered maps
+  // (10 and 12 sections), so the measured exhibit is representative.
+  await page.evaluate(() => {
+    document.querySelector<HTMLSelectElement>("[data-editor-level]")!.value = "levels/l4";
+  });
+  await page.locator("[data-editor-jar]").setInputFiles(jar);
+  await expect(page.locator("[data-editor-status]")).toContainText(/levels\/l4.*ready/, { timeout: 120_000 });
+  // Accumulate the second map into the same exhibit document.
+  await page.locator("[data-editor-level]").selectOption("levels/l5");
+  await expect(page.locator("[data-editor-status]")).toContainText(/levels\/l5.*ready/, { timeout: 120_000 });
+
+  // Arrange the two maps into disjoint board regions, preserving each map's
+  // internal room arrangement: l4's rooms centered at board X -700, l5's at
+  // +700. World placement is derived from exactly these positions in Rust.
+  await page.evaluate(() => {
+    const textarea = document.querySelector<HTMLTextAreaElement>("[data-editor-json]")!;
+    const layout = JSON.parse(textarea.value);
+    const levels = [...new Set<string>(layout.rooms.map((room: any) => room.room.level))];
+    if (levels.length !== 2) throw new Error(`expected two maps, saw ${levels.join(", ")}`);
+    for (const [index, level] of levels.entries()) {
+      const rooms = layout.rooms.filter((room: any) => room.room.level === level);
+      const centroidX = rooms.reduce((sum: number, room: any) => sum + room.board_position[0], 0) / rooms.length;
+      const shift = (index === 0 ? -700 : 700) - centroidX;
+      for (const room of rooms) room.board_position[0] += shift;
+    }
+    textarea.value = JSON.stringify(layout, null, 2);
+    textarea.dispatchEvent(new Event("change"));
+  });
+  const exhibitToggle = page.locator("[data-editor-exhibit]");
+  await expect(exhibitToggle).toBeVisible();
+  await exhibitToggle.click();
+  await expect(page.locator("[data-editor-canvas]")).toHaveAttribute("data-exhibit-ready", "true", { timeout: 120_000 });
+  await expect(page.locator("[data-editor-status]")).toContainText("Exhibit preview: 2 maps");
+  const exhibitState = await page.evaluate(() => {
+    const viewer = (window as typeof window & { __stalkerExhibitViewer?: any }).__stalkerExhibitViewer;
+    if (!viewer) throw new Error("exhibit viewer handle was not published");
+    return {
+      scope: viewer.render_scope(),
+      skyVisible: viewer.sky_visible(),
+      levels: viewer.exhibit_level_count(),
+      report: JSON.parse(viewer.resident_buffer_report_json()),
+    };
+  });
+  console.log("exhibit resident buffers", exhibitState.report);
+  expect(exhibitState.scope).toBe("exhibit");
+  expect(exhibitState.skyVisible).toBe(false);
+  expect(exhibitState.levels).toBe(2);
+  expect(exhibitState.report.exhibit_levels).toBe(2);
+  // l4 contributes 10 sections and l5 contributes 12.
+  expect(exhibitState.report.sections).toBe(22);
+
+  // A near-top-down orbit view of the whole arrangement: with Y up, yaw 0 and
+  // a high pitch, world +X (the board's X) maps to image right, so the two
+  // clusters land in the left and right of one capture. Pull in slightly from
+  // the default framing distance so the rooms occupy measurable pixel area.
+  await page.evaluate(() => {
+    const viewer = (window as typeof window & { __stalkerExhibitViewer?: any }).__stalkerExhibitViewer;
+    const state = JSON.parse(viewer.camera_state_json());
+    state.yaw = 0;
+    state.pitch = 1.45;
+    state.distance *= 0.7;
+    viewer.set_camera_state_json(JSON.stringify(state));
+  });
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  }));
+  const width = 640;
+  const height = 480;
+  const analyzedCapture = (size: { width: number; height: number }) =>
+    page.evaluate(async (options) => {
+      const viewer = (window as typeof window & { __stalkerExhibitViewer?: any }).__stalkerExhibitViewer;
+      const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(options.width, options.height);
+      const histogram = new Map<number, number>();
+      let opaque = 0;
+      let leftForeground = 0;
+      let rightForeground = 0;
+      const leftLimit = Math.floor(options.width * 0.4);
+      const rightStart = Math.ceil(options.width * 0.6);
+      for (let index = 0; index < rgba.length; index += 4) {
+        const color = (rgba[index] << 16) | (rgba[index + 1] << 8) | rgba[index + 2];
+        histogram.set(color, (histogram.get(color) ?? 0) + 1);
+        if (rgba[index + 3] === 255) opaque += 1;
+        if (color !== 0) {
+          const column = (index / 4) % options.width;
+          if (column < leftLimit) leftForeground += 1;
+          else if (column >= rightStart) rightForeground += 1;
+        }
+      }
+      let backgroundColor = 0;
+      let backgroundCount = 0;
+      for (const [color, count] of histogram) {
+        if (count > backgroundCount) {
+          backgroundColor = color;
+          backgroundCount = count;
+        }
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = options.width;
+      canvas.height = options.height;
+      const context = canvas.getContext("2d")!;
+      context.putImageData(new ImageData(new Uint8ClampedArray(rgba), options.width, options.height), 0, 0);
+      return {
+        bytes: rgba.length,
+        opaque,
+        distinctColors: histogram.size,
+        backgroundColor,
+        leftForeground,
+        rightForeground,
+        png: canvas.toDataURL("image/png"),
+      };
+    }, size);
+  // Interior canary with the exhibit's default hidden skies: room contents
+  // seen from above, both clusters against black.
+  const interiors = await analyzedCapture({ width, height });
+  savePng(testInfo.outputPath("two-map-exhibit-interiors.png"), interiors.png);
+  expect(interiors.bytes).toBe(width * height * 4);
+  expect(interiors.opaque).toBe(width * height);
+  // Exhibit scope clears to black, like the reference editor's board.
+  expect(interiors.backgroundColor).toBe(0);
+  expect(interiors.distinctColors).toBeGreaterThanOrEqual(8);
+
+  // Assertion capture with recovered game culling (back faces off): from
+  // above, interior-facing ceilings are culled away and each room shows its
+  // lit interior -- exactly how the reference level editor sees a map -- so
+  // geometry owned by each map produces unambiguous bright regions in its
+  // own board cluster.
+  await page.evaluate(() => (window as typeof window & { __stalkerExhibitViewer?: any }).__stalkerExhibitViewer!.set_show_back_faces(false));
+  const culled = await analyzedCapture({ width, height });
+  await page.evaluate(() => (window as typeof window & { __stalkerExhibitViewer?: any }).__stalkerExhibitViewer!.set_show_back_faces(true));
+  savePng(testInfo.outputPath("two-map-exhibit-culled-interiors.png"), culled.png);
+  console.log("two-map exhibit capture", {
+    interiors: {
+      distinctColors: interiors.distinctColors,
+      leftForeground: interiors.leftForeground,
+      rightForeground: interiors.rightForeground,
+    },
+    culled: {
+      distinctColors: culled.distinctColors,
+      leftForeground: culled.leftForeground,
+      rightForeground: culled.rightForeground,
+    },
+  });
+  // Foreground from BOTH disjoint board regions in one frame: the left 40%
+  // of the image holds l4's rooms, the right 40% holds l5's.
+  expect(culled.backgroundColor).toBe(0);
+  expect(culled.leftForeground).toBeGreaterThan(2_000);
+  expect(culled.rightForeground).toBeGreaterThan(2_000);
+  expect(interiors.leftForeground).toBeGreaterThan(0);
+  expect(interiors.rightForeground).toBeGreaterThan(0);
+
+  // Leaving the exhibit preview restores the per-level live viewer.
+  await exhibitToggle.click();
+  await expect(page.locator("[data-editor-status]")).toContainText("Back to the per-level live preview", { timeout: 60_000 });
+  await expect(page.locator("[data-editor-canvas]")).toHaveAttribute("data-render-ready", "true");
+});
+
 test("WebGPU whole-level scope on the public level page keeps flight seamless", async ({ page, browserErrors: _browserErrors }, testInfo) => {
   test.setTimeout(120_000);
   const { stage } = await openLevel(page, twoRoomLevel);
