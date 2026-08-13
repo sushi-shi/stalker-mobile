@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use stalker_content::ContentDatabase;
 use stalker_engine::{
     InspectionCamera, InspectionRuntime, InspectionRuntimeError, InspectionSection,
-    InspectionSession,
+    InspectionSession, LevelWorld,
 };
 use stalker_scene::compose::{
     LevelCharacterComponent, LevelPartitions, LevelPlacementEnemy, LevelPlacementInstance,
@@ -198,14 +198,29 @@ fn enemy_components(
 }
 
 /// Renderer-neutral placement data and exact archive asset names for a level
-/// viewer. The frontend only decodes the named texture bytes; all placement,
-/// camera, and room state remains here in Rust.
+/// viewer, extracted from an open read-only inspection. Thin adapter over
+/// [`world_render_bundle`]: inspection and play feed the renderer through the
+/// same generalized path.
 pub fn level_render_bundle(
     session: &InspectionSession,
     profile: LevelRuntimeProfile,
 ) -> Result<LevelRenderBundle, LevelBundleError> {
-    let level = session.level_map();
-    let content = session.content();
+    world_render_bundle(session.level_world(), session.content(), profile)
+}
+
+/// Renderer-neutral placement data and exact archive asset names for any
+/// consumer of the one shared level construction (`LevelWorld::build`) --
+/// the museum's read-only inspection and the live `GameSession` alike. The
+/// frontend only decodes the named texture bytes; all placement, camera, and
+/// room state remains here in Rust. Dynamic gameplay state (camera pose,
+/// enemy positions and visibility) rides separately in
+/// [`crate::Presentation::extract_game_frame`].
+pub fn world_render_bundle(
+    world: &LevelWorld,
+    content: &ContentDatabase,
+    profile: LevelRuntimeProfile,
+) -> Result<LevelRenderBundle, LevelBundleError> {
+    let level = world.map();
     let graph = level
         .placement_graph(profile)
         .map_err(|error| LevelBundleError(error.to_string()))?;

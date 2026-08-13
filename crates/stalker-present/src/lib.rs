@@ -12,13 +12,13 @@ pub use camera::{
     FLY_POINTER_RADII_PER_SECOND,
 };
 pub use level::{
-    level_inspection_runtime, level_inspection_sections, level_render_bundle, LevelBundleError,
-    LevelRenderAsset, LevelRenderBundle,
+    level_inspection_runtime, level_inspection_sections, level_render_bundle, world_render_bundle,
+    LevelBundleError, LevelRenderAsset, LevelRenderBundle,
 };
 
 use serde::{Deserialize, Serialize};
 use stalker_content::{EntityId, LevelId, TextKey};
-use stalker_engine::{GameSnapshot, InspectionCamera, InspectionSnapshot};
+use stalker_engine::{GameSnapshot, InspectionCamera, InspectionSnapshot, PlayMode};
 
 pub const FAITHFUL_LOGICAL_WIDTH: u32 = 176;
 pub const FAITHFUL_LOGICAL_HEIGHT: u32 = 208;
@@ -109,6 +109,50 @@ pub struct RenderSnapshot {
     pub text: Vec<TextRun>,
 }
 
+/// One enemy of the active section as the resident level renderer must draw
+/// it this frame: the live interpolated position and whether the recovered
+/// runtime draws it at all (spawn-connection gating plus defeat, keeping the
+/// 500 ms death window visible).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct EnemyFrame {
+    pub position: [f32; 3],
+    pub visible: bool,
+}
+
+/// The dynamic gameplay state a resident level renderer needs each frame,
+/// derived from the engine's public [`GameSnapshot`]. The static side of the
+/// same level -- placement manifest and asset names -- comes once from
+/// [`world_render_bundle`]; this is everything that moves.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GameFrame {
+    pub section_index: usize,
+    /// The player camera in renderer convention (pitch is down-positive, as
+    /// the shared inspection camera consumes it).
+    pub camera: CameraSnapshot,
+    pub enemies: Vec<EnemyFrame>,
+    /// The frozen-while-paused world clock (`simulationTimeMillis`), which is
+    /// what recovered world animation advances on.
+    pub animation_time_milliseconds: f32,
+    pub mode: PlayMode,
+    pub paused: bool,
+}
+
+/// The minimal honest HUD state of the gameplay slice: recovered player
+/// combat numbers, no reconstructed chrome.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GameHud {
+    pub health: i32,
+    pub maximum_health: i32,
+    pub weapon_slot: i8,
+    pub ammo: i32,
+    pub money: i32,
+    pub experience: i32,
+    pub player_level: i32,
+    pub mode: PlayMode,
+    pub section_index: usize,
+    pub paused: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Presentation;
 
@@ -180,6 +224,83 @@ impl Presentation {
         }
     }
 
+    /// Extracts the per-frame dynamic state a resident level renderer needs
+    /// from a live game: player camera pose, enemy positions/visibility, the
+    /// world clock, and the play mode. `None` until a level is loaded.
+    pub fn extract_game_frame(snapshot: &GameSnapshot) -> Option<GameFrame> {
+        let gameplay = snapshot.gameplay.as_ref()?;
+        let section_index = gameplay.current_section;
+        let defeated = gameplay.defeated.get(section_index);
+        let enemies = (0..gameplay.enemies.count)
+            .map(|index| {
+                let defeated = defeated
+                    .and_then(|section| section.get(index))
+                    .copied()
+                    .unwrap_or(false);
+                let dying = gameplay.enemies.dying == index as i8;
+                let spawned = gameplay
+                    .enemies
+                    .visible
+                    .get(index)
+                    .copied()
+                    .unwrap_or(false);
+                EnemyFrame {
+                    position: gameplay
+                        .enemies
+                        .current_positions
+                        .get(index)
+                        .copied()
+                        .unwrap_or([0.0; 3]),
+                    visible: spawned && (!defeated || dying),
+                }
+            })
+            .collect();
+        Some(GameFrame {
+            section_index,
+            camera: CameraSnapshot {
+                position: gameplay.camera_position,
+                yaw_degrees: gameplay.base_camera_yaw_degrees as f32 + gameplay.aim.yaw_degrees,
+                // The recovered aim pitch is up-positive; the shared
+                // inspection camera's pitch is down-positive.
+                pitch_degrees: -gameplay.aim.pitch_degrees,
+                vertical_fov_degrees: 50.0,
+                free_flight: false,
+            },
+            enemies,
+            animation_time_milliseconds: gameplay.simulation_time_millis as f32,
+            mode: gameplay.mode,
+            paused: snapshot.paused,
+        })
+    }
+
+    /// The minimal honest HUD numbers of the gameplay slice. `None` until a
+    /// level is loaded.
+    pub fn extract_game_hud(snapshot: &GameSnapshot) -> Option<GameHud> {
+        let gameplay = snapshot.gameplay.as_ref()?;
+        let slot = gameplay.player.current_weapon_slot;
+        Some(GameHud {
+            health: gameplay.player.current_health,
+            maximum_health: gameplay.player.maximum_health,
+            weapon_slot: slot,
+            ammo: gameplay
+                .player
+                .weapon_ammo_by_slot
+                .get(slot.max(0) as usize)
+                .copied()
+                .unwrap_or(0),
+            money: snapshot.money,
+            experience: snapshot.attributes.get("experience").copied().unwrap_or(0),
+            player_level: snapshot
+                .attributes
+                .get("player-level")
+                .copied()
+                .unwrap_or(0),
+            mode: gameplay.mode,
+            section_index: gameplay.current_section,
+            paused: snapshot.paused,
+        })
+    }
+
     pub fn extract_inspection(snapshot: &InspectionSnapshot) -> RenderSnapshot {
         RenderSnapshot {
             logical_canvas: LogicalCanvas::FAITHFUL_N70,
@@ -236,6 +357,171 @@ impl FreeCamera {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use stalker_content::ContentFingerprint;
+    use stalker_engine::{
+        AimState, ConnectionState, EncounterState, GameplayState, InteractiveState, PlayerCombat,
+        TransitionState, ENEMY_MOVEMENT_CYCLE_MILLIS,
+    };
+    use std::collections::{BTreeMap, BTreeSet};
+
+    fn slice_gameplay() -> GameplayState {
+        GameplayState {
+            mode: PlayMode::Playing,
+            timed_mode_deadline_millis: 0,
+            simulation_time_millis: 1_250,
+            last_wall_clock_millis: 1_250,
+            frame_delta_millis: 50,
+            current_section: 1,
+            current_connection: 0,
+            camera_position: [243.0, 1.6, 12.0],
+            base_camera_yaw_degrees: -18,
+            player: PlayerCombat {
+                current_health: 73,
+                maximum_health: 100,
+                weapon_ammo_by_slot: [9, 0, 0, 0],
+                current_weapon_slot: 0,
+                previous_weapon_slot: 0,
+                weapon_accuracy_percent: 50,
+                bullet_defense_percent: 0,
+                anomaly_defense_percent: 0,
+                radiation_defense_percent: 0,
+                maximum_carry_weight_tenths: 350,
+                attribute_upgrade_counts: [0; 3],
+                equipped_item_ids_by_slot: [-1; 7],
+                anti_radiation_active: false,
+                anti_radiation_remaining_millis: 20_000,
+                switch_animation_active: false,
+                switch_started_at_millis: 0,
+                reload_animation_active: false,
+                reload_started_at_millis: 0,
+                transition_sound_played: false,
+                zoom_active: false,
+                damage_latch: false,
+                hostile_target_in_crosshair: false,
+            },
+            aim: AimState {
+                yaw_degrees: 5.0,
+                pitch_degrees: 10.0,
+                ..AimState::default()
+            },
+            enemies: EncounterState {
+                count: 3,
+                active: 0,
+                dying: 2,
+                aimed: -100,
+                defeated_count: 1,
+                visible_undefeated: 2,
+                single_remaining: false,
+                visible: vec![true, false, true],
+                inside_aim: vec![false; 3],
+                direction: vec![2; 3],
+                cycle_ends_at_millis: vec![0; 3],
+                death_ends_at_millis: vec![0; 3],
+                yaw_degrees: vec![0.0; 3],
+                min_pitch_degrees: vec![0.0; 3],
+                max_pitch_degrees: vec![0.0; 3],
+                current_positions: vec![[1.0, 0.0, 2.0], [3.0, 0.0, 4.0], [5.0, 0.0, 6.0]],
+                motion_start_positions: vec![[0.0; 3]; 3],
+                damage_window_active: false,
+                movement_cycle_millis: ENEMY_MOVEMENT_CYCLE_MILLIS,
+                weapon_types: vec![0; 3],
+                variants: vec![0; 3],
+            },
+            connections: ConnectionState::default(),
+            interactives: InteractiveState::default(),
+            transition: TransitionState::default(),
+            interactive_trigger_codes: vec![Vec::new(), Vec::new()],
+            clear_reward_items: vec![Vec::new(), Vec::new()],
+            cleared_sections: vec![false, false],
+            defeated: vec![Vec::new(), vec![false, false, true]],
+            last_radiation_tick_millis: 0,
+            radiation_damage_active: false,
+        }
+    }
+
+    fn slice_snapshot() -> GameSnapshot {
+        GameSnapshot {
+            content_fingerprint: ContentFingerprint([7; 32]),
+            now_milliseconds: 1_250,
+            random_state: 1,
+            paused: false,
+            flags: BTreeSet::new(),
+            dialogue_phases: BTreeMap::new(),
+            inventory: BTreeMap::new(),
+            money: 45,
+            attributes: BTreeMap::from([
+                ("experience".to_owned(), 60),
+                ("player-level".to_owned(), 1),
+            ]),
+            entity_triggers: BTreeMap::new(),
+            unlocked_locations: BTreeSet::new(),
+            closed_locations: BTreeSet::new(),
+            pending_travel_location: None,
+            ending_triggered: false,
+            level: Some(LevelId::new("levels/l0").unwrap()),
+            gameplay: Some(slice_gameplay()),
+            entities: Vec::new(),
+            active_dialogue: None,
+        }
+    }
+
+    /// The frame extraction carries the exact recovered camera pose into the
+    /// renderer convention: yaw is base plus aim, and the up-positive aim
+    /// pitch flips into the shared camera's down-positive pitch.
+    #[test]
+    fn game_frame_maps_the_recovered_pose_and_enemy_state() {
+        let frame = Presentation::extract_game_frame(&slice_snapshot()).unwrap();
+        assert_eq!(frame.section_index, 1);
+        assert_eq!(frame.camera.position, [243.0, 1.6, 12.0]);
+        assert_eq!(frame.camera.yaw_degrees, -13.0);
+        assert_eq!(frame.camera.pitch_degrees, -10.0);
+        assert!(!frame.camera.free_flight);
+        assert_eq!(frame.animation_time_milliseconds, 1_250.0);
+        assert_eq!(frame.mode, PlayMode::Playing);
+        // Enemy 0: spawned and alive -> drawn at its live position.
+        // Enemy 1: spawn-connection gated -> hidden.
+        // Enemy 2: defeated but inside its death window (dying) -> still drawn.
+        assert_eq!(
+            frame
+                .enemies
+                .iter()
+                .map(|enemy| enemy.visible)
+                .collect::<Vec<_>>(),
+            [true, false, true]
+        );
+        assert_eq!(frame.enemies[0].position, [1.0, 0.0, 2.0]);
+
+        let mut fallen = slice_snapshot();
+        fallen.gameplay.as_mut().unwrap().enemies.dying = -1;
+        let frame = Presentation::extract_game_frame(&fallen).unwrap();
+        assert_eq!(
+            frame
+                .enemies
+                .iter()
+                .map(|enemy| enemy.visible)
+                .collect::<Vec<_>>(),
+            [true, false, false],
+            "a defeated enemy past its death window is no longer drawn"
+        );
+    }
+
+    #[test]
+    fn game_hud_reports_the_recovered_combat_numbers() {
+        let hud = Presentation::extract_game_hud(&slice_snapshot()).unwrap();
+        assert_eq!(hud.health, 73);
+        assert_eq!(hud.maximum_health, 100);
+        assert_eq!(hud.weapon_slot, 0);
+        assert_eq!(hud.ammo, 9);
+        assert_eq!(hud.money, 45);
+        assert_eq!(hud.experience, 60);
+        assert_eq!(hud.player_level, 1);
+        assert_eq!(hud.section_index, 1);
+        assert!(!hud.paused);
+        let mut empty = slice_snapshot();
+        empty.gameplay = None;
+        assert!(Presentation::extract_game_hud(&empty).is_none());
+        assert!(Presentation::extract_game_frame(&empty).is_none());
+    }
 
     #[test]
     fn faithful_canvas_uses_centered_integer_scaling() {
