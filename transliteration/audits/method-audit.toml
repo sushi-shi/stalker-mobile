@@ -3905,7 +3905,7 @@ rust_node_counts = [39]
 operation = [{ semantic = "finish a section connection with the exact five ordered calls/writes and Java failure boundary", java_node_ranges = [[0, 20]], rust_node_ranges = [{ target = 0, start = 0, end = 38 }] }]
 rust = [
   { file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs", item = "fn:finish_sublevel_connection", ast_sha256 = "ffb83cd351b25a4850908887a3bc9c24b5ca72c228374eec0563a96d499f665d" },
-  { file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs", item = "fn:animate_sublevel_connection", ast_sha256 = "fa09ac4a380ff90a8ebb73a437dd6f9477170135840f33aab58e10a266ccebfe", role = "reachability" },
+  { file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs", item = "fn:animate_sublevel_connection", ast_sha256 = "00148fed8f9591bbadfcf2cf9d521c9f75366eeae9f0abeb22670cb86c9ae202", role = "reachability" },
   { file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs", item = "fn:advance_world_mode", ast_sha256 = "47be3d1fe9210a5600991ed9cdd90ad7436eaba2275b394c6e3698746edcf1da", role = "reachability" },
 ]
 
@@ -16337,15 +16337,15 @@ java_method = "a"
 java_descriptor = "(Ljavax/microedition/m3g/Node;)V"
 java_item = "animateSublevelConnection(Node)"
 original_code_sha256 = "5a8e8cbb135f018791f48b4d8766fc990589c11b208860e1387404413580c6b8"
-java_ast_sha256 = "058e7e2e944e7d626518faeb18033589e5d7de15d3bd4115c7dfda40b3f2112b"
+java_ast_sha256 = "183404a4ec7ebf257d90e714b557967267360c9b3fe9560bdfe773cd94440a40"
 classification = "adapted"
-reason = "Manually checked wrapped elapsed arithmetic; the camera-only first 500 ms; completion before any Node-parameter dereference; conditional third-person hide; both translation legs and viewpoint indices; all yaw formulas; the 2400/390 masked player animation; camera bob; Java remainder 800/threshold 100; and footstep call. The audit found Rust required activeCamera before computing elapsed, which incorrectly skipped a completed first-person transition whose null Node is never touched. Option plus JavaResult now preserves dereference timing and the enclosing catch. Completion threads the sole Hud interaction flag into resetActiveSublevelState so the Java clear is synchronous. Shared record-schema constants replace five local column mirrors."
+reason = "Manually checked wrapped elapsed arithmetic; the camera-only first 500 ms; completion before any Node-parameter dereference; conditional third-person hide; both translation legs and viewpoint indices; all yaw formulas; the 2400/390 masked player animation; camera bob; Java remainder 800/threshold 100; and footstep call. The audit found Rust required activeCamera before computing elapsed, which incorrectly skipped a completed first-person transition whose null Node is never touched. Option plus JavaResult now preserves dereference timing and the enclosing catch. Completion threads the sole Hud interaction flag into resetActiveSublevelState so the Java clear is synchronous. Shared record-schema constants replace five local column mirrors. Re-reviewed after restoring the first leg's bytecode float grouping: both sides now hoist aimYaw + delta into a local (fstore_2 in the original) before adding the int base yaw, four new AST nodes per side, no other statement touched; the ulp-level sum is pinned by testSublevelTransitionYawGrouping and its Rust twin."
 semantic_status = "crosswalked"
-java_node_count = 303
-rust_node_counts = [559]
-operation = [{ semantic = "execute the complete three-phase transition with identical failure timing, record reads, arithmetic, transforms, animation/bob, synchronous Hud clear on completion, and footstep effect", java_node_ranges = [[0, 302]], rust_node_ranges = [{ target = 0, start = 0, end = 558 }] }]
+java_node_count = 307
+rust_node_counts = [562]
+operation = [{ semantic = "execute the complete three-phase transition with identical failure timing, record reads, arithmetic, transforms, animation/bob, synchronous Hud clear on completion, and footstep effect", java_node_ranges = [[0, 306]], rust_node_ranges = [{ target = 0, start = 0, end = 561 }] }]
 rust = [
-  { file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs", item = "fn:animate_sublevel_connection", ast_sha256 = "fa09ac4a380ff90a8ebb73a437dd6f9477170135840f33aab58e10a266ccebfe" },
+  { file = "transliteration/crates/stalker-game-xlat/src/world_mode.rs", item = "fn:animate_sublevel_connection", ast_sha256 = "00148fed8f9591bbadfcf2cf9d521c9f75366eeae9f0abeb22670cb86c9ae202" },
   { file = "transliteration/crates/stalker-game-xlat/src/world_camera.rs", item = "fn:apply_camera_bob", ast_sha256 = "92780e1a51ff370bb6f9870ae747fec1c2e0ccc3cae1e161ee60882149457e0f", role = "reachability" },
   { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:Session::perform_world_effects", ast_sha256 = "c79da4d48591481cccbbc081724fba9cb76e0e6b36141740044a531db77872a8", role = "reachability" },
 ]
