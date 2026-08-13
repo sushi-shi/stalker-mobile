@@ -307,6 +307,20 @@ impl Pair {
             closed: world.location_closed.clone(),
             repeatable: world.location_repeatable.clone(),
             phases,
+            bullet_defense: i32::from(fields.bullet_defense_percent),
+            radiation_defense: i32::from(fields.radiation_defense_percent),
+            anomaly_defense: i32::from(fields.anomaly_defense_percent),
+            accuracy: i32::from(fields.weapon_accuracy_percent),
+            max_carry: i32::from(fields.maximum_carry_weight_tenths),
+            carried_weight: i32::from(fields.current_carry_weight_tenths),
+            equipped: fields.equipped_item_ids_by_slot.clone(),
+            upgrades: fields
+                .attribute_upgrade_counts
+                .iter()
+                .map(|count| i32::from(*count))
+                .collect(),
+            radio: fields.radio_available,
+            anti_radiation: fields.anti_radiation_protection_active,
         }
     }
 
@@ -366,6 +380,16 @@ impl Pair {
             closed: location_table(&campaign.closed_locations),
             repeatable: location_table(&campaign.repeatable_locations),
             phases,
+            bullet_defense: gameplay.player.bullet_defense_percent,
+            radiation_defense: gameplay.player.radiation_defense_percent,
+            anomaly_defense: gameplay.player.anomaly_defense_percent,
+            accuracy: gameplay.player.weapon_accuracy_percent,
+            max_carry: gameplay.player.maximum_carry_weight_tenths,
+            carried_weight: stalker_engine::carried_weight_tenths(campaign),
+            equipped: gameplay.player.equipped_item_ids_by_slot.to_vec(),
+            upgrades: gameplay.player.attribute_upgrade_counts.to_vec(),
+            radio: campaign.flags.contains("radio-available"),
+            anti_radiation: gameplay.player.anti_radiation_active,
         };
         (trace, gameplay.aim.yaw_degrees, gameplay.aim.pitch_degrees)
     }
@@ -567,6 +591,102 @@ impl Pair {
         );
     }
 
+    /// UP on an exchange screen: switch the active panel.
+    fn press_shop_switch(&mut self) {
+        self.step(&[HostKey::Up], vec![InputCommand::ShopSwitchPanel], 100);
+        self.compare_shop("switch panel");
+    }
+
+    /// LEFT on an exchange screen: the previous item of the active carousel.
+    fn press_shop_previous(&mut self) {
+        self.step(&[HostKey::Left], vec![InputCommand::ShopPrevious], 100);
+        self.compare_shop("previous item");
+    }
+
+    /// RIGHT on an exchange screen: the next item of the active carousel.
+    fn press_shop_next(&mut self) {
+        self.step(&[HostKey::Right], vec![InputCommand::ShopNext], 100);
+        self.compare_shop("next item");
+    }
+
+    /// FIRE on an exchange screen: buy, sell, take, or give.
+    fn press_shop_confirm(&mut self) {
+        self.step(&[HostKey::Enter], vec![InputCommand::ShopConfirm], 100);
+        self.compare_items("shop confirm");
+        self.compare_shop("shop confirm");
+    }
+
+    /// The right soft key on an exchange screen: leave it.
+    fn press_shop_close(&mut self) {
+        self.step(&[HostKey::Escape], vec![InputCommand::ShopClose], 100);
+        self.compare_shop("shop close");
+    }
+
+    /// Compares the live exchange-screen state: which screen is up, the
+    /// counterparty list, the active panel, and both carousel selections.
+    fn compare_shop(&self, at: &str) {
+        let candidate_shop = self
+            .candidate
+            .gameplay()
+            .expect("a loaded level")
+            .shop
+            .clone();
+        let on_controller = self.reference.active_screen() == Some(ScreenRef::InventoryController);
+        assert_eq!(
+            on_controller,
+            candidate_shop.is_some(),
+            "{at}: screen presence diverged"
+        );
+        let Some(shop) = candidate_shop else {
+            return;
+        };
+        let runtime = self.reference.runtime();
+        let fields = &runtime.game_state.fields;
+        let reference_items = match shop.screen {
+            stalker_engine::ShopScreen::Trade => fields
+                .merchant_item_ids
+                .as_ref()
+                .expect("the trade screen has stock"),
+            stalker_engine::ShopScreen::Transfer => fields
+                .pickup_item_ids
+                .as_ref()
+                .expect("the transfer screen has a pickup list"),
+        };
+        assert_eq!(
+            reference_items, &shop.counterparty_items,
+            "{at}: counterparty items diverged"
+        );
+        let screen = match shop.screen {
+            stalker_engine::ShopScreen::Trade => &runtime.inventory.trade,
+            stalker_engine::ShopScreen::Transfer => &runtime.inventory.item_transfer,
+        };
+        let reference_player_panel = matches!(
+            screen.active_panel,
+            stalker_game_xlat::inventory_screens::ActivePanel::PlayerCarousel
+        );
+        assert_eq!(
+            reference_player_panel, shop.player_panel_active,
+            "{at}: active panel diverged"
+        );
+        assert_eq!(
+            runtime.inventory.carousel.player_selected_index, shop.player_selected,
+            "{at}: player selection diverged"
+        );
+        assert_eq!(
+            runtime.inventory.carousel.counterparty_selected_index, shop.counterparty_selected,
+            "{at}: counterparty selection diverged"
+        );
+        // The carried slot order is what the player carousel indexes; it
+        // must match the reference's live slot table exactly.
+        let order = &self
+            .candidate
+            .gameplay()
+            .expect("a loaded level")
+            .inventory_order;
+        let reference_order = &fields.inventory_item_ids[..fields.inventory_item_count as usize];
+        assert_eq!(reference_order, &order[..], "{at}: slot order diverged");
+    }
+
     /// Fights until no visible undefeated enemy remains in the current
     /// section and the death animation has released, comparing every frame.
     ///
@@ -756,6 +876,16 @@ struct Trace {
     closed: Vec<bool>,
     repeatable: Vec<bool>,
     phases: Vec<(&'static str, i32)>,
+    bullet_defense: i32,
+    radiation_defense: i32,
+    anomaly_defense: i32,
+    accuracy: i32,
+    max_carry: i32,
+    carried_weight: i32,
+    equipped: Vec<i16>,
+    upgrades: Vec<i32>,
+    radio: bool,
+    anti_radiation: bool,
 }
 
 fn mode_label_reference(mode: WorldMode) -> &'static str {
@@ -1486,6 +1616,556 @@ fn the_kobold_finale_quest_gates_and_ending_match_the_reference() {
         "the candidate reported the campaign completion"
     );
     assert!(!pair.reference.has_save(), "the ending writes no save");
+}
+
+/// Rides both sides through an in-flight map journey until the world is
+/// playing again.
+fn ride_to_arrival(pair: &mut Pair) {
+    for _ in 0..900 {
+        if pair.candidate_trace().0.mode == "playing" {
+            return;
+        }
+        pair.idle(1, 100);
+    }
+    panic!("the journey never arrived");
+}
+
+/// The crash-site spawn's authored pickups: an ordinary item code opening
+/// the one-item transfer screen (with the trigger spent on exhaustion), two
+/// synchronous money records, and the scripted 26 award — all through the
+/// live aim/FIRE path from the real menu boot.
+#[test]
+fn spawn_pickups_and_scripted_awards_match_the_reference() {
+    let Some((mut pair, _cleanup)) = Pair::boot("pickups", 0x5EED_0009) else {
+        eprintln!("corpus absent; skipping the gameplay oracle");
+        return;
+    };
+    // The field first-aid kit (101) opens the concrete one-item transfer
+    // screen.
+    let kit = pair.interactive_with_code(101);
+    pair.fire_at_interactive(kit);
+    pair.compare_shop("transfer open");
+    assert!(
+        pair.events.iter().any(
+            |event| matches!(event, GameEvent::TransferOpened { items } if items == &vec![101])
+        ),
+        "the candidate reported the transfer screen"
+    );
+    // The screen opens on the player panel; switch to the pickup panel and
+    // take the kit. The exhausted list closes the screen and spends the
+    // trigger.
+    pair.press_shop_switch();
+    pair.press_shop_confirm();
+    let trace = pair.candidate_trace().0;
+    assert_eq!(
+        trace.mode, "playing",
+        "the exhausted list closed the screen"
+    );
+    assert_eq!(trace.carried_weight, 15, "pistol 10 plus kit 5");
+    // The spent trigger: the same aim now fires the pistol instead.
+    pair.fire();
+    assert_eq!(pair.candidate_trace().0.ammo[0], 11);
+
+    // The two money records apply synchronously — no screen.
+    let fifty = pair.interactive_with_code(147);
+    pair.fire_at_interactive(fifty);
+    assert_eq!(pair.candidate_trace().0.mode, "playing");
+    assert_eq!(pair.candidate_trace().0.money, 50);
+    pair.compare_items("after the 50 pickup");
+    let twenty_five = pair.interactive_with_code(146);
+    pair.fire_at_interactive(twenty_five);
+    assert_eq!(pair.candidate_trace().0.money, 75);
+
+    // Scripted code 26: quest item 127 plus money record 140, synchronously.
+    let award = pair.interactive_with_code(26);
+    pair.fire_at_interactive(award);
+    let trace = pair.candidate_trace().0;
+    assert_eq!(trace.mode, "playing");
+    assert_eq!(trace.money, 175);
+    pair.compare_items("after the scripted award");
+    assert_eq!(
+        pair.candidate.campaign().inventory
+            [&stalker_content::ItemId::new("quest-item-127").unwrap()],
+        1
+    );
+
+    // With neither radio nor map, the right soft key is the pistol/long-gun
+    // toggle. The crash site never has the map, so the toggle is live here.
+    pair.give(117);
+    pair.activate(117);
+    assert_eq!(pair.candidate_trace().0.weapon_slot, 1);
+    pair.press_map_key();
+    assert_eq!(pair.candidate_trace().0.weapon_slot, 0, "toggled to pistol");
+    pair.press_map_key();
+    assert_eq!(pair.candidate_trace().0.weapon_slot, 1, "toggled back");
+    pair.idle(5, 100);
+}
+
+/// The basic merchant at the stalker-camp spawn: stock tier 1, the carousel
+/// selection wraps, an unaffordable buy refused and rolled back, affordable
+/// buys, the half-price sell that strips an equipped armor, the reusable
+/// trigger across a close-and-reopen — plus one attribute upgrade.
+#[test]
+fn merchant_trade_matches_the_reference() {
+    let Some((mut pair, _cleanup)) = Pair::boot_at("merchant", 0x5EED_000A, 1) else {
+        eprintln!("corpus absent; skipping the gameplay oracle");
+        return;
+    };
+    // A rifle for the strip order (the camp spawn's clear reward has
+    // already self-granted the map, so the right soft key is the map here).
+    pair.give(117);
+    pair.activate(117);
+    assert_eq!(pair.candidate_trace().0.weapon_slot, 1);
+
+    // One upgrade point: level 1 allows exactly one.
+    {
+        let (state, _world, _hud) = pair.reference.interaction_parts();
+        reference_inventory::upgrade_attribute(state, 0).unwrap();
+    }
+    pair.candidate.upgrade_attribute(0).unwrap();
+    pair.compare("first upgrade");
+    assert_eq!(pair.candidate_trace().0.accuracy, 55, "50 plus its tenth");
+    {
+        let (state, _world, _hud) = pair.reference.interaction_parts();
+        reference_inventory::upgrade_attribute(state, 1).unwrap();
+    }
+    pair.candidate.upgrade_attribute(1).unwrap();
+    pair.compare("refused second upgrade");
+    assert_eq!(pair.candidate_trace().0.maximum_health, 100);
+
+    // Money for the trades, then the merchant.
+    pair.give(143);
+    assert_eq!(pair.candidate_trace().0.money, 1000);
+    let merchant = pair.interactive_with_code(1);
+    pair.fire_at_interactive(merchant);
+    pair.compare_shop("trade open");
+    assert!(
+        pair.events
+            .iter()
+            .any(|event| matches!(event, GameEvent::MerchantOpened { .. })),
+        "the candidate reported the merchant"
+    );
+
+    // Onto the merchant panel; LEFT wraps from 0 onto the last line.
+    pair.press_shop_switch();
+    pair.press_shop_previous();
+    assert_eq!(
+        pair.candidate
+            .gameplay()
+            .unwrap()
+            .shop
+            .as_ref()
+            .unwrap()
+            .counterparty_selected,
+        5
+    );
+    // Buy the chain armor jacket (400); the selections relatch to zero.
+    pair.press_shop_confirm();
+    assert_eq!(pair.candidate_trace().0.money, 600);
+    // An unaffordable AK-47 (1500) is refused and rolled back.
+    pair.press_shop_next();
+    pair.press_shop_next();
+    pair.press_shop_next();
+    pair.press_shop_confirm();
+    assert_eq!(pair.candidate_trace().0.money, 600, "the buy was refused");
+
+    // Equip the jacket through the live activation path, then sell it from
+    // the player panel: half of 400 back and the stats stripped.
+    pair.activate(111);
+    assert_eq!(pair.candidate_trace().0.bullet_defense, 15);
+    pair.press_shop_switch();
+    // Player strip: pistol, AK-47, jacket — RIGHT twice selects the jacket.
+    pair.press_shop_next();
+    pair.press_shop_next();
+    pair.press_shop_confirm();
+    let trace = pair.candidate_trace().0;
+    assert_eq!(trace.money, 800);
+    assert_eq!(trace.bullet_defense, 0, "the equipped stats left with it");
+
+    // The exit leaves the merchant's trigger armed; a second visit reopens.
+    pair.press_shop_close();
+    assert_eq!(pair.candidate_trace().0.mode, "playing");
+    let merchant = pair.interactive_with_code(1);
+    pair.fire_at_interactive(merchant);
+    pair.compare_shop("trade reopened");
+    pair.press_shop_close();
+    pair.idle(5, 100);
+    pair.compare_items("after the trading session");
+}
+
+/// The full recovered artifact-economy loop: the Flash pickup and its stat
+/// effects, an abandoned pickup spending its trigger, Coward's camp unlock,
+/// three commit-paying travels, the scripted map-and-Battery pickup behind
+/// bandits, the equipped Battery — and Parent's phase-2 handover, which
+/// deactivates the equipped artifact before taking it (the ledger's
+/// equip-deferred quirk, now live on both sides).
+#[test]
+fn artifact_equipment_and_the_battery_handover_match_the_reference() {
+    let Some((mut pair, _cleanup)) = Pair::boot_at("battery", 0x5EED_000B, 5) else {
+        eprintln!("corpus absent; skipping the gameplay oracle");
+        return;
+    };
+    // The bandits' den section 10 holds the Flash pickup (123), a money
+    // record (140), a field kit pickup (101), and Coward (speaker 15).
+    pair.enter_section_diagnostic(10, 0);
+
+    let flash = pair.interactive_with_code(123);
+    pair.fire_at_interactive(flash);
+    pair.compare_shop("flash pickup open");
+    pair.press_shop_switch();
+    pair.press_shop_confirm();
+    assert_eq!(pair.candidate_trace().0.mode, "playing");
+    // Equipping the Flash: +50 maximum health, -10 accuracy.
+    pair.activate(123);
+    let trace = pair.candidate_trace().0;
+    assert_eq!(trace.maximum_health, 150);
+    assert_eq!(trace.accuracy, 40);
+
+    let money = pair.interactive_with_code(140);
+    pair.fire_at_interactive(money);
+    assert_eq!(pair.candidate_trace().0.money, 100);
+
+    // Opening the kit pickup and walking away still spends the trigger.
+    let kit = pair.interactive_with_code(101);
+    pair.fire_at_interactive(kit);
+    pair.compare_shop("abandoned pickup open");
+    pair.press_shop_close();
+    assert_eq!(pair.candidate_trace().0.mode, "playing");
+    pair.compare_items("after the abandoned pickup");
+
+    // Coward unlocks the stalkers' camp and raises the map.
+    let coward = pair.interactive_with_code(15);
+    pair.fire_at_interactive(coward);
+    assert_eq!(pair.candidate_trace().0.mode, "dialogue");
+    pair.press_dialogue();
+    pair.press_dialogue();
+    let trace = pair.candidate_trace().0;
+    assert_eq!(trace.mode, "playing");
+    assert!(trace.map_available);
+    assert!(trace.unlocked[6], "the camp is unlocked");
+
+    // Travel to the camp: the map open pays the den's 110-XP commit.
+    pair.press_map_key();
+    assert_eq!(pair.candidate_trace().0.experience, 110);
+    pair.press_map_next();
+    assert_eq!(pair.candidate_trace().0.selected, 6);
+    pair.press_map_key();
+    ride_to_arrival(&mut pair);
+    assert_eq!(pair.candidate_trace().0.location, 6);
+    pair.compare_items("at the camp");
+
+    // Parent phase 0: the battery quest unlocks location 7 and re-raises
+    // the wiped map.
+    let parent = pair.interactive_with_code(9);
+    pair.fire_at_interactive(parent);
+    assert_eq!(pair.candidate_trace().0.mode, "dialogue");
+    pair.press_dialogue();
+    pair.press_dialogue();
+    pair.press_dialogue();
+    pair.press_dialogue();
+    let trace = pair.candidate_trace().0;
+    assert_eq!(trace.mode, "playing");
+    assert!(trace.unlocked[7]);
+    assert_eq!(
+        trace.phases.iter().find(|(name, _)| *name == "parent"),
+        Some(&("parent", 1))
+    );
+
+    // To location 7; the camp's commit only re-marks it repeatable.
+    pair.press_map_key();
+    pair.press_map_next();
+    assert_eq!(pair.candidate_trace().0.selected, 7);
+    pair.press_map_key();
+    ride_to_arrival(&mut pair);
+    assert_eq!(pair.candidate_trace().0.location, 7);
+
+    // The scripted 56 interactive waits in section 8 behind three bandits:
+    // it raises the map and offers the Battery with a military kit.
+    pair.enter_section_diagnostic(8, 0);
+    pair.clear_visible_enemies();
+    let cache = pair.interactive_with_code(56);
+    pair.fire_at_interactive(cache);
+    pair.compare_shop("battery cache open");
+    assert!(pair.candidate_trace().0.map_available);
+    pair.press_shop_switch();
+    pair.press_shop_confirm();
+    pair.press_shop_confirm();
+    assert_eq!(
+        pair.candidate_trace().0.mode,
+        "playing",
+        "the emptied cache closed the screen"
+    );
+    pair.compare_items("after the cache");
+
+    // Equip the Battery: +10 radiation, the -60 anomaly clamps at zero,
+    // +10 kg carry, +20 maximum health.
+    pair.activate(125);
+    let trace = pair.candidate_trace().0;
+    assert_eq!(trace.radiation_defense, 10);
+    assert_eq!(trace.anomaly_defense, 0);
+    assert_eq!(trace.max_carry, 450);
+    assert_eq!(trace.maximum_health, 170);
+    assert!(trace.equipped.contains(&125));
+
+    // The map open at location 7 pays the find-battery commit: Parent to
+    // phase 2 and 155 XP on top of the den's 110 and the three bandit
+    // kills.
+    pair.press_map_key();
+    let trace = pair.candidate_trace().0;
+    assert_eq!(trace.experience, 268);
+    assert_eq!(
+        trace.phases.iter().find(|(name, _)| *name == "parent"),
+        Some(&("parent", 2))
+    );
+    pair.press_map_previous();
+    assert_eq!(pair.candidate_trace().0.selected, 6);
+    pair.press_map_key();
+    ride_to_arrival(&mut pair);
+    assert_eq!(pair.candidate_trace().0.location, 6);
+
+    // The handover: Parent's phase-2 battery choice deactivates the
+    // equipped artifact before removing it, so every Battery stat reverses.
+    let parent = pair.interactive_with_code(9);
+    pair.fire_at_interactive(parent);
+    assert_eq!(pair.candidate_trace().0.mode, "dialogue");
+    pair.press_dialogue();
+    let trace = pair.candidate_trace().0;
+    assert_eq!(trace.mode, "playing", "the settled route exits immediately");
+    assert_eq!(trace.radiation_defense, 0);
+    // The equip clamped the Battery's -60 anomaly penalty at zero, so the
+    // reversal *adds* 60 the equip never subtracted — the recovered
+    // asymmetric-clamp quirk, identical on both sides.
+    assert_eq!(trace.anomaly_defense, 60);
+    assert_eq!(trace.max_carry, 350);
+    assert_eq!(trace.maximum_health, 150, "the Flash's +50 remains");
+    assert!(!trace.equipped.contains(&125));
+    assert_eq!(
+        trace.phases.iter().find(|(name, _)| *name == "parent"),
+        Some(&("parent", 3))
+    );
+    pair.compare_items("after the handover");
+    pair.idle(5, 100);
+}
+
+/// The radio subsystem in location 10: the map unlock grants the radio
+/// instead of the map, the right soft key's radio arm opens the broadcast,
+/// the phase-0 broadcast unlocks the den mission and consumes the radio,
+/// and the next right-soft press falls through to the now-available map —
+/// whose commit pays the location's own mission.
+#[test]
+fn the_radio_broadcast_matches_the_reference() {
+    let Some((mut pair, _cleanup)) = Pair::boot_at("radio", 0x5EED_000C, 10) else {
+        eprintln!("corpus absent; skipping the gameplay oracle");
+        return;
+    };
+    pair.give(100);
+    let trace = pair.candidate_trace().0;
+    assert!(trace.radio, "location 10 grants the radio instead");
+    assert!(!trace.map_available);
+
+    // The right soft key: the radio outranks everything.
+    pair.press_map_key();
+    let trace = pair.candidate_trace().0;
+    assert_eq!(trace.mode, "dialogue");
+    assert!(
+        pair.events.iter().any(|event| matches!(
+            event,
+            GameEvent::DialogueStarted { dialogue } if dialogue.as_str() == "radio"
+        )),
+        "the candidate opened the broadcast"
+    );
+
+    // The phase-0 broadcast: one advancing press, one dismissal.
+    pair.press_dialogue();
+    let trace = pair.candidate_trace().0;
+    assert!(trace.unlocked[5], "the den mission is unlocked");
+    assert!(trace.map_available);
+    assert!(!trace.radio, "the broadcast consumed the radio");
+    assert_eq!(
+        trace.phases.iter().find(|(name, _)| *name == "radio"),
+        Some(&("radio", 1))
+    );
+    pair.press_dialogue();
+    assert_eq!(pair.candidate_trace().0.mode, "playing");
+
+    // The same key now opens the map; the commit pays this location's
+    // mission and closes it.
+    pair.press_map_key();
+    let trace = pair.candidate_trace().0;
+    assert_eq!(trace.mode, "world-map");
+    assert_eq!(trace.experience, 250);
+    assert!(trace.closed[10]);
+    pair.compare_journal("radio map open");
+    pair.press_map_next();
+    pair.press_map_previous();
+    pair.idle(3, 100);
+}
+
+/// The retail save/continue route: a live travel writes the record and the
+/// destroyed application persists the profile; a second boot walks the real
+/// menu to the LOADING entry, restores the record onto boot statics, and
+/// opens the world map over an unloaded world — where confirming the
+/// current location reloads the whole location (the confirm-reloads-level
+/// quirk), writing a fresh save on the way.
+#[test]
+fn the_retail_continue_route_reloads_the_saved_location() {
+    let path = jar_path();
+    if !path.exists() {
+        eprintln!("corpus absent; skipping the gameplay oracle");
+        return;
+    }
+    let directory = scratch("continue");
+    let _cleanup = Cleanup(directory.clone());
+    let content = content();
+
+    // --- Session A: reach the camp through a live travel. ---
+    let mut reference =
+        Session::open_with_storage(&path, N70_CANVAS, &directory).expect("the archive opens");
+    reference.use_virtual_clock(0);
+    reference.seed_game_random(0x5EED_000D);
+    reference.enter_gameplay_at(14);
+    reference.frame();
+    let mut candidate = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
+    candidate.seed_random(0x5EED_000D);
+    candidate
+        .load_level(&LevelId::new("levels/l14").unwrap())
+        .unwrap();
+    candidate.advance(0, []).unwrap();
+    let mut pair = Pair {
+        reference,
+        candidate,
+        now: 0,
+        frame: 0,
+        events: Vec::new(),
+    };
+    pair.compare("continue session A boot");
+
+    // A quest item that only the live quest slots hold: the record never
+    // stores it, so the continue must drop it on both sides.
+    pair.give(127);
+    pair.give(100);
+    pair.press_map_key();
+    assert_eq!(pair.candidate_trace().0.experience, 330);
+    pair.press_map_next();
+    assert_eq!(pair.candidate_trace().0.selected, 1);
+    pair.press_map_key();
+    assert!(pair.candidate_trace().0.travel_active);
+
+    // Ride to the completion save: the first frame that leaves the map is
+    // the frame the reference writes its record, and the candidate's
+    // campaign state at that frame is the record's exact content.
+    let mut save = None;
+    for _ in 0..900 {
+        pair.idle(1, 100);
+        let mode = pair.candidate_trace().0.mode;
+        if save.is_none() && mode != "world-map" {
+            save = Some(pair.candidate.save());
+        }
+        if mode == "playing" {
+            break;
+        }
+    }
+    let save = save.expect("the journey completed");
+    assert_eq!(pair.candidate_trace().0.mode, "playing");
+    assert_eq!(pair.candidate_trace().0.location, 1);
+    assert!(pair.reference.has_save(), "the travel wrote the record");
+    // Exiting the application persists the player profile the continue
+    // menu checks.
+    pair.reference.destroy_application();
+    drop(pair);
+
+    // --- Session B: the retail continue boot through the real menu. ---
+    let mut reference =
+        Session::open_with_storage(&path, N70_CANVAS, &directory).expect("the archive reopens");
+    reference.use_virtual_clock(0);
+    reference.frame();
+    reference.frame();
+    reference.advance_clock(stalker_game_xlat::loading_screen::MINIMUM_SPLASH_MILLIS + 1);
+    reference.frame();
+    assert_eq!(
+        reference.active_screen(),
+        Some(ScreenRef::ConfirmationDialog)
+    );
+    reference.set_key(HostKey::Backspace, true);
+    reference.set_key(HostKey::Backspace, false);
+    assert_eq!(reference.active_screen(), Some(ScreenRef::MainMenu));
+    // With a profile the menu carries the LOADING entry one step right of
+    // NEW GAME.
+    reference.set_key(HostKey::Right, true);
+    reference.set_key(HostKey::Right, false);
+    reference.set_key(HostKey::Enter, true);
+    reference.set_key(HostKey::Enter, false);
+    assert_eq!(reference.active_screen(), Some(ScreenRef::Loading));
+    reference.frame();
+    assert_eq!(reference.active_screen(), Some(ScreenRef::Gameplay));
+    assert_eq!(reference.world().world_mode, WorldMode::WorldMap);
+    reference.seed_game_random(0x5EED_100D);
+
+    let mut candidate = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
+    candidate.seed_random(0x5EED_100D);
+    candidate.open_continue_map(&save).unwrap();
+    let now = stalker_game_xlat::loading_screen::MINIMUM_SPLASH_MILLIS as u64 + 1;
+    let opened = candidate.advance(now, []).unwrap();
+    assert!(
+        opened
+            .game
+            .iter()
+            .any(|event| matches!(event, GameEvent::ContinueOpened { location: 1 })),
+        "the candidate reported the continue map"
+    );
+    let mut pair = Pair {
+        reference,
+        candidate,
+        now,
+        frame: 0,
+        events: Vec::new(),
+    };
+    pair.compare("continue map open");
+    pair.compare_items("continue map open");
+    let trace = pair.candidate_trace().0;
+    assert_eq!(trace.mode, "world-map");
+    assert_eq!(trace.location, 1);
+    assert_eq!(trace.experience, 330, "the record carried the XP");
+    assert_eq!(trace.player_level, 1, "the level catch-up waits for play");
+    assert!(!trace.map_available, "the map flag is not in the record");
+
+    // Nothing else is available, so the selection keys are inert.
+    pair.press_map_next();
+    assert_eq!(pair.candidate_trace().0.selected, 1);
+
+    // Confirming the location you saved at reloads it: the unloaded world
+    // falls through to a zero-length journey, saves, and loads.
+    pair.press_map_key();
+    for _ in 0..16 {
+        if pair.candidate_trace().0.mode == "playing" {
+            break;
+        }
+        pair.idle(1, 100);
+    }
+    let trace = pair.candidate_trace().0;
+    assert_eq!(trace.mode, "playing", "the confirm reloaded the level");
+    assert_eq!(trace.location, 1);
+    assert_eq!(trace.section, 0);
+    assert!(
+        trace.map_available,
+        "the camp spawn's clear reward re-granted the map"
+    );
+    // The level catch-up runs on the next PLAYING frame's update.
+    pair.idle(2, 100);
+    assert_eq!(
+        pair.candidate_trace().0.player_level,
+        4,
+        "330 XP catches up in play"
+    );
+    assert!(pair.reference.has_save(), "the reload wrote a fresh save");
+    assert!(
+        pair.events
+            .iter()
+            .any(|event| matches!(event, GameEvent::LocationLoaded { location: 1 })),
+        "the candidate reported the reload"
+    );
+    pair.compare_items("after the continue reload");
+    pair.idle(5, 100);
 }
 
 /// Data reconnaissance for the scripts above; run with `--ignored` to print

@@ -2079,10 +2079,15 @@ impl GameplayState {
         // untouched static: `initializeEnemyRuntime` never clears it, so a
         // window left open by the previous section's fight stays open into
         // the next room until its own enemy walk rewrites it.
+        // `aimedEnemyIndex` is likewise only ever written by
+        // `acquireEnemyAim`: it boots at 0 and carries whatever value the
+        // last PLAYING frame left across every load.
         let movement_cycle_millis = self.enemies.movement_cycle_millis;
         let damage_window_active = self.enemies.damage_window_active;
+        let aimed = self.enemies.aimed;
         self.enemies = EncounterState {
             count,
+            aimed,
             visible: vec![false; count.max(10)],
             inside_aim: vec![false; count.max(10)],
             direction: vec![2; count.max(10)],
@@ -2583,7 +2588,13 @@ impl GameplayState {
                 ..PlayerCombat::new_game()
             },
             aim: AimState::default(),
-            enemies: EncounterState::empty(),
+            enemies: EncounterState {
+                // `World.aimedEnemyIndex` boots at 0; the -100 refusal
+                // sentinel is only ever written by `acquireEnemyAim`, which
+                // has not run yet.
+                aimed: 0,
+                ..EncounterState::empty()
+            },
             connections: ConnectionState::default(),
             interactives: InteractiveState::default(),
             transition: TransitionState::default(),
@@ -2848,12 +2859,19 @@ impl GameplayState {
         // While a merchant or transfer screen is up, the gameplay canvas is
         // not the active screen: `updateAndRenderFrame` never runs, so no
         // input, no clocks, and no world update — only the screen's own key
-        // handling. The wall-clock gap is recovered (clamped to 250 ms) by
-        // the first frame after the screen closes, exactly as the original's
-        // `updateClocks` does.
+        // handling. The press that *closes* the screen resumes the gameplay
+        // canvas mid-frame, so that same host frame continues as an ordinary
+        // input-less gameplay frame — its keys were consumed by the screen —
+        // recovering the wall-clock gap (clamped to 250 ms) exactly as
+        // `updateClocks` does on the device.
+        let consumed = FrameInput::default();
+        let mut input = input;
         if self.shop.is_some() {
             self.handle_shop_input(context, input, effects);
-            return;
+            if self.shop.is_some() {
+                return;
+            }
+            input = &consumed;
         }
 
         // GameState.update: handleGameplayInput first, unconditionally.

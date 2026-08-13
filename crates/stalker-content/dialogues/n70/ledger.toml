@@ -34,10 +34,14 @@
 #                       closes is identical, and the differential compares
 #                       at that point.
 #   equip-deferred      the original deactivates the equipped Battery
-#                       before removing it (Parent phase 2); the modern
-#                       inventory has no equipment model yet, so take_item
-#                       covers the unequipped case and the equipped variant
-#                       is deferred to the inventory subsystem migration.
+#                       before removing it (Parent phase 2). Implemented:
+#                       the engine replays every dialogue give_item/take_item
+#                       through the faithful inventory — the weight gate, the
+#                       carried slot order, and deactivate-if-equipped — so
+#                       the handover strips the equipped artifact's stats
+#                       (including the asymmetric anomaly-clamp reversal)
+#                       before the item leaves. Verified frame-for-frame by
+#                       the gameplay oracle's battery-handover scenario.
 #   numeric-domain      original balances/XP are Java shorts; the modern
 #                       campaign uses i32. Behavior is compared within the
 #                       recovered value ranges; short overflow wrapping is
@@ -193,7 +197,7 @@ skipped_slots = [
     { slot = 212, reason = "immediate-exit" },
 ]
 verified = true
-notes = "phase 0 quest request with 500 on hand pays immediately (phase-1 fallthrough); phase 2 Battery handover is equip-deferred; raw location 9 has no recovered mission name"
+notes = "phase 0 quest request with 500 on hand pays immediately (phase-1 fallthrough); phase 2 Battery handover deactivates an equipped Battery before taking it (equip-deferred, implemented and oracle-verified); raw location 9 has no recovered mission name"
 
 [[dialogues]]
 id = "muzzle"
