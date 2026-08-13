@@ -2834,7 +2834,9 @@ dependencies = [
  "serde",
  "serde_json",
  "stalker-content",
+ "stalker-game-xlat",
  "stalker-scene",
+ "toml",
 ]
 
 [[package]]

@@ -28,8 +28,10 @@ dialogue kainazovskiy {
       say kainazovskiy dialogue-line-270;
       choice dialogue-line-271 -> x-done;
     }
+    # unlockMapLocation(mapLocationOrder[12]) is the shelter of the second
+    # group (raw 15), the finale mission this conversation opens.
     node x-done {
-      do unlock_location find-scientist-assistant-kainazovskiy;
+      do unlock_location go-to-shelter-second;
       do set_flag map-available;
       do set_phase kainazovskiy 1;
       end;
@@ -45,7 +47,7 @@ dialogue kainazovskiy {
       choice dialogue-line-275 -> x-done;
     }
     node x-done {
-      do unlock_location find-scientist-assistant-kainazovskiy;
+      do unlock_location go-to-shelter-second;
       do set_flag map-available;
       # The original writes phase 1 over itself here; preserved verbatim.
       do set_phase kainazovskiy 1;

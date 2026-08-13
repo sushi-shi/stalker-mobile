@@ -97,19 +97,16 @@ dialogue rusty {
     }
     node n2-p2 {
       say rusty dialogue-line-107;
-      choice dialogue-line-108 -> n3-p3;
+      choice dialogue-line-108 -> echo-p3;
       choice dialogue-line-112 -> x-radio;
       choice dialogue-line-114 -> t-p7;
     }
-    node n3-p3 {
-      say rusty dialogue-line-109;
-      choice dialogue-line-110 -> echo-p3;
-      choice dialogue-line-111 -> echo-p3;
-    }
-    # Recovered quirk: accepting the sewerage job calls
-    # setWorldMode(previousWorldMode) twice in one press, which lands the
-    # game back in DIALOGUE mode showing the same node; the next press
-    # (either choice) closes it through the phase-4 arm.
+    # Recovered quirk: accepting at node 2 advances to node 3 and the
+    # node-3 arm fires IN THE SAME PRESS (the two `if`s are sequential in
+    # advanceDialogue), so the sewerage job unlocks immediately and the
+    # double setWorldMode(previousWorldMode) lands back in DIALOGUE mode
+    # showing node 3 once; the next press (either choice) closes it
+    # through the phase-4 arm.
     node echo-p3 {
       do set_phase rusty 4;
       do unlock_location find-stalker-in-sewerage;
@@ -143,30 +140,21 @@ dialogue rusty {
       # original renders it regardless and ignores the press otherwise.
       choice dialogue-line-118 -> x-first-aid when flag gave-first-aid-to-whistler;
       choice dialogue-line-118 -> n0-p0 when not flag gave-first-aid-to-whistler;
-      # Choice 1 only fires when Whistler was NOT helped.
-      choice dialogue-line-120 -> n2-p2 when not flag gave-first-aid-to-whistler;
+      # Choice 1 only fires when Whistler was NOT helped. Recovered bug:
+      # it moves the node index to 2 and the sequential node-2 `if` fires
+      # in the same press with the selection still 1, handing the radio
+      # over for free. The whole moonlight negotiation (slots 121-124) is
+      # dead code in the original.
+      choice dialogue-line-120 -> x-free-radio when not flag gave-first-aid-to-whistler;
       choice dialogue-line-120 -> n0-p0 when flag gave-first-aid-to-whistler;
     }
-    # Slot 119 is skipped by the immediate phase-6 exit.
+    # Slots 119 and 125 are skipped by the immediate phase-6 exits.
     node x-first-aid {
       do set_phase rusty 6;
       do set_flag radio-available;
       end;
     }
-    node n2-p2 {
-      say rusty dialogue-line-121;
-      choice dialogue-line-122 -> x-moonlight when has_item moonlight;
-      choice dialogue-line-122 -> n2-p2 when not has_item moonlight;
-      choice dialogue-line-124 -> x-no-artifact;
-    }
-    # Slots 123 and 125 are skipped by the immediate phase-6 exits.
-    node x-moonlight {
-      do set_phase rusty 6;
-      do take_item moonlight;
-      do set_flag radio-available;
-      end;
-    }
-    node x-no-artifact {
+    node x-free-radio {
       do set_phase rusty 6;
       do set_flag radio-available;
       end;

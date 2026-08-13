@@ -96,7 +96,7 @@ referenced_slots = [
     102,
     103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 114, 115,
     116,
-    117, 118, 120, 121, 122, 124,
+    117, 118, 120,
     126,
 ]
 skipped_slots = [
@@ -105,11 +105,14 @@ skipped_slots = [
     { slot = 101, reason = "unreachable" },
     { slot = 113, reason = "immediate-exit" },
     { slot = 119, reason = "immediate-exit" },
-    { slot = 123, reason = "immediate-exit" },
+    { slot = 121, reason = "unreachable" },
+    { slot = 122, reason = "unreachable" },
+    { slot = 123, reason = "unreachable" },
+    { slot = 124, reason = "unreachable" },
     { slot = 125, reason = "immediate-exit" },
 ]
 verified = true
-notes = "phase 3 accept re-displays its node once (double setWorldMode quirk); phase 5 Moonlight handover is equip-deferred"
+notes = "phase 3 accept fires the node-3 arm in the same press and re-displays node 3 once (double setWorldMode quirk); phase 5 hands the radio over on either live choice - the moonlight negotiation (slots 121-124) is dead code in the original"
 
 [[dialogues]]
 id = "galosh"
