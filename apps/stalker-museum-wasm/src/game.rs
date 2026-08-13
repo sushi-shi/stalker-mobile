@@ -21,9 +21,10 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::HtmlCanvasElement;
 
+use stalker_audio::director::ScreenKind;
 use stalker_content::{ContentDatabase, LevelId};
 use stalker_engine::{
-    GameConfig, GameEvent, GameSession, InputCommand, InspectionCamera, SaveGame,
+    GameConfig, GameEvent, GameSession, HostCommand, InputCommand, InspectionCamera, SaveGame,
 };
 use stalker_formats::data_pack::DataPack;
 use stalker_present::driver::GamePresenter;
@@ -76,6 +77,8 @@ pub(crate) struct GameDriver {
     hidden_primitives: Vec<bool>,
     /// The latest extracted frame; `None` until the first advanced frame.
     frame: Option<GameFrame>,
+    /// The shared playback policy and its WebAudio endpoint.
+    audio: Rc<RefCell<crate::audio::PlayAudio>>,
 }
 
 impl GameDriver {
@@ -122,6 +125,19 @@ impl crate::App {
         chrome.wall_now_ms = wall_now;
         let commands: Vec<InputCommand> = game.pending.borrow_mut().drain(..).collect();
         let advance = chrome.gameplay_active();
+        // The menu-music edge runs every frame, engine active or not — the
+        // menu itself never advances the session.
+        let mut audio_ops = Vec::new();
+        {
+            let screen = match &chrome.flow.screen {
+                stalker_present::screens::ChromeScreen::MainMenu(_) => ScreenKind::MainMenu,
+                stalker_present::screens::ChromeScreen::Narrative(_) => ScreenKind::Narrative,
+                stalker_present::screens::ChromeScreen::Playing => ScreenKind::Playing,
+                stalker_present::screens::ChromeScreen::List(_) => ScreenKind::List,
+            };
+            let mut audio = game.audio.borrow_mut();
+            audio.director.observe_screen(screen, &mut audio_ops);
+        }
         let snapshot = {
             let mut session = game.session.borrow_mut();
             if advance {
@@ -129,8 +145,24 @@ impl crate::App {
                     Ok(events) => {
                         let snapshot = session.snapshot();
                         chrome.hud.observe(&events.game, &snapshot, wall_now);
-                        // Host commands (audio, vibration) are dropped for
-                        // now: the play page has no audio host yet.
+                        // Audio and vibration host commands feed the shared
+                        // director; the save/url commands stay with the
+                        // page's explicit flows.
+                        {
+                            let mut audio = game.audio.borrow_mut();
+                            for command in events.host {
+                                match command {
+                                    HostCommand::PlayAudio { asset, volume } => {
+                                        audio.director.play(&asset, volume, &mut audio_ops)
+                                    }
+                                    HostCommand::StopAudio => audio.director.stop(&mut audio_ops),
+                                    HostCommand::Vibrate { milliseconds } => {
+                                        audio.director.vibrate(milliseconds, &mut audio_ops)
+                                    }
+                                    HostCommand::PersistSave | HostCommand::OpenUrl { .. } => {}
+                                }
+                            }
+                        }
                         game.events.borrow_mut().extend(events.game);
                     }
                     Err(error) => {
@@ -142,6 +174,7 @@ impl crate::App {
             }
             session.snapshot()
         };
+        game.audio.borrow_mut().apply(&audio_ops);
         // Rasterize this frame's recovered chrome and hand it to the
         // overlay pass: menu/narrative/pause screens, or the in-game HUD.
         {
@@ -262,6 +295,7 @@ pub struct ModernGame {
     events: Rc<RefCell<Vec<GameEvent>>>,
     data_pack: DataPack,
     chrome: Rc<RefCell<ChromeContext>>,
+    audio: Rc<RefCell<crate::audio::PlayAudio>>,
 }
 
 #[wasm_bindgen]
@@ -302,6 +336,7 @@ impl ModernGame {
             level_map,
             wall_now_ms: 0,
         }));
+        let audio = Rc::new(RefCell::new(crate::audio::PlayAudio::new(&content)));
         Ok(Self {
             session: Rc::new(RefCell::new(session)),
             content,
@@ -310,6 +345,7 @@ impl ModernGame {
             events: Rc::new(RefCell::new(Vec::new())),
             data_pack,
             chrome,
+            audio,
         })
     }
 
@@ -328,6 +364,9 @@ impl ModernGame {
     /// `{"handled": bool, "action": "none"|"new_game"|"restore_save"|"exit"}`;
     /// unhandled keys stay with the page's aim/command mapping.
     pub fn chrome_key(&self, code: String) -> Result<String, JsValue> {
+        // Every key is a user gesture: resume the autoplay-gated context
+        // and schedule any parked menu music.
+        self.audio.borrow_mut().sink.resume_from_gesture();
         let input = match code.as_str() {
             "ArrowLeft" | "KeyA" | "Digit4" => ChromeInput::Left,
             "ArrowRight" | "KeyD" | "Digit6" => ChromeInput::Right,
@@ -448,6 +487,28 @@ impl ModernGame {
             .map_err(|error| JsValue::from_str(&format!("invalid input commands: {error}")))?;
         self.pending.borrow_mut().extend(commands);
         Ok(())
+    }
+
+    /// Routes a pointer gesture to the autoplay-gated audio context (keys
+    /// go through `chrome_key`).
+    pub fn resume_audio(&self) {
+        self.audio.borrow_mut().sink.resume_from_gesture();
+    }
+
+    /// The honest audio state: the shared director's counters plus the
+    /// WebAudio sink's readiness, for the page panel and the browser tests.
+    pub fn audio_stats_json(&self) -> Result<String, JsValue> {
+        #[derive(Serialize)]
+        struct AudioState {
+            director: stalker_audio::director::AudioStats,
+            sink: crate::audio::SinkStats,
+        }
+        let audio = self.audio.borrow();
+        serde_json::to_string(&AudioState {
+            director: audio.director.stats(),
+            sink: audio.sink.stats(),
+        })
+        .map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
     /// Drains the game events accumulated by simulated frames since the last
@@ -679,6 +740,7 @@ impl ModernGame {
             presenter,
             hidden_primitives: vec![false; primitive_count],
             frame: None,
+            audio: Rc::clone(&self.audio),
         };
         start_scene_viewer(
             canvas,

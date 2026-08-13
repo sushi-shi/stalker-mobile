@@ -52,6 +52,7 @@ const base = import.meta.env.BASE_URL;
         <dl class="metadata">
           <dt>renderer</dt><dd data-play-renderer></dd>
           <dt>events</dt><dd data-play-events></dd>
+          <dt>audio</dt><dd data-play-audio></dd>
         </dl>
         <div class="play-actions">
           <button type="button" data-play-save>Save</button>
@@ -138,6 +139,7 @@ const base = import.meta.env.BASE_URL;
   const hudOutput = host.querySelector<HTMLElement>("[data-play-hud]")!;
   const rendererOutput = host.querySelector<HTMLElement>("[data-play-renderer]")!;
   const eventsOutput = host.querySelector<HTMLElement>("[data-play-events]")!;
+  const audioOutput = host.querySelector<HTMLElement>("[data-play-audio]")!;
   const saveButton = host.querySelector<HTMLButtonElement>("[data-play-save]")!;
   const restoreButton = host.querySelector<HTMLButtonElement>("[data-play-restore]")!;
   const downloadButton = host.querySelector<HTMLButtonElement>("[data-play-download]")!;
@@ -291,6 +293,9 @@ const base = import.meta.env.BASE_URL;
       if (!running) return;
       event.preventDefault();
       try {
+        // Every pointer press is a user gesture: resume the autoplay-gated
+        // audio context (keys resume through chrome_key).
+        game.resume_audio();
         // In free play the first click only acquires the pointer lock, as
         // before; locked clicks and chrome screens act as the confirm key.
         if (game.chrome_screen() === "playing" && document.pointerLockElement !== canvas) {
@@ -345,6 +350,18 @@ const base = import.meta.env.BASE_URL;
         hudOutput.dataset.mode = hud.mode;
       }
       hudOutput.dataset.screen = game.chrome_screen();
+      // The honest audio line: context state, starts, and what stays
+      // silent (AMR PCM decode is deferred; starts are still counted).
+      const audio = JSON.parse(game.audio_stats_json()) as {
+        director: { started: Record<string, number>; vibrations: number };
+        sink: { context: string; tracks: Record<string, string> };
+      };
+      const startedTotal = Object.values(audio.director.started).reduce((sum, count) => sum + count, 0);
+      const deferred = Object.values(audio.sink.tracks).filter((state) => state.startsWith("deferred")).length;
+      const audioParts = [`ctx ${audio.sink.context}`, `starts ${startedTotal}`];
+      if (deferred > 0) audioParts.push(`${deferred} effect tracks silent (AMR decode deferred)`);
+      if (audio.director.vibrations > 0) audioParts.push(`vibrations ${audio.director.vibrations}`);
+      audioOutput.textContent = audioParts.join(" · ");
       const events: Array<{ kind: string } & Record<string, unknown>> = JSON.parse(game.drain_events_json());
       for (const event of events) recentEvents.push(event.kind);
       if (events.length) {

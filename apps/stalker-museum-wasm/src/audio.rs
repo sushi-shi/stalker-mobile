@@ -1,0 +1,324 @@
+//! WebAudio endpoint for the shared audio director.
+//!
+//! Policy lives in `stalker_audio::director`; this module executes
+//! [`SinkOp`]s against one `AudioContext` and reports honestly what it can
+//! and cannot sound:
+//!
+//! - **Menu music** (`0.mid`) plays for real: the shared placeholder
+//!   synthesizer renders the parsed SMF once at import (exact notes and
+//!   timing, documented approximate timbre) into an `AudioBuffer`.
+//! - **The five AMR effects** are validated by the shared RFC 4867 parser,
+//!   but AMR-NB ACELP decode to PCM is deferred (no browser API decodes
+//!   AMR, and the normative 3GPP tables exist in no repository source), so
+//!   their starts are counted, logged once, and silent. The stats surface
+//!   labels them `deferred` rather than pretending.
+//! - **Autoplay**: the context starts suspended until a user gesture. The
+//!   page routes its first gesture to [`WebAudioSink::resume_from_gesture`];
+//!   a menu-music start that arrives while suspended is retained and
+//!   scheduled on that gesture, while one-shot effects would be stale and
+//!   are dropped (still counted by the director).
+//! - **Vibration** goes through `navigator.vibrate`; browsers without a
+//!   vibrator return `false`, which the stats keep visible as
+//!   attempted-versus-delivered.
+
+use std::collections::BTreeSet;
+
+use serde::Serialize;
+use wasm_bindgen::JsValue;
+use web_sys::{AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextState};
+
+use stalker_audio::director::{AudioDirector, AudioSink, SinkOp};
+use stalker_audio::tracks::TrackId;
+use stalker_content::ContentDatabase;
+
+enum TrackSource {
+    /// Rendered PCM waiting for (or already uploaded to) an `AudioBuffer`.
+    Pcm {
+        samples: Vec<f32>,
+        sample_rate: u32,
+        buffer: Option<AudioBuffer>,
+    },
+    /// Container parsed, PCM decode deferred (the AMR five).
+    Deferred { duration_millis: u32 },
+    /// The asset is absent or failed its parser.
+    Failed { reason: String },
+}
+
+/// The browser playback endpoint.
+pub struct WebAudioSink {
+    context: Option<AudioContext>,
+    tracks: [TrackSource; 6],
+    active: Option<AudioBufferSourceNode>,
+    /// A music start retained while the context is suspended.
+    pending_music: Option<(TrackId, f32)>,
+    logged: BTreeSet<String>,
+    vibrations_attempted: u32,
+    vibrations_delivered: u32,
+}
+
+/// The sink half of the stats surface (the director half carries the
+/// counters).
+#[derive(Debug, Serialize)]
+pub struct SinkStats {
+    /// `running` / `suspended` / `closed`, or `unavailable` when the
+    /// context could not be created.
+    pub context: String,
+    /// Per engine asset name: `ready`, `deferred (amr pcm)`, or
+    /// `failed: ...`.
+    pub tracks: std::collections::BTreeMap<String, String>,
+    pub vibrations_attempted: u32,
+    pub vibrations_delivered: u32,
+    /// Whether a menu-music start is parked awaiting the first gesture.
+    pub pending_music: bool,
+}
+
+fn log_warn(message: &str) {
+    web_sys::console::warn_1(&JsValue::from_str(message));
+}
+
+impl WebAudioSink {
+    /// Prepares the six recovered tracks from the imported archive. Track
+    /// failures degrade per-track; a missing WebAudio API degrades to
+    /// counting-only.
+    pub fn new(content: &ContentDatabase) -> Self {
+        let context = match AudioContext::new() {
+            Ok(context) => Some(context),
+            Err(error) => {
+                log_warn(&format!(
+                    "audio: AudioContext is unavailable, playback is counted but silent: {error:?}"
+                ));
+                None
+            }
+        };
+        let tracks = TrackId::ALL.map(|track| Self::prepare(content, track));
+        Self {
+            context,
+            tracks,
+            active: None,
+            pending_music: None,
+            logged: BTreeSet::new(),
+            vibrations_attempted: 0,
+            vibrations_delivered: 0,
+        }
+    }
+
+    fn prepare(content: &ContentDatabase, track: TrackId) -> TrackSource {
+        let name = track.archive_asset();
+        let Some(record) = content.asset(name) else {
+            return TrackSource::Failed {
+                reason: format!("archive asset {name} is absent"),
+            };
+        };
+        let bytes = record.bytes();
+        if track.is_midi() {
+            match stalker_audio::midi::parse(bytes) {
+                Ok(song) => TrackSource::Pcm {
+                    samples: stalker_audio::synth::render(&song),
+                    sample_rate: stalker_audio::synth::SAMPLE_RATE,
+                    buffer: None,
+                },
+                Err(error) => TrackSource::Failed {
+                    reason: error.to_string(),
+                },
+            }
+        } else {
+            match stalker_audio::amr::parse(bytes) {
+                Ok(parsed) => TrackSource::Deferred {
+                    duration_millis: parsed.duration_millis(),
+                },
+                Err(error) => TrackSource::Failed {
+                    reason: error.to_string(),
+                },
+            }
+        }
+    }
+
+    fn warn_once(&mut self, key: String) {
+        if self.logged.insert(key.clone()) {
+            log_warn(&key);
+        }
+    }
+
+    fn suspended(&self) -> bool {
+        self.context
+            .as_ref()
+            .is_some_and(|context| context.state() == AudioContextState::Suspended)
+    }
+
+    /// Routes a user gesture: resumes the context and schedules any parked
+    /// menu-music start (sources scheduled during the resume transition
+    /// begin as soon as the context runs).
+    pub fn resume_from_gesture(&mut self) {
+        if let Some(context) = &self.context {
+            if context.state() == AudioContextState::Suspended {
+                let _ = context.resume();
+            }
+        }
+        if let Some((track, gain)) = self.pending_music.take() {
+            self.start(track, gain);
+        }
+    }
+
+    fn stop_active(&mut self) {
+        self.pending_music = None;
+        if let Some(source) = self.active.take() {
+            let _ = source.stop_with_when(0.0);
+        }
+    }
+
+    fn start(&mut self, track: TrackId, gain: f32) {
+        let Some(context) = self.context.clone() else {
+            self.warn_once("audio: no AudioContext; starts are counted but silent".into());
+            return;
+        };
+        match &self.tracks[track.index()] {
+            TrackSource::Deferred { .. } => {
+                self.warn_once(format!(
+                    "audio: {} is AMR-NB; PCM decode is deferred, the start is counted but silent",
+                    track.engine_asset()
+                ));
+                return;
+            }
+            TrackSource::Failed { reason } => {
+                let reason = reason.clone();
+                self.warn_once(format!(
+                    "audio: {} failed to prepare: {reason}",
+                    track.engine_asset()
+                ));
+                return;
+            }
+            TrackSource::Pcm { .. } => {}
+        }
+        if self.suspended() {
+            // Autoplay policy: effects would be stale after the gesture;
+            // only the music is worth parking.
+            if track.is_midi() {
+                self.pending_music = Some((track, gain));
+                self.warn_once(
+                    "audio: context is suspended until the first input; menu music is parked"
+                        .into(),
+                );
+            }
+            return;
+        }
+        let TrackSource::Pcm {
+            samples,
+            sample_rate,
+            buffer,
+        } = &mut self.tracks[track.index()]
+        else {
+            unreachable!("non-PCM sources returned above");
+        };
+        if buffer.is_none() {
+            let created = context
+                .create_buffer(1, samples.len() as u32, *sample_rate as f32)
+                .ok()
+                .and_then(|created| {
+                    created.copy_to_channel(samples, 0).ok()?;
+                    Some(created)
+                });
+            match created {
+                Some(created) => *buffer = Some(created),
+                None => {
+                    self.warn_once(format!(
+                        "audio: {} AudioBuffer creation failed",
+                        track.engine_asset()
+                    ));
+                    return;
+                }
+            }
+        }
+        let buffer = buffer.clone().expect("filled above");
+        let started = (|| -> Result<AudioBufferSourceNode, JsValue> {
+            let source = context.create_buffer_source()?;
+            source.set_buffer(Some(&buffer));
+            let gain_node = context.create_gain()?;
+            gain_node.gain().set_value(gain.clamp(0.0, 1.0));
+            source.connect_with_audio_node(&gain_node)?;
+            gain_node.connect_with_audio_node(&context.destination())?;
+            source.start()?;
+            Ok(source)
+        })();
+        match started {
+            Ok(source) => self.active = Some(source),
+            Err(error) => self.warn_once(format!(
+                "audio: starting {} failed: {error:?}",
+                track.engine_asset()
+            )),
+        }
+    }
+
+    fn vibrate(&mut self, millis: u32) {
+        self.vibrations_attempted += 1;
+        let delivered = web_sys::window()
+            .map(|window| window.navigator().vibrate_with_duration(millis))
+            .unwrap_or(false);
+        if delivered {
+            self.vibrations_delivered += 1;
+        }
+    }
+
+    pub fn stats(&self) -> SinkStats {
+        let context = match &self.context {
+            None => "unavailable".to_owned(),
+            Some(context) => match context.state() {
+                AudioContextState::Suspended => "suspended".to_owned(),
+                AudioContextState::Running => "running".to_owned(),
+                AudioContextState::Closed => "closed".to_owned(),
+                _ => "unknown".to_owned(),
+            },
+        };
+        let tracks = TrackId::ALL
+            .into_iter()
+            .map(|track| {
+                let state = match &self.tracks[track.index()] {
+                    TrackSource::Pcm { .. } => "ready".to_owned(),
+                    TrackSource::Deferred { duration_millis } => {
+                        format!("deferred (amr pcm, {duration_millis} ms)")
+                    }
+                    TrackSource::Failed { reason } => format!("failed: {reason}"),
+                };
+                (track.engine_asset().to_owned(), state)
+            })
+            .collect();
+        SinkStats {
+            context,
+            tracks,
+            vibrations_attempted: self.vibrations_attempted,
+            vibrations_delivered: self.vibrations_delivered,
+            pending_music: self.pending_music.is_some(),
+        }
+    }
+}
+
+impl AudioSink for WebAudioSink {
+    fn apply(&mut self, op: &SinkOp) {
+        match op {
+            SinkOp::StopActive => self.stop_active(),
+            SinkOp::Start { track, gain } => self.start(*track, *gain),
+            SinkOp::Vibrate { millis } => self.vibrate(*millis),
+        }
+    }
+}
+
+/// The director plus its browser sink, shared between the `ModernGame`
+/// handle (input/stats) and the render loop's driver (frame draining).
+pub struct PlayAudio {
+    pub director: AudioDirector,
+    pub sink: WebAudioSink,
+}
+
+impl PlayAudio {
+    pub fn new(content: &ContentDatabase) -> Self {
+        Self {
+            director: AudioDirector::default(),
+            sink: WebAudioSink::new(content),
+        }
+    }
+
+    pub fn apply(&mut self, ops: &[SinkOp]) {
+        for op in ops {
+            self.sink.apply(op);
+        }
+    }
+}

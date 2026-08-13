@@ -3017,6 +3017,7 @@ dependencies = [
  "js-sys",
  "serde",
  "serde_json",
+ "stalker-audio",
  "stalker-content",
  "stalker-engine",
  "stalker-exhibit",

@@ -612,6 +612,30 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   const afterCombat = await playGameplay(page);
   expect(afterCombat.gameplay.defeated[1].every(Boolean), "both bandits were defeated").toBe(true);
   expect(aimedCanary, "the aimed-bandit canary was captured").toBe(true);
+
+  // Audio: the same real inputs drove the recovered trigger table through
+  // the shared director. The menu edge started the menu music (rendered by
+  // the shared placeholder synth), entering play latched the weapon-switch
+  // midpoint cue, and every trusted fire key above started the pistol
+  // track. The five AMR effects stay honestly deferred (no AMR PCM decoder
+  // ships yet): counted and labeled, never silently faked. The keyboard
+  // gestures resumed the autoplay-gated context.
+  const audio = await page.evaluate(() => {
+    const game = (window as unknown as { __stalkerPlayGame?: { audio_stats_json(): string } }).__stalkerPlayGame;
+    if (!game) throw new Error("play game handle was not published");
+    return JSON.parse(game.audio_stats_json());
+  });
+  expect(audio.director.started["menu-music"] ?? 0).toBeGreaterThanOrEqual(1);
+  expect(audio.director.started["weapon-switch"] ?? 0).toBeGreaterThanOrEqual(1);
+  expect(audio.director.started["pistol-fire"] ?? 0).toBeGreaterThanOrEqual(1);
+  expect(audio.director.unknown_assets).toEqual({});
+  expect(audio.director.suppressed_plays).toBe(0);
+  expect(audio.sink.tracks["menu-music"]).toBe("ready");
+  for (const effect of ["rifle-fire", "weapon-reload", "weapon-switch", "pistol-fire", "footstep"]) {
+    expect(audio.sink.tracks[effect], effect).toMatch(/^deferred \(amr pcm/);
+  }
+  expect(["running", "suspended"], "the context resumed or awaits a gesture").toContain(audio.sink.context);
+  await expect(page.locator("[data-play-audio]")).toContainText("ctx");
   expect(
     afterCombat.gameplay.cleared_by_location[afterCombat.gameplay.current_location][1],
     "the encounter section cleared",

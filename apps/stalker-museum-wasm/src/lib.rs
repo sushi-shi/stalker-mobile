@@ -1,5 +1,6 @@
 #![cfg(target_arch = "wasm32")]
 
+mod audio;
 mod game;
 
 use game::GameDriver;

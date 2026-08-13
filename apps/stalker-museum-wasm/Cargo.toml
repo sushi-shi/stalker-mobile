@@ -15,6 +15,7 @@ futures-channel = "0.3"
 js-sys = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+stalker-audio = { path = "../../crates/stalker-audio" }
 stalker-content = { path = "../../crates/stalker-content" }
 stalker-engine = { path = "../../crates/stalker-engine" }
 stalker-formats = { path = "../../crates/stalker-formats" }
@@ -29,6 +30,17 @@ stalker-gpu = { path = "../../crates/stalker-gpu" }
 [dependencies.web-sys]
 version = "0.3"
 features = [
+    "AudioBuffer",
+    "AudioBufferSourceNode",
+    "AudioContext",
+    "AudioContextState",
+    "AudioDestinationNode",
+    "AudioNode",
+    "AudioParam",
+    "AudioScheduledSourceNode",
+    "BaseAudioContext",
+    "GainNode",
+    "Navigator",
     "console",
     "Document",
     "Element",
