@@ -4,6 +4,42 @@ Last updated: 2026-08-13
 
 ## Completed
 
+- Landed the modern native Linux desktop frontend and unified both hosts on
+  shared execution (2026-08-13, merge 364c9da). `apps/stalker-desktop` is a
+  thin winit/wgpu host: `cargo run -p stalker-desktop -- --jar
+  _originals/Stalker_ru_nokn70.jar` imports the JAR automatically, opens any
+  recovered level (`--level`, `--list-levels`), and drives the same
+  `InspectionSession` as the museum — orbit/fly cameras, `[`/`]` section
+  switching over resident ranges, `V` viewpoint entry at recovered poses,
+  `L` whole-level scope, `B` two-sided toggle, `--exit-after-seconds` for
+  smoke runs. The museum's level assembly, camera controller, and
+  scene-pass/lighting layer moved into shared crates
+  (`stalker-scene::compose`, the `stalker-present` camera and render bundle,
+  `stalker-gpu::frame` with `LevelSceneRenderer`), shrinking the WASM app
+  from 2,876 to 1,808 lines; a drift guard forbids museum-local copies. The
+  whole-level render scope, per-owning-section lighting, sky-visibility
+  policy, and far-clip widening now live in those shared layers and are
+  exercised by both hosts. Native headless tests render the real JAR
+  offscreen and assert the browser pixel standard plus per-room lighting
+  invariance; Firefox WebGL2 goldens stayed byte-identical through the
+  extraction. Windows remains untested (the host is winit/wgpu-portable).
+
+- Building the native host exposed two latent shared-path rendering defects
+  that no gate had caught, because nothing pixel-verified an N70 M3G level
+  in a browser (2026-08-13). First, the JSR-184 fixed-function lighting
+  clamp was missing: l0 drives ambient 0x959595 at intensity 3 plus omni
+  lights at 4 and 2, so `lit` overshot to roughly 1.75 and multiplied texels
+  above their own value ("ultrabright"). `jsr184.wgsl` now clamps lighting
+  to [0,1] before texture modulation, exactly matching the transliteration's
+  `world_render.rs::pack_argb`; the change is injection-tested and provably
+  a no-op for every checked Firefox golden, and every pre-existing pixel
+  threshold passed unmodified after the clamp. Second, native surface
+  selection double-encoded sRGB (browsers never offered sRGB canvas
+  formats, so the museum was already correct); desktop surfaces and
+  headless targets are now explicitly non-sRGB. Post-fix, the native l0
+  player start matches the recovered game's own emulator frames — mid-tone
+  tree canopies, olive terrain, tan road, correct camo bodies.
+
 - Added the whole-level museum render scope (2026-08-13). The museum viewer
   can now draw every resident section of a level simultaneously in the
   original shared level coordinates — the `SM_level_editor`-style arrangement

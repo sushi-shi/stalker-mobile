@@ -69,11 +69,11 @@ slice, and implementation-sequence stage 4: generated thumbnails and editor
 rendering pass pixel-sensitive Chromium WebGPU verification, and the Firefox
 goldens remain the WebGL2 evidence (the local Chromium WebGL2 SwiftShader
 project reports no adapter environment-wide, which blocks that one suite for
-environmental — not code — reasons). Stage 3's native half is still
-outstanding — the modern desktop runtime does not exist, so the shared
-section renders only through the museum/WASM inspection path. Original
+environmental — not code — reasons). Stage 3's native half now exists for Linux: `apps/stalker-desktop` drives the
+same imported level, `InspectionSession`, and shared render layers as the
+museum (Windows remains untested; the host is winit/wgpu-portable). Original
 dialogue conversion (stage 2) remains undone despite the DSL/compiler
-foundation. The gameplay slice, native and WASM game frontends, and remaining
+foundation. The gameplay slice, the WASM game frontend, and remaining
 subsystem migration are outstanding below.
 
 ## Architecture
@@ -283,9 +283,10 @@ cameras and tours.
    foundations exist; original dialogue conversion has not started.
 3. Load a complete level into typed arenas and display the same section on
    Linux, Windows, WASM, and in the museum through shared inspection and render
-   APIs. **Partially implemented:** typed arenas and the museum/WASM
-   inspection path exist; the Linux/Windows native frontend has not been
-   started.
+   APIs. **Implemented for Linux/WASM/museum:** `apps/stalker-desktop` and
+   the museum drive the same imported level through the shared
+   `stalker-scene::compose`, `stalker-present`, and `stalker-gpu::frame`
+   layers; Windows is untested (winit/wgpu-portable host).
 4. Move museum levels to `InspectionSession` and implement resident navigation
    plus the exhibit-layout editor. **Implemented:** the public renderer uses
    shared inspection state; the editor uses the same resident renderer and

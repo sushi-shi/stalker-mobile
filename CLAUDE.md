@@ -118,6 +118,10 @@ decompiler output.
 - Mascot fixed-point vertices and translations share a 4096 scale; conversion
   reverses winding and applies the recovered presentation rotation.
 - The museum inspection pipeline is single-pass, two-sided `Depth32Float`.
+- JSR-184 fixed-function lighting clamps to [0,1] before texture modulation
+  (matching the transliteration's `pack_argb`); native surfaces and headless
+  targets are explicitly non-sRGB because the shader outputs display-encoded
+  values.
 - Level museum scenes are archival reconstruction, not complete game emulation;
   collision and combat visibility remain pending.
 
