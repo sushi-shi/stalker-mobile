@@ -1920,3 +1920,161 @@ fn section_facing_yaw(camera: [f32; 3], anchor: [f32; 3]) -> f32 {
     }
     acos_degrees(cosine)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stalker_scene::{Bounds, LevelMapSection};
+
+    fn synthetic_map() -> LevelMap {
+        LevelMap {
+            source_format: "test".into(),
+            version: 1,
+            initial_section_index: Some(0),
+            initial_viewpoint_index: Some(0),
+            object_registry: None,
+            sections: vec![LevelMapSection {
+                index: 0,
+                anchor: [0.0, 0.0, -5.0],
+                heading_degrees: 0.0,
+                tag: 0,
+                ambient_light_color: 0,
+                ambient_light_intensity: 1.0,
+                background_color: 0,
+                viewpoints: vec![stalker_scene::LevelViewpoint {
+                    position: [0.0, 1.6, 5.0],
+                    destination_section_index: None,
+                    destination_viewpoint_index: None,
+                    yaw_limits_degrees: [54, 65],
+                    transition_kind: 0,
+                    transition_index: None,
+                }],
+                transition_paths: Vec::new(),
+                instances: Vec::new(),
+                enemies: Vec::new(),
+                indices: Vec::new(),
+                link: None,
+            }],
+            bounds: Bounds {
+                minimum: [-1.0; 3],
+                maximum: [1.0; 3],
+                center: [0.0; 3],
+                radius: 1.0,
+            },
+        }
+    }
+
+    fn fresh() -> (GameplayState, DialogueContext, JavaRandom) {
+        let map = synthetic_map();
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let state = GameplayState::new_game(
+            &map,
+            &mut context,
+            &mut random,
+            &BTreeMap::from([("kobold".to_owned(), 1)]),
+            &mut effects,
+        );
+        (state, context, random)
+    }
+
+    #[test]
+    fn a_new_game_carries_the_recovered_baseline() {
+        let (state, context, _) = fresh();
+        assert_eq!(state.player.current_health, 100);
+        assert_eq!(state.player.weapon_ammo_by_slot, [12, 0, 0, 0]);
+        assert!(state.player.switch_animation_active);
+        assert_eq!(context.money, 0);
+        assert_eq!(
+            context.inventory[&ItemId::new("fort-12-pistol").unwrap()],
+            1
+        );
+        assert_eq!(context.attributes["player-level"], 1);
+        assert_eq!(
+            context
+                .dialogue_phases
+                .get(&stalker_content::DialogueId::new("kobold").unwrap()),
+            Some(&1)
+        );
+    }
+
+    /// Every band raises the level with `max`, except the last: at 1230 or
+    /// more experience the original applies `Math.min(10, playerLevel)`,
+    /// which lowers toward 10, so level 10 is unreachable through this path.
+    #[test]
+    fn experience_bands_preserve_the_level_ten_defect() {
+        let (mut state, mut context, _) = fresh();
+        for (experience, expected) in [
+            (0, 1),
+            (149, 1),
+            (150, 2),
+            (390, 5),
+            (1009, 8),
+            (1010, 9),
+            (1229, 9),
+        ] {
+            context.attributes.insert("player-level".into(), 1);
+            context.attributes.insert("experience".into(), experience);
+            state.update_player_level_from_experience(&mut context);
+            assert_eq!(
+                context.attributes["player-level"], expected,
+                "experience {experience}"
+            );
+        }
+        // The defective final band: min(10, level) leaves a level-1 player at
+        // 1 and a level-9 player at 9; only a level above 10 would drop.
+        for (level, expected) in [(1, 1), (9, 9), (12, 10)] {
+            context.attributes.insert("player-level".into(), level);
+            context.attributes.insert("experience".into(), 2000);
+            state.update_player_level_from_experience(&mut context);
+            assert_eq!(
+                context.attributes["player-level"], expected,
+                "level {level}"
+            );
+        }
+    }
+
+    #[test]
+    fn quest_items_cap_at_five_slots_and_the_pistol_cannot_be_removed() {
+        let (mut state, mut context, _) = fresh();
+        let mut effects = FrameEffects::default();
+        for _ in 0..7 {
+            state.add_inventory_item(&mut context, item_id::QUEST_ITEM_127, &mut effects);
+        }
+        assert_eq!(
+            context.inventory[&ItemId::new("quest-item-127").unwrap()],
+            5,
+            "the sixth and seventh quest items are silently dropped"
+        );
+        state.remove_inventory_item(&mut context, item_id::FORT_12_PISTOL);
+        assert_eq!(
+            context.inventory[&ItemId::new("fort-12-pistol").unwrap()],
+            1
+        );
+    }
+
+    #[test]
+    fn the_carry_weight_gate_rejects_and_money_self_activates() {
+        let (mut state, mut context, _) = fresh();
+        let mut effects = FrameEffects::default();
+        // 350 tenths limit; the pistol already weighs 10.
+        state.player.maximum_carry_weight_tenths = 12;
+        state.add_inventory_item(&mut context, item_id::AK_47, &mut effects);
+        assert!(
+            !context
+                .inventory
+                .contains_key(&ItemId::new("ak-47").unwrap()),
+            "an over-limit rifle is refused"
+        );
+        state.player.maximum_carry_weight_tenths = 350;
+        state.add_inventory_item(&mut context, item_id::MONEY_100, &mut effects);
+        assert_eq!(context.money, 100);
+        assert!(
+            !context
+                .inventory
+                .contains_key(&ItemId::new("item-140").unwrap()),
+            "money pickups consume themselves"
+        );
+    }
+}
