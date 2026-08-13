@@ -256,7 +256,9 @@ const base = import.meta.env.BASE_URL;
     return [yaw, pitch];
   };
 
-  const attachInput = () => {
+  // Window listeners attach once; canvas listeners re-attach when a restart
+  // replaces the canvas element.
+  const attachWindowInput = () => {
     window.addEventListener("keydown", (event) => {
       if (!running || event.repeat) return;
       if (AIM_KEYS[event.code]) {
@@ -292,6 +294,9 @@ const base = import.meta.env.BASE_URL;
     });
     window.addEventListener("keyup", (event) => held.delete(event.code));
     window.addEventListener("blur", () => held.clear());
+  };
+
+  const attachCanvasInput = () => {
     canvas.addEventListener("pointerdown", (event) => {
       if (!running) return;
       event.preventDefault();
@@ -480,7 +485,7 @@ const base = import.meta.env.BASE_URL;
         const replacement = canvas.cloneNode(false) as HTMLCanvasElement;
         canvas.replaceWith(replacement);
         canvas = replacement;
-        attachInput();
+        attachCanvasInput();
       }
       running = false;
       overOutput.hidden = true;
@@ -616,5 +621,6 @@ const base = import.meta.env.BASE_URL;
     }
   });
 
-  attachInput();
+  attachWindowInput();
+  attachCanvasInput();
 </script>
