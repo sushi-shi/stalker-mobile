@@ -429,6 +429,11 @@ const enterPlaying = async (page: Page) => {
   await expect.poll(() => chromeScreen(page)).toBe("narrative");
   await pressKey(page, "KeyE");
   await expect.poll(() => chromeScreen(page)).toBe("playing");
+  // Let the render loop draw the first gameplay frame (the chrome overlay
+  // texture updates inside the frame loop).
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  }));
 };
 
 // Exact-coordinate pixels from the composited 176x208 frame (scene pass plus
@@ -701,24 +706,32 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   savePng(testInfo.outputPath("play-l1-wonk-dialogue.png"), dialogueFrame.png);
   const dialogueInk = await page.evaluate(async () => {
     const viewer = (window as unknown as Record<string, any>).__stalkerPlayViewer;
+    const game = (window as unknown as Record<string, any>).__stalkerPlayGame;
     const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(176, 208);
+    // The dialogue screen is opaque chrome: the composited GPU frame must be
+    // byte-identical to the CPU chrome reference (RGB), the same differential
+    // check the native headless play test applies.
+    const chrome: Uint8Array = game.chrome_rgba();
+    let mismatched = 0;
     let titleInk = 0;
+    for (let index = 0; index < rgba.length; index += 4) {
+      if (
+        rgba[index] !== chrome[index]
+        || rgba[index + 1] !== chrome[index + 1]
+        || rgba[index + 2] !== chrome[index + 2]
+      ) mismatched += 1;
+    }
     for (let y = 27; y < 92; y += 1) {
       for (let x = 10; x < 160; x += 1) {
         const offset = (y * 176 + x) * 4;
         if ((rgba[offset] | rgba[offset + 1] | rgba[offset + 2]) !== 0) titleInk += 1;
       }
     }
-    let border = 0;
-    for (const [x, y] of [[2, 100], [173, 100], [88, 2]] as Array<[number, number]>) {
-      const offset = (y * 176 + x) * 4;
-      if ((rgba[offset] | rgba[offset + 1] | rgba[offset + 2]) === 0) border += 1;
-    }
-    return { titleInk, blackBorder: border };
+    return { titleInk, mismatched };
   });
   // Wonk's recovered opening line is short ("-Тише!"): modest but genuine ink.
   expect(dialogueInk.titleInk, "the recovered title glyphs draw in-canvas").toBeGreaterThan(50);
-  expect(dialogueInk.blackBorder, "the dialogue screen fills black").toBe(3);
+  expect(dialogueInk.mismatched, "the dialogue screen composites byte-identically").toBe(0);
 
   // Fire confirms the selected option through the recovered input model:
   // n0-p0 -> n1-p1 (slot 146).
