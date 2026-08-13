@@ -531,6 +531,9 @@ mod tests {
             travel: stalker_engine::TravelState::default(),
             ending: stalker_engine::EndingState::default(),
             active_dialogue_interactive: None,
+            inventory_order: Vec::new(),
+            shop: None,
+            world_unloaded: false,
         }
     }
 
