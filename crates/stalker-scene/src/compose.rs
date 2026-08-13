@@ -184,7 +184,27 @@ pub struct AssembledLevelScene<T> {
     /// are room-enclosing boxes, so whole-level views need this map to keep
     /// one room's sky from occluding its neighbours.
     pub sky_primitives: Vec<bool>,
+    /// Per-primitive enemy identity: the index of the placed enemy record
+    /// (within its owning section's enemy list) that composed this primitive,
+    /// `None` for everything else. A live game drives per-enemy visibility
+    /// and positions through this map; the archival museum ignores it.
+    pub enemy_primitives: Vec<Option<usize>>,
+    /// Per-primitive character identity: `true` when the primitive was
+    /// composed from a type-4 interactive record's character components,
+    /// which the recovered runtime poses at a fixed animation frame rather
+    /// than looping.
+    pub character_primitives: Vec<bool>,
     pub partitions: LevelPartitions,
+}
+
+/// What placed a scene seed: an ordinary instance, a type-4 character
+/// composition, or one of the section's enemy records.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+enum SeedOrigin {
+    #[default]
+    Instance,
+    Character,
+    Enemy(usize),
 }
 
 struct LevelSceneSeed {
@@ -197,6 +217,7 @@ struct LevelSceneSeed {
     /// Placement-name sky identity (`crate::is_sky_model_name`), covering the
     /// Mascot sky models whose materials carry no Z1 marker.
     is_sky: bool,
+    origin: SeedOrigin,
 }
 
 impl LevelSceneSeed {
@@ -219,6 +240,7 @@ struct LevelInstanceDefinition<'a> {
     source_user_ids: &'a [u32],
     texture_override_user_ids: &'a [u32],
     animation_time_ms: f32,
+    origin: SeedOrigin,
 }
 
 fn append_level_model_instance<T: Clone>(
@@ -264,13 +286,21 @@ fn append_level_model_instance<T: Clone>(
         texture_override_user_ids: definition.texture_override_user_ids.to_vec(),
         animation_time_ms: definition.animation_time_ms,
         is_sky: crate::is_sky_model_name(&definition.model.name),
+        origin: definition.origin,
     });
 }
 
 /// One assembled section: its flattened scene, the texture handle for each
 /// material slot, the live-primitive map for animated sources, and the
-/// per-primitive sky identities.
-pub type AssembledLevelSection<T> = (Scene, Vec<Option<T>>, Vec<Option<LivePrimitive>>, Vec<bool>);
+/// per-primitive sky, enemy, and character identities.
+pub type AssembledLevelSection<T> = (
+    Scene,
+    Vec<Option<T>>,
+    Vec<Option<LivePrimitive>>,
+    Vec<bool>,
+    Vec<Option<usize>>,
+    Vec<bool>,
+);
 
 /// Builds one archival room from an exact build-bound placement manifest. It
 /// composes recovered source-node selections, character components, sprites,
@@ -312,6 +342,7 @@ pub fn assemble_level_section<T: Clone>(
                         source_user_ids: &component.source_user_ids,
                         texture_override_user_ids: &component.texture_override_user_ids,
                         animation_time_ms: component.animation_time_ms,
+                        origin: SeedOrigin::Character,
                     },
                 );
             }
@@ -328,13 +359,14 @@ pub fn assemble_level_section<T: Clone>(
                 source_user_ids: &instance.source_user_ids,
                 texture_override_user_ids: &instance.texture_override_user_ids,
                 animation_time_ms: instance.animation_time_ms,
+                origin: SeedOrigin::Instance,
             },
         );
     }
     // The museum shows every recovered spawn in the selected section as an
     // archival overlay. Runtime visibility still depends on viewpoint/combat
     // state, which is preserved in the manifest rather than guessed here.
-    for enemy in &section.enemies {
+    for (enemy_index, enemy) in section.enemies.iter().enumerate() {
         for component in &enemy.components {
             if !component.initially_visible {
                 continue;
@@ -350,6 +382,7 @@ pub fn assemble_level_section<T: Clone>(
                     source_user_ids: &component.source_user_ids,
                     texture_override_user_ids: &component.texture_override_user_ids,
                     animation_time_ms: component.animation_time_ms,
+                    origin: SeedOrigin::Enemy(enemy_index),
                 },
             );
         }
@@ -379,6 +412,8 @@ pub fn assemble_level_section<T: Clone>(
     };
     let mut live_primitives = Vec::with_capacity(scene.primitives.len());
     let mut sky_primitives = Vec::with_capacity(scene.primitives.len());
+    let mut enemy_primitives = Vec::with_capacity(scene.primitives.len());
+    let mut character_primitives = Vec::with_capacity(scene.primitives.len());
     for seed in &scene_seeds {
         for (source_primitive_index, primitive) in seed.scene.primitives.iter().enumerate() {
             if !seed.includes(primitive)
@@ -399,6 +434,11 @@ pub fn assemble_level_section<T: Clone>(
             // placement-name identity recovered for Mascot skies.
             sky_primitives
                 .push(seed.is_sky || seed.scene.materials[primitive.material_index].is_sky());
+            enemy_primitives.push(match seed.origin {
+                SeedOrigin::Enemy(enemy_index) => Some(enemy_index),
+                _ => None,
+            });
+            character_primitives.push(seed.origin == SeedOrigin::Character);
         }
         if let Some(duration) = seed.scene.animation_duration_ms {
             scene.animation_duration_ms = Some(
@@ -510,9 +550,18 @@ pub fn assemble_level_section<T: Clone>(
     }
     scene.recalculate_bounds()?;
     live_primitives.resize(scene.primitives.len(), None);
-    // Sprites appended above are never sky meshes.
+    // Sprites appended above are never sky meshes, enemies, or characters.
     sky_primitives.resize(scene.primitives.len(), false);
-    Ok((scene, texture_images, live_primitives, sky_primitives))
+    enemy_primitives.resize(scene.primitives.len(), None);
+    character_primitives.resize(scene.primitives.len(), false);
+    Ok((
+        scene,
+        texture_images,
+        live_primitives,
+        sky_primitives,
+        enemy_primitives,
+        character_primitives,
+    ))
 }
 
 /// Builds every section from one exact build manifest into a single GPU-ready
@@ -551,11 +600,19 @@ pub fn assemble_level_scene<T: Clone>(
     let mut texture_images = Vec::new();
     let mut live_primitives = Vec::new();
     let mut sky_primitives = Vec::new();
+    let mut enemy_primitives = Vec::new();
+    let mut character_primitives = Vec::new();
     let mut sections = Vec::with_capacity(manifest.sections.len());
 
     for manifest_section in &manifest.sections {
-        let (mut section, section_images, section_live_primitives, section_sky_primitives) =
-            assemble_level_section(manifest, manifest_section.index, assets, sprite_textures)?;
+        let (
+            mut section,
+            section_images,
+            section_live_primitives,
+            section_sky_primitives,
+            section_enemy_primitives,
+            section_character_primitives,
+        ) = assemble_level_section(manifest, manifest_section.index, assets, sprite_textures)?;
         if section.skeleton.is_some() {
             return Err(SceneError(
                 "assembled level sections must contain flattened skeletons".into(),
@@ -590,6 +647,8 @@ pub fn assemble_level_scene<T: Clone>(
         }
         live_primitives.extend(section_live_primitives);
         sky_primitives.extend(section_sky_primitives);
+        enemy_primitives.extend(section_enemy_primitives);
+        character_primitives.extend(section_character_primitives);
         sections.push(LevelSectionPartition {
             index: manifest_section.index,
             primitive_range: primitive_start..combined.primitives.len(),
@@ -607,6 +666,8 @@ pub fn assemble_level_scene<T: Clone>(
         texture_images,
         live_primitives,
         sky_primitives,
+        enemy_primitives,
+        character_primitives,
         partitions: LevelPartitions { sections },
     })
 }
@@ -650,6 +711,8 @@ pub struct AssembledExhibitScene<T> {
     pub texture_images: Vec<Option<T>>,
     pub live_primitives: Vec<Option<LivePrimitive>>,
     pub sky_primitives: Vec<bool>,
+    pub enemy_primitives: Vec<Option<usize>>,
+    pub character_primitives: Vec<bool>,
     pub partitions: LevelPartitions,
     pub levels: Vec<ExhibitLevelPartition>,
 }
@@ -739,6 +802,8 @@ pub fn compose_exhibit_scene<T: Clone>(
     let mut texture_images = Vec::new();
     let mut live_primitives = Vec::new();
     let mut sky_primitives = Vec::new();
+    let mut enemy_primitives = Vec::new();
+    let mut character_primitives = Vec::new();
     let mut flat_sections = Vec::new();
     let mut level_partitions = Vec::new();
     let mut minimum = [f32::INFINITY; 3];
@@ -754,6 +819,8 @@ pub fn compose_exhibit_scene<T: Clone>(
             texture_images: level_images,
             live_primitives: level_live,
             sky_primitives: level_sky,
+            enemy_primitives: level_enemies,
+            character_primitives: level_characters,
             partitions,
         } = assembled;
         if scene.skeleton.is_some() {
@@ -791,6 +858,8 @@ pub fn compose_exhibit_scene<T: Clone>(
         texture_images.extend(level_images);
         live_primitives.extend(level_live);
         sky_primitives.extend(level_sky);
+        enemy_primitives.extend(level_enemies);
+        character_primitives.extend(level_characters);
         combined.primitives.append(&mut scene.primitives);
         combined.materials.append(&mut scene.materials);
         combined.lights.append(&mut scene.lights);
@@ -839,6 +908,8 @@ pub fn compose_exhibit_scene<T: Clone>(
         texture_images,
         live_primitives,
         sky_primitives,
+        enemy_primitives,
+        character_primitives,
         partitions: LevelPartitions {
             sections: flat_sections,
         },
@@ -1093,6 +1164,74 @@ mod tests {
             error.to_string(),
             "initial level viewpoint has no initial section"
         );
+    }
+
+    /// Enemy records and type-4 character components tag exactly the
+    /// primitives they compose, so a live game can drive per-enemy
+    /// visibility/positions and fixed character poses without guessing at
+    /// resident ranges.
+    #[test]
+    fn enemy_and_character_primitives_are_tagged_through_scene_assembly() {
+        let mut assets = HashMap::new();
+        for key in [
+            ("m.m3g".to_owned(), String::new()),
+            ("pers.m3g".to_owned(), String::new()),
+            ("pers.m3g".to_owned(), "pbandit.png".to_owned()),
+        ] {
+            assets.insert(
+                key,
+                LevelModelAsset::<&str> {
+                    scene: Rc::new(triangle_scene(None)),
+                    texture_override_image: None,
+                    material_texture_images: vec![None],
+                },
+            );
+        }
+        let mut character = instance("pers.m3g", "");
+        character.object_type = 4;
+        character.character_components = vec![LevelCharacterComponent {
+            model: resource("pers.m3g"),
+            texture_override: None,
+            source_user_ids: Vec::new(),
+            texture_override_user_ids: Vec::new(),
+            animation_time_ms: 300.0,
+            initially_visible: true,
+        }];
+        let mut section = section(0, vec![instance("m.m3g", ""), character]);
+        section.enemies = vec![LevelPlacementEnemy {
+            transform: NodeTransform::default(),
+            components: vec![
+                LevelCharacterComponent {
+                    model: resource("pers.m3g"),
+                    texture_override: Some(resource("pbandit.png")),
+                    source_user_ids: Vec::new(),
+                    texture_override_user_ids: Vec::new(),
+                    animation_time_ms: 0.0,
+                    initially_visible: true,
+                },
+                // The accessory selects a user ID the source scene does not
+                // carry, so it contributes no primitives -- the tag walk must
+                // stay aligned regardless.
+                LevelCharacterComponent {
+                    model: resource("pers.m3g"),
+                    texture_override: None,
+                    source_user_ids: vec![22],
+                    texture_override_user_ids: Vec::new(),
+                    animation_time_ms: 0.0,
+                    initially_visible: true,
+                },
+            ],
+        }];
+        let manifest = manifest(vec![section]);
+        let assembled =
+            assemble_level_scene(&manifest, &assets, &HashMap::new()).expect("assembles");
+        assert_eq!(assembled.scene.primitives.len(), 3);
+        assert_eq!(assembled.enemy_primitives, vec![None, None, Some(0)]);
+        assert_eq!(assembled.character_primitives, vec![false, true, false]);
+        // The archival museum path is untouched: the tags ride beside the
+        // existing maps without changing them.
+        assert_eq!(assembled.sky_primitives, vec![false, false, false]);
+        assert_eq!(assembled.live_primitives.len(), 3);
     }
 
     /// Composing an exhibit shifts every placed level's node transforms and
