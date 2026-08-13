@@ -62,6 +62,7 @@ pub mod light_mode {
 
 pub mod frame;
 pub mod geometry;
+pub mod overlay;
 pub mod pipeline;
 pub mod texture;
 pub mod uniform;
@@ -75,6 +76,7 @@ pub use frame::{
     SectionLightCameras,
 };
 pub use geometry::{scene_vertices_at, Draw, SceneGeometry};
+pub use overlay::OverlayRenderer;
 pub use pipeline::{
     camera_uniform_buffer, material_uniform_buffer, BlendPipelines, DepthTexture, Jsr184Layouts,
     Jsr184Pipelines, DEPTH_FORMAT, HALF_BLEND_CONSTANT,

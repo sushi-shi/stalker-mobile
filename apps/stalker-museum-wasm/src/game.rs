@@ -26,6 +26,7 @@ use stalker_engine::{
     GameConfig, GameEvent, GameSession, InputCommand, InspectionCamera, SaveGame,
 };
 use stalker_formats::data_pack::DataPack;
+use stalker_present::driver::GamePresenter;
 use stalker_present::{world_render_bundle, GameFrame, Presentation};
 use stalker_scene::compose::LevelModelAsset;
 
@@ -38,20 +39,14 @@ pub(crate) struct GameDriver {
     session: Rc<RefCell<GameSession>>,
     pending: Rc<RefCell<Vec<InputCommand>>>,
     events: Rc<RefCell<Vec<GameEvent>>>,
-    /// Per-primitive enemy identity from the shared composition: the enemy
-    /// index within the primitive's owning section.
-    enemy_primitives: Vec<Option<usize>>,
-    /// Per-primitive type-4 character identity from the shared composition.
-    character_primitives: Vec<bool>,
-    /// Assembly-time phase offsets, so the per-frame freeze can hold each
-    /// enemy and character at its recovered pose while the world clock runs.
-    base_phase_offsets_ms: Vec<f32>,
-    /// Partition slot (position in `LevelPartitions::sections`) per primitive.
-    primitive_slots: Vec<Option<usize>>,
+    /// The shared composition-identity presenter: enemy/character maps,
+    /// assembly phase offsets, and partition slots live in `stalker-present`
+    /// so the browser and native hosts apply identical per-frame poses.
+    presenter: GamePresenter,
+    /// Per-primitive hidden flags from the last applied frame's poses.
+    hidden_primitives: Vec<bool>,
     /// The latest extracted frame; `None` until the first advanced frame.
     frame: Option<GameFrame>,
-    /// Partition slot of the frame's active section.
-    active_slot: Option<usize>,
 }
 
 impl GameDriver {
@@ -75,30 +70,13 @@ impl GameDriver {
             .unwrap_or(0.0)
     }
 
-    /// Whether a resident primitive is an enemy the current frame does not
-    /// draw: defeated past its death window, or gated behind another spawn
-    /// connection. Non-enemy primitives are never hidden here.
+    /// Whether a resident primitive is hidden this frame (an enemy the
+    /// spawn-connection gating does not draw), per the shared presenter.
     pub(crate) fn enemy_primitive_hidden(&self, primitive_index: usize) -> bool {
-        let Some(enemy_index) = self
-            .enemy_primitives
+        self.hidden_primitives
             .get(primitive_index)
             .copied()
-            .flatten()
-        else {
-            return false;
-        };
-        let Some(frame) = self.frame.as_ref() else {
-            return false;
-        };
-        if self.primitive_slots.get(primitive_index).copied().flatten() != self.active_slot {
-            // Another section's spawn: section scope already excludes it by
-            // range, and its live combat state does not exist this frame.
-            return false;
-        }
-        !frame
-            .enemies
-            .get(enemy_index)
-            .is_some_and(|enemy| enemy.visible)
+            .unwrap_or(false)
     }
 }
 
@@ -130,43 +108,22 @@ impl crate::App {
         let Some(frame) = Presentation::extract_game_frame(&snapshot) else {
             return;
         };
-        game.active_slot = self.level_partitions.as_ref().and_then(|partitions| {
-            partitions
-                .sections
-                .iter()
-                .position(|section| section.index == frame.section_index)
-        });
-        let world_time_ms = frame.animation_time_milliseconds;
-        for (index, live) in self.live_primitives.iter_mut().enumerate() {
-            let enemy = game.enemy_primitives.get(index).copied().flatten();
-            let character = game
-                .character_primitives
-                .get(index)
-                .copied()
-                .unwrap_or(false);
-            if enemy.is_none() && !character {
-                continue;
+        // One shared pose computation for both hosts (`GamePresenter`).
+        game.hidden_primitives.fill(false);
+        for pose in game.presenter.frame_poses(&frame) {
+            if let Some(slot) = game.hidden_primitives.get_mut(pose.primitive_index) {
+                *slot = pose.hidden;
             }
-            let Some(live) = live.as_mut() else {
+            let Some(live) = self
+                .live_primitives
+                .get_mut(pose.primitive_index)
+                .and_then(Option::as_mut)
+            else {
                 continue;
             };
-            // The recovered runtime poses characters at their fixed record
-            // frame and enemies through the stance/death pose clock the frame
-            // extraction derives; the composed loop is museum presentation.
-            // Source time is world time plus phase, so the phase pins it.
-            let base = game
-                .base_phase_offsets_ms
-                .get(index)
-                .copied()
-                .unwrap_or(0.0);
-            live.phase_offset_ms = base - world_time_ms;
-            if let Some(enemy_index) = enemy {
-                if game.primitive_slots.get(index).copied().flatten() == game.active_slot {
-                    if let Some(enemy) = frame.enemies.get(enemy_index) {
-                        live.placement.translation = enemy.position;
-                        live.phase_offset_ms = enemy.pose_time_ms - world_time_ms;
-                    }
-                }
+            live.phase_offset_ms = pose.phase_offset_ms;
+            if let Some(translation) = pose.translation {
+                live.placement.translation = translation;
             }
         }
         let bounds = self
@@ -592,19 +549,21 @@ impl ModernGame {
             .iter()
             .map(|live| live.as_ref().map_or(0.0, |live| live.phase_offset_ms))
             .collect();
-        let primitive_slots = assembled
-            .partitions
-            .primitive_slots(assembled.scene.primitives.len());
+        let primitive_count = assembled.scene.primitives.len();
+        let presenter = GamePresenter::new(
+            assembled.enemy_primitives,
+            assembled.character_primitives,
+            base_phase_offsets_ms,
+            &assembled.partitions,
+            primitive_count,
+        );
         let driver = GameDriver {
             session: Rc::clone(&self.session),
             pending: Rc::clone(&self.pending),
             events: Rc::clone(&self.events),
-            enemy_primitives: assembled.enemy_primitives,
-            character_primitives: assembled.character_primitives,
-            base_phase_offsets_ms,
-            primitive_slots,
+            presenter,
+            hidden_primitives: vec![false; primitive_count],
             frame: None,
-            active_slot: None,
         };
         start_scene_viewer(
             canvas,

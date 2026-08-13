@@ -625,6 +625,9 @@ pub struct LevelSceneRenderer {
     section_cameras: SectionLightCameras,
     render_scope: RenderScope,
     sky_visible: bool,
+    /// Per-primitive host override: a live game hides spawn-gated enemies
+    /// here without touching the shared visibility rules. Empty means none.
+    primitive_hidden: Vec<bool>,
 }
 
 impl LevelSceneRenderer {
@@ -749,6 +752,7 @@ impl LevelSceneRenderer {
             partitions.as_ref(),
             label,
         );
+        let primitive_hidden = vec![false; scene.primitives.len()];
         Ok(Self {
             scene,
             live_primitives,
@@ -771,11 +775,70 @@ impl LevelSceneRenderer {
             section_cameras,
             render_scope: RenderScope::Section,
             sky_visible: RenderScope::Section.default_sky_visible(),
+            primitive_hidden,
         })
     }
 
     pub fn scene(&self) -> &Scene {
         &self.scene
+    }
+
+    // ------------------------------------------------------------------
+    // Live-pose API: a game host drives placed live primitives per frame
+    // (enemy positions, recovered pose clocks, spawn gating) without owning
+    // the resident buffers.
+    // ------------------------------------------------------------------
+
+    /// How many resident primitives the scene holds (live or not).
+    pub fn primitive_count(&self) -> usize {
+        self.scene.primitives.len()
+    }
+
+    /// Whether `primitive_index` is a placed live primitive.
+    pub fn is_live_primitive(&self, primitive_index: usize) -> bool {
+        self.live_primitives
+            .get(primitive_index)
+            .is_some_and(Option::is_some)
+    }
+
+    /// Moves one live primitive's placement translation (an enemy's live
+    /// interpolated position). Returns `false` for non-live primitives.
+    pub fn set_live_translation(&mut self, primitive_index: usize, translation: [f32; 3]) -> bool {
+        match self
+            .live_primitives
+            .get_mut(primitive_index)
+            .and_then(Option::as_mut)
+        {
+            Some(live) => {
+                live.placement.translation = translation;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Pins one live primitive's source-time phase (the recovered pose
+    /// clock). Returns `false` for non-live primitives.
+    pub fn set_live_phase_offset_ms(&mut self, primitive_index: usize, phase_ms: f32) -> bool {
+        match self
+            .live_primitives
+            .get_mut(primitive_index)
+            .and_then(Option::as_mut)
+        {
+            Some(live) => {
+                live.phase_offset_ms = phase_ms;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Host-side visibility override: a hidden primitive is skipped by every
+    /// scope. Used for spawn-connection-gated enemies.
+    pub fn set_primitive_hidden(&mut self, primitive_index: usize, hidden: bool) {
+        if let Some(slot) = self.primitive_hidden.get_mut(primitive_index) {
+            *slot = hidden;
+        }
     }
 
     pub fn partitions(&self) -> Option<&LevelPartitions> {
@@ -925,14 +988,19 @@ impl LevelSceneRenderer {
                 label: "shared scene pass",
             },
             |primitive_index| {
-                scoped_primitive_visible_at(
-                    &self.scene,
-                    &self.live_primitives,
-                    &frame_scope,
-                    &self.primitive_is_sky,
-                    primitive_index,
-                    frame.animation_time_ms,
-                )
+                !self
+                    .primitive_hidden
+                    .get(primitive_index)
+                    .copied()
+                    .unwrap_or(false)
+                    && scoped_primitive_visible_at(
+                        &self.scene,
+                        &self.live_primitives,
+                        &frame_scope,
+                        &self.primitive_is_sky,
+                        primitive_index,
+                        frame.animation_time_ms,
+                    )
             },
         );
     }
