@@ -229,6 +229,12 @@ impl SectionLightCameras {
     pub fn is_empty(&self) -> bool {
         self.bind_groups.is_empty()
     }
+
+    /// How many per-section camera uniforms are resident -- one per level (or
+    /// exhibit) section. Memory accounting uses this; rendering never does.
+    pub fn len(&self) -> usize {
+        self.bind_groups.len()
+    }
 }
 
 /// The lights the shader should evaluate this frame.

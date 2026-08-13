@@ -320,7 +320,7 @@ mod tests {
                 (current - previous).abs() < 0.5,
                 "speed snapped at {position:?}: {previous} -> {current}"
             );
-            assert!(current >= 2.0 - 1e-4 && current <= 40.0 + 1e-4);
+            assert!((2.0 - 1e-4..=40.0 + 1e-4).contains(&current));
             previous = current;
         }
     }
