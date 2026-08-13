@@ -454,6 +454,52 @@ impl GameSession {
         Ok(())
     }
 
+    /// Places the loaded world at one authored section arrival viewpoint
+    /// through the exact tail of the recovered transition
+    /// (`finishSublevelConnection`): publish the destination, reset the
+    /// active-sublevel state, and leave the world in
+    /// `FINALIZE_SUBLEVEL_CONNECTION` so the next ordinary frame runs the
+    /// production loader. The counterpart of the transliteration session's
+    /// `enter_sublevel_viewpoint_for_diagnostic`; only the preceding
+    /// eligibility and camera animation are bypassed.
+    pub fn enter_section_for_diagnostic(
+        &mut self,
+        section: usize,
+        viewpoint: usize,
+    ) -> Result<(), EngineError> {
+        let map = Arc::clone(
+            self.level
+                .as_ref()
+                .ok_or_else(|| EngineError::Save("no level is loaded".into()))?
+                .map(),
+        );
+        let level_id = self
+            .level
+            .as_ref()
+            .expect("checked above")
+            .level_id()
+            .clone();
+        let Some(target) = map.sections.get(section) else {
+            return Err(EngineError::MissingSection {
+                level: level_id,
+                section,
+            });
+        };
+        if viewpoint >= target.viewpoints.len() {
+            return Err(EngineError::MissingViewpoint {
+                level: level_id,
+                section,
+                viewpoint,
+            });
+        }
+        let gameplay = self
+            .gameplay
+            .as_mut()
+            .expect("a loaded level always has gameplay");
+        gameplay.enter_section_diagnostic(&map, section, viewpoint);
+        Ok(())
+    }
+
     /// Respawns the ECS view of the loaded section: the player at the section
     /// camera plus one actor per enemy and interactive record. These entities
     /// are derived presentation views; the gameplay state owns the truth.
@@ -683,6 +729,22 @@ impl GameSession {
                         .choose(index, &mut self.dialogue_context)
                         .map_err(|error| EngineError::Dialogue(error.to_string()))?;
                     self.consume_dialogue_world_actions();
+                    // The recovered immediate-exit arms restore the previous
+                    // world mode on the advancing press itself: their final
+                    // node draws nothing, so a finished conversation whose
+                    // last node has no speech closes now rather than waiting
+                    // for a dismissal press. Terminal arms with text keep the
+                    // recovered extra press.
+                    let immediate_exit = self
+                        .dialogue
+                        .as_ref()
+                        .is_some_and(DialogueMachine::is_finished)
+                        && self
+                            .dialogue_view()?
+                            .is_some_and(|view| view.speech.is_empty());
+                    if immediate_exit {
+                        self.close_finished_dialogue();
+                    }
                     self.sync_dialogue_context();
                     self.world
                         .resource_mut::<PendingEvents>()

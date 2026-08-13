@@ -794,10 +794,12 @@ impl GameplayState {
         effects.game.push(GameEvent::PlayerDamaged { amount });
     }
 
-    /// `resolveHostileAttack()`.
+    /// `resolveHostileAttack()`, including its gate on the ending cutscene's
+    /// second phase — the camera walk to the player is safe.
     fn resolve_hostile_attack(&mut self, random: &mut JavaRandom, effects: &mut FrameEffects) {
         if !self.enemies.damage_window_active
             || self.enemies.active == -1
+            || self.ending.second_phase
             || self.player.damage_latch
         {
             return;
@@ -937,8 +939,16 @@ impl GameplayState {
 
     /// `updateEnemyVisibility()`'s data half: spawn-connection gating and the
     /// one writer of `visibleUndefeatedEnemyCount`.
-    fn update_enemy_visibility(&mut self, map: &LevelMap) {
+    ///
+    /// During the ending cutscene the original only re-enables each model's
+    /// rendering: the count was already zeroed and the visibility flags stay
+    /// stale, so no enemy blocks connections or interactions while the
+    /// tableau plays.
+    fn update_enemy_visibility(&mut self, map: &LevelMap, ending_cutscene_active: bool) {
         self.enemies.visible_undefeated = 0;
+        if ending_cutscene_active {
+            return;
+        }
         let section = self.section(map);
         for (index, enemy) in section.enemies.iter().enumerate() {
             // Java compares `spawnConnection - 1 == currentConnectionIndex`;
@@ -1424,8 +1434,12 @@ impl GameplayState {
         let count = section.enemies.len();
         // `World.enemyMovementCycleMillis` is a static: 2000 from
         // `resetForNewGame`, 500 from `beginEndingCutscene`, and never reset
-        // by a section or location load.
+        // by a section or location load. `enemyDamageWindowActive` is another
+        // untouched static: `initializeEnemyRuntime` never clears it, so a
+        // window left open by the previous section's fight stays open into
+        // the next room until its own enemy walk rewrites it.
         let movement_cycle_millis = self.enemies.movement_cycle_millis;
+        let damage_window_active = self.enemies.damage_window_active;
         self.enemies = EncounterState {
             count,
             visible: vec![false; count.max(10)],
@@ -1436,6 +1450,7 @@ impl GameplayState {
                 count.max(10)
             ],
             movement_cycle_millis,
+            damage_window_active,
             death_ends_at_millis: vec![self.simulation_time_millis as i32 + 500; count.max(10)],
             yaw_degrees: vec![0.0; count.max(10)],
             min_pitch_degrees: vec![0.0; count.max(10)],
@@ -1485,7 +1500,8 @@ impl GameplayState {
         // initializeEnemyRuntime tail-calls updateEnemyVisibility, whose last
         // line is the first updateEnemyRuntime roll — before the camera and
         // aim bounds are configured, exactly as in the original.
-        self.update_enemy_visibility(map);
+        let ending = context.flags.contains("ending-cutscene-active");
+        self.update_enemy_visibility(map, ending);
         self.update_enemy_runtime(map, context, random, effects);
 
         self.configure_camera_and_aim_bounds(map);
@@ -1838,6 +1854,23 @@ impl GameplayState {
         effects.game.push(GameEvent::SectionEntered {
             section: self.current_section,
         });
+    }
+
+    /// `finishSublevelConnection`'s exact tail for the placement diagnostic:
+    /// publish the destination section and arrival viewpoint, reset the
+    /// active-sublevel state, and leave the world finalizing so the next
+    /// ordinary frame runs the production loader.
+    pub(crate) fn enter_section_diagnostic(
+        &mut self,
+        map: &LevelMap,
+        section: usize,
+        viewpoint: usize,
+    ) {
+        self.transition.next_section = section as i8;
+        self.current_connection = viewpoint as i8;
+        self.current_section = section;
+        self.reset_active_sublevel_state(map);
+        self.mode = PlayMode::FinalizeSublevelConnection;
     }
 
     /// The kobold finale jump: `travel_to_location` without the map screen.
@@ -2323,7 +2356,8 @@ impl GameplayState {
             }
             PlayMode::Playing => {
                 self.update_sublevel_cleared(map);
-                self.update_enemy_visibility(map);
+                let ending = context.flags.contains("ending-cutscene-active");
+                self.update_enemy_visibility(map, ending);
                 self.update_enemy_runtime(map, context, random, effects);
                 self.update_active_enemy_aim_bounds();
                 self.update_nearby_connections(map);

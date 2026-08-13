@@ -46,10 +46,24 @@
 #   travel-bookkeeping  travel_to_location leaves closed/repeatable
 #                       bookkeeping for the target location to the travel
 #                       system, exactly as commitMapTravelSelection does.
+#                       Implemented: the engine's travel system performs the
+#                       departure-time bookkeeping and the LOAD_REQUESTED
+#                       jump (`GameplayState::travel_directly_to`), verified
+#                       frame-for-frame by the gameplay oracle's kobold
+#                       finale scenario.
 #   ending-binding      trigger_ending stands for `playerCount = 0` plus
 #                       the timed ENDING mode of the Ghost finale; the
 #                       profile erasure is a host concern bound to the
-#                       ending trigger.
+#                       ending trigger. Implemented: the engine arms the
+#                       5000 ms ENDING mode and emits the typed
+#                       EndingTriggered/CampaignCompleted events, verified
+#                       frame-for-frame (including the reference's
+#                       playerCount write) by the same oracle scenario.
+#
+# unlock_location/close_location write the campaign location tables the
+# engine's travel system consumes (`isMapLocationAvailable` semantics); every
+# unlock site carries its explicit `set_flag map-available` twin because
+# `unlockMapLocation` raises the map as a side effect.
 
 [[dialogues]]
 id = "wonk"
