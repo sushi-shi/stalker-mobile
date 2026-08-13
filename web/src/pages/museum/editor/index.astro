@@ -39,7 +39,7 @@ const base = import.meta.env.BASE_URL;
         <h2>Inspection</h2>
         <dl class="metadata" data-editor-room-details></dl>
         <div class="editor-preview" data-editor-preview>
-          <div class="editor-preview-heading"><strong>Live shared renderer</strong><span data-editor-renderer></span><button type="button" data-editor-scope aria-pressed="false" hidden title="Render every room of the level at once">whole level</button></div>
+          <div class="editor-preview-heading"><strong>Live shared renderer</strong><span data-editor-renderer></span><button type="button" data-editor-scope aria-pressed="false" hidden title="Render every room of the level at once">whole level</button><button type="button" data-editor-exhibit aria-pressed="false" hidden title="Fly the whole exhibit: every referenced map placed by the board arrangement">exhibit</button></div>
           <canvas data-editor-canvas aria-label="Live 3D room inspection"></canvas>
           <pre data-editor-snapshot></pre>
         </div>
@@ -101,6 +101,7 @@ const base = import.meta.env.BASE_URL;
   let previewCanvas = host.querySelector<HTMLCanvasElement>("[data-editor-canvas]")!;
   const rendererOutput = host.querySelector<HTMLElement>("[data-editor-renderer]")!;
   const scopeToggle = host.querySelector<HTMLButtonElement>("[data-editor-scope]")!;
+  const exhibitToggle = host.querySelector<HTMLButtonElement>("[data-editor-exhibit]")!;
   const jsonEditor = host.querySelector<HTMLTextAreaElement>("[data-editor-json]")!;
   const diagnostics = host.querySelector<HTMLElement>("[data-editor-diagnostics]")!;
   const idInput = host.querySelector<HTMLInputElement>("[data-editor-id]")!;
@@ -114,6 +115,7 @@ const base = import.meta.env.BASE_URL;
   let jarBytes: Uint8Array | null = null;
   let inspection: any;
   let viewer: any;
+  let exhibitViewer: any;
   let board: Board | null = null;
   let layout: LayoutDocument | null = null;
   let selectedSection: number | null = null;
@@ -146,6 +148,9 @@ const base = import.meta.env.BASE_URL;
     jsonEditor.value = JSON.stringify(layout, null, 2);
     undoButton.disabled = past.length === 0;
     redoButton.disabled = future.length === 0;
+    // The cross-map exhibit preview only makes sense once the document
+    // arranges rooms from more than one map.
+    exhibitToggle.hidden = new Set(layout.rooms.map((room) => room.room.level)).size < 2;
     renderBoard();
   };
   const roomPosition = (section: number): [number, number] => {
@@ -287,6 +292,49 @@ const base = import.meta.env.BASE_URL;
       (window as typeof window & { __stalkerEditorViewer?: unknown }).__stalkerEditorViewer = viewer;
     }
   };
+  const replacePreviewCanvas = () => {
+    const replacement = previewCanvas.cloneNode(false) as HTMLCanvasElement;
+    delete replacement.dataset.renderReady;
+    delete replacement.dataset.exhibitReady;
+    previewCanvas.replaceWith(replacement);
+    previewCanvas = replacement;
+  };
+  const startExhibitPreview = async () => {
+    if (!layout || !inspection) return;
+    setStatus("Assembling cross-map exhibit scene…");
+    // Placement, level assembly, and rendering all happen in shared Rust;
+    // the page only decodes the PNG names the bundle lists.
+    const layoutBytes = new TextEncoder().encode(JSON.stringify(layout));
+    const info = JSON.parse(inspection.exhibit_bundle_json(layoutBytes)) as {
+      world_per_board_unit: number;
+      levels: Array<{ level: string; root_offset: [number, number, number]; sections: number }>;
+      texture_names: string[];
+    };
+    const images = await Promise.all(info.texture_names.map(decodeArchiveImage));
+    if (viewer) { viewer.stop(); viewer = null; }
+    replacePreviewCanvas();
+    exhibitViewer = await inspection.start_exhibit_viewer(previewCanvas, layoutBytes, info.texture_names, images);
+    previewCanvas.dataset.renderReady = "true";
+    previewCanvas.dataset.exhibitReady = "true";
+    rendererOutput.textContent = exhibitViewer.renderer_backend();
+    scopeToggle.hidden = true;
+    exhibitToggle.setAttribute("aria-pressed", "true");
+    const report = JSON.parse(exhibitViewer.resident_buffer_report_json());
+    setStatus(`Exhibit preview: ${exhibitViewer.exhibit_level_count()} maps, ${report.primitives} primitives resident.`);
+    if (new URL(window.location.href).searchParams.get("test") === "1") {
+      (window as typeof window & { __stalkerExhibitViewer?: unknown }).__stalkerExhibitViewer = exhibitViewer;
+    }
+  };
+  const exitExhibitPreview = async () => {
+    if (!exhibitViewer) return;
+    exhibitViewer.stop();
+    exhibitViewer = null;
+    delete (window as typeof window & { __stalkerExhibitViewer?: unknown }).__stalkerExhibitViewer;
+    exhibitToggle.setAttribute("aria-pressed", "false");
+    replacePreviewCanvas();
+    await startLiveViewer();
+    setStatus("Back to the per-level live preview.");
+  };
   const generateRoomThumbnails = async (restoreSection: number) => {
     roomThumbnails.clear();
     // Board thumbnails frame each room from outside, where its recovered sky
@@ -317,11 +365,15 @@ const base = import.meta.env.BASE_URL;
     if (!jarBytes) return;
     setStatus(`Loading ${levelSelect.value}…`);
     try {
-      if (viewer) {
+      if (exhibitViewer) {
+        exhibitViewer.stop();
+        exhibitViewer = null;
+        delete (window as typeof window & { __stalkerExhibitViewer?: unknown }).__stalkerExhibitViewer;
+        exhibitToggle.setAttribute("aria-pressed", "false");
+        replacePreviewCanvas();
+      } else if (viewer) {
         viewer.stop();
-        const replacement = previewCanvas.cloneNode(false) as HTMLCanvasElement;
-        previewCanvas.replaceWith(replacement);
-        previewCanvas = replacement;
+        replacePreviewCanvas();
       }
       inspection = new wasm.ModernInspection(jarBytes, levelSelect.value);
       viewer = null;
@@ -347,6 +399,14 @@ const base = import.meta.env.BASE_URL;
       } else if (!layout.rooms.some((room) => room.room.level === board!.level)) {
         past.push(clone(layout));
         future = [];
+        // Seed the newly imported map to the right of the existing board so
+        // maps land side by side instead of stacked; the author rearranges
+        // freely afterwards. World placement is derived from these positions
+        // in shared Rust (exhibit_world_layout), never here.
+        const existingMaxX = Math.max(...layout.rooms.map((room) => room.board_position[0]));
+        const importedMinX = Math.min(...importedRooms.map((room) => room.board_position[0]));
+        const shift = existingMaxX + 250 - importedMinX;
+        for (const room of importedRooms) room.board_position[0] += shift;
         layout.rooms.push(...importedRooms);
       }
       selectedSection = null;
@@ -387,6 +447,14 @@ const base = import.meta.env.BASE_URL;
     // in-scene camera controls remain live for closer inspection.
     if (level) viewer.reset_camera();
     scopeToggle.setAttribute("aria-pressed", String(level));
+  });
+  exhibitToggle.addEventListener("click", async () => {
+    try {
+      if (exhibitViewer) await exitExhibitPreview();
+      else await startExhibitPreview();
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error), true);
+    }
   });
   host.querySelector("[data-editor-fit]")!.addEventListener("click", fitBoard);
   undoButton.addEventListener("click", () => {
