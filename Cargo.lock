@@ -2877,6 +2877,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "stalker-gameplay-oracle"
+version = "0.1.0"
+dependencies = [
+ "stalker-content",
+ "stalker-engine",
+ "stalker-game-xlat",
+ "stalker-linux",
+ "stalker-scene",
+]
+
+[[package]]
 name = "stalker-gpu"
 version = "0.1.0"
 dependencies = [

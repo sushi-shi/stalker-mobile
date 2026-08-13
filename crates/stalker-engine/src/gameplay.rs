@@ -55,7 +55,10 @@ impl PlayMode {
     fn world_updates(self) -> bool {
         matches!(
             self,
-            Self::Playing | Self::SublevelConnection | Self::FinalizeSublevelConnection | Self::Death
+            Self::Playing
+                | Self::SublevelConnection
+                | Self::FinalizeSublevelConnection
+                | Self::Death
         )
     }
 }
@@ -254,6 +257,10 @@ pub struct GameplayState {
     pub mode: PlayMode,
     pub timed_mode_deadline_millis: i32,
     pub simulation_time_millis: i64,
+    /// `World.lastWallClockMillis`: updated only when `updateClocks` runs, so
+    /// time skipped by the load modes' early return is recovered (up to the
+    /// 250 ms clamp) on the next simulated frame.
+    pub last_wall_clock_millis: i64,
     pub frame_delta_millis: i32,
     pub current_section: usize,
     pub current_connection: i8,
@@ -394,6 +401,7 @@ impl GameplayState {
             mode: PlayMode::Playing,
             timed_mode_deadline_millis: 0,
             simulation_time_millis: 0,
+            last_wall_clock_millis: 0,
             frame_delta_millis: 0,
             current_section: map.initial_section_index.unwrap_or(0),
             current_connection: map.initial_viewpoint_index.unwrap_or(0) as i8,
@@ -492,13 +500,7 @@ impl GameplayState {
             // Quest items fill the five-slot tail and are silently dropped
             // when it is full.
             let quest_count: i32 = (item_id::QUEST_ITEM_127..=item_id::QUEST_ITEM_129)
-                .map(|id| {
-                    context
-                        .inventory
-                        .get(&typed_item(id))
-                        .copied()
-                        .unwrap_or(0) as i32
-                })
+                .map(|id| context.inventory.get(&typed_item(id)).copied().unwrap_or(0) as i32)
                 .sum();
             if quest_count < 5 {
                 add_item_count(context, raw);
@@ -664,7 +666,9 @@ impl GameplayState {
         if !self.radiation_damage_active {
             effects.sound("rifle-fire");
         }
-        effects.host.push(HostCommand::Vibrate { milliseconds: 100 });
+        effects
+            .host
+            .push(HostCommand::Vibrate { milliseconds: 100 });
         effects.game.push(GameEvent::PlayerDamaged { amount });
     }
 
@@ -742,9 +746,7 @@ impl GameplayState {
             let total = attribute(context, "experience").wrapping_add(experience);
             set_attribute(context, "experience", total);
         }
-        effects
-            .game
-            .push(GameEvent::EnemyDefeated { enemy: slot });
+        effects.game.push(GameEvent::EnemyDefeated { enemy: slot });
         if self.enemies.count as i32 - self.enemies.defeated_count as i32 == 0 {
             self.award_level_completion_items(context, effects);
         }
@@ -903,8 +905,7 @@ impl GameplayState {
                 self.simulation_time_millis as i32 + self.enemies.movement_cycle_millis;
         }
 
-        if self.enemies.active != -1
-            && !self.defeated[section_index][self.enemies.active as usize]
+        if self.enemies.active != -1 && !self.defeated[section_index][self.enemies.active as usize]
         {
             let active = self.enemies.active;
             let stance = self.enemies.direction[active as usize];
@@ -1006,7 +1007,8 @@ impl GameplayState {
                         / 300.0);
                 let divisor = if self.aim.uses_low_target { 4 } else { 2 };
                 let target_pitch = self.enemies.max_pitch_degrees[index]
-                    - ((self.enemies.max_pitch_degrees[index] - self.enemies.min_pitch_degrees[index])
+                    - ((self.enemies.max_pitch_degrees[index]
+                        - self.enemies.min_pitch_degrees[index])
                         / divisor as f32);
                 self.aim.pitch_degrees = self.aim.snap_start_pitch_degrees
                     + (((target_pitch - self.aim.snap_start_pitch_degrees) * elapsed as f32)
@@ -1128,7 +1130,24 @@ impl GameplayState {
         }
         if trigger <= trigger_code::SPEAKER_RANGE_LAST {
             if (trigger_code::SPEAKER_FIRST..=trigger_code::SPEAKER_LAST).contains(&trigger) {
-                effects.begin_dialogue_speaker = Some(trigger);
+                // `beginDialogue` enters DIALOGUE mode synchronously inside
+                // `GameState.update`, freezing this frame's world clock; an
+                // exhausted phase (-1) opens nothing.
+                let phase = stalker_content::n70_dialogue_bindings()
+                    .iter()
+                    .find(|binding| binding.speaker_id == trigger)
+                    .map(|binding| {
+                        stalker_content::DialogueId::new(binding.id.clone())
+                            .ok()
+                            .and_then(|id| context.dialogue_phases.get(&id).copied())
+                            .unwrap_or(binding.initial_phase)
+                    });
+                if let Some(phase) = phase {
+                    if phase >= 0 {
+                        self.mode = PlayMode::Dialogue;
+                        effects.begin_dialogue_speaker = Some(trigger);
+                    }
+                }
             }
             return;
         }
@@ -1203,11 +1222,7 @@ impl GameplayState {
 
     /// `animateSublevelConnection`'s completion test plus
     /// `finishSublevelConnection()` and `resetActiveSublevelState()`.
-    fn advance_sublevel_connection(
-        &mut self,
-        map: &LevelMap,
-        effects: &mut FrameEffects,
-    ) {
+    fn advance_sublevel_connection(&mut self, map: &LevelMap, effects: &mut FrameEffects) {
         let elapsed = self.simulation_time_millis as i32 - self.transition.started_at_millis;
         if elapsed <= 500 {
             return;
@@ -1244,8 +1259,12 @@ impl GameplayState {
             .map(|viewpoint| viewpoint.transition_kind == 0)
             .collect();
         self.connections.inside_aim = vec![false; section.viewpoints.len().max(5)];
-        self.interactives.inside_aim =
-            vec![false; self.interactive_trigger_codes[self.current_section].len().max(10)];
+        self.interactives.inside_aim = vec![
+            false;
+            self.interactive_trigger_codes[self.current_section]
+                .len()
+                .max(10)
+        ];
         self.enemies.inside_aim = vec![false; 10];
         self.enemies.dying = -1;
     }
@@ -1269,7 +1288,8 @@ impl GameplayState {
             inside_aim: vec![false; count.max(10)],
             direction: vec![2; count.max(10)],
             cycle_ends_at_millis: vec![
-                self.simulation_time_millis as i32 + ENEMY_MOVEMENT_CYCLE_MILLIS;
+                self.simulation_time_millis as i32
+                    + ENEMY_MOVEMENT_CYCLE_MILLIS;
                 count.max(10)
             ],
             death_ends_at_millis: vec![self.simulation_time_millis as i32 + 500; count.max(10)],
@@ -1358,10 +1378,7 @@ impl GameplayState {
         let anchor = section.anchor;
         // The probe ray points ten units toward negative Z from the camera,
         // so its difference vector is exactly [0, -10].
-        let sign = orientation_sign(
-            [0.0, -10.0],
-            [anchor[0] - camera[0], anchor[2] - camera[2]],
-        );
+        let sign = orientation_sign([0.0, -10.0], [anchor[0] - camera[0], anchor[2] - camera[2]]);
         let facing = section_facing_yaw(camera, anchor);
         self.base_camera_yaw_degrees = sign as i32 * (facing as i32);
 
@@ -1384,7 +1401,12 @@ impl GameplayState {
         let eye_height = camera[1] - 1.6;
         self.aim.uses_low_target = stance == 0 || stance == 4;
         let ground = record.position[1];
-        let high_target_y = ground + if self.aim.uses_low_target { 1.099_999_9 } else { 1.8 };
+        let high_target_y = ground
+            + if self.aim.uses_low_target {
+                1.099_999_9
+            } else {
+                1.8
+            };
         let low_target_y = if self.aim.uses_low_target {
             ground
         } else {
@@ -1403,9 +1425,8 @@ impl GameplayState {
             _ => (0.0, 0.0),
         };
         let index = enemy_index as usize;
-        let yaw = angle_between_2d_rays(
-            camera[0], camera[2], spawn_x, spawn_z, anchor[0], anchor[2],
-        );
+        let yaw =
+            angle_between_2d_rays(camera[0], camera[2], spawn_x, spawn_z, anchor[0], anchor[2]);
         let sign = orientation_sign(
             [anchor[0] - camera[0], anchor[2] - camera[2]],
             [spawn_x - camera[0], spawn_z - camera[2]],
@@ -1547,10 +1568,10 @@ impl GameplayState {
     // The per-frame pipeline, in GameplayScreen.updateAndRenderFrame order.
     // ------------------------------------------------------------------
 
-    /// One faithful frame. `elapsed` is the already-clamped wall delta.
-    /// Dialogue mode input is handled by the session (the dialogue machine
-    /// lives there); this method freezes the world clock during it exactly as
-    /// the original's mode list does.
+    /// One faithful frame at wall-clock time `now_milliseconds`. Dialogue
+    /// mode input is handled by the session (the dialogue machine lives
+    /// there); this method freezes the world clock during it exactly as the
+    /// original's mode list does.
     #[allow(clippy::too_many_arguments)]
     pub fn frame(
         &mut self,
@@ -1558,7 +1579,7 @@ impl GameplayState {
         context: &mut DialogueContext,
         random: &mut JavaRandom,
         input: &FrameInput,
-        elapsed_milliseconds: u32,
+        now_milliseconds: i64,
         paused: bool,
         effects: &mut FrameEffects,
     ) {
@@ -1593,13 +1614,20 @@ impl GameplayState {
             self.resolve_hostile_attack(random, effects);
         }
 
-        // World.updateWorld for the mode selected *before* the update.
+        // World.updateWorld for the mode selected *before* the update. The
+        // three load modes take the early return: `advanceWorldMode` only,
+        // no clock update and no timed-mode expiry.
         let frame_mode = self.mode;
-        if frame_mode.world_updates() {
+        if frame_mode == PlayMode::FinalizeSublevelConnection {
+            self.advance_world_mode(map, context, random, effects);
+        } else if frame_mode.world_updates() {
             // updateClocks.
-            self.frame_delta_millis = elapsed_milliseconds as i32;
+            self.frame_delta_millis = 250
+                .min(now_milliseconds.wrapping_sub(self.last_wall_clock_millis) as i32)
+                .max(0);
+            self.last_wall_clock_millis = now_milliseconds;
             if !paused {
-                self.simulation_time_millis += elapsed_milliseconds as i64;
+                self.simulation_time_millis += i64::from(self.frame_delta_millis);
             }
             self.advance_world_mode(map, context, random, effects);
             self.expire_timed_world_mode(effects);
@@ -1678,7 +1706,9 @@ impl GameplayState {
     /// current connection's stored bound columns.
     fn clamp_aim_yaw(&self, map: &LevelMap, yaw: f32) -> f32 {
         let section = self.section(map);
-        let Some(viewpoint) = section.viewpoints.get(self.current_connection.max(0) as usize)
+        let Some(viewpoint) = section
+            .viewpoints
+            .get(self.current_connection.max(0) as usize)
         else {
             return yaw;
         };

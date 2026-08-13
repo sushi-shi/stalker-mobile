@@ -336,9 +336,28 @@ impl GameSession {
         self.level.as_ref()
     }
 
+    /// Re-seeds the one deterministic random stream (`new Random(seed)`
+    /// semantics), for differential traces that pin the generator at a frame
+    /// boundary exactly as the transliteration harness does.
+    pub fn seed_random(&mut self, seed: i64) {
+        self.world.resource_mut::<RandomState>().0 = JavaRandom::new(seed);
+    }
+
     /// The faithful gameplay state, if a level is loaded.
     pub fn gameplay(&self) -> Option<&GameplayState> {
         self.gameplay.as_ref()
+    }
+
+    /// Read-only view of the live campaign context (flags, item counts,
+    /// money, attributes, dialogue phases) that dialogue and gameplay share.
+    pub fn campaign(&self) -> &DialogueContext {
+        &self.dialogue_context
+    }
+
+    /// The raw 48-bit state of the deterministic random stream, for
+    /// differential traces.
+    pub fn random_state(&self) -> u64 {
+        self.world.resource::<RandomState>().0.state()
     }
 
     /// Grants an item through the recovered `addInventoryItem` rules.
@@ -467,9 +486,12 @@ impl GameSession {
             maximum: gameplay.player.maximum_health,
         };
         let enemy_positions = gameplay.enemies.current_positions.clone();
-        let mut query = self
-            .world
-            .query::<(&StableEntity, &Actor, &mut WorldTransform, Option<&mut Health>)>();
+        let mut query = self.world.query::<(
+            &StableEntity,
+            &Actor,
+            &mut WorldTransform,
+            Option<&mut Health>,
+        )>();
         for (id, actor, mut transform, health) in query.iter_mut(&mut self.world) {
             match actor.0 {
                 ActorKind::Player => {
@@ -479,11 +501,10 @@ impl GameSession {
                     }
                 }
                 ActorKind::Enemy => {
-                    if let Some(index) = id
-                        .0
-                        .as_str()
-                        .strip_prefix("enemy-")
-                        .and_then(|digits| digits.parse::<usize>().ok())
+                    if let Some(index) =
+                        id.0.as_str()
+                            .strip_prefix("enemy-")
+                            .and_then(|digits| digits.parse::<usize>().ok())
                     {
                         if let Some(position) = enemy_positions.get(index) {
                             transform.position = *position;
@@ -536,7 +557,7 @@ impl GameSession {
         };
 
         if self.gameplay.is_some() {
-            self.advance_gameplay(elapsed, commands)?;
+            self.advance_gameplay(commands)?;
         } else {
             self.world.resource_mut::<PendingInput>().0 = commands;
             for stage in FAITHFUL_STAGE_ORDER {
@@ -553,11 +574,7 @@ impl GameSession {
 
     /// One faithful frame over the loaded level, in the original
     /// `GameplayScreen.updateAndRenderFrame` order.
-    fn advance_gameplay(
-        &mut self,
-        elapsed: u32,
-        commands: Vec<InputCommand>,
-    ) -> Result<(), EngineError> {
+    fn advance_gameplay(&mut self, commands: Vec<InputCommand>) -> Result<(), EngineError> {
         let mut input = FrameInput::default();
         let mut pause = None;
         for command in commands {
@@ -631,13 +648,14 @@ impl GameSession {
                 .gameplay
                 .as_mut()
                 .expect("advance_gameplay is gated on gameplay");
+            let now_milliseconds = self.world.resource::<ClockState>().now_milliseconds;
             let mut random = self.world.resource_mut::<RandomState>();
             gameplay.frame(
                 &map,
                 &mut self.dialogue_context,
                 &mut random.0,
                 &input,
-                elapsed,
+                now_milliseconds as i64,
                 paused,
                 &mut effects,
             );

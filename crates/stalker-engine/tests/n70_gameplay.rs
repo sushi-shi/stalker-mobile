@@ -25,8 +25,7 @@ fn play_and_inspection_share_one_level_construction() {
         return;
     };
     for level_id in content.level_ids().cloned().collect::<Vec<_>>() {
-        let inspection =
-            InspectionSession::open_level(Arc::clone(&content), &level_id).unwrap();
+        let inspection = InspectionSession::open_level(Arc::clone(&content), &level_id).unwrap();
         let mut game = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
         game.load_level(&level_id).unwrap();
         let played = game.level_world().expect("load_level builds the world");
@@ -99,7 +98,9 @@ fn l0_new_game_baseline_and_deterministic_frames() {
     // The complete gameplay world round-trips through the save path.
     let bytes = game.save().to_bytes().unwrap();
     let mut restored = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
-    restored.restore(SaveGame::from_bytes(&bytes).unwrap()).unwrap();
+    restored
+        .restore(SaveGame::from_bytes(&bytes).unwrap())
+        .unwrap();
     let reloaded = restored.snapshot();
     assert_eq!(reloaded.gameplay, ours.gameplay);
     assert_eq!(reloaded.level, ours.level);

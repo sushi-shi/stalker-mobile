@@ -1,0 +1,17 @@
+# Test-only crate: the modern production crates must never list the
+# transliteration in their manifests (tools/tests/test_modern_runtime_boundaries.py),
+# so the differential gameplay oracle that needs BOTH sides lives here beside
+# the dialogue oracle.
+
+[package]
+name = "stalker-gameplay-oracle"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dev-dependencies]
+stalker-content = { path = "../../../crates/stalker-content" }
+stalker-engine = { path = "../../../crates/stalker-engine" }
+stalker-game-xlat = { path = "../../crates/stalker-game-xlat" }
+stalker-linux = { path = "../../apps/stalker-xlat-runner" }
+stalker-scene = { path = "../../../crates/stalker-scene" }
