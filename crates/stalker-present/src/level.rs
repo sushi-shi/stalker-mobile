@@ -1,0 +1,385 @@
+//! Level render-bundle extraction and shared inspection-runtime seeding.
+//!
+//! [`level_render_bundle`] turns an open [`InspectionSession`] into the exact
+//! renderer-neutral placement manifest, archive asset list, and sprite-texture
+//! list a frontend needs to assemble the level -- the museum serializes it to
+//! the browser, the native host consumes it directly. The character and enemy
+//! composition rules in here are recovered M3G behavior (`z.b`'s shared
+//! `pers.m3g` component group and the archetype accessory table) and must stay
+//! identical across frontends.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use stalker_content::ContentDatabase;
+use stalker_engine::{
+    InspectionCamera, InspectionRuntime, InspectionRuntimeError, InspectionSection,
+    InspectionSession,
+};
+use stalker_scene::compose::{
+    LevelCharacterComponent, LevelPartitions, LevelPlacementEnemy, LevelPlacementInstance,
+    LevelPlacementManifest, LevelPlacementResource, LevelPlacementSection, LevelPlacementViewpoint,
+};
+use stalker_scene::{Bounds, LevelRuntimeProfile};
+
+use crate::camera::{profile_up_axis, Camera};
+
+/// Everything a frontend must load to assemble one recovered level: the
+/// placement manifest plus the archive names of every referenced model,
+/// texture, and sprite sheet. Field names are a serialization contract with
+/// the museum editor page.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LevelRenderBundle {
+    pub manifest: LevelPlacementManifest,
+    pub assets: Vec<LevelRenderAsset>,
+    pub sprite_textures: Vec<String>,
+}
+
+/// One model/override-texture pair to load, with the archive texture name of
+/// each of the model's own materials in material order.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LevelRenderAsset {
+    pub model: String,
+    pub texture: Option<String>,
+    pub format: String,
+    pub material_textures: Vec<Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LevelBundleError(String);
+
+impl fmt::Display for LevelBundleError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for LevelBundleError {}
+
+type AssetKeys = BTreeMap<(String, Option<String>), ()>;
+
+fn placement_resource(name: &str) -> LevelPlacementResource {
+    LevelPlacementResource {
+        name: name.to_owned(),
+        sha256: (!name.is_empty()).then(|| name.to_owned()),
+    }
+}
+
+fn render_asset(
+    content: &ContentDatabase,
+    model: String,
+    texture: Option<String>,
+) -> Result<LevelRenderAsset, LevelBundleError> {
+    let bytes = content
+        .asset(&model)
+        .ok_or_else(|| LevelBundleError(format!("archive model {model} is absent")))?
+        .bytes();
+    let (format, scene) = if model.ends_with(".z1") {
+        ("z1", stalker_scene::from_z1(bytes))
+    } else if model.ends_with(".m3g") {
+        ("m3g", stalker_scene::from_m3g(bytes))
+    } else {
+        return Err(LevelBundleError(format!(
+            "archive model {model} has an unsupported format"
+        )));
+    };
+    let scene = scene.map_err(|error| LevelBundleError(error.to_string()))?;
+    Ok(LevelRenderAsset {
+        model,
+        texture,
+        format: format.to_owned(),
+        material_textures: scene
+            .materials
+            .iter()
+            .map(|material| {
+                material
+                    .texture
+                    .as_ref()
+                    .filter(|name| content.asset(name).is_some())
+                    .cloned()
+            })
+            .collect(),
+    })
+}
+
+fn character_component(
+    model: &str,
+    texture: Option<&str>,
+    source_user_ids: Vec<u32>,
+    texture_override_user_ids: Vec<u32>,
+    animation_time_ms: f32,
+    asset_keys: &mut AssetKeys,
+) -> LevelCharacterComponent {
+    asset_keys.insert((model.to_owned(), texture.map(ToOwned::to_owned)), ());
+    LevelCharacterComponent {
+        model: placement_resource(model),
+        texture_override: texture.map(placement_resource),
+        source_user_ids,
+        texture_override_user_ids,
+        animation_time_ms,
+        initially_visible: true,
+    }
+}
+
+/// Composes the shared `pers.m3g` character group for a type-4 interactive
+/// record: the twelve body nodes plus an optional accessory node, both posed
+/// at the record's animation code frame.
+fn special_character_components(
+    model: &str,
+    texture: Option<&str>,
+    accessory: i8,
+    animation_code: i8,
+    asset_keys: &mut AssetKeys,
+) -> Result<Vec<LevelCharacterComponent>, LevelBundleError> {
+    let animation_code = u8::try_from(animation_code)
+        .map_err(|_| LevelBundleError("negative M3G character animation code".into()))?;
+    let body_ids = (1..=12).collect::<Vec<_>>();
+    let mut components = vec![character_component(
+        model,
+        texture,
+        body_ids.clone(),
+        body_ids,
+        f32::from(animation_code) * 100.0,
+        asset_keys,
+    )];
+    if accessory > 0 {
+        components.push(character_component(
+            model,
+            None,
+            vec![accessory as u32],
+            Vec::new(),
+            f32::from(animation_code) * 100.0,
+            asset_keys,
+        ));
+    }
+    Ok(components)
+}
+
+/// The recovered enemy archetype table: body texture plus accessory user ID.
+fn enemy_components(
+    archetype: i8,
+    asset_keys: &mut AssetKeys,
+) -> Result<Vec<LevelCharacterComponent>, LevelBundleError> {
+    let texture = match archetype {
+        0..=3 => "pbandit.png",
+        4..=6 => "pkiller.png",
+        7..=9 => "pstalker.png",
+        10..=12 => "psoldier.png",
+        _ => return Err(LevelBundleError("unsupported M3G enemy archetype".into())),
+    };
+    let accessory = match archetype {
+        0 => 22,
+        1..=3 => archetype + 21,
+        4..=6 => archetype + 18,
+        7..=9 => archetype + 15,
+        10..=12 => archetype + 12,
+        _ => unreachable!(),
+    } as u32;
+    let body_ids = (1..=12).collect::<Vec<_>>();
+    Ok(vec![
+        character_component(
+            "pers.m3g",
+            Some(texture),
+            body_ids.clone(),
+            body_ids,
+            0.0,
+            asset_keys,
+        ),
+        character_component(
+            "pers.m3g",
+            None,
+            vec![accessory],
+            Vec::new(),
+            0.0,
+            asset_keys,
+        ),
+    ])
+}
+
+/// Renderer-neutral placement data and exact archive asset names for a level
+/// viewer. The frontend only decodes the named texture bytes; all placement,
+/// camera, and room state remains here in Rust.
+pub fn level_render_bundle(
+    session: &InspectionSession,
+    profile: LevelRuntimeProfile,
+) -> Result<LevelRenderBundle, LevelBundleError> {
+    let level = session.level_map();
+    let content = session.content();
+    let graph = level
+        .placement_graph(profile)
+        .map_err(|error| LevelBundleError(error.to_string()))?;
+    let mut asset_keys = AssetKeys::new();
+    let mut sprite_textures = BTreeMap::<String, ()>::new();
+    let sections = graph
+        .sections
+        .into_iter()
+        .map(|placement_section| {
+            let source = level.sections.get(placement_section.index).ok_or_else(|| {
+                LevelBundleError(format!(
+                    "level section {} is absent",
+                    placement_section.index
+                ))
+            })?;
+            let instances = placement_section
+                .instances
+                .into_iter()
+                .map(|instance| {
+                    let model = (!instance.model.is_empty() && instance.model != "*")
+                        .then_some(instance.model.clone());
+                    let texture = (!instance.texture.is_empty() && instance.texture != "null.png")
+                        .then_some(instance.texture.clone())
+                        .filter(|name| content.asset(name).is_some());
+                    if instance.object_type == 1 {
+                        if let Some(texture) = texture.as_ref() {
+                            sprite_textures.insert(texture.clone(), ());
+                        }
+                    } else if let Some(model) = model.as_ref() {
+                        asset_keys.insert((model.clone(), texture.clone()), ());
+                    }
+                    let character_components = if instance.object_type == 4 {
+                        special_character_components(
+                            model.as_deref().unwrap_or("pers.m3g"),
+                            texture.as_deref(),
+                            instance.render_mode,
+                            instance.flags,
+                            &mut asset_keys,
+                        )?
+                    } else {
+                        Vec::new()
+                    };
+                    Ok(LevelPlacementInstance {
+                        object_type: instance.object_type,
+                        render_mode: instance.render_mode,
+                        flags: instance.flags,
+                        model: placement_resource(model.as_deref().unwrap_or("")),
+                        texture: placement_resource(texture.as_deref().unwrap_or("")),
+                        source_user_ids: if instance.object_type == 3 {
+                            vec![u32::try_from(instance.flags).map_err(|_| {
+                                LevelBundleError("M3G mesh object has a negative user ID".into())
+                            })?]
+                        } else {
+                            Vec::new()
+                        },
+                        texture_override_user_ids: Vec::new(),
+                        sprite: instance.sprite,
+                        animation_time_ms: 0.0,
+                        character_components,
+                        transform: instance.transform,
+                    })
+                })
+                .collect::<Result<Vec<_>, LevelBundleError>>()?;
+            let enemies = source
+                .enemies
+                .iter()
+                .map(|enemy| {
+                    let components = enemy_components(enemy.archetype, &mut asset_keys)?;
+                    Ok(LevelPlacementEnemy {
+                        transform: enemy.placement_transform(profile),
+                        components,
+                    })
+                })
+                .collect::<Result<Vec<_>, LevelBundleError>>()?;
+            let viewpoints = source
+                .viewpoints
+                .iter()
+                .enumerate()
+                .map(|(index, _)| {
+                    source
+                        .viewpoint_camera_pose(profile, index)
+                        .map(|camera| LevelPlacementViewpoint { index, camera })
+                        .ok_or_else(|| {
+                            LevelBundleError(format!(
+                                "level section {} viewpoint {index} has no camera pose",
+                                source.index
+                            ))
+                        })
+                })
+                .collect::<Result<Vec<_>, LevelBundleError>>()?;
+            Ok(LevelPlacementSection {
+                index: source.index,
+                ambient_light_color: source.ambient_light_color,
+                ambient_light_intensity: source.ambient_light_intensity,
+                background_color: source.background_color,
+                viewpoints,
+                instances,
+                enemies,
+            })
+        })
+        .collect::<Result<Vec<_>, LevelBundleError>>()?;
+    let assets = asset_keys
+        .into_keys()
+        .map(|(model, texture)| render_asset(content, model, texture))
+        .collect::<Result<Vec<_>, LevelBundleError>>()?;
+    Ok(LevelRenderBundle {
+        manifest: LevelPlacementManifest {
+            runtime_profile: profile,
+            initial_section_index: level.initial_section_index,
+            initial_viewpoint_index: level.initial_viewpoint_index,
+            sections,
+        },
+        assets,
+        sprite_textures: sprite_textures.into_keys().collect(),
+    })
+}
+
+/// Seeds the shared [`InspectionSection`] list for an assembled level: each
+/// room's default camera is the shared orbit framing of its assembled bounds,
+/// and each viewpoint enters at its recovered position and initial yaw.
+pub fn level_inspection_sections(
+    manifest: &LevelPlacementManifest,
+    partitions: &LevelPartitions,
+) -> Vec<InspectionSection> {
+    let up = profile_up_axis(manifest.runtime_profile);
+    manifest
+        .sections
+        .iter()
+        .map(|section| {
+            let bounds = partitions
+                .section(section.index)
+                .map(|partition| partition.bounds)
+                .unwrap_or(Bounds {
+                    minimum: [0.0; 3],
+                    maximum: [0.0; 3],
+                    center: [0.0; 3],
+                    radius: 1.0,
+                });
+            InspectionSection {
+                index: section.index,
+                default_camera: Camera::new(bounds, up).inspection_pose(),
+                viewpoints: section
+                    .viewpoints
+                    .iter()
+                    .map(|viewpoint| {
+                        (
+                            viewpoint.index,
+                            InspectionCamera {
+                                position: viewpoint.camera.position,
+                                yaw_degrees: viewpoint.camera.yaw_degrees,
+                                pitch_degrees: 0.0,
+                                free_flight: false,
+                            },
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>(),
+            }
+        })
+        .collect()
+}
+
+/// Builds the single shared navigation owner for an assembled level, entering
+/// the manifest's initial viewpoint when the caller starts in its section.
+pub fn level_inspection_runtime(
+    manifest: &LevelPlacementManifest,
+    partitions: &LevelPartitions,
+    initial_section_index: usize,
+) -> Result<InspectionRuntime, InspectionRuntimeError> {
+    let initial_viewpoint = (manifest.initial_section_index == Some(initial_section_index))
+        .then_some(manifest.initial_viewpoint_index)
+        .flatten();
+    InspectionRuntime::new(
+        level_inspection_sections(manifest, partitions),
+        initial_section_index,
+        initial_viewpoint,
+    )
+}

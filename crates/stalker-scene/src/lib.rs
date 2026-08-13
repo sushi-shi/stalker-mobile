@@ -1,5 +1,7 @@
 //! Renderer-neutral scenes shared by native tooling and the browser museum.
 
+pub mod compose;
+
 use serde::{Deserialize, Serialize};
 use stalker_formats::m3g_objects::{
     AnimationController as M3gAnimationController, AnimationTrack as M3gAnimationTrack,
@@ -792,6 +794,45 @@ pub fn inspection_clip_planes(radius: f32, camera_distance: f32) -> [f32; 2] {
     let near = (radius * 0.01).max(0.000001);
     let far = (distance + radius * 12.0).max(near * 100.0);
     [near, far]
+}
+
+/// World-space axes of the screen plane.
+///
+/// JSR-184 scaled `Sprite3D` nodes project their local unit X/Y rectangle onto
+/// these axes, so a camera-aligned instance needs them rather than the node's
+/// own rotation. `backward` is `-forward`.
+#[derive(Clone, Copy, Debug)]
+pub struct ScreenAxes {
+    pub right: glam::Vec3,
+    pub up: glam::Vec3,
+    pub backward: glam::Vec3,
+}
+
+impl ScreenAxes {
+    /// Derives the screen plane from a view direction and the scene's up axis.
+    ///
+    /// **`up` is a parameter for a reason.** `SceneV1` declares `up_axis`
+    /// explicitly because Z1 and M3G are Y-up while Mascot is Z-up, and
+    /// CLAUDE.md forbids inferring it. Hardcoding `Vec3::Y` here builds the
+    /// basis against the wrong axis for every Mascot model: the result is no
+    /// longer in the screen plane, and it collapses to zero as the view
+    /// direction approaches the hardcoded axis.
+    ///
+    /// This lives in the shared scene crate rather than in a consumer because
+    /// `stalker-web` is `#![cfg(target_arch = "wasm32")]` and its unit tests do
+    /// not run on a native `cargo test` -- which is exactly how a duplicated
+    /// copy of this computation, with `Vec3::Y` substituted, survived
+    /// unnoticed. Anything worth testing belongs on this side of the boundary.
+    pub fn from_view(view_direction: glam::Vec3, up: glam::Vec3) -> Self {
+        let forward = view_direction.normalize_or_zero();
+        let right = forward.cross(up).normalize_or_zero();
+        let up = right.cross(forward).normalize_or_zero();
+        Self {
+            right,
+            up,
+            backward: -forward,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4163,5 +4204,89 @@ mod tests {
                 "e5298305bf96301e845b64f63f626acced3f3d546e600215f983ddef950f81d4",
             ])
         );
+    }
+}
+
+#[cfg(test)]
+mod screen_axes_tests {
+    use super::ScreenAxes;
+    use glam::Vec3;
+
+    /// The basis is orthonormal and lies in the screen plane, for **both**
+    /// vertical axes the corpus uses. A `Vec3::Y` hardcoded in place of `up`
+    /// passes the Y-up half of this and fails the Z-up half.
+    ///
+    /// A view along the up axis has no screen plane at all; that case is
+    /// genuinely degenerate and belongs to the test below, not here.
+    #[test]
+    fn the_basis_is_orthonormal_for_both_up_axes() {
+        let mut checked = 0;
+        for up in [Vec3::Y, Vec3::Z] {
+            for view in [
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(0.0, 0.0, -1.0),
+                Vec3::new(1.0, -1.0, 1.0),
+                Vec3::new(-0.3, 0.9, 0.2),
+            ] {
+                if view.normalize().dot(up).abs() > 0.999 {
+                    continue;
+                }
+                checked += 1;
+                let axes = ScreenAxes::from_view(view, up);
+                assert!(
+                    (axes.right.length() - 1.0).abs() < 1e-5,
+                    "right not unit for up={up:?} view={view:?}"
+                );
+                assert!(
+                    (axes.up.length() - 1.0).abs() < 1e-5,
+                    "up not unit for up={up:?} view={view:?}"
+                );
+                assert!(
+                    axes.right.dot(axes.up).abs() < 1e-5,
+                    "right and up not perpendicular for up={up:?} view={view:?}"
+                );
+                // And the plane really is the screen plane: both axes are
+                // perpendicular to the view direction.
+                let forward = -axes.backward;
+                assert!(axes.right.dot(forward).abs() < 1e-5);
+                assert!(axes.up.dot(forward).abs() < 1e-5);
+            }
+        }
+        assert_eq!(checked, 7, "the sweep must not skip itself into vacuity");
+    }
+
+    /// For a Z-up scene the screen right stays perpendicular to Z, which is
+    /// what keeps a pan in the plane the model is standing on. Building the
+    /// basis against `Vec3::Y` instead tilts it out of that plane.
+    #[test]
+    fn a_z_up_scene_pans_in_its_own_plane() {
+        let view = Vec3::new(0.4, 0.9, -0.2).normalize();
+        let correct = ScreenAxes::from_view(view, Vec3::Z);
+        assert!(
+            correct.right.dot(Vec3::Z).abs() < 1e-5,
+            "right leaves the ground plane: {:?}",
+            correct.right
+        );
+
+        let wrong = ScreenAxes::from_view(view, Vec3::Y);
+        assert!(
+            wrong.right.dot(Vec3::Z).abs() > 0.1,
+            "the defect this guards against no longer differs, so the test is vacuous"
+        );
+    }
+
+    /// A view direction parallel to the up axis degenerates to zero rather
+    /// than to a NaN basis -- and that is exactly why the axis must be the
+    /// scene's own: a Z-up model viewed along +Y is an ordinary camera, but
+    /// with `Vec3::Y` substituted it would collapse and pan would stop.
+    #[test]
+    fn a_view_along_the_up_axis_degenerates_predictably() {
+        let axes = ScreenAxes::from_view(Vec3::Z, Vec3::Z);
+        assert_eq!(axes.right, Vec3::ZERO);
+        assert!(axes.right.is_finite() && axes.up.is_finite());
+
+        // The same camera in a Z-up scene is perfectly ordinary.
+        let ordinary = ScreenAxes::from_view(Vec3::Y, Vec3::Z);
+        assert!((ordinary.right.length() - 1.0).abs() < 1e-5);
     }
 }

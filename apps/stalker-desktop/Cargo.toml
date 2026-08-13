@@ -1,0 +1,21 @@
+[package]
+name = "stalker-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "Native Linux/Windows desktop frontend for the shared Stalker level inspection path"
+
+[dependencies]
+glam = "0.30"
+image = { version = "0.25", default-features = false, features = ["bmp", "png"] }
+pollster = "0.4"
+stalker-content = { path = "../../crates/stalker-content" }
+stalker-engine = { path = "../../crates/stalker-engine" }
+stalker-gpu = { path = "../../crates/stalker-gpu" }
+stalker-present = { path = "../../crates/stalker-present" }
+stalker-scene = { path = "../../crates/stalker-scene" }
+wgpu = "27"
+winit = "0.30"
+
+[[bin]]
+name = "stalker-desktop"
+path = "src/main.rs"
