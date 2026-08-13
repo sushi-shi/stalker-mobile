@@ -26,7 +26,6 @@ reordered = [
     "PlatformUtil.recordFrame",
     "PlayerNameScreen.keyPressed",
     "PlayerNameScreen.render",
-    "World.animateSublevelConnection",
     "World.updateActiveEnemyAimBounds",
     "World.updateCameraAndEndingCutscene",
     "World.updateNearbyConnections",

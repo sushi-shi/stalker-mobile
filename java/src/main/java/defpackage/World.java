@@ -2295,7 +2295,15 @@ public final class World {
     private static void animateSublevelConnection(Node node) {
         int elapsedMillis = ((int) simulationTimeMillis) - sublevelTransitionStartedAtMillis;
         if (elapsedMillis <= 500) {
-            activeCamera.setOrientation(baseCameraYawDegrees + aimYawDegrees + (((transitionStartYawDegrees - aimYawDegrees) * elapsedMillis) / 500.0f), 0.0f, 1.0f, 0.0f);
+            // The original stores `aimYawDegrees + delta` into a float local
+            // (`fstore_2` in `ah.a(Node)V`) and only then adds the int base
+            // yaw, so the float additions associate as
+            // `base + (aimYaw + delta)`. Inlining the sum left-to-right --
+            // `(base + aimYaw) + delta` -- differs in the last bit; see
+            // `just java-numeric-shape-check` and
+            // CanonicalBehaviorTest.testSublevelTransitionYawGrouping.
+            float blendedAimYawDegrees = aimYawDegrees + (((transitionStartYawDegrees - aimYawDegrees) * elapsedMillis) / 500.0f);
+            activeCamera.setOrientation(baseCameraYawDegrees + blendedAimYawDegrees, 0.0f, 1.0f, 0.0f);
             return;
         }
         int index3 = ((int) simulationTimeMillis) - (sublevelTransitionStartedAtMillis + 500);

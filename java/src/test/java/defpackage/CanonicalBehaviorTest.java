@@ -884,6 +884,54 @@ public final class CanonicalBehaviorTest {
         // class files. Reaching them from here would require a loaded world.
     }
 
+    private static void setStaticInt(Class<?> owner, String name, int value) throws Exception {
+        Field field = owner.getDeclaredField(name);
+        field.setAccessible(true);
+        field.setInt(null, value);
+    }
+
+    private static void setStaticFloat(Class<?> owner, String name, float value) throws Exception {
+        Field field = owner.getDeclaredField(name);
+        field.setAccessible(true);
+        field.setFloat(null, value);
+    }
+
+    /**
+     * <p>{@code animateSublevelConnection}'s first 500 ms blend the aim yaw
+     * toward the transition's start yaw. The original bytecode stores that
+     * blend into a float local ({@code fstore_2} in {@code ah.a(Node)V}) and
+     * only then adds the int base yaw, so the float additions associate as
+     * {@code base + (aimYaw + delta)}. Written inline left-to-right the sum
+     * associates the other way and lands one ulp away: with base 45,
+     * aimYaw 0.1f, startYaw 10.0f and 100 ms elapsed, the correct grouping
+     * yields bits 0x423c51ec and the inlined one 0x423c51eb.</p>
+     *
+     * <p>The camera stub records the exact argument of every orientation call,
+     * so the composed float is compared bit-for-bit.</p>
+     */
+    private static void testSublevelTransitionYawGrouping() throws Exception {
+        javax.microedition.m3g.Camera camera = new javax.microedition.m3g.Camera();
+        World.activeCamera = camera;
+        World.simulationTimeMillis = 100L;
+        setStaticInt(World.class, "sublevelTransitionStartedAtMillis", 0);
+        setStaticInt(World.class, "baseCameraYawDegrees", 45);
+        World.aimYawDegrees = 0.1f;
+        setStaticFloat(World.class, "transitionStartYawDegrees", 10.0f);
+
+        callPrivate(World.class, "animateSublevelConnection",
+                new Class<?>[]{javax.microedition.m3g.Node.class}, (Object) null);
+
+        require(camera.orientationOps.size() == 1,
+                "the first transition leg must issue exactly one orientation call");
+        float[] operation = (float[]) camera.orientationOps.elementAt(0);
+        float expected = 45 + (0.1f + (((10.0f - 0.1f) * 100) / 500.0f));
+        require(Float.floatToRawIntBits(expected) == 0x423c51ec,
+                "the reference grouping itself must match the bytecode's value");
+        require(Float.floatToRawIntBits(operation[1]) == 0x423c51ec,
+                "the blended yaw must associate as base + (aimYaw + delta); got bits 0x"
+                        + Integer.toHexString(Float.floatToRawIntBits(operation[1])));
+    }
+
     public static void main(String[] arguments) throws Exception {
         testInputState();
         testIntervalTimer();
@@ -917,6 +965,7 @@ public final class CanonicalBehaviorTest {
         testEnemyModelSlots();
         testUiLayout();
         testCameraProjectionArguments();
+        testSublevelTransitionYawGrouping();
         System.out.println("validated canonical behavior across InputState, IntervalTimer, "
                 + "PlatformUtil, ItemType/ItemId, EquipmentScreen, GameState, Hud, "
                 + "DialogueSpeaker, MapLocation, ItemCarousel, BitmapFont, World, "

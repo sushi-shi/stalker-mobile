@@ -672,13 +672,17 @@ pub fn animate_sublevel_connection(
     );
     if elapsed_millis <= 500 {
         let camera = world.active_camera.ok_or(JavaError::NullPointer)?;
+        // The original stores `aimYaw + delta` into a float local (`fstore_2`
+        // in `ah.a(Node)V`) and only then adds the int base yaw, so the float
+        // additions associate as `base + (aimYaw + delta)`. Summing
+        // left-to-right instead differs in the last bit.
+        let blended_aim_yaw_degrees = world.aim_yaw_degrees
+            + (((world.transition_start_yaw_degrees - world.aim_yaw_degrees)
+                * elapsed_millis as f32)
+                / 500.0);
         world.scene.set_orientation(
             camera,
-            world.base_camera_yaw_degrees as f32
-                + world.aim_yaw_degrees
-                + (((world.transition_start_yaw_degrees - world.aim_yaw_degrees)
-                    * elapsed_millis as f32)
-                    / 500.0),
+            world.base_camera_yaw_degrees as f32 + blended_aim_yaw_degrees,
             0.0,
             1.0,
             0.0,
@@ -1522,6 +1526,37 @@ mod tests {
         set_world_mode(&mut world, WorldMode::Dialogue);
         assert_eq!(world.world_mode, WorldMode::Dialogue);
         assert!(world.effects.contains(&Effect::LoadInventoryUiImages));
+    }
+
+    /// The first 500 ms of a sublevel transition blend the aim yaw toward the
+    /// transition's start yaw. The original stores that blend into a float
+    /// local (`fstore_2` in `ah.a(Node)V`) before adding the int base yaw, so
+    /// the float additions associate as `base + (aimYaw + delta)`; summed
+    /// left-to-right instead, the result is one ulp away. Pinned by raw bits:
+    /// 0x423c51ec, not 0x423c51eb. The Java twin is
+    /// `CanonicalBehaviorTest.testSublevelTransitionYawGrouping`.
+    #[test]
+    fn the_transition_yaw_blend_keeps_the_bytecode_float_grouping() {
+        let mut world = World {
+            base_camera_yaw_degrees: 45,
+            aim_yaw_degrees: 0.1,
+            transition_start_yaw_degrees: 10.0,
+            sublevel_transition_started_at_millis: 0,
+            simulation_time_millis: 100,
+            ..Default::default()
+        };
+        let camera = world.scene.create(stalker_me::m3g::NodeKind::Camera);
+        world.active_camera = Some(camera);
+
+        animate_sublevel_connection(&mut world, None, &mut false).unwrap();
+
+        let ops = &world.scene.get(camera).orientation_ops;
+        assert_eq!(ops.len(), 1, "one orientation call in the first leg");
+        assert_eq!(
+            ops[0].angle_degrees.to_bits(),
+            0x423c51ec,
+            "the blended yaw must associate as base + (aimYaw + delta)"
+        );
     }
 
     /// `ifgt` -- health of exactly zero is fatal.
