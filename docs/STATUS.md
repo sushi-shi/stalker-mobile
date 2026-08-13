@@ -4,6 +4,31 @@ Last updated: 2026-08-13
 
 ## Completed
 
+- Migrated the economy and interaction subsystems with frame-exact
+  verification (2026-08-13): merchant trade (tiers 1-3 stock lists, the
+  TradeScreen/ItemCarousel state machine with relatch-to-zero after every
+  trade, sell +50%/buy -100% with only negative-balance rollback on an
+  i16-wrapping balance), the complete pickup/transfer dispatch honoring the
+  21-transfer/9-synchronous interactive split, equipment and upgrades (all
+  seven artifact and six armor stat rows through one applyItemStatEffects
+  with Java narrowing; dialogue give/take replays through the faithful
+  inventory, closing the ledger's equipped-Battery deferral), the radio
+  arm (right-soft order radio→map→weapon toggle; the location-10
+  map-unlock-grants-radio branch), and the retail save/continue route
+  (record subset onto boot statics, the world map over an unloaded world,
+  confirm-reloads-level via a zero-length wall-clock journey). Five new
+  oracle scenarios (13/13 total) extend the shared trace to defenses,
+  accuracy, carry weights, equipped slots, upgrade counts, and a live
+  exchange-screen comparison; the continue scenario runs two real sessions
+  over one record store including destroyApp persistence. Preserved quirks
+  include pay-and-lose overweight buys, unconditional sell credit,
+  slot-0/pistol immortality, the rifle's implicit magazine weighing
+  against the committed rifle weight, and the Battery removal's
+  asymmetric +60 clamp. Fidelity fix: SPEAKER_RANGE_LAST 24→21 per the
+  named Java. Honest gaps: merchant tiers 2/3 and most scripted arms are
+  unit-tested but not individually oracle-driven; two documented
+  liberalizations replace unreachable Java crashes.
+
 - Recovered and implemented the audio subsystem (2026-08-13). The N70
   model from `AudioManager`: six tracks (menu MIDI "(c) 2003 Team H2O",
   rifle-fire/player-hit shared AMR, reload and weapon-switch midpoint
