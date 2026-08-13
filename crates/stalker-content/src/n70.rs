@@ -11,6 +11,8 @@
 //! complete original conversation set.
 
 use crate::{ContentDatabase, ContentError, LocalizationRegistry};
+use serde::Deserialize;
+use std::sync::OnceLock;
 
 /// Every recovered N70 dialogue source, in speaker-ID order
 /// (`DialogueSpeaker.FIRST` through `LAST`).
@@ -44,6 +46,33 @@ pub const N70_DIALOGUE_SOURCES: [(&str, &str); 18] = [
 /// The machine-checked conversion ledger beside the sources; tests validate
 /// it against both the compiled graphs and the recovered tables.
 pub const N70_DIALOGUE_LEDGER: &str = include_str!("../dialogues/n70/ledger.toml");
+
+/// One ledger row's identity binding: the DSL dialogue, the recovered
+/// `DialogueSpeaker` code its level triggers carry, and the phase a fresh
+/// campaign starts it at (`resetDialoguePhases`).
+#[derive(Debug, Clone, Deserialize)]
+pub struct N70DialogueBinding {
+    pub id: String,
+    pub speaker_id: i16,
+    pub initial_phase: i32,
+}
+
+#[derive(Debug, Deserialize)]
+struct LedgerBindings {
+    dialogues: Vec<N70DialogueBinding>,
+}
+
+/// The parsed speaker-to-dialogue bindings of the conversion ledger, in
+/// ledger order. The gameplay runtime resolves level dialogue-trigger codes
+/// through this table; the ledger file itself remains the reviewed source.
+pub fn n70_dialogue_bindings() -> &'static [N70DialogueBinding] {
+    static BINDINGS: OnceLock<Vec<N70DialogueBinding>> = OnceLock::new();
+    BINDINGS.get_or_init(|| {
+        let parsed: LedgerBindings =
+            toml::from_str(N70_DIALOGUE_LEDGER).expect("the embedded ledger parses");
+        parsed.dialogues
+    })
+}
 
 /// The localization registry every N70 dialogue compiles against: the full
 /// 395-slot legacy ledger mapping.

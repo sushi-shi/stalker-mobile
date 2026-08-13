@@ -5,17 +5,29 @@
 //! escapes this crate.
 
 mod dialogue;
+mod gameplay;
+pub mod items;
+mod level;
+mod random;
 
 pub use dialogue::{
     DialogueContext, DialogueMachine, DialogueRuntimeError, DialogueView, VisibleChoice,
 };
+pub use gameplay::{
+    AimState, ConnectionState, EncounterState, GameplayState, InteractiveState, PlayMode,
+    PlayerCombat, TransitionState, DEATH_MODE_MILLIS, ENEMY_MOVEMENT_CYCLE_MILLIS,
+};
+pub use level::LevelWorld;
+pub use random::JavaRandom;
+
+use gameplay::{FrameEffects, FrameInput};
 
 use bevy_ecs::prelude::*;
 use serde::{Deserialize, Serialize};
 use stalker_content::{
     ContentDatabase, ContentFingerprint, DialogueId, EntityId, LevelId, TextKey,
 };
-use stalker_scene::{LevelMap, LevelRuntimeProfile};
+use stalker_scene::LevelMap;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -35,6 +47,8 @@ pub enum InputCommand {
     Aim { yaw_delta: f32, pitch_delta: f32 },
     Fire,
     Activate,
+    Reload,
+    UseFirstAid,
     DialogueChoice { index: usize },
     Pause { paused: bool },
 }
@@ -56,6 +70,12 @@ pub enum GameEvent {
     Fired,
     Paused { paused: bool },
     DialogueAdvanced { choice: usize },
+    DialogueStarted { dialogue: DialogueId },
+    EnemyDefeated { enemy: usize },
+    PlayerDamaged { amount: i32 },
+    PlayerDied,
+    GameOver,
+    SectionEntered { section: usize },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -141,20 +161,10 @@ struct CampaignState {
     ending_triggered: bool,
 }
 
+/// The one deterministic random stream, matching the original's single
+/// `PlatformUtil.random` (a `java.util.Random`) bit for bit.
 #[derive(Resource, Debug, Clone, Copy)]
-struct RandomState(u64);
-
-impl RandomState {
-    #[allow(dead_code)]
-    fn next_u32(&mut self) -> u32 {
-        // Small deterministic generator. The seed and call sites are explicit,
-        // so tests can compare behavior without platform entropy.
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0 as u32
-    }
-}
+struct RandomState(JavaRandom);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SimulationStage {
@@ -198,6 +208,12 @@ pub struct GameSession {
     world: World,
     dialogue: Option<DialogueMachine>,
     dialogue_context: DialogueContext,
+    /// The one shared level construction (`LevelWorld::build`), owned for
+    /// play. `InspectionSession` consumes the identical construction
+    /// read-only.
+    level: Option<LevelWorld>,
+    /// Faithful N70 simulation state for the loaded level.
+    gameplay: Option<GameplayState>,
 }
 
 impl GameSession {
@@ -211,7 +227,7 @@ impl GameSession {
         world.insert_resource(PendingInput::default());
         world.insert_resource(PendingEvents::default());
         world.insert_resource(CampaignState::default());
-        world.insert_resource(RandomState(config.random_seed.max(1)));
+        world.insert_resource(RandomState(JavaRandom::new(config.random_seed as i64)));
         world.spawn((
             StableEntity(EntityId::new("player").expect("constant player ID")),
             Actor(ActorKind::Player),
@@ -228,6 +244,8 @@ impl GameSession {
             world,
             dialogue: None,
             dialogue_context: DialogueContext::default(),
+            level: None,
+            gameplay: None,
         })
     }
 
@@ -271,9 +289,209 @@ impl GameSession {
             .is_some_and(DialogueMachine::is_finished)
         {
             self.dialogue = None;
+            // Dismissing the last line restores the previous world mode,
+            // as `advanceDialogue`'s empty-layout exit does.
+            if let Some(gameplay) = self.gameplay.as_mut() {
+                if gameplay.mode == PlayMode::Dialogue {
+                    gameplay.mode = PlayMode::Playing;
+                }
+            }
             true
         } else {
             false
+        }
+    }
+
+    /// Loads a level for play through the one shared construction and starts
+    /// a fresh N70 campaign in it (`resetForNewGame` + `loadLocation`).
+    pub fn load_level(&mut self, level_id: &LevelId) -> Result<(), EngineError> {
+        let level = LevelWorld::build(&self.content, level_id)?;
+        let initial_phases: BTreeMap<String, i32> = stalker_content::n70_dialogue_bindings()
+            .iter()
+            .map(|binding| (binding.id.clone(), binding.initial_phase))
+            .collect();
+        let mut effects = FrameEffects::default();
+        let gameplay = {
+            let mut random = self.world.resource_mut::<RandomState>();
+            GameplayState::new_game(
+                level.map(),
+                &mut self.dialogue_context,
+                &mut random.0,
+                &initial_phases,
+                &mut effects,
+            )
+        };
+        self.level = Some(level);
+        self.gameplay = Some(gameplay);
+        self.sync_dialogue_context();
+        self.respawn_level_entities()?;
+        let mut pending = self.world.resource_mut::<PendingEvents>();
+        pending.game.extend(effects.game);
+        pending.host.extend(effects.host);
+        Ok(())
+    }
+
+    /// The loaded shared level construction, if any.
+    pub fn level_world(&self) -> Option<&LevelWorld> {
+        self.level.as_ref()
+    }
+
+    /// The faithful gameplay state, if a level is loaded.
+    pub fn gameplay(&self) -> Option<&GameplayState> {
+        self.gameplay.as_ref()
+    }
+
+    /// Grants an item through the recovered `addInventoryItem` rules.
+    pub fn give_item(&mut self, raw_item_id: i16) -> Result<(), EngineError> {
+        let gameplay = self
+            .gameplay
+            .as_mut()
+            .ok_or_else(|| EngineError::Save("no level is loaded".into()))?;
+        let mut effects = FrameEffects::default();
+        gameplay.add_inventory_item(&mut self.dialogue_context, raw_item_id, &mut effects);
+        self.sync_dialogue_context();
+        let mut pending = self.world.resource_mut::<PendingEvents>();
+        pending.game.extend(effects.game);
+        pending.host.extend(effects.host);
+        Ok(())
+    }
+
+    /// Uses or equips an item through the recovered `activateInventoryItem`
+    /// rules.
+    pub fn use_item(&mut self, raw_item_id: i16) -> Result<(), EngineError> {
+        let gameplay = self
+            .gameplay
+            .as_mut()
+            .ok_or_else(|| EngineError::Save("no level is loaded".into()))?;
+        let mut effects = FrameEffects::default();
+        gameplay.activate_inventory_item(&mut self.dialogue_context, raw_item_id, &mut effects);
+        self.sync_dialogue_context();
+        let mut pending = self.world.resource_mut::<PendingEvents>();
+        pending.game.extend(effects.game);
+        pending.host.extend(effects.host);
+        Ok(())
+    }
+
+    /// Discards an item through the recovered `removeInventoryItem` rules.
+    pub fn remove_item(&mut self, raw_item_id: i16) -> Result<(), EngineError> {
+        let gameplay = self
+            .gameplay
+            .as_mut()
+            .ok_or_else(|| EngineError::Save("no level is loaded".into()))?;
+        gameplay.remove_inventory_item(&mut self.dialogue_context, raw_item_id);
+        self.sync_dialogue_context();
+        Ok(())
+    }
+
+    /// Respawns the ECS view of the loaded section: the player at the section
+    /// camera plus one actor per enemy and interactive record. These entities
+    /// are derived presentation views; the gameplay state owns the truth.
+    fn respawn_level_entities(&mut self) -> Result<(), EngineError> {
+        let Some((level, gameplay)) = self.level.as_ref().zip(self.gameplay.as_ref()) else {
+            return Ok(());
+        };
+        let map = Arc::clone(level.map());
+        let section_index = gameplay.current_section;
+        let section = &map.sections[section_index];
+        let doomed: Vec<Entity> = {
+            let mut query = self.world.query::<(Entity, &StableEntity)>();
+            query
+                .iter(&self.world)
+                .filter(|(_, id)| id.0.as_str() != "player")
+                .map(|(entity, _)| entity)
+                .collect()
+        };
+        for entity in doomed {
+            let _ = self.world.despawn(entity);
+        }
+        let enemy_snapshots: Vec<(EntityId, WorldTransform, Option<Health>)> = section
+            .enemies
+            .iter()
+            .enumerate()
+            .map(|(index, enemy)| {
+                let position = self
+                    .gameplay
+                    .as_ref()
+                    .map(|state| state.enemies.current_positions[index])
+                    .unwrap_or(enemy.position);
+                (
+                    EntityId::new(format!("enemy-{index}")).expect("stable enemy IDs"),
+                    WorldTransform {
+                        position,
+                        yaw_degrees: enemy.yaw_degrees,
+                        pitch_degrees: 0.0,
+                    },
+                    None,
+                )
+            })
+            .collect();
+        let interactive_snapshots: Vec<(EntityId, WorldTransform)> = section
+            .instances
+            .iter()
+            .filter(|instance| instance.kind == stalker_scene::LevelInstanceKind::Interactive)
+            .enumerate()
+            .map(|(index, instance)| {
+                (
+                    EntityId::new(format!("interactive-{index}")).expect("stable interactive IDs"),
+                    WorldTransform {
+                        position: instance.position,
+                        yaw_degrees: instance.rotation_degrees[1],
+                        pitch_degrees: 0.0,
+                    },
+                )
+            })
+            .collect();
+        for (id, transform, health) in enemy_snapshots {
+            self.spawn_actor(id, ActorKind::Enemy, transform, health)?;
+        }
+        for (id, transform) in interactive_snapshots {
+            self.spawn_actor(id, ActorKind::Npc, transform, None)?;
+        }
+        self.sync_presentation_views();
+        Ok(())
+    }
+
+    /// Refreshes the derived ECS views (player camera pose, enemy positions,
+    /// player health) from the owning gameplay state.
+    fn sync_presentation_views(&mut self) {
+        let Some(gameplay) = self.gameplay.as_ref() else {
+            return;
+        };
+        let player_pose = WorldTransform {
+            position: gameplay.camera_position,
+            yaw_degrees: gameplay.base_camera_yaw_degrees as f32 + gameplay.aim.yaw_degrees,
+            pitch_degrees: gameplay.aim.pitch_degrees,
+        };
+        let player_health = Health {
+            current: gameplay.player.current_health,
+            maximum: gameplay.player.maximum_health,
+        };
+        let enemy_positions = gameplay.enemies.current_positions.clone();
+        let mut query = self
+            .world
+            .query::<(&StableEntity, &Actor, &mut WorldTransform, Option<&mut Health>)>();
+        for (id, actor, mut transform, health) in query.iter_mut(&mut self.world) {
+            match actor.0 {
+                ActorKind::Player => {
+                    *transform = player_pose;
+                    if let Some(mut health) = health {
+                        *health = player_health;
+                    }
+                }
+                ActorKind::Enemy => {
+                    if let Some(index) = id
+                        .0
+                        .as_str()
+                        .strip_prefix("enemy-")
+                        .and_then(|digits| digits.parse::<usize>().ok())
+                    {
+                        if let Some(position) = enemy_positions.get(index) {
+                            transform.position = *position;
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
     }
 
@@ -301,7 +519,7 @@ impl GameSession {
         now_milliseconds: u64,
         commands: impl IntoIterator<Item = InputCommand>,
     ) -> Result<FrameEvents, EngineError> {
-        self.world.resource_mut::<PendingInput>().0 = commands.into_iter().collect();
+        let commands: Vec<InputCommand> = commands.into_iter().collect();
         let elapsed = {
             let mut clock = self.world.resource_mut::<ClockState>();
             let elapsed = if clock.initialized {
@@ -317,8 +535,13 @@ impl GameSession {
             elapsed
         };
 
-        for stage in FAITHFUL_STAGE_ORDER {
-            self.run_stage(stage)?;
+        if self.gameplay.is_some() {
+            self.advance_gameplay(elapsed, commands)?;
+        } else {
+            self.world.resource_mut::<PendingInput>().0 = commands;
+            for stage in FAITHFUL_STAGE_ORDER {
+                self.run_stage(stage)?;
+            }
         }
         let mut events = self.world.resource_mut::<PendingEvents>();
         Ok(FrameEvents {
@@ -328,10 +551,155 @@ impl GameSession {
         })
     }
 
+    /// One faithful frame over the loaded level, in the original
+    /// `GameplayScreen.updateAndRenderFrame` order.
+    fn advance_gameplay(
+        &mut self,
+        elapsed: u32,
+        commands: Vec<InputCommand>,
+    ) -> Result<(), EngineError> {
+        let mut input = FrameInput::default();
+        let mut pause = None;
+        for command in commands {
+            match command {
+                // The faithful profile has no free player movement: the
+                // camera is the player and it stands on a viewpoint.
+                InputCommand::Move { .. } => {}
+                InputCommand::Aim {
+                    yaw_delta,
+                    pitch_delta,
+                } => {
+                    input.aim_yaw_delta += yaw_delta;
+                    input.aim_pitch_delta += pitch_delta;
+                }
+                InputCommand::Fire | InputCommand::Activate => input.fire = true,
+                InputCommand::Reload => input.reload = true,
+                InputCommand::UseFirstAid => input.use_first_aid = true,
+                InputCommand::DialogueChoice { index } => input.dialogue_choice = Some(index),
+                InputCommand::Pause { paused } => pause = Some(paused),
+            }
+        }
+        if let Some(paused) = pause {
+            self.world.resource_mut::<CampaignState>().paused = paused;
+            self.world
+                .resource_mut::<PendingEvents>()
+                .game
+                .push(GameEvent::Paused { paused });
+        }
+        let paused = self.world.resource::<CampaignState>().paused;
+
+        // Dialogue-mode input is a session concern: the dialogue machine and
+        // its campaign context live here.
+        if let Some(index) = input.dialogue_choice {
+            let in_dialogue = self
+                .gameplay
+                .as_ref()
+                .is_some_and(|gameplay| gameplay.mode == PlayMode::Dialogue);
+            if in_dialogue && !paused {
+                if self
+                    .dialogue
+                    .as_ref()
+                    .is_some_and(DialogueMachine::is_finished)
+                {
+                    self.close_finished_dialogue();
+                } else {
+                    let dialogue = self
+                        .dialogue
+                        .as_mut()
+                        .ok_or_else(|| EngineError::Dialogue("no dialogue is active".into()))?;
+                    dialogue
+                        .choose(index, &mut self.dialogue_context)
+                        .map_err(|error| EngineError::Dialogue(error.to_string()))?;
+                    self.sync_dialogue_context();
+                    self.world
+                        .resource_mut::<PendingEvents>()
+                        .game
+                        .push(GameEvent::DialogueAdvanced { choice: index });
+                }
+            }
+        }
+
+        let map = Arc::clone(
+            self.level
+                .as_ref()
+                .expect("a gameplay state always has its level")
+                .map(),
+        );
+        let mut effects = FrameEffects::default();
+        {
+            let gameplay = self
+                .gameplay
+                .as_mut()
+                .expect("advance_gameplay is gated on gameplay");
+            let mut random = self.world.resource_mut::<RandomState>();
+            gameplay.frame(
+                &map,
+                &mut self.dialogue_context,
+                &mut random.0,
+                &input,
+                elapsed,
+                paused,
+                &mut effects,
+            );
+        }
+        self.sync_dialogue_context();
+
+        if let Some(speaker) = effects.begin_dialogue_speaker.take() {
+            self.begin_speaker_dialogue(speaker)?;
+        }
+        let section_changed = effects
+            .game
+            .iter()
+            .any(|event| matches!(event, GameEvent::SectionEntered { .. }));
+        {
+            let mut pending = self.world.resource_mut::<PendingEvents>();
+            pending.game.extend(effects.game);
+            pending.host.extend(effects.host);
+        }
+        if section_changed {
+            self.respawn_level_entities()?;
+        } else {
+            self.sync_presentation_views();
+        }
+        Ok(())
+    }
+
+    /// Starts the ledger-bound conversation for a level speaker trigger.
+    /// An exhausted phase (-1) opens nothing, exactly as `beginDialogue`
+    /// refuses.
+    fn begin_speaker_dialogue(&mut self, speaker: i16) -> Result<(), EngineError> {
+        let Some(binding) = stalker_content::n70_dialogue_bindings()
+            .iter()
+            .find(|binding| binding.speaker_id == speaker)
+        else {
+            return Ok(());
+        };
+        let id = DialogueId::new(binding.id.clone())
+            .map_err(|error| EngineError::Dialogue(error.to_string()))?;
+        let phase = self
+            .dialogue_context
+            .dialogue_phases
+            .get(&id)
+            .copied()
+            .unwrap_or(binding.initial_phase);
+        if phase < 0 {
+            return Ok(());
+        }
+        self.start_dialogue(&id, phase)?;
+        if let Some(gameplay) = self.gameplay.as_mut() {
+            gameplay.mode = PlayMode::Dialogue;
+        }
+        self.world
+            .resource_mut::<PendingEvents>()
+            .game
+            .push(GameEvent::DialogueStarted { dialogue: id });
+        Ok(())
+    }
+
     pub fn snapshot(&mut self) -> GameSnapshot {
         let campaign = self.world.resource::<CampaignState>().clone();
         let now_milliseconds = self.world.resource::<ClockState>().now_milliseconds;
-        let random_state = self.world.resource::<RandomState>().0;
+        let random_state = self.world.resource::<RandomState>().0.state();
         let active_dialogue = self.dialogue_view().ok().flatten();
         let mut query = self
             .world
@@ -361,6 +729,8 @@ impl GameSession {
             closed_locations: campaign.closed_locations,
             pending_travel_location: campaign.pending_travel_location,
             ending_triggered: campaign.ending_triggered,
+            level: self.level.as_ref().map(|level| level.level_id().clone()),
+            gameplay: self.gameplay.clone(),
             entities,
             active_dialogue,
         }
@@ -390,7 +760,13 @@ impl GameSession {
         self.world.insert_resource(PendingInput::default());
         self.world.insert_resource(PendingEvents::default());
         self.world
-            .insert_resource(RandomState(snapshot.random_state.max(1)));
+            .insert_resource(RandomState(JavaRandom::from_state(snapshot.random_state)));
+        self.level = None;
+        self.gameplay = None;
+        if let Some(level_id) = snapshot.level.clone() {
+            self.level = Some(LevelWorld::build(&self.content, &level_id)?);
+            self.gameplay = snapshot.gameplay.clone();
+        }
         self.dialogue_context = DialogueContext {
             flags: snapshot.flags.clone(),
             inventory: snapshot
@@ -488,6 +864,9 @@ impl GameSession {
                 } => aim = [yaw_delta, pitch_delta],
                 InputCommand::Fire => fire = true,
                 InputCommand::Activate => activate = true,
+                // Reload and first-aid use are gameplay-world commands; the
+                // legacy stage path has no weapons to reload.
+                InputCommand::Reload | InputCommand::UseFirstAid => {}
                 InputCommand::DialogueChoice { index } => dialogue_choice = Some(index),
                 InputCommand::Pause { paused } => pause = Some(paused),
             }
@@ -559,10 +938,15 @@ impl GameSession {
     fn combat_stage(&mut self) {}
 
     fn cleanup_stage(&mut self) {
-        let mut query = self.world.query::<(Entity, &Health)>();
+        // Players enter the timed DEATH mode rather than despawning, and
+        // defeated enemies remain as corpses, as the original keeps them.
+        let mut query = self.world.query::<(Entity, &Actor, &Health)>();
         let dead: Vec<_> = query
             .iter(&self.world)
-            .filter_map(|(entity, health)| (health.current <= 0).then_some(entity))
+            .filter_map(|(entity, actor, health)| {
+                (health.current <= 0 && !matches!(actor.0, ActorKind::Player | ActorKind::Enemy))
+                    .then_some(entity)
+            })
             .collect();
         for entity in dead {
             let _ = self.world.despawn(entity);
@@ -628,6 +1012,10 @@ pub struct GameSnapshot {
     pub closed_locations: BTreeSet<String>,
     pub pending_travel_location: Option<String>,
     pub ending_triggered: bool,
+    /// The loaded level and its faithful gameplay state, when a level world
+    /// is active.
+    pub level: Option<LevelId>,
+    pub gameplay: Option<GameplayState>,
     pub entities: Vec<EntitySnapshot>,
     pub active_dialogue: Option<DialogueView>,
 }
@@ -827,8 +1215,9 @@ impl std::error::Error for InspectionRuntimeError {}
 
 pub struct InspectionSession {
     content: Arc<ContentDatabase>,
-    level_id: LevelId,
-    level: Arc<LevelMap>,
+    /// The one shared level construction, consumed read-only: inspection
+    /// disables AI, combat, campaign mutation, and gameplay transitions.
+    world: LevelWorld,
     runtime: InspectionRuntime,
 }
 
@@ -837,67 +1226,32 @@ impl InspectionSession {
         content: Arc<ContentDatabase>,
         level_id: &LevelId,
     ) -> Result<Self, EngineError> {
-        let imported = content
-            .level(level_id)
-            .ok_or_else(|| EngineError::MissingLevel(level_id.clone()))?;
-        let level = Arc::clone(&imported.map);
-        let initial_section = level.initial_section_index.unwrap_or(0);
-        let sections = level.sections.iter().enumerate().map(|(index, section)| {
-            let viewpoints = (0..section.viewpoints.len())
-                .filter_map(|viewpoint_index| {
-                    section
-                        .viewpoint_camera_pose(LevelRuntimeProfile::M3g, viewpoint_index)
-                        .map(|pose| {
-                            (
-                                viewpoint_index,
-                                InspectionCamera {
-                                    position: pose.position,
-                                    yaw_degrees: pose.yaw_degrees,
-                                    pitch_degrees: 0.0,
-                                    free_flight: true,
-                                },
-                            )
-                        })
-                })
-                .collect();
-            InspectionSection {
-                index,
-                default_camera: InspectionCamera {
-                    position: section.anchor,
-                    yaw_degrees: section.heading_degrees,
-                    pitch_degrees: 0.0,
-                    free_flight: true,
-                },
-                viewpoints,
+        let world = LevelWorld::build(&content, level_id)?;
+        let runtime = InspectionRuntime::new(
+            world.inspection_sections().iter().cloned(),
+            world.initial_section_index(),
+            world.initial_viewpoint_index(),
+        )
+        .map_err(|error| match error {
+            InspectionRuntimeError::MissingSection(section) => EngineError::MissingSection {
+                level: level_id.clone(),
+                section,
+            },
+            InspectionRuntimeError::MissingViewpoint { section, viewpoint } => {
+                EngineError::MissingViewpoint {
+                    level: level_id.clone(),
+                    section,
+                    viewpoint,
+                }
             }
-        });
-        let runtime =
-            InspectionRuntime::new(sections, initial_section, level.initial_viewpoint_index)
-                .map_err(|error| match error {
-                    InspectionRuntimeError::MissingSection(section) => {
-                        EngineError::MissingSection {
-                            level: level_id.clone(),
-                            section,
-                        }
-                    }
-                    InspectionRuntimeError::MissingViewpoint { section, viewpoint } => {
-                        EngineError::MissingViewpoint {
-                            level: level_id.clone(),
-                            section,
-                            viewpoint,
-                        }
-                    }
-                    InspectionRuntimeError::DuplicateSection(section) => {
-                        EngineError::MissingSection {
-                            level: level_id.clone(),
-                            section,
-                        }
-                    }
-                })?;
+            InspectionRuntimeError::DuplicateSection(section) => EngineError::MissingSection {
+                level: level_id.clone(),
+                section,
+            },
+        })?;
         Ok(Self {
             content,
-            level_id: level_id.clone(),
-            level,
+            world,
             runtime,
         })
     }
@@ -907,7 +1261,12 @@ impl InspectionSession {
     }
 
     pub fn level_map(&self) -> &LevelMap {
-        &self.level
+        self.world.map()
+    }
+
+    /// The shared construction this read-only session consumes.
+    pub fn level_world(&self) -> &LevelWorld {
+        &self.world
     }
 
     pub fn enter_section(&mut self, section_index: usize) -> Result<(), EngineError> {
@@ -922,7 +1281,7 @@ impl InspectionSession {
         self.runtime
             .select_section(section_index, reset_camera)
             .map_err(|_| EngineError::MissingSection {
-                level: self.level_id.clone(),
+                level: self.world.level_id().clone(),
                 section: section_index,
             })
     }
@@ -936,11 +1295,11 @@ impl InspectionSession {
             .enter_viewpoint(section_index, viewpoint_index)
             .map_err(|error| match error {
                 InspectionRuntimeError::MissingSection(_) => EngineError::MissingSection {
-                    level: self.level_id.clone(),
+                    level: self.world.level_id().clone(),
                     section: section_index,
                 },
                 _ => EngineError::MissingViewpoint {
-                    level: self.level_id.clone(),
+                    level: self.world.level_id().clone(),
                     section: section_index,
                     viewpoint: viewpoint_index,
                 },
@@ -981,13 +1340,13 @@ impl InspectionSession {
 
     pub fn snapshot(&self) -> InspectionSnapshot {
         let section_index = self.runtime.section_index();
-        let section = &self.level.sections[section_index];
+        let section = &self.world.map().sections[section_index];
         InspectionSnapshot {
             content_fingerprint: self.content.fingerprint(),
-            level: self.level_id.clone(),
+            level: self.world.level_id().clone(),
             section_index,
             viewpoint_index: self.runtime.viewpoint_index(),
-            section_count: self.level.sections.len(),
+            section_count: self.world.map().sections.len(),
             instance_count: section.instances.len(),
             enemy_count: section.enemies.len(),
             camera: self.runtime.camera(),
@@ -1115,6 +1474,8 @@ mod tests {
                 closed_locations: BTreeSet::new(),
                 pending_travel_location: None,
                 ending_triggered: false,
+                level: None,
+                gameplay: None,
                 entities: Vec::new(),
                 active_dialogue: None,
             },

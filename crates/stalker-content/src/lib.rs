@@ -30,7 +30,8 @@ pub use localization::{
     LocalizationSet, MessageSpec, N70_TEXT_SLOT_COUNT,
 };
 pub use n70::{
-    install_n70_dialogues, n70_localization_registry, N70_DIALOGUE_LEDGER, N70_DIALOGUE_SOURCES,
+    install_n70_dialogues, n70_dialogue_bindings, n70_localization_registry, N70DialogueBinding,
+    N70_DIALOGUE_LEDGER, N70_DIALOGUE_SOURCES,
 };
 
 use serde::{Deserialize, Serialize};

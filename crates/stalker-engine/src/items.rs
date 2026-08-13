@@ -1,0 +1,310 @@
+//! Recovered N70 item and combat balance data.
+//!
+//! Numeric IDs, weights, magazine sizes, money values, healing amounts, and
+//! kill-experience awards come from the reviewed named Java source
+//! (`ItemId.java`, `GameState.java`, `QuestReward.java`,
+//! `CharacterModelFactory.java`) with the strict transliteration as the
+//! executable reference. The stable string names are the same names the
+//! dialogue DSL uses, so dialogue and gameplay move items through one shared
+//! inventory vocabulary.
+
+/// Raw N70 item IDs (`ItemId.java`).
+pub mod item_id {
+    pub const MAP_UNLOCK: i16 = 100;
+    pub const FIELD_FIRST_AID_KIT: i16 = 101;
+    pub const MILITARY_FIRST_AID_KIT: i16 = 102;
+    pub const ANTI_RADIATION_COMPLEX: i16 = 103;
+    pub const UNRESOLVED_104: i16 = 104;
+    pub const UNRESOLVED_105: i16 = 105;
+    pub const UNRESOLVED_106: i16 = 106;
+    pub const AKS_74U_MAGAZINE: i16 = 107;
+    pub const GROZA_OC_14_MAGAZINE: i16 = 108;
+    pub const ENFIELD_L85S_MAGAZINE: i16 = 109;
+    pub const LEATHER_JACKET: i16 = 110;
+    pub const CHAIN_ARMOR_JACKET: i16 = 111;
+    pub const MERCENARY_OVERALLS: i16 = 112;
+    pub const SEVA_FLAK_JACKET: i16 = 113;
+    pub const STALKER_OVERALLS: i16 = 114;
+    pub const ECOLOGIST_SSP_99: i16 = 115;
+    pub const FORT_12_PISTOL: i16 = 116;
+    pub const AK_47: i16 = 117;
+    pub const GROZA_OC_14: i16 = 118;
+    pub const ENFIELD_L85S: i16 = 119;
+    pub const JELLYFISH: i16 = 120;
+    pub const FIREBALL: i16 = 121;
+    pub const CRYSTAL: i16 = 122;
+    pub const FLASH: i16 = 123;
+    pub const MOONLIGHT: i16 = 124;
+    pub const BATTERY: i16 = 125;
+    pub const HOLLOW: i16 = 126;
+    pub const QUEST_ITEM_127: i16 = 127;
+    pub const QUEST_ITEM_128: i16 = 128;
+    pub const QUEST_ITEM_129: i16 = 129;
+    pub const ARTIFACT_FIRST: i16 = 120;
+    pub const ARTIFACT_LAST: i16 = 130;
+    pub const QUEST_ITEM_131: i16 = 131;
+    pub const MONEY_100: i16 = 140;
+    pub const MONEY_75: i16 = 148;
+    pub const RADIO: i16 = 200;
+}
+
+/// Weapon slots (`WeaponSlot.java`): pistol 0, AK 1, Groza 2, L85 3.
+pub mod weapon_slot {
+    pub const PISTOL: i8 = 0;
+    pub const AK_47: i8 = 1;
+    pub const GROZA_OC_14: i8 = 2;
+    pub const ENFIELD_L85S: i8 = 3;
+    pub const COUNT: usize = 4;
+}
+
+/// Raw ID to the stable name shared with the dialogue DSL.
+///
+/// Unresolved and unnamed rows use `item-<id>` so no raw item can silently
+/// vanish from a count comparison.
+pub fn item_name(raw: i16) -> String {
+    let name = match raw {
+        100 => "map-unlock",
+        101 => "field-first-aid-kit",
+        102 => "military-first-aid-kit",
+        103 => "anti-radiation-complex",
+        107 => "aks-74u-magazine",
+        108 => "groza-oc-14-magazine",
+        109 => "enfield-l85s-magazine",
+        110 => "leather-jacket",
+        111 => "chain-armor-jacket",
+        112 => "mercenary-overalls",
+        113 => "seva-flak-jacket",
+        114 => "stalker-overalls",
+        115 => "ecologist-ssp-99",
+        116 => "fort-12-pistol",
+        117 => "ak-47",
+        118 => "groza-oc-14",
+        119 => "enfield-l85s",
+        120 => "jellyfish",
+        121 => "fireball",
+        122 => "crystal",
+        123 => "flash",
+        124 => "moonlight",
+        125 => "battery",
+        126 => "hollow",
+        127 => "quest-item-127",
+        128 => "quest-item-128",
+        129 => "quest-item-129",
+        131 => "quest-item-131",
+        200 => "radio",
+        _ => return format!("item-{raw}"),
+    };
+    name.to_owned()
+}
+
+/// The inverse of [`item_name`], for save/dialogue interop.
+pub fn item_raw_id(name: &str) -> Option<i16> {
+    if let Some(digits) = name.strip_prefix("item-") {
+        return digits.parse().ok();
+    }
+    Some(match name {
+        "map-unlock" => 100,
+        "field-first-aid-kit" => 101,
+        "military-first-aid-kit" => 102,
+        "anti-radiation-complex" => 103,
+        "aks-74u-magazine" => 107,
+        "groza-oc-14-magazine" => 108,
+        "enfield-l85s-magazine" => 109,
+        "leather-jacket" => 110,
+        "chain-armor-jacket" => 111,
+        "mercenary-overalls" => 112,
+        "seva-flak-jacket" => 113,
+        "stalker-overalls" => 114,
+        "ecologist-ssp-99" => 115,
+        "fort-12-pistol" => 116,
+        "ak-47" => 117,
+        "groza-oc-14" => 118,
+        "enfield-l85s" => 119,
+        "jellyfish" => 120,
+        "fireball" => 121,
+        "crystal" => 122,
+        "flash" => 123,
+        "moonlight" => 124,
+        "battery" => 125,
+        "hollow" => 126,
+        "quest-item-127" => 127,
+        "quest-item-128" => 128,
+        "quest-item-129" => 129,
+        "quest-item-131" => 131,
+        "radio" => 200,
+        _ => return None,
+    })
+}
+
+/// `GameState.itemWeightTenths` for the typed 101..=126 range; other IDs
+/// weigh nothing, exactly as the original's table lookup misses do.
+pub fn item_weight_tenths(raw: i16) -> i32 {
+    match raw {
+        101 => 5,
+        102 => 10,
+        103 => 3,
+        104 => 4,
+        105 => 12,
+        106 => 3,
+        107 => 3,
+        108 => 4,
+        109 => 3,
+        110 => 30,
+        111 => 45,
+        112 => 70,
+        113 => 50,
+        114 => 110,
+        115 => 80,
+        116 => 10,
+        117 => 36,
+        118 => 25,
+        119 => 50,
+        120..=123 | 125 | 126 => 5,
+        124 => 0,
+        _ => 0,
+    }
+}
+
+/// Money granted when a money pickup (140..=148) self-activates.
+pub fn money_pickup_value(raw: i16) -> Option<i32> {
+    Some(match raw {
+        140 => 100,
+        141 => 250,
+        142 => 500,
+        143 => 1000,
+        144 => 2000,
+        145 => 5000,
+        146 => 25,
+        147 => 50,
+        148 => 75,
+        _ => return None,
+    })
+}
+
+/// Magazine item to the weapon slot it feeds and the rifle that must be
+/// owned, with the refilled round count (`activateInventoryItem`).
+pub fn magazine_rule(raw: i16) -> Option<(usize, i16, i32)> {
+    Some(match raw {
+        107 => (1, item_id::AK_47, 30),
+        108 => (2, item_id::GROZA_OC_14, 20),
+        109 => (3, item_id::ENFIELD_L85S, 25),
+        _ => return None,
+    })
+}
+
+/// The rifle's implicit magazine (`addInventoryItem`).
+pub fn rifle_magazine(raw: i16) -> Option<i16> {
+    Some(match raw {
+        117 => item_id::AKS_74U_MAGAZINE,
+        118 => item_id::GROZA_OC_14_MAGAZINE,
+        119 => item_id::ENFIELD_L85S_MAGAZINE,
+        _ => return None,
+    })
+}
+
+/// First-aid healing (`activateInventoryItem`): field 25, military 75.
+pub fn first_aid_heal(raw: i16) -> Option<i32> {
+    Some(match raw {
+        101 => 25,
+        102 => 75,
+        _ => return None,
+    })
+}
+
+/// Player weapon fire data per slot (`fireWeapon`): accuracy percent set at
+/// the moment of firing.
+pub fn weapon_fire_accuracy(slot: i8) -> Option<i32> {
+    Some(match slot {
+        0 => 60,
+        1 => 40,
+        2 => 50,
+        3 => 60,
+        _ => return None,
+    })
+}
+
+/// Enemy attack table (`resolveHostileAttack`), by the enemy's weapon type:
+/// `(damage, hit_threshold)` where the attack lands when
+/// `randomInt(100) <= hit_threshold`.
+pub fn enemy_attack(weapon_type: i8) -> Option<(i32, i32)> {
+    Some(match weapon_type {
+        0 => (3, 60),
+        1 => (7, 40),
+        2 => (9, 50),
+        3 => (15, 60),
+        _ => return None,
+    })
+}
+
+/// `CharacterModelFactory.attachEnemyWeaponModel`: enemy archetype/variant to
+/// its weapon type. Variant 0 is unarmed tier 0 (pistol-class attack row).
+pub fn enemy_weapon_type(variant: i8) -> Option<i8> {
+    Some(match variant {
+        0 => 0,
+        1..=3 => variant,
+        4..=6 => variant - 3,
+        7..=9 => variant - 6,
+        10..=12 => variant - 9,
+        _ => return None,
+    })
+}
+
+/// `recordEnemyDefeat`'s kill-experience switch (`QuestReward`): variants
+/// 2, 3, and 10 award zero by recovered table value; unknown variants have no
+/// arm at all.
+pub fn kill_experience(variant: i8) -> Option<i32> {
+    Some(match variant {
+        0 => 1,
+        1 => 3,
+        2 | 3 => 0,
+        4 => 5,
+        5 => 7,
+        6 => 10,
+        7 => 8,
+        8 => 10,
+        9 => 12,
+        10 => 0,
+        11 => 14,
+        12 => 16,
+        _ => return None,
+    })
+}
+
+/// Dialogue trigger codes (`DialogueTriggerCode`).
+pub mod trigger_code {
+    pub const NONE: i16 = 0;
+    pub const MERCHANT_FIRST: i16 = 1;
+    pub const MERCHANT_LAST: i16 = 3;
+    pub const SPEAKER_FIRST: i16 = 4;
+    pub const SPEAKER_LAST: i16 = 21;
+    pub const SPEAKER_RANGE_LAST: i16 = 24;
+    pub const SCRIPTED_FIRST: i16 = 50;
+    pub const SCRIPTED_LAST: i16 = 58;
+    pub const DIRECT_ITEM_GRANT_ABOVE: i16 = 126;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_round_trip_for_every_named_item() {
+        for raw in [
+            100, 101, 102, 103, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119,
+            120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 131, 200,
+        ] {
+            assert_eq!(item_raw_id(&item_name(raw)), Some(raw));
+        }
+        assert_eq!(item_name(140), "item-140");
+        assert_eq!(item_raw_id("item-140"), Some(140));
+    }
+
+    #[test]
+    fn enemy_weapon_types_follow_the_tier_table() {
+        assert_eq!(enemy_weapon_type(0), Some(0));
+        assert_eq!(enemy_weapon_type(3), Some(3));
+        assert_eq!(enemy_weapon_type(4), Some(1));
+        assert_eq!(enemy_weapon_type(12), Some(3));
+        assert_eq!(enemy_weapon_type(13), None);
+    }
+}
