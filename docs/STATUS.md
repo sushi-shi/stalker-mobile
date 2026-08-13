@@ -4,6 +4,31 @@ Last updated: 2026-08-13
 
 ## Completed
 
+- Recovered and implemented the audio subsystem (2026-08-13). The N70
+  model from `AudioManager`: six tracks (menu MIDI "(c) 2003 Team H2O",
+  rifle-fire/player-hit shared AMR, reload and weapon-switch midpoint
+  latches, Fort-12 fire, footstep), one audible channel with stop+rewind on
+  every play, everything one-shot, MMAPI volume 80 normal / 50 ducked
+  (footstep during third-person transition; hit cue under the damage
+  window), sound/vibration gates from RMS settings, stops on
+  LOAD_LOCATION/FINALIZE/pause/hide, and exactly one vibration trigger
+  (applyDamage, 100 ms). New shared `crates/stalker-audio`: track table,
+  RFC 4867 AMR and SMF parsers (22 AMR + 140 MIDI corpus blobs parse),
+  deterministic placeholder synth, and the single-channel `AudioDirector`
+  with honest counters. Native plays all six tracks (AMR via the shell's
+  proven decoder; in-process cpal/rodio blocked on the dev shell lacking
+  ALSA pkg-config — recorded, not worked around); the browser plays menu
+  music and defers the five AMR effects as counted-but-silent rather than
+  fabricating the 3GPP ACELP quantization tables a Rust decoder would
+  need. Engine-side emission gaps recorded for the engine lane, with exact
+  sites: footstep during `advance_sublevel_connection` walk arms
+  (`legMillis % 800 < 100`), StopAudio on the LoadRequested→LoadLocation
+  arm and the connection-finalize branch, and `FrameEffects::sound`
+  volume (hardcoded 1.0; recovered 0.8, 0.5 under the damage window).
+  Deferred: AMR PCM decode strategy (vendor opencore-amr vs reviewed
+  transliteration), GM timbre, settings UI wiring for the recovered
+  sound/vibration gates.
+
 - Recovered the faithful 176x208 presentation and shipped desktop play mode
   (2026-08-13). All 2D chrome now rasterizes in shared Rust
   (`stalker-present`: an LCDUI Graphics subset with all eight MIDP
