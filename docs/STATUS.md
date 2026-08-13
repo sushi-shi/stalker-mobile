@@ -4,7 +4,31 @@ Last updated: 2026-08-13
 
 ## Completed
 
-- Closed Layer 2.5: the canonical tree now matches the N70 bytecode's
+- Implemented the modern-engine gameplay vertical slice with frame-exact
+  differential verification (2026-08-13). `LevelWorld::build`
+  (crates/stalker-engine/src/level.rs) is now the single executing level
+  construction: `GameSession::load_level` builds and owns it for play and
+  `InspectionSession::open_level` consumes the identical construction — a
+  corpus test walks all 17 imported levels asserting both modes observe
+  byte-identical results, and the museum/desktop hosts prove the inspection
+  API unchanged (WebGPU smoke 4/4, Firefox goldens byte-identical). The
+  test-only `transliteration/tools/stalker-gameplay-oracle` boots the
+  transliteration's real headless session through menu → LoadingScreen →
+  `/l0` on a virtual clock with retail RNG pinned and compares the live
+  `GameSession` EVERY frame: mode, clock, raw 48-bit RNG state, health,
+  ammo, money, XP, level, sections, enemy/damage state, item multisets.
+  Five scenarios pass against the real archive: new-game player state,
+  the l0 tier-0 bandit encounter (2-3 roll pattern, strict-> hit rolls,
+  XP, clear rewards, save round-trip), damage-to-death (61%/3-damage
+  rolls, timed DEATH mode, 3000 ms deadline), live inventory semantics
+  (implicit-magazine quirk, money self-activation, unremovable pistol,
+  five-slot quest cap), and a live camp NPC dialogue through the real
+  aim-and-fire trigger chain with the synchronous DIALOGUE clock freeze.
+  Deferred with reasons: exact sine-table aim geometry (closed-form
+  equivalents under 2.5-degree tolerance; discrete outcomes exact),
+  merchant/pickup screens, artifact/equipment stat effects, quest-gated
+  connections, map travel, endings, and radiation oracle coverage
+  (implemented engine-side, no radioactive section on the tested path).: the canonical tree now matches the N70 bytecode's
   numeric shape (2026-08-13). `just java-numeric-shape-check` reports 402
   methods across 35 classes with 0 ambiguous, 18 reviewed reordered, and 0
   different-arithmetic methods, and runs inside `just check` via

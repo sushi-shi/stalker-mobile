@@ -298,7 +298,12 @@ cameras and tours.
    the WebGL2 evidence).
 5. Implement a gameplay slice covering player state, one NPC dialogue,
    inventory, one enemy encounter, damage/death, and one section transition;
-   compare it against Java and the transliteration.
+   compare it against Java and the transliteration. **Implemented:** the
+   slice runs frame-differentially against the live transliterated game
+   (stalker-gameplay-oracle, five scenarios, RNG-state-exact) on the shared
+   `LevelWorld::build` construction consumed by both play and inspection;
+   merchant screens, equipment effects, travel, endings, and radiation
+   oracle coverage carry into stage 6.
 6. Migrate progression, all dialogues, trade, equipment, upgrades, map travel,
    enemy AI, combat, radiation, endings, menus, persistence, audio, and
    presentation subsystem by subsystem.
