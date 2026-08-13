@@ -513,10 +513,17 @@ mod tests {
             transition: TransitionState::default(),
             interactive_trigger_codes: vec![Vec::new(), Vec::new()],
             clear_reward_items: vec![Vec::new(), Vec::new()],
-            cleared_sections: vec![false, false],
+            cleared_by_location: vec![vec![false, false]],
             defeated: vec![Vec::new(), vec![false, false, true]],
             last_radiation_tick_millis: 0,
             radiation_damage_active: false,
+            current_location: 0,
+            selected_location: 0,
+            map_return_mode: PlayMode::Playing,
+            map_travel_origin_section: 0,
+            travel: stalker_engine::TravelState::default(),
+            ending: stalker_engine::EndingState::default(),
+            active_dialogue_interactive: None,
         }
     }
 
@@ -537,6 +544,7 @@ mod tests {
             entity_triggers: BTreeMap::new(),
             unlocked_locations: BTreeSet::new(),
             closed_locations: BTreeSet::new(),
+            repeatable_locations: BTreeSet::new(),
             pending_travel_location: None,
             ending_triggered: false,
             level: Some(LevelId::new("levels/l0").unwrap()),

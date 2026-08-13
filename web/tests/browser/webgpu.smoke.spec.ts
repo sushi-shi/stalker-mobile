@@ -548,7 +548,10 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   const afterCombat = await playGameplay(page);
   expect(afterCombat.gameplay.defeated[1].every(Boolean), "both bandits were defeated").toBe(true);
   expect(aimedCanary, "the aimed-bandit canary was captured").toBe(true);
-  expect(afterCombat.gameplay.cleared_sections[1], "the encounter section cleared").toBe(true);
+  expect(
+    afterCombat.gameplay.cleared_by_location[afterCombat.gameplay.current_location][1],
+    "the encounter section cleared",
+  ).toBe(true);
   // The defeat is pixel-visible: the same observation camera now sees the
   // corpse holding the recovered death-end frame instead of the live stance.
   const banditCorpse = await bandit0Observation(page, "__stalkerBandit0Rgba");
