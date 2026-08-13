@@ -4,6 +4,25 @@ Last updated: 2026-08-13
 
 ## Completed
 
+- Added cross-map exhibit rendering (2026-08-13). `RenderScope::Exhibit`
+  places multiple assembled levels in one scene using the exhibit board
+  arrangement: board X/Y map onto the runtime profile's ground plane with a
+  shared spacing scale derived from each level's anchor-to-board spread
+  (identity for a single untouched level, unit-tested), and each level's
+  root offset is applied to node transforms — never baked vertices — so
+  animations, sprites, and live primitives keep recovered placements while
+  per-owning-section lighting applies unchanged across flattened global
+  section ranges. The editor previews multi-map documents in exhibit scope;
+  fly speed is now locality-based (inverse-square blend of resident room
+  spheres, continuous across room and map boundaries). Evidence: a real
+  l4+l5 two-map exhibit rendering both maps' lit interiors in one top-down
+  capture (disjoint board clusters, foreground asserted in both halves);
+  Section/Level scopes and Firefox goldens byte-identical; WebGPU smoke
+  5/5. Measured resident memory for the two-map exhibit: ~159 MB dominated
+  by per-material texture copies — dedup by archive name is the recorded
+  follow-up. Deferred: desktop exhibit loading, shipping public exhibit
+  documents, 3D portal click-to-jump, `BoardRoom.visible` culling.
+
 - Implemented the modern-engine gameplay vertical slice with frame-exact
   differential verification (2026-08-13). `LevelWorld::build`
   (crates/stalker-engine/src/level.rs) is now the single executing level
