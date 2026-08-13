@@ -101,7 +101,9 @@ Retain and evolve:
 - `stalker-render` as the deterministic CPU reference.
 
 Add a shared Linux/Windows desktop frontend and a WASM game frontend. Refactor
-the museum into a thin consumer of the shared libraries.
+the museum into a thin consumer of the shared libraries. **Status:** the
+desktop inspection frontend and the WASM game frontend (`/play/`) exist; the
+museum is a thin consumer; desktop play mode awaits the presentation block.
 
 ### Ownership and ECS
 

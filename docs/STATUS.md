@@ -4,6 +4,32 @@ Last updated: 2026-08-13
 
 ## Completed
 
+- Shipped the browser game frontend: the modern engine is playable at
+  `/play/` (2026-08-13). `stalker-present::world_render_bundle` generalizes
+  render extraction over the shared `LevelWorld` (a live `GameSession` and
+  an `InspectionSession` produce byte-identical bundles, corpus-tested), and
+  `Presentation::extract_game_frame` carries the dynamic state — player
+  camera from the recovered viewpoint plus aim, per-enemy positions and the
+  recovered per-stance pose clock (animation windows, end-frame hold,
+  integer-exact approach interpolation, 500 ms death fall, frame-2000
+  corpse hold). The play page imports a local JAR (museum convention),
+  offers menu → new game/load, and plays the verified slice on a fixed
+  176x208 logical surface integer-upscaled: free aim on the recovered rail,
+  the l0 bandit encounter with damage both ways and persistent corpses,
+  first-aid/reload/pause, save as engine SaveGame bytes (in-memory slot
+  plus download/upload), and the l1 camp conversation rendered with the
+  original bitmap-font glyph runs at the recovered 150 px wrap, clickable
+  and digit-selectable. Input stays behind `InputCommand` with the
+  recovered key model (2°/frame stepping accelerating after the 200 ms
+  hold) plus pointer-lock mouse aim. Browser evidence drives real combat
+  (ammo 12→11→10, both bandits defeated, section cleared) and asserts
+  ledger slot 144→146 across a dialogue choice. A probing find: camp
+  speaker triggers live in l1's spawn section — l0's camp carries only
+  item/money pickups. Deferred: desktop play mode (needs a stalker-gpu
+  live-pose API and native text — presentation block), IndexedDB saves,
+  recovered HUD chrome, audio hosts, transition camera animation,
+  consumed-pickup hiding.
+
 - Migrated the world-flow subsystems with frame-exact verification
   (2026-08-13): map travel (availability tables with the current-location
   override, arrival-time mission XP and phase writes, the input arms' exact
