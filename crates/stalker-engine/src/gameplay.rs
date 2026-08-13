@@ -325,6 +325,67 @@ pub struct GameplayState {
     /// The interactive index that opened the live conversation
     /// (`GameState.dialogueEntityIndex`), for `clearDialogueEntityTrigger`.
     pub active_dialogue_interactive: Option<i8>,
+    /// `GameState.inventoryItemIds[0..inventoryItemCount]`: the faithful slot
+    /// order of the carried items. The campaign context owns the item counts
+    /// (the dialogue-facing view); this order is the additional state the
+    /// original keeps — the carousel screens select by slot, and
+    /// `removeInventoryItem` compacts from slot 1 upward, never touching
+    /// slot 0 (always the pistol). Quest items live only in the counts, as
+    /// the original keeps them in the separate `questItemIds` tail.
+    /// Every mutation goes through `inventory_insert`/`inventory_remove` so
+    /// the two views cannot drift.
+    #[serde(default)]
+    pub inventory_order: Vec<i16>,
+    /// The live merchant or item-transfer screen, when one is up. While a
+    /// screen is open the gameplay canvas is not painted at all, so the whole
+    /// per-frame update — input, clocks, world — is skipped, exactly as the
+    /// original's screen switch stops `updateAndRenderFrame`.
+    #[serde(default)]
+    pub shop: Option<ShopState>,
+    /// `World.worldUnloaded`: true from boot until the first
+    /// `loadSublevelRuntime`, and again after `unloadWorld`. The retail
+    /// continue route opens the world map over an unloaded world, where the
+    /// confirm-on-current-location arm falls through to a zero-length journey
+    /// that reloads the whole location instead of returning to play.
+    #[serde(default)]
+    pub world_unloaded: bool,
+}
+
+/// Which of the two exchange screens is up (`InventoryContext.TRADE` /
+/// `ITEM_TRANSFER`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShopScreen {
+    /// `TradeScreen`: buy from the merchant list, sell from the inventory.
+    Trade,
+    /// `ItemTransferScreen`: take from the pickup list, give from the
+    /// inventory.
+    Transfer,
+}
+
+/// The engine-side state machine of the merchant and transfer screens: the
+/// counterparty list (`GameState.merchantItemIds` / `pickupItemIds`), the
+/// active panel, and the two carousel selections (`ItemCarousel` statics).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShopState {
+    pub screen: ShopScreen,
+    /// The merchant stock or pickup list. Merchant stock never shrinks; the
+    /// pickup list loses each taken item.
+    pub counterparty_items: Vec<i16>,
+    /// True while the player carousel is the active panel; both screens open
+    /// on the player panel.
+    pub player_panel_active: bool,
+    /// `ItemCarousel.playerSelectedIndex`.
+    pub player_selected: i32,
+    /// `ItemCarousel.counterpartySelectedIndex`.
+    pub counterparty_selected: i32,
+    /// `ItemCarousel.playerItemCount`, latched at the last carousel activate.
+    pub player_count: i32,
+    /// `ItemCarousel.counterpartyItemCount`, latched at the last activate.
+    pub counterparty_count: i32,
+    /// `GameState.interactionWorldEntityIndex`: the interactive that opened
+    /// the screen, for the transfer screen's trigger clear on the way out.
+    pub entity_index: i8,
 }
 
 /// Commands the faithful input stage consumes in one frame.
@@ -343,6 +404,16 @@ pub struct FrameInput {
     pub map_next: bool,
     /// Right/down on the map screen: the previous available location.
     pub map_previous: bool,
+    /// LEFT on an exchange screen: the previous item of the active carousel.
+    pub shop_previous: bool,
+    /// RIGHT on an exchange screen: the next item of the active carousel.
+    pub shop_next: bool,
+    /// UP/DOWN on an exchange screen: switch the active panel.
+    pub shop_switch_panel: bool,
+    /// FIRE / left soft on an exchange screen: buy, sell, take, or give.
+    pub shop_confirm: bool,
+    /// Right soft on an exchange screen: leave it.
+    pub shop_close: bool,
 }
 
 /// Host-visible effects the frame pushed.
@@ -372,6 +443,18 @@ impl FrameEffects {
 
 fn typed_item(raw: i16) -> ItemId {
     ItemId::new(item_name(raw)).expect("recovered item names are stable IDs")
+}
+
+/// Java `(short)` narrowing: `moneyBalance`, `maximumHealth`, and
+/// `maximumCarryWeightTenths` are shorts, so every write wraps at 16 bits.
+fn wrap_short(value: i32) -> i32 {
+    value as i16 as i32
+}
+
+/// Java `(byte)` narrowing: the defense percentages and
+/// `weaponAccuracyPercent` are bytes, so every write wraps at 8 bits.
+fn wrap_byte(value: i32) -> i32 {
+    value as i8 as i32
 }
 
 /// Count-based `hasInventoryItem`.
@@ -568,6 +651,9 @@ impl GameplayState {
             travel: TravelState::default(),
             ending: EndingState::default(),
             active_dialogue_interactive: None,
+            inventory_order: Vec::new(),
+            shop: None,
+            world_unloaded: true,
         };
 
         // resetForNewGame's tail: the pistol lands in slot 0 and is activated,
@@ -600,15 +686,36 @@ impl GameplayState {
     // removeInventoryItem), on the shared campaign-owned item counts.
     // ------------------------------------------------------------------
 
+    /// Appends one carried item: the slot-order tail write plus the count the
+    /// campaign context owns. The one inventory-insert point.
+    fn inventory_insert(&mut self, context: &mut DialogueContext, raw: i16) {
+        self.inventory_order.push(raw);
+        add_item_count(context, raw);
+    }
+
     /// `addInventoryItem(short)`.
-    ///
-    /// `effects` is threaded for the auto-activation chain; the slice's item
-    /// classes have no host effects of their own yet.
-    #[allow(clippy::only_used_in_recursion)]
     pub fn add_inventory_item(
         &mut self,
         context: &mut DialogueContext,
         raw: i16,
+        effects: &mut FrameEffects,
+    ) {
+        self.add_inventory_item_reserving(context, raw, 0, effects);
+    }
+
+    /// `addInventoryItem(short)` with the caller's already-committed weight.
+    ///
+    /// Java commits a rifle's weight (`tryApplyItemWeightDelta`) *before* the
+    /// implicit magazine chain runs, so the magazine's own weight check sees
+    /// the rifle already carried even though the rifle only lands in the
+    /// inventory afterwards. The derived-weight model reproduces that exact
+    /// order by threading the committed-but-not-yet-inserted weight through
+    /// the recursion.
+    fn add_inventory_item_reserving(
+        &mut self,
+        context: &mut DialogueContext,
+        raw: i16,
+        reserved_weight_tenths: i32,
         effects: &mut FrameEffects,
     ) {
         if raw == 0 || raw == item_id::UNRESOLVED_106 {
@@ -620,7 +727,7 @@ impl GameplayState {
         }
         if (item_id::QUEST_ITEM_127..=item_id::QUEST_ITEM_129).contains(&raw) {
             // Quest items fill the five-slot tail and are silently dropped
-            // when it is full.
+            // when it is full. They never enter the carried slot order.
             let quest_count: i32 = (item_id::QUEST_ITEM_127..=item_id::QUEST_ITEM_129)
                 .map(|id| context.inventory.get(&typed_item(id)).copied().unwrap_or(0) as i32)
                 .sum();
@@ -629,30 +736,111 @@ impl GameplayState {
             }
             return;
         }
-        if carried_weight_tenths(context) + item_weight_tenths(raw)
+        if carried_weight_tenths(context) + reserved_weight_tenths + item_weight_tenths(raw)
             > self.player.maximum_carry_weight_tenths
         {
             return;
         }
         if let Some(magazine) = rifle_magazine(raw) {
-            self.add_inventory_item(context, magazine, effects);
+            // The implicit magazine activates *before* the rifle lands in
+            // the inventory, so on a first rifle it cannot load and the
+            // magazine item stays held. Preserved quirk.
+            self.add_inventory_item_reserving(
+                context,
+                magazine,
+                reserved_weight_tenths + item_weight_tenths(raw),
+                effects,
+            );
             self.activate_inventory_item(context, magazine, effects);
         }
-        add_item_count(context, raw);
+        self.inventory_insert(context, raw);
         let is_money = (item_id::MONEY_100..=item_id::MONEY_75).contains(&raw);
         if is_money || raw == item_id::MAP_UNLOCK {
             self.activate_inventory_item(context, raw, effects);
         }
     }
 
-    /// `removeInventoryItem(short)`: the pistol is refused outright; slot 0
-    /// itself is unremovable in the original, which in real play is the same
-    /// pistol.
+    /// `removeInventoryItem(short)`: the pistol is refused outright, and the
+    /// compaction scan starts at slot 1, so slot 0 — always the pistol in
+    /// real play — is unremovable.
     pub fn remove_inventory_item(&mut self, context: &mut DialogueContext, raw: i16) {
         if raw == item_id::FORT_12_PISTOL {
             return;
         }
+        let Some(position) = self
+            .inventory_order
+            .iter()
+            .skip(1)
+            .position(|candidate| *candidate == raw)
+            .map(|offset| offset + 1)
+        else {
+            return;
+        };
+        self.inventory_order.remove(position);
         remove_item_count(context, raw);
+    }
+
+    /// Replays one dialogue `give_item` through the faithful
+    /// `addInventoryItem` path: the DSL's raw count is reverted first, then
+    /// the weight-gated, slot-ordered grant runs — so an over-limit grant is
+    /// lost exactly as the original loses it.
+    pub(crate) fn apply_dialogue_item_grant(
+        &mut self,
+        context: &mut DialogueContext,
+        raw: i16,
+        effects: &mut FrameEffects,
+    ) {
+        remove_item_count(context, raw);
+        self.add_inventory_item(context, raw, effects);
+    }
+
+    /// Replays one dialogue `take_item` through the faithful removal: the
+    /// DSL's raw count is restored first, then the recovered
+    /// deactivate-if-equipped removal runs — the Battery handover strips the
+    /// equipped artifact's stats before the item leaves.
+    pub(crate) fn apply_dialogue_item_take(
+        &mut self,
+        context: &mut DialogueContext,
+        raw: i16,
+        effects: &mut FrameEffects,
+    ) {
+        add_item_count(context, raw);
+        self.take_item_for_dialogue(context, raw, effects);
+    }
+
+    /// A dialogue's item removal (`advanceDialogue`'s take arms): the
+    /// original deactivates an equipped item first — the Battery handover —
+    /// then removes it through the ordinary path.
+    fn take_item_for_dialogue(
+        &mut self,
+        context: &mut DialogueContext,
+        raw: i16,
+        effects: &mut FrameEffects,
+    ) {
+        if (item_id::QUEST_ITEM_127..=item_id::QUEST_ITEM_129).contains(&raw) {
+            // Quest items leave through their own tail, never the carried
+            // slot order.
+            remove_item_count(context, raw);
+            return;
+        }
+        if self.is_item_equipped(raw) {
+            self.deactivate_inventory_item(context, raw, effects);
+        }
+        self.remove_inventory_item(context, raw);
+    }
+
+    /// `isItemEquipped(short)`.
+    pub fn is_item_equipped(&self, raw: i16) -> bool {
+        self.player.equipped_item_ids_by_slot.contains(&raw)
+    }
+
+    /// `clearEquippedItemSlot(short)`: clears every slot holding the item.
+    fn clear_equipped_item_slot(&mut self, raw: i16) {
+        for slot in self.player.equipped_item_ids_by_slot.iter_mut() {
+            if *slot == raw {
+                *slot = -1;
+            }
+        }
     }
 
     /// `assignEquippedItemSlot(short)`.
@@ -678,10 +866,10 @@ impl GameplayState {
         }
     }
 
-    /// `activateInventoryItem(short)` for the slice's item classes. Armors
-    /// adjust the three defenses; artifact stat effects are deferred to the
-    /// equipment migration and recorded as such.
-    #[allow(clippy::only_used_in_recursion)]
+    /// `activateInventoryItem(short)`.
+    // The RADIO arm keeps the original's nested availability check rather
+    // than a match guard, mirroring the bytecode's structure.
+    #[allow(clippy::collapsible_match)]
     pub fn activate_inventory_item(
         &mut self,
         context: &mut DialogueContext,
@@ -692,7 +880,11 @@ impl GameplayState {
         match raw {
             item_id::MAP_UNLOCK => {
                 // In location 10 the map unlock grants the radio instead.
-                context.flags.insert("map-available".to_owned());
+                if self.current_location != 10 {
+                    context.flags.insert("map-available".to_owned());
+                } else {
+                    context.flags.insert("radio-available".to_owned());
+                }
                 self.remove_inventory_item(context, raw);
             }
             item_id::FIELD_FIRST_AID_KIT | item_id::MILITARY_FIRST_AID_KIT => {
@@ -712,7 +904,7 @@ impl GameplayState {
                     self.remove_inventory_item(context, raw);
                 }
             }
-            110..=115 => self.apply_armor_stats(raw, 1),
+            110..=115 => self.apply_item_stat_effects(raw, 1),
             item_id::FORT_12_PISTOL => self.select_weapon_slot((raw - 116) as i8),
             117..=119 => {
                 self.select_weapon_slot((raw - 116) as i8);
@@ -721,33 +913,153 @@ impl GameplayState {
                     self.activate_inventory_item(context, magazine, effects);
                 }
             }
+            120..=126 => self.apply_item_stat_effects(raw, 1),
             140..=148 => {
                 let value = money_pickup_value(raw).expect("money range");
-                context.money = context.money.wrapping_add(value);
+                context.money = wrap_short(context.money.wrapping_add(value));
                 self.remove_inventory_item(context, raw);
+            }
+            item_id::RADIO => {
+                // The right soft key's radio arm: the broadcast opens the
+                // radio conversation synchronously, exactly as
+                // `beginDialogue(21, 0)` does — entity index 0 is recorded
+                // even though no interactive opened it.
+                if context.flags.contains("radio-available") {
+                    self.mode = PlayMode::Dialogue;
+                    self.active_dialogue_interactive = Some(0);
+                    effects.begin_dialogue_speaker = Some(21);
+                }
             }
             _ => {}
         }
         self.clamp_player_stats();
     }
 
-    /// `ArmorStats` rows applied through `adjustArmorProtectionStats`.
-    fn apply_armor_stats(&mut self, raw: i16, direction: i32) {
-        let (bullet, radiation, anomaly) = match raw {
-            110 => (10, 0, 10),
-            111 => (15, 0, 0),
-            112 => (25, 5, 5),
-            113 => (45, 20, 30),
-            114 => (30, 15, 20),
-            115 => (20, 80, 90),
-            _ => return,
-        };
+    /// `deactivateInventoryItem(short)`.
+    ///
+    /// The pistol returns immediately — before even clearing its slot — so
+    /// it can never be taken off. Unequipping a rifle re-equips the pistol
+    /// rather than leaving the player unarmed.
+    pub fn deactivate_inventory_item(
+        &mut self,
+        context: &mut DialogueContext,
+        raw: i16,
+        effects: &mut FrameEffects,
+    ) {
+        if raw == item_id::FORT_12_PISTOL {
+            return;
+        }
+        self.clear_equipped_item_slot(raw);
+        match raw {
+            item_id::ANTI_RADIATION_COMPLEX => {
+                self.player.anti_radiation_active = false;
+            }
+            110..=115 => self.apply_item_stat_effects(raw, -1),
+            117..=119 => {
+                self.activate_inventory_item(context, item_id::FORT_12_PISTOL, effects);
+            }
+            120..=126 => self.apply_item_stat_effects(raw, -1),
+            _ => {}
+        }
+        self.clamp_player_stats();
+    }
+
+    /// `adjustArmorProtectionStats(short, short, short, int)`: each stat
+    /// clamps at zero on the way down, then narrows through the original's
+    /// byte cast — a stack pushed past 127 wraps negative and the clamp on
+    /// the *next* adjustment floors it, exactly as the bytecode does.
+    fn adjust_armor_protection_stats(
+        &mut self,
+        bullet_delta: i32,
+        radiation_delta: i32,
+        anomaly_delta: i32,
+        direction: i32,
+    ) {
         self.player.bullet_defense_percent =
-            (self.player.bullet_defense_percent + bullet * direction).max(0);
+            wrap_byte((self.player.bullet_defense_percent + bullet_delta * direction).max(0));
         self.player.radiation_defense_percent =
-            (self.player.radiation_defense_percent + radiation * direction).max(0);
+            wrap_byte((self.player.radiation_defense_percent + radiation_delta * direction).max(0));
         self.player.anomaly_defense_percent =
-            (self.player.anomaly_defense_percent + anomaly * direction).max(0);
+            wrap_byte((self.player.anomaly_defense_percent + anomaly_delta * direction).max(0));
+    }
+
+    /// `applyItemStatEffects(short, int)`: the six recovered `ArmorStats`
+    /// rows and the seven artifact effects. `direction` is +1 on equip and
+    /// -1 on removal, so every effect is its own inverse; the carry-weight
+    /// deltas are written as `n * direction * 10` — whole kilograms.
+    fn apply_item_stat_effects(&mut self, raw: i16, direction: i32) {
+        match raw {
+            110 => self.adjust_armor_protection_stats(10, 0, 10, direction),
+            111 => self.adjust_armor_protection_stats(15, 0, 0, direction),
+            112 => self.adjust_armor_protection_stats(25, 5, 5, direction),
+            113 => self.adjust_armor_protection_stats(45, 20, 30, direction),
+            114 => self.adjust_armor_protection_stats(30, 15, 20, direction),
+            115 => self.adjust_armor_protection_stats(20, 80, 90, direction),
+            item_id::JELLYFISH => self.adjust_armor_protection_stats(5, -10, 0, direction),
+            item_id::FIREBALL => {
+                self.adjust_armor_protection_stats(10, 0, 0, direction);
+                self.player.maximum_carry_weight_tenths =
+                    wrap_short(self.player.maximum_carry_weight_tenths - 10 * direction * 10);
+            }
+            item_id::CRYSTAL => {
+                self.adjust_armor_protection_stats(-5, 0, 0, direction);
+                self.player.maximum_carry_weight_tenths =
+                    wrap_short(self.player.maximum_carry_weight_tenths + 15 * direction * 10);
+            }
+            item_id::FLASH => {
+                self.player.maximum_health =
+                    wrap_short(self.player.maximum_health + 50 * direction);
+                self.player.weapon_accuracy_percent =
+                    wrap_byte(self.player.weapon_accuracy_percent - 10 * direction);
+            }
+            item_id::MOONLIGHT => {
+                self.player.weapon_accuracy_percent =
+                    wrap_byte(self.player.weapon_accuracy_percent + 6 * direction);
+                self.player.maximum_carry_weight_tenths =
+                    wrap_short(self.player.maximum_carry_weight_tenths - 15 * direction * 10);
+                self.adjust_armor_protection_stats(0, -5, 0, direction);
+            }
+            item_id::BATTERY => {
+                self.adjust_armor_protection_stats(0, 10, -60, direction);
+                self.player.maximum_carry_weight_tenths =
+                    wrap_short(self.player.maximum_carry_weight_tenths + 10 * direction * 10);
+                self.player.maximum_health =
+                    wrap_short(self.player.maximum_health + 20 * direction);
+            }
+            item_id::HOLLOW => self.adjust_armor_protection_stats(0, 0, 15, direction),
+            _ => {}
+        }
+    }
+
+    /// `upgradeAttribute(byte)`: refused once the three counts have consumed
+    /// the player level. Accuracy grows by a tenth of itself (compounding);
+    /// health and carry weight grow by flat steps. Indices outside 0..=2 are
+    /// unreachable from the character panel and are refused here.
+    pub fn upgrade_attribute(&mut self, context: &DialogueContext, attribute_index: usize) {
+        if attribute_index >= self.player.attribute_upgrade_counts.len() {
+            return;
+        }
+        let spent: i32 = self.player.attribute_upgrade_counts.iter().sum();
+        if spent >= attribute(context, "player-level") {
+            return;
+        }
+        match attribute_index {
+            0 => {
+                self.player.weapon_accuracy_percent = wrap_byte(
+                    self.player.weapon_accuracy_percent
+                        + self.player.weapon_accuracy_percent * 10 / 100,
+                );
+            }
+            1 => {
+                self.player.maximum_health = wrap_short(self.player.maximum_health + 10);
+            }
+            2 => {
+                self.player.maximum_carry_weight_tenths =
+                    wrap_short(self.player.maximum_carry_weight_tenths + 50);
+            }
+            _ => {}
+        }
+        self.player.attribute_upgrade_counts[attribute_index] += 1;
     }
 
     /// `selectWeaponSlot(byte)`.
@@ -774,6 +1086,234 @@ impl GameplayState {
         self.player.bullet_defense_percent = self.player.bullet_defense_percent.max(0);
         self.player.anomaly_defense_percent = self.player.anomaly_defense_percent.max(0);
         self.player.radiation_defense_percent = self.player.radiation_defense_percent.max(0);
+    }
+
+    // ------------------------------------------------------------------
+    // Trade (GameState.tryApplyTradeMoneyDelta / buyItem / sellItem) and
+    // the merchant / item-transfer screen machines.
+    // ------------------------------------------------------------------
+
+    /// `tryApplyTradeMoneyDelta(short)`: a signed item ID — positive is the
+    /// player selling at half price, negative the player buying at full
+    /// price. Only a buy that would leave the balance negative is refused
+    /// and rolled back; a sell always credits.
+    fn try_apply_trade_money_delta(&mut self, context: &mut DialogueContext, signed: i16) -> bool {
+        let previous = context.money;
+        let margin_percent: i32 = if signed > 0 { 50 } else { -100 };
+        let price = crate::items::item_price(signed.unsigned_abs() as i16);
+        context.money = wrap_short(context.money + price * margin_percent / 100);
+        if margin_percent >= 0 || context.money >= 0 {
+            return true;
+        }
+        context.money = previous;
+        false
+    }
+
+    /// `buyItem(short)`: the item is only added if the debit went through —
+    /// but an add the weight gate then refuses still keeps the money spent.
+    /// Preserved quirk.
+    fn buy_item(&mut self, context: &mut DialogueContext, raw: i16, effects: &mut FrameEffects) {
+        if self.try_apply_trade_money_delta(context, 0i16.wrapping_sub(raw)) {
+            self.add_inventory_item(context, raw, effects);
+        }
+    }
+
+    /// `sellItem(short)`: the credit is unconditional; an equipped item is
+    /// deactivated on the way out. Selling one of two copies of an equipped
+    /// item still strips the equipped stats — preserved quirk.
+    fn sell_item(&mut self, context: &mut DialogueContext, raw: i16, effects: &mut FrameEffects) {
+        self.try_apply_trade_money_delta(context, raw);
+        if self.is_item_equipped(raw) {
+            self.deactivate_inventory_item(context, raw, effects);
+        }
+        self.remove_inventory_item(context, raw);
+    }
+
+    /// `ItemCarousel.activate` for both panels: selections reset to zero and
+    /// the item counts latch.
+    fn relatch_shop_carousels(&mut self) {
+        let carried = self.inventory_order.len() as i32;
+        if let Some(shop) = self.shop.as_mut() {
+            shop.player_selected = 0;
+            shop.player_count = carried;
+            shop.counterparty_selected = 0;
+            shop.counterparty_count = shop.counterparty_items.len() as i32;
+        }
+    }
+
+    /// Opens one of the two exchange screens with the counterparty list the
+    /// dispatcher assembled.
+    fn open_shop(
+        &mut self,
+        screen: ShopScreen,
+        counterparty_items: Vec<i16>,
+        entity_index: i8,
+        effects: &mut FrameEffects,
+    ) {
+        self.shop = Some(ShopState {
+            screen,
+            counterparty_items,
+            player_panel_active: true,
+            player_selected: 0,
+            counterparty_selected: 0,
+            player_count: 0,
+            counterparty_count: 0,
+            entity_index,
+        });
+        self.relatch_shop_carousels();
+        let shop = self.shop.as_ref().expect("just opened");
+        effects.game.push(match screen {
+            ShopScreen::Trade => GameEvent::MerchantOpened {
+                stock: shop.counterparty_items.clone(),
+            },
+            ShopScreen::Transfer => GameEvent::TransferOpened {
+                items: shop.counterparty_items.clone(),
+            },
+        });
+    }
+
+    /// One `ItemCarousel.keyPressed` LEFT/RIGHT step on the active panel:
+    /// LEFT wraps below zero onto the last item, RIGHT wraps past the
+    /// latched count onto the first.
+    fn move_shop_selection(&mut self, forward: bool) {
+        let Some(shop) = self.shop.as_mut() else {
+            return;
+        };
+        let (selected, count) = if shop.player_panel_active {
+            (&mut shop.player_selected, shop.player_count)
+        } else {
+            (&mut shop.counterparty_selected, shop.counterparty_count)
+        };
+        if forward {
+            *selected += 1;
+            if *selected >= count {
+                *selected = 0;
+            }
+        } else {
+            *selected -= 1;
+            if *selected < 0 {
+                *selected = count - 1;
+            }
+        }
+    }
+
+    /// The FIRE / left-soft press on either exchange screen
+    /// (`TradeScreen.keyPressed` / `ItemTransferScreen.keyPressed`).
+    fn shop_confirm(&mut self, context: &mut DialogueContext, effects: &mut FrameEffects) {
+        let Some(shop) = self.shop.clone() else {
+            return;
+        };
+        match shop.screen {
+            ShopScreen::Trade => {
+                if !shop.player_panel_active
+                    && shop
+                        .counterparty_items
+                        .get(shop.counterparty_selected as usize)
+                        .copied()
+                        .unwrap_or(-1)
+                        != -1
+                {
+                    let raw = shop.counterparty_items[shop.counterparty_selected as usize];
+                    self.buy_item(context, raw, effects);
+                    self.relatch_shop_carousels();
+                    // `if (merchantItemIds.length == 0)` — merchant stock
+                    // never shrinks, so the close arm and the sell arm
+                    // nested behind it are dead code in the original.
+                } else if shop.player_panel_active {
+                    let raw = self.inventory_order[shop.player_selected as usize];
+                    self.sell_item(context, raw, effects);
+                    self.relatch_shop_carousels();
+                }
+            }
+            ShopScreen::Transfer => {
+                if !shop.player_panel_active
+                    && shop
+                        .counterparty_items
+                        .get(shop.counterparty_selected as usize)
+                        .copied()
+                        .unwrap_or(-1)
+                        != -1
+                {
+                    let raw = shop.counterparty_items[shop.counterparty_selected as usize];
+                    // The taken entry leaves the list whether or not the
+                    // weight gate let the item in — a refused pickup is
+                    // lost. Preserved quirk.
+                    self.add_inventory_item(context, raw, effects);
+                    if let Some(shop) = self.shop.as_mut() {
+                        shop.counterparty_items
+                            .remove(shop.counterparty_selected as usize);
+                    }
+                    self.relatch_shop_carousels();
+                    let exhausted = self
+                        .shop
+                        .as_ref()
+                        .is_some_and(|shop| shop.counterparty_items.is_empty());
+                    if exhausted {
+                        self.close_shop(true, effects);
+                    }
+                } else if shop.player_panel_active {
+                    // Giving from the player panel: deactivate if equipped,
+                    // then discard.
+                    let raw = self.inventory_order[shop.player_selected as usize];
+                    if self.is_item_equipped(raw) {
+                        self.deactivate_inventory_item(context, raw, effects);
+                    }
+                    self.remove_inventory_item(context, raw);
+                    self.relatch_shop_carousels();
+                }
+            }
+        }
+    }
+
+    /// The right-soft exit (`SOFT_RIGHT`): the trade screen leaves the
+    /// merchant's trigger armed for the next visit, while the transfer
+    /// screen spends the interaction's trigger on any exit.
+    fn close_shop(&mut self, clear_trigger: bool, effects: &mut FrameEffects) {
+        let Some(shop) = self.shop.take() else {
+            return;
+        };
+        if clear_trigger {
+            if let Some(code) = self.interactive_trigger_codes[self.current_section]
+                .get_mut(shop.entity_index.max(0) as usize)
+            {
+                *code = trigger_code::NONE;
+            }
+        }
+        effects.game.push(GameEvent::ShopClosed);
+    }
+
+    /// One frame of exchange-screen input. While a screen is up the world is
+    /// not painted or updated at all, so this is the whole frame.
+    fn handle_shop_input(
+        &mut self,
+        context: &mut DialogueContext,
+        input: &FrameInput,
+        effects: &mut FrameEffects,
+    ) {
+        let Some(shop) = self.shop.as_mut() else {
+            return;
+        };
+        if input.shop_switch_panel {
+            shop.player_panel_active = !shop.player_panel_active;
+        }
+        if input.shop_previous {
+            self.move_shop_selection(false);
+        }
+        if input.shop_next {
+            self.move_shop_selection(true);
+        }
+        if input.shop_confirm {
+            self.shop_confirm(context, effects);
+        }
+        if input.shop_close {
+            let clear = self
+                .shop
+                .as_ref()
+                .map(|shop| shop.screen == ShopScreen::Transfer);
+            if let Some(clear) = clear {
+                self.close_shop(clear, effects);
+            }
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1262,9 +1802,13 @@ impl GameplayState {
         false
     }
 
-    /// `dispatchWorldEntityInteraction`'s slice arms: speaker dialogues and
-    /// direct item grants. Merchant and pickup screens are deferred with the
-    /// inventory-UI migration.
+    /// `dispatchWorldEntityInteraction(byte)`: the complete recovered
+    /// dispatch. The three merchant tiers open the trade screen with their
+    /// stock lists, speaker codes start conversations, direct-grant codes
+    /// (above 126, or exactly the map unlock) go straight into the inventory
+    /// and spend the trigger, the scripted 25..=58 band mixes synchronous
+    /// awards with pickup screens, and every other code is itself an item ID
+    /// offered on the one-item transfer screen.
     fn dispatch_world_entity_interaction(
         &mut self,
         context: &mut DialogueContext,
@@ -1272,11 +1816,16 @@ impl GameplayState {
         effects: &mut FrameEffects,
     ) {
         let trigger = self.interactive_trigger_codes[self.current_section][entity_index as usize];
-        if trigger == trigger_code::NONE {
-            return;
-        }
-        if trigger <= trigger_code::SPEAKER_RANGE_LAST {
-            if (trigger_code::SPEAKER_FIRST..=trigger_code::SPEAKER_LAST).contains(&trigger) {
+        let clear_trigger = |state: &mut Self| {
+            state.interactive_trigger_codes[state.current_section][entity_index as usize] =
+                trigger_code::NONE;
+        };
+        if trigger == trigger_code::NONE || trigger <= trigger_code::SPEAKER_RANGE_LAST {
+            if let Some(stock) = crate::items::merchant_stock(trigger) {
+                self.open_shop(ShopScreen::Trade, stock.to_vec(), entity_index, effects);
+                return;
+            }
+            if trigger != trigger_code::NONE {
                 // `beginDialogue` enters DIALOGUE mode synchronously inside
                 // `GameState.update`, freezing this frame's world clock; an
                 // exhausted phase (-1) opens nothing.
@@ -1299,10 +1848,102 @@ impl GameplayState {
             }
             return;
         }
-        if trigger > trigger_code::DIRECT_ITEM_GRANT_ABOVE || trigger == item_id::MAP_UNLOCK {
-            self.add_inventory_item(context, trigger, effects);
-            self.interactive_trigger_codes[self.current_section][entity_index as usize] =
-                trigger_code::NONE;
+        if !(trigger_code::UNLOCK_MAP_AND_PICKUP_131..=trigger_code::SCRIPTED_LAST)
+            .contains(&trigger)
+        {
+            if trigger > trigger_code::DIRECT_ITEM_GRANT_ABOVE || trigger == item_id::MAP_UNLOCK {
+                self.add_inventory_item(context, trigger, effects);
+                clear_trigger(self);
+                return;
+            }
+            if trigger == trigger_code::PICKUP_HOLLOW_AND_MAGAZINE {
+                self.open_shop(
+                    ShopScreen::Transfer,
+                    vec![item_id::HOLLOW, item_id::AKS_74U_MAGAZINE],
+                    entity_index,
+                    effects,
+                );
+                return;
+            }
+            if trigger != trigger_code::AWARD_QUEST_ITEMS_127_140 {
+                self.open_shop(ShopScreen::Transfer, vec![trigger], entity_index, effects);
+                return;
+            }
+            self.add_inventory_item(context, item_id::QUEST_ITEM_127, effects);
+            self.add_inventory_item(context, item_id::MONEY_100, effects);
+            clear_trigger(self);
+            return;
+        }
+        match trigger {
+            trigger_code::UNLOCK_MAP_AND_PICKUP_131 => {
+                context.flags.insert("map-available".to_owned());
+                self.open_shop(
+                    ShopScreen::Transfer,
+                    vec![item_id::QUEST_ITEM_131],
+                    entity_index,
+                    effects,
+                );
+            }
+            trigger_code::AWARD_QUEST_ITEMS_140_128 => {
+                self.add_inventory_item(context, item_id::MONEY_100, effects);
+                self.add_inventory_item(context, item_id::QUEST_ITEM_128, effects);
+                clear_trigger(self);
+            }
+            trigger_code::AWARD_127_AND_PICKUP_FLASH => {
+                self.add_inventory_item(context, item_id::QUEST_ITEM_127, effects);
+                self.open_shop(
+                    ShopScreen::Transfer,
+                    vec![item_id::FLASH],
+                    entity_index,
+                    effects,
+                );
+            }
+            trigger_code::PICKUP_MILITARY_FIRST_AID_KIT => {
+                self.open_shop(
+                    ShopScreen::Transfer,
+                    vec![item_id::MILITARY_FIRST_AID_KIT],
+                    entity_index,
+                    effects,
+                );
+            }
+            trigger_code::PICKUP_GROZA_OC_14 => {
+                self.open_shop(
+                    ShopScreen::Transfer,
+                    vec![item_id::GROZA_OC_14],
+                    entity_index,
+                    effects,
+                );
+            }
+            trigger_code::PICKUP_FIELD_FIRST_AID_KIT => {
+                self.open_shop(
+                    ShopScreen::Transfer,
+                    vec![item_id::FIELD_FIRST_AID_KIT],
+                    entity_index,
+                    effects,
+                );
+            }
+            trigger_code::UNLOCK_MAP_AND_PICKUP_BATTERY => {
+                context.flags.insert("map-available".to_owned());
+                self.open_shop(
+                    ShopScreen::Transfer,
+                    vec![item_id::BATTERY, item_id::MILITARY_FIRST_AID_KIT],
+                    entity_index,
+                    effects,
+                );
+            }
+            trigger_code::PICKUP_AK_47 => {
+                self.open_shop(
+                    ShopScreen::Transfer,
+                    vec![item_id::AK_47],
+                    entity_index,
+                    effects,
+                );
+            }
+            trigger_code::UNLOCK_MAP_ONLY => {
+                context.flags.insert("map-available".to_owned());
+                clear_trigger(self);
+            }
+            _ => {}
         }
     }
 
@@ -1493,6 +2134,10 @@ impl GameplayState {
         self.interactives.yaw_degrees = vec![0.0; interactive_count.max(10)];
         self.interactives.min_pitch_degrees = vec![0.0; interactive_count.max(10)];
         self.interactives.max_pitch_degrees = vec![0.0; interactive_count.max(10)];
+
+        // `loadSublevelRuntime` is where `worldUnloaded` drops: a drawable
+        // world exists again from here on.
+        self.world_unloaded = false;
 
         if count == 0 {
             self.award_level_completion_items(context, effects);
@@ -1686,14 +2331,15 @@ impl GameplayState {
             if self.travel.active {
                 return;
             }
-            if self.selected_location == self.current_location {
-                // A world is always loaded in the engine's flows; the
-                // post-`unloadWorld` fall-through belongs to the load-game
-                // route, which is out of this scope.
+            if self.selected_location == self.current_location && !self.world_unloaded {
                 self.mode = self.map_return_mode;
                 effects.unpause = true;
                 return;
             }
+            // Over an unloaded world — the retail continue route — the
+            // current location falls through here: it is always available,
+            // so confirming it starts a zero-length journey whose completion
+            // saves and reloads the whole location. Preserved quirk.
             if !is_map_location_available(context, self.current_location, self.selected_location) {
                 return;
             }
@@ -1891,6 +2537,89 @@ impl GameplayState {
             context.closed_locations.insert(name);
         }
         self.mode = PlayMode::LoadRequested;
+    }
+
+    /// The retail continue route (`ResourceAction.LOAD_SAVED_GAME`):
+    /// `loadGame()` restores the record's fields onto boot statics, then
+    /// `enterMapTravelScreen()` opens the world map over an *unloaded* world.
+    /// Everything the record does not carry stays at its boot value — the
+    /// per-location cleared table, the quest slots, the map and radio flags,
+    /// and the anti-radiation charge are all lost, exactly as the original
+    /// loses them.
+    ///
+    /// `saved` is the gameplay state the engine save captured at the frame
+    /// the reference wrote its record (the travel-completion save).
+    pub(crate) fn continue_saved_game(
+        map: &LevelMap,
+        context: &mut DialogueContext,
+        saved: &GameplayState,
+    ) -> Self {
+        let mut state = Self {
+            mode: PlayMode::Playing,
+            timed_mode_deadline_millis: 0,
+            simulation_time_millis: 0,
+            last_wall_clock_millis: 0,
+            frame_delta_millis: 0,
+            // `World.currentSublevelId` / `currentConnectionIndex` boot
+            // statics; `parseLevel` has not run, so the per-section tables
+            // are empty until the confirm reloads the location.
+            current_section: 0,
+            current_connection: 0,
+            camera_position: [0.0; 3],
+            base_camera_yaw_degrees: 0,
+            player: PlayerCombat {
+                current_health: saved.player.current_health,
+                maximum_health: saved.player.maximum_health,
+                weapon_ammo_by_slot: saved.player.weapon_ammo_by_slot,
+                current_weapon_slot: saved.player.current_weapon_slot,
+                previous_weapon_slot: saved.player.current_weapon_slot,
+                weapon_accuracy_percent: saved.player.weapon_accuracy_percent,
+                bullet_defense_percent: saved.player.bullet_defense_percent,
+                anomaly_defense_percent: saved.player.anomaly_defense_percent,
+                radiation_defense_percent: saved.player.radiation_defense_percent,
+                maximum_carry_weight_tenths: saved.player.maximum_carry_weight_tenths,
+                attribute_upgrade_counts: saved.player.attribute_upgrade_counts,
+                equipped_item_ids_by_slot: saved.player.equipped_item_ids_by_slot,
+                ..PlayerCombat::new_game()
+            },
+            aim: AimState::default(),
+            enemies: EncounterState::empty(),
+            connections: ConnectionState::default(),
+            interactives: InteractiveState::default(),
+            transition: TransitionState::default(),
+            interactive_trigger_codes: vec![Vec::new(); map.sections.len()],
+            clear_reward_items: vec![Vec::new(); map.sections.len()],
+            cleared_by_location: vec![vec![false; MAX_SECTIONS]; crate::locations::LOCATION_COUNT],
+            defeated: vec![Vec::new(); map.sections.len()],
+            last_radiation_tick_millis: 0,
+            radiation_damage_active: false,
+            current_location: saved.current_location,
+            selected_location: saved.current_location,
+            map_return_mode: PlayMode::Playing,
+            map_travel_origin_section: 0,
+            travel: TravelState {
+                active: false,
+                started_at_millis: 0,
+                // `Hud.mapTravelStartLocation` is the one Hud field in the
+                // record.
+                start_location: saved.travel.start_location,
+                complete_pending: false,
+            },
+            ending: EndingState::default(),
+            active_dialogue_interactive: None,
+            inventory_order: saved.inventory_order.clone(),
+            shop: None,
+            world_unloaded: true,
+        };
+        // `loadGame` re-runs `selectWeaponSlot(currentWeaponSlot)` on the
+        // restored slot, so a continued game starts with a weapon switch in
+        // flight, exactly like a new one.
+        state.select_weapon_slot(saved.player.current_weapon_slot);
+        // `enterMapTravelScreen()`: the WORLD_MAP mode plus the arrival
+        // commit — which pays nothing here because the map flag is a boot
+        // static the record never carries.
+        state.enter_map_travel_screen(context);
+        state
     }
 
     // ------------------------------------------------------------------
@@ -2116,6 +2845,17 @@ impl GameplayState {
         map_positions: Option<&[[i32; 2]; crate::locations::LOCATION_COUNT]>,
         effects: &mut FrameEffects,
     ) {
+        // While a merchant or transfer screen is up, the gameplay canvas is
+        // not the active screen: `updateAndRenderFrame` never runs, so no
+        // input, no clocks, and no world update — only the screen's own key
+        // handling. The wall-clock gap is recovered (clamped to 250 ms) by
+        // the first frame after the screen closes, exactly as the original's
+        // `updateClocks` does.
+        if self.shop.is_some() {
+            self.handle_shop_input(context, input, effects);
+            return;
+        }
+
         // GameState.update: handleGameplayInput first, unconditionally.
         self.handle_gameplay_input(
             map,
@@ -2260,16 +3000,18 @@ impl GameplayState {
                 self.fire_weapon(context, random, effects);
             }
         }
-        // The right soft key's recovered arm order: radio first, then the
-        // map, then the weapon toggle. The radio broadcast and the toggle
-        // are deferred with their subsystems; the map arm is live.
+        // The right soft key's recovered arm order: the radio broadcast
+        // first, then the map, then the pistol/long-gun toggle.
         if input.open_map {
             if self.player.zoom_active {
                 self.player.zoom_active = false;
             }
-            if !context.flags.contains("radio-available") && context.flags.contains("map-available")
-            {
+            if context.flags.contains("radio-available") {
+                self.activate_inventory_item(context, item_id::RADIO, effects);
+            } else if context.flags.contains("map-available") {
                 self.enter_map_travel_screen(context);
+            } else {
+                self.toggle_pistol_and_long_gun(context, effects);
             }
         }
         if input.aim_yaw_delta != 0.0 && !self.aim.snap_active {
@@ -2334,6 +3076,26 @@ impl GameplayState {
         self.player.transition_sound_played = false;
         self.player.reload_animation_active = true;
         self.player.reload_started_at_millis = self.simulation_time_millis as i32;
+    }
+
+    /// `togglePistolAndLongGun()`: the right soft key's last arm. With the
+    /// pistol out it activates whatever rifle sits in the equipped rifle
+    /// slot (-1 when none, which activates nothing); with a rifle out it
+    /// activates the pistol. The zoom drop is presentation.
+    fn toggle_pistol_and_long_gun(
+        &mut self,
+        context: &mut DialogueContext,
+        effects: &mut FrameEffects,
+    ) {
+        let target = if self.player.current_weapon_slot == 0 {
+            self.player.equipped_item_ids_by_slot[0]
+        } else {
+            item_id::FORT_12_PISTOL
+        };
+        self.activate_inventory_item(context, target, effects);
+        if self.player.zoom_active {
+            self.player.zoom_active = false;
+        }
     }
 
     /// `advanceWorldMode()`'s recovered arms.
@@ -2856,5 +3618,474 @@ mod tests {
         let name = crate::locations::location_name(16);
         assert!(context.closed_locations.contains(&name));
         assert!(!context.repeatable_locations.contains(&name));
+    }
+
+    /// Artifact equipping applies the recovered stat rows and deactivation
+    /// reverses them exactly; the pistol can never be deactivated.
+    #[test]
+    fn artifact_stats_apply_and_reverse_through_the_recovered_rows() {
+        let (mut state, mut context, _) = fresh();
+        let mut effects = FrameEffects::default();
+        state.add_inventory_item(&mut context, item_id::BATTERY, &mut effects);
+        state.activate_inventory_item(&mut context, item_id::BATTERY, &mut effects);
+        assert_eq!(state.player.radiation_defense_percent, 10);
+        assert_eq!(state.player.anomaly_defense_percent, 0, "clamped at zero");
+        assert_eq!(state.player.maximum_carry_weight_tenths, 450);
+        assert_eq!(state.player.maximum_health, 120);
+        assert_eq!(state.player.equipped_item_ids_by_slot[3], item_id::BATTERY);
+        assert!(state.is_item_equipped(item_id::BATTERY));
+
+        state.deactivate_inventory_item(&mut context, item_id::BATTERY, &mut effects);
+        assert_eq!(state.player.radiation_defense_percent, 0);
+        assert_eq!(state.player.maximum_carry_weight_tenths, 350);
+        assert_eq!(state.player.maximum_health, 100);
+        assert_eq!(state.player.equipped_item_ids_by_slot[3], -1);
+        // Health is clamped down with the maximum.
+        assert_eq!(state.player.current_health, 100);
+
+        // The pistol refuses deactivation outright.
+        state.deactivate_inventory_item(&mut context, item_id::FORT_12_PISTOL, &mut effects);
+        assert_eq!(
+            state.player.equipped_item_ids_by_slot[1],
+            item_id::FORT_12_PISTOL
+        );
+    }
+
+    /// Deactivating a rifle re-equips the pistol instead of leaving the
+    /// player unarmed.
+    #[test]
+    fn deactivating_a_rifle_hands_back_to_the_pistol() {
+        let (mut state, mut context, _) = fresh();
+        let mut effects = FrameEffects::default();
+        state.add_inventory_item(&mut context, item_id::AK_47, &mut effects);
+        state.activate_inventory_item(&mut context, item_id::AK_47, &mut effects);
+        assert_eq!(state.player.current_weapon_slot, 1);
+        state.deactivate_inventory_item(&mut context, item_id::AK_47, &mut effects);
+        assert_eq!(state.player.current_weapon_slot, 0);
+        assert_eq!(state.player.equipped_item_ids_by_slot[0], -1);
+    }
+
+    /// The trade arithmetic: buying debits the full price and refuses only
+    /// a negative balance; selling credits half unconditionally and strips
+    /// an equipped item's stats.
+    #[test]
+    fn buy_and_sell_follow_the_recovered_trade_rules() {
+        let (mut state, mut context, _) = fresh();
+        let mut effects = FrameEffects::default();
+        // Broke: the buy is refused and rolled back.
+        state.buy_item(&mut context, item_id::FIELD_FIRST_AID_KIT, &mut effects);
+        assert_eq!(context.money, 0);
+        assert!(!has_item(&context, item_id::FIELD_FIRST_AID_KIT));
+
+        context.money = 250;
+        state.buy_item(&mut context, item_id::LEATHER_JACKET, &mut effects);
+        assert_eq!(context.money, 50);
+        assert!(has_item(&context, item_id::LEATHER_JACKET));
+
+        // Equip it, then sell it: half of 200 comes back and the stats go.
+        state.activate_inventory_item(&mut context, item_id::LEATHER_JACKET, &mut effects);
+        assert_eq!(state.player.bullet_defense_percent, 10);
+        state.sell_item(&mut context, item_id::LEATHER_JACKET, &mut effects);
+        assert_eq!(context.money, 150);
+        assert_eq!(state.player.bullet_defense_percent, 0);
+        assert!(!has_item(&context, item_id::LEATHER_JACKET));
+        assert_eq!(state.player.equipped_item_ids_by_slot[2], -1);
+    }
+
+    /// A buy the weight gate then refuses still keeps the money spent — the
+    /// preserved pay-and-lose quirk.
+    #[test]
+    fn an_overweight_buy_keeps_the_money_spent() {
+        let (mut state, mut context, _) = fresh();
+        let mut effects = FrameEffects::default();
+        context.money = 2000;
+        state.player.maximum_carry_weight_tenths = 12; // pistol already weighs 10
+        state.buy_item(&mut context, item_id::AK_47, &mut effects);
+        assert_eq!(context.money, 500, "the full price is gone");
+        assert!(
+            !has_item(&context, item_id::AK_47),
+            "the rifle never landed"
+        );
+    }
+
+    /// Java commits a rifle's weight before the implicit magazine chain, so
+    /// a magazine that no longer fits on top of the rifle is refused even
+    /// though the rifle itself still lands.
+    #[test]
+    fn the_implicit_magazine_sees_the_rifle_weight_committed() {
+        let (mut state, mut context, _) = fresh();
+        let mut effects = FrameEffects::default();
+        // Pistol 10 + AK 36 = 46; the magazine's 3 would need 49.
+        state.player.maximum_carry_weight_tenths = 47;
+        state.add_inventory_item(&mut context, item_id::AK_47, &mut effects);
+        assert!(has_item(&context, item_id::AK_47));
+        assert!(
+            !has_item(&context, item_id::AKS_74U_MAGAZINE),
+            "the magazine was refused on top of the committed rifle weight"
+        );
+    }
+
+    /// The carried slot order: the pistol holds slot 0 forever, removals
+    /// compact from slot 1 upward, and quest items never enter the order.
+    #[test]
+    fn the_inventory_slot_order_matches_the_original_compaction() {
+        let (mut state, mut context, _) = fresh();
+        let mut effects = FrameEffects::default();
+        state.add_inventory_item(&mut context, item_id::JELLYFISH, &mut effects);
+        state.add_inventory_item(&mut context, item_id::FIREBALL, &mut effects);
+        state.add_inventory_item(&mut context, item_id::JELLYFISH, &mut effects);
+        state.add_inventory_item(&mut context, item_id::QUEST_ITEM_127, &mut effects);
+        assert_eq!(
+            state.inventory_order,
+            vec![item_id::FORT_12_PISTOL, 120, 121, 120]
+        );
+        state.remove_inventory_item(&mut context, item_id::JELLYFISH);
+        assert_eq!(
+            state.inventory_order,
+            vec![item_id::FORT_12_PISTOL, 121, 120],
+            "the first copy from slot 1 upward leaves"
+        );
+        state.remove_inventory_item(&mut context, item_id::FORT_12_PISTOL);
+        assert_eq!(state.inventory_order[0], item_id::FORT_12_PISTOL);
+    }
+
+    fn map_with_interactive(code: u8) -> LevelMap {
+        let mut map = synthetic_map();
+        map.sections[0]
+            .instances
+            .push(stalker_scene::LevelInstance {
+                kind: stalker_scene::LevelInstanceKind::Interactive,
+                position: [0.0, 0.0, 0.0],
+                rotation_degrees: [0.0; 3],
+                scale: 1.0,
+                object_index: None,
+                raw_controls: Vec::new(),
+                state: Some(code),
+            });
+        map
+    }
+
+    /// Trigger code 1 opens the basic six-line merchant; buying and selling
+    /// relatch both carousels, and the right-soft exit leaves the merchant's
+    /// trigger armed for the next visit.
+    #[test]
+    fn a_merchant_trigger_opens_the_trade_screen_and_trades() {
+        let map = map_with_interactive(1);
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        context.money = 500;
+        state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
+        let shop = state.shop.as_ref().expect("the trade screen is up");
+        assert_eq!(shop.screen, ShopScreen::Trade);
+        assert_eq!(shop.counterparty_items, vec![101, 103, 107, 117, 110, 111]);
+        assert!(shop.player_panel_active);
+        assert_eq!(shop.counterparty_count, 6);
+        assert_eq!(shop.player_count, 1);
+
+        // Switch to the merchant panel, wrap the selection left onto the
+        // last line, then buy it (chain armor, 400).
+        let mut input = FrameInput {
+            shop_switch_panel: true,
+            shop_previous: true,
+            ..FrameInput::default()
+        };
+        state.handle_shop_input(&mut context, &input, &mut effects);
+        let shop = state.shop.as_ref().unwrap();
+        assert!(!shop.player_panel_active);
+        assert_eq!(shop.counterparty_selected, 5);
+        input = FrameInput {
+            shop_confirm: true,
+            ..FrameInput::default()
+        };
+        state.handle_shop_input(&mut context, &input, &mut effects);
+        assert_eq!(context.money, 100);
+        assert!(has_item(&context, 111));
+        let shop = state.shop.as_ref().unwrap();
+        assert_eq!(
+            shop.counterparty_selected, 0,
+            "activate reset the selection"
+        );
+        assert_eq!(shop.counterparty_items.len(), 6, "stock never shrinks");
+        assert_eq!(shop.player_count, 2);
+
+        // Back to the player panel: select the jacket and sell it for half.
+        input = FrameInput {
+            shop_switch_panel: true,
+            shop_next: true,
+            ..FrameInput::default()
+        };
+        state.handle_shop_input(&mut context, &input, &mut effects);
+        input = FrameInput {
+            shop_confirm: true,
+            ..FrameInput::default()
+        };
+        state.handle_shop_input(&mut context, &input, &mut effects);
+        assert_eq!(context.money, 300);
+        assert!(!has_item(&context, 111));
+
+        // The exit leaves the merchant reusable.
+        input = FrameInput {
+            shop_close: true,
+            ..FrameInput::default()
+        };
+        state.handle_shop_input(&mut context, &input, &mut effects);
+        assert!(state.shop.is_none());
+        assert_eq!(state.interactive_trigger_codes[0][0], 1);
+    }
+
+    /// An ordinary item code opens the one-item transfer screen; taking the
+    /// item exhausts the list, closes the screen, and spends the trigger.
+    #[test]
+    fn an_item_trigger_opens_the_transfer_screen_and_spends_itself() {
+        let map = map_with_interactive(101);
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
+        let shop = state.shop.as_ref().expect("the transfer screen is up");
+        assert_eq!(shop.screen, ShopScreen::Transfer);
+        assert_eq!(shop.counterparty_items, vec![101]);
+
+        let input = FrameInput {
+            shop_switch_panel: true,
+            shop_confirm: true,
+            ..FrameInput::default()
+        };
+        state.handle_shop_input(&mut context, &input, &mut effects);
+        assert!(has_item(&context, 101));
+        assert!(state.shop.is_none(), "the exhausted list closed the screen");
+        assert_eq!(state.interactive_trigger_codes[0][0], 0);
+    }
+
+    /// Leaving the transfer screen without taking anything still spends the
+    /// trigger — the pickup is one-shot either way.
+    #[test]
+    fn closing_the_transfer_screen_spends_the_trigger() {
+        let map = map_with_interactive(101);
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
+        let input = FrameInput {
+            shop_close: true,
+            ..FrameInput::default()
+        };
+        state.handle_shop_input(&mut context, &input, &mut effects);
+        assert!(state.shop.is_none());
+        assert!(!has_item(&context, 101));
+        assert_eq!(state.interactive_trigger_codes[0][0], 0);
+    }
+
+    /// A money record applies synchronously — no screen, the trigger spent.
+    #[test]
+    fn a_money_trigger_applies_synchronously() {
+        let map = map_with_interactive(147);
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
+        assert!(state.shop.is_none());
+        assert_eq!(context.money, 50);
+        assert_eq!(state.interactive_trigger_codes[0][0], 0);
+    }
+
+    /// `upgradeAttribute`: the level gates the point total and accuracy
+    /// compounds by a tenth of itself.
+    #[test]
+    fn attribute_upgrades_follow_the_recovered_arithmetic() {
+        let (mut state, mut context, _) = fresh();
+        context.attributes.insert("player-level".into(), 2);
+        state.upgrade_attribute(&context, 0);
+        assert_eq!(state.player.weapon_accuracy_percent, 55);
+        state.upgrade_attribute(&context, 1);
+        assert_eq!(state.player.maximum_health, 110);
+        state.upgrade_attribute(&context, 2);
+        assert_eq!(
+            state.player.maximum_carry_weight_tenths, 350,
+            "two points consumed the level-2 budget"
+        );
+        assert_eq!(state.player.attribute_upgrade_counts, [1, 1, 0]);
+    }
+
+    /// The map unlock grants the radio instead of the map in location 10.
+    #[test]
+    fn the_map_unlock_grants_the_radio_in_location_ten() {
+        let (mut state, mut context, _) = fresh();
+        let mut effects = FrameEffects::default();
+        state.current_location = 10;
+        state.add_inventory_item(&mut context, item_id::MAP_UNLOCK, &mut effects);
+        assert!(!context.flags.contains("map-available"));
+        assert!(context.flags.contains("radio-available"));
+    }
+
+    /// The right soft key's arm order: radio broadcast, then map, then the
+    /// pistol/long-gun toggle.
+    #[test]
+    fn the_right_soft_key_prefers_radio_then_map_then_toggle() {
+        let map = synthetic_map();
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        let open = FrameInput {
+            open_map: true,
+            ..FrameInput::default()
+        };
+        // Neither radio nor map: the toggle runs; without a rifle nothing
+        // changes.
+        state.handle_gameplay_input(
+            &map,
+            &mut context,
+            &mut random,
+            &open,
+            0,
+            false,
+            &mut effects,
+        );
+        assert_eq!(state.mode, PlayMode::Playing);
+        assert_eq!(state.player.current_weapon_slot, 0);
+
+        // With a rifle equipped the toggle switches to it and back.
+        state.add_inventory_item(&mut context, item_id::AK_47, &mut effects);
+        state.activate_inventory_item(&mut context, item_id::AK_47, &mut effects);
+        state.activate_inventory_item(&mut context, item_id::FORT_12_PISTOL, &mut effects);
+        state.player.reload_animation_active = false;
+        state.handle_gameplay_input(
+            &map,
+            &mut context,
+            &mut random,
+            &open,
+            0,
+            false,
+            &mut effects,
+        );
+        assert_eq!(state.player.current_weapon_slot, 1);
+
+        // The map outranks the toggle.
+        context.flags.insert("map-available".into());
+        state.handle_gameplay_input(
+            &map,
+            &mut context,
+            &mut random,
+            &open,
+            0,
+            false,
+            &mut effects,
+        );
+        assert_eq!(state.mode, PlayMode::WorldMap);
+        state.mode = PlayMode::Playing;
+
+        // The radio outranks the map.
+        context.flags.insert("radio-available".into());
+        let mut effects = FrameEffects::default();
+        state.handle_gameplay_input(
+            &map,
+            &mut context,
+            &mut random,
+            &open,
+            0,
+            false,
+            &mut effects,
+        );
+        assert_eq!(state.mode, PlayMode::Dialogue);
+        assert_eq!(effects.begin_dialogue_speaker, Some(21));
+        assert_eq!(state.active_dialogue_interactive, Some(0));
+    }
+
+    /// The retail continue map: an unloaded world makes the confirm on the
+    /// current location fall through to a zero-length journey that saves
+    /// and reloads the whole location.
+    #[test]
+    fn the_continue_map_confirm_reloads_the_current_location() {
+        let (saved, mut context, mut random) = fresh();
+        let map = synthetic_map();
+        let mut continued = GameplayState::continue_saved_game(&map, &mut context, &saved);
+        assert_eq!(continued.mode, PlayMode::WorldMap);
+        assert!(continued.world_unloaded);
+        assert!(continued.player.switch_animation_active);
+
+        let confirm = FrameInput {
+            fire: true,
+            ..FrameInput::default()
+        };
+        let mut effects = FrameEffects::default();
+        continued.handle_map_travel_input(&mut context, &confirm, 5_000, &mut effects);
+        assert!(continued.travel.active, "the zero-length journey started");
+        assert_eq!(continued.travel.start_location, 0);
+        assert_eq!(continued.current_location, 0);
+
+        // The map paint detects the zero-distance arrival immediately; the
+        // next update saves and asks to load.
+        let positions = [[10, 10]; crate::locations::LOCATION_COUNT];
+        continued.detect_travel_completion(5_000, Some(&positions));
+        assert!(continued.travel.complete_pending);
+        let mut effects = FrameEffects::default();
+        continued.frame(
+            &map,
+            &mut context,
+            &mut random,
+            &FrameInput::default(),
+            5_100,
+            false,
+            Some(&positions),
+            &mut effects,
+        );
+        assert!(effects
+            .host
+            .iter()
+            .any(|command| matches!(command, crate::HostCommand::PersistSave)));
+        assert_eq!(continued.mode, PlayMode::LoadLocation);
+        let mut effects = FrameEffects::default();
+        continued.frame(
+            &map,
+            &mut context,
+            &mut random,
+            &FrameInput::default(),
+            5_200,
+            false,
+            Some(&positions),
+            &mut effects,
+        );
+        assert_eq!(effects.load_location, Some(0), "the reload was requested");
     }
 }

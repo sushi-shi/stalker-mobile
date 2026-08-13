@@ -211,6 +211,59 @@ pub fn first_aid_heal(raw: i16) -> Option<i32> {
     })
 }
 
+/// `GameState.itemPrice(short)`: the buy price. Selling credits half of it
+/// (`TradeRules.SELL_PERCENT`). IDs without a row — money records, quest
+/// items, the map unlock — price at zero, exactly as the original's lookup
+/// misses do.
+pub fn item_price(raw: i16) -> i32 {
+    match raw {
+        101 => 100,
+        102 => 250,
+        103 => 250,
+        104 => 50,
+        105 => 350,
+        107 => 60,
+        108 => 50,
+        109 => 140,
+        // Armor prices come from the recovered `ArmorStats` records.
+        110 => 200,
+        111 => 400,
+        112 => 850,
+        113 => 3000,
+        114 => 1200,
+        115 => 4000,
+        116 => 0,
+        117 => 1500,
+        118 => 1000,
+        119 => 2000,
+        120 => 400,
+        121 => 500,
+        122 => 750,
+        123 => 450,
+        124 => 600,
+        125 => 800,
+        126 => 500,
+        _ => 0,
+    }
+}
+
+/// The three merchant stock lists (`dispatchWorldEntityInteraction`, trigger
+/// codes 1..=3). The arrays are rebuilt on every dispatch and never shrink:
+/// merchant stock is unlimited.
+pub fn merchant_stock(tier: i16) -> Option<&'static [i16]> {
+    const BASIC: [i16; 6] = [101, 103, 107, 117, 110, 111];
+    const STANDARD: [i16; 10] = [101, 102, 103, 107, 117, 110, 111, 112, 118, 108];
+    const FULL: [i16; 13] = [
+        101, 102, 103, 107, 117, 110, 111, 112, 114, 118, 108, 119, 109,
+    ];
+    Some(match tier {
+        1 => &BASIC,
+        2 => &STANDARD,
+        3 => &FULL,
+        _ => return None,
+    })
+}
+
 /// Player weapon fire data per slot (`fireWeapon`): accuracy percent set at
 /// the moment of firing.
 pub fn weapon_fire_accuracy(slot: i8) -> Option<i32> {
@@ -277,8 +330,24 @@ pub mod trigger_code {
     pub const MERCHANT_LAST: i16 = 3;
     pub const SPEAKER_FIRST: i16 = 4;
     pub const SPEAKER_LAST: i16 = 21;
-    pub const SPEAKER_RANGE_LAST: i16 = 24;
+    /// `DialogueTriggerCode.SPEAKER_RANGE_LAST` is `DialogueSpeaker.LAST`
+    /// (21): the dispatch's upper branch covers exactly the merchant and
+    /// speaker codes, nothing above.
+    pub const SPEAKER_RANGE_LAST: i16 = 21;
+    /// Offers the Hollow artifact together with an AKS-74U magazine.
+    pub const PICKUP_HOLLOW_AND_MAGAZINE: i16 = 25;
+    /// Awards quest item 127 and money record 140 without opening a screen.
+    pub const AWARD_QUEST_ITEMS_127_140: i16 = 26;
     pub const SCRIPTED_FIRST: i16 = 50;
+    pub const UNLOCK_MAP_AND_PICKUP_131: i16 = 50;
+    pub const AWARD_QUEST_ITEMS_140_128: i16 = 51;
+    pub const AWARD_127_AND_PICKUP_FLASH: i16 = 52;
+    pub const PICKUP_MILITARY_FIRST_AID_KIT: i16 = 53;
+    pub const PICKUP_GROZA_OC_14: i16 = 54;
+    pub const PICKUP_FIELD_FIRST_AID_KIT: i16 = 55;
+    pub const UNLOCK_MAP_AND_PICKUP_BATTERY: i16 = 56;
+    pub const PICKUP_AK_47: i16 = 57;
+    pub const UNLOCK_MAP_ONLY: i16 = 58;
     pub const SCRIPTED_LAST: i16 = 58;
     pub const DIRECT_ITEM_GRANT_ABOVE: i16 = 126;
 }

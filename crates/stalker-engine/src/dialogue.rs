@@ -14,11 +14,24 @@ use std::{
 /// This is ordinary campaign state, not an ECS component. Keeping it explicit
 /// makes dialogue traces deterministic and independently comparable with the
 /// recovered Java behavior.
+/// One inventory mutation a dialogue action performed on the raw counts, in
+/// action order. The engine session replays these through the faithful
+/// gameplay inventory — the weight gate, the slot order, and the recovered
+/// deactivate-if-equipped removal — then clears the log. Contexts driven
+/// without a gameplay world (unit tests, tooling) simply ignore it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DialogueItemOperation {
+    Give(ItemId),
+    Take(ItemId),
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DialogueContext {
     pub flags: BTreeSet<String>,
     pub world_flags: BTreeSet<String>,
     pub inventory: BTreeMap<ItemId, u32>,
+    /// See [`DialogueItemOperation`].
+    pub item_operations: Vec<DialogueItemOperation>,
     pub dialogue_phases: BTreeMap<DialogueId, i32>,
     pub attributes: BTreeMap<String, i32>,
     pub current_level: Option<LevelId>,
@@ -261,6 +274,11 @@ fn apply(action: &Action, context: &mut DialogueContext) -> Result<(), DialogueR
             *value = value
                 .checked_add(*count)
                 .ok_or(DialogueRuntimeError::CountOverflow)?;
+            for _ in 0..*count {
+                context
+                    .item_operations
+                    .push(DialogueItemOperation::Give(item.clone()));
+            }
         }
         Action::TakeItem { item, count } => {
             let available = context.inventory.get(item).copied().unwrap_or(0);
@@ -275,6 +293,11 @@ fn apply(action: &Action, context: &mut DialogueContext) -> Result<(), DialogueR
                 context.inventory.remove(item);
             } else {
                 context.inventory.insert(item.clone(), available - count);
+            }
+            for _ in 0..*count {
+                context
+                    .item_operations
+                    .push(DialogueItemOperation::Take(item.clone()));
             }
         }
         Action::SetDialoguePhase { dialogue, phase } => {

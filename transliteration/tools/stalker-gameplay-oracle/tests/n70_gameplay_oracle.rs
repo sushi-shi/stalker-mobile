@@ -1615,6 +1615,44 @@ fn dump_world_flow_topology() {
     }
 }
 
+/// Data reconnaissance: every interactive trigger code by level and section —
+/// the merchant tiers (1-3), the scripted pickup band (25/26, 50-58), the
+/// ordinary item codes that open the one-item transfer screen, and the money
+/// records that apply synchronously.
+#[test]
+#[ignore]
+fn dump_interaction_codes() {
+    let path = jar_path();
+    if !path.exists() {
+        return;
+    }
+    let content = content();
+    for level_id in content.level_ids() {
+        let level = content.level(level_id).unwrap();
+        for section in &level.map.sections {
+            let codes: Vec<_> = section
+                .instances
+                .iter()
+                .filter(|instance| instance.kind == stalker_scene::LevelInstanceKind::Interactive)
+                .map(|instance| instance.state.unwrap_or(0))
+                .collect();
+            let interesting = codes
+                .iter()
+                .any(|code| !(4..=21).contains(code) && *code != 0);
+            if interesting {
+                eprintln!(
+                    "{} section {} (initial {:?}) codes {:?} enemies {}",
+                    level_id,
+                    section.index,
+                    level.map.initial_section_index,
+                    codes,
+                    section.enemies.len(),
+                );
+            }
+        }
+    }
+}
+
 /// Data reconnaissance: where the speaker-range interactives live.
 #[test]
 #[ignore]

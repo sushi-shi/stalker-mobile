@@ -12,13 +12,14 @@ pub mod locations;
 mod random;
 
 pub use dialogue::{
-    DialogueContext, DialogueMachine, DialogueRuntimeError, DialogueView, VisibleChoice,
+    DialogueContext, DialogueItemOperation, DialogueMachine, DialogueRuntimeError, DialogueView,
+    VisibleChoice,
 };
 pub use gameplay::{
     available_map_journal, has_alternative_map_location, is_map_location_available, AimState,
     ConnectionState, EncounterState, EndingState, GameplayState, InteractiveState, PlayMode,
-    PlayerCombat, TransitionState, TravelState, DEATH_MODE_MILLIS, ENDING_MODE_MILLIS,
-    ENEMY_MOVEMENT_CYCLE_MILLIS, MAX_SECTIONS,
+    PlayerCombat, ShopScreen, ShopState, TransitionState, TravelState, DEATH_MODE_MILLIS,
+    ENDING_MODE_MILLIS, ENEMY_MOVEMENT_CYCLE_MILLIS, MAX_SECTIONS,
 };
 pub use level::LevelWorld;
 pub use random::JavaRandom;
@@ -71,6 +72,19 @@ pub enum InputCommand {
     MapNext,
     /// Right/down on the map screen: the previous available location.
     MapPrevious,
+    /// LEFT on a merchant/transfer screen: the previous item of the active
+    /// carousel.
+    ShopPrevious,
+    /// RIGHT on a merchant/transfer screen: the next item of the active
+    /// carousel.
+    ShopNext,
+    /// UP/DOWN on a merchant/transfer screen: switch the active panel.
+    ShopSwitchPanel,
+    /// FIRE / left soft on a merchant/transfer screen: buy, sell, take, or
+    /// give the selected item.
+    ShopConfirm,
+    /// Right soft on a merchant/transfer screen: leave it.
+    ShopClose,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -121,6 +135,23 @@ pub enum GameEvent {
     EndingTriggered,
     /// The ENDING deadline expired; the reference returns to the menu.
     CampaignCompleted,
+    /// A merchant trigger (codes 1..=3) opened the trade screen with this
+    /// stock list.
+    MerchantOpened {
+        stock: Vec<i16>,
+    },
+    /// An interactive opened the item-transfer screen offering these items.
+    TransferOpened {
+        items: Vec<i16>,
+    },
+    /// The merchant or transfer screen closed back into play.
+    ShopClosed,
+    /// The retail continue route restored the saved campaign and opened the
+    /// world map over an unloaded world; confirming the current location
+    /// reloads it.
+    ContinueOpened {
+        location: i32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -318,8 +349,49 @@ impl GameSession {
             DialogueMachine::start(graph, phase, &mut self.dialogue_context)
                 .map_err(|error| EngineError::Dialogue(error.to_string()))?,
         );
+        self.drain_dialogue_item_operations();
         self.sync_dialogue_context();
         Ok(())
+    }
+
+    /// Replays the item grants and removals the last dialogue actions logged
+    /// through the faithful gameplay inventory: the weight gate, the slot
+    /// order, and the recovered deactivate-if-equipped removal (the Battery
+    /// handover). Without a loaded gameplay world the raw counts stand.
+    fn drain_dialogue_item_operations(&mut self) {
+        if self.dialogue_context.item_operations.is_empty() {
+            return;
+        }
+        let operations = std::mem::take(&mut self.dialogue_context.item_operations);
+        let Some(gameplay) = self.gameplay.as_mut() else {
+            return;
+        };
+        let mut effects = FrameEffects::default();
+        for operation in operations {
+            match operation {
+                dialogue::DialogueItemOperation::Give(item) => {
+                    if let Some(raw) = items::item_raw_id(item.as_str()) {
+                        gameplay.apply_dialogue_item_grant(
+                            &mut self.dialogue_context,
+                            raw,
+                            &mut effects,
+                        );
+                    }
+                }
+                dialogue::DialogueItemOperation::Take(item) => {
+                    if let Some(raw) = items::item_raw_id(item.as_str()) {
+                        gameplay.apply_dialogue_item_take(
+                            &mut self.dialogue_context,
+                            raw,
+                            &mut effects,
+                        );
+                    }
+                }
+            }
+        }
+        let mut pending = self.world.resource_mut::<PendingEvents>();
+        pending.game.extend(effects.game);
+        pending.host.extend(effects.host);
     }
 
     pub fn dialogue_view(&self) -> Result<Option<DialogueView>, EngineError> {
@@ -451,6 +523,106 @@ impl GameSession {
             .ok_or_else(|| EngineError::Save("no level is loaded".into()))?;
         gameplay.remove_inventory_item(&mut self.dialogue_context, raw_item_id);
         self.sync_dialogue_context();
+        Ok(())
+    }
+
+    /// Unequips an item through the recovered `deactivateInventoryItem`
+    /// rules: the pistol refuses, armors and artifacts reverse their stats,
+    /// and a rifle hands back to the pistol.
+    pub fn deactivate_item(&mut self, raw_item_id: i16) -> Result<(), EngineError> {
+        let gameplay = self
+            .gameplay
+            .as_mut()
+            .ok_or_else(|| EngineError::Save("no level is loaded".into()))?;
+        let mut effects = FrameEffects::default();
+        gameplay.deactivate_inventory_item(&mut self.dialogue_context, raw_item_id, &mut effects);
+        self.sync_dialogue_context();
+        let mut pending = self.world.resource_mut::<PendingEvents>();
+        pending.game.extend(effects.game);
+        pending.host.extend(effects.host);
+        Ok(())
+    }
+
+    /// Spends one character-panel upgrade point through the recovered
+    /// `upgradeAttribute` rules: 0 accuracy, 1 maximum health, 2 carry
+    /// capacity.
+    pub fn upgrade_attribute(&mut self, attribute_index: usize) -> Result<(), EngineError> {
+        let gameplay = self
+            .gameplay
+            .as_mut()
+            .ok_or_else(|| EngineError::Save("no level is loaded".into()))?;
+        gameplay.upgrade_attribute(&self.dialogue_context, attribute_index);
+        Ok(())
+    }
+
+    /// The retail continue route (`LOAD_SAVED_GAME`): restores the subset of
+    /// campaign state the retail record carries from an engine save, resets
+    /// everything else to boot values — the cleared tables, quest slots, and
+    /// the map/radio flags are lost, exactly as the original loses them —
+    /// and opens the world map over an unloaded world. Confirming the
+    /// current location then reloads the whole location through the live
+    /// travel path (the confirm-reloads-level quirk); confirming another
+    /// available location travels there.
+    pub fn open_continue_map(&mut self, save: &SaveGame) -> Result<(), EngineError> {
+        if save.snapshot.content_fingerprint != self.content.fingerprint() {
+            return Err(EngineError::ContentMismatch {
+                expected: self.content.fingerprint(),
+                actual: save.snapshot.content_fingerprint,
+            });
+        }
+        let snapshot = &save.snapshot;
+        let saved = snapshot
+            .gameplay
+            .as_ref()
+            .ok_or_else(|| EngineError::Save("the save carries no gameplay state".into()))?;
+        let location = saved.current_location;
+        let level_id = locations::level_of_location(location)
+            .map_err(|error| EngineError::Save(error.to_string()))?;
+        let level = LevelWorld::build(&self.content, &level_id)?;
+
+        // The record's campaign half, onto boot statics: dialogue phases,
+        // the two story booleans, money, experience and level, and the three
+        // location tables. Everything else resets.
+        let mut context = DialogueContext::default();
+        for flag in ["gave-first-aid-to-whistler", "chose-to-kill-manikovskiy"] {
+            if snapshot.flags.contains(flag) {
+                context.flags.insert(flag.to_owned());
+            }
+        }
+        context.dialogue_phases = snapshot
+            .dialogue_phases
+            .iter()
+            .map(|(id, phase)| {
+                DialogueId::new(id.clone())
+                    .map(|id| (id, *phase))
+                    .map_err(|error| EngineError::Save(error.to_string()))
+            })
+            .collect::<Result<_, _>>()?;
+        context.money = snapshot.money;
+        for key in ["experience", "player-level"] {
+            if let Some(value) = snapshot.attributes.get(key) {
+                context.attributes.insert(key.to_owned(), *value);
+            }
+        }
+        context.unlocked_locations = snapshot.unlocked_locations.clone();
+        context.closed_locations = snapshot.closed_locations.clone();
+        context.repeatable_locations = snapshot.repeatable_locations.clone();
+        // The record stores the carried item list; quest items live in the
+        // unsaved quest slots and are lost.
+        for raw in &saved.inventory_order {
+            let id = stalker_content::ItemId::new(items::item_name(*raw))
+                .map_err(|error| EngineError::Save(error.to_string()))?;
+            *context.inventory.entry(id).or_default() += 1;
+        }
+
+        let gameplay = GameplayState::continue_saved_game(level.map(), &mut context, saved);
+        self.dialogue = None;
+        self.dialogue_context = context;
+        self.level = Some(level);
+        self.gameplay = Some(gameplay);
+        self.sync_dialogue_context();
+        let mut pending = self.world.resource_mut::<PendingEvents>();
+        pending.game.push(GameEvent::ContinueOpened { location });
         Ok(())
     }
 
@@ -695,6 +867,11 @@ impl GameSession {
                 InputCommand::OpenMap => input.open_map = true,
                 InputCommand::MapNext => input.map_next = true,
                 InputCommand::MapPrevious => input.map_previous = true,
+                InputCommand::ShopPrevious => input.shop_previous = true,
+                InputCommand::ShopNext => input.shop_next = true,
+                InputCommand::ShopSwitchPanel => input.shop_switch_panel = true,
+                InputCommand::ShopConfirm => input.shop_confirm = true,
+                InputCommand::ShopClose => input.shop_close = true,
             }
         }
         if let Some(paused) = pause {
@@ -728,6 +905,7 @@ impl GameSession {
                     dialogue
                         .choose(index, &mut self.dialogue_context)
                         .map_err(|error| EngineError::Dialogue(error.to_string()))?;
+                    self.drain_dialogue_item_operations();
                     self.consume_dialogue_world_actions();
                     // The recovered immediate-exit arms restore the previous
                     // world mode on the advancing press itself: their final
@@ -1096,14 +1274,19 @@ impl GameSession {
                 } => aim = [yaw_delta, pitch_delta],
                 InputCommand::Fire => fire = true,
                 InputCommand::Activate => activate = true,
-                // Reload, first-aid use, and the map keys are gameplay-world
-                // commands; the legacy stage path has neither weapons nor a
-                // world map.
+                // Reload, first-aid use, the map keys, and the exchange
+                // screens are gameplay-world commands; the legacy stage path
+                // has neither weapons, a world map, nor shops.
                 InputCommand::Reload
                 | InputCommand::UseFirstAid
                 | InputCommand::OpenMap
                 | InputCommand::MapNext
-                | InputCommand::MapPrevious => {}
+                | InputCommand::MapPrevious
+                | InputCommand::ShopPrevious
+                | InputCommand::ShopNext
+                | InputCommand::ShopSwitchPanel
+                | InputCommand::ShopConfirm
+                | InputCommand::ShopClose => {}
                 InputCommand::DialogueChoice { index } => dialogue_choice = Some(index),
                 InputCommand::Pause { paused } => pause = Some(paused),
             }
