@@ -161,10 +161,11 @@ opcodes of the recompiled canonical tree against the original class files, for
 every method in `mappings.tiny`. Current state:
 
 ```
-compared 394 methods across 35 classes; 7 ambiguous, 19 reordered, 0 with different arithmetic
+compared 402 methods across 35 classes; 0 ambiguous, 18 reordered, 0 with different arithmetic
 ```
 
-`just java-numeric-shape-check` is now part of `just java-preservation-check`.
+`just java-numeric-shape-check` is part of `just java-check`, which `just
+check` runs, so the gate is on the umbrella path.
 
 | Method | Delta | Status |
 | --- | --- | --- |
@@ -189,8 +190,11 @@ preserving:
 - The original's inventory path (cases 1/3/5) enters its loop with **no**
   `items.length == 0` pre-check. The canonical added
   `if (items.length == 0 || itemCount == 0) return;` for every case.
-- Only case 4 (`pickupItemIds`) has an `arraylength`/`ifne`/`return` guard in the
-  original.
+- Only cases 4 (`pickupItemIds`, `arraylength` at offset 137) and 6
+  (`merchantItemIds`, at 210) have an `arraylength`/`ifne`/`return` guard in
+  the original; the shared 1/3/5 loop has none. (An earlier revision of this
+  note claimed case 4 alone; re-disassembly during the ambiguity review found
+  the case-6 guard as well, which the restored source already matches.)
 
 So with an empty inventory the original runs the loop body once and the
 reconstruction returns early. `GameState.inventoryItemIds` is always length 100,
@@ -201,17 +205,32 @@ Fixed by restoring the per-case loops.
 The **18 reordered** methods have identical arithmetic in a different order.
 That is what writing `b > a` instead of `a < b`, or swapping an if/else, looks
 like — behaviourally identical for non-NaN operands. Recorded, not failed.
+Every gameplay-relevant entry has since been spot-reviewed against hand
+disassembly — see “Layer 2.5 closed” below for the per-method verdicts. The
+review found (and fixed) one real divergence hiding in the accepted set:
+`World.animateSublevelConnection`'s float-addition grouping.
 
-The **7 ambiguous** are methods where a semantic name maps to several
-descriptors of the same arity, so the match cannot be made without guessing.
-They are skipped and reported rather than silently paired.
+The **7 ambiguous** were methods where a semantic name maps to several
+canonical descriptors of the same arity, so the match could not be made
+without guessing. All seven are now closed by hand-reviewed pairings in
+`java/reconstruction/mappings/m3g-n70/numeric-shape-resolutions.toml`; the
+validator compares the named overload and enforces that enum-introduction
+adapters stay free of numeric opcodes. Per-method classifications are in
+“Layer 2.5 closed” below.
 
 ### Leftover work on this
 
-- [ ] Improve method matching to eliminate the 7 ambiguous pairs (match on full
-      descriptor with a type-mapping table rather than on arity).
-- [ ] Consider per-basic-block comparison so branch reordering stops appearing as
-      a whole-method difference (19 methods currently report as reordered).
+- [x] Eliminate the 7 ambiguous pairs. Done with reviewed per-method
+      resolutions rather than the descriptor type-mapping table first
+      sketched: an enum split leaves *two* canonical overloads whose
+      normalised descriptors would both match the original, so a mapping
+      table cannot break the tie — a reviewed pairing plus an
+      adapter-emptiness check can, and the emptiness check fails loudly
+      (verified) if arithmetic ever drifts into the uncompared half.
+- [ ] Consider per-basic-block comparison so branch reordering stops appearing
+      as a whole-method difference (18 methods currently report as reordered;
+      `GameState.advanceDialogue` is the one whose size keeps its review
+      pattern-level rather than opcode-level).
 - [ ] Re-run against the other seven representative builds, not just N70.
 
 ### Two tool false positives, both caught by checking against hand disassembly
@@ -4379,3 +4398,92 @@ N70 scenarios remain exact over 14,715 observations; every lineage oracle,
 native test, clippy/format gate, 667-field ownership audit, 734/734 internal and
 626/626 platform-call audit, production reachability audit, and exhaustive
 458-body/1,350-declaration AST crosswalk pass after this closure.
+
+## Layer 2.5 closed: the numeric-shape gate compares every mapped method (2026-08-13)
+
+`just java-numeric-shape-check` now reports **402 methods compared across 35
+classes; 0 ambiguous, 18 reordered, 0 with different arithmetic**, and it sits
+on the umbrella path through `just java-check`. Two things closed in this
+round: the seven ambiguous overload sets, and a spot review of every
+gameplay-relevant reordered method — which found one real divergence the
+multiset acceptance had been hiding.
+
+### The seven ambiguous sets, classified
+
+All seven were the same tool limitation — the arity-only matcher cannot split
+a canonical overload pair — and none concealed an arithmetic difference. Each
+is now a reviewed pairing in
+`java/reconstruction/mappings/m3g-n70/numeric-shape-resolutions.toml`, so the
+gate compares them like any other method instead of skipping them.
+
+| Method | Overload shape | Bytecode evidence |
+| --- | --- | --- |
+| `GameState.hasInventoryItem` | the original itself is two methods | `g.b(I)Z` carries an `iadd`, `g.d(S)Z` is empty; the canonical `(I)Z`/`(S)Z` twins match descriptor-for-descriptor and opcode-for-opcode |
+| `GameState.itemWeightTenths` | enum split, adapter `(S)S` + body `(ItemType)S` | both sides empty of numeric opcodes, like the original |
+| `GameState.itemPrice` | enum split | same — switches returning constants have no numeric opcodes |
+| `ItemCarousel.itemSpriteId` | enum split, adapter `(S)I` | same |
+| `World.setWorldMode` | enum split, adapter `(S)V` | the typed body's 25-opcode stream matches `ah.a(S)V` **ordered**, exactly |
+| `World.setTimedWorldMode` | enum split, adapter `(SI)V` | body `l2i iadd` matches ordered |
+| `World.createRuntimeObject` | enum split, adapter `(BBB)V` | multiset-equal, layout-permuted — moved to the reordered ratchet, verdict below |
+
+The enum conversion helpers on the adapter path (`ItemType.fromRawIdOrNull`,
+`WorldMode.fromSerializedCode`, `RuntimeObjectRole.fromSerializedCode`) each
+carry exactly one `iadd`: the lookup loop's counter. That is
+enum-introduction bookkeeping with no original counterpart; no game value
+flows through it. The validator now also **fails** if a delegating adapter
+ever grows a numeric opcode of its own — that half of a split is the half the
+gate never compares, so drift there would otherwise be invisible. Verified in
+both directions: a perturbed adapter (`rawItemType + 1 - 1`) exits 1 naming
+`iadd isub i2s`.
+
+### The reordered set, spot-reviewed
+
+Every World/GameState/PlatformUtil/ItemCarousel/BitmapFont/Hud entry was
+diffed against hand disassembly. Verdicts:
+
+| Method | What the reorder is | Verdict |
+| --- | --- | --- |
+| `World.animateSublevelConnection` | the ≤500 ms leg's yaw sum was inlined left-to-right | **real divergence — fixed**, see below |
+| `World.updateCameraAndEndingCutscene` | branch bodies emitted >6000/<5000/else instead of the original's nesting; `(base + 65) + q` vs `65 + q` then `base + …` | benign — int addition is associative, `animate`-before-`setOrientation` call order preserved |
+| `World.updateWeaponRecoilCamera` | the >200 ms restore branch hoisted above the low-framerate test | benign — >200 runs regardless of framerate in both; every float grouping matches |
+| `World.updateNearbyConnections` / `updateActiveEnemyAimBounds` / `updateNearbyInteractives` | comparison-direction inversions (`fcmpl`↔`fcmpg` with the same operands in the same order) | benign for non-NaN; on NaN the original fails the bounds test where the canonical's inverted disjunction reaches the else branch. Aim values are clamped arithmetic over finite parsed data, so NaN is unreachable — same class as the `findSineIndex` note |
+| `GameState.addInventoryItem` | guard inversion swaps the quest-scan branch and the main path textually | benign — the `i2b`/`i2s` pair stays attached to its own variable in each mutually exclusive branch; **not** a narrowing swap |
+| `GameState.removeInventoryItem` | loop-exit code (count decrement, deactivation) placed inside the if-branch vs after the loop | benign — same ops on the same variables |
+| `GameState.advanceDialogue` | the outcome switch's case bodies laid out in a different order | accepted at pattern level: multisets match and the diff shape is a case-body permutation, but the method is too large for opcode-level hand pairing — this is the named motivation for the per-basic-block leftover |
+| `PlatformUtil.recordFrame` | `elapsed > 1000 ? compute : increment` written as `elapsed <= 1000 ? increment : compute` | benign — fps is computed from the pre-increment counter in both |
+| `PlatformUtil.inverseSineDegrees` | the original hoists Δangle/Δsine/(s−sᵢ) into locals; the canonical inlines them | benign — identical expression tree and per-operand order, so bit-identical; only the fetch order of independent array loads moves |
+| `ItemCarousel.keyPressed` | `selection >= 0` body emitted before the wrap-around branch | benign branch inversion |
+| `BitmapFont.drawSpriteRun` | the 2007 compiler laid the anchor cases out LEFT/RIGHT/CENTER; the canonical writes CENTER/LEFT/RIGHT | benign — per-case streams identical |
+| `Hud.drawWeaponAndMuzzleFlash` | in the switch's first-half draw, x computed before y (argument order) instead of after | benign — independent int computations with identical trees; the original also recomputes `y1 − h_prev` twice |
+| `PlayerNameScreen.render` / `keyPressed`, `ListMenuScreen.renderItemRow` / `keyPressed` | multiset-equal block moves in UI navigation/drawing (`keyPressed` includes `-(a*b)` vs `(-a)*b`, identical in wrapping arithmetic) | accepted — UI-only, no `i2s` present so no narrowing-swap exposure, `screen-state` sweeps cover the behaviour |
+| `World.createRuntimeObject` | object-type switch bodies laid out Z1, M3G_MESH, LIGHT, SPRITE originally; canonical writes Z1, SPRITE, LIGHT, M3G_MESH | benign — all five `fmul iadd i2b` scale loops and all three loader `iinc`s pair one-to-one, no fall-through on either side |
+
+### The one real find: `animateSublevelConnection` associates its yaw sum wrong
+
+The original's first transition leg stores `aimYaw + delta` into a float local
+(`fstore_2` in `ah.a(Node)V`) and only then adds the int base yaw:
+`base + (aimYaw + delta)`. The canonical inlined the sum left-to-right —
+`(base + aimYaw) + delta` — and float addition is not associative, so the
+camera yaw during the first 500 ms of every sublevel transition could land one
+ulp off (with base 45, aimYaw 0.1f, startYaw 10.0f, 100 ms elapsed: bits
+`0x423c51ec` vs `0x423c51eb`). The Rust transliteration had transcribed the
+same wrong grouping.
+
+Multiset comparison **cannot** see this class of defect — the opcode bag is
+identical either way — which is precisely why the reordered ratchet demands
+review rather than acceptance. After hoisting the local on both sides the
+method compiles to the original's ordered stream exactly and left the
+reordered set (17+1 with `createRuntimeObject`'s arrival).
+
+Guards, both verified to fail against the wrong grouping through the
+orientation-recording stubs, which keep raw argument bits:
+
+- `CanonicalBehaviorTest.testSublevelTransitionYawGrouping` (Java) — drives
+  the real private method and pins `0x423c51ec`; against the unfixed source
+  it reports `got bits 0x423c51eb`.
+- `world_mode::tests::the_transition_yaw_blend_keeps_the_bytecode_float_grouping`
+  (Rust) — same values, same pinned bits.
+
+The retail/candidate oracle could not have caught this: both of its sides run
+recovered code, so a shared reconstruction error cancels out. Only the
+bytecode comparison sees it, which is the whole argument for Layer 2.5.
