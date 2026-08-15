@@ -955,6 +955,10 @@ impl GameplayState {
             140..=148 => {
                 let value = money_pickup_value(raw).expect("money range");
                 context.money = wrap_short(context.money.wrapping_add(value));
+                // `moneyNotificationAmount = value; Hud.startMoneyNotification()`.
+                effects
+                    .game
+                    .push(GameEvent::MoneyNotification { amount: value });
                 self.remove_inventory_item(context, raw);
             }
             item_id::RADIO => {
@@ -3616,6 +3620,13 @@ mod tests {
                 .inventory
                 .contains_key(&ItemId::new("item-140").unwrap()),
             "money pickups consume themselves"
+        );
+        assert!(
+            effects
+                .game
+                .iter()
+                .any(|event| matches!(event, crate::GameEvent::MoneyNotification { amount: 100 })),
+            "the self-activation reported startMoneyNotification's amount"
         );
     }
 

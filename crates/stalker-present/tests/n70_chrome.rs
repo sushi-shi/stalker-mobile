@@ -159,6 +159,141 @@ fn real_jar_hud_chrome_draws_the_recovered_pixels() {
     damaged.observe(&[GameEvent::PlayerDamaged { amount: 5 }], &snapshot, 0);
     assert!(damaged.damage_overlay_active);
     assert_eq!(damaged.damage_overlay_until, sim + 500);
+
+    // `if (!World.thirdPersonTransitionActive)`: the third-person walk hides
+    // the whole weapon/reticle layer while the bottom HUD still draws.
+    let mut third_person_snapshot = snapshot.clone();
+    third_person_snapshot
+        .gameplay
+        .as_mut()
+        .unwrap()
+        .third_person_transition_active = true;
+    let mut third_person_hud = surface();
+    let mut third_person_state = HudState::default();
+    render_hud(
+        &mut third_person_hud,
+        &pack,
+        &ChromeFrame {
+            snapshot: &third_person_snapshot,
+            level_map: map.as_deref(),
+            wall_now: 0,
+        },
+        &mut third_person_state,
+    );
+    save_png("hud-third-person.png", &third_person_hud);
+    let mut hidden_reticle_ink = 0;
+    for y in 84..124 {
+        for x in 68..108 {
+            if third_person_hud.pixel(x, y)[3] > 0 {
+                hidden_reticle_ink += 1;
+            }
+        }
+    }
+    assert_eq!(
+        hidden_reticle_ink, 0,
+        "no reticle during a third-person walk"
+    );
+    let mut hidden_weapon_ink = 0;
+    for y in weapon_y.max(0)..(weapon_y + weapon.height as i32).min(208) {
+        for x in weapon_x.max(0)..176 {
+            if third_person_hud.pixel(x as u32, y as u32)[3] > 0 {
+                hidden_weapon_ink += 1;
+            }
+        }
+    }
+    assert!(
+        hidden_weapon_ink < weapon_ink,
+        "the weapon sprite is gone; only the bottom readout inked ({hidden_weapon_ink} < {weapon_ink})"
+    );
+    assert!(
+        inked_pixels(&third_person_hud) > 1_000,
+        "the bottom HUD still draws"
+    );
+
+    // The money notification starts from the engine event and draws the
+    // amount beside the recovered money symbol at mid-height; it expires
+    // after the measured-FPS paint count, never earlier.
+    let mut money_state = HudState::default();
+    money_state.observe(
+        &[GameEvent::MoneyNotification { amount: 250 }],
+        &snapshot,
+        0,
+    );
+    let money_region_ink = |surface: &Surface| {
+        let mut ink = 0;
+        let y = 208 / 2;
+        for row in y..(y + 10).min(208) {
+            for x in 120..176 {
+                if surface.pixel(x as u32, row as u32)[3] > 0 {
+                    ink += 1;
+                }
+            }
+        }
+        ink
+    };
+    let mut baseline = surface();
+    let mut baseline_state = HudState::default();
+    render_hud(
+        &mut baseline,
+        &pack,
+        &ChromeFrame {
+            snapshot: &snapshot,
+            level_map: map.as_deref(),
+            wall_now: 0,
+        },
+        &mut baseline_state,
+    );
+    let mut money_hud = surface();
+    render_hud(
+        &mut money_hud,
+        &pack,
+        &ChromeFrame {
+            snapshot: &snapshot,
+            level_map: map.as_deref(),
+            wall_now: 0,
+        },
+        &mut money_state,
+    );
+    save_png("hud-money-notification.png", &money_hud);
+    assert!(
+        money_region_ink(&money_hud) > money_region_ink(&baseline),
+        "the notification inked the mid-height money region"
+    );
+    // The default measured FPS is the recovered boot value 30: paints 2..=30
+    // keep drawing, paint 31 expires.
+    for _ in 0..29 {
+        let mut paint = surface();
+        render_hud(
+            &mut paint,
+            &pack,
+            &ChromeFrame {
+                snapshot: &snapshot,
+                level_map: map.as_deref(),
+                wall_now: 0,
+            },
+            &mut money_state,
+        );
+        assert!(
+            money_region_ink(&paint) > money_region_ink(&baseline),
+            "the notification survives the recovered paint count"
+        );
+    }
+    let mut expiry = surface();
+    render_hud(
+        &mut expiry,
+        &pack,
+        &ChromeFrame {
+            snapshot: &snapshot,
+            level_map: map.as_deref(),
+            wall_now: 0,
+        },
+        &mut money_state,
+    );
+    assert_eq!(
+        money_region_ink(&expiry),
+        money_region_ink(&baseline),
+        "paint 31 > fps 30 expires the notification"
+    );
 }
 
 #[test]

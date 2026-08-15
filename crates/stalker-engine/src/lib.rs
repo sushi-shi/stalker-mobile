@@ -153,6 +153,12 @@ pub enum GameEvent {
     ContinueOpened {
         location: i32,
     },
+    /// A money pickup self-activated: `GameState.moneyNotificationAmount`
+    /// plus `Hud.startMoneyNotification()`. The lifetime is presentation
+    /// state — the original counts paint frames against the measured FPS.
+    MoneyNotification {
+        amount: i32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

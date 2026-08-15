@@ -8,13 +8,14 @@
 //! the `GameplayState` fields directly.
 //!
 //! Known approximations (documented, not hidden):
-//! - The money notification originally expires after `framesPerSecond` paint
-//!   frames (~1 s at the device rate); here it expires after 1000 ms of wall
-//!   time.
 //! - The radio-speaker auto-scroll ticks per rendered frame, as the original
 //!   ticks per paint.
-//! - `World.thirdPersonTransitionActive` (map-arrival cutscenes) has no
-//!   engine-side state yet; the weapon/reticle layer is always drawn.
+//!
+//! The money notification starts from the engine's `MoneyNotification` event
+//! (`startMoneyNotification` semantics) and expires in the recovered unit —
+//! paint frames counted against `PlatformUtil.recordFrame`'s measured FPS,
+//! byte wrap included. `World.thirdPersonTransitionActive` is engine state
+//! and hides the weapon/reticle layer exactly as `Hud.render` gates it.
 
 use stalker_engine::locations::{location_name, MAP_LOCATION_ORDER};
 use stalker_engine::{GameEvent, GameSnapshot, GameplayState, PlayMode};
@@ -234,20 +235,78 @@ impl DialogueChromeState {
 }
 
 /// The `Hud` statics the engine treats as presentation.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct HudState {
     pub damage_overlay_active: bool,
     pub damage_overlay_until: i32,
     recoil_active: bool,
     recoil_started_at: i32,
     muzzle_flash_pending: bool,
-    /// `(amount, shown_at_wall_ms)`.
-    money_notification: Option<(i32, i64)>,
-    last_money: Option<i32>,
+    /// `Hud.moneyNotificationActive` / `GameState.moneyNotificationAmount`.
+    money_notification_active: bool,
+    money_notification_amount: i32,
+    /// `Hud.moneyNotificationFrame` — a Java byte, so it wraps at 127. On a
+    /// host whose measured FPS exceeds 127 the recovered `frame > fps` test
+    /// can therefore never pass, exactly as the original arithmetic would
+    /// behave at that rate; the notification then holds until the next one.
+    money_notification_frame: i8,
+    /// `PlatformUtil.framesPerSecond`, measured by `recordFrame()`'s
+    /// recovered arithmetic on the wall clock (boot value 30).
+    frames_per_second: i32,
+    frames_since_sample: i32,
+    fps_sample_start_wall: i64,
     pub dialogue: DialogueChromeState,
 }
 
+impl Default for HudState {
+    fn default() -> Self {
+        Self {
+            damage_overlay_active: false,
+            damage_overlay_until: 0,
+            recoil_active: false,
+            recoil_started_at: 0,
+            muzzle_flash_pending: false,
+            money_notification_active: false,
+            money_notification_amount: 0,
+            money_notification_frame: 0,
+            frames_per_second: 30,
+            frames_since_sample: 0,
+            fps_sample_start_wall: 0,
+            dialogue: DialogueChromeState::default(),
+        }
+    }
+}
+
 impl HudState {
+    /// `PlatformUtil.recordFrame()`'s recovered arithmetic: count paints
+    /// within the sample window; past 1000 ms publish
+    /// `max(1, frames * elapsed / 1000)` — the elapsed scaling included —
+    /// and restart the sample.
+    fn record_frame(&mut self, wall_now: i64) {
+        let elapsed = wall_now - self.fps_sample_start_wall;
+        if elapsed <= 1_000 {
+            self.frames_since_sample += 1;
+            return;
+        }
+        self.frames_per_second =
+            1.max(((i64::from(self.frames_since_sample) * elapsed) / 1_000) as i32);
+        self.frames_since_sample = 0;
+        self.fps_sample_start_wall = wall_now;
+    }
+
+    /// `drawMoneyNotification()`'s expiry head: increment the recovered byte
+    /// counter and expire past the measured FPS. Returns whether the amount
+    /// still draws this paint.
+    fn tick_money_notification(&mut self) -> bool {
+        self.money_notification_frame = self.money_notification_frame.wrapping_add(1);
+        if i32::from(self.money_notification_frame) > self.frames_per_second {
+            self.money_notification_frame = 0;
+            self.money_notification_active = false;
+            return false;
+        }
+        true
+    }
+
     /// Folds one frame's engine events and snapshot into the recovered
     /// presentation latches. Call once per advanced frame, before rendering.
     pub fn observe(&mut self, events: &[GameEvent], snapshot: &GameSnapshot, wall_now: i64) {
@@ -270,26 +329,19 @@ impl HudState {
                     self.damage_overlay_active = true;
                     self.damage_overlay_until = sim + 500;
                 }
+                // `startMoneyNotification()`: the engine reports the exact
+                // recovered call, amount included.
+                GameEvent::MoneyNotification { amount } => {
+                    self.money_notification_amount = *amount;
+                    self.money_notification_frame = 0;
+                    self.money_notification_active = true;
+                }
                 _ => {}
             }
         }
         // `updateWeaponRecoilCamera`'s 200 ms release.
         if self.recoil_active && sim - self.recoil_started_at > 200 {
             self.recoil_active = false;
-        }
-        // Money pickups notify (`startMoneyNotification`); other money flows
-        // (dialogue rewards, trade) never run in Playing mode.
-        if let Some(last) = self.last_money {
-            let delta = snapshot.money - last;
-            if delta > 0 && gameplay.mode == PlayMode::Playing {
-                self.money_notification = Some((delta, wall_now));
-            }
-        }
-        self.last_money = Some(snapshot.money);
-        if let Some((_, shown_at)) = self.money_notification {
-            if wall_now - shown_at > 1_000 {
-                self.money_notification = None;
-            }
         }
         // Dialogue node changes reset the selection and both scroll clocks
         // (`initializeDialogueTextCache` + `resetDialogueTitleScroll`).
@@ -340,6 +392,9 @@ pub fn render_hud(
     let Some(gameplay) = frame.snapshot.gameplay.as_ref() else {
         return;
     };
+    // `PlatformUtil.recordFrame()`: every world paint samples the FPS the
+    // money notification's paint-frame lifetime is measured against.
+    state.record_frame(frame.wall_now);
     match gameplay.mode {
         PlayMode::LoadLocation | PlayMode::FinalizeSublevelConnection | PlayMode::LoadRequested => {
             draw_loading_screen(surface, pack);
@@ -350,20 +405,25 @@ pub fn render_hud(
         PlayMode::WorldMap => draw_world_map(surface, pack, frame, gameplay),
         PlayMode::Dialogue => draw_dialogue_screen(surface, pack, frame, gameplay, state),
         PlayMode::Playing | PlayMode::SublevelConnection => {
-            if gameplay.player.zoom_active {
-                draw_aim_reticle(surface, pack, gameplay, 2);
-            } else {
-                draw_weapon_and_muzzle_flash(surface, pack, gameplay, state);
-                let trigger = nearby_dialogue_trigger(gameplay);
-                let connection = frame.level_map.is_some_and(|map| {
-                    nearby_usable_connection(gameplay, map, &|raw| frame.inventory_has(raw))
-                });
-                if trigger.is_some() || connection {
-                    draw_aim_reticle(surface, pack, gameplay, 0);
-                } else if interaction_lock_visible(gameplay) {
-                    draw_interaction_lock(surface, pack, gameplay);
+            // `if (!World.thirdPersonTransitionActive)`: a third-person walk
+            // hides the whole weapon/reticle layer; the bottom HUD, health,
+            // radiation bar, and money notification still draw.
+            if !gameplay.third_person_transition_active {
+                if gameplay.player.zoom_active {
+                    draw_aim_reticle(surface, pack, gameplay, 2);
                 } else {
-                    draw_aim_reticle(surface, pack, gameplay, 1);
+                    draw_weapon_and_muzzle_flash(surface, pack, gameplay, state);
+                    let trigger = nearby_dialogue_trigger(gameplay);
+                    let connection = frame.level_map.is_some_and(|map| {
+                        nearby_usable_connection(gameplay, map, &|raw| frame.inventory_has(raw))
+                    });
+                    if trigger.is_some() || connection {
+                        draw_aim_reticle(surface, pack, gameplay, 0);
+                    } else if interaction_lock_visible(gameplay) {
+                        draw_interaction_lock(surface, pack, gameplay);
+                    } else {
+                        draw_aim_reticle(surface, pack, gameplay, 1);
+                    }
                 }
             }
             draw_bottom_hud(surface, pack, frame, gameplay);
@@ -371,8 +431,8 @@ pub fn render_hud(
             if gameplay.player.anti_radiation_active {
                 draw_radiation_bar(surface, pack, gameplay);
             }
-            if let Some((amount, _)) = state.money_notification {
-                draw_money_notification(surface, pack, amount);
+            if state.money_notification_active {
+                draw_money_notification(surface, pack, state);
             }
         }
     }
@@ -699,8 +759,14 @@ fn draw_radiation_bar(surface: &mut Surface, pack: &ChromePack, gameplay: &Gamep
     }
 }
 
-/// `drawMoneyNotification()` (duration approximated on the wall clock).
-fn draw_money_notification(surface: &mut Surface, pack: &ChromePack, amount: i32) {
+/// `drawMoneyNotification()`: the lifetime is counted in paint frames
+/// against the measured FPS, exactly as the original increments its byte
+/// counter on every draw and expires past `PlatformUtil.framesPerSecond`.
+fn draw_money_notification(surface: &mut Surface, pack: &ChromePack, state: &mut HudState) {
+    if !state.tick_money_notification() {
+        return;
+    }
+    let amount = state.money_notification_amount;
     // The original's `< 100` branch is dead: `< 1000` overrides it.
     let digits = if amount >= 1_000 { 4 } else { 3 };
     let x = WIDTH - (6 * digits);
@@ -1059,5 +1125,63 @@ fn draw_dialogue_screen(
             return;
         }
         pen_y += block_height + (line_height / 2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The money notification lives for `framesPerSecond` paints and one
+    /// more (`frame > fps` expires), and the recovered byte counter wraps at
+    /// 127 — past a measured 127 FPS the expiry test can never pass, exactly
+    /// as the original arithmetic behaves at that rate.
+    #[test]
+    fn the_money_notification_expires_in_recovered_paint_frames() {
+        let mut state = HudState {
+            money_notification_active: true,
+            money_notification_amount: 250,
+            frames_per_second: 30,
+            ..HudState::default()
+        };
+        for _ in 0..30 {
+            assert!(state.tick_money_notification());
+        }
+        assert!(
+            !state.tick_money_notification(),
+            "frame 31 > fps 30 expires"
+        );
+        assert!(!state.money_notification_active);
+        assert_eq!(state.money_notification_frame, 0);
+
+        let mut fast = HudState {
+            money_notification_active: true,
+            money_notification_amount: 250,
+            frames_per_second: 200,
+            ..HudState::default()
+        };
+        for _ in 0..1_000 {
+            fast.tick_money_notification();
+        }
+        assert!(
+            fast.money_notification_active,
+            "the byte counter wraps below 200, so the expiry never fires"
+        );
+    }
+
+    /// `PlatformUtil.recordFrame()`'s recovered sample arithmetic, elapsed
+    /// scaling included: 60 frames observed over 1500 ms publish 90, not 40.
+    #[test]
+    fn the_fps_sample_replays_the_recovered_arithmetic() {
+        let mut state = HudState::default();
+        assert_eq!(state.frames_per_second, 30, "the recovered boot value");
+        for _ in 0..60 {
+            state.record_frame(500);
+        }
+        assert_eq!(state.frames_since_sample, 60);
+        state.record_frame(1_500);
+        assert_eq!(state.frames_per_second, 90);
+        assert_eq!(state.frames_since_sample, 0);
+        assert_eq!(state.fps_sample_start_wall, 1_500);
     }
 }
