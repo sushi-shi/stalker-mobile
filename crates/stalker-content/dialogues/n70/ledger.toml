@@ -29,10 +29,13 @@
 # Known modeling decisions (apply to the marked dialogues):
 #   entry-actions       for phases whose original layout is empty and whose
 #                       dismissal fires effects (muzzle phase 2, kobold
-#                       phase 2), the DSL fires the same effects when the
-#                       node is entered; the state after the conversation
-#                       closes is identical, and the differential compares
-#                       at that point.
+#                       phase 2), the DSL writes the effects on the phase's
+#                       entry node. Implemented: the engine's dialogue
+#                       machine defers a phase's entry-node actions to the
+#                       first press, so the effects fire on the dismissal
+#                       exactly where the original's advance arm fires them;
+#                       the campaign oracle compares the mid-conversation
+#                       frames where the difference was observable.
 #   equip-deferred      the original deactivates the equipped Battery
 #                       before removing it (Parent phase 2). Implemented:
 #                       the engine replays every dialogue give_item/take_item

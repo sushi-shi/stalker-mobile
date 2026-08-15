@@ -73,6 +73,12 @@ pub struct DialogueMachine {
     phase: String,
     node: EntityId,
     finished: bool,
+    /// Actions of the phase's entry node, deferred to the first press: the
+    /// original never fires effects at `beginDialogue` — a phase whose
+    /// single line carries effects (Muzzle phase 2, Kobold phase 2) fires
+    /// them on the dismissal press itself, and the campaign oracle compares
+    /// the mid-conversation frames where the difference is observable.
+    pending_entry: Vec<Action>,
 }
 
 impl DialogueMachine {
@@ -93,8 +99,9 @@ impl DialogueMachine {
             phase,
             node,
             finished: false,
+            pending_entry: Vec::new(),
         };
-        machine.enter_current(context)?;
+        machine.enter_current(context, true)?;
         Ok(machine)
     }
 
@@ -117,6 +124,7 @@ impl DialogueMachine {
             phase: state.phase.clone(),
             node: state.node.clone(),
             finished: state.finished,
+            pending_entry: Vec::new(),
         })
     }
 
@@ -157,6 +165,7 @@ impl DialogueMachine {
         if self.finished {
             return Err(DialogueRuntimeError::Finished);
         }
+        self.apply_pending_entry(context)?;
         let target = {
             let node = self.current_node()?;
             node.choices
@@ -172,7 +181,20 @@ impl DialogueMachine {
                 .ok_or(DialogueRuntimeError::MissingChoice(visible_index))?
         };
         self.node = target;
-        self.enter_current(context)
+        self.enter_current(context, false)
+    }
+
+    /// Applies the entry actions deferred at `start`, in order. The session
+    /// calls this on the dismissal press of a finished-at-open conversation;
+    /// `choose` applies them before resolving the first choice.
+    pub fn apply_pending_entry(
+        &mut self,
+        context: &mut DialogueContext,
+    ) -> Result<(), DialogueRuntimeError> {
+        for action in std::mem::take(&mut self.pending_entry) {
+            apply(&action, context)?;
+        }
+        Ok(())
     }
 
     pub fn is_finished(&self) -> bool {
@@ -187,7 +209,11 @@ impl DialogueMachine {
             .ok_or_else(|| DialogueRuntimeError::MissingNode(self.node.clone()))
     }
 
-    fn enter_current(&mut self, context: &mut DialogueContext) -> Result<(), DialogueRuntimeError> {
+    fn enter_current(
+        &mut self,
+        context: &mut DialogueContext,
+        defer_actions: bool,
+    ) -> Result<(), DialogueRuntimeError> {
         // The compiler rejects unapproved closed cycles. The runtime bound
         // still turns corrupt or hand-built IR into an error instead of a hang.
         for _ in 0..1_024 {
@@ -199,8 +225,12 @@ impl DialogueMachine {
                     !node.choices.is_empty(),
                 )
             };
-            for action in &actions {
-                apply(action, context)?;
+            if defer_actions {
+                self.pending_entry.extend(actions.iter().cloned());
+            } else {
+                for action in &actions {
+                    apply(action, context)?;
+                }
             }
             if has_choices {
                 return Ok(());

@@ -7,12 +7,12 @@
 //! against the transliterated game frame by frame.
 //!
 //! Scope notes:
-//! - Aim-window geometry uses closed-form `acos`/`atan2` equivalents of the
-//!   recovered sine-table trigonometry (the same reviewed equivalence
-//!   `stalker-scene::viewpoint_camera_pose` already uses). Integer and RNG
-//!   arithmetic is exact; angle values may differ from the original by the
-//!   sine table's quantization step, which the oracle compares under a
-//!   tolerance while all discrete state must match exactly.
+//! - Aim-window geometry runs on the recovered sine-table trigonometry
+//!   (`crate::trig`): the table quantization decides window membership and
+//!   snap angles, so closed-form `acos` is not observationally equivalent.
+//!   The campaign oracle proved the classification flips near window edges;
+//!   with the table in place, angles as well as discrete state compare
+//!   exactly against the transliteration.
 //! - Scene-graph side effects (animation frames, muzzle-flash sprite, target
 //!   marker) are presentation and are not simulated here; their *state*
 //!   consequences (damage windows, stance releases, death releases) are.
@@ -473,6 +473,8 @@ pub struct FrameInput {
     /// the paint side reporting the scroll ran out
     /// (`Hud.openingNarrativeFinished`).
     pub dismiss_narrative: bool,
+    /// The recovered digit-0 arm: enter the connection the player stands on.
+    pub enter_current_connection: bool,
 }
 
 /// Host-visible effects the frame pushed.
@@ -2657,8 +2659,16 @@ impl GameplayState {
             .collect();
         self.current_section = map.initial_section_index.unwrap_or(0);
         self.current_connection = map.initial_viewpoint_index.unwrap_or(0) as i8;
-        // resetActiveSublevelState's aim and radiation baselines.
-        self.aim = AimState::default();
+        // resetActiveSublevelState's aim and radiation baselines. The
+        // recovered reset zeroes the aim and drops the snap flag but
+        // **preserves** `aimSnapStartedAtMillis` and the snap start pose:
+        // the stale timestamp makes the first snap episode after a load
+        // spend one frame expiring it before re-latching, and the campaign
+        // oracle proved that one-frame phase is observable in the snap
+        // interpolation whenever an enemy moves mid-snap.
+        self.aim.yaw_degrees = 0.0;
+        self.aim.pitch_degrees = 0.0;
+        self.aim.snap_active = false;
         self.last_radiation_tick_millis = self.simulation_time_millis as i32;
         self.transition = TransitionState::default();
         self.active_dialogue_interactive = None;
@@ -3248,6 +3258,15 @@ impl GameplayState {
                 self.activate_inventory_item(context, item_id::MILITARY_FIRST_AID_KIT, effects);
             }
         }
+        // The recovered digit-0 arm: `tryEnterAdjacentLevel` through the
+        // connection the player is standing on. FIRE can never re-enter it
+        // (`findNearbyUsableSublevelConnection` skips the current index),
+        // and its own aim window is degenerate because the camera stands in
+        // it, so this key is the only way back through an arrival door.
+        if input.enter_current_connection {
+            let connection = self.current_connection;
+            self.try_enter_adjacent_level(map, connection);
+        }
     }
 
     /// `clampAimYaw(float)`: the window is `[-maxYaw, minYaw]` from the
@@ -3390,20 +3409,18 @@ impl GameplayState {
 // ----------------------------------------------------------------------
 
 fn distance_2d(ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
-    let dx = bx - ax;
-    let dy = by - ay;
-    (dx * dx + dy * dy).sqrt()
+    crate::trig::distance_2d(ax, ay, bx, by)
 }
 
 fn distance_3d(ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32) -> f32 {
-    let dx = bx - ax;
-    let dy = by - ay;
-    let dz = bz - az;
-    (dx * dx + dy * dy + dz * dz).sqrt()
+    crate::trig::distance_3d(ax, ay, az, bx, by, bz)
 }
 
+/// The recovered sine-table `acosDegrees`: the quantization decides whether
+/// an aim rests inside a window, so closed-form `acos` is not
+/// observationally equivalent (see `crate::trig`).
 fn acos_degrees(cosine: f32) -> f32 {
-    cosine.clamp(-1.0, 1.0).acos().to_degrees()
+    crate::trig::acos_degrees(cosine) as f32
 }
 
 /// `orientationSign(float[], float[])`: zero counts as negative.
@@ -4531,11 +4548,17 @@ mod tests {
         assert_eq!(transition.control_point, [2.0, 7.0]);
         assert_eq!(transition.walk_target, [4.0, 5.0]);
         assert_eq!(transition.saved_camera_position, [0.0, 1.6, 5.0]);
-        // computeTransitionYaw by hand: the first ray angle is 135 degrees
-        // ((2,2) against (0,-10)) with a negative orientation sign; the
-        // second is (180 - 90) with a positive sign.
-        assert!((transition.start_yaw_degrees - (-135.0)).abs() < 1e-4);
-        assert!((transition.end_yaw_degrees - (-45.0)).abs() < 1e-4);
+        // computeTransitionYaw by hand: the first ray angle is the ideal
+        // 135 degrees ((2,2) against (0,-10)) with a negative orientation
+        // sign; the second is (180 - 90) with a positive sign. The recovered
+        // sine table quantizes 135 to 134.71 in its coarse mid-range —
+        // exactly what the original device computed — so the expectation
+        // runs through the same recovered interpolation and the assertions
+        // pin the signs and the ray bookkeeping.
+        let table_135 = crate::trig::acos_degrees(-(0.5f32.sqrt())) as f32;
+        assert!((table_135 - 135.0).abs() < 0.5, "the table sits near 135");
+        assert!((transition.start_yaw_degrees - (-table_135)).abs() < 1e-4);
+        assert!((transition.end_yaw_degrees - (90.0 - table_135)).abs() < 1e-4);
     }
 
     /// `thirdPersonTransitionByLocation` latches the flag on entry and the

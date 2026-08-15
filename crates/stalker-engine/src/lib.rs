@@ -10,6 +10,7 @@ pub mod items;
 mod level;
 pub mod locations;
 mod random;
+pub mod trig;
 
 pub use dialogue::{
     DialogueContext, DialogueItemOperation, DialogueMachine, DialogueRuntimeError, DialogueView,
@@ -90,6 +91,10 @@ pub enum InputCommand {
     /// paint side reporting the scroll ran out
     /// (`Hud.openingNarrativeFinished`).
     DismissNarrative,
+    /// The recovered digit-0 arm: `tryEnterAdjacentLevel` on the connection
+    /// the player is standing on — the only way back through a door whose
+    /// own aim window is degenerate because the camera stands in it.
+    EnterCurrentConnection,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -422,6 +427,23 @@ impl GameSession {
             .as_ref()
             .is_some_and(DialogueMachine::is_finished)
         {
+            // A phase finished at its opening (a single effect-carrying
+            // line: Muzzle phase 2, Kobold phase 2) fires its deferred
+            // entry actions on this dismissal press, exactly where the
+            // original's advance arm fires them; the item and world
+            // consequences drain with the conversation still mounted.
+            if let Some(dialogue) = self.dialogue.as_mut() {
+                if dialogue
+                    .apply_pending_entry(&mut self.dialogue_context)
+                    .is_err()
+                {
+                    self.dialogue = None;
+                    return true;
+                }
+            }
+            self.drain_dialogue_item_operations();
+            self.consume_dialogue_world_actions();
+            self.sync_dialogue_context();
             self.dialogue = None;
             // Dismissing the last line restores the previous world mode,
             // as `advanceDialogue`'s empty-layout exit does.
@@ -891,6 +913,7 @@ impl GameSession {
                 InputCommand::ShopConfirm => input.shop_confirm = true,
                 InputCommand::ShopClose => input.shop_close = true,
                 InputCommand::DismissNarrative => input.dismiss_narrative = true,
+                InputCommand::EnterCurrentConnection => input.enter_current_connection = true,
             }
         }
         if let Some(paused) = pause {
@@ -1306,7 +1329,8 @@ impl GameSession {
                 | InputCommand::ShopSwitchPanel
                 | InputCommand::ShopConfirm
                 | InputCommand::ShopClose
-                | InputCommand::DismissNarrative => {}
+                | InputCommand::DismissNarrative
+                | InputCommand::EnterCurrentConnection => {}
                 InputCommand::DialogueChoice { index } => dialogue_choice = Some(index),
                 InputCommand::Pause { paused } => pause = Some(paused),
             }

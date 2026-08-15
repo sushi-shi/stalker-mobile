@@ -1829,16 +1829,8 @@ fn dump_world_flow_topology() {
             }
         }
     }
-    for name in [
-        "levels/l15",
-        "levels/l16",
-        "levels/l5",
-        "levels/l9",
-        "levels/l4",
-        "levels/l1",
-        "levels/l14",
-    ] {
-        let level = content.level(&LevelId::new(name).unwrap()).unwrap();
+    for name in content.level_ids() {
+        let level = content.level(name).unwrap();
         eprintln!("== {name} full topology ==");
         for section in &level.map.sections {
             eprintln!(

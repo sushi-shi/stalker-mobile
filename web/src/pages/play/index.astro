@@ -293,6 +293,13 @@ const base = import.meta.env.BASE_URL;
         case "KeyH":
           queued.push({ kind: "use_first_aid" });
           break;
+        case "Digit0":
+        case "KeyB":
+          // The recovered digit-0 arm: back through the connection the
+          // player stands on (its own aim window is degenerate, so FIRE
+          // can never re-enter it).
+          queued.push({ kind: "enter_current_connection" });
+          break;
         case "KeyP":
           paused = !paused;
           queued.push({ kind: "pause", paused });

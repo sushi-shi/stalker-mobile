@@ -14,9 +14,11 @@
 //! frame the full combat/inventory/travel/transition state is compared field
 //! for field. Discrete state (modes, indices, health, ammo, money,
 //! experience, RNG state, defeat flags, windows, latches, the world-map
-//! location tables, dialogue phases, radiation) must match exactly; aim
-//! angles are compared under a small tolerance because the candidate uses
-//! reviewed closed-form equivalents of the recovered sine-table trigonometry.
+//! location tables, dialogue phases, radiation) must match exactly, and aim
+//! angles must match exactly too: the engine runs the recovered sine-table
+//! trigonometry (`stalker-engine::trig`), so the aim path is bit-for-bit
+//! the transliteration's. Every steering helper therefore sends only the
+//! recovered per-press step of two degrees.
 //!
 //! The harness lives in the crate body so that both the per-subsystem
 //! scenarios (`tests/n70_gameplay_oracle.rs`) and the campaign-length
@@ -45,7 +47,7 @@ pub const N70_CANVAS: Canvas = Canvas {
     width: 176,
     height: 208,
 };
-pub const AIM_TOLERANCE_DEGREES: f32 = 2.5;
+pub const AIM_TOLERANCE_DEGREES: f32 = 0.0;
 
 pub fn jar_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../_originals/Stalker_ru_nokn70.jar")
@@ -416,6 +418,7 @@ impl Pair {
             cleared: world.sublevel_cleared_by_location[world.current_location_id as usize]
                 [section],
             snap: world.aim_snap_active,
+            snap_started_at_millis: world.aim_snap_started_at_millis,
             location: world.current_location_id,
             selected: world.selected_map_location_id,
             map_available: fields.map_available,
@@ -489,6 +492,7 @@ impl Pair {
             cleared: gameplay.cleared_by_location[gameplay.current_location as usize]
                 [gameplay.current_section],
             snap: gameplay.aim.snap_active,
+            snap_started_at_millis: gameplay.aim.snap_started_at_millis,
             location: gameplay.current_location,
             selected: gameplay.selected_location,
             map_available: campaign.flags.contains("map-available"),
@@ -519,13 +523,43 @@ impl Pair {
         let world = self.reference.world();
         assert!(
             (world.aim_yaw_degrees - yaw).abs() <= AIM_TOLERANCE_DEGREES,
-            "{at}: aim yaw diverged: reference {} candidate {yaw}",
-            world.aim_yaw_degrees
+            "{at}: aim yaw diverged: reference {} candidate {yaw} \
+             (mode {} section {} connection {} snap {} active {} \
+             ref enemy yaws {:?} cand enemy yaws {:?} \
+             ref snap start {} cand snap start {} \
+             ref snap at {} cand snap at {} sim {})",
+            world.aim_yaw_degrees,
+            candidate.mode,
+            candidate.section,
+            candidate.connection,
+            candidate.snap,
+            candidate.active,
+            &world.enemy_yaw_degrees[..4.min(world.enemy_yaw_degrees.len())],
+            &self.candidate.gameplay().unwrap().enemies.yaw_degrees
+                [..4.min(self.candidate.gameplay().unwrap().enemies.yaw_degrees.len())],
+            world.aim_snap_start_yaw_degrees,
+            self.candidate
+                .gameplay()
+                .unwrap()
+                .aim
+                .snap_start_yaw_degrees,
+            world.aim_snap_started_at_millis,
+            self.candidate
+                .gameplay()
+                .unwrap()
+                .aim
+                .snap_started_at_millis,
+            world.simulation_time_millis,
         );
         assert!(
             (world.aim_pitch_degrees - pitch).abs() <= AIM_TOLERANCE_DEGREES,
-            "{at}: aim pitch diverged: reference {} candidate {pitch}",
-            world.aim_pitch_degrees
+            "{at}: aim pitch diverged: reference {} candidate {pitch} \
+             (mode {} section {} connection {} snap {})",
+            world.aim_pitch_degrees,
+            candidate.mode,
+            candidate.section,
+            candidate.connection,
+            candidate.snap,
         );
     }
 
@@ -814,10 +848,26 @@ impl Pair {
     /// table's quantization sliver of a window boundary would classify
     /// differently on the two sides.
     pub fn clear_visible_enemies(&mut self) {
+        self.clear_visible_enemies_keeping_health(0);
+    }
+
+    /// [`Self::clear_visible_enemies`] with first-aid discipline: whenever
+    /// health drops below `threshold` and a kit is carried, the live 3-key
+    /// heal is pressed between shots. A zero threshold never heals.
+    pub fn clear_visible_enemies_keeping_health(&mut self, threshold: i32) {
         for _ in 0..4_000 {
             let (trace, yaw, pitch) = self.candidate_trace();
             if trace.visible_undefeated == 0 && trace.dying == -1 {
                 return;
+            }
+            if trace.health < threshold {
+                let state = &self.reference.runtime().game_state;
+                if stalker_game_xlat::inventory::has_inventory_item_short(state, 101)
+                    || stalker_game_xlat::inventory::has_inventory_item_short(state, 102)
+                {
+                    self.step(&[HostKey::Digit(3)], vec![InputCommand::UseFirstAid], 100);
+                    continue;
+                }
             }
             if trace.hostile {
                 self.fire();
@@ -838,11 +888,7 @@ impl Pair {
                     } else {
                         HostKey::Right
                     };
-                    let delta = steer_step(
-                        yaw,
-                        target_yaw > yaw,
-                        &[target_yaw - 10.0, target_yaw + 10.0],
-                    );
+                    let delta = if target_yaw > yaw { 2.0 } else { -2.0 };
                     self.step(
                         &[key],
                         vec![InputCommand::Aim {
@@ -859,19 +905,7 @@ impl Pair {
                     } else {
                         HostKey::Down
                     };
-                    let (min_pitch, max_pitch) = {
-                        let enemies = &self.candidate.gameplay().unwrap().enemies;
-                        let index = trace.active as usize;
-                        (
-                            enemies.min_pitch_degrees[index],
-                            enemies.max_pitch_degrees[index],
-                        )
-                    };
-                    let delta = steer_step(
-                        pitch,
-                        target_pitch > pitch,
-                        &[min_pitch - 5.0, max_pitch + 5.0],
-                    );
+                    let delta = if target_pitch > pitch { 2.0 } else { -2.0 };
                     self.step(
                         &[key],
                         vec![InputCommand::Aim {
@@ -889,16 +923,41 @@ impl Pair {
     }
 
     /// Steers onto a connection's aim window and presses FIRE.
+    ///
+    /// The recovered connection test is strict on pitch — the aim must rest
+    /// inside `[minPitch, maxPitch]` with no margin, and a far door's window
+    /// can be under a degree tall — so the pitch is stepped on the recovered
+    /// two-degree lattice until it lands inside the window itself.
     pub fn fire_at_connection(&mut self, index: usize) {
-        let target_yaw = self.candidate.gameplay().unwrap().connections.yaw_degrees[index];
-        let target_pitch = {
+        let (target_yaw, min_pitch, max_pitch) = {
             let gameplay = self.candidate.gameplay().unwrap();
-            (gameplay.connections.min_pitch_degrees[index]
-                + gameplay.connections.max_pitch_degrees[index])
-                / 2.0
+            (
+                gameplay.connections.yaw_degrees[index],
+                gameplay.connections.min_pitch_degrees[index],
+                gameplay.connections.max_pitch_degrees[index],
+            )
         };
         self.steer_yaw_to(target_yaw, 4.0);
-        self.steer_pitch_to(target_pitch, 4.0);
+        let target_pitch = (min_pitch + max_pitch) / 2.0;
+        for _ in 0..128 {
+            let (trace, _, pitch) = self.candidate_trace();
+            if (min_pitch..=max_pitch).contains(&pitch) || trace.snap {
+                break;
+            }
+            let (key, delta) = if target_pitch > pitch {
+                (HostKey::Up, 2.0)
+            } else {
+                (HostKey::Down, -2.0)
+            };
+            self.step(
+                &[key],
+                vec![InputCommand::Aim {
+                    yaw_delta: 0.0,
+                    pitch_delta: delta,
+                }],
+                100,
+            );
+        }
         self.fire();
     }
 
@@ -938,28 +997,6 @@ impl Pair {
     }
 }
 
-/// One aim-key step toward a target that never lands within half a degree
-/// of a window boundary. The reference computes its window edges through the
-/// recovered sine-table interpolation while the candidate uses closed-form
-/// trigonometry, so the two sides' edges sit a fraction of a degree apart; a
-/// step landing inside that sliver would classify inside/outside differently
-/// even though both simulations are exact. Both sides always receive the
-/// identical chosen delta.
-pub fn steer_step(current: f32, positive: bool, edges: &[f32]) -> f32 {
-    for magnitude in [2.0f32, 1.0, 1.5, 0.5] {
-        let delta = if positive { magnitude } else { -magnitude };
-        let landing = current + delta;
-        if edges.iter().all(|edge| (landing - edge).abs() >= 0.5) {
-            return delta;
-        }
-    }
-    if positive {
-        0.25
-    } else {
-        -0.25
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Trace {
     pub mode: &'static str,
@@ -985,6 +1022,7 @@ pub struct Trace {
     pub visible_undefeated: i32,
     pub cleared: bool,
     pub snap: bool,
+    pub snap_started_at_millis: i32,
     pub location: i32,
     pub selected: i32,
     pub map_available: bool,
@@ -1080,4 +1118,22 @@ pub fn ride_to_arrival(pair: &mut Pair) {
         pair.idle(1, 100);
     }
     panic!("the journey never arrived");
+}
+
+#[cfg(test)]
+mod tests {
+    /// The engine duplicates the recovered sine tables because production
+    /// crates must not link the transliteration; this pins the two copies
+    /// together bit for bit so they can never drift apart.
+    #[test]
+    fn the_engine_sine_tables_match_the_transliteration() {
+        assert_eq!(
+            stalker_engine::trig::SINE_VALUES,
+            stalker_game_xlat::platform_util::SINE_VALUES,
+        );
+        assert_eq!(
+            stalker_engine::trig::SINE_ANGLES_DEGREES,
+            stalker_game_xlat::platform_util::SINE_ANGLES_DEGREES,
+        );
+    }
 }
