@@ -1521,9 +1521,9 @@ mod tests {
         assert!(!world.ending_cutscene_second_phase);
         assert_eq!(state.fields.dialogue_speaker_id, speaker::GHOST);
         assert!(effects.contains(&GameplayInputEffect::BeginDialogueHud));
-        // The live ownership adapter consumes BeginDialogueHud by performing
-        // the two Hud calls and then the original setWorldMode tail.
-        set_world_mode(&mut world, WorldMode::Dialogue);
+        // `beginDialogue` switches into DIALOGUE synchronously (the
+        // bytecode's order); the adapter's deferred effect performs only the
+        // two Hud calls.
         assert_eq!(world.world_mode, WorldMode::Dialogue);
         assert!(world.effects.contains(&Effect::LoadInventoryUiImages));
     }

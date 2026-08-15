@@ -12222,7 +12222,7 @@ rust_node_counts = [300]
 operation = [{ semantic = "execute the complete fireWeapon body with the same guards, array failure boundary, literals, arithmetic, writes, audio effect, random comparison, synchronous defeat call, ArithmeticException propagation, and return points", java_node_ranges = [[0, 196]], rust_node_ranges = [{ target = 0, start = 0, end = 299 }] }]
 rust = [
   { file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs", item = "fn:fire_weapon", ast_sha256 = "ea49aa83e2ff43c0c6961e368c72afd4ead2c0f92b79d13d58f98b3e3057b2fe" },
-  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:Session::apply_gameplay_effects", ast_sha256 = "b7f487eb1e4c4fd15d070edf5a75b71449fd78a591c7dabd76ca5e7bbcea1075", role = "reachability" },
+  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:Session::apply_gameplay_effects", ast_sha256 = "1ee1d4081bd83b80117c977d735e1b5a6e6dd4c18a145e35f2adb328af6b9b32", role = "reachability" },
 ]
 
 [[body]]
@@ -12241,7 +12241,7 @@ rust_node_counts = [183]
 operation = [{ semantic = "execute the complete handleDialogueInput body with the same reads, failure boundaries, control flow, key writes, selection arithmetic, mode restoration, dialogue advance, and Hud effects", java_node_ranges = [[0, 115]], rust_node_ranges = [{ target = 0, start = 0, end = 182 }] }]
 rust = [
   { file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs", item = "fn:handle_dialogue_input", ast_sha256 = "a7066a76c9f8560c778398d490c680329797b7d0c06064fdba5665d4b70af3fd" },
-  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:Session::apply_gameplay_effects", ast_sha256 = "b7f487eb1e4c4fd15d070edf5a75b71449fd78a591c7dabd76ca5e7bbcea1075", role = "reachability" },
+  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:Session::apply_gameplay_effects", ast_sha256 = "1ee1d4081bd83b80117c977d735e1b5a6e6dd4c18a145e35f2adb328af6b9b32", role = "reachability" },
 ]
 
 [[body]]
@@ -12303,7 +12303,7 @@ rust = [
   { file = "transliteration/crates/stalker-game-xlat/src/screen_state.rs", item = "const:list_menu_context::PAUSE_MENU", ast_sha256 = "4918cf46ec39a47c5c5d025bcb7c9caeb2d6a9ff86984e12f98b098aae18018c" },
   { file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs", item = "fn:update", ast_sha256 = "953c75fe62df4ed0a2301090e881a227a9402be8daea5fce73d4d3e7be890875", role = "reachability" },
   { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:Session::gameplay_frame", ast_sha256 = "6af0359114e3279288b70fe6b536edb5dc5cc98add0a45ecff521fa430d6fe25", role = "reachability" },
-  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:Session::apply_gameplay_effects", ast_sha256 = "b7f487eb1e4c4fd15d070edf5a75b71449fd78a591c7dabd76ca5e7bbcea1075", role = "reachability" },
+  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:Session::apply_gameplay_effects", ast_sha256 = "1ee1d4081bd83b80117c977d735e1b5a6e6dd4c18a145e35f2adb328af6b9b32", role = "reachability" },
 ]
 
 [[body]]
@@ -14412,7 +14412,7 @@ rust_node_counts = [11]
 operation = [{ semantic = "load inventory images, show the inventory controller in ITEM_TRANSFER context, then request repaint, preserving failure ordering", java_node_ranges = [[0, 18]], rust_node_ranges = [{ target = 0, start = 0, end = 10 }] }]
 rust = [
   { file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs", item = "fn:open_pickup_screen", ast_sha256 = "e5dc278b8097fa0e931e161eac12d15b2ee430cb18ba51af6053c1b2f8400614" },
-  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:Session::apply_gameplay_effects", ast_sha256 = "b7f487eb1e4c4fd15d070edf5a75b71449fd78a591c7dabd76ca5e7bbcea1075", role = "reachability" },
+  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:Session::apply_gameplay_effects", ast_sha256 = "1ee1d4081bd83b80117c977d735e1b5a6e6dd4c18a145e35f2adb328af6b9b32", role = "reachability" },
 ]
 
 [[body]]
@@ -14431,7 +14431,7 @@ rust_node_counts = [11]
 operation = [{ semantic = "load inventory images, show the inventory controller in TRADE context, then request repaint, preserving failure ordering", java_node_ranges = [[0, 18]], rust_node_ranges = [{ target = 0, start = 0, end = 10 }] }]
 rust = [
   { file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs", item = "fn:open_merchant_screen", ast_sha256 = "3017a87f9a9a3146ba476cab40ff043d04fa552d0ae66e7ab6b39b983695d687" },
-  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:Session::apply_gameplay_effects", ast_sha256 = "b7f487eb1e4c4fd15d070edf5a75b71449fd78a591c7dabd76ca5e7bbcea1075", role = "reachability" },
+  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:Session::apply_gameplay_effects", ast_sha256 = "1ee1d4081bd83b80117c977d735e1b5a6e6dd4c18a145e35f2adb328af6b9b32", role = "reachability" },
 ]
 
 [[body]]
@@ -15582,7 +15582,7 @@ adaptation = [
 rust = [
   { file = "transliteration/crates/stalker-game-xlat/src/map_travel.rs", item = "fn:handle_map_travel_input", ast_sha256 = "b13fdced05d0b6f0d3c222917cd3d1421f72bf206fa2dfe4cb8d288770f5d23a" },
   { file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs", item = "fn:handle_gameplay_input", ast_sha256 = "4eef95004956e8a3eb482204f5b2dab0a149621d14f0834e10cfdc4601bd0767", role = "reachability" },
-  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:Session::apply_gameplay_effects", ast_sha256 = "b7f487eb1e4c4fd15d070edf5a75b71449fd78a591c7dabd76ca5e7bbcea1075", role = "reachability" },
+  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:Session::apply_gameplay_effects", ast_sha256 = "1ee1d4081bd83b80117c977d735e1b5a6e6dd4c18a145e35f2adb328af6b9b32", role = "reachability" },
 ]
 
 [[body]]
@@ -15659,7 +15659,7 @@ adaptation = [
 rust = [
   { file = "transliteration/crates/stalker-game-xlat/src/gameplay_input.rs", item = "fn:update", ast_sha256 = "953c75fe62df4ed0a2301090e881a227a9402be8daea5fce73d4d3e7be890875" },
   { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:Session::gameplay_frame", ast_sha256 = "6af0359114e3279288b70fe6b536edb5dc5cc98add0a45ecff521fa430d6fe25", role = "reachability" },
-  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:Session::apply_gameplay_effects", ast_sha256 = "b7f487eb1e4c4fd15d070edf5a75b71449fd78a591c7dabd76ca5e7bbcea1075", role = "reachability" },
+  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:Session::apply_gameplay_effects", ast_sha256 = "1ee1d4081bd83b80117c977d735e1b5a6e6dd4c18a145e35f2adb328af6b9b32", role = "reachability" },
   { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:Session::save_game", ast_sha256 = "9abe2a104d8b50befc68ad756190e651de4a29c4ea36891a6820410bfe4c3bbf", role = "reachability" },
 ]
 
@@ -15746,13 +15746,13 @@ java_item = "beginDialogue(short,byte)"
 original_code_sha256 = "dd4279f5723754decd606cdfdea0c39b760eeaba4454427eb89d0c84545c6354"
 java_ast_sha256 = "958206a435dc2f1166d4337b5b1a8219f1415d9b35b839c404a4ca16d4d33f49"
 classification = "adapted"
-reason = "Manually checked every speaker arm and phase case, the six ordered cursor/terminal initializations, both null clears, HOSE's unique phase -1 return, every direct per-speaker choice-layout index, the null text-table tail guard, both Hud calls, and exact world-mode code 9. Rust factors the repeated switch into three table-selection helpers but keeps all 18 speaker IDs hash-locked. This pass removed a global negative-phase shortcut, restored only HOSE's retail shortcut, and preserved direct failure for every other invalid known-speaker phase. The selectors now borrow the sole GameStateFields phase-row owners; generated two-dimensional choice tables are derived reference views, matching Java aliasing instead of allocating second and third mutable copies."
+reason = "Manually checked every speaker arm and phase case, the six ordered cursor/terminal initializations, both null clears, HOSE's unique phase -1 return, every direct per-speaker choice-layout index, the null text-table tail guard, both Hud calls, and exact world-mode code 9. Rust factors the repeated switch into three table-selection helpers but keeps all 18 speaker IDs hash-locked. This pass removed a global negative-phase shortcut, restored only HOSE's retail shortcut, and preserved direct failure for every other invalid known-speaker phase. The mode-9 switch now runs synchronously inside this body, exactly as the bytecode orders it before GameState.update's tail: the deferred-effect hop made the tail observe PLAYING and roll an extra resolveHostileAttack on dialogue-opening frames with an open damage window (caught live by the gameplay oracle's second radio broadcast); only the two Hud calls remain host-deferred. The selectors now borrow the sole GameStateFields phase-row owners; generated two-dimensional choice tables are derived reference views, matching Java aliasing instead of allocating second and third mutable copies."
 semantic_status = "crosswalked"
 java_node_count = 660
-rust_node_counts = [150, 66, 153, 82, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
-operation = [{ semantic = "execute the complete beginDialogue body through the factored speaker/phase selectors with identical speaker IDs, ordered field writes, canonical phase-row ownership, phase routing, exceptional indexing, HOSE early return, and one ordered host effect for both Hud calls followed by the mode transition", java_node_ranges = [[0, 659]], rust_node_ranges = [{ target = 0, start = 0, end = 149 }, { target = 1, start = 0, end = 65 }, { target = 2, start = 0, end = 152 }, { target = 3, start = 0, end = 81 }, { target = 4, start = 0, end = 0 }, { target = 5, start = 0, end = 0 }, { target = 6, start = 0, end = 0 }, { target = 7, start = 0, end = 0 }, { target = 8, start = 0, end = 0 }, { target = 9, start = 0, end = 0 }, { target = 10, start = 0, end = 0 }, { target = 11, start = 0, end = 0 }, { target = 12, start = 0, end = 0 }, { target = 13, start = 0, end = 0 }, { target = 14, start = 0, end = 0 }, { target = 15, start = 0, end = 0 }, { target = 16, start = 0, end = 0 }, { target = 17, start = 0, end = 0 }, { target = 18, start = 0, end = 0 }, { target = 19, start = 0, end = 0 }, { target = 20, start = 0, end = 0 }, { target = 21, start = 0, end = 0 }] }]
+rust_node_counts = [157, 66, 153, 82, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+operation = [{ semantic = "execute the complete beginDialogue body through the factored speaker/phase selectors with identical speaker IDs, ordered field writes, canonical phase-row ownership, phase routing, exceptional indexing, HOSE early return, one ordered host effect for both Hud calls, and the synchronous setWorldMode(DIALOGUE) tail", java_node_ranges = [[0, 659]], rust_node_ranges = [{ target = 0, start = 0, end = 156 }, { target = 1, start = 0, end = 65 }, { target = 2, start = 0, end = 152 }, { target = 3, start = 0, end = 81 }, { target = 4, start = 0, end = 0 }, { target = 5, start = 0, end = 0 }, { target = 6, start = 0, end = 0 }, { target = 7, start = 0, end = 0 }, { target = 8, start = 0, end = 0 }, { target = 9, start = 0, end = 0 }, { target = 10, start = 0, end = 0 }, { target = 11, start = 0, end = 0 }, { target = 12, start = 0, end = 0 }, { target = 13, start = 0, end = 0 }, { target = 14, start = 0, end = 0 }, { target = 15, start = 0, end = 0 }, { target = 16, start = 0, end = 0 }, { target = 17, start = 0, end = 0 }, { target = 18, start = 0, end = 0 }, { target = 19, start = 0, end = 0 }, { target = 20, start = 0, end = 0 }, { target = 21, start = 0, end = 0 }] }]
 rust = [
-  { file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs", item = "fn:begin_dialogue", ast_sha256 = "6fe48307472bd03b7faf18564fe74a3322ddca8da9fc8051bfe99ff007304066" },
+  { file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs", item = "fn:begin_dialogue", ast_sha256 = "dbc78ced7c67df83e3b9d08ebfbc330a49d0f76e7e3a3b0d14f96a95a9e2444b" },
   { file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs", item = "fn:text_ids_by_phase", ast_sha256 = "fcbe7b0e68b6ec6b43eabd7d8919de87d1940140d9c6f31569fc2f7a8bebc60f" },
   { file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs", item = "fn:choice_layouts_by_phase", ast_sha256 = "e356799ecc18c4a4f4703d7d5a7d2c00eb4f94f0f51ef2679b3dca1a88346576" },
   { file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs", item = "fn:phase_for_speaker", ast_sha256 = "c12d7949a5b3f3818cf5f042262f0c6f5411a7ba2ec9516c87e8b8d4668cc761" },
@@ -18552,11 +18552,11 @@ rust = [
   { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:LiveAdvanceWorldModeRuntime < '_ >::update_nearby_interactives", ast_sha256 = "cd4a431d67c7dd2782888eac38730cf3accffd516a4ad07a139eec081abe13a4", role = "reachability" },
   { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:LiveAdvanceWorldModeRuntime < '_ >::update_radiation_damage", ast_sha256 = "d7e8ac44ef45839cf3ce87ff7e4c3b898860daf80024baf44c5e136e89af413f", role = "reachability" },
   { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:LiveAdvanceWorldModeRuntime < '_ >::current_health", ast_sha256 = "423baaecd0ee6721b384f664aaf78a61d02f590eb42fd9ee9058ead58376fcd7", role = "reachability" },
-  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:LiveAdvanceWorldModeRuntime < '_ >::update_camera_and_ending_cutscene", ast_sha256 = "5712b4cc4f709f225e4f8d86c761f47310dbcfcd7803edb894d5fde8fb1c40ac", role = "reachability" },
+  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:LiveAdvanceWorldModeRuntime < '_ >::update_camera_and_ending_cutscene", ast_sha256 = "4de0456afd8d6a8db5ddada840fc0093d302bd7cc825b2a66ddda143689477a5", role = "reachability" },
   { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:LiveAdvanceWorldModeRuntime < '_ >::instantiate_sublevel_runtime", ast_sha256 = "401ff09919ca9afd3bfdda78bc9e0ee1b8d975dfe680b6f721ff1a5ac6ede9c7", role = "reachability" },
   { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:LiveAdvanceWorldModeRuntime < '_ >::finish_texture_cache_pass", ast_sha256 = "55470e0da5247c029c5c19828cfef6d169ca2b202c40749b554ff0e62648dc0c", role = "reachability" },
   { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:LiveAdvanceWorldModeRuntime < '_ >::load_sublevel_runtime", ast_sha256 = "404aa88414291f11bfc6f030f8df057d025216d0110ee46858ccd48652a8e069", role = "reachability" },
-  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:LiveAdvanceWorldModeRuntime < '_ >::begin_ending_cutscene", ast_sha256 = "309fff692b8e44fe0d18963817272958b539fd5cb1073d32a616287fecbe6b65", role = "reachability" },
+  { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:LiveAdvanceWorldModeRuntime < '_ >::begin_ending_cutscene", ast_sha256 = "2d04361de131ff05c89ab7e69898db7d396ef51e090497ceaf291d4bb1bce256", role = "reachability" },
   { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:LiveAdvanceWorldModeRuntime < '_ >::release_ui_images", ast_sha256 = "ebf9f8dce1cd6fe308c26db09577513baecf290425e2842735a1044e24543374", role = "reachability" },
   { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:LiveAdvanceWorldModeRuntime < '_ >::stop_audio", ast_sha256 = "7113c1bf3c12e8e546bed66c8acf5568f1825ea68b6f4e819d1e7d3b97e7f66a", role = "reachability" },
   { file = "transliteration/apps/stalker-xlat-runner/src/session.rs", item = "impl:LiveAdvanceWorldModeRuntime < '_ >::initialize_opening_narrative", ast_sha256 = "7f99b26a406d695f00fa045a2ebf1715a00f963ee6f3f5cbbdd235a30c048bdc", role = "reachability" },

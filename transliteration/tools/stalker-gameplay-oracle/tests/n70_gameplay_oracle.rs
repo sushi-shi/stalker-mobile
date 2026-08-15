@@ -2139,6 +2139,33 @@ fn the_radio_broadcast_matches_the_reference() {
     pair.press_map_next();
     pair.press_map_previous();
     pair.idle(3, 100);
+
+    // Confirming on the location you stand on returns to play; a second
+    // map-unlock grant re-raises the radio for the phase-1 broadcast.
+    pair.press_map_key();
+    assert_eq!(pair.candidate_trace().0.mode, "playing");
+    pair.give(100);
+    assert!(pair.candidate_trace().0.radio, "the radio is granted again");
+    pair.press_map_key();
+    assert_eq!(pair.candidate_trace().0.mode, "dialogue");
+
+    // The phase-1 broadcast: two advancing presses, then the terminal line
+    // unlocks the exit point and consumes the radio without moving the
+    // phase again.
+    pair.press_dialogue();
+    pair.press_dialogue();
+    let trace = pair.candidate_trace().0;
+    assert!(trace.unlocked[11], "the exit point is unlocked");
+    assert!(!trace.radio, "the second broadcast consumed the radio");
+    assert_eq!(
+        trace.phases.iter().find(|(name, _)| *name == "radio"),
+        Some(&("radio", 1)),
+        "the phase-1 terminal keeps the phase"
+    );
+    pair.press_dialogue();
+    assert_eq!(pair.candidate_trace().0.mode, "playing");
+    pair.compare_journal("after the second broadcast");
+    pair.idle(3, 100);
 }
 
 /// The retail save/continue route: a live travel writes the record and the
@@ -2316,6 +2343,427 @@ fn the_retail_continue_route_reloads_the_saved_location() {
     pair.idle(5, 100);
 }
 
+/// The continue map's other arm: a record carrying an unlocked location lets
+/// the second boot travel somewhere *else* from the continue map. Session A
+/// accepts Rusty's first job at the camp (unlocking the forest road) and
+/// travels there so the completion save carries location 3 plus the unlock;
+/// session B continues, selects the repeatable camp on the continue map, and
+/// rides a real journey to a different location than the one it saved at.
+#[test]
+fn the_continue_map_travels_to_a_different_location() {
+    let path = jar_path();
+    if !path.exists() {
+        eprintln!("corpus absent; skipping the gameplay oracle");
+        return;
+    }
+    let directory = scratch("continue-away");
+    let _cleanup = Cleanup(directory.clone());
+    let content = content();
+
+    // --- Session A: camp 1, Rusty's first job, travel to the forest road. ---
+    let mut reference =
+        Session::open_with_storage(&path, N70_CANVAS, &directory).expect("the archive opens");
+    reference.use_virtual_clock(0);
+    reference.seed_game_random(0x5EED_000E);
+    reference.enter_gameplay_at(1);
+    reference.frame();
+    let mut candidate = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
+    candidate.seed_random(0x5EED_000E);
+    candidate
+        .load_level(&LevelId::new("levels/l1").unwrap())
+        .unwrap();
+    candidate
+        .advance(0, [InputCommand::DismissNarrative])
+        .unwrap();
+    let audio = AudioTrace::at_boot(&reference);
+    let mut pair = Pair {
+        reference,
+        candidate,
+        now: 0,
+        frame: 0,
+        events: Vec::new(),
+        audio,
+    };
+    pair.compare("continue-away session A boot");
+
+    // Rusty (speaker 6): the accept path is choice 0 four times; the
+    // immediate-exit arm unlocks the forest road (location 3).
+    let rusty = pair.interactive_with_code(6);
+    pair.fire_at_interactive(rusty);
+    assert_eq!(pair.candidate_trace().0.mode, "dialogue");
+    for _ in 0..4 {
+        pair.press_dialogue();
+    }
+    let trace = pair.candidate_trace().0;
+    assert_eq!(trace.mode, "playing", "the accept arm exits immediately");
+    assert!(trace.unlocked[3], "Rusty unlocked the forest road");
+
+    // Open the map and select the unlocked location 3, then confirm.
+    pair.press_map_key();
+    assert_eq!(pair.candidate_trace().0.mode, "world-map");
+    for _ in 0..8 {
+        if pair.candidate_trace().0.selected == 3 {
+            break;
+        }
+        pair.press_map_next();
+    }
+    assert_eq!(pair.candidate_trace().0.selected, 3);
+    pair.press_map_key();
+    assert!(pair.candidate_trace().0.travel_active);
+
+    // Ride to the completion save: the first frame that leaves the map is
+    // the frame the reference writes its record.
+    let mut save = None;
+    for _ in 0..900 {
+        pair.idle(1, 100);
+        let mode = pair.candidate_trace().0.mode;
+        if save.is_none() && mode != "world-map" {
+            save = Some(pair.candidate.save());
+        }
+        if mode == "playing" {
+            break;
+        }
+    }
+    let save = save.expect("the journey to the forest road completed");
+    assert_eq!(pair.candidate_trace().0.mode, "playing");
+    assert_eq!(pair.candidate_trace().0.location, 3);
+    assert!(pair.reference.has_save(), "the travel wrote the record");
+    pair.reference.destroy_application();
+    drop(pair);
+
+    // --- Session B: continue, then travel to the camp instead. ---
+    let mut reference =
+        Session::open_with_storage(&path, N70_CANVAS, &directory).expect("the archive reopens");
+    reference.use_virtual_clock(0);
+    reference.frame();
+    reference.frame();
+    reference.advance_clock(stalker_game_xlat::loading_screen::MINIMUM_SPLASH_MILLIS + 1);
+    reference.frame();
+    assert_eq!(
+        reference.active_screen(),
+        Some(ScreenRef::ConfirmationDialog)
+    );
+    reference.set_key(HostKey::Escape, true);
+    reference.set_key(HostKey::Escape, false);
+    assert_eq!(reference.active_screen(), Some(ScreenRef::MainMenu));
+    reference.set_key(HostKey::Right, true);
+    reference.set_key(HostKey::Right, false);
+    reference.set_key(HostKey::Enter, true);
+    reference.set_key(HostKey::Enter, false);
+    assert_eq!(reference.active_screen(), Some(ScreenRef::Loading));
+    reference.frame();
+    assert_eq!(reference.active_screen(), Some(ScreenRef::Gameplay));
+    assert_eq!(reference.world().world_mode, WorldMode::WorldMap);
+    reference.seed_game_random(0x5EED_100E);
+
+    let mut candidate = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
+    candidate.seed_random(0x5EED_100E);
+    candidate.open_continue_map(&save).unwrap();
+    let now = stalker_game_xlat::loading_screen::MINIMUM_SPLASH_MILLIS as u64 + 1;
+    candidate.advance(now, []).unwrap();
+    let audio = AudioTrace::at_boot(&reference);
+    let mut pair = Pair {
+        reference,
+        candidate,
+        now,
+        frame: 0,
+        events: Vec::new(),
+        audio,
+    };
+    pair.compare("continue-away map open");
+    let trace = pair.candidate_trace().0;
+    assert_eq!(trace.mode, "world-map");
+    assert_eq!(trace.location, 3, "the record carried the forest road");
+
+    // Select the repeatable camp and confirm: a real journey from the
+    // continue map to a different location than the record's.
+    for _ in 0..8 {
+        if pair.candidate_trace().0.selected == 1 {
+            break;
+        }
+        pair.press_map_next();
+    }
+    assert_eq!(pair.candidate_trace().0.selected, 1);
+    pair.press_map_key();
+    for _ in 0..900 {
+        if pair.candidate_trace().0.mode == "playing" {
+            break;
+        }
+        pair.idle(1, 100);
+    }
+    let trace = pair.candidate_trace().0;
+    assert_eq!(trace.mode, "playing", "the journey to the camp completed");
+    assert_eq!(trace.location, 1, "the continue map travelled elsewhere");
+    assert!(
+        pair.events
+            .iter()
+            .any(|event| matches!(event, GameEvent::LocationLoaded { location: 1 })),
+        "the candidate reported the camp load"
+    );
+    pair.compare_items("after the continue-away arrival");
+    pair.idle(5, 100);
+}
+
+/// The two upper merchant tiers, live: the stalkers-camp merchant (code 2,
+/// location 6) sells the recovered STANDARD list and the shelter merchant
+/// (code 3, location 12) the FULL list. A tier-2 buy deep in the stock tail
+/// (the Groza) sells back at the unconditional +50%, and the tier-3 screen
+/// refuses an over-balance buy before an affordable one lands.
+#[test]
+fn merchant_tiers_two_and_three_match_the_reference() {
+    // --- Tier 2. ---
+    let Some((mut pair, _cleanup)) = Pair::boot_at("merchant-tier2", 0x5EED_0011, 6) else {
+        eprintln!("corpus absent; skipping the gameplay oracle");
+        return;
+    };
+    pair.give(145);
+    assert_eq!(pair.candidate_trace().0.money, 5_000);
+    let merchant = pair.interactive_with_code(2);
+    pair.fire_at_interactive(merchant);
+    pair.compare_shop("tier-2 open");
+    assert!(
+        pair.events.iter().any(|event| matches!(
+            event,
+            GameEvent::MerchantOpened { stock }
+                if stock.as_slice() == stalker_engine::items::merchant_stock(2).unwrap()
+        )),
+        "the tier-2 stock is the recovered STANDARD list"
+    );
+    // Buy the Groza (118, 1000) from the stock tail; the selection relatches
+    // to zero after the trade.
+    pair.press_shop_switch();
+    for _ in 0..8 {
+        pair.press_shop_next();
+    }
+    pair.press_shop_confirm();
+    assert_eq!(pair.candidate_trace().0.money, 4_000);
+    pair.compare_items("after the tier-2 buy");
+    // Sell it back from the player panel: the unconditional +50% credit.
+    // The camp spawn's clear rewards sit in the carousel too, so walk the
+    // selection onto the Groza rather than assuming its slot.
+    pair.press_shop_switch();
+    for _ in 0..16 {
+        let gameplay = pair.candidate.gameplay().unwrap();
+        let selected = gameplay.shop.as_ref().unwrap().player_selected as usize;
+        if gameplay.inventory_order.get(selected) == Some(&118) {
+            break;
+        }
+        pair.press_shop_next();
+    }
+    pair.press_shop_confirm();
+    // The recovered sell credit is half the price: 1000 -> +500.
+    assert_eq!(pair.candidate_trace().0.money, 4_500);
+    pair.compare_items("after the tier-2 sell");
+    pair.press_shop_close();
+    assert_eq!(pair.candidate_trace().0.mode, "playing");
+    pair.idle(3, 100);
+    drop(pair);
+
+    // --- Tier 3. ---
+    let Some((mut pair, _cleanup)) = Pair::boot_at("merchant-tier3", 0x5EED_0012, 12) else {
+        eprintln!("corpus absent; skipping the gameplay oracle");
+        return;
+    };
+    pair.give(140);
+    assert_eq!(pair.candidate_trace().0.money, 100);
+    let merchant = pair.interactive_with_code(3);
+    pair.fire_at_interactive(merchant);
+    pair.compare_shop("tier-3 open");
+    assert!(
+        pair.events.iter().any(|event| matches!(
+            event,
+            GameEvent::MerchantOpened { stock }
+                if stock.as_slice() == stalker_engine::items::merchant_stock(3).unwrap()
+        )),
+        "the tier-3 stock is the recovered FULL list"
+    );
+    // LEFT wraps onto the last row (109, 140): over the 100 balance, so the
+    // buy is refused and rolled back.
+    pair.press_shop_switch();
+    pair.press_shop_previous();
+    pair.press_shop_confirm();
+    assert_eq!(pair.candidate_trace().0.money, 100, "the buy was refused");
+    // Walk back to the field first-aid kit (101, 100) and buy it.
+    for _ in 0..16 {
+        if pair
+            .candidate
+            .gameplay()
+            .unwrap()
+            .shop
+            .as_ref()
+            .unwrap()
+            .counterparty_selected
+            == 0
+        {
+            break;
+        }
+        pair.press_shop_next();
+    }
+    pair.press_shop_confirm();
+    assert_eq!(pair.candidate_trace().0.money, 0);
+    pair.compare_items("after the tier-3 buy");
+    pair.press_shop_close();
+    assert_eq!(pair.candidate_trace().0.mode, "playing");
+    pair.idle(3, 100);
+}
+
+/// Steers and fires until the current section is cleared (the bandit-loop
+/// pattern), so a scripted interactive behind live enemies becomes usable.
+fn clear_current_section(pair: &mut Pair) {
+    for _ in 0..2_000 {
+        let (trace, _, _) = pair.candidate_trace();
+        if trace.cleared && trace.dying == -1 {
+            return;
+        }
+        if trace.hostile {
+            pair.fire();
+            continue;
+        }
+        if trace.active >= 0 && trace.visible_undefeated > 0 {
+            let target =
+                pair.candidate.gameplay().unwrap().enemies.yaw_degrees[trace.active as usize];
+            let (_, yaw, _) = pair.candidate_trace();
+            if (target - yaw).abs() > 6.0 && !trace.snap {
+                let (key, delta) = if target > yaw {
+                    (HostKey::Left, 2.0)
+                } else {
+                    (HostKey::Right, -2.0)
+                };
+                pair.step(
+                    &[key],
+                    vec![InputCommand::Aim {
+                        yaw_delta: delta,
+                        pitch_delta: 0.0,
+                    }],
+                    100,
+                );
+                continue;
+            }
+        }
+        pair.idle(1, 100);
+    }
+    panic!("the section fight never cleared");
+}
+
+/// The remote scripted arms, live at their recovered placements through the
+/// production section-placement diagnostic: 51 (synchronous money + quest
+/// item 128) and 25 (the hollow/magazine transfer with a give-panel discard)
+/// on l5, 54 (the Groza pickup) on l9, 57 (the AK-47 pickup) on l7, and 58
+/// (the pure map unlock, behind a live fight) on l14. Arm 50 has no
+/// placement in any recovered level, and arms 52/53/55/56 sit behind
+/// multi-enemy rooms exercised by the same dispatch — left to unit coverage.
+#[test]
+fn remote_scripted_arms_match_the_reference() {
+    // --- l5: arm 51, then arm 25 with the give-panel discard. ---
+    let Some((mut pair, _cleanup)) = Pair::boot_at("arms-l5", 0x5EED_0013, 5) else {
+        eprintln!("corpus absent; skipping the gameplay oracle");
+        return;
+    };
+    pair.enter_section_diagnostic(2, 0);
+    let award = pair.interactive_with_code(51);
+    pair.fire_at_interactive(award);
+    let trace = pair.candidate_trace().0;
+    assert_eq!(trace.mode, "playing", "arm 51 applies synchronously");
+    assert_eq!(trace.money, 100);
+    pair.compare_items("after arm 51");
+    assert_eq!(
+        pair.candidate.campaign().inventory
+            [&stalker_content::ItemId::new("quest-item-128").unwrap()],
+        1
+    );
+
+    pair.give(101);
+    pair.enter_section_diagnostic(11, 0);
+    let cache = pair.interactive_with_code(25);
+    pair.fire_at_interactive(cache);
+    pair.compare_shop("arm 25 open");
+    assert!(
+        pair.events.iter().any(
+            |event| matches!(event, GameEvent::TransferOpened { items } if items == &vec![126, 107])
+        ),
+        "arm 25 offers the hollow and the AKS-74U magazine"
+    );
+    // The give-panel discard: the screen opens on the player panel; giving
+    // the first-aid kit destroys it outright.
+    for _ in 0..16 {
+        let gameplay = pair.candidate.gameplay().unwrap();
+        let selected = gameplay.shop.as_ref().unwrap().player_selected as usize;
+        if gameplay.inventory_order.get(selected) == Some(&101) {
+            break;
+        }
+        pair.press_shop_next();
+    }
+    pair.press_shop_confirm();
+    pair.compare_items("after the give-panel discard");
+    assert!(
+        !pair
+            .candidate
+            .campaign()
+            .inventory
+            .contains_key(&stalker_content::ItemId::new("field-first-aid-kit").unwrap()),
+        "the given kit is destroyed, not transferred"
+    );
+    // Take both offered items; the exhausted list closes and spends the
+    // trigger.
+    pair.press_shop_switch();
+    pair.press_shop_confirm();
+    pair.press_shop_confirm();
+    assert_eq!(pair.candidate_trace().0.mode, "playing");
+    pair.compare_items("after taking the cache");
+    pair.idle(3, 100);
+    drop(pair);
+
+    // --- l9: arm 54, the Groza pickup. ---
+    let Some((mut pair, _cleanup)) = Pair::boot_at("arms-l9", 0x5EED_0014, 9) else {
+        eprintln!("corpus absent; skipping the gameplay oracle");
+        return;
+    };
+    pair.enter_section_diagnostic(9, 0);
+    let groza = pair.interactive_with_code(54);
+    pair.fire_at_interactive(groza);
+    pair.compare_shop("arm 54 open");
+    pair.press_shop_switch();
+    pair.press_shop_confirm();
+    assert_eq!(pair.candidate_trace().0.mode, "playing");
+    pair.compare_items("after the Groza pickup");
+    pair.idle(3, 100);
+    drop(pair);
+
+    // --- l7: arm 57, the AK-47 pickup. ---
+    let Some((mut pair, _cleanup)) = Pair::boot_at("arms-l7", 0x5EED_0015, 7) else {
+        eprintln!("corpus absent; skipping the gameplay oracle");
+        return;
+    };
+    pair.enter_section_diagnostic(7, 0);
+    let rifle = pair.interactive_with_code(57);
+    pair.fire_at_interactive(rifle);
+    pair.compare_shop("arm 57 open");
+    pair.press_shop_switch();
+    pair.press_shop_confirm();
+    assert_eq!(pair.candidate_trace().0.mode, "playing");
+    pair.compare_items("after the AK-47 pickup");
+    pair.idle(3, 100);
+    drop(pair);
+
+    // --- l14: arm 58, the pure map unlock behind a live fight. ---
+    let Some((mut pair, _cleanup)) = Pair::boot_at("arms-l14", 0x5EED_0016, 14) else {
+        eprintln!("corpus absent; skipping the gameplay oracle");
+        return;
+    };
+    pair.enter_section_diagnostic(7, 0);
+    if pair.candidate_trace().0.visible_undefeated > 0 {
+        clear_current_section(&mut pair);
+    }
+    assert!(!pair.candidate_trace().0.map_available);
+    let unlock = pair.interactive_with_code(58);
+    pair.fire_at_interactive(unlock);
+    let trace = pair.candidate_trace().0;
+    assert_eq!(trace.mode, "playing", "arm 58 opens no screen");
+    assert!(trace.map_available, "arm 58 unlocked the map");
+    pair.compare_items("after the map unlock");
+    pair.idle(3, 100);
+}
+
 /// Data reconnaissance for the scripts above; run with `--ignored` to print
 /// the recovered `/l0` topology.
 #[test]
@@ -2380,7 +2828,13 @@ fn dump_interactive_codes() {
                 .map(|instance| instance.state)
                 .collect();
             if !codes.is_empty() {
-                eprintln!("{level_id} section {} codes {:?}", section.index, codes);
+                eprintln!(
+                    "{level_id} section {} codes {:?} enemies {} viewpoints {}",
+                    section.index,
+                    codes,
+                    section.enemies.len(),
+                    section.viewpoints.len()
+                );
             }
         }
     }

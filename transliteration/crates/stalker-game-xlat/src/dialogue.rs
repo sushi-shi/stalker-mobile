@@ -264,15 +264,21 @@ pub fn set_phase_for_speaker(state: &mut GameState, speaker_id: i16, phase: i8) 
 /// layout directly after the text switch, except HOSE phase -1, whose switch
 /// arm returns before either the layout access or the common tail.
 ///
-/// The original's tail runs only when the phase resolved a text table:
-/// `Hud.initializeDialogueTextCache()`, `Hud.resetDialogueTitleScroll()` --
-/// recorded together with the following switch into world mode 9 as one
-/// [`GameplayInputEffect::BeginDialogueHud`]. Keeping all three calls in one
-/// ordered effect preserves Java's exception boundary: a failing HUD call does
-/// not enter `DIALOGUE`.
+/// The original's tail runs only when the phase resolved a text table: the
+/// two Hud calls -- `Hud.initializeDialogueTextCache()`,
+/// `Hud.resetDialogueTitleScroll()` -- recorded as
+/// [`GameplayInputEffect::BeginDialogueHud`], and then `setWorldMode(9)`,
+/// performed **synchronously** here exactly as the bytecode does: the mode
+/// must already read `DIALOGUE` when `GameState.update`'s tail checks it, or
+/// a dialogue-opening frame with an open enemy damage window rolls an extra
+/// `resolveHostileAttack` the original never makes (caught live by the
+/// gameplay oracle's second radio broadcast). The residual liberty: a HUD
+/// call failing at the deferred drain leaves the mode already switched,
+/// where Java's throw would have aborted before `setWorldMode` -- a
+/// fault-path-only difference, and the frame is abandoned either way.
 pub fn begin_dialogue(
     state: &mut GameState,
-    _world: &mut World,
+    world: &mut World,
     effects: &mut Vec<GameplayInputEffect>,
     speaker_id: i16,
     entity_index: i8,
@@ -306,6 +312,7 @@ pub fn begin_dialogue(
 
     if state.fields.dialogue_text_ids.is_some() {
         effects.push(GameplayInputEffect::BeginDialogueHud);
+        world_mode::set_world_mode(world, WorldMode::Dialogue);
     }
 }
 

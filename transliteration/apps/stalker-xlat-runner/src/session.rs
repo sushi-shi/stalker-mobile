@@ -430,9 +430,9 @@ impl stalker_game_xlat::world_mode::AdvanceWorldModeRuntime for LiveAdvanceWorld
                     );
                     if let Err(error) = initialized {
                         // This call is inside World.updateCameraAndEndingCutscene's
-                        // try/catch. GameState's dialogue fields were already
-                        // written, but Java never reaches setWorldMode(DIALOGUE)
-                        // after a failing Hud initialization.
+                        // try/catch. `beginDialogue` has already switched into
+                        // DIALOGUE synchronously (the bytecode's order); the
+                        // failing Hud initialization abandons the rest.
                         eprintln!("World.updateCameraAndEndingCutscene: {error}");
                         return Ok(());
                     }
@@ -440,7 +440,6 @@ impl stalker_game_xlat::world_mode::AdvanceWorldModeRuntime for LiveAdvanceWorld
                         &mut self.runtime.hud.dialogue,
                         self.clock,
                     );
-                    stalker_game_xlat::world_mode::set_world_mode(world, WorldMode::Dialogue);
                 }
                 _ => unreachable!("ending camera emits only dialogue HUD initialization"),
             }
@@ -525,7 +524,6 @@ impl stalker_game_xlat::world_mode::AdvanceWorldModeRuntime for LiveAdvanceWorld
                         &mut self.runtime.hud.dialogue,
                         self.clock,
                     );
-                    stalker_game_xlat::world_mode::set_world_mode(world, WorldMode::Dialogue);
                 }
                 _ => unreachable!("beginEndingCutscene emits only dialogue HUD initialization"),
             }
@@ -1819,12 +1817,9 @@ impl Session {
                         &mut self.runtime.hud.dialogue,
                         &self.clock,
                     );
-                    if matches!(effect, Effect::BeginDialogueHud) {
-                        stalker_game_xlat::world_mode::set_world_mode(
-                            &mut self.world,
-                            WorldMode::Dialogue,
-                        );
-                    }
+                    // `setWorldMode(DIALOGUE)` already ran synchronously
+                    // inside `beginDialogue`, exactly as the bytecode orders
+                    // it before `GameState.update`'s tail.
                 }
                 // `Application.instance.playerCount = 0`.
                 Effect::ResetPlayerCount => self.runtime.app.player_count = 0,

@@ -367,8 +367,9 @@ impl Reference {
             "{}: reference conversation opens",
             scenario.dialogue
         );
-        // The recorded `BeginDialogueHud` tail enters world mode 9.
-        world_mode::set_world_mode(&mut world, WorldMode::Dialogue);
+        // `beginDialogue` enters world mode 9 synchronously, exactly as the
+        // bytecode orders it before `GameState.update`'s tail.
+        assert_eq!(world.world_mode, WorldMode::Dialogue);
         Self {
             state,
             world,

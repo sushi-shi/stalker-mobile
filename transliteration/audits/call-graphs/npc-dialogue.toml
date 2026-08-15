@@ -88,14 +88,14 @@ callee = "clock.current_time_millis() as i32"
 semantic = "GameState.beginDialogue -> World.setWorldMode"
 java_caller = "g.a:(SB)V"
 java_callee = "ah.a:(S)V"
+# Performed synchronously inside begin_dialogue, exactly as the bytecode
+# orders it before GameState.update's tail (the deferred-effect hop rolled an
+# extra resolveHostileAttack on dialogue-opening frames with an open damage
+# window; caught live by the gameplay oracle's second radio broadcast).
 [[edge.rust]]
 file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs"
 caller = "begin_dialogue"
-callee = "GameplayInputEffect::BeginDialogueHud"
-[[edge.rust]]
-file = "transliteration/apps/stalker-xlat-runner/src/session.rs"
-caller = "apply_gameplay_effects"
-callee = "stalker_game_xlat::world_mode::set_world_mode("
+callee = "world_mode::set_world_mode("
 
 [[edge]]
 semantic = "World.setWorldMode(DIALOGUE) -> ResourceManager.loadInventoryUiImages"
