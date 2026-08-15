@@ -2891,6 +2891,7 @@ dependencies = [
 name = "stalker-gameplay-oracle"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "stalker-audio",
  "stalker-content",
  "stalker-engine",
@@ -2898,6 +2899,7 @@ dependencies = [
  "stalker-linux",
  "stalker-platform",
  "stalker-scene",
+ "toml",
 ]
 
 [[package]]
