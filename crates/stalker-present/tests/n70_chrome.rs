@@ -573,3 +573,105 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
     );
     assert!(matches!(chrome.screen, ChromeScreen::Narrative(_)));
 }
+
+/// `InformationScreen`, both reachable contexts.
+///
+/// Help (context 1) wraps text record 30 into the framed content area and
+/// draws the scrollbar beside it; About (context 2) takes the credits arm
+/// instead — eight centred lines from `creditsLineTextIds` — and returns
+/// before the scrollbar. Up and down move the body one line each, bounded
+/// asymmetrically.
+#[test]
+fn real_jar_information_screen_draws_help_and_the_credits() {
+    let Some(jar) = jar_bytes() else {
+        return;
+    };
+    let content = Arc::new(ContentDatabase::import_jar(&jar).unwrap());
+    let pack = ChromePack::from_content(&content).unwrap();
+
+    let mut help = stalker_present::screens::InformationChrome::open(
+        stalker_present::screens::information_context::HELP,
+    );
+    let mut frame = surface();
+    help.render(&mut frame, &pack);
+    save_png("information-help.png", &frame);
+    assert_eq!(
+        inked_pixels(&frame),
+        (176 * 208) as usize,
+        "the framed screen covers the canvas"
+    );
+    let body_ink = |surface: &Surface| {
+        let mut ink = 0;
+        for y in 45..170u32 {
+            for x in 35..156u32 {
+                let pixel = surface.pixel(x, y);
+                if pixel[3] > 0 && pixel != [0, 0, 0, 255] {
+                    ink += 1;
+                }
+            }
+        }
+        ink
+    };
+    assert!(
+        body_ink(&frame) > 200,
+        "help body ink: {}",
+        body_ink(&frame)
+    );
+    // `renderScrollbar` draws a 5-wide, 148-tall track at
+    // contentX + contentWidth + 10 in the recovered grey 8421504.
+    let track_x = (35 + 105 + 10) as u32;
+    let grey = [
+        (8_421_504u32 >> 16) as u8,
+        (8_421_504u32 >> 8) as u8,
+        8_421_504u32 as u8,
+        255,
+    ];
+    let track_pixels = (0..208u32)
+        .filter(|&y| frame.pixel(track_x, y) == grey)
+        .count();
+    assert!(
+        track_pixels > 20,
+        "the scrollbar track draws in the recovered grey ({track_pixels} pixels)"
+    );
+
+    // Up is refused while the body is already at the content top; down moves
+    // it by one line of font 1.
+    help.key_pressed(ChromeInput::Up, &pack);
+    let mut unmoved = surface();
+    help.render(&mut unmoved, &pack);
+    assert_eq!(
+        frame.rgba(),
+        unmoved.rgba(),
+        "up is refused at the top of the recovered body"
+    );
+    help.key_pressed(ChromeInput::Down, &pack);
+    let mut down = surface();
+    help.render(&mut down, &pack);
+    save_png("information-help-scrolled.png", &down);
+    assert_ne!(
+        frame.rgba(),
+        down.rgba(),
+        "down moved the body by one {}-pixel line",
+        pack.font(1).height()
+    );
+
+    // About: the credits arm, which never reaches the scrollbar.
+    let mut about = stalker_present::screens::InformationChrome::open(
+        stalker_present::screens::information_context::ABOUT,
+    );
+    let mut credits = surface();
+    about.render(&mut credits, &pack);
+    save_png("information-about.png", &credits);
+    assert!(
+        body_ink(&credits) > 150,
+        "credits ink: {}",
+        body_ink(&credits)
+    );
+    let credits_track = (0..208u32)
+        .filter(|&y| credits.pixel(track_x, y) == grey)
+        .count();
+    assert_eq!(
+        credits_track, 0,
+        "the credits arm returns before renderScrollbar"
+    );
+}
