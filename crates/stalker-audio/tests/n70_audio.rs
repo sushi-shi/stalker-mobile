@@ -120,3 +120,52 @@ fn every_surviving_builds_audio_blobs_parse() {
     assert!(amr_blobs >= 20, "swept {amr_blobs} AMR blobs");
     assert!(midi_blobs >= 100, "swept {midi_blobs} MIDI blobs");
 }
+
+/// The menu track does not clip at the recovered playback level.
+///
+/// A playtest reported the menu music as too loud and "corrupted". The
+/// loudness is real -- level 80 maps to 0.8 linear here and the rendered
+/// track already peaks at 0.9 -- but distortion from clipping is not the
+/// cause: the renderer peak-limits to 0.9 and the recovered gain scales it
+/// down, so nothing reaches full scale. This pins that, so a later change to
+/// the gain mapping cannot introduce clipping unnoticed.
+///
+/// What the same measurement does *not* rule out is the placeholder timbre.
+/// The voices are naive square/sawtooth/triangle oscillators with no band
+/// limiting, and the track's top note is 1397 Hz against an 11025 Hz
+/// Nyquist -- only seven harmonics fit below it, and a square's remaining
+/// harmonics fold back into the audible range as inharmonic aliasing. That
+/// is the documented approximation of a device synthesizer no build carries,
+/// not a defect in the recovered data.
+#[test]
+fn the_menu_track_does_not_clip_at_the_recovered_level() {
+    let jar = originals_dir().join("Stalker_ru_nokn70.jar");
+    if !jar.exists() {
+        return;
+    }
+    let entries = jar_entries(&jar, &["0.mid"]);
+    let (_, bytes) = entries
+        .iter()
+        .find(|(name, _)| name == "0.mid")
+        .expect("the menu track");
+    let song = stalker_audio::midi::parse(bytes).expect("menu music parses");
+    let pcm = stalker_audio::synth::render(&song);
+    let peak = pcm
+        .iter()
+        .fold(0.0f32, |peak, &sample| peak.max(sample.abs()));
+    assert!(
+        peak <= 0.9 + f32::EPSILON,
+        "the renderer peak-limits to 0.9, measured {peak}"
+    );
+    let gain = stalker_audio::tracks::gain_for_level(stalker_audio::tracks::NORMAL_LEVEL);
+    let clipped = pcm
+        .iter()
+        .filter(|sample| (*sample * gain).abs() > 1.0)
+        .count();
+    assert_eq!(
+        clipped,
+        0,
+        "nothing clips at the recovered level (peak {:.3} after gain {gain})",
+        peak * gain
+    );
+}
