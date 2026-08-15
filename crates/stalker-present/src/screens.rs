@@ -11,8 +11,14 @@
 //! Known approximations (documented, not hidden):
 //! - The label slide and cursor animation advance per rendered frame / on the
 //!   wall clock; the original advances per paint at the device frame rate.
-//! - Settings, Help, About, and "Play more games" draw as recovered but have
-//!   no destination screens in the slice yet (noted deferred).
+//! - "Play more games" draws as recovered but reads the manifest's SiteURL,
+//!   which the N70 archive does not carry: the recovered platformRequest
+//!   fails and falls through to RESUME_GAMEPLAY — a genuine no-op here too.
+//!
+//! Help and About route to [`InformationChrome`] (the recovered
+//! `InformationScreen`); the pause menu's Inventory and Character rows route
+//! to the recovered [`crate::inventory`] screens, whose equip toggle and
+//! attribute upgrade travel back to the engine as [`ChromeAction`]s.
 //!
 //! The opening narrative is a true engine mode (`PlayMode::OpeningNarrative`),
 //! exactly as the bytecode models it: the session keeps advancing while the
@@ -27,12 +33,13 @@ use stalker_engine::locations::MAP_LOCATION_ORDER;
 use stalker_engine::{GameplayState, InputCommand, PlayMode};
 
 use crate::hud::{self, text_id};
+use crate::inventory::{CharacterChrome, CharacterOutcome, EquipmentChrome, EquipmentOutcome};
 use crate::pack::ChromePack;
 use crate::sprites::{
     composite_id, composite_part_bounds, composite_part_x, draw_composite, draw_sprite, sprite_id,
 };
 use crate::surface::Surface;
-use crate::text::{draw_text, draw_wrapped_text, wrap_text};
+use crate::text::{draw_text, draw_wrapped_text, measure_text_with_cell_spacing, wrap_text};
 use crate::{FAITHFUL_LOGICAL_HEIGHT as HEIGHT_U32, FAITHFUL_LOGICAL_WIDTH as WIDTH_U32};
 
 const WIDTH: i32 = WIDTH_U32 as i32;
@@ -68,10 +75,15 @@ pub enum MenuEntryAction {
     LoadSave,
     /// "Settings": the recovered sound/vibration toggles.
     Settings,
+    /// "Help": the recovered InformationScreen, context 1.
+    Help,
+    /// "About": the recovered InformationScreen, context 2 (credits).
+    About,
     /// "Exit".
     Exit,
-    /// Recovered rows without a slice destination yet (help, about,
-    /// play-more-games, and the unreachable "Continue").
+    /// Recovered rows with no reachable destination: "Play more games"
+    /// (the manifest carries no SiteURL, so the recovered platformRequest
+    /// fails into a no-op) and the unreachable "Continue".
     Unsupported,
 }
 
@@ -156,9 +168,11 @@ impl MainMenuChrome {
             // Text 23 ("Settings") sits after "Loading" in the with-load
             // variant.
             (false, 2) | (true, 3) => MenuEntryAction::Settings,
+            // Help (24) and About (25) route to the recovered
+            // InformationScreen, contexts 1 and 2.
+            (false, 3) | (true, 4) => MenuEntryAction::Help,
+            (false, 4) | (true, 5) => MenuEntryAction::About,
             (true, 7) | (false, 6) => MenuEntryAction::Exit,
-            // Help (24) and About (25) route to the InformationScreen, whose
-            // scrolling body/credits rendering is not ported yet (deferred).
             // "Play more games" (26, OPEN_SITE_THEN_EXIT) reads the
             // manifest's SiteURL, which the N70 archive does not carry: the
             // recovered platformRequest fails and falls through to
@@ -326,9 +340,10 @@ pub enum ListEntryAction {
     ToMainMenu,
     OpenMap,
     OpenJournal,
-    /// Inventory and character screens are Lane A's engine migration;
-    /// recovered rows draw but have no destination yet.
-    Unsupported,
+    /// Row 3: `showScreen(inventoryController, 3)` — the equipment screen.
+    OpenInventory,
+    /// Row 4: `showScreen(inventoryController, 5)` — the character screen.
+    OpenCharacter,
     None,
 }
 
@@ -424,7 +439,8 @@ impl ListChrome {
             ListContext::PauseMenu => match self.selected {
                 0 => ListEntryAction::Resume,
                 1 => ListEntryAction::ToMainMenu,
-                3 | 4 => ListEntryAction::Unsupported,
+                3 => ListEntryAction::OpenInventory,
+                4 => ListEntryAction::OpenCharacter,
                 5 => {
                     if snapshot.flags.contains("map-available") {
                         ListEntryAction::OpenMap
@@ -668,6 +684,186 @@ impl SettingsChrome {
     }
 }
 
+/// `InformationScreen` contexts the menu reaches (context 3, "Message", has
+/// no recovered caller on this archive).
+pub mod information_context {
+    pub const HELP: usize = 1;
+    pub const ABOUT: usize = 2;
+}
+
+/// `creditsLineTextIds` — the eight fixed lines context 2 draws instead of a
+/// wrapped record.
+const CREDITS_LINE_TEXT_IDS: [usize; 8] = [392, 393, 379, 380, 381, 382, 383, 384];
+
+/// `InformationScreen.promptTextIdsByRoleAndContext` rows 0 (title) and 3
+/// (body) for the reachable contexts; the secondary prompt is blank and the
+/// primary prompt is MENU_1 for every context.
+fn information_title_and_body(context: usize) -> (usize, usize) {
+    match context {
+        information_context::HELP => (24, 30),
+        information_context::ABOUT => (25, 31),
+        _ => (0, 0),
+    }
+}
+
+/// `InformationScreen` — the help page's scrolling body and the About
+/// credits, over the framed chrome.
+#[derive(Debug, Clone)]
+pub struct InformationChrome {
+    /// `FramedScreen.selectedContext`: 1 help, 2 about.
+    pub context: usize,
+    /// `textTopY`, reset to the content top on activation.
+    text_top_y: i32,
+    /// `wrappedLineCount` — zero until the first paint, so scrolling down
+    /// before a paint is inert, exactly as the original field behaves.
+    wrapped_line_count: i32,
+}
+
+impl InformationChrome {
+    /// `activate(byte)`.
+    pub fn open(context: usize) -> Self {
+        Self {
+            context,
+            text_top_y: CONTENT_Y,
+            wrapped_line_count: 0,
+        }
+    }
+
+    /// `keyPressed(int)` UP/DOWN: one line each, asymmetrically bounded —
+    /// up stops once the text is back at the top, down once the last line
+    /// has passed the content bottom. Returns `true` for the right soft key
+    /// (the MENU_1 route back to the menu with music).
+    pub fn key_pressed(&mut self, input: ChromeInput, pack: &ChromePack) -> bool {
+        let line_height = pack.font(1).height();
+        match input {
+            ChromeInput::Up => {
+                if self.text_top_y < CONTENT_Y {
+                    self.text_top_y += line_height;
+                }
+                false
+            }
+            ChromeInput::Down => {
+                if self.text_top_y + (self.wrapped_line_count * line_height)
+                    > CONTENT_Y + CONTENT_HEIGHT
+                {
+                    self.text_top_y -= line_height;
+                }
+                false
+            }
+            ChromeInput::SoftRight => true,
+            _ => false,
+        }
+    }
+
+    /// `FramedScreen.render` (content frame, title, blank/MENU prompts) plus
+    /// the wrapped body and scrollbar — or, for context 2, the eight credits
+    /// lines, which return **before** the scrollbar.
+    pub fn render(&mut self, surface: &mut Surface, pack: &ChromePack) {
+        surface.reset_clip();
+        surface.set_color(0);
+        surface.fill_rect(0, 0, WIDTH, HEIGHT);
+        draw_composite(surface, pack, composite_id::CONTENT_FRAME, 0, 0);
+        let primary = composite_part_bounds(pack, composite_id::DIALOG_FRAME, 2, 9);
+        let tertiary = composite_part_bounds(pack, composite_id::DIALOG_FRAME, 3, 0);
+        let secondary = composite_part_bounds(pack, composite_id::DIALOG_FRAME, 4, 0);
+        let font0 = pack.font(0);
+        let (title, body) = information_title_and_body(self.context);
+        draw_text(
+            surface,
+            &pack.data.text,
+            font0,
+            title,
+            primary[0] + primary[2] / 2,
+            primary[1] + primary[3] / 2,
+            9,
+        );
+        // The secondary prompt is BLANK_0; the primary prompt is MENU_1.
+        draw_text(
+            surface,
+            &pack.data.text,
+            font0,
+            0,
+            secondary[0] + secondary[2] / 2,
+            tertiary[1] + tertiary[3] / 2,
+            5,
+        );
+        draw_text(
+            surface,
+            &pack.data.text,
+            font0,
+            1,
+            tertiary[0] + tertiary[2] / 2,
+            tertiary[1] + tertiary[3] / 2,
+            5,
+        );
+        if self.context == information_context::ABOUT {
+            self.render_credits(surface, pack);
+            return;
+        }
+        // The wrap width is contentWidth + 15 while the frame is drawn at
+        // the plain content bounds, so the body deliberately overhangs the
+        // frame by fifteen pixels.
+        let font1 = pack.font(1);
+        let lines = wrap_text(&pack.data.text, font1, body, CONTENT_WIDTH + 15);
+        surface.set_clip(CONTENT_X, CONTENT_Y, CONTENT_WIDTH + 15, CONTENT_HEIGHT);
+        self.wrapped_line_count = lines.len() as i32;
+        draw_wrapped_text(
+            surface,
+            &pack.data.text,
+            font1,
+            body,
+            CONTENT_X + 5,
+            self.text_top_y,
+            0,
+            &lines,
+            0,
+            -1,
+        );
+        surface.set_clip(0, 0, WIDTH, HEIGHT);
+        self.render_scrollbar(surface, pack);
+    }
+
+    /// `renderCredits()` — eight centred lines in font 1.
+    fn render_credits(&self, surface: &mut Surface, pack: &ChromePack) {
+        let font1 = pack.font(1);
+        for (line_index, &line) in CREDITS_LINE_TEXT_IDS.iter().enumerate() {
+            draw_text(
+                surface,
+                &pack.data.text,
+                font1,
+                line,
+                (WIDTH / 2) - (measure_text_with_cell_spacing(&pack.data.text, font1, line) / 2),
+                CONTENT_Y + (UI_LINE_HEIGHT * line_index as i32),
+                0,
+            );
+        }
+    }
+
+    /// `renderScrollbar()`. The original divides by `overflowHeight`
+    /// unguarded — a body whose wrapped height lands exactly on the content
+    /// height throws out of the paint after the track has drawn; the port
+    /// draws the track and skips the thumb in that (corpus-unreachable)
+    /// case instead of panicking.
+    fn render_scrollbar(&self, surface: &mut Surface, pack: &ChromePack) {
+        let line_height = pack.font(1).height();
+        let overflow_height = ((self.wrapped_line_count + 1) * line_height) - CONTENT_HEIGHT;
+        let scrolled = (self.text_top_y - CONTENT_Y).abs();
+        let track_x = CONTENT_X + CONTENT_WIDTH + 10;
+        let track_y = composite_part_bounds(pack, composite_id::CONTENT_FRAME, 4, 0)[1] + 5;
+        surface.set_color(8_421_504);
+        surface.draw_rect(track_x, track_y, 5, 148);
+        if overflow_height == 0 {
+            return;
+        }
+        let thumb_height = (148 * line_height) / overflow_height;
+        let mut thumb_y = track_y + (((148 - thumb_height) * scrolled) / overflow_height);
+        if (overflow_height - scrolled).abs() < line_height {
+            thumb_y += overflow_height - scrolled;
+        }
+        surface.fill_rect(track_x, thumb_y, 5, thumb_height);
+    }
+}
+
 /// `ConfirmationDialog.render` for the first-boot ENABLE_SOUND context: the
 /// dialog frame, a blank title, NO/YES on the soft keys, the recovered black
 /// panel, and the centered question.
@@ -738,6 +934,14 @@ pub enum ChromeScreen {
     SoundConfirm,
     /// The recovered settings screen.
     Settings(SettingsChrome),
+    /// The recovered InformationScreen (Help / About).
+    Information(InformationChrome),
+    /// The recovered equipment screen (pause-menu Inventory row).
+    Inventory(EquipmentChrome),
+    /// The recovered character screen (pause-menu Character row). Its
+    /// cursor persists on [`PlayChrome`], exactly as Java keeps the screen
+    /// instance alive across activations.
+    Character,
 }
 
 /// A raw chrome input, host-mapped from keys (arrows/WASD, Enter/5, soft
@@ -769,6 +973,13 @@ pub enum ChromeAction {
     /// key and the boot confirm's DISABLE_SOUND arm both save), applying
     /// them too.
     PersistSettings { sound: bool, vibration: bool },
+    /// The equipment toggle's equip half: apply the recovered
+    /// `activateInventoryItem` to the engine session.
+    ActivateItem { raw_item_id: i16 },
+    /// The equipment toggle's take-off half (`deactivateInventoryItem`).
+    DeactivateItem { raw_item_id: i16 },
+    /// The character screen's left soft key (`upgradeAttribute`).
+    UpgradeAttribute { attribute_index: usize },
     /// Leave to the host (close the page section / exit the process).
     Exit,
 }
@@ -781,6 +992,14 @@ pub struct PlayChrome {
     pub settings: [i8; 2],
     /// Whether the host has a persisted save (the "Loading" row gate).
     save_available: bool,
+    /// The character screen's cursor: Java constructs the screen once and
+    /// `activate` is `return true;`, so the cursor survives across opens
+    /// (and across new games) for the whole application run.
+    pub character: CharacterChrome,
+    /// `ItemCarousel.context` — the class static, 0 until the first
+    /// equipment paint assigns EQUIPMENT. A carousel key arriving before
+    /// that paint finds the no-context default arm and stores nothing.
+    carousel_context: i32,
     /// Engine commands the paint side produced (the narrative scroll running
     /// out); hosts drain them into the next frame's command queue, exactly
     /// as the original's paint sets `openingNarrativeFinished` for the next
@@ -797,6 +1016,8 @@ impl PlayChrome {
             screen: ChromeScreen::SoundConfirm,
             settings: [1, 1],
             save_available: with_load,
+            character: CharacterChrome::default(),
+            carousel_context: 0,
             pending_engine: Vec::new(),
         };
         flow.decide_boot_screen();
@@ -839,11 +1060,18 @@ impl PlayChrome {
 
     /// Whether the host should advance the engine session this frame. The
     /// menu freezes the world exactly as the original screen does; the
-    /// narrative is a live engine mode whose clocks run.
+    /// narrative is a live engine mode whose clocks run. The pause-family
+    /// screens (list, inventory, character) keep advancing the paused
+    /// session so queued engine commands flow, exactly like the list menu;
+    /// the Information screen belongs to the main menu and never advances.
     pub fn gameplay_active(&self) -> bool {
         matches!(
             self.screen,
-            ChromeScreen::Playing | ChromeScreen::List(_) | ChromeScreen::Narrative(_)
+            ChromeScreen::Playing
+                | ChromeScreen::List(_)
+                | ChromeScreen::Narrative(_)
+                | ChromeScreen::Inventory(_)
+                | ChromeScreen::Character
         )
     }
 
@@ -860,11 +1088,15 @@ impl PlayChrome {
     }
 
     /// Routes one chrome input. `mode` is the engine's current play mode;
-    /// `snapshot` feeds list rows and dialogue selection bounds.
+    /// `snapshot` feeds list rows and dialogue selection bounds; `pack`
+    /// feeds the pack-derived geometry of the inventory carousel and the
+    /// information scroll (hosts always supply it — a `None` leaves those
+    /// two screens' geometry-dependent keys inert).
     pub fn handle_input(
         &mut self,
         input: ChromeInput,
         snapshot: Option<&stalker_engine::GameSnapshot>,
+        pack: Option<&ChromePack>,
         dialogue: &mut crate::hud::DialogueChromeState,
         wall_now: i64,
     ) -> Vec<ChromeAction> {
@@ -894,10 +1126,70 @@ impl PlayChrome {
                         self.screen = ChromeScreen::Settings(SettingsChrome::open(wall_now));
                         Vec::new()
                     }
+                    MenuEntryAction::Help => {
+                        self.screen = ChromeScreen::Information(InformationChrome::open(
+                            information_context::HELP,
+                        ));
+                        Vec::new()
+                    }
+                    MenuEntryAction::About => {
+                        self.screen = ChromeScreen::Information(InformationChrome::open(
+                            information_context::ABOUT,
+                        ));
+                        Vec::new()
+                    }
                     MenuEntryAction::Exit => vec![ChromeAction::Exit],
                     MenuEntryAction::Unsupported => Vec::new(),
                 },
                 _ => Vec::new(),
+            },
+            ChromeScreen::Information(information) => {
+                let back = match pack {
+                    Some(pack) => information.key_pressed(input, pack),
+                    // Scrolling needs the recovered font metrics; the back
+                    // key does not.
+                    None => matches!(input, ChromeInput::SoftRight),
+                };
+                if back {
+                    // The recovered MENU_1 route: back to the menu with
+                    // music (the host's menu edge replays the track).
+                    self.screen = ChromeScreen::MainMenu(MainMenuChrome::new(self.save_available));
+                }
+                Vec::new()
+            }
+            ChromeScreen::Inventory(equipment) => {
+                let (Some(snapshot), Some(pack)) = (snapshot, pack) else {
+                    return Vec::new();
+                };
+                let Some(gameplay) = snapshot.gameplay.as_ref() else {
+                    return Vec::new();
+                };
+                match equipment.key_pressed(input, gameplay, pack, wall_now, self.carousel_context)
+                {
+                    EquipmentOutcome::None => Vec::new(),
+                    EquipmentOutcome::BackToPauseMenu => {
+                        self.screen = ChromeScreen::List(ListChrome::pause_menu(wall_now));
+                        Vec::new()
+                    }
+                    EquipmentOutcome::ActivateItem(raw_item_id) => {
+                        vec![ChromeAction::ActivateItem { raw_item_id }]
+                    }
+                    EquipmentOutcome::DeactivateItem(raw_item_id) => {
+                        vec![ChromeAction::DeactivateItem { raw_item_id }]
+                    }
+                }
+            }
+            ChromeScreen::Character => match self.character.key_pressed(input) {
+                CharacterOutcome::None => Vec::new(),
+                CharacterOutcome::BackToPauseMenu => {
+                    self.screen = ChromeScreen::List(ListChrome::pause_menu(wall_now));
+                    Vec::new()
+                }
+                CharacterOutcome::UpgradeAttribute(index) => {
+                    vec![ChromeAction::UpgradeAttribute {
+                        attribute_index: index.max(0) as usize,
+                    }]
+                }
             },
             ChromeScreen::SoundConfirm => match input {
                 // The right soft key is "Yes": sound stays enabled and the
@@ -988,6 +1280,21 @@ impl PlayChrome {
                         }
                         ListEntryAction::OpenJournal => {
                             self.screen = ChromeScreen::List(ListChrome::journal(wall_now));
+                            Vec::new()
+                        }
+                        ListEntryAction::OpenInventory => {
+                            if let (Some(pack), Some(gameplay)) = (pack, snapshot.gameplay.as_ref())
+                            {
+                                self.screen = ChromeScreen::Inventory(EquipmentChrome::open(
+                                    pack, gameplay, wall_now,
+                                ));
+                            }
+                            Vec::new()
+                        }
+                        ListEntryAction::OpenCharacter => {
+                            // `CharacterScreen.activate` is `return true;`;
+                            // the flow-owned cursor persists.
+                            self.screen = ChromeScreen::Character;
                             Vec::new()
                         }
                         ListEntryAction::None if list.context == ListContext::Journal => {
@@ -1104,6 +1411,36 @@ impl PlayChrome {
                 settings.render(surface, pack, self.settings, wall_now);
                 true
             }
+            ChromeScreen::Information(information) => {
+                information.render(surface, pack);
+                true
+            }
+            ChromeScreen::Inventory(equipment) => {
+                match snapshot {
+                    Some(snapshot) => equipment.render(
+                        surface,
+                        pack,
+                        snapshot,
+                        wall_now,
+                        &mut self.carousel_context,
+                    ),
+                    None => {
+                        surface.set_color(0);
+                        surface.fill_rect(0, 0, WIDTH, HEIGHT);
+                    }
+                }
+                true
+            }
+            ChromeScreen::Character => {
+                match snapshot {
+                    Some(snapshot) => self.character.render(surface, pack, snapshot),
+                    None => {
+                        surface.set_color(0);
+                        surface.fill_rect(0, 0, WIDTH, HEIGHT);
+                    }
+                }
+                true
+            }
             ChromeScreen::Playing => false,
         }
     }
@@ -1147,15 +1484,15 @@ mod tests {
         let mut flow = PlayChrome::new(false);
         let mut dialogue = crate::hud::DialogueChromeState::default();
         // Yes on the recovered boot confirm, then fire on "New game".
-        flow.handle_input(ChromeInput::SoftRight, None, &mut dialogue, 0);
-        let actions = flow.handle_input(ChromeInput::Fire, None, &mut dialogue, 0);
+        flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
+        let actions = flow.handle_input(ChromeInput::Fire, None, None, &mut dialogue, 0);
         assert_eq!(actions, vec![ChromeAction::StartNewGame]);
         assert!(matches!(flow.screen, ChromeScreen::Narrative(_)));
         assert!(
             flow.gameplay_active(),
             "the narrative mode's clocks run, so the session advances"
         );
-        let actions = flow.handle_input(ChromeInput::SoftRight, None, &mut dialogue, 0);
+        let actions = flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
         assert_eq!(
             actions,
             vec![ChromeAction::Engine(InputCommand::DismissNarrative)]
@@ -1175,7 +1512,7 @@ mod tests {
         let mut flow = PlayChrome::new(false);
         assert!(matches!(flow.screen, ChromeScreen::SoundConfirm));
         let mut dialogue = crate::hud::DialogueChromeState::default();
-        let actions = flow.handle_input(ChromeInput::SoftLeft, None, &mut dialogue, 0);
+        let actions = flow.handle_input(ChromeInput::SoftLeft, None, None, &mut dialogue, 0);
         assert_eq!(
             actions,
             vec![ChromeAction::PersistSettings {
@@ -1208,8 +1545,8 @@ mod tests {
         let mut flow = PlayChrome::new(false);
         let mut dialogue = crate::hud::DialogueChromeState::default();
         // Yes on the confirm; navigate New game -> Settings (text 23).
-        flow.handle_input(ChromeInput::SoftRight, None, &mut dialogue, 0);
-        flow.handle_input(ChromeInput::Right, None, &mut dialogue, 0);
+        flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
+        flow.handle_input(ChromeInput::Right, None, None, &mut dialogue, 0);
         {
             let ChromeScreen::MainMenu(menu) = &flow.screen else {
                 panic!("the confirm answered into the menu");
@@ -1217,11 +1554,11 @@ mod tests {
             assert_eq!(menu.selected_action(), MenuEntryAction::Settings);
         }
         assert!(flow
-            .handle_input(ChromeInput::Fire, None, &mut dialogue, 0)
+            .handle_input(ChromeInput::Fire, None, None, &mut dialogue, 0)
             .is_empty());
         assert!(matches!(flow.screen, ChromeScreen::Settings(_)));
         // FIRE toggles the sound row off and applies live.
-        let actions = flow.handle_input(ChromeInput::Fire, None, &mut dialogue, 0);
+        let actions = flow.handle_input(ChromeInput::Fire, None, None, &mut dialogue, 0);
         assert_eq!(
             actions,
             vec![ChromeAction::ApplySettings {
@@ -1230,8 +1567,8 @@ mod tests {
             }]
         );
         // DOWN selects the vibration row; the right soft key toggles too.
-        flow.handle_input(ChromeInput::Down, None, &mut dialogue, 0);
-        let actions = flow.handle_input(ChromeInput::SoftRight, None, &mut dialogue, 0);
+        flow.handle_input(ChromeInput::Down, None, None, &mut dialogue, 0);
+        let actions = flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
         assert_eq!(
             actions,
             vec![ChromeAction::ApplySettings {
@@ -1240,7 +1577,7 @@ mod tests {
             }]
         );
         // Back persists the record and returns to the menu.
-        let actions = flow.handle_input(ChromeInput::SoftLeft, None, &mut dialogue, 0);
+        let actions = flow.handle_input(ChromeInput::SoftLeft, None, None, &mut dialogue, 0);
         assert_eq!(
             actions,
             vec![ChromeAction::PersistSettings {
@@ -1265,6 +1602,107 @@ mod tests {
         assert_eq!(list.confirm(&snapshot), ListEntryAction::ToMainMenu);
         list.move_up(&snapshot);
         assert_eq!(list.confirm(&snapshot), ListEntryAction::Resume);
+    }
+
+    /// The recovered pause rows 3 and 4 confirm into the inventory screens.
+    #[test]
+    fn pause_rows_route_to_the_recovered_inventory_screens() {
+        let snapshot = empty_snapshot();
+        let mut list = ListChrome::pause_menu(0);
+        list.selected = 3;
+        assert_eq!(list.confirm(&snapshot), ListEntryAction::OpenInventory);
+        list.selected = 4;
+        assert_eq!(list.confirm(&snapshot), ListEntryAction::OpenCharacter);
+    }
+
+    /// The character cursor persists across opens: Java constructs the
+    /// screen once and `activate` is `return true;`, so leaving through the
+    /// pause menu and re-entering finds the last selected attribute.
+    #[test]
+    fn the_character_cursor_persists_across_opens() {
+        let mut flow = PlayChrome::new(false);
+        let mut dialogue = crate::hud::DialogueChromeState::default();
+        let snapshot = empty_snapshot();
+        flow.screen = ChromeScreen::List(ListChrome::pause_menu(0));
+        if let ChromeScreen::List(list) = &mut flow.screen {
+            list.selected = 4;
+        }
+        flow.handle_input(ChromeInput::Fire, Some(&snapshot), None, &mut dialogue, 0);
+        assert!(matches!(flow.screen, ChromeScreen::Character));
+        // DOWN selects health; SOFT_LEFT asks the recovered upgrade.
+        flow.handle_input(ChromeInput::Down, Some(&snapshot), None, &mut dialogue, 0);
+        let actions = flow.handle_input(
+            ChromeInput::SoftLeft,
+            Some(&snapshot),
+            None,
+            &mut dialogue,
+            0,
+        );
+        assert_eq!(
+            actions,
+            vec![ChromeAction::UpgradeAttribute { attribute_index: 1 }]
+        );
+        // Back to the pause menu (a fresh list, selected 0, as `activate`
+        // resets it) and re-open the character screen.
+        flow.handle_input(
+            ChromeInput::SoftRight,
+            Some(&snapshot),
+            None,
+            &mut dialogue,
+            0,
+        );
+        assert!(matches!(&flow.screen, ChromeScreen::List(list) if list.selected == 0));
+        flow.screen = ChromeScreen::Character;
+        assert_eq!(
+            flow.character.selected_attribute_index, 1,
+            "the cursor survived the round trip"
+        );
+    }
+
+    /// Help and About route to the recovered InformationScreen contexts and
+    /// the MENU_1 key returns to the menu.
+    #[test]
+    fn help_and_about_open_the_information_screen() {
+        let mut flow = PlayChrome::new(false);
+        let mut dialogue = crate::hud::DialogueChromeState::default();
+        flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
+        // The recovered `moveNext` refuses a second step while a forward
+        // slide is still running, and only a paint finishes one — so the row
+        // is selected directly here rather than by repeated key presses.
+        // Row 3 of the without-load menu is HELP_24.
+        {
+            let ChromeScreen::MainMenu(menu) = &mut flow.screen else {
+                panic!("the confirm answered into the menu");
+            };
+            menu.selected = 3;
+            assert_eq!(menu.selected_action(), MenuEntryAction::Help);
+        }
+        flow.handle_input(ChromeInput::Fire, None, None, &mut dialogue, 0);
+        assert!(matches!(
+            &flow.screen,
+            ChromeScreen::Information(information)
+                if information.context == information_context::HELP
+        ));
+        assert!(
+            !flow.gameplay_active(),
+            "the information screen never advances the session"
+        );
+        // MENU_1 (right soft) returns to the menu; About sits one row on.
+        flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
+        assert!(matches!(flow.screen, ChromeScreen::MainMenu(_)));
+        {
+            let ChromeScreen::MainMenu(menu) = &mut flow.screen else {
+                panic!("the information screen returned to the menu");
+            };
+            menu.selected = 4;
+            assert_eq!(menu.selected_action(), MenuEntryAction::About);
+        }
+        flow.handle_input(ChromeInput::Fire, None, None, &mut dialogue, 0);
+        assert!(matches!(
+            &flow.screen,
+            ChromeScreen::Information(information)
+                if information.context == information_context::ABOUT
+        ));
     }
 
     fn empty_snapshot() -> stalker_engine::GameSnapshot {

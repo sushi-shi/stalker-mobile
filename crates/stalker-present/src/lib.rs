@@ -6,6 +6,7 @@
 pub mod camera;
 pub mod driver;
 pub mod hud;
+pub mod inventory;
 pub mod level;
 pub mod pack;
 pub mod screens;

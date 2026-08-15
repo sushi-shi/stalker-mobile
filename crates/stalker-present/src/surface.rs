@@ -217,6 +217,24 @@ impl Surface {
         }
     }
 
+    /// `Graphics.drawRect`: the MIDP outline covers `width + 1` by
+    /// `height + 1` pixels (both endpoints inclusive); negative extents draw
+    /// nothing.
+    pub fn draw_rect(&mut self, x: i32, y: i32, width: i32, height: i32) {
+        if width < 0 || height < 0 {
+            return;
+        }
+        let color = self.color;
+        for column in x..=x + width {
+            self.put_opaque(column, y, color);
+            self.put_opaque(column, y + height, color);
+        }
+        for row in y..=y + height {
+            self.put_opaque(x, row, color);
+            self.put_opaque(x + width, row, color);
+        }
+    }
+
     pub fn draw_line(&mut self, x1: i32, y1: i32, x2: i32, y2: i32) {
         let color = self.color;
         let dx = (x2 - x1).abs();

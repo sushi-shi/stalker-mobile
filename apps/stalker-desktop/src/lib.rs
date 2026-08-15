@@ -376,6 +376,11 @@ impl NativePlay {
             ChromeScreen::List(_) => ScreenKind::List,
             ChromeScreen::SoundConfirm => ScreenKind::SoundConfirm,
             ChromeScreen::Settings(_) => ScreenKind::Settings,
+            // Help/About sit over the menu and keep its music playing.
+            ChromeScreen::Information(_) => ScreenKind::Information,
+            // The inventory and character screens are pause-family: silent,
+            // like the list menu they open from.
+            ChromeScreen::Inventory(_) | ChromeScreen::Character => ScreenKind::List,
         }
     }
 
@@ -395,6 +400,9 @@ impl NativePlay {
             ChromeScreen::List(_) => "list",
             ChromeScreen::SoundConfirm => "sound_confirm",
             ChromeScreen::Settings(_) => "settings",
+            ChromeScreen::Information(_) => "information",
+            ChromeScreen::Inventory(_) => "inventory",
+            ChromeScreen::Character => "character",
         }
     }
 
@@ -417,9 +425,13 @@ impl NativePlay {
         wall_now: i64,
     ) -> Result<Vec<PlayHostAction>, DesktopError> {
         let snapshot = self.session.snapshot();
-        let actions =
-            self.flow
-                .handle_input(input, Some(&snapshot), &mut self.hud.dialogue, wall_now);
+        let actions = self.flow.handle_input(
+            input,
+            Some(&snapshot),
+            Some(&self.pack),
+            &mut self.hud.dialogue,
+            wall_now,
+        );
         let mut host_actions = Vec::new();
         for action in actions {
             match action {
@@ -437,6 +449,21 @@ impl NativePlay {
                     self.apply_audio_ops(&ops);
                     host_actions.push(PlayHostAction::PersistSettings { sound, vibration });
                 }
+                // The recovered equipment toggle and attribute upgrade,
+                // applied synchronously to the engine session exactly as the
+                // original key handler calls into GameState.
+                ChromeAction::ActivateItem { raw_item_id } => self
+                    .session
+                    .use_item(raw_item_id)
+                    .map_err(|error| DesktopError(error.to_string()))?,
+                ChromeAction::DeactivateItem { raw_item_id } => self
+                    .session
+                    .deactivate_item(raw_item_id)
+                    .map_err(|error| DesktopError(error.to_string()))?,
+                ChromeAction::UpgradeAttribute { attribute_index } => self
+                    .session
+                    .upgrade_attribute(attribute_index)
+                    .map_err(|error| DesktopError(error.to_string()))?,
                 ChromeAction::Exit => host_actions.push(PlayHostAction::Exit),
             }
         }

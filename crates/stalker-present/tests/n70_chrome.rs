@@ -430,10 +430,10 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
 
     // "Yes" opens the menu; the recovered settings screen sits two rows
     // down and draws its labels with the on/off glyphs right-aligned.
-    chrome.handle_input(ChromeInput::SoftRight, None, &mut dialogue, 10_000);
-    chrome.handle_input(ChromeInput::Right, None, &mut dialogue, 10_000);
+    chrome.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 10_000);
+    chrome.handle_input(ChromeInput::Right, None, None, &mut dialogue, 10_000);
     assert!(chrome
-        .handle_input(ChromeInput::Fire, None, &mut dialogue, 10_000)
+        .handle_input(ChromeInput::Fire, None, None, &mut dialogue, 10_000)
         .is_empty());
     assert!(matches!(chrome.screen, ChromeScreen::Settings(_)));
     let mut settings_frame = surface();
@@ -454,7 +454,7 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
     let on_ink = value_region_ink(&settings_frame);
     assert!(on_ink > 10, "settings value glyph ink: {on_ink}");
     // Toggling the sound row redraws the value glyph (ON -> OFF).
-    let actions = chrome.handle_input(ChromeInput::Fire, None, &mut dialogue, 10_050);
+    let actions = chrome.handle_input(ChromeInput::Fire, None, None, &mut dialogue, 10_050);
     assert_eq!(
         actions,
         vec![stalker_present::screens::ChromeAction::ApplySettings {
@@ -471,8 +471,8 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
         "the toggled value redraws"
     );
     // Toggle back on and leave through the recovered save route.
-    chrome.handle_input(ChromeInput::Fire, None, &mut dialogue, 10_050);
-    let actions = chrome.handle_input(ChromeInput::SoftLeft, None, &mut dialogue, 10_050);
+    chrome.handle_input(ChromeInput::Fire, None, None, &mut dialogue, 10_050);
+    let actions = chrome.handle_input(ChromeInput::SoftLeft, None, None, &mut dialogue, 10_050);
     assert_eq!(
         actions,
         vec![stalker_present::screens::ChromeAction::PersistSettings {
@@ -484,7 +484,7 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
 
     // Fire on "New game" enters the narrative, whose frame draws the
     // CONTENT_FRAME composite and the wrapped intro text.
-    let actions = chrome.handle_input(ChromeInput::Fire, None, &mut dialogue, 10_000);
+    let actions = chrome.handle_input(ChromeInput::Fire, None, None, &mut dialogue, 10_000);
     assert_eq!(
         actions,
         vec![stalker_present::screens::ChromeAction::StartNewGame]
@@ -507,7 +507,7 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
 
     // Skipping with the right soft key sends the recovered dismissal to the
     // engine; the overlay follows the mode, not the key press.
-    let actions = chrome.handle_input(ChromeInput::SoftRight, None, &mut dialogue, 10_200);
+    let actions = chrome.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 10_200);
     assert_eq!(
         actions,
         vec![stalker_present::screens::ChromeAction::Engine(

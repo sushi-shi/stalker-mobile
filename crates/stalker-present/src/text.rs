@@ -189,6 +189,68 @@ pub fn draw_unsigned_integer(
     draw_glyph_run(surface, font, &unsigned_decimal_glyphs(value), x, y, anchor);
 }
 
+/// The glyphs of one ledger slot as the signed indices the drawing layer
+/// consumes (`BitmapFont.copyTextGlyphs`).
+pub fn text_glyphs_signed(table: &TextTable, text_id: usize) -> Vec<i8> {
+    glyphs_signed(table, text_id)
+}
+
+/// `concatGlyphs(byte[], byte[])`.
+pub fn concat_glyphs(left: &[i8], right: &[i8]) -> Vec<i8> {
+    let mut joined = Vec::with_capacity(left.len() + right.len());
+    joined.extend_from_slice(left);
+    joined.extend_from_slice(right);
+    joined
+}
+
+/// `GlyphFormat.DECIMAL_POINT_GLYPH`.
+pub const DECIMAL_POINT_GLYPH: i8 = -1;
+
+/// `tenthsDecimalGlyphs(int)`: "whole point tenth" with the recovered -1
+/// separator sentinel. The single-digit case is written the long way round in
+/// the original — the digit is copied forward and a leading zero written —
+/// producing `0.d`; longer runs only shift the last digit right by one.
+pub fn tenths_decimal_glyphs(tenths: i32) -> Vec<i8> {
+    let digits = unsigned_decimal_glyphs(tenths);
+    let digit_count = digits.len();
+    if digit_count == 1 {
+        vec![0, DECIMAL_POINT_GLYPH, digits[0]]
+    } else {
+        let mut glyphs = Vec::with_capacity(digit_count + 1);
+        glyphs.extend_from_slice(&digits[..digit_count - 1]);
+        glyphs.push(DECIMAL_POINT_GLYPH);
+        glyphs.push(digits[digit_count - 1]);
+        glyphs
+    }
+}
+
+/// `drawGlyphRangeWithDecimalPoint`: [`draw_glyph_run`] with one extra
+/// branch — the decimal-point sentinel is drawn as glyph **63** (the '.'
+/// cell) instead of being treated as an ordinary negative index.
+pub fn draw_glyph_run_with_decimal_point(
+    surface: &mut Surface,
+    font: &FontFace,
+    glyphs: &[i8],
+    mut x: i32,
+    mut y: i32,
+    anchor: i32,
+) {
+    if anchor & 3 != 0 {
+        x += anchor_offset_by_shift(anchor & 3, measure_glyphs_tight(font, glyphs));
+    }
+    if anchor > 3 {
+        y += anchor_offset_by_shift(anchor >> 2, font.height());
+    }
+    for &glyph in glyphs {
+        let index = if glyph == DECIMAL_POINT_GLYPH {
+            63
+        } else {
+            i32::from(glyph)
+        };
+        x += draw_glyph(surface, font, index, x, y);
+    }
+}
+
 /// One wrapped line: `[start_offset, glyph_count]`, exactly as the original
 /// stores `int[]{lineStart, length}` vectors.
 pub type WrappedLine = (i32, i32);

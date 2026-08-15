@@ -39,6 +39,10 @@ pub enum ScreenKind {
     /// `MainMenuWithMusic`, which restarts the track — the ordinary menu
     /// edge already models that.
     Settings,
+    /// The recovered InformationScreen (Help/About). Reached only from the
+    /// main menu, whose music it keeps playing — the recovered route has no
+    /// stop call — and left through the same `MainMenuWithMusic` restart.
+    Information,
 }
 
 /// One operation for a platform sink.
@@ -199,9 +203,13 @@ impl AudioDirector {
                 gain_for_level(NORMAL_LEVEL),
                 ops,
             );
-        } else if previous == Some(ScreenKind::MainMenu) && screen != ScreenKind::Settings {
-            // Opening the settings screen keeps the music: the original only
-            // silences it there through the sound toggle itself.
+        } else if previous == Some(ScreenKind::MainMenu)
+            && screen != ScreenKind::Settings
+            && screen != ScreenKind::Information
+        {
+            // Opening the settings or information screens keeps the music:
+            // the recovered routes carry no stop call, and only the sound
+            // toggle itself silences the track.
             self.stop(ops);
         }
     }

@@ -748,6 +748,27 @@ fn draw_health_and_damage_overlay(
     }
 }
 
+/// `drawHealthAndDamageOverlay(boolean)` with `showDamageFlash == true` —
+/// the equipment screen's call. The damage overlay (and its expiry write)
+/// is skipped entirely; the three-row bar draws at the recovered
+/// EQUIPMENT_BACKGROUND part-6 anchor offset by the HEALTH_OVERLAY measure.
+pub fn draw_equipment_health_bar(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    gameplay: &GameplayState,
+) {
+    surface.set_clip(0, 0, WIDTH, HEIGHT);
+    let maximum = gameplay.player.maximum_health.max(1);
+    let bar_width = (55 * gameplay.player.current_health) / maximum;
+    let anchor = composite_part_bounds(pack, composite_id::EQUIPMENT_BACKGROUND, 6, 0);
+    let bar_x = anchor[0] + composite_width(pack, composite_id::HEALTH_OVERLAY);
+    let bar_y = (anchor[1] + (composite_height(pack, composite_id::HEALTH_OVERLAY) / 2)) - 1;
+    for row in 0..3 {
+        surface.set_color(if row == 1 { 15_704_963 } else { 9_251_614 });
+        surface.fill_rect(bar_x, bar_y + row, bar_width, 1);
+    }
+}
+
 /// `drawRadiationBar()`.
 fn draw_radiation_bar(surface: &mut Surface, pack: &ChromePack, gameplay: &GameplayState) {
     let icon_x = composite_part_bounds(pack, composite_id::RADIATION_BAR, 0, 0)[0];

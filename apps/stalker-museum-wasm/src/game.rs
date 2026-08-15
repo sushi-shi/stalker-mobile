@@ -136,6 +136,12 @@ impl crate::App {
                 stalker_present::screens::ChromeScreen::List(_) => ScreenKind::List,
                 stalker_present::screens::ChromeScreen::SoundConfirm => ScreenKind::SoundConfirm,
                 stalker_present::screens::ChromeScreen::Settings(_) => ScreenKind::Settings,
+                // Help/About sit over the menu and keep its music playing.
+                stalker_present::screens::ChromeScreen::Information(_) => ScreenKind::Information,
+                // The inventory and character screens are pause-family:
+                // silent, like the list menu they open from.
+                stalker_present::screens::ChromeScreen::Inventory(_)
+                | stalker_present::screens::ChromeScreen::Character => ScreenKind::List,
             };
             let mut audio = game.audio.borrow_mut();
             audio.director.observe_screen(screen, &mut audio_ops);
@@ -406,12 +412,19 @@ impl ModernGame {
             return Ok(r#"{"handled":false,"action":"none"}"#.to_owned());
         }
         let ChromeContext {
+            pack,
             hud,
             flow,
             wall_now_ms,
             ..
         } = &mut *chrome;
-        let actions = flow.handle_input(input, Some(&snapshot), &mut hud.dialogue, *wall_now_ms);
+        let actions = flow.handle_input(
+            input,
+            Some(&snapshot),
+            Some(pack),
+            &mut hud.dialogue,
+            *wall_now_ms,
+        );
         let mut page_action = "none".to_owned();
         let mut reset = false;
         let mut settings_change: Option<(bool, bool, bool)> = None;
@@ -433,6 +446,31 @@ impl ModernGame {
                         i8::from(sound),
                         i8::from(vibration)
                     );
+                }
+                // The recovered equipment toggle and attribute upgrade,
+                // applied synchronously to the engine session exactly as
+                // the original key handler calls into GameState.
+                ChromeAction::ActivateItem { raw_item_id } => {
+                    if let Err(error) = self.session.borrow_mut().use_item(raw_item_id) {
+                        web_sys::console::error_1(&JsValue::from_str(&format!(
+                            "activate item failed: {error}"
+                        )));
+                    }
+                }
+                ChromeAction::DeactivateItem { raw_item_id } => {
+                    if let Err(error) = self.session.borrow_mut().deactivate_item(raw_item_id) {
+                        web_sys::console::error_1(&JsValue::from_str(&format!(
+                            "deactivate item failed: {error}"
+                        )));
+                    }
+                }
+                ChromeAction::UpgradeAttribute { attribute_index } => {
+                    if let Err(error) = self.session.borrow_mut().upgrade_attribute(attribute_index)
+                    {
+                        web_sys::console::error_1(&JsValue::from_str(&format!(
+                            "attribute upgrade failed: {error}"
+                        )));
+                    }
                 }
                 ChromeAction::Exit => page_action = "exit".to_owned(),
             }
@@ -483,8 +521,21 @@ impl ModernGame {
             stalker_present::screens::ChromeScreen::List(_) => "list",
             stalker_present::screens::ChromeScreen::SoundConfirm => "sound_confirm",
             stalker_present::screens::ChromeScreen::Settings(_) => "settings",
+            stalker_present::screens::ChromeScreen::Information(_) => "information",
+            stalker_present::screens::ChromeScreen::Inventory(_) => "inventory",
+            stalker_present::screens::ChromeScreen::Character => "character",
         }
         .to_owned()
+    }
+
+    /// Grants an item through the recovered `addInventoryItem` rules — the
+    /// state-changing hook the browser play test uses to seed the equipment
+    /// screen with something equippable.
+    pub fn give_item(&self, raw_item_id: i16) -> Result<(), JsValue> {
+        self.session
+            .borrow_mut()
+            .give_item(raw_item_id)
+            .map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
     /// Jumps the chrome flow straight into gameplay (the archival page's

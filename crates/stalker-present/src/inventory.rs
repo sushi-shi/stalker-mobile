@@ -1,0 +1,1015 @@
+//! The recovered inventory (equipment) and character screens.
+//!
+//! Ported draw-for-draw from the reviewed named Java (`InventoryController`,
+//! `EquipmentScreen`, `CharacterScreen`, `ItemCarousel`,
+//! `ScrollableTextScreen`) with N70 bytecode as authority and the strict
+//! transliteration (`transliteration/crates/stalker-game-xlat/src/
+//! inventory_screens.rs`, `item_carousel.rs`, `scrollable_text.rs`) as the
+//! behavioral reference. The engine remains the single gameplay owner: the
+//! screens read the public snapshot (`inventory_order`, equipped slots,
+//! attribute counts) and route the equip toggle and attribute upgrade back
+//! through [`crate::screens::ChromeAction`]s.
+//!
+//! Scope: the pause-menu Equipment (context 3) and Character (context 5)
+//! screens. The transfer and trade screens remain engine shop modes and are
+//! not chrome; their carousel contexts are therefore not constructed here.
+//!
+//! Known divergences (documented, not hidden):
+//! - Where the original would throw mid-paint (`drawCompositeSprite(-2)` on
+//!   an unmapped item sprite, indexing an empty inventory), the port skips
+//!   the draw instead. Both cases are unreachable with recovered content:
+//!   every grantable item id maps, and slot 0 holds the unremovable pistol.
+//! - The equip toggle's carousel re-activation (`activate((byte) 1)`) runs
+//!   at the next chrome entry (input or paint) instead of synchronously
+//!   inside the key handler; no paint can occur in between, so the pixels
+//!   cannot differ.
+
+use stalker_engine::items::item_weight_tenths;
+use stalker_engine::{GameSnapshot, GameplayState};
+
+use crate::hud;
+use crate::pack::ChromePack;
+use crate::sprites::{
+    composite_height, composite_id, composite_part_bounds, composite_part_x, composite_part_y,
+    composite_width, draw_composite, draw_sprite_run, number_sprite_ids, sprite_id,
+    sprite_run_anchor,
+};
+use crate::surface::Surface;
+use crate::text::{
+    concat_glyphs, draw_glyph_run, draw_glyph_run_with_decimal_point, draw_text, draw_wrapped_text,
+    tenths_decimal_glyphs, text_glyphs_signed, unsigned_decimal_glyphs, wrap_text,
+};
+use crate::{FAITHFUL_LOGICAL_HEIGHT as HEIGHT_U32, FAITHFUL_LOGICAL_WIDTH as WIDTH_U32};
+
+const WIDTH: i32 = WIDTH_U32 as i32;
+const HEIGHT: i32 = HEIGHT_U32 as i32;
+
+/// `CarouselContext.EQUIPMENT` — the one carousel context the chrome
+/// constructs. The static's boot value is 0 (no context), which is what
+/// [`crate::screens::PlayChrome`] seeds its owned copy with.
+pub const CAROUSEL_CONTEXT_EQUIPMENT: i32 = 1;
+
+/// `graphics.setColor(1106120)` — the unequipped selection outline.
+pub const SELECTION_OUTLINE_COLOR: u32 = 1_106_120;
+
+/// `graphics.setColor(15637809)` — the equipped selection outline, the same
+/// amber the framed chrome uses.
+pub const EQUIPPED_OUTLINE_COLOR: u32 = 15_637_809;
+
+/// `EquipmentSlot.COUNT` and the panel's anchor pair count.
+const EQUIPMENT_SLOT_COUNT: usize = 7;
+const PANEL_ANCHOR_COUNT: usize = 14;
+
+/// `itemSpriteId(ItemType)`: item raw id -> composite sprite id. An item
+/// with no match (and `UNRESOLVED_105` explicitly) maps to `SpriteId.MISSING`
+/// (-2).
+pub fn item_sprite_id(raw_item_id: i16) -> i32 {
+    match raw_item_id {
+        101 => 73, // FIELD_FIRST_AID_KIT
+        102 => 74, // MILITARY_FIRST_AID_KIT
+        103 => 65, // ANTI_RADIATION_COMPLEX
+        104 => 58, // UNRESOLVED_104
+        105 => -2, // UNRESOLVED_105 -> MISSING
+        106 => 57, // UNRESOLVED_106
+        107 => 54, // AKS_74U_MAGAZINE
+        108 => 55, // GROZA_OC_14_MAGAZINE
+        109 => 56, // ENFIELD_L85S_MAGAZINE
+        110 => 61, // LEATHER_JACKET
+        111 => 63, // CHAIN_ARMOR_JACKET
+        112 => 64, // MERCENARY_OVERALLS
+        113 => 62, // SEVA_FLAK_JACKET
+        114 => 59, // STALKER_OVERALLS
+        115 => 60, // ECOLOGIST_SSP_99
+        116 => 53, // FORT_12_PISTOL
+        117 => 50, // AK_47
+        118 => 51, // GROZA_OC_14
+        119 => 52, // ENFIELD_L85S
+        120 => 71, // JELLYFISH
+        121 => 67, // FIREBALL
+        122 => 70, // CRYSTAL
+        123 => 69, // FLASH
+        124 => 68, // MOONLIGHT
+        125 => 66, // BATTERY
+        126 => 72, // HOLLOW
+        _ => -2,
+    }
+}
+
+/// `EquipmentScreen.itemDescriptionTextId(short)`: a bare offset from the
+/// first item record (`FIELD_FIRST_AID_SET_311`) with no range check.
+pub fn item_description_text_id(raw_item_id: i16) -> i32 {
+    311 + (i32::from(raw_item_id) - 101)
+}
+
+/// `ResourceManager.compositeWidth(itemSpriteId(short))` — the width lookup
+/// every carousel movement performs, including the recovered 35-pixel
+/// fallback for the MISSING sentinel.
+fn item_width(pack: &ChromePack, raw_item_id: i16) -> i32 {
+    let sprite = item_sprite_id(raw_item_id);
+    if sprite < 0 {
+        return 35;
+    }
+    composite_width(pack, sprite)
+}
+
+fn item_height(pack: &ChromePack, raw_item_id: i16) -> i32 {
+    let sprite = item_sprite_id(raw_item_id);
+    if sprite < 0 {
+        // The original's compositeHeight(-2) throws; unreachable with
+        // recovered content, measured as zero here.
+        return 0;
+    }
+    composite_height(pack, sprite)
+}
+
+fn draw_item(surface: &mut Surface, pack: &ChromePack, raw_item_id: i16, x: i32, y: i32) {
+    let sprite = item_sprite_id(raw_item_id);
+    if sprite < 0 {
+        // The original's drawCompositeSprite(-2) throws mid-paint;
+        // unreachable with recovered content, skipped here.
+        return;
+    }
+    draw_composite(surface, pack, sprite, x, y);
+}
+
+/// `GameState.isItemEquipped(short)` over the snapshot's equipped slots.
+pub fn is_item_equipped(gameplay: &GameplayState, raw_item_id: i16) -> bool {
+    gameplay
+        .player
+        .equipped_item_ids_by_slot
+        .contains(&raw_item_id)
+}
+
+/// The steady-state `GameState.currentCarryWeightTenths`: the sum of the
+/// carried list's recovered weights (quest slots and money never stay in the
+/// inventory), matching the engine's derived single owner.
+pub fn carried_weight_tenths(gameplay: &GameplayState) -> i32 {
+    gameplay
+        .inventory_order
+        .iter()
+        .map(|&raw| item_weight_tenths(raw))
+        .sum()
+}
+
+// ---------------------------------------------------------------------------
+// `ScrollableTextScreen` — the item-description panel (equipment-reachable
+// subset: the header id stays -1 and `attributeValues` is never set on N70,
+// so the header and attribute rows contribute nothing).
+// ---------------------------------------------------------------------------
+
+/// The description panel's geometry, body selector, and the three
+/// `ScrollableTextScreen` class statics (auto-scroll offset and clocks). The
+/// statics have exactly one owner here because the equipment screen is the
+/// only ported caller; a future exchange-screen port must share this state,
+/// not duplicate it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DescriptionPanel {
+    header_left_x: i32,
+    header_right_x: i32,
+    header_top_y: i32,
+    content_left_x: i32,
+    content_top_y: i32,
+    content_width: i32,
+    content_height: i32,
+    content_bottom_y: i32,
+    /// `textYOffset` — never assigned on the equipment path.
+    text_y_offset: i32,
+    /// `wrappedLineCountScratch` — only `renderWrappedBytes` writes it, and
+    /// the equipment path never reaches that method.
+    wrapped_line_count_scratch: i32,
+    line_height: i32,
+    body_text_height: i32,
+    pub body_text_id: i32,
+    scroll_offset_pixels: i32,
+    scroll_cycle_started_at_millis: i64,
+    last_auto_scroll_elapsed_millis: i32,
+}
+
+impl DescriptionPanel {
+    /// `initialize()` — clears the content selectors and nothing else.
+    fn initialize(&mut self) {
+        self.body_text_id = -1;
+    }
+
+    /// `setHeaderBounds(int, int, int)`.
+    fn set_header_bounds(&mut self, left_x: i32, right_x: i32, top_y: i32) {
+        self.header_left_x = left_x;
+        self.header_right_x = right_x;
+        self.header_top_y = top_y;
+    }
+
+    /// `setContentBounds(int, int, int, int)`.
+    fn set_content_bounds(&mut self, left_x: i32, top_y: i32, width: i32, height: i32) {
+        self.content_left_x = left_x;
+        self.content_top_y = top_y;
+        self.content_width = width;
+        self.content_height = height;
+        self.content_bottom_y = height + top_y;
+    }
+
+    /// `resetAutoScroll()`.
+    fn reset_auto_scroll(&mut self, wall_now: i64) {
+        self.scroll_offset_pixels = 0;
+        self.scroll_cycle_started_at_millis = wall_now;
+        self.last_auto_scroll_elapsed_millis = 0;
+    }
+
+    /// `render(Graphics)`: header first (its height is the content top; -1
+    /// on this path), no attribute rows (never set on N70), the wrapped body
+    /// left-aligned inside the content clip, then the auto-scroll step that
+    /// belongs to the *next* paint — 3 s delay, one quarter line every
+    /// 200 ms, reset once the body has scrolled past half the panel.
+    fn render(&mut self, surface: &mut Surface, pack: &ChromePack, wall_now: i64) {
+        self.content_top_y = self.header_top_y;
+        self.content_height = self.content_bottom_y - self.content_top_y;
+        let attribute_height = 0;
+        if self.body_text_id == -1 {
+            self.body_text_height = 0;
+        } else {
+            let font1 = pack.font(1);
+            let lines = wrap_text(
+                &pack.data.text,
+                font1,
+                self.body_text_id.max(0) as usize,
+                self.content_width,
+            );
+            self.line_height = font1.height();
+            surface.set_clip(
+                self.content_left_x,
+                self.content_top_y,
+                self.content_width,
+                self.content_height,
+            );
+            draw_wrapped_text(
+                surface,
+                &pack.data.text,
+                font1,
+                self.body_text_id.max(0) as usize,
+                self.content_left_x,
+                (self.content_top_y + attribute_height)
+                    + (self.wrapped_line_count_scratch * self.line_height)
+                    + self.text_y_offset
+                    - self.scroll_offset_pixels,
+                0,
+                &lines,
+                0,
+                -1,
+            );
+            self.body_text_height = self.line_height * lines.len() as i32;
+        }
+        if self.body_text_height >= self.content_height {
+            let elapsed = (wall_now - self.scroll_cycle_started_at_millis) as i32;
+            if elapsed >= 3_000 && elapsed - self.last_auto_scroll_elapsed_millis >= 200 {
+                self.last_auto_scroll_elapsed_millis = elapsed;
+                self.scroll_offset_pixels += self.line_height / 4;
+                if (attribute_height - self.scroll_offset_pixels) + self.body_text_height
+                    < attribute_height + self.content_height / 2
+                {
+                    self.reset_auto_scroll(wall_now);
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `ItemCarousel` — the equipment strip.
+// ---------------------------------------------------------------------------
+
+/// The strip's geometry and scroll state (`ItemCarousel`'s instance fields)
+/// plus the player-side statics its equipment context owns
+/// (`playerSelectedIndex`, `playerItemCount` — reset by every activation,
+/// so per-open storage is faithful).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ItemCarouselChrome {
+    bounds_x: i32,
+    bounds_y: i32,
+    visible_width: i32,
+    visible_height: i32,
+    selected_item_offset_x: i32,
+    scroll_offset_x: i32,
+    content_width: i32,
+    equipment_slot_x: [i32; PANEL_ANCHOR_COUNT],
+    equipment_slot_y: [i32; PANEL_ANCHOR_COUNT],
+    player_item_count: i32,
+    /// `ItemCarousel.playerSelectedIndex`.
+    pub selected_index: i32,
+}
+
+/// A carousel arrow direction (`ScreenAction.LEFT` / `RIGHT` forwarded as
+/// the literals 2 and 5 by the recovered equipment handler).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CarouselDirection {
+    Left,
+    Right,
+}
+
+// ---------------------------------------------------------------------------
+// `EquipmentScreen` (pause-menu Inventory row, controller context 3).
+// ---------------------------------------------------------------------------
+
+/// What one equipment key press asks the flow to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EquipmentOutcome {
+    None,
+    /// `showScreen(listMenuScreen, PAUSE_MENU)`.
+    BackToPauseMenu,
+    /// `GameState.activateInventoryItem(selected)` — the host applies it to
+    /// the engine, then the carousel re-activates.
+    ActivateItem(i16),
+    /// `GameState.deactivateInventoryItem(selected)`.
+    DeactivateItem(i16),
+}
+
+/// The recovered equipment screen: the strip, the description panel, and the
+/// slot-anchor panel drawing.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EquipmentChrome {
+    pub carousel: ItemCarouselChrome,
+    pub description: DescriptionPanel,
+    /// The pending `playerItemsCarousel.activate((byte) 1)` after an equip
+    /// toggle; consumed at the next chrome entry with the fresh snapshot.
+    pending_reactivate: bool,
+}
+
+impl EquipmentChrome {
+    /// `EquipmentScreen.activate(byte)` over `initializeSharedWidgets`'s
+    /// strip bounds (INVENTORY_PANEL parts 14/15, two pixels added to the
+    /// top).
+    pub fn open(pack: &ChromePack, gameplay: &GameplayState, wall_now: i64) -> Self {
+        let strip_x = composite_part_x(pack, composite_id::INVENTORY_PANEL, 14);
+        let strip_y = composite_part_y(pack, composite_id::INVENTORY_PANEL, 14);
+        let mut chrome = Self {
+            carousel: ItemCarouselChrome {
+                bounds_x: strip_x,
+                bounds_y: strip_y + 2,
+                visible_width: composite_part_x(pack, composite_id::INVENTORY_PANEL, 15) - strip_x,
+                visible_height: composite_part_y(pack, composite_id::INVENTORY_PANEL, 15) - strip_y,
+                ..ItemCarouselChrome::default()
+            },
+            description: DescriptionPanel::default(),
+            pending_reactivate: false,
+        };
+        chrome.activate(pack, gameplay, wall_now);
+        chrome
+    }
+
+    /// `EquipmentScreen.activate(byte)` + `ItemCarousel.activate(EQUIPMENT)`.
+    fn activate(&mut self, pack: &ChromePack, gameplay: &GameplayState, wall_now: i64) {
+        self.description.initialize();
+        let panel = composite_id::EQUIPMENT_SLOT_PANEL;
+        let header_left = composite_part_x(pack, panel, 15);
+        let header_right = composite_part_x(pack, panel, 16);
+        let header_top = composite_part_y(pack, panel, 15);
+        let content_bottom = composite_part_y(pack, panel, 18);
+        self.description
+            .set_header_bounds(header_left, header_right, header_top);
+        let content_left = composite_part_x(pack, panel, 17);
+        self.description.set_content_bounds(
+            content_left,
+            header_top,
+            composite_part_x(pack, panel, 18) - content_left,
+            content_bottom - header_top,
+        );
+        // `ItemCarousel.activate((byte) 1)`.
+        self.description.reset_auto_scroll(wall_now);
+        self.carousel.scroll_offset_x = 0;
+        self.carousel.selected_item_offset_x = 0;
+        self.carousel.content_width = 0;
+        for anchor in 0..PANEL_ANCHOR_COUNT {
+            self.carousel.equipment_slot_x[anchor] = composite_part_x(pack, panel, anchor as i32);
+            self.carousel.equipment_slot_y[anchor] = composite_part_y(pack, panel, anchor as i32);
+        }
+        self.carousel.selected_index = 0;
+        self.carousel.player_item_count = 0;
+        for &raw in &gameplay.inventory_order {
+            self.carousel.player_item_count += 1;
+            self.carousel.content_width += item_width(pack, raw);
+        }
+    }
+
+    /// Runs the latched post-toggle re-activation against the fresh
+    /// snapshot. Call at every chrome entry (input and paint) before
+    /// reading the carousel.
+    fn ensure_activation(&mut self, pack: &ChromePack, gameplay: &GameplayState, wall_now: i64) {
+        if self.pending_reactivate {
+            self.pending_reactivate = false;
+            self.activate(pack, gameplay, wall_now);
+        }
+    }
+
+    /// `GameState.inventoryItemIds[ItemCarousel.playerSelectedIndex]`. The
+    /// original indexes the fixed 100-slot array unchecked; the engine's
+    /// live list is exactly the populated prefix, so an out-of-range read is
+    /// unreachable and answers 0 (no item) instead of throwing.
+    pub fn selected_item(&self, gameplay: &GameplayState) -> i16 {
+        gameplay
+            .inventory_order
+            .get(self.carousel.selected_index.max(0) as usize)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// `EquipmentScreen.keyPressed(int)`. `carousel_context` is the
+    /// flow-owned `ItemCarousel.context` static: a key arriving before the
+    /// first paint finds it at a non-equipment value and stores nothing,
+    /// exactly as the recovered static behaves.
+    pub fn key_pressed(
+        &mut self,
+        input: crate::screens::ChromeInput,
+        gameplay: &GameplayState,
+        pack: &ChromePack,
+        wall_now: i64,
+        carousel_context: i32,
+    ) -> EquipmentOutcome {
+        use crate::screens::ChromeInput;
+        self.ensure_activation(pack, gameplay, wall_now);
+        match input {
+            ChromeInput::Left => {
+                self.carousel_key(
+                    CarouselDirection::Left,
+                    gameplay,
+                    pack,
+                    wall_now,
+                    carousel_context,
+                );
+                EquipmentOutcome::None
+            }
+            ChromeInput::Right => {
+                self.carousel_key(
+                    CarouselDirection::Right,
+                    gameplay,
+                    pack,
+                    wall_now,
+                    carousel_context,
+                );
+                EquipmentOutcome::None
+            }
+            ChromeInput::SoftRight => EquipmentOutcome::BackToPauseMenu,
+            ChromeInput::SoftLeft | ChromeInput::Fire => {
+                let selected = self.selected_item(gameplay);
+                // `playerItemsCarousel.activate((byte) 1)` follows the
+                // toggle; latched for the next entry with the fresh state.
+                self.pending_reactivate = true;
+                if is_item_equipped(gameplay, selected) {
+                    EquipmentOutcome::DeactivateItem(selected)
+                } else {
+                    EquipmentOutcome::ActivateItem(selected)
+                }
+            }
+            _ => EquipmentOutcome::None,
+        }
+    }
+
+    /// `ItemCarousel.keyPressed(int)`, LEFT/RIGHT arms of the player pair.
+    /// The original's locals are named backwards (`itemCount` holds the
+    /// cursor); named here for what they hold. The write-back is gated on
+    /// the context static, preserving the stale-context quirk.
+    fn carousel_key(
+        &mut self,
+        direction: CarouselDirection,
+        gameplay: &GameplayState,
+        pack: &ChromePack,
+        wall_now: i64,
+        carousel_context: i32,
+    ) {
+        self.description.reset_auto_scroll(wall_now);
+        // Contexts 1/3/5 bind the player pair; the chrome constructs only
+        // the equipment context, and the boot value 0 takes the default
+        // branch (cursor and count both zero, no write-back).
+        let player_pair = matches!(carousel_context, 1 | 3 | 5);
+        let (mut cursor, count) = if player_pair {
+            (
+                self.carousel.selected_index,
+                self.carousel.player_item_count,
+            )
+        } else {
+            (0, 0)
+        };
+        let items = &gameplay.inventory_order;
+        let width_of = |index: i32| -> i32 {
+            items
+                .get(index.max(0) as usize)
+                .map(|&raw| item_width(pack, raw))
+                .unwrap_or(0)
+        };
+        match direction {
+            CarouselDirection::Left => {
+                cursor -= 1;
+                if cursor >= 0 {
+                    self.carousel.selected_item_offset_x -= width_of(cursor);
+                    if -self.carousel.scroll_offset_x > self.carousel.selected_item_offset_x {
+                        self.carousel.scroll_offset_x = -self.carousel.selected_item_offset_x;
+                    }
+                } else {
+                    cursor = count - 1;
+                    // Only when there is more than one item: a single-item
+                    // strip keeps its stale scroll position.
+                    if count - 1 > 0 {
+                        self.carousel.selected_item_offset_x =
+                            self.carousel.content_width - width_of(count - 1);
+                        self.carousel.scroll_offset_x =
+                            if self.carousel.content_width < self.carousel.visible_width {
+                                0
+                            } else {
+                                self.carousel.visible_width - self.carousel.content_width
+                            };
+                    }
+                }
+            }
+            CarouselDirection::Right => {
+                // The original bounds this lookup by the fixed array length,
+                // not the live count; the engine's list is exactly the live
+                // prefix, so the two bounds coincide.
+                if cursor < items.len() as i32 {
+                    self.carousel.selected_item_offset_x += width_of(cursor);
+                }
+                cursor += 1;
+                if cursor >= count {
+                    cursor = 0;
+                    self.carousel.scroll_offset_x = 0;
+                    self.carousel.selected_item_offset_x = 0;
+                } else if cursor < items.len() as i32
+                    && (-self.carousel.scroll_offset_x + self.carousel.visible_width)
+                        < self.carousel.selected_item_offset_x + width_of(cursor)
+                {
+                    self.carousel.scroll_offset_x = (-self.carousel.selected_item_offset_x
+                        - width_of(cursor))
+                        + self.carousel.visible_width;
+                }
+            }
+        }
+        if player_pair {
+            self.carousel.selected_index = cursor;
+            self.carousel.player_item_count = count;
+        }
+    }
+
+    /// `InventoryController.render` (the black clear) +
+    /// `EquipmentScreen.render(Graphics)`, draw for draw.
+    pub fn render(
+        &mut self,
+        surface: &mut Surface,
+        pack: &ChromePack,
+        snapshot: &GameSnapshot,
+        wall_now: i64,
+        carousel_context: &mut i32,
+    ) {
+        surface.reset_clip();
+        surface.set_color(0);
+        surface.fill_rect(0, 0, WIDTH, HEIGHT);
+        let Some(gameplay) = snapshot.gameplay.as_ref() else {
+            return;
+        };
+        self.ensure_activation(pack, gameplay, wall_now);
+        draw_composite(surface, pack, composite_id::EQUIPMENT_BACKGROUND, 0, 0);
+        surface.set_clip(0, 0, WIDTH, HEIGHT);
+        hud::draw_soft_keys(surface, pack, gameplay, 0, 1, 6, true);
+        for chrome in [77, 79] {
+            draw_composite(surface, pack, chrome, 0, 0);
+        }
+
+        let panel = composite_id::EQUIPMENT_SLOT_PANEL;
+        let font1 = pack.font(1);
+        let table = &pack.data.text;
+        // Carried / maximum weight: "current<65>max<64>" with the recovered
+        // decimal-point run, font 1, anchor 5.
+        let weight_glyphs = concat_glyphs(
+            &concat_glyphs(
+                &tenths_decimal_glyphs(carried_weight_tenths(gameplay)),
+                &text_glyphs_signed(table, 65),
+            ),
+            &concat_glyphs(
+                &unsigned_decimal_glyphs(gameplay.player.maximum_carry_weight_tenths / 10),
+                &text_glyphs_signed(table, 64),
+            ),
+        );
+        draw_glyph_run_with_decimal_point(
+            surface,
+            font1,
+            &weight_glyphs,
+            composite_part_x(pack, panel, 20),
+            composite_part_y(pack, panel, 20),
+            5,
+        );
+        // The selected item's own weight.
+        let selected = self.selected_item(gameplay);
+        let item_weight_glyphs = concat_glyphs(
+            &tenths_decimal_glyphs(item_weight_tenths(selected)),
+            &text_glyphs_signed(table, 64),
+        );
+        draw_glyph_run_with_decimal_point(
+            surface,
+            font1,
+            &item_weight_glyphs,
+            composite_part_x(pack, panel, 19),
+            composite_part_y(pack, panel, 19),
+            5,
+        );
+        // Money as the amber sprite run, unit glyph in the trailing slot.
+        let mut money = number_sprite_ids(snapshot.money, false);
+        let last = money.len() - 1;
+        money[last] = sprite_id::MONEY_UNIT_GLYPH as i16;
+        draw_sprite_run(
+            surface,
+            pack,
+            &money,
+            composite_part_x(pack, panel, 21),
+            composite_part_y(pack, panel, 21),
+            sprite_run_anchor::HORIZONTAL_CENTER,
+        );
+
+        hud::draw_equipment_health_bar(surface, pack, gameplay);
+
+        // Text 373 is TAKE OFF's counterpart: the pistol is the one equipped
+        // item whose prompt stays on the "equip" wording, because
+        // `deactivateInventoryItem` refuses to unequip it.
+        let prompt = if !is_item_equipped(gameplay, selected) || selected == 116 {
+            373
+        } else {
+            374
+        };
+        hud::draw_soft_keys(surface, pack, gameplay, 1, 0, prompt, true);
+
+        self.description.body_text_id = item_description_text_id(selected);
+        self.description.render(surface, pack, wall_now);
+
+        // `ItemCarousel.context = CarouselContext.EQUIPMENT`, then the strip
+        // and its selection outline.
+        *carousel_context = CAROUSEL_CONTEXT_EQUIPMENT;
+        self.render_carousel(surface, pack, gameplay);
+        self.draw_selection_outline(surface, pack, gameplay);
+        surface.reset_clip();
+    }
+
+    /// `ItemCarousel.render(Graphics)` + `drawItems` (EQUIPMENT arm) +
+    /// `drawEquippedItems`.
+    fn render_carousel(&self, surface: &mut Surface, pack: &ChromePack, gameplay: &GameplayState) {
+        let carousel = &self.carousel;
+        surface.set_clip(
+            carousel.bounds_x,
+            carousel.bounds_y,
+            carousel.visible_width,
+            carousel.visible_height,
+        );
+        // drawEquippedItems: even anchors are positions; odd anchors are the
+        // opposite corner the outline measures against.
+        surface.set_clip(0, 0, WIDTH, HEIGHT);
+        for slot in 0..EQUIPMENT_SLOT_COUNT {
+            let equipped = gameplay.player.equipped_item_ids_by_slot[slot];
+            if equipped != -1 {
+                draw_item(
+                    surface,
+                    pack,
+                    equipped,
+                    carousel.equipment_slot_x[slot * 2],
+                    carousel.equipment_slot_y[slot * 2],
+                );
+            }
+        }
+        surface.set_clip(carousel.bounds_x, 0, WIDTH, HEIGHT);
+        // The strip's do-loop draws slot 0 unconditionally in the original;
+        // an empty inventory cannot occur (slot 0 holds the unremovable
+        // pistol) and is skipped here instead of throwing.
+        let items = &gameplay.inventory_order;
+        if items.is_empty() {
+            return;
+        }
+        let mut item_index = 0usize;
+        let mut horizontal_offset = 0i32;
+        loop {
+            let raw = items[item_index];
+            draw_item(
+                surface,
+                pack,
+                raw,
+                (carousel.bounds_x + horizontal_offset) + carousel.scroll_offset_x,
+                carousel.bounds_y,
+            );
+            horizontal_offset += item_width(pack, raw);
+            item_index += 1;
+            if !(item_index < carousel.player_item_count.max(0) as usize
+                && horizontal_offset + carousel.scroll_offset_x < carousel.visible_width)
+                || item_index >= items.len()
+            {
+                return;
+            }
+        }
+    }
+
+    /// `drawSelectionOutline(Graphics)` (equipment context) +
+    /// `drawEquippedItemOutline`.
+    fn draw_selection_outline(
+        &self,
+        surface: &mut Surface,
+        pack: &ChromePack,
+        gameplay: &GameplayState,
+    ) {
+        let carousel = &self.carousel;
+        let selected_item = self.selected_item(gameplay);
+        let mut outline_color = SELECTION_OUTLINE_COLOR;
+        if is_item_equipped(gameplay, selected_item) {
+            outline_color = EQUIPPED_OUTLINE_COLOR;
+            // drawEquippedItemOutline: every slot holding the selected item.
+            surface.set_clip(0, 0, WIDTH, HEIGHT);
+            surface.set_color(EQUIPPED_OUTLINE_COLOR);
+            for slot in 0..EQUIPMENT_SLOT_COUNT {
+                if selected_item == gameplay.player.equipped_item_ids_by_slot[slot] {
+                    let slot_left = carousel.equipment_slot_x[slot * 2];
+                    let slot_top = carousel.equipment_slot_y[slot * 2];
+                    surface.draw_rect(
+                        slot_left,
+                        slot_top,
+                        carousel.equipment_slot_x[slot * 2 + 1] - slot_left,
+                        carousel.equipment_slot_y[slot * 2 + 1] - slot_top,
+                    );
+                }
+            }
+        }
+        surface.set_color(outline_color);
+        let outline_width = item_width(pack, selected_item);
+        let outline_height = item_height(pack, selected_item)
+            .min(composite_height(pack, composite_id::ITEM_SELECTION_OUTLINE) - 10);
+        surface.set_clip(carousel.bounds_x, 0, WIDTH, HEIGHT);
+        surface.draw_rect(
+            (carousel.bounds_x + carousel.selected_item_offset_x) + carousel.scroll_offset_x,
+            carousel.bounds_y,
+            outline_width,
+            outline_height,
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `CharacterScreen` (pause-menu Character row, controller context 5).
+// ---------------------------------------------------------------------------
+
+/// What one character key press asks the flow to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CharacterOutcome {
+    None,
+    /// `showScreen(listMenuScreen, PAUSE_MENU)`.
+    BackToPauseMenu,
+    /// `GameState.upgradeAttribute(selected)` — the host applies it.
+    UpgradeAttribute(i8),
+}
+
+/// The recovered stats screen. The cursor is the one piece of state Java
+/// keeps on the screen instance across activations (`activate` is
+/// `return true;`), so [`crate::screens::PlayChrome`] owns this across
+/// opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CharacterChrome {
+    /// Three upgradable attributes, indices 0..=2.
+    pub selected_attribute_index: i8,
+}
+
+impl CharacterChrome {
+    /// `CharacterScreen.keyPressed(int)`. The wraps are asymmetric in the
+    /// original: up tests `== -1`, down tests `> 2`.
+    pub fn key_pressed(&mut self, input: crate::screens::ChromeInput) -> CharacterOutcome {
+        use crate::screens::ChromeInput;
+        match input {
+            ChromeInput::Up => {
+                self.selected_attribute_index = self.selected_attribute_index.wrapping_sub(1);
+                if self.selected_attribute_index == -1 {
+                    self.selected_attribute_index = 2;
+                }
+                CharacterOutcome::None
+            }
+            ChromeInput::Down => {
+                self.selected_attribute_index = self.selected_attribute_index.wrapping_add(1);
+                if self.selected_attribute_index > 2 {
+                    self.selected_attribute_index = 0;
+                }
+                CharacterOutcome::None
+            }
+            ChromeInput::SoftRight => CharacterOutcome::BackToPauseMenu,
+            ChromeInput::SoftLeft => {
+                CharacterOutcome::UpgradeAttribute(self.selected_attribute_index)
+            }
+            _ => CharacterOutcome::None,
+        }
+    }
+
+    /// `InventoryController.render` (the black clear) +
+    /// `CharacterScreen.render(Graphics)`, draw for draw.
+    pub fn render(&self, surface: &mut Surface, pack: &ChromePack, snapshot: &GameSnapshot) {
+        surface.reset_clip();
+        surface.set_color(0);
+        surface.fill_rect(0, 0, WIDTH, HEIGHT);
+        let Some(gameplay) = snapshot.gameplay.as_ref() else {
+            return;
+        };
+        let table = &pack.data.text;
+        let rows = composite_id::CHARACTER_STAT_ROWS;
+        draw_composite(surface, pack, composite_id::CHARACTER_PANEL, 0, 0);
+        surface.set_clip(0, 0, WIDTH, HEIGHT);
+        for chrome in [86, 85] {
+            draw_composite(surface, pack, chrome, 0, 0);
+        }
+
+        let level = snapshot
+            .attributes
+            .get("player-level")
+            .copied()
+            .unwrap_or(0);
+        let level_glyphs = concat_glyphs(
+            &text_glyphs_signed(table, 39),
+            &unsigned_decimal_glyphs(level),
+        );
+        draw_glyph_run(
+            surface,
+            pack.font(0),
+            &level_glyphs,
+            composite_part_x(pack, rows, 0),
+            composite_part_y(pack, rows, 0),
+            4,
+        );
+
+        // `attributeAllocationSummary()` / `characterStatValues()`.
+        let counts = gameplay.player.attribute_upgrade_counts;
+        let spent = counts[0] + counts[1] + counts[2];
+        let stats = [
+            gameplay.player.weapon_accuracy_percent,
+            gameplay.player.maximum_health,
+            gameplay.player.bullet_defense_percent,
+            gameplay.player.radiation_defense_percent,
+            gameplay.player.anomaly_defense_percent,
+        ];
+
+        // Three rows, each written out in full in the original; the label's
+        // font index is 0 when the row is selected and 1 otherwise, and only
+        // the selected row draws the `+` marker.
+        for (row, (label_text_id, label_part, value_part)) in
+            [(68usize, 2, 3), (74, 4, 5), (75, 6, 7)]
+                .into_iter()
+                .enumerate()
+        {
+            let font_index = usize::from(self.selected_attribute_index != row as i8);
+            draw_text(
+                surface,
+                table,
+                pack.font(font_index),
+                label_text_id,
+                composite_part_x(pack, rows, label_part),
+                composite_part_y(pack, rows, label_part),
+                4,
+            );
+            let value_x = composite_part_x(pack, rows, value_part);
+            let value_y = composite_part_y(pack, rows, value_part);
+            let value_glyphs = unsigned_decimal_glyphs(counts[row]);
+            draw_glyph_run(
+                surface,
+                pack.font(font_index),
+                &value_glyphs,
+                value_x,
+                value_y,
+                6,
+            );
+            if self.selected_attribute_index == row as i8 {
+                draw_text(
+                    surface,
+                    table,
+                    pack.font(font_index),
+                    67,
+                    value_x + 10,
+                    value_y,
+                    5,
+                );
+            }
+        }
+
+        // Five derived statistics, each an amber run whose last slot is a
+        // sign glyph — except the second, maximum health, which is given
+        // `SpriteId.MISSING` and so draws no unit at all.
+        for (stat, part) in [(0usize, 14), (1, 15), (2, 16), (3, 17), (4, 18)] {
+            let mut run = number_sprite_ids(stats[stat], true);
+            let last = run.len() - 1;
+            run[last] = if stat == 1 {
+                -2
+            } else if stats[stat] < 0 {
+                sprite_id::STAT_NEGATIVE_GLYPH as i16
+            } else {
+                sprite_id::STAT_POSITIVE_GLYPH as i16
+            };
+            draw_sprite_run(
+                surface,
+                pack,
+                &run,
+                composite_part_x(pack, rows, part),
+                composite_part_y(pack, rows, part),
+                sprite_run_anchor::RIGHT,
+            );
+        }
+
+        // Unspent points and the carry-capacity readout.
+        let points_glyphs = concat_glyphs(
+            &text_glyphs_signed(table, 77),
+            &unsigned_decimal_glyphs(level - spent),
+        );
+        draw_glyph_run(
+            surface,
+            pack.font(1),
+            &points_glyphs,
+            composite_part_x(pack, rows, 12),
+            composite_part_y(pack, rows, 12),
+            4,
+        );
+        let weight_glyphs = concat_glyphs(
+            &unsigned_decimal_glyphs(gameplay.player.maximum_carry_weight_tenths / 10),
+            &text_glyphs_signed(table, 64),
+        );
+        draw_glyph_run(
+            surface,
+            pack.font(0),
+            &weight_glyphs,
+            composite_part_x(pack, rows, 13),
+            composite_part_y(pack, rows, 13),
+            5,
+        );
+
+        // The experience bar: three stacked fills whose width is the level
+        // out of ten, over the combined width of CHARACTER_PANEL's nested
+        // parts 8..10 (part 5 nests the bar composite; part 8 supplies the
+        // origin and height).
+        let panel = composite_id::CHARACTER_PANEL;
+        let bar_width = composite_part_bounds(pack, panel, 5, 8)[2]
+            + composite_part_bounds(pack, panel, 5, 9)[2]
+            + composite_part_bounds(pack, panel, 5, 10)[2];
+        let row_height = (composite_part_bounds(pack, panel, 5, 8)[3] / 3) - 1;
+        let bar_x = composite_part_bounds(pack, panel, 5, 8)[0];
+        let bar_y = (composite_part_bounds(pack, panel, 5, 8)[1] + row_height) + 1;
+        let filled = (bar_width * level) / 10;
+        let third = row_height / 3;
+        surface.set_color(1_594_115);
+        surface.fill_rect(bar_x, bar_y, filled, third);
+        surface.set_color(2_670_136);
+        surface.fill_rect(bar_x, bar_y + third, filled, third);
+        surface.set_color(1_594_115);
+        surface.fill_rect(bar_x, bar_y + (2 * row_height) / 3, filled, third);
+
+        hud::draw_soft_keys(surface, pack, gameplay, 1, 0, 391, true);
+        hud::draw_soft_keys(surface, pack, gameplay, 0, 1, 6, true);
+        surface.reset_clip();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn item_sprites_map_the_recovered_table() {
+        assert_eq!(item_sprite_id(116), 53, "the Fort-12 pistol");
+        assert_eq!(item_sprite_id(110), 61, "the leather jacket");
+        assert_eq!(item_sprite_id(105), -2, "UNRESOLVED_105 is MISSING");
+        assert_eq!(item_sprite_id(0), -2);
+        assert_eq!(item_sprite_id(-1), -2);
+    }
+
+    #[test]
+    fn the_description_text_is_an_offset_from_the_first_item() {
+        assert_eq!(item_description_text_id(101), 311);
+        assert_eq!(item_description_text_id(126), 336);
+        // No range check: an ID below the first item addresses an earlier
+        // record rather than falling back.
+        assert_eq!(item_description_text_id(100), 310);
+    }
+
+    #[test]
+    fn the_attribute_cursor_wraps_through_three() {
+        let mut screen = CharacterChrome::default();
+        let mut seen = Vec::new();
+        for _ in 0..7 {
+            screen.key_pressed(crate::screens::ChromeInput::Down);
+            seen.push(screen.selected_attribute_index);
+        }
+        assert_eq!(seen, vec![1, 2, 0, 1, 2, 0, 1]);
+        let mut up = CharacterChrome::default();
+        let mut seen = Vec::new();
+        for _ in 0..7 {
+            up.key_pressed(crate::screens::ChromeInput::Up);
+            seen.push(up.selected_attribute_index);
+        }
+        assert_eq!(seen, vec![2, 1, 0, 2, 1, 0, 2]);
+    }
+
+    #[test]
+    fn the_left_key_requests_the_selected_upgrade() {
+        let mut screen = CharacterChrome::default();
+        assert_eq!(
+            screen.key_pressed(crate::screens::ChromeInput::SoftLeft),
+            CharacterOutcome::UpgradeAttribute(0)
+        );
+        screen.key_pressed(crate::screens::ChromeInput::Down);
+        assert_eq!(
+            screen.key_pressed(crate::screens::ChromeInput::SoftLeft),
+            CharacterOutcome::UpgradeAttribute(1)
+        );
+        assert_eq!(
+            screen.key_pressed(crate::screens::ChromeInput::SoftRight),
+            CharacterOutcome::BackToPauseMenu
+        );
+    }
+}

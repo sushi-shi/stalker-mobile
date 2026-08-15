@@ -219,12 +219,28 @@ pub mod composite_id {
     pub const HEALTH_OVERLAY: i32 = 10;
     pub const RADIATION_BAR: i32 = 11;
     pub const BOTTOM_HUD: i32 = 12;
+    /// The strip outline the carousel selection box is height-clamped
+    /// against (`drawSelectionOutline`).
+    pub const ITEM_SELECTION_OUTLINE: i32 = 32;
     pub const DIALOGUE_SPEAKER_AREA: i32 = 34;
     pub const EQUIPMENT_BACKGROUND: i32 = 37;
+    /// The equipment screen's slot-anchor panel: parts 0..13 are the seven
+    /// equipped-item anchors (even = position, odd = opposite corner),
+    /// 15..18 the description bounds, 19/20/21 the readout anchors.
+    pub const EQUIPMENT_SLOT_PANEL: i32 = 38;
     pub const WORLD_MAP: i32 = 39;
     pub const MAP_LOCATION_MARKERS: i32 = 40;
+    /// The character screen's background panel; part 5 nests the
+    /// experience-bar composite whose parts 8..10 size the fill.
+    pub const CHARACTER_PANEL: i32 = 41;
+    /// The character screen's row anchors: 0 level, 2..7 the attribute
+    /// label/value pairs, 12 points, 13 weight, 14..18 the stat runs.
+    pub const CHARACTER_STAT_ROWS: i32 = 42;
     pub const CONTENT_FRAME: i32 = 43;
     pub const LIST_FRAME: i32 = 44;
+    /// The shared inventory panel whose parts 14/15 bound the player item
+    /// strip (`initializeSharedWidgets`).
+    pub const INVENTORY_PANEL: i32 = 48;
     pub const DIALOG_FRAME: i32 = 49;
 }
 
@@ -239,4 +255,122 @@ pub mod sprite_id {
     /// The animated list cursor frames 131..=137 (`renderSelectionCursor`).
     pub const LIST_CURSOR_FIRST: i32 = 131;
     pub const LIST_CURSOR_LAST: i32 = 137;
+    /// The amber digit set `numberSpriteIds` selects for non-negative
+    /// values (sprites 94..=103) and its sign glyph 145.
+    pub const POSITIVE_DIGIT_FIRST: i32 = 94;
+    pub const POSITIVE_SIGN: i32 = 145;
+    /// The second digit set for negative values (146..=155) and its sign
+    /// glyph 158.
+    pub const NEGATIVE_DIGIT_FIRST: i32 = 146;
+    pub const NEGATIVE_SIGN: i32 = 158;
+    /// The money-unit glyph every money run overwrites its trailing slot
+    /// with (the literal `105` in the equipment and trade bodies).
+    pub const MONEY_UNIT_GLYPH: i32 = 105;
+    /// The percent-style unit glyphs of the character stat runs.
+    pub const STAT_POSITIVE_GLYPH: i32 = 104;
+    pub const STAT_NEGATIVE_GLYPH: i32 = 156;
+}
+
+/// `BitmapFont.numberSpriteIds(int, boolean)`: digits as amber sprite ids.
+/// A negative value selects the second ten-sprite set outright, so the sign
+/// is carried by the digit artwork. The run is one slot longer than its
+/// digits (two with `use_alternate_set`, whose extra leading slot holds the
+/// sign sprite); the trailing slot is left zero for the caller to overwrite
+/// with its unit marker, which every call site does.
+pub fn number_sprite_ids(value: i32, use_alternate_set: bool) -> Vec<i16> {
+    let (digit_first, sign) = if value < 0 {
+        (
+            sprite_id::NEGATIVE_DIGIT_FIRST as i16,
+            sprite_id::NEGATIVE_SIGN as i16,
+        )
+    } else {
+        (
+            sprite_id::POSITIVE_DIGIT_FIRST as i16,
+            sprite_id::POSITIVE_SIGN as i16,
+        )
+    };
+    let mut digits = Vec::new();
+    let mut remaining = value.unsigned_abs();
+    loop {
+        digits.push(digit_first + (remaining % 10) as i16);
+        remaining /= 10;
+        if remaining == 0 {
+            break;
+        }
+    }
+    digits.reverse();
+    let lead = usize::from(use_alternate_set);
+    let mut run = vec![0i16; digits.len() + lead + 1];
+    run[lead..lead + digits.len()].copy_from_slice(&digits);
+    if use_alternate_set {
+        run[0] = sign;
+    }
+    run
+}
+
+/// `SpriteRunAnchor` — the three anchors `drawSpriteRun` switches on. The
+/// anchor is also passed through to every `drawSprite`, so it positions each
+/// sprite as well as selecting the run's direction.
+pub mod sprite_run_anchor {
+    /// Centre the run horizontally on the supplied x.
+    pub const HORIZONTAL_CENTER: i32 = 3;
+    /// Lay the run out rightwards from the supplied x.
+    pub const LEFT: i32 = 6;
+    /// Lay the run out leftwards, ending at the supplied x.
+    pub const RIGHT: i32 = 10;
+}
+
+/// `BitmapFont.drawSpriteRun(short[], int, int, int)`: three physically
+/// separate loops, one per anchor, all laying sprites edge to edge with one
+/// pixel between them. An empty run draws nothing (Java indexes slot 0 and
+/// throws; unreachable — `number_sprite_ids` always returns at least two).
+pub fn draw_sprite_run(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    sprite_ids: &[i16],
+    x: i32,
+    y: i32,
+    anchor: i32,
+) {
+    let Some((&first, _)) = sprite_ids.split_first() else {
+        return;
+    };
+    match anchor {
+        sprite_run_anchor::HORIZONTAL_CENTER => {
+            let total_width: i32 = sprite_ids
+                .iter()
+                .map(|&sprite| sprite_width(pack, i32::from(sprite)))
+                .sum();
+            let mut pen_x = x - total_width / 2;
+            draw_sprite(surface, pack, i32::from(first), pen_x, y, anchor);
+            for slot in 1..sprite_ids.len() {
+                pen_x += sprite_width(pack, i32::from(sprite_ids[slot - 1])) + 1;
+                draw_sprite(surface, pack, i32::from(sprite_ids[slot]), pen_x, y, anchor);
+            }
+        }
+        sprite_run_anchor::LEFT => {
+            let mut pen_x = x;
+            draw_sprite(surface, pack, i32::from(first), pen_x, y, anchor);
+            for slot in 1..sprite_ids.len() {
+                pen_x += sprite_width(pack, i32::from(sprite_ids[slot - 1])) + 1;
+                draw_sprite(surface, pack, i32::from(sprite_ids[slot]), pen_x, y, anchor);
+            }
+        }
+        sprite_run_anchor::RIGHT => {
+            let mut pen_x = x;
+            draw_sprite(
+                surface,
+                pack,
+                i32::from(sprite_ids[sprite_ids.len() - 1]),
+                pen_x,
+                y,
+                anchor,
+            );
+            for slot in (0..sprite_ids.len().saturating_sub(1)).rev() {
+                pen_x -= sprite_width(pack, i32::from(sprite_ids[slot + 1])) + 1;
+                draw_sprite(surface, pack, i32::from(sprite_ids[slot]), pen_x, y, anchor);
+            }
+        }
+        _ => {}
+    }
 }
