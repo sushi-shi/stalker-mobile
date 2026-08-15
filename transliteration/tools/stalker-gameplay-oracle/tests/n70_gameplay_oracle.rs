@@ -294,11 +294,11 @@ impl Pair {
                     }
                 }
                 HostCommand::StopAudio => self.audio.push_stop(&mut expected),
-                HostCommand::Vibrate { milliseconds } => {
-                    // `vibrate(int)`: refused when disabled or zero-length.
-                    if self.audio.vibration_enabled && *milliseconds != 0 {
-                        vibrations.push(*milliseconds as i32);
-                    }
+                // `vibrate(int)`: refused when disabled or zero-length.
+                HostCommand::Vibrate { milliseconds }
+                    if self.audio.vibration_enabled && *milliseconds != 0 =>
+                {
+                    vibrations.push(*milliseconds as i32);
                 }
                 _ => {}
             }
@@ -1192,10 +1192,7 @@ fn hostile_fire_kills_the_player_into_the_timed_death_mode() {
         "the hit cue ducked under the damage window"
     );
     assert!(
-        pair.reference
-            .vibration_requests()
-            .iter()
-            .any(|&duration| duration == 100),
+        pair.reference.vibration_requests().contains(&100),
         "applyDamage vibrated for the recovered 100 ms"
     );
     assert!(
