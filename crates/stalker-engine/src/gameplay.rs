@@ -229,6 +229,15 @@ pub struct InteractiveState {
 }
 
 /// An in-flight section transition (`SUBLEVEL_CONNECTION` bookkeeping).
+///
+/// Beyond the leg durations, this carries everything
+/// `animateSublevelConnection` reads to place the walking camera each frame,
+/// so a presentation layer can interpolate the exact recovered path
+/// statelessly from a snapshot: the transition-path control point, the
+/// derived start/end yaws (`computeTransitionYaw`), the camera snapshot the
+/// legs interpolate from, and the walk-target viewpoint position
+/// (`viewpointRecords[...][transitionPathEndpointCode - 1]`, resolved at
+/// entry because the records cannot change mid-walk).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TransitionState {
     pub next_section: i8,
@@ -237,6 +246,25 @@ pub struct TransitionState {
     pub first_leg_duration_millis: i32,
     pub second_leg_duration_millis: i32,
     pub started_at_millis: i32,
+    /// `transitionControlX` / `transitionControlZ`.
+    #[serde(default)]
+    pub control_point: [f32; 2],
+    /// `transitionPathEndpointCode`; Java rewrites it for every scanned
+    /// path record, matching or not.
+    #[serde(default)]
+    pub endpoint_code: i8,
+    /// `transitionStartYawDegrees` (the 180-degree result snaps to 0).
+    #[serde(default)]
+    pub start_yaw_degrees: f32,
+    /// `transitionEndYawDegrees`.
+    #[serde(default)]
+    pub end_yaw_degrees: f32,
+    /// `savedCameraPosition` (`snapshotCameraPosition()` at entry).
+    #[serde(default)]
+    pub saved_camera_position: [f32; 3],
+    /// The X/Z of the walk-target viewpoint the second leg lands on.
+    #[serde(default)]
+    pub walk_target: [f32; 2],
 }
 
 impl Default for TransitionState {
@@ -248,6 +276,12 @@ impl Default for TransitionState {
             first_leg_duration_millis: 0,
             second_leg_duration_millis: 0,
             started_at_millis: 0,
+            control_point: [0.0; 2],
+            endpoint_code: 0,
+            start_yaw_degrees: 0.0,
+            end_yaw_degrees: 0.0,
+            saved_camera_position: [0.0; 3],
+            walk_target: [0.0; 2],
         }
     }
 }
@@ -2008,16 +2042,20 @@ impl GameplayState {
         self.enter_sublevel_connection_mode(map);
     }
 
-    /// `setWorldMode(SUBLEVEL_CONNECTION)`'s transition-path bookkeeping.
+    /// `setWorldMode(SUBLEVEL_CONNECTION)`'s transition-path bookkeeping:
+    /// the path scan, `computeTransitionYaw`, and `snapshotCameraPosition`.
     fn enter_sublevel_connection_mode(&mut self, map: &LevelMap) {
         self.mode = PlayMode::SublevelConnection;
         if self.transition.source_viewpoint != self.transition.start_viewpoint {
             let section = &map.sections[self.current_section];
             let start_code = self.transition.start_viewpoint as i32 + 1;
             for path in &section.transition_paths {
-                // `(byte)(float - byte)` on the combined endpoint column.
+                // `(byte)(float - byte)` on the combined endpoint column;
+                // Java stores every scanned code, matching or not.
                 let endpoint = path.combined_endpoint_code as i32 - start_code;
+                self.transition.endpoint_code = endpoint as i8;
                 if endpoint == self.transition.source_viewpoint as i32 + 1 {
+                    self.transition.control_point = [path.position[0], path.position[2]];
                     let (first, second) = if endpoint - 1 > self.transition.start_viewpoint as i32 {
                         (path.duration_codes[0], path.duration_codes[1])
                     } else {
@@ -2028,15 +2066,58 @@ impl GameplayState {
                     break;
                 }
             }
+            // The walk target `viewpointRecords[...][endpointCode - 1]`,
+            // resolved once — the records cannot change mid-walk.
+            let target_index = i32::from(self.transition.endpoint_code) - 1;
+            self.transition.walk_target = usize::try_from(target_index)
+                .ok()
+                .and_then(|index| section.viewpoints.get(index))
+                .map(|viewpoint| [viewpoint.position[0], viewpoint.position[2]])
+                .unwrap_or(self.transition.control_point);
             // `computeTransitionYaw(start, thirdPersonTransitionByLocation
-            // [currentLocationId] == 1)` latches the third-person flag as a
-            // side effect of the yaw computation.
+            // [currentLocationId] == 1)`: the two signed 2D ray angles, with
+            // the third-person flag latched as a side effect.
             self.third_person_transition_active =
                 crate::locations::THIRD_PERSON_TRANSITION_BY_LOCATION
                     .get(self.current_location.max(0) as usize)
                     .copied()
                     .unwrap_or(false);
+            let camera = self.camera_position;
+            let anchor = section.anchor;
+            let control = self.transition.control_point;
+            let start_viewpoint = section
+                .viewpoints
+                .get(self.transition.start_viewpoint.max(0) as usize)
+                .map(|viewpoint| viewpoint.position)
+                .unwrap_or([0.0; 3]);
+            let target = self.transition.walk_target;
+            let first_yaw = angle_between_2d_rays(
+                camera[0], camera[2], control[0], control[1], anchor[0], anchor[2],
+            ) * f32::from(orientation_sign(
+                [anchor[0] - camera[0], anchor[2] - camera[2]],
+                [control[0] - camera[0], control[1] - camera[2]],
+            ));
+            let second_yaw = (180.0
+                - angle_between_2d_rays(
+                    control[0],
+                    control[1],
+                    target[0],
+                    target[1],
+                    start_viewpoint[0],
+                    start_viewpoint[2],
+                ))
+                * f32::from(orientation_sign(
+                    [target[0] - control[0], target[1] - control[1]],
+                    [
+                        start_viewpoint[0] - control[0],
+                        start_viewpoint[2] - control[1],
+                    ],
+                ));
+            self.transition.start_yaw_degrees = if first_yaw != 180.0 { first_yaw } else { 0.0 };
+            self.transition.end_yaw_degrees = self.transition.start_yaw_degrees + second_yaw;
             self.transition.started_at_millis = self.simulation_time_millis as i32;
+            // snapshotCameraPosition().
+            self.transition.saved_camera_position = self.camera_position;
         }
     }
 
@@ -4281,6 +4362,38 @@ mod tests {
             sounds(&effects).is_empty(),
             "no footstep on the finish frame"
         );
+    }
+
+    /// `setWorldMode(SUBLEVEL_CONNECTION)`'s camera bookkeeping against the
+    /// hand-derived Java arithmetic on the synthetic path: the control point
+    /// and endpoint code from the path scan, the walk-target viewpoint, the
+    /// two signed `computeTransitionYaw` angles, and the camera snapshot.
+    #[test]
+    fn the_transition_entry_computes_the_recovered_camera_bookkeeping() {
+        let map = map_with_transition();
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        assert_eq!(state.camera_position, [0.0, 1.6, 5.0]);
+        state.try_enter_sublevel_connection(&map, 1);
+        let transition = &state.transition;
+        assert_eq!(transition.endpoint_code, 2);
+        assert_eq!(transition.control_point, [2.0, 7.0]);
+        assert_eq!(transition.walk_target, [4.0, 5.0]);
+        assert_eq!(transition.saved_camera_position, [0.0, 1.6, 5.0]);
+        // computeTransitionYaw by hand: the first ray angle is 135 degrees
+        // ((2,2) against (0,-10)) with a negative orientation sign; the
+        // second is (180 - 90) with a positive sign.
+        assert!((transition.start_yaw_degrees - (-135.0)).abs() < 1e-4);
+        assert!((transition.end_yaw_degrees - (-45.0)).abs() < 1e-4);
     }
 
     /// `thirdPersonTransitionByLocation` latches the flag on entry and the
