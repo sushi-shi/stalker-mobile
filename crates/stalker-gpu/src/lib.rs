@@ -81,7 +81,10 @@ pub use pipeline::{
     camera_uniform_buffer, material_uniform_buffer, BlendPipelines, DepthTexture, Jsr184Layouts,
     Jsr184Pipelines, DEPTH_FORMAT, HALF_BLEND_CONSTANT,
 };
-pub use texture::{material_sampler, material_texture, write_white_pixel, MATERIAL_TEXTURE_FORMAT};
+pub use texture::{
+    display_surface_format, material_sampler, material_texture, write_white_pixel,
+    MATERIAL_TEXTURE_FORMAT,
+};
 pub use uniform::{CameraUniform, CameraView, GpuLight, MaterialUniform};
 pub use vertex::{GpuModel, GpuVertex, ScreenAxes};
 

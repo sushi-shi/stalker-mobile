@@ -95,8 +95,47 @@ pub fn write_white_pixel(queue: &wgpu::Queue, texture: &wgpu::Texture) {
     );
 }
 
+/// The swapchain format every host must configure its surface with.
+///
+/// Everything this workspace draws leaves the shader already display-encoded:
+/// the recovered chrome is rasterized on the CPU straight from the archive's
+/// bytes, and the JSR-184 shader clamps its fixed-function lighting to [0, 1]
+/// and modulates 8-bit-derived texels. An `*-srgb` swapchain treats those
+/// finished values as linear and encodes them a second time, which lifts
+/// every mid-tone (measured mean +48/255 in
+/// `stalker-gpu/tests/surface_color_space.rs`). Hosts therefore prefer a
+/// non-sRGB format and fall back to the first advertised one only when the
+/// adapter offers nothing else.
+pub fn display_surface_format(formats: &[wgpu::TextureFormat]) -> wgpu::TextureFormat {
+    formats
+        .iter()
+        .copied()
+        .find(|format| !format.is_srgb())
+        .unwrap_or(formats[0])
+}
+
 #[cfg(test)]
 mod tests {
+    /// The picker prefers a non-sRGB swapchain wherever one is offered, in
+    /// any advertised order.
+    #[test]
+    fn the_surface_format_picker_avoids_srgb() {
+        use wgpu::TextureFormat::{Bgra8Unorm, Bgra8UnormSrgb, Rgba8Unorm, Rgba8UnormSrgb};
+        assert_eq!(
+            super::display_surface_format(&[Bgra8UnormSrgb, Bgra8Unorm]),
+            Bgra8Unorm
+        );
+        assert_eq!(
+            super::display_surface_format(&[Rgba8Unorm, Rgba8UnormSrgb]),
+            Rgba8Unorm
+        );
+        // Only when the adapter offers nothing else does an sRGB format win.
+        assert_eq!(
+            super::display_surface_format(&[Rgba8UnormSrgb]),
+            Rgba8UnormSrgb
+        );
+    }
+
     /// The texture must stay a non-sRGB format: the decode happens on upload,
     /// and an sRGB view would apply a transfer function the source never had.
     #[test]

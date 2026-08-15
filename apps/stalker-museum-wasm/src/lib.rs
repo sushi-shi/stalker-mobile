@@ -978,12 +978,11 @@ impl App {
             .await
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
         let capabilities = surface.get_capabilities(&adapter);
-        let format = capabilities
-            .formats
-            .iter()
-            .copied()
-            .find(wgpu::TextureFormat::is_srgb)
-            .unwrap_or(capabilities.formats[0]);
+        // The shader's output is already display-encoded, so the swapchain
+        // must not encode it a second time — the same rule both native hosts
+        // follow. Preferring an sRGB format here was lifting every mid-tone
+        // by a measured mean of 48/255 against the CPU reference.
+        let format = stalker_gpu::display_surface_format(&capabilities.formats);
         let present_mode = capabilities
             .present_modes
             .iter()

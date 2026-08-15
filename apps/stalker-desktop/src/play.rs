@@ -381,12 +381,7 @@ impl PlayApp {
         let capabilities = surface.get_capabilities(&adapter);
         // Non-sRGB, like the browser canvas: the shared shader's output is
         // already display-encoded.
-        let format = capabilities
-            .formats
-            .iter()
-            .copied()
-            .find(|format| !format.is_srgb())
-            .unwrap_or(capabilities.formats[0]);
+        let format = stalker_gpu::display_surface_format(&capabilities.formats);
         let size = window.inner_size();
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,

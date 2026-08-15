@@ -294,12 +294,7 @@ impl HostApp {
         // verbatim and the checked goldens depend on it. An sRGB swapchain
         // here would encode a second time and wash the whole level out
         // (observed live: "ultrabright" against the l0 golden).
-        let format = capabilities
-            .formats
-            .iter()
-            .copied()
-            .find(|format| !format.is_srgb())
-            .unwrap_or(capabilities.formats[0]);
+        let format = stalker_gpu::display_surface_format(&capabilities.formats);
         let present_mode = capabilities
             .present_modes
             .iter()
