@@ -26,6 +26,14 @@ pub const MAP_LOCATION_ORDER: [i8; 13] = [3, 4, 2, 5, 6, 8, 7, 10, 12, 11, 13, 1
 /// re-marks on every arrival.
 pub const CAMP_LOCATIONS: [i32; 3] = [1, 6, 12];
 
+/// `World.thirdPersonTransitionByLocation` (`{0,0,1,1,0,0,0,0,0,0,1,0,0,0,0,
+/// 1,0}` in the N70 bytecode): locations whose sublevel transitions walk the
+/// visible third-person player model instead of the first-person camera.
+pub const THIRD_PERSON_TRANSITION_BY_LOCATION: [bool; LOCATION_COUNT] = [
+    false, false, true, true, false, false, false, false, false, false, true, false, false, false,
+    false, true, false,
+];
+
 const MISSION_NAMES: [(i32, &str); 13] = [
     (2, "find-artifact-bandits-base"),
     (3, "kill-bandits-forest-road"),

@@ -349,6 +349,13 @@ pub struct GameplayState {
     /// that reloads the whole location instead of returning to play.
     #[serde(default)]
     pub world_unloaded: bool,
+    /// `World.thirdPersonTransitionActive`: latched by the transition-path
+    /// bookkeeping (`computeTransitionYaw`'s `useDestination` argument, fed
+    /// from `thirdPersonTransitionByLocation[currentLocationId]`), cleared by
+    /// `finishSublevelConnection`. While it holds, the recovered Hud hides
+    /// the weapon/reticle layer and `AudioManager.play` ducks the footstep.
+    #[serde(default)]
+    pub third_person_transition_active: bool,
 }
 
 /// Which of the two exchange screens is up (`InventoryContext.TRADE` /
@@ -432,14 +439,10 @@ pub struct FrameEffects {
     pub unpause: bool,
 }
 
-impl FrameEffects {
-    fn sound(&mut self, asset: &str) {
-        self.host.push(HostCommand::PlayAudio {
-            asset: asset.to_owned(),
-            volume: 1.0,
-        });
-    }
-}
+/// `AudioManager.play`'s two MMAPI volume levels, normalized: 80 -> 0.8 for
+/// the ordinary case, 50 -> 0.5 when the play is ducked.
+pub const SOUND_VOLUME_NORMAL: f32 = 0.8;
+pub const SOUND_VOLUME_DUCKED: f32 = 0.5;
 
 fn typed_item(raw: i16) -> ItemId {
     ItemId::new(item_name(raw)).expect("recovered item names are stable IDs")
@@ -654,6 +657,7 @@ impl GameplayState {
             inventory_order: Vec::new(),
             shop: None,
             world_unloaded: true,
+            third_person_transition_active: false,
         };
 
         // resetForNewGame's tail: the pistol lands in slot 0 and is activated,
@@ -1321,12 +1325,29 @@ impl GameplayState {
     // recordEnemyDefeat), integer-exact.
     // ------------------------------------------------------------------
 
+    /// `AudioManager.play(int)`'s volume selection: level 50 when the track
+    /// is the footstep during a third-person transition or whenever the enemy
+    /// damage window is open, level 80 otherwise. The hit cue is therefore
+    /// always ducked — `applyDamage` only runs behind the damage window.
+    fn play_sound(&self, effects: &mut FrameEffects, asset: &str) {
+        let ducked = (asset == "footstep" && self.third_person_transition_active)
+            || self.enemies.damage_window_active;
+        effects.host.push(HostCommand::PlayAudio {
+            asset: asset.to_owned(),
+            volume: if ducked {
+                SOUND_VOLUME_DUCKED
+            } else {
+                SOUND_VOLUME_NORMAL
+            },
+        });
+    }
+
     /// `applyDamage(int)`.
     fn apply_damage(&mut self, amount: i32, effects: &mut FrameEffects) {
         self.player.damage_latch = true;
         self.player.current_health -= amount;
         if !self.radiation_damage_active {
-            effects.sound("rifle-fire");
+            self.play_sound(effects, "rifle-fire");
         }
         effects
             .host
@@ -1382,7 +1403,7 @@ impl GameplayState {
                 }
             }
         }
-        effects.sound(gunshot);
+        self.play_sound(effects, gunshot);
         effects.game.push(GameEvent::Fired);
         if !self.player.hostile_target_in_crosshair
             || random.random_int(100) > self.player.weapon_accuracy_percent
@@ -2007,28 +2028,62 @@ impl GameplayState {
                     break;
                 }
             }
+            // `computeTransitionYaw(start, thirdPersonTransitionByLocation
+            // [currentLocationId] == 1)` latches the third-person flag as a
+            // side effect of the yaw computation.
+            self.third_person_transition_active =
+                crate::locations::THIRD_PERSON_TRANSITION_BY_LOCATION
+                    .get(self.current_location.max(0) as usize)
+                    .copied()
+                    .unwrap_or(false);
             self.transition.started_at_millis = self.simulation_time_millis as i32;
         }
     }
 
-    /// `animateSublevelConnection`'s completion test plus
-    /// `finishSublevelConnection()` and `resetActiveSublevelState()`.
+    /// `advanceWorldMode`'s `SUBLEVEL_CONNECTION` arm:
+    /// `animateSublevelConnection`'s walk arms and completion test when a
+    /// real path is walked, the immediate `finishSublevelConnection()` when
+    /// the connection re-enters its own viewpoint.
     fn advance_sublevel_connection(&mut self, map: &LevelMap, effects: &mut FrameEffects) {
+        if self.transition.source_viewpoint == self.transition.start_viewpoint {
+            self.finish_sublevel_connection(map, effects);
+            return;
+        }
         let elapsed = self.simulation_time_millis as i32 - self.transition.started_at_millis;
         if elapsed <= 500 {
+            // The initial aim-to-path yaw blend: no walk, no footstep.
             return;
         }
         let leg_elapsed = elapsed - 500;
         if leg_elapsed
-            < self.transition.first_leg_duration_millis + self.transition.second_leg_duration_millis
+            >= self.transition.first_leg_duration_millis
+                + self.transition.second_leg_duration_millis
         {
+            self.finish_sublevel_connection(map, effects);
             return;
         }
-        // finishSublevelConnection.
+        // The walk arms share one footstep pulse on the per-leg clock: leg 1
+        // measures from the blend's end (`index4 = index3`), leg 2 subtracts
+        // the first leg's duration before the modulo.
+        let leg_millis = if leg_elapsed <= self.transition.first_leg_duration_millis {
+            leg_elapsed
+        } else {
+            leg_elapsed - self.transition.first_leg_duration_millis
+        };
+        if leg_millis % 800 < 100 {
+            self.play_sound(effects, "footstep");
+        }
+    }
+
+    /// `finishSublevelConnection()`: clear the third-person latch, publish
+    /// the destination section, reset the active-sublevel state, and enter
+    /// FINALIZE — whose `setWorldMode` stops the audio channel.
+    fn finish_sublevel_connection(&mut self, map: &LevelMap, effects: &mut FrameEffects) {
+        self.third_person_transition_active = false;
         self.current_section = self.transition.next_section.max(0) as usize;
         self.reset_active_sublevel_state(map);
         self.mode = PlayMode::FinalizeSublevelConnection;
-        let _ = effects;
+        effects.host.push(HostCommand::StopAudio);
     }
 
     /// `resetActiveSublevelState()`'s data half.
@@ -2621,6 +2676,7 @@ impl GameplayState {
             inventory_order: saved.inventory_order.clone(),
             shop: None,
             world_unloaded: true,
+            third_person_transition_active: false,
         };
         // `loadGame` re-runs `selectWeaponSlot(currentWeaponSlot)` on the
         // restored slot, so a continued game starts with a weapon switch in
@@ -2902,7 +2958,7 @@ impl GameplayState {
             && elapsed_since_reload >= (WEAPON_TRANSITION_DURATION_MILLIS / 2) as i64
             && !self.player.transition_sound_played
         {
-            effects.sound("weapon-reload");
+            self.play_sound(effects, "weapon-reload");
             self.player.transition_sound_played = true;
         }
         let elapsed_since_switch =
@@ -2911,7 +2967,7 @@ impl GameplayState {
             && elapsed_since_switch >= (WEAPON_TRANSITION_DURATION_MILLIS / 2) as i64
             && !self.player.transition_sound_played
         {
-            effects.sound("weapon-switch");
+            self.play_sound(effects, "weapon-switch");
             self.player.transition_sound_played = true;
         }
 
@@ -2952,18 +3008,31 @@ impl GameplayState {
             PlayMode::WorldMap | PlayMode::Dialogue => {}
         }
 
-        // Hud.drawWeaponAndMuzzleFlash's animation releases.
-        if self.player.reload_animation_active
-            && self.simulation_time_millis as i32 - self.player.reload_started_at_millis
-                > WEAPON_TRANSITION_DURATION_MILLIS
-        {
-            self.player.reload_animation_active = false;
-        }
-        if self.player.switch_animation_active
-            && self.simulation_time_millis as i32 - self.player.switch_started_at_millis
-                > WEAPON_TRANSITION_DURATION_MILLIS
-        {
-            self.player.switch_animation_active = false;
+        // Hud.drawWeaponAndMuzzleFlash's animation releases. The release
+        // lives inside the weapon draw, which only `Hud.render`'s
+        // fall-through reaches: not on a screen mode (the loads, the opening
+        // narrative, DEATH, WORLD_MAP, DIALOGUE, ENDING), not during the
+        // ending cutscene, not during a third-person transition, and not
+        // while the zoom reticle replaces the weapon layer. Everywhere else
+        // the simulation clock is frozen or the weapon paints every frame,
+        // so gating here keeps the release frame-exact.
+        let weapon_painted = matches!(self.mode, PlayMode::Playing | PlayMode::SublevelConnection)
+            && !context.flags.contains("ending-cutscene-active")
+            && !self.third_person_transition_active
+            && !self.player.zoom_active;
+        if weapon_painted {
+            if self.player.reload_animation_active
+                && self.simulation_time_millis as i32 - self.player.reload_started_at_millis
+                    > WEAPON_TRANSITION_DURATION_MILLIS
+            {
+                self.player.reload_animation_active = false;
+            }
+            if self.player.switch_animation_active
+                && self.simulation_time_millis as i32 - self.player.switch_started_at_millis
+                    > WEAPON_TRANSITION_DURATION_MILLIS
+            {
+                self.player.switch_animation_active = false;
+            }
         }
 
         // The map screen's own paint (drawMapTravelScreen) closes the frame;
@@ -3126,8 +3195,10 @@ impl GameplayState {
     ) {
         match self.mode {
             // LOAD_REQUESTED routes to LOAD_LOCATION; the next frame loads.
+            // `setWorldMode(LOAD_LOCATION)` stops the audio channel on entry.
             PlayMode::LoadRequested => {
                 self.mode = PlayMode::LoadLocation;
+                effects.host.push(HostCommand::StopAudio);
             }
             // The session performs the shared `LevelWorld::build` and calls
             // `relocate` before this frame returns to the caller.
@@ -4105,5 +4176,274 @@ mod tests {
             &mut effects,
         );
         assert_eq!(effects.load_location, Some(0), "the reload was requested");
+    }
+
+    /// A two-section map whose second viewpoint walks to section 1 over a
+    /// recovered transition path: `duration_codes [3, 6]` yield the original
+    /// `code * 1000 / 3` legs of 1000 ms and 2000 ms.
+    fn map_with_transition() -> LevelMap {
+        let mut map = synthetic_map();
+        map.sections[0]
+            .viewpoints
+            .push(stalker_scene::LevelViewpoint {
+                position: [4.0, 1.6, 5.0],
+                destination_section_index: Some(1),
+                destination_viewpoint_index: Some(0),
+                yaw_limits_degrees: [54, 65],
+                transition_kind: 0,
+                transition_index: None,
+            });
+        map.sections[0]
+            .transition_paths
+            .push(stalker_scene::LevelTransitionPath {
+                endpoint_codes: [1, 2],
+                combined_endpoint_code: 3,
+                position: [2.0, 0.0, 7.0],
+                duration_codes: [3, 6],
+            });
+        let mut second = map.sections[0].clone();
+        second.index = 1;
+        map.sections.push(second);
+        map
+    }
+
+    fn sounds(effects: &FrameEffects) -> Vec<(String, f32)> {
+        effects
+            .host
+            .iter()
+            .filter_map(|command| match command {
+                crate::HostCommand::PlayAudio { asset, volume } => Some((asset.clone(), *volume)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// `animateSublevelConnection`'s tail: the footstep pulses while
+    /// `legMillis % 800 < 100`, leg 1 measured from the blend's end and leg 2
+    /// restarting its own clock, and the finish stops the audio channel.
+    #[test]
+    fn transition_walk_emits_the_recovered_footstep_pulses_and_finish_stop() {
+        let map = map_with_transition();
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        state.try_enter_sublevel_connection(&map, 1);
+        assert_eq!(state.mode, PlayMode::SublevelConnection);
+        assert_eq!(state.transition.first_leg_duration_millis, 1_000);
+        assert_eq!(state.transition.second_leg_duration_millis, 2_000);
+        assert!(
+            !state.third_person_transition_active,
+            "location 0 is first-person"
+        );
+        // (elapsed since transition start, footstep expected)
+        for (elapsed, expected) in [
+            (400, false),  // still inside the 500 ms yaw blend
+            (550, true),   // leg 1: 50 % 800 = 50
+            (650, false),  // leg 1: 150 % 800 = 150
+            (1_350, true), // leg 1: 850 % 800 = 50
+            // leg 2 subtracts the first leg: 1050 % 800 = 250 would be
+            // silent, but the per-leg clock reads 50.
+            (1_550, true),
+            (2_450, false), // leg 2: 950 % 800 = 150
+        ] {
+            state.simulation_time_millis = i64::from(elapsed);
+            let mut effects = FrameEffects::default();
+            state.advance_sublevel_connection(&map, &mut effects);
+            assert_eq!(
+                sounds(&effects),
+                if expected {
+                    vec![("footstep".to_owned(), SOUND_VOLUME_NORMAL)]
+                } else {
+                    Vec::new()
+                },
+                "elapsed {elapsed}"
+            );
+            assert_eq!(state.mode, PlayMode::SublevelConnection);
+        }
+        // 500 + 1000 + 2000: the walk is over; FINALIZE stops the channel.
+        state.simulation_time_millis = 3_500;
+        let mut effects = FrameEffects::default();
+        state.advance_sublevel_connection(&map, &mut effects);
+        assert_eq!(state.mode, PlayMode::FinalizeSublevelConnection);
+        assert!(effects
+            .host
+            .iter()
+            .any(|command| matches!(command, crate::HostCommand::StopAudio)));
+        assert!(
+            sounds(&effects).is_empty(),
+            "no footstep on the finish frame"
+        );
+    }
+
+    /// `thirdPersonTransitionByLocation` latches the flag on entry and the
+    /// finish clears it; while it holds, the footstep is the one track the
+    /// volume rule ducks without a damage window.
+    #[test]
+    fn third_person_locations_latch_the_flag_and_duck_the_footstep() {
+        let map = map_with_transition();
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        // Location 2 is one of the four third-person rows {2, 3, 10, 15}.
+        state.current_location = 2;
+        state.try_enter_sublevel_connection(&map, 1);
+        assert!(state.third_person_transition_active);
+        state.simulation_time_millis = 550;
+        let mut effects = FrameEffects::default();
+        state.advance_sublevel_connection(&map, &mut effects);
+        assert_eq!(
+            sounds(&effects),
+            vec![("footstep".to_owned(), SOUND_VOLUME_DUCKED)]
+        );
+        state.simulation_time_millis = 3_500;
+        let mut effects = FrameEffects::default();
+        state.advance_sublevel_connection(&map, &mut effects);
+        assert!(
+            !state.third_person_transition_active,
+            "finishSublevelConnection clears the flag"
+        );
+    }
+
+    /// `AudioManager.play`'s recovered volume table: 80 normally, 50 for any
+    /// track under the damage window and for the footstep during a
+    /// third-person transition.
+    #[test]
+    fn sound_volume_follows_the_recovered_ducking_rule() {
+        let (mut state, _, _) = fresh();
+        let mut effects = FrameEffects::default();
+        state.play_sound(&mut effects, "rifle-fire");
+        state.play_sound(&mut effects, "footstep");
+        state.third_person_transition_active = true;
+        state.play_sound(&mut effects, "rifle-fire");
+        state.play_sound(&mut effects, "footstep");
+        state.enemies.damage_window_active = true;
+        state.play_sound(&mut effects, "rifle-fire");
+        assert_eq!(
+            sounds(&effects),
+            vec![
+                ("rifle-fire".to_owned(), SOUND_VOLUME_NORMAL),
+                ("footstep".to_owned(), SOUND_VOLUME_NORMAL),
+                ("rifle-fire".to_owned(), SOUND_VOLUME_NORMAL),
+                ("footstep".to_owned(), SOUND_VOLUME_DUCKED),
+                ("rifle-fire".to_owned(), SOUND_VOLUME_DUCKED),
+            ]
+        );
+    }
+
+    /// `setWorldMode(LOAD_LOCATION)` stops the audio channel: the
+    /// LOAD_REQUESTED routing frame carries the stop.
+    #[test]
+    fn the_load_request_routing_frame_stops_the_audio_channel() {
+        let map = synthetic_map();
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        state.mode = PlayMode::LoadRequested;
+        let mut effects = FrameEffects::default();
+        state.advance_world_mode(&map, &mut context, &mut random, &mut effects);
+        assert_eq!(state.mode, PlayMode::LoadLocation);
+        assert!(effects
+            .host
+            .iter()
+            .any(|command| matches!(command, crate::HostCommand::StopAudio)));
+    }
+
+    /// The weapon-transition release lives in `drawWeaponAndMuzzleFlash`,
+    /// which never paints during a third-person transition, so the switch
+    /// stays active until a weapon paint actually runs.
+    #[test]
+    fn the_weapon_release_waits_for_a_weapon_paint() {
+        let map = map_with_transition();
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        // The new game's pistol switch is in flight (started at 0, 1000 ms).
+        assert!(state.player.switch_animation_active);
+        // Walk a third-person transition (location 2): 500 ms blend plus
+        // 1000 + 2000 ms legs, all with the weapon layer hidden.
+        state.current_location = 2;
+        state.try_enter_sublevel_connection(&map, 1);
+        assert!(state.third_person_transition_active);
+        let mut now = 0;
+        while state.mode == PlayMode::SublevelConnection {
+            now += 250;
+            let mut effects = FrameEffects::default();
+            state.frame(
+                &map,
+                &mut context,
+                &mut random,
+                &FrameInput::default(),
+                now,
+                false,
+                None,
+                &mut effects,
+            );
+            if state.mode == PlayMode::SublevelConnection {
+                assert!(
+                    state.player.switch_animation_active,
+                    "no weapon paint during a third-person walk, no release \
+                     (simulation clock {})",
+                    state.simulation_time_millis
+                );
+            }
+            assert!(now < 10_000, "the transition must finish");
+        }
+        assert!(
+            state.simulation_time_millis > 1_000,
+            "the walk outlived the switch"
+        );
+        // FINALIZE loads the destination and returns to PLAYING; the first
+        // weapon paint past the duration releases the switch.
+        while state.mode != PlayMode::Playing {
+            now += 250;
+            let mut effects = FrameEffects::default();
+            state.frame(
+                &map,
+                &mut context,
+                &mut random,
+                &FrameInput::default(),
+                now,
+                false,
+                None,
+                &mut effects,
+            );
+            assert!(now < 10_000, "the finalize frame must run");
+        }
+        assert!(
+            !state.player.switch_animation_active,
+            "the first weapon paint past the duration releases"
+        );
     }
 }
