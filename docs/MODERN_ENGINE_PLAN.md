@@ -308,13 +308,19 @@ cameras and tours.
    oracle coverage carry into stage 6.
 6. Migrate progression, all dialogues, trade, equipment, upgrades, map travel,
    enemy AI, combat, radiation, endings, menus, persistence, audio, and
-   presentation subsystem by subsystem. **In progress:** dialogues, map
-   travel, gated connections, radiation, progression, and ending state are
-   migrated and frame-differentially verified; trade/equipment/upgrades,
-   radio, menus, persistence routes, audio, and presentation remain.
+   presentation subsystem by subsystem. **Implemented except named
+   remainders:** dialogues, world flow, economy/trade/equipment, radio,
+   persistence routes, audio, and the faithful presentation are migrated
+   and frame-differentially verified; still open are the
+   Inventory/Character pause screens, Help/About, and the AMR PCM decode
+   strategy.
 7. Finish native/browser adapters and packaging, run the complete campaign and
    visual gates, then make the modern engine the default while retaining the
-   transliteration as a reference executable.
+   transliteration as a reference executable. **Largely implemented:** the
+   campaign acceptance gate passes (both fork routes boot-to-ending,
+   frame-exact vs the live transliteration, with a machine-checked coverage
+   ledger), and Linux/web packaging exists with a safe-profile verifier;
+   Windows packaging and the default-engine switch remain.
 
 ## Acceptance criteria
 

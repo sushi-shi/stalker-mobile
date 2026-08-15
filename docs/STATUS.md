@@ -4,6 +4,39 @@ Last updated: 2026-08-13
 
 ## Completed
 
+- Passed campaign-level acceptance: a fresh profile completes the campaign
+  frame-exact against the live transliteration (2026-08-14). Recovered
+  topology: exactly one ending — Ghost's finale, the sole `trigger_ending`
+  site across all 18 compiled dialogue graphs (machine-checked) — plus the
+  timed DEATH failure mode; one true fork (spare/kill Manikovskiy at l10,
+  the kill branch being the only route through the l11 exit point); every
+  mission location wipes the map on load, making each mission's fights
+  mandatory. Two full campaign oracle scenarios run in
+  `transliteration/tools/stalker-gameplay-oracle/tests/n70_campaign_oracle.rs`:
+  the maximal spare route (every optional job, all three merchant tiers,
+  three retail save/continue sessions; ~44 s release) and the minimal kill
+  route (radio-deal shortcut, l11, ending; ~35 s release), both boot to
+  Ghost's ending with the full state+audio trace and aim comparison
+  tightened to bit-exact (tolerance 0.0, was 2.5 degrees). Divergence
+  diagnosis fixed four real engine defects: closed-form trig replaced by
+  the recovered sine tables (including `acosDegrees(-1) = 0` via the
+  index-144 early return), location loads no longer wipe the aim-snap
+  timestamp, dialogue entry-node actions now fire on the dismissal press
+  rather than at open, and the recovered digit-0 enter-current-connection
+  arm was missing entirely (dead-end rooms were inescapable) — now bound
+  on both hosts. Save/restore proven trace-equal at three distinct
+  subsystem states, including an anti-radiation charge frozen through a
+  journey and dropped at continue on both sides. The machine-checked
+  coverage ledger (`campaign_coverage.toml`) accounts for all 17
+  locations and the 18-dialogue branch union, with three reasoned
+  uncovered dialogue arms; unreachable authored content is ledgered with
+  evidence (l9's 127-gated section 8, the l5 item-129 gate with no 129
+  source, scripted code 50 on no interactive). Packaging landed for Linux
+  (`just package-desktop` tarball, verified runnable) and the web play
+  page (`just package-web-play`, safe-profile verified by
+  `tools/package/verify_web_play_profile.py`); Windows remains untried
+  (no cross toolchain in this environment).
+
 - Closed the consolidation sweep (2026-08-14): every routed cross-lane note
   resolved. Audio emissions landed in the engine (footstep during sublevel
   walks at `legMillis % 800 < 100`, StopAudio on the load-routing and
