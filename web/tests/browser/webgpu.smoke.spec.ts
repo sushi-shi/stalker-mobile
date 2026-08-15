@@ -554,6 +554,68 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   expect(barEnd).toBe(0x8d2b1e);
   expect(pastBar).not.toBe(0x8d2b1e);
 
+  // The pause menu's Inventory row (recovered InventoryController context 3)
+  // through the real key model: grant something equippable, pause, step past
+  // the blank row the recovered list skips, and confirm into the equipment
+  // screen. Then equip with the recovered fire toggle and check the engine.
+  await page.evaluate(() => {
+    (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.give_item(110);
+  });
+  await pressKey(page, "Escape");
+  await expect.poll(() => chromeScreen(page)).toBe("list");
+  await pressKey(page, "ArrowDown");
+  await pressKey(page, "ArrowDown");
+  await pressKey(page, "Enter");
+  await expect.poll(() => chromeScreen(page)).toBe("inventory");
+  const inventoryFrame = await captureViewer(page, "__stalkerPlayViewer", 176, 208);
+  savePng(testInfo.outputPath("play-inventory.png"), inventoryFrame.png);
+  expect(inventoryFrame.distinctColors).toBeGreaterThanOrEqual(8);
+  expect(inventoryFrame.foregroundPixels).toBeGreaterThan(1_000);
+  // The equipment screen is opaque chrome, so the composited WebGPU frame
+  // must be byte-identical to the shared CPU chrome reference.
+  const inventoryMismatch = await page.evaluate(async () => {
+    const viewer = (window as unknown as Record<string, any>).__stalkerPlayViewer;
+    const game = (window as unknown as Record<string, any>).__stalkerPlayGame;
+    const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(176, 208);
+    const chrome: Uint8Array = game.chrome_rgba();
+    let mismatched = 0;
+    for (let index = 0; index < rgba.length; index += 4) {
+      if (
+        rgba[index] !== chrome[index]
+        || rgba[index + 1] !== chrome[index + 1]
+        || rgba[index + 2] !== chrome[index + 2]
+      ) mismatched += 1;
+    }
+    return mismatched;
+  });
+  expect(inventoryMismatch, "the equipment screen composites byte-identically").toBe(0);
+
+  // The recovered `ItemCarousel.context` static is assigned by
+  // `EquipmentScreen.render`, not by its activate, so the strip only answers
+  // arrows once the screen has actually painted once. On the device the
+  // repaint always beats the next keypress; here the render loop has to be
+  // given a frame first.
+  await page.waitForTimeout(500);
+
+  // Slot 0 is the unremovable pistol; one step right reaches the grant.
+  await pressKey(page, "ArrowRight");
+  await pressKey(page, "Enter");
+  await expect
+    .poll(async () =>
+      (await playGameplay(page)).gameplay.player.equipped_item_ids_by_slot.includes(110))
+    .toBe(true);
+  savePng(
+    testInfo.outputPath("play-inventory-equipped.png"),
+    (await captureViewer(page, "__stalkerPlayViewer", 176, 208)).png,
+  );
+
+  // Back out through the recovered right soft key and resume play: the list
+  // reopens on row 0, whose confirm is Resume.
+  await pressKey(page, "KeyE");
+  await expect.poll(() => chromeScreen(page)).toBe("list");
+  await pressKey(page, "Enter");
+  await expect.poll(() => chromeScreen(page)).toBe("playing");
+
   // Travel: aim at the recovered connection toward the bandit room and use
   // the fire key to enter it, waiting out the recovered transition modes.
   for (let attempt = 0; attempt < 150; attempt += 1) {
