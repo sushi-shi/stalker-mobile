@@ -4,6 +4,62 @@ Last updated: 2026-08-13
 
 ## Completed
 
+- Decoded the Russian text table and added Belarusian/Ukrainian draft
+  locales (2026-08-16). The Russian text had never existed in decodable
+  form: `_reference/localization/ru/text-glyphs.tsv` stores each slot as
+  glyph indices into the bitmap atlas, only the 78-cell basic page was
+  mapped, and `docs/VARIATION.md` still lists 365/395 Russian strings as
+  placeholder-carrying. `tools/corpus/decode_localization.py` recovers the
+  code page by reading the atlas cells: glyphs 78-117 are a Cyrillic-only
+  page of exactly the 40 letters with no Latin-shaped cell to borrow,
+  which is why the Russian and English builds ship a byte-identical font
+  atlas. The decode is self-checking — slot 60 comes out as the Russian
+  alphabet in order, slots 88 and 144 match lines already quoted in
+  transliteration comments, and the English build never touches 78-117 —
+  with zero unmapped glyphs across all 395 slots. `crates/stalker-content/
+  locales/{ru,be,uk}.ftl` carry 387 messages each (395 slots minus the
+  eight ledger blanks); `ru` is a release locale, `be`/`uk` are drafts
+  machine-translated from it pending native review. Both drafts measure
+  shorter than Russian at the recovered 115/150 px wrap widths, and a
+  round-trip check caught a real decoder defect (glyph 5 read as Latin `s`
+  instead of digit `5`, mangling numbers and dragging tokens into the
+  Latin page). Glyph audit: both drafts are unrenderable with the
+  recovered font today — `І`/`і` are missing only as codepoints (the atlas
+  already draws the identical bare bars as Latin `I`/`i`; this font draws
+  no tittle, so a code-page remap covers them without artwork), while
+  `Ў ў Є є Ї ї ґ` need the Unicode-fallback path: cells are flat
+  rectangles, so the breve on `Й` and the diaeresis on `Ё` cannot be
+  composed onto other letters, and the Czech atlas (Latin-only, different
+  page indexing, only acute/caron/ring) supplies nothing. Two findings for
+  their owners: `docs/VARIATION.md`'s undecoded-Cyrillic claim is now
+  stale for Russian, and `stalker-formats`' `BASIC_GLYPHS` labels glyph 77
+  `&` where the atlas shape is unambiguously `%`.
+
+- Ported the last recovered screens and fixed the first playtest report
+  (2026-08-16). Inventory, Character, item-transfer, trade, and Help/About
+  now draw draw-for-draw in shared chrome with byte-identical GPU-vs-CPU
+  composites and real state-changing flows proven on archive pixels (equip
+  outline, carried-weight change, an upgrade refused at level 1, a
+  merchant purchase, a self-closing exhausted transfer list). Four defects
+  from the first human playtest: **the loot freeze** was an invisible
+  modal — every pickup opens the engine's transfer screen, `update`
+  early-returns while a shop is open, and the five `InputCommand::Shop*`
+  variants had zero producers anywhere outside the engine, so the campaign
+  froze on its first interactive (l0 section 0's field first-aid kit);
+  fixed by porting the screens and routing all five commands. **Stale menu
+  repaint** was the recovered slide arms repainting only their 19 px label
+  strip, relying on the device's retained canvas that our per-frame-cleared
+  surface does not provide (measured 33,264 stale pixels). **Residual
+  brightness** was the browser alone selecting an sRGB swapchain while both
+  native hosts select non-sRGB, double-encoding already-display-encoded
+  output: measured mean +48.1/255 per channel, worst +73; the rule now
+  lives in one tested place, `stalker_gpu::display_surface_format`, shared
+  by all three hosts. **Menu-music loudness** was measured rather than
+  guessed: peak −2.9 dBFS with zero clipped samples after gain, so neither
+  the mixer nor headroom; the harshness is the placeholder synth's
+  non-band-limited voices aliasing against an 11 kHz Nyquist, and the
+  recovered MMAPI level 80 was left as-is pending a device-curve decision.
+
 - Passed campaign-level acceptance: a fresh profile completes the campaign
   frame-exact against the live transliteration (2026-08-14). Recovered
   topology: exactly one ending — Ghost's finale, the sole `trigger_ending`
