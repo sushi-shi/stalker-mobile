@@ -8,6 +8,7 @@ mod definitions;
 mod dialogue;
 mod id;
 mod import;
+mod locales;
 mod localization;
 mod n70;
 
@@ -24,6 +25,7 @@ pub use import::{
     AssetKind, AssetRecord, ContentDatabase, ContentError, ContentFingerprint, ContentProfile,
     ImportError, ImportedLevel,
 };
+pub use locales::{locale_catalog, n70_locale_catalogs, LocaleSource, LOCALE_SOURCES};
 pub use localization::{
     n70_legacy_text_map, pseudo_localize, CatalogState, LegacyTextClass, LegacyTextEntry,
     LegacyTextMap, LocaleCatalog, LocalizationError, LocalizationRegistry, LocalizationReport,
