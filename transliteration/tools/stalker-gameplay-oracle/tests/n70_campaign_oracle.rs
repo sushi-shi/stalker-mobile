@@ -915,7 +915,7 @@ fn campaign_spare_route_completes_the_ending_across_three_sessions() {
     // Restock for the radiation gauntlet.
     open_merchant(&mut pair, 2);
     sell_loot(&mut pair, &[107, 108, 109, 120]);
-    stock_up(&mut pair, 4, 4);
+    stock_up(&mut pair, 4, 5);
     pair.press_shop_close();
 
     // --- Location 9 `/l9`: the radiation gauntlet to Cap. ---
@@ -950,9 +950,26 @@ fn campaign_spare_route_completes_the_ending_across_three_sessions() {
     }
 
     // --- Checkpoint B: the journey to Kainazovskiy's camp carries the
-    // post-upgrade state into the retail record. ---
+    // post-upgrade state into the retail record — with an anti-radiation
+    // charge deliberately active. The world-map journey freezes simulation
+    // time, so the charge is still live at the completion save; the record
+    // has no field for it, and the continue must drop it on both sides. ---
+    assert!(
+        total_carried(&pair, 103) > 0,
+        "a complex survived the exclusion zone for the checkpoint"
+    );
+    pair.activate(103);
+    assert!(pair.candidate_trace().0.anti_radiation);
     let save = travel_capturing_save(&mut pair, 12);
+    assert!(
+        pair.candidate_trace().0.anti_radiation,
+        "the frozen charge survived to the completion save"
+    );
     let mut pair = checkpoint_restart(pair, &directory, &save, 0x5EED_C102);
+    assert!(
+        !pair.candidate_trace().0.anti_radiation,
+        "the record stores no charge, so the continue drops it on both sides"
+    );
 
     // --- Kainazovskiy's camp `/l12`: Hose's and Belomor's jobs, then the
     // finale unlock. ---

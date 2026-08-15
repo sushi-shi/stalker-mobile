@@ -347,7 +347,7 @@ covered_by = [
 
 [[branches]]
 id = "retail-save-continue"
-description = "the travel-completion save, the destroyed application's persisted profile, and the menu LOADING restore — exercised mid-campaign after the battery equip and trade close and after the spare with fresh upgrades"
+description = "the travel-completion save, the destroyed application's persisted profile, and the menu LOADING restore — exercised mid-campaign after the battery equip and trade close, and again post-upgrade with an anti-radiation charge frozen through the journey (the record has no charge field, so both sides drop it on the continue)"
 dialogues = []
 covered_by = [
     "campaign_spare_route_completes_the_ending_across_three_sessions",
