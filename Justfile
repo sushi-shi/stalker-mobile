@@ -316,6 +316,33 @@ site-browser-firefox-update:
 site-build-safe:
     cd web && pnpm build:safe
 
+# Package the native desktop app: a runnable bundle with the release
+# binary and usage notes. The original archive stays user-supplied at
+# runtime (--jar), so the bundle ships no game content.
+package-desktop:
+    cargo build --release -p stalker-desktop
+    rm -rf target/package/stalker-desktop
+    mkdir -p target/package/stalker-desktop
+    cp target/release/stalker-desktop target/package/stalker-desktop/
+    printf '%s\n' \
+        'Stalker (2007, Qplaze) — recovered native runtime' \
+        '' \
+        'Run the museum inspection viewer:' \
+        '    ./stalker-desktop --jar <path-to-original-archive>' \
+        'Play the recovered campaign:' \
+        '    ./stalker-desktop --jar <path-to-original-archive> --play' \
+        '' \
+        'The original game archive is not included; supply your own copy.' \
+        > target/package/stalker-desktop/README.txt
+    tar -C target/package -czf target/package/stalker-desktop-linux-x86_64.tar.gz stalker-desktop
+    @echo "packaged target/package/stalker-desktop-linux-x86_64.tar.gz"
+
+# Build and verify the deployable web play bundle on the safe profile:
+# the play page and WASM engine ship, the research corpus does not.
+package-web-play: site-build-safe
+    python3 tools/package/verify_web_play_profile.py web/_dist
+    @echo "deployable safe play bundle: web/_dist"
+
 # Run the native Linux game with the canonical N70 archive by default.
 game jar="_originals/Stalker_ru_nokn70.jar":
     cargo run --manifest-path Cargo.toml -p stalker-linux -- --jar {{quote(jar)}}

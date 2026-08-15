@@ -5,8 +5,9 @@
 //! and the JSR-184 renderer. This module is winit plumbing only: the same
 //! `InputCommand` key model as the browser play page (arrows/WASD aim with
 //! the recovered 2/8/10-degree acceleration, Enter/Space/5 fire, Q/Escape
-//! and E/M soft keys, R reload, H first aid, P pause, F5 save), an offscreen
-//! 176x208 logical canvas, and the letterboxed integer-scale presentation.
+//! and E/M soft keys, R reload, H first aid, 0/B back through the standing
+//! connection, P pause, F5 save), an offscreen 176x208 logical canvas, and
+//! the letterboxed integer-scale presentation.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -630,6 +631,13 @@ impl ApplicationHandler for PlayApp {
                         match code {
                             KeyCode::KeyR => gpu.pending.push(InputCommand::Reload),
                             KeyCode::KeyH => gpu.pending.push(InputCommand::UseFirstAid),
+                            // The recovered digit-0 arm: back through the
+                            // connection the player stands on (its own aim
+                            // window is degenerate, so FIRE can never
+                            // re-enter it).
+                            KeyCode::Digit0 | KeyCode::KeyB => {
+                                gpu.pending.push(InputCommand::EnterCurrentConnection);
+                            }
                             KeyCode::KeyP => {
                                 gpu.paused = !gpu.paused;
                                 let paused = gpu.paused;
