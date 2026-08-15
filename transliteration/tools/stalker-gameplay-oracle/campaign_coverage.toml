@@ -1,0 +1,385 @@
+# Campaign coverage ledger.
+#
+# Binds the campaign-length acceptance scenarios to the recovered campaign
+# topology: every ending, every world-map location, and every major branch
+# is either covered by a named scenario of this crate's integration tests
+# or carries the reviewed reason it is not. `tests/campaign_coverage.rs`
+# machine-checks this file: the ending count against the compiled dialogue
+# corpus's `trigger_ending` actions, the seventeen locations for totality,
+# every `covered_by` name against the test sources, and every entry for a
+# scenario or a reason.
+#
+# Topology sources: the N70 dialogue DSL corpus
+# (crates/stalker-content/dialogues/n70/), GameState.commitMapTravelSelection
+# and mapLocationOrder, resetForNewGame's location tables, and the parsed
+# level viewpoint/reward/interactive tables.
+
+# ---------------------------------------------------------------------------
+# Endings. The campaign has exactly one dialogue-triggered ending; the
+# machine check counts `trigger_ending` actions across every compiled graph.
+# ---------------------------------------------------------------------------
+
+[[endings]]
+id = "ghost-finale"
+trigger = "Ghost's phase-0 conversation, opened by the ending cutscene after the l16 section-6 arrival; trigger_ending arms the timed 5000 ms ENDING mode and erases the continue profile (playerCount = 0)"
+covered_by = [
+    "campaign_spare_route_completes_the_ending_across_three_sessions",
+    "campaign_kill_route_completes_the_ending_through_the_exit_point",
+    "the_kobold_finale_quest_gates_and_ending_match_the_reference",
+]
+
+[[terminals]]
+id = "death"
+trigger = "player health reaching zero arms the timed DEATH mode; its 3000 ms deadline returns the reference to the menu"
+covered_by = ["hostile_fire_kills_the_player_into_the_timed_death_mode"]
+
+# ---------------------------------------------------------------------------
+# The seventeen world-map locations (World.MAX_LOCATIONS).
+# ---------------------------------------------------------------------------
+
+[[locations]]
+id = 0
+name = "crash site (l0)"
+covered_by = [
+    "campaign_spare_route_completes_the_ending_across_three_sessions",
+    "campaign_kill_route_completes_the_ending_through_the_exit_point",
+    "spawn_pickups_and_scripted_awards_match_the_reference",
+    "the_bandit_encounter_matches_frame_for_frame",
+]
+
+[[locations]]
+id = 1
+name = "village camp (l1)"
+covered_by = [
+    "campaign_spare_route_completes_the_ending_across_three_sessions",
+    "campaign_kill_route_completes_the_ending_through_the_exit_point",
+    "merchant_trade_matches_the_reference",
+    "the_continue_map_travels_to_a_different_location",
+]
+
+[[locations]]
+id = 2
+name = "find-artifact-bandits-base (l2)"
+covered_by = ["campaign_spare_route_completes_the_ending_across_three_sessions"]
+
+[[locations]]
+id = 3
+name = "kill-bandits-forest-road (l3)"
+covered_by = [
+    "campaign_spare_route_completes_the_ending_across_three_sessions",
+    "campaign_kill_route_completes_the_ending_through_the_exit_point",
+]
+
+[[locations]]
+id = 4
+name = "find-stalker-in-sewerage (l4)"
+covered_by = ["campaign_spare_route_completes_the_ending_across_three_sessions"]
+
+[[locations]]
+id = 5
+name = "find-commander-bandits-den (l5)"
+covered_by = [
+    "campaign_spare_route_completes_the_ending_across_three_sessions",
+    "campaign_kill_route_completes_the_ending_through_the_exit_point",
+    "artifact_equipment_and_the_battery_handover_match_the_reference",
+    "radiation_ticks_protection_and_mitigation_match_frame_for_frame",
+]
+
+[[locations]]
+id = 6
+name = "go-to-stalkers-camp (l6, repeatable camp)"
+covered_by = [
+    "campaign_spare_route_completes_the_ending_across_three_sessions",
+    "campaign_kill_route_completes_the_ending_through_the_exit_point",
+    "merchant_tiers_two_and_three_match_the_reference",
+]
+
+[[locations]]
+id = 7
+name = "find-battery (l7)"
+covered_by = ["campaign_spare_route_completes_the_ending_across_three_sessions"]
+
+[[locations]]
+id = 8
+name = "cope-with-bandits (l8)"
+covered_by = ["campaign_spare_route_completes_the_ending_across_three_sessions"]
+
+[[locations]]
+id = 9
+name = "unnamed pass location (l9); absent from mapLocationOrder, its map label reads slot 353"
+covered_by = [
+    "campaign_spare_route_completes_the_ending_across_three_sessions",
+    "campaign_kill_route_completes_the_ending_through_the_exit_point",
+]
+
+[[locations]]
+id = 10
+name = "liquidate-scientist-manikovskiy (l10)"
+covered_by = [
+    "campaign_spare_route_completes_the_ending_across_three_sessions",
+    "campaign_kill_route_completes_the_ending_through_the_exit_point",
+    "the_radio_broadcast_matches_the_reference",
+]
+
+[[locations]]
+id = 11
+name = "arrive-to-exit-point (l11); reachable only on the kill route"
+covered_by = ["campaign_kill_route_completes_the_ending_through_the_exit_point"]
+
+[[locations]]
+id = 12
+name = "find-scientist-assistant-kainazovskiy (l12, repeatable camp)"
+covered_by = [
+    "campaign_spare_route_completes_the_ending_across_three_sessions",
+    "campaign_kill_route_completes_the_ending_through_the_exit_point",
+    "merchant_tiers_two_and_three_match_the_reference",
+]
+
+[[locations]]
+id = 13
+name = "cope-belomor-friends (l13)"
+covered_by = ["campaign_spare_route_completes_the_ending_across_three_sessions"]
+
+[[locations]]
+id = 14
+name = "find-cd-in-sewerage (l14)"
+covered_by = [
+    "campaign_spare_route_completes_the_ending_across_three_sessions",
+    "map_travel_between_locations_matches_the_reference",
+    "the_retail_continue_route_reloads_the_saved_location",
+]
+
+[[locations]]
+id = 15
+name = "go-to-shelter-second (l15)"
+covered_by = [
+    "campaign_spare_route_completes_the_ending_across_three_sessions",
+    "campaign_kill_route_completes_the_ending_through_the_exit_point",
+    "the_kobold_finale_quest_gates_and_ending_match_the_reference",
+]
+
+[[locations]]
+id = 16
+name = "shelter of the second group (l16, finale); closed at departure, entered only by Kobold's jump"
+covered_by = [
+    "campaign_spare_route_completes_the_ending_across_three_sessions",
+    "campaign_kill_route_completes_the_ending_through_the_exit_point",
+    "the_kobold_finale_quest_gates_and_ending_match_the_reference",
+]
+
+# ---------------------------------------------------------------------------
+# Major branches. `dialogues` names the ledger conversations a branch walks;
+# the machine check requires the union to cover all eighteen speakers.
+# ---------------------------------------------------------------------------
+
+[[branches]]
+id = "rusty-sewerage-route"
+description = "Rusty phase 3 accepts the sewerage job (unlocks location 4); arrival advances him to phase 5, whose helped-Whistler arm hands the radio"
+dialogues = ["rusty", "whistler"]
+covered_by = ["campaign_spare_route_completes_the_ending_across_three_sessions"]
+
+[[branches]]
+id = "rusty-radio-deal"
+description = "Rusty phase 3's alternative: the radio deal jumps him to phase 6 immediately and location 4 never opens"
+dialogues = ["rusty"]
+covered_by = ["campaign_kill_route_completes_the_ending_through_the_exit_point"]
+
+[[branches]]
+id = "rusty-free-radio-bug"
+description = "Rusty phase 5 with Whistler unhelped: the recovered same-press bug hands the radio over for free (slots 121-124 are dead code)"
+dialogues = ["rusty"]
+covered_by = []
+reason = "campaign-uncovered: requires the sewerage route with Whistler refused; the arm itself is branch-verified by the per-branch dialogue oracle (n70_dialogue_oracle)"
+
+[[branches]]
+id = "whistler-helped"
+description = "the first-aid handover raises gave-first-aid-to-whistler, feeding Rusty phase 5's honest arm"
+dialogues = ["whistler"]
+covered_by = ["campaign_spare_route_completes_the_ending_across_three_sessions"]
+
+[[branches]]
+id = "whistler-refused"
+description = "refusing pays 250 and the Moonlight artifact anyway"
+dialogues = ["whistler"]
+covered_by = []
+reason = "campaign-uncovered: no world-flow consequence beyond the award; branch-verified by the per-branch dialogue oracle"
+
+[[branches]]
+id = "parent-battery-quest"
+description = "Parent phase 0 under 500 opens find-battery; the l7 cache holds the Battery; the phase-2 handover deactivates the equipped artifact before taking it and opens location 9"
+dialogues = ["parent"]
+covered_by = [
+    "campaign_spare_route_completes_the_ending_across_three_sessions",
+    "artifact_equipment_and_the_battery_handover_match_the_reference",
+]
+
+[[branches]]
+id = "parent-same-press-pay"
+description = "Parent phase 0 with 500 on hand: the recovered quirk pays in the asking press, opening and closing find-battery simultaneously and unlocking location 9"
+dialogues = ["parent"]
+covered_by = ["campaign_kill_route_completes_the_ending_through_the_exit_point"]
+
+[[branches]]
+id = "parent-deferred-pay"
+description = "Parent phase 1/2's later payment arms (500 after the quest opened)"
+dialogues = ["parent"]
+covered_by = []
+reason = "campaign-uncovered: bookkeeping-equivalent to the phase-0 quirk (the same reward_money/unlock arms); branch-verified by the per-branch dialogue oracle"
+
+[[branches]]
+id = "manikovskiy-spared"
+description = "sparing unlocks location 12 directly, awards 400 XP, and raises the map"
+dialogues = ["manikovskiy"]
+covered_by = ["campaign_spare_route_completes_the_ending_across_three_sessions"]
+
+[[branches]]
+id = "manikovskiy-killed"
+description = "killing re-raises the radio without the map, arms chose-to-kill-manikovskiy, and forces broadcast two as the only way out of l10"
+dialogues = ["manikovskiy"]
+covered_by = ["campaign_kill_route_completes_the_ending_through_the_exit_point"]
+
+[[branches]]
+id = "kainazovskiy-finale-unlock"
+description = "both arms of the opening conversation (the kill-flag choice and the patient one) unlock the shelter; phase 2 hands quest item 128 in the finale"
+dialogues = ["kainazovskiy"]
+covered_by = [
+    "campaign_spare_route_completes_the_ending_across_three_sessions",
+    "campaign_kill_route_completes_the_ending_through_the_exit_point",
+]
+
+[[branches]]
+id = "radio-broadcasts"
+description = "broadcast one unlocks the den, broadcast two the exit point; each consumes the radio and outranks the map on the right soft key"
+dialogues = ["radio"]
+covered_by = [
+    "campaign_spare_route_completes_the_ending_across_three_sessions",
+    "campaign_kill_route_completes_the_ending_through_the_exit_point",
+    "the_radio_broadcast_matches_the_reference",
+]
+
+[[branches]]
+id = "coward-camp-unlock"
+description = "Coward in the den's deepest room opens the stalkers' camp"
+dialogues = ["coward"]
+covered_by = [
+    "campaign_spare_route_completes_the_ending_across_three_sessions",
+    "campaign_kill_route_completes_the_ending_through_the_exit_point",
+    "artifact_equipment_and_the_battery_handover_match_the_reference",
+]
+
+[[branches]]
+id = "cap-liquidation-unlock"
+description = "Cap behind l9's radiation opens the Manikovskiy mission"
+dialogues = ["cap"]
+covered_by = [
+    "campaign_spare_route_completes_the_ending_across_three_sessions",
+    "campaign_kill_route_completes_the_ending_through_the_exit_point",
+]
+
+[[branches]]
+id = "kobold-finale"
+description = "phase 1's jump travels to the closed location 16; phase 0 hands quest item 127; phase 2 raises the ending cutscene"
+dialogues = ["kobold", "ghost"]
+covered_by = [
+    "campaign_spare_route_completes_the_ending_across_three_sessions",
+    "campaign_kill_route_completes_the_ending_through_the_exit_point",
+    "the_kobold_finale_quest_gates_and_ending_match_the_reference",
+]
+
+[[branches]]
+id = "galosh-artifact-job"
+description = "the bandits'-base mission and the phase-1 thanks"
+dialogues = ["galosh"]
+covered_by = ["campaign_spare_route_completes_the_ending_across_three_sessions"]
+
+[[branches]]
+id = "muzzle-cope-with-bandits"
+description = "the l8 mission and the phase-2 mercenary-overalls award (a deferred entry-action phase)"
+dialogues = ["muzzle"]
+covered_by = ["campaign_spare_route_completes_the_ending_across_three_sessions"]
+
+[[branches]]
+id = "belomor-friends"
+description = "the l13 mission and the phase-2/3 epilogue"
+dialogues = ["belomor"]
+covered_by = ["campaign_spare_route_completes_the_ending_across_three_sessions"]
+
+[[branches]]
+id = "hose-cd"
+description = "the l14 mission behind its item-127 gate, the 2000 payout, and the exhausted phase -1"
+dialogues = ["hose"]
+covered_by = ["campaign_spare_route_completes_the_ending_across_three_sessions"]
+
+[[branches]]
+id = "gutalin-training"
+description = "the 600 payment for a player level"
+dialogues = ["gutalin"]
+covered_by = ["campaign_spare_route_completes_the_ending_across_three_sessions"]
+
+[[branches]]
+id = "fence-deal"
+description = "the 70-XP deal and its phase-1 epilogue"
+dialogues = ["fence"]
+covered_by = ["campaign_spare_route_completes_the_ending_across_three_sessions"]
+
+[[branches]]
+id = "mole-hints"
+description = "the paid-50 hint arms"
+dialogues = ["mole"]
+covered_by = ["campaign_spare_route_completes_the_ending_across_three_sessions"]
+
+[[branches]]
+id = "wonk-flavor"
+description = "the five-line flavor conversation"
+dialogues = ["wonk"]
+covered_by = ["campaign_spare_route_completes_the_ending_across_three_sessions"]
+
+[[branches]]
+id = "merchant-tiers"
+description = "the three merchant stock tiers with live buys, sells, refusals, and the equipped-armor strip"
+dialogues = []
+covered_by = [
+    "campaign_spare_route_completes_the_ending_across_three_sessions",
+    "campaign_kill_route_completes_the_ending_through_the_exit_point",
+    "merchant_trade_matches_the_reference",
+    "merchant_tiers_two_and_three_match_the_reference",
+]
+
+[[branches]]
+id = "retail-save-continue"
+description = "the travel-completion save, the destroyed application's persisted profile, and the menu LOADING restore — exercised mid-campaign after the battery equip and trade close and after the spare with fresh upgrades"
+dialogues = []
+covered_by = [
+    "campaign_spare_route_completes_the_ending_across_three_sessions",
+    "the_retail_continue_route_reloads_the_saved_location",
+    "the_continue_map_travels_to_a_different_location",
+]
+
+[[branches]]
+id = "l5-hollow-cache"
+description = "the den's item-128 gate to section 11 and the scripted Hollow-and-magazine cache (code 25)"
+dialogues = []
+covered_by = ["campaign_kill_route_completes_the_ending_through_the_exit_point"]
+
+[[branches]]
+id = "arrival-commit-farm"
+description = "the recovered every-open arrival reward quirk"
+dialogues = []
+covered_by = ["map_travel_between_locations_matches_the_reference"]
+
+# ---------------------------------------------------------------------------
+# Recovered content no route can reach. Each entry names the blocker; these
+# are authored data whose keys have no source anywhere in the corpus.
+# ---------------------------------------------------------------------------
+
+[[unreachable]]
+id = "l9-section-8"
+description = "l9's section 8 (Hollow and Flash pickups) sits behind an item-127 gate, but nothing in l9 grants 127 and quest items are wiped on every location load"
+
+[[unreachable]]
+id = "l5-129-gate"
+description = "l5 section 3's viewpoint 1 gate requires quest item 129, which no reward table, scripted code, or dialogue in the corpus ever grants"
+
+[[unreachable]]
+id = "scripted-code-50"
+description = "the UNLOCK_MAP_AND_PICKUP_131 arm (code 50, quest item 131) appears in the recovered dispatcher but on no interactive in any level"

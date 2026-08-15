@@ -19,4 +19,7 @@ stalker-linux = { path = "../../apps/stalker-xlat-runner" }
 stalker-platform = { path = "../../crates/stalker-platform" }
 
 [dev-dependencies]
+serde = { version = "1", features = ["derive"] }
 stalker-scene = { path = "../../../crates/stalker-scene" }
+toml = "0.8"
+

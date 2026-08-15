@@ -1069,3 +1069,266 @@ fn campaign_spare_route_completes_the_ending_across_three_sessions() {
     // --- The finale. ---
     finale_l16_to_ending(&mut pair);
 }
+
+/// The kill-route campaign, single-session: Rusty's radio deal skips the
+/// sewerage entirely, Parent's same-press pay quirk opens location 9, the
+/// killed Manikovskiy re-raises the radio, and broadcast two unlocks the
+/// exit point — the only route that ever reaches `/l11` — whose arrival
+/// arms Parent's phase 4 and, through him, Kainazovskiy's camp. The end
+/// asserts the untouched optional branches, proving the ending is
+/// reachable without any of them.
+#[test]
+fn campaign_kill_route_completes_the_ending_through_the_exit_point() {
+    let Some((mut pair, _cleanup)) = Pair::boot("campaign-kill", 0x5EED_C002) else {
+        eprintln!("corpus absent; skipping the campaign oracle");
+        return;
+    };
+
+    // --- Crash site `/l0`: the money pickups, then the map fight. ---
+    for code in [147i16, 146, 26] {
+        let index = pair.interactive_with_code(code);
+        pair.fire_at_interactive(index);
+    }
+    assert_eq!(pair.candidate_trace().0.money, 175);
+    goto_section(&mut pair, 1);
+    assert!(pair.candidate_trace().0.map_available);
+
+    // --- Village `/l1`: only Rusty's first job. ---
+    travel_to(&mut pair, 1);
+    talk(&mut pair, 6, &[0, 0, 0, 0]);
+    assert!(pair.candidate_trace().0.unlocked[3]);
+
+    // --- Forest road `/l3`: the spawn fight is the mission. ---
+    travel_to(&mut pair, 3);
+    goto_section(&mut pair, 0);
+    assert!(pair.candidate_trace().0.map_available);
+
+    // --- Back at the village: Rusty phase 3 takes the RADIO DEAL — the
+    // recovered shortcut that skips the sewerage job entirely. One
+    // anti-radiation complex for the den's hot section. ---
+    travel_to(&mut pair, 1);
+    talk(&mut pair, 6, &[0, 0, 1]);
+    let trace = pair.candidate_trace().0;
+    assert_eq!(
+        trace.phases.iter().find(|(name, _)| *name == "rusty"),
+        Some(&("rusty", 6)),
+        "the radio deal jumps Rusty straight to phase 6"
+    );
+    assert!(trace.radio, "the deal handed the radio over");
+    assert!(
+        !trace.unlocked[4],
+        "the sewerage mission never opens on this route"
+    );
+    // Rusty's phase-6 line: the deal stands.
+    talk(&mut pair, 6, &[0]);
+    open_merchant(&mut pair, 1);
+    sell_loot(&mut pair, &[107, 108, 109]);
+    stock_up(&mut pair, 1, 1);
+    pair.press_shop_close();
+
+    // Radio broadcast one: the den unlock consumes the radio.
+    pair.press_map_key();
+    assert_eq!(pair.candidate_trace().0.mode, "dialogue");
+    press_choice(&mut pair, 0);
+    press_choice(&mut pair, 0);
+    let trace = pair.candidate_trace().0;
+    assert!(trace.unlocked[5]);
+    assert!(!trace.radio);
+
+    // --- Bandits' den `/l5`: the walk to Coward, with the optional
+    // item-128 gate detour to the scripted Hollow cache in section 11. ---
+    travel_to(&mut pair, 5);
+    goto_section(&mut pair, 6);
+    assert!(
+        total_carried(&pair, 128) >= 1,
+        "section 6's clear reward dropped the item-128 gate key"
+    );
+    goto_section(&mut pair, 4);
+    pair.fire_at_connection(2);
+    assert_ne!(
+        pair.candidate_trace().0.mode,
+        "playing",
+        "quest item 128 opened the cache gate"
+    );
+    pair.wait_for_playing();
+    assert_eq!(pair.candidate.gameplay().unwrap().current_section, 11);
+    let cache = pair.interactive_with_code(25);
+    pair.fire_at_interactive(cache);
+    pair.compare_shop("hollow cache");
+    pair.press_shop_switch();
+    pair.press_shop_confirm();
+    pair.press_shop_confirm();
+    assert_eq!(
+        pair.candidate_trace().0.mode,
+        "playing",
+        "the emptied cache closed the screen"
+    );
+    assert_eq!(total_carried(&pair, 126), 1, "the Hollow is carried");
+    goto_section(&mut pair, 10);
+    let flash = pair.interactive_with_code(123);
+    pair.fire_at_interactive(flash);
+    pair.compare_shop("flash pickup");
+    pair.press_shop_switch();
+    pair.press_shop_confirm();
+    pair.activate(123);
+    assert_eq!(pair.candidate_trace().0.maximum_health, 150);
+    let money = pair.interactive_with_code(140);
+    pair.fire_at_interactive(money);
+    talk(&mut pair, 15, &[0, 0]);
+    assert!(pair.candidate_trace().0.unlocked[6]);
+
+    // --- Stalkers' camp `/l6`: sell the den loot, then hit Parent's
+    // recovered same-press quirk: asking for the job with 500 on hand
+    // pays immediately — find-battery is unlocked and closed in the same
+    // press, location 9 opens, and Parent settles at phase 3. ---
+    travel_to(&mut pair, 6);
+    open_merchant(&mut pair, 2);
+    sell_loot(&mut pair, &[107, 108, 109, 126, 102]);
+    let money = pair.candidate_trace().0.money;
+    assert!(money >= 500, "the den loot funds the pay route ({money})");
+    pair.press_shop_close();
+    let money_before_parent = pair.candidate_trace().0.money;
+    talk(&mut pair, 9, &[0, 0, 0]);
+    let trace = pair.candidate_trace().0;
+    assert_eq!(trace.money, money_before_parent - 500, "the quirk paid");
+    assert!(trace.unlocked[9], "location 9 opened");
+    assert!(
+        trace.unlocked[7] && trace.closed[7],
+        "find-battery was opened and closed in the same press"
+    );
+    assert_eq!(
+        trace.phases.iter().find(|(name, _)| *name == "parent"),
+        Some(&("parent", 3))
+    );
+    // Restock for the exclusion-zone radiation.
+    open_merchant(&mut pair, 2);
+    stock_up(&mut pair, 2, 3);
+    pair.press_shop_close();
+
+    // --- Location 9 `/l9`: the radiation gauntlet to Cap. ---
+    travel_to(&mut pair, 9);
+    goto_section(&mut pair, 9);
+    talk(&mut pair, 18, &[0, 0, 0]);
+    let trace = pair.candidate_trace().0;
+    assert!(trace.unlocked[10]);
+    assert!(trace.map_available);
+
+    // --- Manikovskiy `/l10`, KILLED: the trigger clears, the radio comes
+    // back, the kill flag arms Kainazovskiy's alternative arm — and the
+    // map does NOT come back; the second broadcast is the only way out. ---
+    travel_to(&mut pair, 10);
+    goto_section(&mut pair, 6);
+    talk(&mut pair, 17, &[0]);
+    let trace = pair.candidate_trace().0;
+    assert!(trace.radio, "the kill re-raised the radio");
+    assert!(!trace.map_available, "the kill branch leaves the map down");
+    assert!(!trace.unlocked[12], "the camp stays locked on this branch");
+
+    // Broadcast two: the exit point unlocks and the map returns.
+    pair.press_map_key();
+    assert_eq!(pair.candidate_trace().0.mode, "dialogue");
+    press_choice(&mut pair, 0);
+    press_choice(&mut pair, 0);
+    press_choice(&mut pair, 0);
+    let trace = pair.candidate_trace().0;
+    assert_eq!(trace.mode, "playing");
+    assert!(trace.unlocked[11], "the exit point is unlocked");
+    assert!(trace.map_available, "the broadcast raised the map");
+    assert!(!trace.radio);
+
+    // --- Exit point `/l11`: the only route that ever reaches it. The
+    // spawn fight's clear reward drops the Groza, the Enfield, and the
+    // map. ---
+    travel_to(&mut pair, 11);
+    goto_section(&mut pair, 0);
+    let trace = pair.candidate_trace().0;
+    assert!(trace.map_available);
+    assert!(total_carried(&pair, 118) + total_carried(&pair, 119) > 0);
+
+    // --- Back to the camp: the exit-point commit armed Parent's phase 4,
+    // who opens Kainazovskiy's camp. ---
+    travel_to(&mut pair, 6);
+    let trace = pair.candidate_trace().0;
+    assert_eq!(
+        trace.phases.iter().find(|(name, _)| *name == "parent"),
+        Some(&("parent", 4))
+    );
+    talk(&mut pair, 9, &[0, 0]);
+    assert!(pair.candidate_trace().0.unlocked[12]);
+
+    // --- Kainazovskiy's camp `/l12`: the kill-flag arm of his opening
+    // conversation — choice zero at the second node only advances with
+    // chose-to-kill-manikovskiy raised — then the shelter unlock and the
+    // tier-3 war chest: the exit-point rifles fund the stalker overalls. ---
+    travel_to(&mut pair, 12);
+    talk(&mut pair, 14, &[0, 0, 0, 0, 0]);
+    let trace = pair.candidate_trace().0;
+    assert!(trace.unlocked[15], "the shelter is unlocked");
+    assert_eq!(
+        trace
+            .phases
+            .iter()
+            .find(|(name, _)| *name == "kainazovskiy"),
+        Some(&("kainazovskiy", 1))
+    );
+    let level = trace.player_level;
+    let spent: i32 = trace.upgrades.iter().sum();
+    for index in 0..(level - spent).max(0) {
+        upgrade(&mut pair, if index % 2 == 0 { 1 } else { 2 });
+    }
+    open_merchant(&mut pair, 3);
+    sell_loot(&mut pair, &[118, 119, 107, 108, 109, 102]);
+    if pair.candidate_trace().0.money >= 1200 {
+        buy(&mut pair, 114);
+    }
+    stock_up(&mut pair, 4, 1);
+    pair.press_shop_close();
+    if total_carried(&pair, 114) > 0 {
+        pair.activate(114);
+    }
+
+    // --- The shelter `/l15` and the shared finale. ---
+    travel_to(&mut pair, 15);
+    goto_section(&mut pair, 3);
+    goto_section(&mut pair, 4);
+    goto_section(&mut pair, 3);
+    let seva = pair.interactive_with_code(113);
+    pair.fire_at_interactive(seva);
+    pair.compare_shop("seva pickup");
+    pair.press_shop_switch();
+    pair.press_shop_confirm();
+    pair.activate(113);
+    goto_section(&mut pair, 8);
+
+    // The minimal-path proof: every skipped optional branch is untouched.
+    let trace = pair.candidate_trace().0;
+    for (name, expected) in [
+        ("wonk", 0),
+        ("fence", 0),
+        ("galosh", 0),
+        ("mole", 0),
+        ("muzzle", 0),
+        ("gutalin", 0),
+        ("hose", 0),
+        ("belomor", 0),
+        ("whistler", 0),
+    ] {
+        assert_eq!(
+            trace.phases.iter().find(|(n, _)| *n == name),
+            Some(&(name, expected)),
+            "the skipped {name} branch stayed untouched"
+        );
+    }
+    assert!(!trace.unlocked[2], "Galosh's mission never opened");
+    assert!(!trace.unlocked[4], "the sewerage never opened");
+    assert!(!trace.unlocked[8], "Muzzle's mission never opened");
+    assert!(!trace.unlocked[13], "Belomor's mission never opened");
+    assert!(!trace.unlocked[14], "Hose's mission never opened");
+
+    talk_into(&mut pair, 19, &[0, 0, 0, 0], "load-location");
+    pair.idle(1, 100);
+    let trace = pair.candidate_trace().0;
+    assert_eq!(trace.mode, "playing");
+    assert_eq!(trace.location, 16);
+    finale_l16_to_ending(&mut pair);
+}
