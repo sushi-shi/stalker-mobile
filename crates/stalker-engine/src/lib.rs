@@ -670,6 +670,13 @@ impl GameSession {
             .as_mut()
             .expect("a loaded level always has gameplay");
         gameplay.enter_section_diagnostic(&map, section, viewpoint);
+        // `finishSublevelConnection`'s `setWorldMode(FINALIZE)` stops the
+        // audio channel; the diagnostic replays the exact tail, so it carries
+        // the same stop.
+        self.world
+            .resource_mut::<PendingEvents>()
+            .host
+            .push(HostCommand::StopAudio);
         Ok(())
     }
 

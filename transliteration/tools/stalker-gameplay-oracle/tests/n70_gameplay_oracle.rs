@@ -21,14 +21,18 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use stalker_audio::tracks::TrackId;
 use stalker_content::{ContentDatabase, LevelId};
-use stalker_engine::{GameConfig, GameEvent, GameSession, InputCommand, PlayMode as CandidateMode};
+use stalker_engine::{
+    GameConfig, GameEvent, GameSession, HostCommand, InputCommand, PlayMode as CandidateMode,
+};
 use stalker_game_xlat::inventory as reference_inventory;
 use stalker_game_xlat::map_travel as reference_map_travel;
 use stalker_game_xlat::screens::ScreenRef;
 use stalker_game_xlat::world_mode::WorldMode;
 use stalker_linux::input::HostKey;
 use stalker_linux::session::{Canvas, Session};
+use stalker_platform::AudioEvent;
 
 const N70_CANVAS: Canvas = Canvas {
     width: 176,
@@ -75,8 +79,11 @@ fn boot_reference(label: &str) -> Option<(Session, Cleanup)> {
     session.advance_clock(stalker_game_xlat::loading_screen::MINIMUM_SPLASH_MILLIS + 1);
     session.frame();
     assert_eq!(session.active_screen(), Some(ScreenRef::ConfirmationDialog));
-    session.set_key(HostKey::Backspace, true);
-    session.set_key(HostKey::Backspace, false);
+    // The right soft key answers the first-boot ENABLE_SOUND confirm with
+    // "yes", so the reference's AudioManager plays live and the per-frame
+    // audio comparison is exercised rather than vacuous.
+    session.set_key(HostKey::Escape, true);
+    session.set_key(HostKey::Escape, false);
     assert_eq!(session.active_screen(), Some(ScreenRef::MainMenu));
 
     session.set_key(HostKey::Enter, true);
@@ -134,12 +141,49 @@ const PHASE_NAMES: [&str; 18] = [
     "radio",
 ];
 
+/// Frame-differential audio state: the reference's deterministic MMAPI
+/// backend trace is consumed as per-frame deltas and compared against the
+/// exact event list the candidate's `HostCommand`s drive through the same
+/// recovered `AudioManager` policy (stop+rewind of the active player, the
+/// volume write, the start, and the active-index latch).
+struct AudioTrace {
+    cursor: usize,
+    vibration_cursor: usize,
+    /// The candidate-side mirror of `AudioManager.activePlayerIndex`.
+    active: i32,
+    sound_enabled: bool,
+    vibration_enabled: bool,
+}
+
+impl AudioTrace {
+    fn at_boot(reference: &Session) -> Self {
+        let audio = &reference.runtime().audio;
+        Self {
+            cursor: reference.audio_events().len(),
+            vibration_cursor: reference.vibration_requests().len(),
+            active: audio.active_player_index,
+            sound_enabled: audio.sound_enabled,
+            vibration_enabled: audio.vibration_enabled,
+        }
+    }
+
+    /// `AudioManager.stop()`: stop+rewind of the active player, a silent
+    /// no-op while the boot -1 sentinel stands.
+    fn push_stop(&self, expected: &mut Vec<AudioEvent>) {
+        if (0..TrackId::ALL.len() as i32).contains(&self.active) {
+            expected.push(AudioEvent::Stopped(self.active as u32));
+            expected.push(AudioEvent::Rewound(self.active as u32));
+        }
+    }
+}
+
 struct Pair {
     reference: Session,
     candidate: GameSession,
     now: u64,
     frame: u32,
     events: Vec<GameEvent>,
+    audio: AudioTrace,
 }
 
 impl Pair {
@@ -149,12 +193,14 @@ impl Pair {
         let (mut candidate, now) = boot_candidate(&content);
         reference.seed_game_random(seed);
         candidate.seed_random(seed);
+        let audio = AudioTrace::at_boot(&reference);
         let pair = Self {
             reference,
             candidate,
             now,
             frame: 0,
             events: Vec::new(),
+            audio,
         };
         pair.compare("boot");
         Some((pair, cleanup))
@@ -190,12 +236,14 @@ impl Pair {
             .load_level(&LevelId::new(format!("levels/l{location}")).unwrap())
             .unwrap();
         candidate.advance(0, []).unwrap();
+        let audio = AudioTrace::at_boot(&reference);
         let pair = Self {
             reference,
             candidate,
             now: 0,
             frame: 0,
             events: Vec::new(),
+            audio,
         };
         pair.compare("boot-at");
         Some((pair, cleanup))
@@ -216,7 +264,59 @@ impl Pair {
         self.frame += 1;
         let events = self.candidate.advance(self.now, commands).unwrap();
         self.events.extend(events.game);
+        self.compare_audio(&format!("frame {}", self.frame), &events.host);
         self.compare(&format!("frame {}", self.frame));
+    }
+
+    /// Compares this frame's audio exactly: the reference's new MMAPI
+    /// backend events and vibration requests against what the candidate's
+    /// host commands produce under the recovered `AudioManager` policy.
+    fn compare_audio(&mut self, at: &str, host: &[HostCommand]) {
+        let mut expected = Vec::new();
+        let mut vibrations = Vec::new();
+        for command in host {
+            match command {
+                HostCommand::PlayAudio { asset, volume } => {
+                    let track = TrackId::from_engine_asset(asset)
+                        .unwrap_or_else(|| panic!("{at}: unmapped audio asset {asset}"))
+                        .index() as u32;
+                    // `play(int)`: refused entirely with sound disabled;
+                    // otherwise stop+rewind the active player, write the
+                    // recovered volume, start, and latch the index.
+                    if self.audio.sound_enabled {
+                        self.audio.push_stop(&mut expected);
+                        expected.push(AudioEvent::Volume {
+                            player: track,
+                            level: (volume * 100.0).round() as i32,
+                        });
+                        expected.push(AudioEvent::Started(track));
+                        self.audio.active = track as i32;
+                    }
+                }
+                HostCommand::StopAudio => self.audio.push_stop(&mut expected),
+                HostCommand::Vibrate { milliseconds } => {
+                    // `vibrate(int)`: refused when disabled or zero-length.
+                    if self.audio.vibration_enabled && *milliseconds != 0 {
+                        vibrations.push(*milliseconds as i32);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let events = self.reference.audio_events();
+        assert_eq!(
+            &events[self.audio.cursor..],
+            expected.as_slice(),
+            "{at}: audio event traces diverged"
+        );
+        self.audio.cursor = events.len();
+        let requests = self.reference.vibration_requests();
+        assert_eq!(
+            &requests[self.audio.vibration_cursor..],
+            vibrations.as_slice(),
+            "{at}: vibration traces diverged"
+        );
+        self.audio.vibration_cursor = requests.len();
     }
 
     fn idle(&mut self, frames: u32, delta_millis: u64) {
@@ -236,6 +336,11 @@ impl Pair {
         self.frame += 1;
         let events = self.candidate.advance(self.now, Vec::new()).unwrap();
         self.events.extend(events.game);
+        // The reference leaves the comparable gameplay window on this frame
+        // (its menu return can restart menu music); skip the audio delta
+        // with the state comparison.
+        self.audio.cursor = self.reference.audio_events().len();
+        self.audio.vibration_cursor = self.reference.vibration_requests().len();
     }
 
     fn reference_trace(&self) -> Trace {
@@ -1028,6 +1133,18 @@ fn the_bandit_encounter_matches_frame_for_frame() {
             .any(|event| matches!(event, GameEvent::EnemyDefeated { .. })),
         "the candidate reported the defeats"
     );
+    // The per-frame audio comparison was live, not vacuous: the walk into
+    // the section played footsteps and the pistol fired, all matched
+    // event-for-event above.
+    let audio = pair.reference.audio_events();
+    assert!(
+        audio.contains(&AudioEvent::Started(5)),
+        "the section walk played footsteps"
+    );
+    assert!(
+        audio.contains(&AudioEvent::Started(4)),
+        "the pistol fire cue played"
+    );
 
     // The cleared section persists across a save round-trip.
     let save = pair.candidate.save().to_bytes().unwrap();
@@ -1063,6 +1180,24 @@ fn hostile_fire_kills_the_player_into_the_timed_death_mode() {
     }
     assert!(died, "the bandits eventually killed an unarmored player");
     assert!(pair.candidate_trace().0.health <= 0);
+    // Every hit played the shared RIFLE_FIRE cue ducked to level 50 under
+    // the open damage window, with the recovered 100 ms vibration — all
+    // matched frame-for-frame above.
+    let audio = pair.reference.audio_events();
+    assert!(
+        audio.contains(&AudioEvent::Volume {
+            player: 1,
+            level: 50
+        }),
+        "the hit cue ducked under the damage window"
+    );
+    assert!(
+        pair.reference
+            .vibration_requests()
+            .iter()
+            .any(|&duration| duration == 100),
+        "applyDamage vibrated for the recovered 100 ms"
+    );
     assert!(
         pair.events
             .iter()
@@ -2031,12 +2166,14 @@ fn the_retail_continue_route_reloads_the_saved_location() {
         .load_level(&LevelId::new("levels/l14").unwrap())
         .unwrap();
     candidate.advance(0, []).unwrap();
+    let audio = AudioTrace::at_boot(&reference);
     let mut pair = Pair {
         reference,
         candidate,
         now: 0,
         frame: 0,
         events: Vec::new(),
+        audio,
     };
     pair.compare("continue session A boot");
 
@@ -2086,8 +2223,10 @@ fn the_retail_continue_route_reloads_the_saved_location() {
         reference.active_screen(),
         Some(ScreenRef::ConfirmationDialog)
     );
-    reference.set_key(HostKey::Backspace, true);
-    reference.set_key(HostKey::Backspace, false);
+    // The right soft key answers ENABLE_SOUND with "yes", as the fresh boot
+    // does, so session B's audio trace stays live too.
+    reference.set_key(HostKey::Escape, true);
+    reference.set_key(HostKey::Escape, false);
     assert_eq!(reference.active_screen(), Some(ScreenRef::MainMenu));
     // With a profile the menu carries the LOADING entry one step right of
     // NEW GAME.
@@ -2113,12 +2252,14 @@ fn the_retail_continue_route_reloads_the_saved_location() {
             .any(|event| matches!(event, GameEvent::ContinueOpened { location: 1 })),
         "the candidate reported the continue map"
     );
+    let audio = AudioTrace::at_boot(&reference);
     let mut pair = Pair {
         reference,
         candidate,
         now,
         frame: 0,
         events: Vec::new(),
+        audio,
     };
     pair.compare("continue map open");
     pair.compare_items("continue map open");

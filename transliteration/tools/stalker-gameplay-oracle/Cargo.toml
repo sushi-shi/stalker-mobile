@@ -10,8 +10,10 @@ edition = "2021"
 publish = false
 
 [dev-dependencies]
+stalker-audio = { path = "../../../crates/stalker-audio" }
 stalker-content = { path = "../../../crates/stalker-content" }
 stalker-engine = { path = "../../../crates/stalker-engine" }
 stalker-game-xlat = { path = "../../crates/stalker-game-xlat" }
 stalker-linux = { path = "../../apps/stalker-xlat-runner" }
+stalker-platform = { path = "../../crates/stalker-platform" }
 stalker-scene = { path = "../../../crates/stalker-scene" }
