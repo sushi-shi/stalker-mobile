@@ -134,6 +134,8 @@ impl crate::App {
                 stalker_present::screens::ChromeScreen::Narrative(_) => ScreenKind::Narrative,
                 stalker_present::screens::ChromeScreen::Playing => ScreenKind::Playing,
                 stalker_present::screens::ChromeScreen::List(_) => ScreenKind::List,
+                stalker_present::screens::ChromeScreen::SoundConfirm => ScreenKind::SoundConfirm,
+                stalker_present::screens::ChromeScreen::Settings(_) => ScreenKind::Settings,
             };
             let mut audio = game.audio.borrow_mut();
             audio.director.observe_screen(screen, &mut audio_ops);
@@ -358,12 +360,19 @@ impl ModernGame {
     /// Marks whether a persisted save exists, which adds the recovered
     /// "Loading" main-menu row (the original's player-profile gate).
     pub fn set_save_available(&self, available: bool) {
-        let mut chrome = self.chrome.borrow_mut();
-        if let stalker_present::screens::ChromeScreen::MainMenu(menu) = &mut chrome.flow.screen {
-            if menu.with_load != available {
-                *menu = stalker_present::screens::MainMenuChrome::new(available);
-            }
-        }
+        self.chrome.borrow_mut().flow.set_save_available(available);
+    }
+
+    /// Seeds the persisted sound/vibration settings: the chrome boot screen
+    /// (the ENABLE_SOUND confirmation when sound is on, exactly as the
+    /// original asks on every such boot) and the audio director's recovered
+    /// gates. Call right after construction, before the first frame.
+    pub fn configure_settings(&self, sound: bool, vibration: bool) {
+        self.chrome.borrow_mut().flow.set_settings(sound, vibration);
+        let mut audio = self.audio.borrow_mut();
+        let mut ops = Vec::new();
+        audio.director.apply_settings(sound, vibration, &mut ops);
+        audio.apply(&ops);
     }
 
     /// Routes one keyboard code through the recovered chrome flow. Returns
@@ -403,20 +412,40 @@ impl ModernGame {
             ..
         } = &mut *chrome;
         let actions = flow.handle_input(input, Some(&snapshot), &mut hud.dialogue, *wall_now_ms);
-        let mut page_action = "none";
+        let mut page_action = "none".to_owned();
         let mut reset = false;
+        let mut settings_change: Option<(bool, bool, bool)> = None;
         for action in actions {
             match action {
                 ChromeAction::Engine(command) => self.pending.borrow_mut().push(command),
                 ChromeAction::StartNewGame => {
                     reset = true;
-                    page_action = "new_game";
+                    page_action = "new_game".to_owned();
                 }
-                ChromeAction::RestoreSave => page_action = "restore_save",
-                ChromeAction::Exit => page_action = "exit",
+                ChromeAction::RestoreSave => page_action = "restore_save".to_owned(),
+                ChromeAction::ApplySettings { sound, vibration } => {
+                    settings_change = Some((sound, vibration, false));
+                }
+                ChromeAction::PersistSettings { sound, vibration } => {
+                    settings_change = Some((sound, vibration, true));
+                    page_action = format!(
+                        r#"persist_settings:{}{}"#,
+                        i8::from(sound),
+                        i8::from(vibration)
+                    );
+                }
+                ChromeAction::Exit => page_action = "exit".to_owned(),
             }
         }
         drop(chrome);
+        if let Some((sound, vibration, _persist)) = settings_change {
+            // The recovered live application: the gates flip immediately and
+            // disabling sound stops the channel.
+            let mut audio = self.audio.borrow_mut();
+            let mut ops = Vec::new();
+            audio.director.apply_settings(sound, vibration, &mut ops);
+            audio.apply(&ops);
+        }
         if reset {
             // Reset the campaign in place through the recovered new-game
             // path; the resident scene stays loaded.
@@ -452,14 +481,21 @@ impl ModernGame {
             stalker_present::screens::ChromeScreen::Narrative(_) => "narrative",
             stalker_present::screens::ChromeScreen::Playing => "playing",
             stalker_present::screens::ChromeScreen::List(_) => "list",
+            stalker_present::screens::ChromeScreen::SoundConfirm => "sound_confirm",
+            stalker_present::screens::ChromeScreen::Settings(_) => "settings",
         }
         .to_owned()
     }
 
     /// Jumps the chrome flow straight into gameplay (the archival page's
-    /// direct-start affordance and the test hook).
+    /// direct-start affordance and the test hook). Queues the narrative
+    /// dismissal too, so a fresh campaign skipped this way leaves the
+    /// engine's OPENING_NARRATIVE mode; other modes ignore the command.
     pub fn chrome_skip_to_play(&self) {
         self.chrome.borrow_mut().flow.screen = stalker_present::screens::ChromeScreen::Playing;
+        self.pending
+            .borrow_mut()
+            .push(InputCommand::DismissNarrative);
     }
 
     /// The generalized static bundle for the loaded level, extracted from the

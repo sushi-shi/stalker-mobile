@@ -2360,6 +2360,32 @@ fn dump_l0_topology() {
     }
 }
 
+/// Data reconnaissance: every interactive trigger code per level/section,
+/// for scenario targeting (merchant tiers, scripted arms, transfers).
+#[test]
+#[ignore]
+fn dump_interactive_codes() {
+    let path = jar_path();
+    if !path.exists() {
+        return;
+    }
+    let content = content();
+    for level_id in content.level_ids() {
+        let level = content.level(level_id).unwrap();
+        for section in &level.map.sections {
+            let codes: Vec<_> = section
+                .instances
+                .iter()
+                .filter(|instance| instance.kind == stalker_scene::LevelInstanceKind::Interactive)
+                .map(|instance| instance.state)
+                .collect();
+            if !codes.is_empty() {
+                eprintln!("{level_id} section {} codes {:?}", section.index, codes);
+            }
+        }
+    }
+}
+
 /// Data reconnaissance: radiation classes, quest-gated connections, and the
 /// travel-relevant topology of every recovered level.
 #[test]

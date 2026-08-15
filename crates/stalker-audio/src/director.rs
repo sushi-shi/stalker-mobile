@@ -30,6 +30,15 @@ pub enum ScreenKind {
     Narrative,
     Playing,
     List,
+    /// The first-boot ENABLE_SOUND confirmation; silent, and reached before
+    /// the menu music's first edge.
+    SoundConfirm,
+    /// The recovered settings screen. Entering it from the menu keeps the
+    /// music playing (the original only stops it there through the sound
+    /// toggle itself), and the back route re-enters the menu through
+    /// `MainMenuWithMusic`, which restarts the track — the ordinary menu
+    /// edge already models that.
+    Settings,
 }
 
 /// One operation for a platform sink.
@@ -190,7 +199,21 @@ impl AudioDirector {
                 gain_for_level(NORMAL_LEVEL),
                 ops,
             );
-        } else if previous == Some(ScreenKind::MainMenu) {
+        } else if previous == Some(ScreenKind::MainMenu) && screen != ScreenKind::Settings {
+            // Opening the settings screen keeps the music: the original only
+            // silences it there through the sound toggle itself.
+            self.stop(ops);
+        }
+    }
+
+    /// The recovered settings application (`SettingsScreen.keyPressed`'s
+    /// toggle arm and the boot confirm's DISABLE_SOUND arm): both gates are
+    /// written, and turning sound off stops the channel — the one place a
+    /// running menu track can be silenced.
+    pub fn apply_settings(&mut self, sound: bool, vibration: bool, ops: &mut Vec<SinkOp>) {
+        self.sound_enabled = sound;
+        self.vibration_enabled = vibration;
+        if !sound {
             self.stop(ops);
         }
     }
@@ -348,5 +371,35 @@ mod tests {
         let mut ops = Vec::new();
         director.observe_screen(ScreenKind::MainMenu, &mut ops);
         assert!(ops.is_empty());
+    }
+
+    /// The recovered settings application: turning sound off stops the
+    /// channel (the one place a running menu track can be silenced), and
+    /// entering the settings screen from the menu keeps the music while the
+    /// return edge replays it (`MainMenuWithMusic`).
+    #[test]
+    fn settings_follow_the_recovered_toggle_and_screen_edges() {
+        let mut director = AudioDirector::default();
+        let mut ops = Vec::new();
+        director.observe_screen(ScreenKind::MainMenu, &mut ops);
+        assert_eq!(director.active(), Some(TrackId::MenuMusic));
+        ops.clear();
+        director.observe_screen(ScreenKind::Settings, &mut ops);
+        assert!(ops.is_empty(), "opening the settings keeps the music");
+        director.apply_settings(false, true, &mut ops);
+        assert_eq!(ops, vec![SinkOp::StopActive]);
+        assert!(!director.sound_enabled);
+        assert!(director.vibration_enabled);
+        ops.clear();
+        // Back to the menu: the edge would replay, but the disabled gate
+        // refuses, exactly as the recovered play() does.
+        director.observe_screen(ScreenKind::MainMenu, &mut ops);
+        assert!(ops.is_empty());
+        // Re-enabling in the settings screen and returning replays it.
+        director.observe_screen(ScreenKind::Settings, &mut ops);
+        director.apply_settings(true, true, &mut ops);
+        ops.clear();
+        director.observe_screen(ScreenKind::MainMenu, &mut ops);
+        assert_eq!(ops.len(), 2, "stop+start on the replay edge");
     }
 }

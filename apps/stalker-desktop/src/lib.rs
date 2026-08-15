@@ -273,6 +273,8 @@ pub enum PlayHostAction {
     Exit,
     /// Restore the host-persisted save, if one exists.
     RestoreSave,
+    /// Persist the recovered sound/vibration settings record.
+    PersistSettings { sound: bool, vibration: bool },
 }
 
 /// One live native game: the engine session, the shared pose presenter, and
@@ -372,6 +374,8 @@ impl NativePlay {
             ChromeScreen::Narrative(_) => ScreenKind::Narrative,
             ChromeScreen::Playing => ScreenKind::Playing,
             ChromeScreen::List(_) => ScreenKind::List,
+            ChromeScreen::SoundConfirm => ScreenKind::SoundConfirm,
+            ChromeScreen::Settings(_) => ScreenKind::Settings,
         }
     }
 
@@ -389,7 +393,18 @@ impl NativePlay {
             ChromeScreen::Narrative(_) => "narrative",
             ChromeScreen::Playing => "playing",
             ChromeScreen::List(_) => "list",
+            ChromeScreen::SoundConfirm => "sound_confirm",
+            ChromeScreen::Settings(_) => "settings",
         }
+    }
+
+    /// Seeds the persisted sound/vibration settings: the chrome boot screen
+    /// and the audio director's recovered gates. Call before the first frame.
+    pub fn set_settings(&mut self, sound: bool, vibration: bool) {
+        self.flow.set_settings(sound, vibration);
+        let mut ops = Vec::new();
+        self.audio.apply_settings(sound, vibration, &mut ops);
+        self.apply_audio_ops(&ops);
     }
 
     /// Routes one chrome input; engine commands queue into `pending`, and
@@ -411,6 +426,17 @@ impl NativePlay {
                 ChromeAction::Engine(command) => pending.push(command),
                 ChromeAction::StartNewGame => self.reset_session()?,
                 ChromeAction::RestoreSave => host_actions.push(PlayHostAction::RestoreSave),
+                ChromeAction::ApplySettings { sound, vibration } => {
+                    let mut ops = Vec::new();
+                    self.audio.apply_settings(sound, vibration, &mut ops);
+                    self.apply_audio_ops(&ops);
+                }
+                ChromeAction::PersistSettings { sound, vibration } => {
+                    let mut ops = Vec::new();
+                    self.audio.apply_settings(sound, vibration, &mut ops);
+                    self.apply_audio_ops(&ops);
+                    host_actions.push(PlayHostAction::PersistSettings { sound, vibration });
+                }
                 ChromeAction::Exit => host_actions.push(PlayHostAction::Exit),
             }
         }

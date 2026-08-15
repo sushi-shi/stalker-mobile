@@ -34,6 +34,24 @@ const LOGICAL_HEIGHT: u32 = stalker_present::FAITHFUL_LOGICAL_HEIGHT;
 /// The page's pointer-aim scale.
 const MOUSE_DEGREES_PER_PIXEL: f32 = 0.15;
 
+/// The settings record beside the save file: two ASCII digits
+/// (`sound``vibration`, each 0/1).
+fn settings_file(save_file: &Path) -> std::path::PathBuf {
+    save_file.with_extension("settings")
+}
+
+fn read_settings(path: &Path) -> (bool, bool) {
+    match std::fs::read_to_string(path) {
+        Ok(text) => {
+            let mut digits = text.trim().chars();
+            let sound = digits.next() != Some('0');
+            let vibration = digits.next() != Some('0');
+            (sound, vibration)
+        }
+        Err(_) => (true, true),
+    }
+}
+
 pub fn run(
     content: Arc<ContentDatabase>,
     level_id: &str,
@@ -69,6 +87,12 @@ pub fn run(
             return ExitCode::FAILURE;
         }
     };
+    // The persisted sound/vibration record (the RMS settings equivalent):
+    // two ASCII digits beside the save file. Absent means the recovered
+    // defaults (both on), which routes the boot through the ENABLE_SOUND
+    // confirmation exactly as the original asks.
+    let (sound, vibration) = read_settings(&settings_file(save_file));
+    play.set_settings(sound, vibration);
     // The audible endpoint: the five AMR effects byte-exact through ffplay's
     // proven AMR-NB decoder, the menu music through the shared placeholder
     // synthesizer (exact notes/timing, documented approximate timbre). A
@@ -482,6 +506,14 @@ impl PlayApp {
                         }) {
                         Ok(()) => println!("restored {}", self.save_file.display()),
                         Err(error) => eprintln!("warning: restore failed: {error}"),
+                    }
+                }
+                PlayHostAction::PersistSettings { sound, vibration } => {
+                    let path = settings_file(&self.save_file);
+                    let record = format!("{}{}", i8::from(sound), i8::from(vibration));
+                    match std::fs::write(&path, record) {
+                        Ok(()) => println!("saved settings {}", path.display()),
+                        Err(error) => eprintln!("warning: settings save failed: {error}"),
                     }
                 }
             }

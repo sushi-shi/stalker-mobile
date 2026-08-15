@@ -233,6 +233,9 @@ pub mod sprite_id {
     pub const MAP_MARKER_UNVISITED: i32 = 57;
     pub const MAP_MARKER_CURRENT: i32 = 58;
     pub const MAP_TRAVEL_MARKER: i32 = 60;
+    /// The strip `FramedScreen.render` stamps at (2, 187) for the settings
+    /// and save-slot screens.
+    pub const SETTINGS_ROW_MARKER: i32 = 22;
     /// The animated list cursor frames 131..=137 (`renderSelectionCursor`).
     pub const LIST_CURSOR_FIRST: i32 = 131;
     pub const LIST_CURSOR_LAST: i32 = 137;

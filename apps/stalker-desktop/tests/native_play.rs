@@ -325,8 +325,20 @@ fn native_play_mode_drives_the_recovered_slice_with_pixels() {
     }
     let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
 
-    // --- l0: menu -> narrative -> gameplay, HUD chrome, section travel. ---
+    // --- l0: sound confirm -> menu -> narrative -> gameplay, HUD chrome,
+    // section travel. ---
     let mut harness = Harness::open(&content, "levels/l0");
+    // The recovered boot asks the first-boot ENABLE_SOUND confirmation while
+    // the stored setting is 1; the right soft key answers "yes".
+    assert_eq!(harness.play.screen_name(), "sound_confirm");
+    harness.step(Vec::new());
+    let confirm = harness.capture();
+    save_png("native-play-sound-confirm.png", &confirm);
+    assert!(
+        harness.play.audio.stats().active.is_none(),
+        "the confirmation screen is silent"
+    );
+    harness.chrome_input(ChromeInput::SoftRight);
     assert_eq!(harness.play.screen_name(), "main_menu");
     harness.step(Vec::new());
     // The recovered SHOW_WITH_MUSIC arm: entering the main menu started the
@@ -472,6 +484,8 @@ fn native_play_mode_drives_the_recovered_slice_with_pixels() {
     // --- l1: the recovered dialogue screen. ---
     let mut harness = Harness::open(&content, "levels/l1");
     harness.step(Vec::new());
+    // Yes on the sound confirm, new game, then the narrative skip.
+    harness.chrome_input(ChromeInput::SoftRight);
     harness.chrome_input(ChromeInput::Fire);
     harness.chrome_input(ChromeInput::SoftRight);
     assert_eq!(harness.play.screen_name(), "playing");

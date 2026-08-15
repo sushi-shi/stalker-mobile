@@ -421,9 +421,13 @@ const pressKey = async (page: Page, code: string) => {
 const chromeScreen = (page: Page) =>
   page.evaluate(() => (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.chrome_screen());
 
-// Drives the recovered main menu into gameplay: fire on the default
-// "New game" row, then the right-soft-key narrative skip.
+// Drives the recovered boot flow into gameplay: the first-boot ENABLE_SOUND
+// confirmation ("yes" on the right soft key) when it is up, fire on the
+// default "New game" row, then the right-soft-key narrative skip.
 const enterPlaying = async (page: Page) => {
+  if ((await chromeScreen(page)) === "sound_confirm") {
+    await pressKey(page, "KeyE");
+  }
   await expect.poll(() => chromeScreen(page)).toBe("main_menu");
   await pressKey(page, "Enter");
   await expect.poll(() => chromeScreen(page)).toBe("narrative");
@@ -504,17 +508,26 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
   await expect(page.locator("[data-play-renderer]")).toHaveText("webgpu");
 
-  // The recovered main menu opens on the canvas: full-frame artwork with
-  // the selected label at the recovered baseline, drawn by the shared
-  // chrome and composited by the overlay pass.
+  // The recovered boot flow opens on the first-boot ENABLE_SOUND
+  // confirmation (the original asks on every boot while sound is on): the
+  // dialog frame with the centered question, drawn by the shared chrome and
+  // composited by the overlay pass.
+  const confirmFrame = await captureViewer(page, "__stalkerPlayViewer", 176, 208);
+  savePng(testInfo.outputPath("play-sound-confirm.png"), confirmFrame.png);
+  expect(await chromeScreen(page)).toBe("sound_confirm");
+  expect(confirmFrame.distinctColors).toBeGreaterThanOrEqual(4);
+  expect(confirmFrame.foregroundPixels).toBeGreaterThan(500);
+
+  // Yes -> main menu -> new game -> the bytecode-proven opening narrative
+  // -> gameplay, through the recovered key flow. The menu frame is captured
+  // on the way for the recovered full-frame artwork.
+  await expect.poll(() => chromeScreen(page)).toBe("sound_confirm");
+  await pressKey(page, "KeyE");
+  await expect.poll(() => chromeScreen(page)).toBe("main_menu");
   const menuFrame = await captureViewer(page, "__stalkerPlayViewer", 176, 208);
   savePng(testInfo.outputPath("play-main-menu.png"), menuFrame.png);
-  expect(await chromeScreen(page)).toBe("main_menu");
   expect(menuFrame.distinctColors).toBeGreaterThanOrEqual(8);
   expect(menuFrame.foregroundPixels).toBeGreaterThan(2_000);
-
-  // New game -> the bytecode-proven opening narrative -> gameplay, through
-  // the recovered key flow.
   await enterPlaying(page);
 
   // Live-rendered pixels from the real readback path at the faithful

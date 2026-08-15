@@ -66,10 +66,12 @@ pub enum MenuEntryAction {
     NewGame,
     /// "Loading": restore the host's persisted save.
     LoadSave,
+    /// "Settings": the recovered sound/vibration toggles.
+    Settings,
     /// "Exit".
     Exit,
-    /// Recovered rows without a slice destination yet (settings, help,
-    /// about, play-more-games, and the unreachable "Continue").
+    /// Recovered rows without a slice destination yet (help, about,
+    /// play-more-games, and the unreachable "Continue").
     Unsupported,
 }
 
@@ -151,7 +153,16 @@ impl MainMenuChrome {
         match (self.with_load, self.selected) {
             (_, 1) => MenuEntryAction::NewGame,
             (true, 2) => MenuEntryAction::LoadSave,
+            // Text 23 ("Settings") sits after "Loading" in the with-load
+            // variant.
+            (false, 2) | (true, 3) => MenuEntryAction::Settings,
             (true, 7) | (false, 6) => MenuEntryAction::Exit,
+            // Help (24) and About (25) route to the InformationScreen, whose
+            // scrolling body/credits rendering is not ported yet (deferred).
+            // "Play more games" (26, OPEN_SITE_THEN_EXIT) reads the
+            // manifest's SiteURL, which the N70 archive does not carry: the
+            // recovered platformRequest fails and falls through to
+            // RESUME_GAMEPLAY — a genuine no-op on this archive.
             _ => MenuEntryAction::Unsupported,
         }
     }
@@ -548,6 +559,170 @@ impl ListChrome {
     }
 }
 
+/// `SettingsScreen`: the recovered two-row sound/vibration list over the
+/// framed base. Rows are `settingsItemTextIds` [42, 43]; the value glyph is
+/// text 61 (on) / 62 (off) stamped right-aligned with font 1; the toggle is
+/// FIRE or the right soft key, applied to the audio gates immediately; the
+/// left soft key persists the record (the recovered SAVE_SETTINGS route) and
+/// returns to the menu through `MainMenuWithMusic`.
+#[derive(Debug, Clone)]
+pub struct SettingsChrome {
+    pub selected: usize,
+    entered_at: i64,
+}
+
+/// `SettingsScreen.settingValues` row labels.
+const SETTINGS_ITEMS: [usize; 2] = [42, 43];
+
+impl SettingsChrome {
+    pub fn open(wall_now: i64) -> Self {
+        Self {
+            selected: 0,
+            entered_at: wall_now,
+        }
+    }
+
+    /// `FramedScreen.render` (settings kind) + the two rows, the recovered
+    /// on/off glyphs, and the animated cursor. `values` are the flow-owned
+    /// `settingValues` (`[sound, vibration]`, 0/1).
+    pub fn render(&self, surface: &mut Surface, pack: &ChromePack, values: [i8; 2], wall_now: i64) {
+        surface.reset_clip();
+        surface.set_color(0);
+        surface.fill_rect(0, 0, WIDTH, HEIGHT);
+        draw_composite(surface, pack, composite_id::CONTENT_FRAME, 0, 0);
+        // The settings/save-slot row marker `FramedScreen.render` stamps.
+        draw_sprite(surface, pack, sprite_id::SETTINGS_ROW_MARKER, 2, 187, 20);
+        let primary = composite_part_bounds(pack, composite_id::DIALOG_FRAME, 2, 9);
+        let tertiary = composite_part_bounds(pack, composite_id::DIALOG_FRAME, 3, 0);
+        let secondary = composite_part_bounds(pack, composite_id::DIALOG_FRAME, 4, 0);
+        let font0 = pack.font(0);
+        // Title SETTINGS_23, left soft BACK_6, right soft SELECT_10.
+        draw_text(
+            surface,
+            &pack.data.text,
+            font0,
+            23,
+            primary[0] + primary[2] / 2,
+            primary[1] + primary[3] / 2,
+            9,
+        );
+        draw_text(
+            surface,
+            &pack.data.text,
+            font0,
+            6,
+            secondary[0] + secondary[2] / 2,
+            tertiary[1] + tertiary[3] / 2,
+            5,
+        );
+        draw_text(
+            surface,
+            &pack.data.text,
+            font0,
+            10,
+            tertiary[0] + tertiary[2] / 2,
+            tertiary[1] + tertiary[3] / 2,
+            5,
+        );
+        let list_text_x = composite_part_x(pack, composite_id::LIST_FRAME, 0);
+        surface.set_clip(CONTENT_X, CONTENT_Y, CONTENT_WIDTH, CONTENT_HEIGHT);
+        for (index, &item) in SETTINGS_ITEMS.iter().enumerate() {
+            let row_y = CONTENT_Y + (LIST_ROW_HEIGHT * index as i32) + 3;
+            draw_text(
+                surface,
+                &pack.data.text,
+                font0,
+                item,
+                list_text_x + 2,
+                row_y,
+                0,
+            );
+            // `SettingsScreen.renderItemRow`: the on/off glyph at the
+            // content's right edge, font 1, anchor 2.
+            let value = values.get(index).copied().unwrap_or(0);
+            if value != -1 {
+                draw_text(
+                    surface,
+                    &pack.data.text,
+                    pack.font(1),
+                    if value == 0 { 62 } else { 61 },
+                    CONTENT_X + CONTENT_WIDTH,
+                    row_y,
+                    2,
+                );
+            }
+        }
+        // `renderSelectionCursor`: sprite frames 131..=137 on a 100 ms clock.
+        let frames = sprite_id::LIST_CURSOR_LAST - sprite_id::LIST_CURSOR_FIRST + 1;
+        let frame = (((wall_now - self.entered_at) / 100).max(0) as i32) % frames;
+        let cursor_width = crate::sprites::sprite_width(pack, sprite_id::LIST_CURSOR_FIRST);
+        draw_sprite(
+            surface,
+            pack,
+            sprite_id::LIST_CURSOR_FIRST + frame,
+            (list_text_x - 2) - (cursor_width >> 1),
+            CONTENT_Y + (self.selected as i32 * LIST_ROW_HEIGHT) + 3,
+            17,
+        );
+        surface.reset_clip();
+    }
+}
+
+/// `ConfirmationDialog.render` for the first-boot ENABLE_SOUND context: the
+/// dialog frame, a blank title, NO/YES on the soft keys, the recovered black
+/// panel, and the centered question.
+fn render_sound_confirm(surface: &mut Surface, pack: &ChromePack) {
+    surface.reset_clip();
+    surface.set_color(0);
+    surface.fill_rect(0, 0, WIDTH, HEIGHT);
+    draw_composite(surface, pack, composite_id::DIALOG_FRAME, 0, 0);
+    let primary = composite_part_bounds(pack, composite_id::DIALOG_FRAME, 2, 9);
+    let tertiary = composite_part_bounds(pack, composite_id::DIALOG_FRAME, 3, 0);
+    let secondary = composite_part_bounds(pack, composite_id::DIALOG_FRAME, 4, 0);
+    let font0 = pack.font(0);
+    // Title BLANK_19, left soft NO_4, right soft YES_3.
+    draw_text(
+        surface,
+        &pack.data.text,
+        font0,
+        19,
+        primary[0] + primary[2] / 2,
+        primary[1] + primary[3] / 2,
+        9,
+    );
+    draw_text(
+        surface,
+        &pack.data.text,
+        font0,
+        4,
+        secondary[0] + secondary[2] / 2,
+        tertiary[1] + tertiary[3] / 2,
+        5,
+    );
+    draw_text(
+        surface,
+        &pack.data.text,
+        font0,
+        3,
+        tertiary[0] + tertiary[2] / 2,
+        tertiary[1] + tertiary[3] / 2,
+        5,
+    );
+    // The recovered black panel over the middle half.
+    surface.set_color(0);
+    surface.fill_rect(WIDTH / 4, HEIGHT / 4 - 5, 2 * WIDTH / 4, 2 * HEIGHT / 4 + 5);
+    // The centered question ENABLE_SOUND_34.
+    draw_text(
+        surface,
+        &pack.data.text,
+        font0,
+        34,
+        CONTENT_X + (CONTENT_WIDTH >> 1),
+        CONTENT_Y + (CONTENT_HEIGHT >> 1),
+        9,
+    );
+}
+
 /// The host-agnostic play flow: which chrome screen is up and how raw input
 /// maps onto it. Hosts feed [`ChromeInput`]s and apply [`ChromeAction`]s;
 /// gameplay input that chrome does not capture keeps flowing through the
@@ -558,6 +733,11 @@ pub enum ChromeScreen {
     Narrative(OpeningNarrative),
     Playing,
     List(ListChrome),
+    /// The first-boot ENABLE_SOUND confirmation, shown whenever the stored
+    /// sound setting is 1 — every boot, exactly as the original asks.
+    SoundConfirm,
+    /// The recovered settings screen.
+    Settings(SettingsChrome),
 }
 
 /// A raw chrome input, host-mapped from keys (arrows/WASD, Enter/5, soft
@@ -582,6 +762,13 @@ pub enum ChromeAction {
     StartNewGame,
     /// Restore the host-persisted save and enter play.
     RestoreSave,
+    /// Apply the recovered settings live: the audio director's
+    /// sound/vibration gates, with the channel stopped when sound turns off.
+    ApplySettings { sound: bool, vibration: bool },
+    /// Persist the recovered settings record (the settings screen's Back
+    /// key and the boot confirm's DISABLE_SOUND arm both save), applying
+    /// them too.
+    PersistSettings { sound: bool, vibration: bool },
     /// Leave to the host (close the page section / exit the process).
     Exit,
 }
@@ -589,6 +776,11 @@ pub enum ChromeAction {
 /// The shared play flow (`PlayChrome`).
 pub struct PlayChrome {
     pub screen: ChromeScreen,
+    /// The flow-owned `settingValues`: `[sound, vibration]`, 0/1, seeded
+    /// from the host's persisted record via [`Self::set_settings`].
+    pub settings: [i8; 2],
+    /// Whether the host has a persisted save (the "Loading" row gate).
+    save_available: bool,
     /// Engine commands the paint side produced (the narrative scroll running
     /// out); hosts drain them into the next frame's command queue, exactly
     /// as the original's paint sets `openingNarrativeFinished` for the next
@@ -597,11 +789,51 @@ pub struct PlayChrome {
 }
 
 impl PlayChrome {
-    /// Opens on the recovered main menu; `with_load` adds the "Loading" row.
+    /// Opens on the recovered boot flow: the ENABLE_SOUND confirmation when
+    /// the stored sound setting is 1 (the original asks on every such boot),
+    /// the silent main menu otherwise. `with_load` adds the "Loading" row.
     pub fn new(with_load: bool) -> Self {
-        Self {
-            screen: ChromeScreen::MainMenu(MainMenuChrome::new(with_load)),
+        let mut flow = Self {
+            screen: ChromeScreen::SoundConfirm,
+            settings: [1, 1],
+            save_available: with_load,
             pending_engine: Vec::new(),
+        };
+        flow.decide_boot_screen();
+        flow
+    }
+
+    /// The recovered `FinishStartupTransition` split: `sound_setting != 1`
+    /// goes straight to the menu (nominally WITH_MUSIC; the disabled gate
+    /// keeps it silent), 1 asks the ENABLE_SOUND confirmation.
+    fn decide_boot_screen(&mut self) {
+        self.screen = if self.settings[0] == 1 {
+            ChromeScreen::SoundConfirm
+        } else {
+            ChromeScreen::MainMenu(MainMenuChrome::new(self.save_available))
+        };
+    }
+
+    /// Seeds the persisted settings record. Call right after construction,
+    /// before the first input or paint: it re-decides the boot screen.
+    pub fn set_settings(&mut self, sound: bool, vibration: bool) {
+        self.settings = [i8::from(sound), i8::from(vibration)];
+        if matches!(
+            self.screen,
+            ChromeScreen::SoundConfirm | ChromeScreen::MainMenu(_)
+        ) {
+            self.decide_boot_screen();
+        }
+    }
+
+    /// Marks whether a persisted save exists (the original's player-profile
+    /// gate for the "Loading" row).
+    pub fn set_save_available(&mut self, available: bool) {
+        self.save_available = available;
+        if let ChromeScreen::MainMenu(menu) = &mut self.screen {
+            if menu.with_load != available {
+                *menu = MainMenuChrome::new(available);
+            }
         }
     }
 
@@ -658,9 +890,59 @@ impl PlayChrome {
                         self.screen = ChromeScreen::Playing;
                         vec![ChromeAction::RestoreSave]
                     }
+                    MenuEntryAction::Settings => {
+                        self.screen = ChromeScreen::Settings(SettingsChrome::open(wall_now));
+                        Vec::new()
+                    }
                     MenuEntryAction::Exit => vec![ChromeAction::Exit],
                     MenuEntryAction::Unsupported => Vec::new(),
                 },
+                _ => Vec::new(),
+            },
+            ChromeScreen::SoundConfirm => match input {
+                // The right soft key is "Yes": sound stays enabled and the
+                // menu opens with music.
+                ChromeInput::SoftRight => {
+                    self.screen = ChromeScreen::MainMenu(MainMenuChrome::new(self.save_available));
+                    Vec::new()
+                }
+                // The left soft key is "No": the recovered DISABLE_SOUND arm
+                // writes setting 0, saves the record, and opens the menu.
+                ChromeInput::SoftLeft => {
+                    self.settings[0] = 0;
+                    self.screen = ChromeScreen::MainMenu(MainMenuChrome::new(self.save_available));
+                    vec![ChromeAction::PersistSettings {
+                        sound: false,
+                        vibration: self.settings[1] == 1,
+                    }]
+                }
+                _ => Vec::new(),
+            },
+            ChromeScreen::Settings(settings) => match input {
+                ChromeInput::Up | ChromeInput::Down => {
+                    // Two rows: either direction lands on the other one.
+                    settings.selected = 1 - settings.selected;
+                    Vec::new()
+                }
+                // `SettingsScreen.keyPressed`: FIRE or the right soft key
+                // toggles the selected value and applies it live.
+                ChromeInput::Fire | ChromeInput::SoftRight => {
+                    let row = settings.selected;
+                    self.settings[row] = if self.settings[row] == 0 { 1 } else { 0 };
+                    vec![ChromeAction::ApplySettings {
+                        sound: self.settings[0] == 1,
+                        vibration: self.settings[1] == 1,
+                    }]
+                }
+                // The left soft key: the recovered SAVE_SETTINGS route back
+                // to the menu (which replays the music — MainMenuWithMusic).
+                ChromeInput::SoftLeft => {
+                    self.screen = ChromeScreen::MainMenu(MainMenuChrome::new(self.save_available));
+                    vec![ChromeAction::PersistSettings {
+                        sound: self.settings[0] == 1,
+                        vibration: self.settings[1] == 1,
+                    }]
+                }
                 _ => Vec::new(),
             },
             ChromeScreen::Narrative(_) => match input {
@@ -814,6 +1096,14 @@ impl PlayChrome {
                 }
                 true
             }
+            ChromeScreen::SoundConfirm => {
+                render_sound_confirm(surface, pack);
+                true
+            }
+            ChromeScreen::Settings(settings) => {
+                settings.render(surface, pack, self.settings, wall_now);
+                true
+            }
             ChromeScreen::Playing => false,
         }
     }
@@ -856,6 +1146,8 @@ mod tests {
     fn the_narrative_flow_rides_the_engine_mode() {
         let mut flow = PlayChrome::new(false);
         let mut dialogue = crate::hud::DialogueChromeState::default();
+        // Yes on the recovered boot confirm, then fire on "New game".
+        flow.handle_input(ChromeInput::SoftRight, None, &mut dialogue, 0);
         let actions = flow.handle_input(ChromeInput::Fire, None, &mut dialogue, 0);
         assert_eq!(actions, vec![ChromeAction::StartNewGame]);
         assert!(matches!(flow.screen, ChromeScreen::Narrative(_)));
@@ -873,6 +1165,91 @@ mod tests {
             "the overlay follows the engine mode, not the key press"
         );
         assert!(flow.take_engine_commands().is_empty());
+    }
+
+    /// The recovered boot flow: the ENABLE_SOUND confirmation on every boot
+    /// while the stored setting is 1; "No" is the DISABLE_SOUND arm (write
+    /// 0, save the record, open the menu); a stored 0 skips the question.
+    #[test]
+    fn the_boot_flow_asks_the_recovered_sound_confirm() {
+        let mut flow = PlayChrome::new(false);
+        assert!(matches!(flow.screen, ChromeScreen::SoundConfirm));
+        let mut dialogue = crate::hud::DialogueChromeState::default();
+        let actions = flow.handle_input(ChromeInput::SoftLeft, None, &mut dialogue, 0);
+        assert_eq!(
+            actions,
+            vec![ChromeAction::PersistSettings {
+                sound: false,
+                vibration: true
+            }]
+        );
+        assert!(matches!(flow.screen, ChromeScreen::MainMenu(_)));
+        assert_eq!(flow.settings, [0, 1]);
+
+        let mut silent = PlayChrome::new(true);
+        silent.set_settings(false, true);
+        assert!(
+            matches!(&silent.screen, ChromeScreen::MainMenu(menu) if menu.with_load),
+            "a persisted sound-off record boots straight to the menu"
+        );
+        let mut asking = PlayChrome::new(false);
+        asking.set_settings(true, false);
+        assert!(
+            matches!(asking.screen, ChromeScreen::SoundConfirm),
+            "a persisted sound-on record re-asks, as the original does"
+        );
+    }
+
+    /// The recovered settings screen: menu row 2 opens it, FIRE or the right
+    /// soft key toggles the selected value and applies it live, and the left
+    /// soft key persists the record on the way back to the menu.
+    #[test]
+    fn the_settings_screen_toggles_and_persists_the_recovered_record() {
+        let mut flow = PlayChrome::new(false);
+        let mut dialogue = crate::hud::DialogueChromeState::default();
+        // Yes on the confirm; navigate New game -> Settings (text 23).
+        flow.handle_input(ChromeInput::SoftRight, None, &mut dialogue, 0);
+        flow.handle_input(ChromeInput::Right, None, &mut dialogue, 0);
+        {
+            let ChromeScreen::MainMenu(menu) = &flow.screen else {
+                panic!("the confirm answered into the menu");
+            };
+            assert_eq!(menu.selected_action(), MenuEntryAction::Settings);
+        }
+        assert!(flow
+            .handle_input(ChromeInput::Fire, None, &mut dialogue, 0)
+            .is_empty());
+        assert!(matches!(flow.screen, ChromeScreen::Settings(_)));
+        // FIRE toggles the sound row off and applies live.
+        let actions = flow.handle_input(ChromeInput::Fire, None, &mut dialogue, 0);
+        assert_eq!(
+            actions,
+            vec![ChromeAction::ApplySettings {
+                sound: false,
+                vibration: true
+            }]
+        );
+        // DOWN selects the vibration row; the right soft key toggles too.
+        flow.handle_input(ChromeInput::Down, None, &mut dialogue, 0);
+        let actions = flow.handle_input(ChromeInput::SoftRight, None, &mut dialogue, 0);
+        assert_eq!(
+            actions,
+            vec![ChromeAction::ApplySettings {
+                sound: false,
+                vibration: false
+            }]
+        );
+        // Back persists the record and returns to the menu.
+        let actions = flow.handle_input(ChromeInput::SoftLeft, None, &mut dialogue, 0);
+        assert_eq!(
+            actions,
+            vec![ChromeAction::PersistSettings {
+                sound: false,
+                vibration: false
+            }]
+        );
+        assert!(matches!(flow.screen, ChromeScreen::MainMenu(_)));
+        assert_eq!(flow.settings, [0, 0]);
     }
 
     #[test]

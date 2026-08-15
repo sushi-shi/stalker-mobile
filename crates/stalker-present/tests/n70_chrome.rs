@@ -409,10 +409,81 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
     }
     assert!(label_ink > 40, "menu label band ink: {label_ink}");
 
-    // The play flow: fire on "New game" enters the narrative, whose frame
-    // draws the CONTENT_FRAME composite and the wrapped intro text.
+    // The play flow boots on the recovered ENABLE_SOUND confirmation: the
+    // dialog frame with the centered question and the NO/YES soft keys.
     let mut chrome = PlayChrome::new(false);
     let mut dialogue = stalker_present::hud::DialogueChromeState::default();
+    assert!(matches!(chrome.screen, ChromeScreen::SoundConfirm));
+    let mut confirm_frame = surface();
+    assert!(chrome.render_overlay(&mut confirm_frame, &pack, None, 10_000));
+    save_png("sound-confirm.png", &confirm_frame);
+    let mut question_ink = 0;
+    for y in 45..170 {
+        for x in 35..141 {
+            let pixel = confirm_frame.pixel(x, y);
+            if pixel[3] > 0 && pixel != [0, 0, 0, 255] {
+                question_ink += 1;
+            }
+        }
+    }
+    assert!(question_ink > 50, "confirm question ink: {question_ink}");
+
+    // "Yes" opens the menu; the recovered settings screen sits two rows
+    // down and draws its labels with the on/off glyphs right-aligned.
+    chrome.handle_input(ChromeInput::SoftRight, None, &mut dialogue, 10_000);
+    chrome.handle_input(ChromeInput::Right, None, &mut dialogue, 10_000);
+    assert!(chrome
+        .handle_input(ChromeInput::Fire, None, &mut dialogue, 10_000)
+        .is_empty());
+    assert!(matches!(chrome.screen, ChromeScreen::Settings(_)));
+    let mut settings_frame = surface();
+    assert!(chrome.render_overlay(&mut settings_frame, &pack, None, 10_050));
+    save_png("settings-on.png", &settings_frame);
+    let value_region_ink = |frame: &Surface| {
+        let mut ink = 0;
+        for y in 45..85 {
+            for x in 100..141 {
+                let pixel = frame.pixel(x, y);
+                if pixel[3] > 0 && pixel != [0, 0, 0, 255] {
+                    ink += 1;
+                }
+            }
+        }
+        ink
+    };
+    let on_ink = value_region_ink(&settings_frame);
+    assert!(on_ink > 10, "settings value glyph ink: {on_ink}");
+    // Toggling the sound row redraws the value glyph (ON -> OFF).
+    let actions = chrome.handle_input(ChromeInput::Fire, None, &mut dialogue, 10_050);
+    assert_eq!(
+        actions,
+        vec![stalker_present::screens::ChromeAction::ApplySettings {
+            sound: false,
+            vibration: true
+        }]
+    );
+    let mut toggled_frame = surface();
+    assert!(chrome.render_overlay(&mut toggled_frame, &pack, None, 10_050));
+    save_png("settings-off.png", &toggled_frame);
+    assert_ne!(
+        settings_frame.rgba(),
+        toggled_frame.rgba(),
+        "the toggled value redraws"
+    );
+    // Toggle back on and leave through the recovered save route.
+    chrome.handle_input(ChromeInput::Fire, None, &mut dialogue, 10_050);
+    let actions = chrome.handle_input(ChromeInput::SoftLeft, None, &mut dialogue, 10_050);
+    assert_eq!(
+        actions,
+        vec![stalker_present::screens::ChromeAction::PersistSettings {
+            sound: true,
+            vibration: true
+        }]
+    );
+    assert!(matches!(chrome.screen, ChromeScreen::MainMenu(_)));
+
+    // Fire on "New game" enters the narrative, whose frame draws the
+    // CONTENT_FRAME composite and the wrapped intro text.
     let actions = chrome.handle_input(ChromeInput::Fire, None, &mut dialogue, 10_000);
     assert_eq!(
         actions,

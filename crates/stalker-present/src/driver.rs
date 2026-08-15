@@ -7,6 +7,15 @@
 //! result: the browser applies it to its resident `LivePrimitive`s, the
 //! native host through `LevelSceneRenderer`'s live-pose API — the logic
 //! cannot fork per frontend.
+//!
+//! Consumed interactives keep drawing, deliberately: the N70 bytecode never
+//! hides a spent type-4 interactive. `setDialogueTriggerCode` only rewrites
+//! the record table; `CharacterModelFactory.loadInteractiveCharacterModel`
+//! always enables rendering; neither `instantiateSublevelRuntime`, the
+//! interactive positioning pass, nor `parseLevel` gates on the trigger code;
+//! and no `setRenderingEnable(false)` exists for the interactive arrays
+//! anywhere in `World`. A per-interactive hiding map here would invent
+//! behavior the original does not have.
 
 use stalker_scene::compose::LevelPartitions;
 
