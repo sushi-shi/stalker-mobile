@@ -139,9 +139,12 @@ impl crate::App {
                 // Help/About sit over the menu and keep its music playing.
                 stalker_present::screens::ChromeScreen::Information(_) => ScreenKind::Information,
                 // The inventory and character screens are pause-family:
-                // silent, like the list menu they open from.
+                // silent, like the list menu they open from. The exchange
+                // screens are opened from the world and are silent too; the
+                // director only acts on main-menu edges, so they share it.
                 stalker_present::screens::ChromeScreen::Inventory(_)
-                | stalker_present::screens::ChromeScreen::Character => ScreenKind::List,
+                | stalker_present::screens::ChromeScreen::Character
+                | stalker_present::screens::ChromeScreen::Exchange(_) => ScreenKind::List,
             };
             let mut audio = game.audio.borrow_mut();
             audio.director.observe_screen(screen, &mut audio_ops);
@@ -524,6 +527,7 @@ impl ModernGame {
             stalker_present::screens::ChromeScreen::Information(_) => "information",
             stalker_present::screens::ChromeScreen::Inventory(_) => "inventory",
             stalker_present::screens::ChromeScreen::Character => "character",
+            stalker_present::screens::ChromeScreen::Exchange(_) => "exchange",
         }
         .to_owned()
     }

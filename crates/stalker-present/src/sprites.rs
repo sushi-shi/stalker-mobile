@@ -238,10 +238,24 @@ pub mod composite_id {
     pub const CHARACTER_STAT_ROWS: i32 = 42;
     pub const CONTENT_FRAME: i32 = 43;
     pub const LIST_FRAME: i32 = 44;
+    /// `ItemTransferScreen`'s background panel.
+    pub const TRANSFER_PANEL: i32 = 45;
+    /// The transfer screen's anchor panel: parts 2..5 the description
+    /// bounds, 6 the weight label, 7 the item weight, 10 the carried weight.
+    pub const TRANSFER_COUNTERPARTY: i32 = 46;
+    /// `TradeScreen`'s background panel.
+    pub const TRADE_PANEL: i32 = 47;
     /// The shared inventory panel whose parts 14/15 bound the player item
-    /// strip (`initializeSharedWidgets`).
+    /// strip and 0/1 the counterparty's (`initializeSharedWidgets`); it also
+    /// carries the trade screen's description bounds and readout anchors.
     pub const INVENTORY_PANEL: i32 = 48;
     pub const DIALOG_FRAME: i32 = 49;
+    /// The weight readout both exchange screens stamp over their panel.
+    pub const TRANSFER_WEIGHT_READOUT: i32 = 81;
+    /// The transfer screen's action row.
+    pub const TRANSFER_ACTION_ROW: i32 = 90;
+    /// The trade screen's price readout.
+    pub const TRADE_PRICE_READOUT: i32 = 95;
 }
 
 /// The flat sprite ids the recovered presentation draws (`SpriteId`).

@@ -575,3 +575,223 @@ fn native_play_mode_drives_the_recovered_slice_with_pixels() {
         "the recovered graph advanced to slot 146"
     );
 }
+
+/// Picking up loot must not freeze the game.
+///
+/// `dispatchWorldEntityInteraction` opens `ItemTransferScreen` for every
+/// pickup trigger, and the engine's update then stops simulating until that
+/// screen closes. Before the exchange chrome existed the screen was open in
+/// the engine, invisible on screen, and unreachable by input — the five
+/// `InputCommand::Shop*` commands the engine consumes had no producer
+/// anywhere — so the game appeared to hang on the very first interactive of
+/// the campaign: `levels/l0` section 0 interactive 2 carries trigger code
+/// 101, the field first-aid kit.
+///
+/// This drives that exact interaction and asserts the whole round trip:
+/// the screen opens and paints, the world is frozen while it is up, the
+/// recovered confirm takes the item, and play resumes by itself once the
+/// one-item list is exhausted.
+#[test]
+fn native_play_loot_pickup_opens_and_closes_the_recovered_transfer_screen() {
+    if !jar_path().exists() {
+        return; // original archives are intentionally not distributed
+    }
+    let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
+    let mut harness = Harness::open(&content, "levels/l0");
+    harness.step(Vec::new());
+    // Yes on the sound confirm, new game, then the narrative skip.
+    harness.chrome_input(ChromeInput::SoftRight);
+    harness.chrome_input(ChromeInput::Fire);
+    harness.chrome_input(ChromeInput::SoftRight);
+    assert_eq!(harness.play.screen_name(), "playing");
+
+    // The recovered pickup interactive of the opening room.
+    let codes =
+        harness.gameplay().interactive_trigger_codes[harness.gameplay().current_section].clone();
+    let pickup = codes
+        .iter()
+        .position(|&code| code == 101)
+        .expect("l0's opening section carries the field first-aid-kit pickup");
+    let carried_before = harness
+        .play
+        .session
+        .snapshot()
+        .inventory
+        .get("field-first-aid-kit")
+        .copied()
+        .unwrap_or(0);
+
+    // Wait out the opening weapon-switch animation, then aim at the pickup
+    // and use the recovered fire key on it.
+    for _ in 0..20 {
+        if !harness.gameplay().player.switch_animation_active {
+            break;
+        }
+        harness.step(Vec::new());
+    }
+    for _ in 0..300 {
+        if harness.gameplay().shop.is_some() {
+            break;
+        }
+        let gameplay = harness.gameplay();
+        let mut commands = Vec::new();
+        if gameplay.mode == stalker_engine::PlayMode::Playing {
+            if gameplay
+                .interactives
+                .inside_aim
+                .get(pickup)
+                .copied()
+                .unwrap_or(false)
+            {
+                commands.push(InputCommand::Fire);
+            } else {
+                let yaw = gameplay.interactives.yaw_degrees[pickup] - gameplay.aim.yaw_degrees;
+                let pitch = (gameplay.interactives.min_pitch_degrees[pickup]
+                    + gameplay.interactives.max_pitch_degrees[pickup])
+                    / 2.0
+                    - gameplay.aim.pitch_degrees;
+                commands.push(InputCommand::Aim {
+                    yaw_delta: yaw,
+                    pitch_delta: pitch,
+                });
+            }
+        }
+        harness.step(commands);
+    }
+    let shop = harness
+        .gameplay()
+        .shop
+        .clone()
+        .expect("the pickup opened the recovered transfer screen");
+    assert_eq!(shop.counterparty_items, vec![101]);
+    assert_eq!(
+        harness.play.screen_name(),
+        "exchange",
+        "the chrome follows the engine into the screen the world opened"
+    );
+
+    // It paints: the transfer screen is opaque chrome, so the composited GPU
+    // frame must be byte-identical to the CPU chrome reference.
+    let transfer = harness.capture();
+    save_png("native-play-transfer.png", &transfer);
+    let chrome = harness.play.chrome_rgba().to_vec();
+    let mismatched = transfer
+        .chunks_exact(4)
+        .zip(chrome.chunks_exact(4))
+        .filter(|(gpu, cpu)| gpu[..3] != cpu[..3])
+        .count();
+    assert_eq!(
+        mismatched, 0,
+        "the transfer screen composites byte-identically"
+    );
+    let distinct = transfer
+        .chunks_exact(4)
+        .map(|pixel| (u32::from(pixel[0]) << 16) | (u32::from(pixel[1]) << 8) | u32::from(pixel[2]))
+        .collect::<std::collections::HashSet<_>>();
+    assert!(
+        distinct.len() >= 8,
+        "the transfer screen drew its panels, strips and readouts: {} colors",
+        distinct.len()
+    );
+
+    // While it is up the world is frozen — the recovered screen switch stops
+    // `updateAndRenderFrame` entirely. This is the half the playtest saw.
+    let frozen_at = harness.gameplay().simulation_time_millis;
+    for _ in 0..5 {
+        harness.step(Vec::new());
+    }
+    assert_eq!(
+        harness.gameplay().simulation_time_millis,
+        frozen_at,
+        "the recovered screen freezes the simulation while it is open"
+    );
+    assert!(harness.gameplay().shop.is_some(), "and it stays open");
+
+    // The recovered confirm takes the item. The counterparty panel has to be
+    // focused first: both screens open on the player's own strip.
+    harness.chrome_input(ChromeInput::Down);
+    assert!(
+        !harness
+            .gameplay()
+            .shop
+            .as_ref()
+            .expect("still open")
+            .player_panel_active,
+        "up/down switch the active panel"
+    );
+    // The switch is visible: the description panel now reads the pickup's
+    // record instead of the player's own selection, and the amber outline
+    // moves to the other strip.
+    let counterparty = harness.capture();
+    save_png("native-play-transfer-counterparty.png", &counterparty);
+    assert_ne!(
+        transfer, counterparty,
+        "focusing the counterparty strip redraws the screen"
+    );
+    // The outline is `drawSelectionOutline`'s amber (15637809 = 0xee9d31) and
+    // it sits on whichever strip has focus. The strips are the recovered
+    // `initializeSharedWidgets` bounds: INVENTORY_PANEL parts 14/15 for the
+    // player's (two pixels down) and parts 0/1 for the counterparty's.
+    let pack = stalker_present::pack::ChromePack::from_content(&content).unwrap();
+    let panel = stalker_present::sprites::composite_id::INVENTORY_PANEL;
+    let strip_rows = |part: i32, pad: u32| -> (u32, u32) {
+        let top = stalker_present::sprites::composite_part_y(&pack, panel, part).max(0) as u32;
+        (top + pad, top + pad + 12)
+    };
+    let amber_in = |rgba: &[u8], rows: (u32, u32)| -> usize {
+        let mut found = 0;
+        for y in rows.0..rows.1.min(HEIGHT) {
+            for x in 0..WIDTH {
+                if pixel(rgba, x, y) == 0x00ee_9d31 {
+                    found += 1;
+                }
+            }
+        }
+        found
+    };
+    let player_rows = strip_rows(14, 2);
+    let counterparty_rows = strip_rows(0, 0);
+    assert!(
+        amber_in(&transfer, player_rows) > 0,
+        "the player strip is outlined while it has focus"
+    );
+    assert!(
+        amber_in(&counterparty, counterparty_rows) > 0,
+        "the outline moved to the counterparty strip"
+    );
+    harness.chrome_input(ChromeInput::Fire);
+    harness.step(Vec::new());
+
+    // The one-item list is now exhausted, so the engine closed the screen
+    // itself and the chrome followed it back to the HUD.
+    assert!(
+        harness.gameplay().shop.is_none(),
+        "the exhausted transfer list closed the screen"
+    );
+    assert_eq!(harness.play.screen_name(), "playing");
+    let carried_after = harness
+        .play
+        .session
+        .snapshot()
+        .inventory
+        .get("field-first-aid-kit")
+        .copied()
+        .unwrap_or(0);
+    assert_eq!(
+        carried_after,
+        carried_before + 1,
+        "the recovered confirm moved the item into the inventory"
+    );
+
+    // And the world runs again: this is the regression the freeze was.
+    let resumed_at = harness.gameplay().simulation_time_millis;
+    for _ in 0..5 {
+        harness.step(Vec::new());
+    }
+    assert!(
+        harness.gameplay().simulation_time_millis > resumed_at,
+        "the simulation resumed once the screen closed"
+    );
+    let resumed = harness.capture();
+    save_png("native-play-after-transfer.png", &resumed);
+}

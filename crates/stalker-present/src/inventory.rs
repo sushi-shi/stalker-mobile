@@ -11,8 +11,20 @@
 //! through [`crate::screens::ChromeAction`]s.
 //!
 //! Scope: the pause-menu Equipment (context 3) and Character (context 5)
-//! screens. The transfer and trade screens remain engine shop modes and are
-//! not chrome; their carousel contexts are therefore not constructed here.
+//! screens, plus the item-transfer (6) and trade (7) exchange screens the
+//! world opens on an interaction. The four share one carousel implementation
+//! and one description panel, exactly as `initializeSharedWidgets` builds
+//! them.
+//!
+//! Ownership splits with the engine, which is the single gameplay owner:
+//! - The equipment screen has no engine state, so its carousel cursor and
+//!   item count live here (both reset on every activation, so the recovered
+//!   statics' cross-context value is never observed).
+//! - The exchange screens are engine modes: `ShopState` owns both cursors,
+//!   both counts, the active panel, and every item movement. This side owns
+//!   only the pixel scroll offsets the engine deliberately does not model,
+//!   and steps them with the recovered arithmetic against the engine's
+//!   cursor.
 //!
 //! Known divergences (documented, not hidden):
 //! - Where the original would throw mid-paint (`drawCompositeSprite(-2)` on
@@ -25,7 +37,7 @@
 //!   cannot differ.
 
 use stalker_engine::items::item_weight_tenths;
-use stalker_engine::{GameSnapshot, GameplayState};
+use stalker_engine::{GameSnapshot, GameplayState, ShopScreen, ShopState};
 
 use crate::hud;
 use crate::pack::ChromePack;
@@ -158,10 +170,14 @@ pub fn carried_weight_tenths(gameplay: &GameplayState) -> i32 {
 // ---------------------------------------------------------------------------
 
 /// The description panel's geometry, body selector, and the three
-/// `ScrollableTextScreen` class statics (auto-scroll offset and clocks). The
-/// statics have exactly one owner here because the equipment screen is the
-/// only ported caller; a future exchange-screen port must share this state,
-/// not duplicate it.
+/// `ScrollableTextScreen` class statics (auto-scroll offset and clocks).
+///
+/// Java has one shared `itemDescriptionScreen` instance and one class-wide
+/// scroll clock; the equipment and exchange screens each hold their own here.
+/// That is observationally identical: only one of them is ever the active
+/// screen, every `activate` re-sets the bounds and body id, and both the
+/// activations and every carousel key call `resetAutoScroll`, so no scroll
+/// state can survive a screen change to be observed.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DescriptionPanel {
     header_left_x: i32,
@@ -302,6 +318,144 @@ pub struct ItemCarouselChrome {
 pub enum CarouselDirection {
     Left,
     Right,
+}
+
+impl ItemCarouselChrome {
+    /// The strip `initializeSharedWidgets` builds from `INVENTORY_PANEL`:
+    /// parts 14/15 for the player's strip, with **two pixels** added to its
+    /// top, and parts 0/1 for the counterparty's.
+    fn from_panel_parts(pack: &ChromePack, top_part: i32, bottom_part: i32, top_pad: i32) -> Self {
+        let x = composite_part_x(pack, composite_id::INVENTORY_PANEL, top_part);
+        let y = composite_part_y(pack, composite_id::INVENTORY_PANEL, top_part);
+        Self {
+            bounds_x: x,
+            bounds_y: y + top_pad,
+            visible_width: composite_part_x(pack, composite_id::INVENTORY_PANEL, bottom_part) - x,
+            visible_height: composite_part_y(pack, composite_id::INVENTORY_PANEL, bottom_part) - y,
+            ..Self::default()
+        }
+    }
+
+    /// `ItemCarousel.activate(byte)`'s offset half for an exchange context:
+    /// the three scroll fields reset and `contentWidth` is re-accumulated
+    /// over the whole list. The cursor and count halves belong to the
+    /// engine's `ShopState` (`relatchShopCarousels`), which resets them in
+    /// the same places.
+    fn activate_offsets(&mut self, pack: &ChromePack, items: &[i16]) {
+        self.scroll_offset_x = 0;
+        self.selected_item_offset_x = 0;
+        self.content_width = items.iter().map(|&raw| item_width(pack, raw)).sum();
+    }
+
+    /// `ItemCarousel.keyPressed(int)`'s LEFT/RIGHT offset arithmetic for a
+    /// cursor the engine owns. `cursor` is the pre-move selection and
+    /// `count` the latched item count, exactly the two locals the original
+    /// reads (under their swapped names); the engine applies the identical
+    /// wrap to the cursor itself, so the offsets stay in step with it.
+    fn step_offsets(
+        &mut self,
+        direction: CarouselDirection,
+        cursor: i32,
+        count: i32,
+        items: &[i16],
+        pack: &ChromePack,
+    ) {
+        let width_of = |index: i32| -> i32 {
+            items
+                .get(index.max(0) as usize)
+                .map(|&raw| item_width(pack, raw))
+                .unwrap_or(0)
+        };
+        match direction {
+            CarouselDirection::Left => {
+                let moved = cursor - 1;
+                if moved >= 0 {
+                    self.selected_item_offset_x -= width_of(moved);
+                    if -self.scroll_offset_x > self.selected_item_offset_x {
+                        self.scroll_offset_x = -self.selected_item_offset_x;
+                    }
+                } else if count - 1 > 0 {
+                    // Only when there is more than one item: a single-item
+                    // strip keeps its stale scroll position.
+                    self.selected_item_offset_x = self.content_width - width_of(count - 1);
+                    self.scroll_offset_x = if self.content_width < self.visible_width {
+                        0
+                    } else {
+                        self.visible_width - self.content_width
+                    };
+                }
+            }
+            CarouselDirection::Right => {
+                if cursor < items.len() as i32 {
+                    self.selected_item_offset_x += width_of(cursor);
+                }
+                let moved = cursor + 1;
+                if moved >= count {
+                    self.scroll_offset_x = 0;
+                    self.selected_item_offset_x = 0;
+                } else if moved < items.len() as i32
+                    && (-self.scroll_offset_x + self.visible_width)
+                        < self.selected_item_offset_x + width_of(moved)
+                {
+                    self.scroll_offset_x =
+                        (-self.selected_item_offset_x - width_of(moved)) + self.visible_width;
+                }
+            }
+        }
+    }
+
+    /// `ItemCarousel.render(Graphics)` + `drawItems`'s pickup/merchant arms:
+    /// clip to the strip, then draw the visible run. The counterparty arms
+    /// check the array length first (the player arm famously does not), and
+    /// every arm draws its first item unconditionally.
+    fn render_run(&self, surface: &mut Surface, pack: &ChromePack, items: &[i16], count: i32) {
+        surface.set_clip(
+            self.bounds_x,
+            self.bounds_y,
+            self.visible_width,
+            self.visible_height,
+        );
+        if items.is_empty() {
+            return;
+        }
+        let mut item_index = 0usize;
+        let mut horizontal_offset = 0i32;
+        loop {
+            let raw = items[item_index];
+            draw_item(
+                surface,
+                pack,
+                raw,
+                (self.bounds_x + horizontal_offset) + self.scroll_offset_x,
+                self.bounds_y,
+            );
+            horizontal_offset += item_width(pack, raw);
+            item_index += 1;
+            if !(item_index < count.max(0) as usize
+                && horizontal_offset + self.scroll_offset_x < self.visible_width)
+                || item_index >= items.len()
+            {
+                return;
+            }
+        }
+    }
+
+    /// `drawSelectionOutline(Graphics)` for the four exchange contexts,
+    /// whose outline is always the amber one and which never draw the
+    /// equipped-slot boxes.
+    fn draw_exchange_outline(&self, surface: &mut Surface, pack: &ChromePack, selected_item: i16) {
+        surface.set_color(EQUIPPED_OUTLINE_COLOR);
+        let outline_width = item_width(pack, selected_item);
+        let outline_height = item_height(pack, selected_item)
+            .min(composite_height(pack, composite_id::ITEM_SELECTION_OUTLINE) - 10);
+        surface.set_clip(self.bounds_x, 0, WIDTH, HEIGHT);
+        surface.draw_rect(
+            (self.bounds_x + self.selected_item_offset_x) + self.scroll_offset_x,
+            self.bounds_y,
+            outline_width,
+            outline_height,
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -737,6 +891,356 @@ impl EquipmentChrome {
             outline_width,
             outline_height,
         );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `ItemTransferScreen` / `TradeScreen` (controller contexts 6 and 7).
+// ---------------------------------------------------------------------------
+
+/// What one exchange key press asks the flow to do. Every arm is an engine
+/// command: the engine's `ShopState` owns both selections, both counts, the
+/// active panel, and every item movement, so this screen is pure chrome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExchangeOutcome {
+    None,
+    /// `switchActiveCarousel()` — UP and DOWN both toggle the panel.
+    SwitchPanel,
+    /// The active carousel's LEFT step.
+    Previous,
+    /// The active carousel's RIGHT step.
+    Next,
+    /// `SOFT_LEFT`/`FIRE`: take, give, buy, or sell the selection.
+    Confirm,
+    /// `SOFT_RIGHT`: leave. The transfer screen additionally spends the
+    /// interaction's dialogue trigger, which the engine's close arm does.
+    Close,
+}
+
+/// The recovered exchange screens: the two strips, the shared description
+/// panel, and the readouts. `ItemTransferScreen` and `TradeScreen` differ
+/// only in their panel composites, their soft-key prompts, and the trade
+/// screen's extra price readout — which halves the price while the player's
+/// own strip has focus, the only place the sell margin shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExchangeChrome {
+    pub screen: ShopScreen,
+    player: ItemCarouselChrome,
+    counterparty: ItemCarouselChrome,
+    description: DescriptionPanel,
+    /// The list lengths the last activation counted. The engine relatches
+    /// both cursors to zero whenever an item moves; observing the same edge
+    /// re-runs the recovered `activate` on this side's scroll offsets.
+    counted_player: usize,
+    counted_counterparty: usize,
+}
+
+impl ExchangeChrome {
+    /// `ItemTransferScreen.activate(byte)` / `TradeScreen.activate(byte)`.
+    pub fn open(
+        pack: &ChromePack,
+        screen: ShopScreen,
+        shop: &ShopState,
+        gameplay: &GameplayState,
+        wall_now: i64,
+    ) -> Self {
+        let mut chrome = Self {
+            screen,
+            // `initializeSharedWidgets`: parts 14/15 with two pixels added
+            // to the player strip's top, parts 0/1 for the counterparty's.
+            player: ItemCarouselChrome::from_panel_parts(pack, 14, 15, 2),
+            counterparty: ItemCarouselChrome::from_panel_parts(pack, 0, 1, 0),
+            description: DescriptionPanel::default(),
+            counted_player: usize::MAX,
+            counted_counterparty: usize::MAX,
+        };
+        chrome.activate(pack, shop, gameplay, wall_now);
+        chrome
+    }
+
+    /// The composite whose parts 2..5 carry the description bounds and whose
+    /// 6/7/10..13 carry the readout anchors: the transfer screen reads
+    /// `TRANSFER_COUNTERPARTY`, the trade screen `INVENTORY_PANEL`.
+    fn anchor_panel(&self) -> i32 {
+        match self.screen {
+            ShopScreen::Transfer => composite_id::TRANSFER_COUNTERPARTY,
+            ShopScreen::Trade => composite_id::INVENTORY_PANEL,
+        }
+    }
+
+    fn activate(
+        &mut self,
+        pack: &ChromePack,
+        shop: &ShopState,
+        gameplay: &GameplayState,
+        wall_now: i64,
+    ) {
+        self.description.initialize();
+        let panel = self.anchor_panel();
+        let header_left = composite_part_x(pack, panel, 2);
+        let header_right = composite_part_x(pack, panel, 3);
+        let header_top = composite_part_y(pack, panel, 2);
+        let content_bottom = composite_part_y(pack, panel, 5);
+        self.description
+            .set_header_bounds(header_left, header_right, header_top);
+        let content_left = composite_part_x(pack, panel, 4);
+        self.description.set_content_bounds(
+            content_left,
+            header_top,
+            composite_part_x(pack, panel, 5) - content_left,
+            content_bottom - header_top,
+        );
+        self.description.reset_auto_scroll(wall_now);
+        self.player
+            .activate_offsets(pack, &gameplay.inventory_order);
+        self.counterparty
+            .activate_offsets(pack, &shop.counterparty_items);
+        self.counted_player = gameplay.inventory_order.len();
+        self.counted_counterparty = shop.counterparty_items.len();
+    }
+
+    /// Re-runs the recovered `activate` on both strips whenever the engine
+    /// has relatched them (an item moved), so the scroll offsets follow the
+    /// cursors the engine reset to zero.
+    fn sync(&mut self, pack: &ChromePack, shop: &ShopState, gameplay: &GameplayState) {
+        if self.counted_player != gameplay.inventory_order.len()
+            || self.counted_counterparty != shop.counterparty_items.len()
+        {
+            self.player
+                .activate_offsets(pack, &gameplay.inventory_order);
+            self.counterparty
+                .activate_offsets(pack, &shop.counterparty_items);
+            self.counted_player = gameplay.inventory_order.len();
+            self.counted_counterparty = shop.counterparty_items.len();
+        }
+    }
+
+    /// The list and cursor the focused panel selects.
+    fn focused<'a>(&self, shop: &'a ShopState, gameplay: &'a GameplayState) -> (&'a [i16], i32) {
+        if shop.player_panel_active {
+            (&gameplay.inventory_order, shop.player_selected)
+        } else {
+            (&shop.counterparty_items, shop.counterparty_selected)
+        }
+    }
+
+    /// `ItemTransferScreen.keyPressed(int)` / `TradeScreen.keyPressed(int)`.
+    /// The engine owns every consequence; this side moves only the scroll
+    /// offsets the engine does not model, then names the command.
+    pub fn key_pressed(
+        &mut self,
+        input: crate::screens::ChromeInput,
+        shop: &ShopState,
+        gameplay: &GameplayState,
+        pack: &ChromePack,
+        wall_now: i64,
+    ) -> ExchangeOutcome {
+        use crate::screens::ChromeInput;
+        self.sync(pack, shop, gameplay);
+        match input {
+            // Both arrows switch panels; the active panel is always a
+            // carousel here, so the recovered `instanceof` test that would
+            // forward to the description panel can never take its other arm.
+            ChromeInput::Up | ChromeInput::Down => {
+                self.description.reset_auto_scroll(wall_now);
+                ExchangeOutcome::SwitchPanel
+            }
+            ChromeInput::Left | ChromeInput::Right => {
+                self.description.reset_auto_scroll(wall_now);
+                let direction = if input == ChromeInput::Left {
+                    CarouselDirection::Left
+                } else {
+                    CarouselDirection::Right
+                };
+                let (items, cursor) = self.focused(shop, gameplay);
+                let (count, strip) = if shop.player_panel_active {
+                    (shop.player_count, &mut self.player)
+                } else {
+                    (shop.counterparty_count, &mut self.counterparty)
+                };
+                let items = items.to_vec();
+                strip.step_offsets(direction, cursor, count, &items, pack);
+                if direction == CarouselDirection::Left {
+                    ExchangeOutcome::Previous
+                } else {
+                    ExchangeOutcome::Next
+                }
+            }
+            ChromeInput::SoftLeft | ChromeInput::Fire => ExchangeOutcome::Confirm,
+            ChromeInput::SoftRight => ExchangeOutcome::Close,
+        }
+    }
+
+    /// `InventoryController.render`'s black clear plus
+    /// `ItemTransferScreen.render(Graphics)` / `TradeScreen.render(Graphics)`,
+    /// draw for draw.
+    pub fn render(
+        &mut self,
+        surface: &mut Surface,
+        pack: &ChromePack,
+        snapshot: &GameSnapshot,
+        shop: &ShopState,
+        wall_now: i64,
+    ) {
+        surface.reset_clip();
+        surface.set_color(0);
+        surface.fill_rect(0, 0, WIDTH, HEIGHT);
+        let Some(gameplay) = snapshot.gameplay.as_ref() else {
+            return;
+        };
+        self.sync(pack, shop, gameplay);
+        let table = &pack.data.text;
+        let font1 = pack.font(1);
+        let panel = self.anchor_panel();
+        let (items, index) = self.focused(shop, gameplay);
+        // The original indexes unchecked; an exhausted transfer list closes
+        // the screen before it can be read, so the fallback is unreachable.
+        let selected = items.get(index.max(0) as usize).copied().unwrap_or(-1);
+
+        let background = match self.screen {
+            ShopScreen::Transfer => composite_id::TRANSFER_PANEL,
+            ShopScreen::Trade => composite_id::TRADE_PANEL,
+        };
+        draw_composite(surface, pack, background, 0, 0);
+        surface.set_clip(0, 0, WIDTH, HEIGHT);
+        // The active panel is always a carousel, so the description always
+        // takes the selected item's record.
+        self.description.body_text_id = item_description_text_id(selected);
+        self.description.render(surface, pack, wall_now);
+        surface.set_clip(0, 0, WIDTH, HEIGHT);
+        let readout = match self.screen {
+            ShopScreen::Transfer => composite_id::TRANSFER_ACTION_ROW,
+            ShopScreen::Trade => composite_id::TRADE_PRICE_READOUT,
+        };
+        draw_composite(surface, pack, readout, 0, 0);
+        draw_composite(surface, pack, composite_id::TRANSFER_WEIGHT_READOUT, 0, 0);
+        let prompt = match (self.screen, shop.player_panel_active) {
+            (ShopScreen::Transfer, true) => 372,
+            (ShopScreen::Transfer, false) => 10,
+            (ShopScreen::Trade, true) => 375,
+            (ShopScreen::Trade, false) => 376,
+        };
+        hud::draw_soft_keys(surface, pack, gameplay, 1, 0, prompt, true);
+        hud::draw_soft_keys(surface, pack, gameplay, 0, 1, 6, true);
+
+        // WEIGHT_309, and PRICE_310 on the trade screen only.
+        draw_text(
+            surface,
+            table,
+            font1,
+            309,
+            composite_part_x(pack, panel, 6),
+            composite_part_y(pack, panel, 6),
+            5,
+        );
+        if self.screen == ShopScreen::Trade {
+            draw_text(
+                surface,
+                table,
+                font1,
+                310,
+                composite_part_x(pack, panel, 10),
+                composite_part_y(pack, panel, 10),
+                5,
+            );
+        }
+
+        // Carried / maximum weight, then the selected item's own weight.
+        let carried = concat_glyphs(
+            &concat_glyphs(
+                &tenths_decimal_glyphs(carried_weight_tenths(gameplay)),
+                &text_glyphs_signed(table, 65),
+            ),
+            &concat_glyphs(
+                &unsigned_decimal_glyphs(gameplay.player.maximum_carry_weight_tenths / 10),
+                &text_glyphs_signed(table, 64),
+            ),
+        );
+        let carried_part = if self.screen == ShopScreen::Trade {
+            12
+        } else {
+            10
+        };
+        draw_glyph_run_with_decimal_point(
+            surface,
+            font1,
+            &carried,
+            composite_part_x(pack, panel, carried_part),
+            composite_part_y(pack, panel, carried_part),
+            5,
+        );
+        let item_weight = concat_glyphs(
+            &tenths_decimal_glyphs(item_weight_tenths(selected)),
+            &text_glyphs_signed(table, 64),
+        );
+        draw_glyph_run_with_decimal_point(
+            surface,
+            font1,
+            &item_weight,
+            composite_part_x(pack, panel, 7),
+            composite_part_y(pack, panel, 7),
+            5,
+        );
+
+        if self.screen == ShopScreen::Trade {
+            // The sell margin: the player's own strip shows half price.
+            let price = stalker_engine::items::item_price(selected);
+            let shown = if shop.player_panel_active {
+                price / 2
+            } else {
+                price
+            };
+            let price_glyphs = concat_glyphs(
+                &unsigned_decimal_glyphs(shown),
+                &text_glyphs_signed(table, 66),
+            );
+            draw_glyph_run(
+                surface,
+                font1,
+                &price_glyphs,
+                composite_part_x(pack, panel, 11),
+                composite_part_y(pack, panel, 11),
+                5,
+            );
+            let mut money = number_sprite_ids(snapshot.money, false);
+            let last = money.len() - 1;
+            money[last] = sprite_id::MONEY_UNIT_GLYPH as i16;
+            draw_sprite_run(
+                surface,
+                pack,
+                &money,
+                composite_part_x(pack, panel, 13),
+                composite_part_y(pack, panel, 13),
+                sprite_run_anchor::HORIZONTAL_CENTER,
+            );
+        }
+
+        // Both strips draw; only the focused one is outlined.
+        self.player
+            .render_run(surface, pack, &gameplay.inventory_order, shop.player_count);
+        if shop.player_panel_active {
+            let item = gameplay
+                .inventory_order
+                .get(shop.player_selected.max(0) as usize)
+                .copied()
+                .unwrap_or(-1);
+            self.player.draw_exchange_outline(surface, pack, item);
+        }
+        self.counterparty.render_run(
+            surface,
+            pack,
+            &shop.counterparty_items,
+            shop.counterparty_count,
+        );
+        if !shop.player_panel_active {
+            let item = shop
+                .counterparty_items
+                .get(shop.counterparty_selected.max(0) as usize)
+                .copied()
+                .unwrap_or(-1);
+            self.counterparty.draw_exchange_outline(surface, pack, item);
+        }
+        surface.reset_clip();
     }
 }
 

@@ -33,7 +33,10 @@ use stalker_engine::locations::MAP_LOCATION_ORDER;
 use stalker_engine::{GameplayState, InputCommand, PlayMode};
 
 use crate::hud::{self, text_id};
-use crate::inventory::{CharacterChrome, CharacterOutcome, EquipmentChrome, EquipmentOutcome};
+use crate::inventory::{
+    CharacterChrome, CharacterOutcome, EquipmentChrome, EquipmentOutcome, ExchangeChrome,
+    ExchangeOutcome,
+};
 use crate::pack::ChromePack;
 use crate::sprites::{
     composite_id, composite_part_bounds, composite_part_x, draw_composite, draw_sprite, sprite_id,
@@ -942,6 +945,11 @@ pub enum ChromeScreen {
     /// cursor persists on [`PlayChrome`], exactly as Java keeps the screen
     /// instance alive across activations.
     Character,
+    /// The recovered item-transfer / trade screens. Unlike every other
+    /// chrome screen these are not entered by a key: the world opens them
+    /// from `dispatchWorldEntityInteraction`, so the flow follows the
+    /// engine's `ShopState` in and out.
+    Exchange(ExchangeChrome),
 }
 
 /// A raw chrome input, host-mapped from keys (arrows/WASD, Enter/5, soft
@@ -1072,7 +1080,55 @@ impl PlayChrome {
                 | ChromeScreen::Narrative(_)
                 | ChromeScreen::Inventory(_)
                 | ChromeScreen::Character
+                | ChromeScreen::Exchange(_)
         )
+    }
+
+    /// Follows the engine's `ShopState` on and off screen.
+    ///
+    /// The exchange screens are the one pair the world opens by itself:
+    /// `dispatchWorldEntityInteraction` installs them from inside the
+    /// gameplay update, and the engine's own update then stops simulating
+    /// until they close. The flow therefore has to watch the state rather
+    /// than wait for a key — without this the screen is up in the engine,
+    /// invisible on screen, and unreachable by input, which is exactly the
+    /// freeze the playtest hit when a corpse pickup opened one.
+    ///
+    /// Call at the top of both input routing and painting, so a screen the
+    /// engine opened mid-frame is live for the very next of either.
+    fn sync_exchange_screen(
+        &mut self,
+        snapshot: Option<&stalker_engine::GameSnapshot>,
+        pack: Option<&ChromePack>,
+        wall_now: i64,
+    ) {
+        let shop = snapshot
+            .and_then(|snapshot| snapshot.gameplay.as_ref())
+            .and_then(|gameplay| gameplay.shop.as_ref());
+        match (&self.screen, shop) {
+            // The world opened one: enter it. Only `Playing` can be
+            // interrupted this way — the pause family cannot reach an
+            // interaction.
+            (ChromeScreen::Playing, Some(shop)) => {
+                let (Some(snapshot), Some(pack)) = (snapshot, pack) else {
+                    return;
+                };
+                let Some(gameplay) = snapshot.gameplay.as_ref() else {
+                    return;
+                };
+                self.screen = ChromeScreen::Exchange(ExchangeChrome::open(
+                    pack,
+                    shop.screen,
+                    shop,
+                    gameplay,
+                    wall_now,
+                ));
+            }
+            // The engine closed it (the right soft key, or the transfer
+            // list running out): hand the frame back to the HUD.
+            (ChromeScreen::Exchange(_), None) => self.screen = ChromeScreen::Playing,
+            _ => {}
+        }
     }
 
     /// Drains the engine commands the paint side produced this frame.
@@ -1103,6 +1159,8 @@ impl PlayChrome {
         let mode = snapshot
             .and_then(|snapshot| snapshot.gameplay.as_ref())
             .map(|gameplay| gameplay.mode);
+        // A screen the world opened since the last paint takes this key.
+        self.sync_exchange_screen(snapshot, pack, wall_now);
         match &mut self.screen {
             ChromeScreen::MainMenu(menu) => match input {
                 ChromeInput::Left => {
@@ -1178,6 +1236,28 @@ impl PlayChrome {
                         vec![ChromeAction::DeactivateItem { raw_item_id }]
                     }
                 }
+            }
+            ChromeScreen::Exchange(exchange) => {
+                let (Some(snapshot), Some(pack)) = (snapshot, pack) else {
+                    return Vec::new();
+                };
+                let Some(gameplay) = snapshot.gameplay.as_ref() else {
+                    return Vec::new();
+                };
+                let Some(shop) = gameplay.shop.as_ref() else {
+                    return Vec::new();
+                };
+                // Every arm is an engine command; the screen leaves when the
+                // engine's own close arm drops the shop state.
+                let command = match exchange.key_pressed(input, shop, gameplay, pack, wall_now) {
+                    ExchangeOutcome::None => return Vec::new(),
+                    ExchangeOutcome::SwitchPanel => InputCommand::ShopSwitchPanel,
+                    ExchangeOutcome::Previous => InputCommand::ShopPrevious,
+                    ExchangeOutcome::Next => InputCommand::ShopNext,
+                    ExchangeOutcome::Confirm => InputCommand::ShopConfirm,
+                    ExchangeOutcome::Close => InputCommand::ShopClose,
+                };
+                vec![ChromeAction::Engine(command)]
             }
             ChromeScreen::Character => match self.character.key_pressed(input) {
                 CharacterOutcome::None => Vec::new(),
@@ -1375,6 +1455,8 @@ impl PlayChrome {
         snapshot: Option<&stalker_engine::GameSnapshot>,
         wall_now: i64,
     ) -> bool {
+        // A screen the world opened during this frame's update paints now.
+        self.sync_exchange_screen(snapshot, Some(pack), wall_now);
         match &mut self.screen {
             ChromeScreen::MainMenu(menu) => {
                 menu.render(surface, pack);
@@ -1435,6 +1517,21 @@ impl PlayChrome {
                 match snapshot {
                     Some(snapshot) => self.character.render(surface, pack, snapshot),
                     None => {
+                        surface.set_color(0);
+                        surface.fill_rect(0, 0, WIDTH, HEIGHT);
+                    }
+                }
+                true
+            }
+            ChromeScreen::Exchange(exchange) => {
+                let shop = snapshot
+                    .and_then(|snapshot| snapshot.gameplay.as_ref())
+                    .and_then(|gameplay| gameplay.shop.clone());
+                match (snapshot, shop) {
+                    (Some(snapshot), Some(shop)) => {
+                        exchange.render(surface, pack, snapshot, &shop, wall_now)
+                    }
+                    _ => {
                         surface.set_color(0);
                         surface.fill_rect(0, 0, WIDTH, HEIGHT);
                     }

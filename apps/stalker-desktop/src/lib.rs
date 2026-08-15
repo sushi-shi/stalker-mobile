@@ -379,8 +379,12 @@ impl NativePlay {
             // Help/About sit over the menu and keep its music playing.
             ChromeScreen::Information(_) => ScreenKind::Information,
             // The inventory and character screens are pause-family: silent,
-            // like the list menu they open from.
-            ChromeScreen::Inventory(_) | ChromeScreen::Character => ScreenKind::List,
+            // like the list menu they open from. The exchange screens are
+            // opened from the world and are silent too; the director only
+            // acts on main-menu edges, so they share the kind.
+            ChromeScreen::Inventory(_) | ChromeScreen::Character | ChromeScreen::Exchange(_) => {
+                ScreenKind::List
+            }
         }
     }
 
@@ -403,6 +407,7 @@ impl NativePlay {
             ChromeScreen::Information(_) => "information",
             ChromeScreen::Inventory(_) => "inventory",
             ChromeScreen::Character => "character",
+            ChromeScreen::Exchange(_) => "exchange",
         }
     }
 
