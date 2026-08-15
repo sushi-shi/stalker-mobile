@@ -86,6 +86,10 @@ pub enum InputCommand {
     ShopConfirm,
     /// Right soft on a merchant/transfer screen: leave it.
     ShopClose,
+    /// Dismiss the opening narrative: the recovered right-soft skip, or the
+    /// paint side reporting the scroll ran out
+    /// (`Hud.openingNarrativeFinished`).
+    DismissNarrative,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -886,6 +890,7 @@ impl GameSession {
                 InputCommand::ShopSwitchPanel => input.shop_switch_panel = true,
                 InputCommand::ShopConfirm => input.shop_confirm = true,
                 InputCommand::ShopClose => input.shop_close = true,
+                InputCommand::DismissNarrative => input.dismiss_narrative = true,
             }
         }
         if let Some(paused) = pause {
@@ -1300,7 +1305,8 @@ impl GameSession {
                 | InputCommand::ShopNext
                 | InputCommand::ShopSwitchPanel
                 | InputCommand::ShopConfirm
-                | InputCommand::ShopClose => {}
+                | InputCommand::ShopClose
+                | InputCommand::DismissNarrative => {}
                 InputCommand::DialogueChoice { index } => dialogue_choice = Some(index),
                 InputCommand::Pause { paused } => pause = Some(paused),
             }

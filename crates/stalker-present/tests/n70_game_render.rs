@@ -55,6 +55,8 @@ fn live_l0_game_produces_render_frames() {
     let level = LevelId::new("levels/l0").unwrap();
     let mut game = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
     game.load_level(&level).unwrap();
+    // The fresh campaign opens on the recovered narrative mode; dismiss it.
+    game.advance(0, [InputCommand::DismissNarrative]).unwrap();
 
     let frame = Presentation::extract_game_frame(&game.snapshot()).unwrap();
     assert_eq!(frame.section_index, 0, "l0 boots in its camp section");

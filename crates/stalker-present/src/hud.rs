@@ -399,6 +399,10 @@ pub fn render_hud(
         PlayMode::LoadLocation | PlayMode::FinalizeSublevelConnection | PlayMode::LoadRequested => {
             draw_loading_screen(surface, pack);
         }
+        // `Hud.render`'s OPENING_NARRATIVE arm draws the narrative screen;
+        // its scroll clock lives in the chrome flow
+        // (`screens::OpeningNarrative`), which paints over this frame.
+        PlayMode::OpeningNarrative => {}
         _ if frame.snapshot.flags.contains("ending-cutscene-active") => {}
         PlayMode::Ending => draw_to_be_continued(surface, pack),
         PlayMode::Death => draw_death_screen(surface, pack),

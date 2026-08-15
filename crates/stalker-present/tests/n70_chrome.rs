@@ -61,7 +61,11 @@ fn real_jar_hud_chrome_draws_the_recovered_pixels() {
     session
         .load_level(&LevelId::new("levels/l0").unwrap())
         .unwrap();
-    let events = session.advance(16, Vec::new()).unwrap();
+    // The fresh campaign opens on the recovered narrative mode; dismiss it
+    // so the frame under test is the in-game HUD.
+    let events = session
+        .advance(16, vec![stalker_engine::InputCommand::DismissNarrative])
+        .unwrap();
     let snapshot = session.snapshot();
     let mut state = HudState::default();
     state.observe(&events.game, &snapshot, 0);
@@ -307,7 +311,9 @@ fn real_jar_full_screen_modes_draw_the_recovered_screens() {
     session
         .load_level(&LevelId::new("levels/l0").unwrap())
         .unwrap();
-    session.advance(16, Vec::new()).unwrap();
+    session
+        .advance(16, vec![stalker_engine::InputCommand::DismissNarrative])
+        .unwrap();
     let mut snapshot = session.snapshot();
     let mut state = HudState::default();
 
@@ -428,8 +434,14 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
     }
     assert!(text_ink > 200, "narrative text ink: {text_ink}");
 
-    // Skipping with the right soft key ends the narrative.
+    // Skipping with the right soft key sends the recovered dismissal to the
+    // engine; the overlay follows the mode, not the key press.
     let actions = chrome.handle_input(ChromeInput::SoftRight, None, &mut dialogue, 10_200);
-    assert!(actions.is_empty());
-    assert!(matches!(chrome.screen, ChromeScreen::Playing));
+    assert_eq!(
+        actions,
+        vec![stalker_present::screens::ChromeAction::Engine(
+            stalker_engine::InputCommand::DismissNarrative
+        )]
+    );
+    assert!(matches!(chrome.screen, ChromeScreen::Narrative(_)));
 }

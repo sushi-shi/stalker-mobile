@@ -375,8 +375,9 @@ impl NativePlay {
         }
     }
 
-    /// Whether the engine session advances this frame (menus and the
-    /// narrative freeze the world exactly as the original modes do).
+    /// Whether the engine session advances this frame. The menu freezes the
+    /// world exactly as the original screen does; the narrative is a live
+    /// engine mode whose clocks run.
     pub fn gameplay_active(&self) -> bool {
         self.flow.gameplay_active()
     }
@@ -449,6 +450,11 @@ impl NativePlay {
         commands: Vec<InputCommand>,
         wall_now: i64,
     ) -> Result<Option<GameFrame>, DesktopError> {
+        // The previous paint's engine commands (the narrative scroll ran
+        // out) join this frame's input, exactly as the original's paint
+        // latch is consumed by the next update.
+        let mut commands = commands;
+        commands.extend(self.flow.take_engine_commands());
         // The menu-music edge runs on every host frame, engine active or
         // not — the menu itself never advances the session.
         let mut audio_ops = Vec::new();

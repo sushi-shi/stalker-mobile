@@ -60,6 +60,16 @@ fn l0_new_game_baseline_and_deterministic_frames() {
     let mut game = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
     game.load_level(&level).unwrap();
 
+    // The fresh campaign opens on the recovered OPENING_NARRATIVE mode; the
+    // dismissal (right soft / scroll ran out) enters play.
+    {
+        let snapshot = game.snapshot();
+        let gameplay = snapshot.gameplay.as_ref().expect("gameplay is active");
+        assert_eq!(gameplay.mode, PlayMode::OpeningNarrative);
+    }
+    game.advance(0, vec![InputCommand::DismissNarrative])
+        .unwrap();
+
     let snapshot = game.snapshot();
     let gameplay = snapshot.gameplay.as_ref().expect("gameplay is active");
     assert_eq!(gameplay.mode, PlayMode::Playing);
@@ -78,6 +88,8 @@ fn l0_new_game_baseline_and_deterministic_frames() {
     // Two identically-seeded sessions stay in lockstep across live frames.
     let mut twin = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
     twin.load_level(&level).unwrap();
+    twin.advance(0, vec![InputCommand::DismissNarrative])
+        .unwrap();
     for frame in 1..=20u64 {
         let commands = if frame % 3 == 0 {
             vec![InputCommand::Fire]

@@ -62,6 +62,14 @@ pub enum PlayMode {
     Dialogue,
     /// `ENDING` (11): the timed final screen after Ghost's last line.
     Ending,
+    /// `OPENING_NARRATIVE` (14): a true world mode in the bytecode — the
+    /// first `LOAD_LOCATION` of a fresh campaign routes here instead of
+    /// `PLAYING` while `openingNarrativePending` holds. `updateWorld` does
+    /// NOT take the load-mode early return for it, so the simulation clock
+    /// runs (the initial weapon-switch midpoint sound is audible under the
+    /// narrative); `advanceWorldMode` has no case, gameplay input is locked
+    /// to the dismissal, and `drawWorld` skips the 3D render.
+    OpeningNarrative,
 }
 
 /// Player combat statics from `GameState` that neither the dialogue context
@@ -390,6 +398,12 @@ pub struct GameplayState {
     /// the weapon/reticle layer and `AudioManager.play` ducks the footstep.
     #[serde(default)]
     pub third_person_transition_active: bool,
+    /// `World.openingNarrativePending`: set only by `resetForNewGame`, so the
+    /// first location load of a fresh campaign enters `OPENING_NARRATIVE`;
+    /// cleared by either recovered dismissal (the right soft key, or the
+    /// scroll running out on the paint side).
+    #[serde(default)]
+    pub opening_narrative_pending: bool,
 }
 
 /// Which of the two exchange screens is up (`InventoryContext.TRADE` /
@@ -455,6 +469,10 @@ pub struct FrameInput {
     pub shop_confirm: bool,
     /// Right soft on an exchange screen: leave it.
     pub shop_close: bool,
+    /// The opening narrative's dismissal: the recovered right-soft skip, or
+    /// the paint side reporting the scroll ran out
+    /// (`Hud.openingNarrativeFinished`).
+    pub dismiss_narrative: bool,
 }
 
 /// Host-visible effects the frame pushed.
@@ -633,7 +651,10 @@ impl GameplayState {
         }
 
         let mut state = Self {
-            mode: PlayMode::Playing,
+            // The fresh campaign's first load routes to OPENING_NARRATIVE:
+            // `resetForNewGame` raises `openingNarrativePending` and the
+            // LOAD_LOCATION tail honors it.
+            mode: PlayMode::OpeningNarrative,
             timed_mode_deadline_millis: 0,
             simulation_time_millis: 0,
             last_wall_clock_millis: 0,
@@ -692,6 +713,7 @@ impl GameplayState {
             shop: None,
             world_unloaded: true,
             third_person_transition_active: false,
+            opening_narrative_pending: true,
         };
 
         // resetForNewGame's tail: the pistol lands in slot 0 and is activated,
@@ -2641,7 +2663,13 @@ impl GameplayState {
         self.transition = TransitionState::default();
         self.active_dialogue_interactive = None;
         self.load_sublevel_runtime(map, context, random, effects);
-        self.mode = PlayMode::Playing;
+        // `advanceWorldMode`'s LOAD_LOCATION tail: `PLAYING` unless the
+        // fresh campaign's opening narrative is still pending.
+        self.mode = if self.opening_narrative_pending {
+            PlayMode::OpeningNarrative
+        } else {
+            PlayMode::Playing
+        };
         effects.game.push(GameEvent::SectionEntered {
             section: self.current_section,
         });
@@ -2762,6 +2790,9 @@ impl GameplayState {
             shop: None,
             world_unloaded: true,
             third_person_transition_active: false,
+            // `openingNarrativePending` is only ever raised by
+            // `resetForNewGame`; the continue route boots without it.
+            opening_narrative_pending: false,
         };
         // `loadGame` re-runs `selectWeaponSlot(currentWeaponSlot)` on the
         // restored slot, so a continued game starts with a weapon switch in
@@ -3078,7 +3109,10 @@ impl GameplayState {
             PlayMode::Playing
             | PlayMode::SublevelConnection
             | PlayMode::Death
-            | PlayMode::Ending => {
+            | PlayMode::Ending
+            // OPENING_NARRATIVE is NOT in updateWorld's early-return list:
+            // the clocks run under the narrative.
+            | PlayMode::OpeningNarrative => {
                 // updateClocks.
                 self.frame_delta_millis = 250
                     .min(now_milliseconds.wrapping_sub(self.last_wall_clock_millis) as i32)
@@ -3148,6 +3182,16 @@ impl GameplayState {
                 | PlayMode::LoadRequested
         ) || context.flags.contains("ending-cutscene-active")
         {
+            return;
+        }
+        // `case OPENING_NARRATIVE:` — the one recovered arm is the dismissal
+        // (the right soft key; the scroll-finished pre-check in
+        // `GameState.update` converges on the same transition).
+        if self.mode == PlayMode::OpeningNarrative {
+            if input.dismiss_narrative {
+                self.opening_narrative_pending = false;
+                self.mode = PlayMode::Playing;
+            }
             return;
         }
         if self.mode != PlayMode::Playing {
@@ -3316,8 +3360,13 @@ impl GameplayState {
                 self.finalize_sublevel_connection(map, context, random, effects);
             }
             // Cases 4 (DEATH) and 5 (WORLD_MAP) are bare returns in the
-            // bytecode; DIALOGUE and ENDING fall outside the tableswitch.
-            PlayMode::Death | PlayMode::WorldMap | PlayMode::Dialogue | PlayMode::Ending => {}
+            // bytecode; DIALOGUE, ENDING, and OPENING_NARRATIVE fall outside
+            // the tableswitch.
+            PlayMode::Death
+            | PlayMode::WorldMap
+            | PlayMode::Dialogue
+            | PlayMode::Ending
+            | PlayMode::OpeningNarrative => {}
         }
     }
 
@@ -3513,7 +3562,7 @@ mod tests {
         let mut context = DialogueContext::default();
         let mut random = JavaRandom::new(1);
         let mut effects = FrameEffects::default();
-        let state = GameplayState::new_game(
+        let mut state = GameplayState::new_game(
             &map,
             0,
             &mut context,
@@ -3521,7 +3570,76 @@ mod tests {
             &BTreeMap::from([("kobold".to_owned(), 1)]),
             &mut effects,
         );
+        // A fresh campaign opens on the narrative; these fixtures exercise
+        // play, so dismiss it through the recovered input arm.
+        let dismiss = FrameInput {
+            dismiss_narrative: true,
+            ..FrameInput::default()
+        };
+        state.handle_gameplay_input(
+            &map,
+            &mut context,
+            &mut random,
+            &dismiss,
+            0,
+            false,
+            &mut effects,
+        );
+        assert_eq!(state.mode, PlayMode::Playing);
         (state, context, random)
+    }
+
+    /// `resetForNewGame` raises `openingNarrativePending`, so the fresh
+    /// campaign's first load lands in the OPENING_NARRATIVE world mode; the
+    /// recovered dismissal enters play and clears the pending flag.
+    #[test]
+    fn a_new_game_opens_on_the_opening_narrative() {
+        let map = synthetic_map();
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        assert_eq!(state.mode, PlayMode::OpeningNarrative);
+        assert!(state.opening_narrative_pending);
+        // OPENING_NARRATIVE is not in updateWorld's early-return list: the
+        // simulation clock runs under the narrative.
+        let mut effects = FrameEffects::default();
+        state.frame(
+            &map,
+            &mut context,
+            &mut random,
+            &FrameInput::default(),
+            200,
+            false,
+            None,
+            &mut effects,
+        );
+        assert_eq!(state.mode, PlayMode::OpeningNarrative);
+        assert_eq!(state.simulation_time_millis, 200);
+        // The dismissal (right soft, or the scroll running out) enters play.
+        let mut effects = FrameEffects::default();
+        state.frame(
+            &map,
+            &mut context,
+            &mut random,
+            &FrameInput {
+                dismiss_narrative: true,
+                ..FrameInput::default()
+            },
+            300,
+            false,
+            None,
+            &mut effects,
+        );
+        assert_eq!(state.mode, PlayMode::Playing);
+        assert!(!state.opening_narrative_pending);
     }
 
     #[test]
@@ -4146,6 +4264,19 @@ mod tests {
             &mut context,
             &mut random,
             &BTreeMap::new(),
+            &mut effects,
+        );
+        let dismiss = FrameInput {
+            dismiss_narrative: true,
+            ..FrameInput::default()
+        };
+        state.handle_gameplay_input(
+            &map,
+            &mut context,
+            &mut random,
+            &dismiss,
+            0,
+            false,
             &mut effects,
         );
         let open = FrameInput {

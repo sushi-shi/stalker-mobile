@@ -199,6 +199,12 @@ impl crate::App {
                     hud,
                 );
             }
+            // The paint side's engine commands (the narrative scroll ran
+            // out) queue for the next frame's advance, exactly as the
+            // original's paint latch is consumed by the next update.
+            game.pending
+                .borrow_mut()
+                .extend(flow.take_engine_commands());
             if let Some(overlay) = self.overlay.as_ref() {
                 overlay.update(&self.queue, surface.rgba());
             }

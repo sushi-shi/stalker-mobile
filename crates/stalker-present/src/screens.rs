@@ -13,10 +13,15 @@
 //!   wall clock; the original advances per paint at the device frame rate.
 //! - Settings, Help, About, and "Play more games" draw as recovered but have
 //!   no destination screens in the slice yet (noted deferred).
-//! - The original opening narrative runs in a dedicated OPENING_NARRATIVE
-//!   world mode the engine does not model yet; here the host simply does not
-//!   advance the session until the narrative finishes, which freezes the
-//!   world exactly as the original mode's skipped `updateWorld` does.
+//!
+//! The opening narrative is a true engine mode (`PlayMode::OpeningNarrative`),
+//! exactly as the bytecode models it: the session keeps advancing while the
+//! narrative shows (the simulation clock runs under it), and both recovered
+//! dismissals — the right-soft skip and the scroll running out on the paint
+//! side — reach the engine as `InputCommand::DismissNarrative`. The main
+//! menu, by contrast, is genuinely MIDlet-screen-side in the original
+//! (`MainMenuScreen`; no world mode), so it stays host chrome and never
+//! advances the session.
 
 use stalker_engine::locations::MAP_LOCATION_ORDER;
 use stalker_engine::{GameplayState, InputCommand, PlayMode};
@@ -264,8 +269,10 @@ impl OpeningNarrative {
         }
         if scrolling {
             if elapsed > scroll_duration {
+                // `openingNarrativeFinished`: the scroll ran out. Keep
+                // painting the frame (the text has left the clip) until the
+                // engine consumes the dismissal.
                 self.finished = true;
-                return true;
             }
             top = 45 - ((total_height * elapsed) / scroll_duration.max(1));
         }
@@ -290,7 +297,7 @@ impl OpeningNarrative {
         if let Some(gameplay) = gameplay {
             hud::draw_soft_keys(surface, pack, gameplay, 0, 1, text_id::SKIP as i32, true);
         }
-        false
+        self.finished
     }
 }
 
@@ -582,6 +589,11 @@ pub enum ChromeAction {
 /// The shared play flow (`PlayChrome`).
 pub struct PlayChrome {
     pub screen: ChromeScreen,
+    /// Engine commands the paint side produced (the narrative scroll running
+    /// out); hosts drain them into the next frame's command queue, exactly
+    /// as the original's paint sets `openingNarrativeFinished` for the next
+    /// update to consume.
+    pending_engine: Vec<InputCommand>,
 }
 
 impl PlayChrome {
@@ -589,13 +601,23 @@ impl PlayChrome {
     pub fn new(with_load: bool) -> Self {
         Self {
             screen: ChromeScreen::MainMenu(MainMenuChrome::new(with_load)),
+            pending_engine: Vec::new(),
         }
     }
 
     /// Whether the host should advance the engine session this frame. The
-    /// menu and narrative freeze the world exactly as the original modes do.
+    /// menu freezes the world exactly as the original screen does; the
+    /// narrative is a live engine mode whose clocks run.
     pub fn gameplay_active(&self) -> bool {
-        matches!(self.screen, ChromeScreen::Playing | ChromeScreen::List(_))
+        matches!(
+            self.screen,
+            ChromeScreen::Playing | ChromeScreen::List(_) | ChromeScreen::Narrative(_)
+        )
+    }
+
+    /// Drains the engine commands the paint side produced this frame.
+    pub fn take_engine_commands(&mut self) -> Vec<InputCommand> {
+        std::mem::take(&mut self.pending_engine)
     }
 
     /// Whether chrome consumes directional/fire input this frame (menus and
@@ -642,10 +664,10 @@ impl PlayChrome {
                 _ => Vec::new(),
             },
             ChromeScreen::Narrative(_) => match input {
-                // The recovered skip is the right soft key.
+                // The recovered skip is the right soft key; the engine owns
+                // the mode transition and the overlay follows it.
                 ChromeInput::SoftRight => {
-                    self.screen = ChromeScreen::Playing;
-                    Vec::new()
+                    vec![ChromeAction::Engine(InputCommand::DismissNarrative)]
                 }
                 _ => Vec::new(),
             },
@@ -770,14 +792,19 @@ impl PlayChrome {
                 true
             }
             ChromeScreen::Narrative(narrative) => {
-                let finished = narrative.render(
-                    surface,
-                    pack,
-                    snapshot.and_then(|snapshot| snapshot.gameplay.as_ref()),
-                    wall_now,
-                );
-                if finished {
+                let gameplay = snapshot.and_then(|snapshot| snapshot.gameplay.as_ref());
+                // The engine consumed a dismissal (or a load skipped the
+                // narrative outright): hand the frame back to the HUD.
+                if gameplay.is_some_and(|gameplay| gameplay.mode != PlayMode::OpeningNarrative) {
                     self.screen = ChromeScreen::Playing;
+                    return false;
+                }
+                let already_finished = narrative.finished;
+                let finished = narrative.render(surface, pack, gameplay, wall_now);
+                if finished && !already_finished {
+                    // `Hud.openingNarrativeFinished`: the paint reports the
+                    // scroll ran out; the next update consumes it.
+                    self.pending_engine.push(InputCommand::DismissNarrative);
                 }
                 true
             }
@@ -820,6 +847,32 @@ mod tests {
         // 3 seconds are pre-elapsed; the hold lasts until started+6000.
         assert_eq!(narrative.started_at, 7_000);
         assert!(!narrative.finished);
+    }
+
+    /// The narrative is an engine mode: the flow keeps advancing the session
+    /// under it, the right-soft skip goes to the engine as
+    /// `DismissNarrative`, and the overlay leaves only when the mode does.
+    #[test]
+    fn the_narrative_flow_rides_the_engine_mode() {
+        let mut flow = PlayChrome::new(false);
+        let mut dialogue = crate::hud::DialogueChromeState::default();
+        let actions = flow.handle_input(ChromeInput::Fire, None, &mut dialogue, 0);
+        assert_eq!(actions, vec![ChromeAction::StartNewGame]);
+        assert!(matches!(flow.screen, ChromeScreen::Narrative(_)));
+        assert!(
+            flow.gameplay_active(),
+            "the narrative mode's clocks run, so the session advances"
+        );
+        let actions = flow.handle_input(ChromeInput::SoftRight, None, &mut dialogue, 0);
+        assert_eq!(
+            actions,
+            vec![ChromeAction::Engine(InputCommand::DismissNarrative)]
+        );
+        assert!(
+            matches!(flow.screen, ChromeScreen::Narrative(_)),
+            "the overlay follows the engine mode, not the key press"
+        );
+        assert!(flow.take_engine_commands().is_empty());
     }
 
     #[test]

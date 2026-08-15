@@ -618,6 +618,7 @@ mod tests {
             shop: None,
             world_unloaded: false,
             third_person_transition_active: false,
+            opening_narrative_pending: false,
         }
     }
 

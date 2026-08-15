@@ -106,16 +106,17 @@ fn content() -> Arc<ContentDatabase> {
     Arc::new(ContentDatabase::import_jar(&bytes).unwrap())
 }
 
-/// Boots the candidate to the same point: `/l0` loaded, clock initialized,
-/// and one world frame run at the same clamped 250 ms delta the reference's
-/// narrative-skip frame observes after the 3001 ms splash hold.
+/// Boots the candidate to the same point: `/l0` loaded into the recovered
+/// OPENING_NARRATIVE mode, clock initialized, then the narrative-skip frame
+/// at the same clamped 250 ms delta the reference's Escape press observes
+/// after the 3001 ms splash hold.
 fn boot_candidate(content: &Arc<ContentDatabase>) -> (GameSession, u64) {
     let mut game = GameSession::new(Arc::clone(content), GameConfig::default()).unwrap();
     game.load_level(&LevelId::new("levels/l0").unwrap())
         .unwrap();
     game.advance(0, []).unwrap();
     let now = stalker_game_xlat::loading_screen::MINIMUM_SPLASH_MILLIS as u64 + 1;
-    game.advance(now, []).unwrap();
+    game.advance(now, [InputCommand::DismissNarrative]).unwrap();
     (game, now)
 }
 
@@ -235,7 +236,12 @@ impl Pair {
         candidate
             .load_level(&LevelId::new(format!("levels/l{location}")).unwrap())
             .unwrap();
-        candidate.advance(0, []).unwrap();
+        // The diagnostic reference enters PLAYING directly; the candidate's
+        // fresh campaign opens on the recovered narrative mode, so its
+        // zero-delta frame carries the dismissal.
+        candidate
+            .advance(0, [InputCommand::DismissNarrative])
+            .unwrap();
         let audio = AudioTrace::at_boot(&reference);
         let pair = Self {
             reference,
@@ -1004,6 +1010,7 @@ fn mode_label_reference(mode: WorldMode) -> &'static str {
         WorldMode::LoadRequested => "load-requested",
         WorldMode::LoadLocation => "load-location",
         WorldMode::Ending => "ending",
+        WorldMode::OpeningNarrative => "opening-narrative",
         _ => "other",
     }
 }
@@ -1019,6 +1026,7 @@ fn mode_label_candidate(mode: CandidateMode) -> &'static str {
         CandidateMode::LoadRequested => "load-requested",
         CandidateMode::LoadLocation => "load-location",
         CandidateMode::Ending => "ending",
+        CandidateMode::OpeningNarrative => "opening-narrative",
     }
 }
 
@@ -2162,7 +2170,9 @@ fn the_retail_continue_route_reloads_the_saved_location() {
     candidate
         .load_level(&LevelId::new("levels/l14").unwrap())
         .unwrap();
-    candidate.advance(0, []).unwrap();
+    candidate
+        .advance(0, [InputCommand::DismissNarrative])
+        .unwrap();
     let audio = AudioTrace::at_boot(&reference);
     let mut pair = Pair {
         reference,
