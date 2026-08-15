@@ -193,6 +193,18 @@ impl MainMenuChrome {
                 let step = if self.animation == 2 { -20 } else { 20 };
                 self.incoming_x += step;
                 self.outgoing_x += step;
+                // `renderForward` / `renderBackward` repaint only inside the
+                // strip clip below and leave every other pixel to the
+                // device's retained canvas, which still holds the frame
+                // `renderStable` drew. The shared surface is cleared once
+                // per host frame, so that retained background is restored
+                // here first — the same two calls `renderStable` makes,
+                // producing the same pixels the device shows.
+                surface.set_color(0);
+                surface.fill_rect(0, 0, WIDTH, HEIGHT);
+                if let Some(image) = pack.image(2) {
+                    surface.draw_image(image, WIDTH >> 1, HEIGHT >> 1, 3);
+                }
                 surface.set_clip(
                     0,
                     MENU_TRANSITION_CLIP_TOP_Y,

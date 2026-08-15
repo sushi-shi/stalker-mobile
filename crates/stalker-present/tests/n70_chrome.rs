@@ -379,6 +379,63 @@ fn real_jar_full_screen_modes_draw_the_recovered_screens() {
     assert!(loading_ink > 30, "loading text ink: {loading_ink}");
 }
 
+/// The menu slide is a partial repaint over a retained canvas.
+///
+/// `renderForward` / `renderBackward` clip to the label strip and redraw only
+/// the menu image and the two sliding labels inside it; every other pixel is
+/// whatever the previous paint left on the device's canvas. The shared
+/// surface is cleared once per host frame instead, so the slide has to
+/// restore that retained background itself — otherwise everything outside the
+/// strip goes transparent mid-slide and whatever the host composites under
+/// the chrome shows through.
+#[test]
+fn real_jar_menu_slide_keeps_the_retained_background() {
+    let Some(jar) = jar_bytes() else {
+        return;
+    };
+    let content = Arc::new(ContentDatabase::import_jar(&jar).unwrap());
+    let pack = ChromePack::from_content(&content).unwrap();
+
+    let mut menu = MainMenuChrome::new(false);
+    let mut stable = surface();
+    menu.render(&mut stable, &pack);
+    // One step of the recovered slide, painted onto a freshly cleared frame
+    // exactly as a host frame delivers it.
+    menu.move_next();
+    let mut sliding = surface();
+    menu.render(&mut sliding, &pack);
+    save_png("menu-sliding.png", &sliding);
+
+    // The strip is the only band the recovered slide repaints.
+    let strip_top = (208 - (15 + 1 + 3)) as u32;
+    let mut outside_differs = 0;
+    let mut strip_differs = 0;
+    for y in 0..208u32 {
+        for x in 0..176u32 {
+            if stable.pixel(x, y) != sliding.pixel(x, y) {
+                if y >= strip_top {
+                    strip_differs += 1;
+                } else {
+                    outside_differs += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(
+        outside_differs, 0,
+        "the retained menu background survives the slide"
+    );
+    assert!(
+        strip_differs > 0,
+        "the label strip repaints during the slide"
+    );
+    assert_eq!(
+        inked_pixels(&sliding),
+        (176 * 208) as usize,
+        "the sliding frame still covers the canvas"
+    );
+}
+
 #[test]
 fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
     let Some(jar) = jar_bytes() else {
