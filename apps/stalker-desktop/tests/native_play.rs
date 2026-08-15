@@ -996,3 +996,141 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
         "the recovered budget refuses a second point at level 1"
     );
 }
+
+/// The trade half of the exchange chrome, on the recovered merchant.
+///
+/// `levels/l1` section 0 interactive 3 carries merchant tier 1, so the camp
+/// trader opens `TradeScreen` (controller context 7) rather than the
+/// transfer screen. Both screens share one carousel pair and one description
+/// panel; what differs is the panel composites, the soft-key prompts, and
+/// the price readout, whose shown value is halved while the player's own
+/// strip has focus -- the only place the recovered sell margin is visible.
+#[test]
+fn native_play_merchant_opens_the_recovered_trade_screen() {
+    if !jar_path().exists() {
+        return; // original archives are intentionally not distributed
+    }
+    let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
+    let mut harness = Harness::open(&content, "levels/l1");
+    harness.step(Vec::new());
+    harness.chrome_input(ChromeInput::SoftRight);
+    harness.chrome_input(ChromeInput::Fire);
+    harness.chrome_input(ChromeInput::SoftRight);
+    assert_eq!(harness.play.screen_name(), "playing");
+
+    // A money record self-activates into the balance on pickup.
+    harness.play.session.give_item(140).expect("money record");
+    harness.step(Vec::new());
+    let money_before = harness.play.session.snapshot().money;
+    assert_eq!(money_before, 100, "the recovered MONEY_100 record");
+
+    let codes =
+        harness.gameplay().interactive_trigger_codes[harness.gameplay().current_section].clone();
+    let merchant = codes
+        .iter()
+        .position(|&code| code == 1)
+        .expect("the camp carries the tier-1 merchant");
+    for _ in 0..300 {
+        if harness.gameplay().shop.is_some() {
+            break;
+        }
+        let gameplay = harness.gameplay();
+        let mut commands = Vec::new();
+        if gameplay.mode == stalker_engine::PlayMode::Playing {
+            if gameplay
+                .interactives
+                .inside_aim
+                .get(merchant)
+                .copied()
+                .unwrap_or(false)
+            {
+                commands.push(InputCommand::Fire);
+            } else {
+                let yaw = gameplay.interactives.yaw_degrees[merchant] - gameplay.aim.yaw_degrees;
+                let pitch = (gameplay.interactives.min_pitch_degrees[merchant]
+                    + gameplay.interactives.max_pitch_degrees[merchant])
+                    / 2.0
+                    - gameplay.aim.pitch_degrees;
+                commands.push(InputCommand::Aim {
+                    yaw_delta: yaw,
+                    pitch_delta: pitch,
+                });
+            }
+        }
+        harness.step(commands);
+    }
+    let shop = harness
+        .gameplay()
+        .shop
+        .clone()
+        .expect("the merchant opened the recovered trade screen");
+    assert_eq!(shop.screen, stalker_engine::ShopScreen::Trade);
+    assert_eq!(
+        shop.counterparty_items,
+        vec![101, 103, 107, 117, 110, 111],
+        "the recovered tier-1 stock list"
+    );
+    assert_eq!(harness.play.screen_name(), "exchange");
+    let trade = harness.capture();
+    save_png("native-play-trade.png", &trade);
+    let chrome = harness.play.chrome_rgba().to_vec();
+    let mismatched = trade
+        .chunks_exact(4)
+        .zip(chrome.chunks_exact(4))
+        .filter(|(gpu, cpu)| gpu[..3] != cpu[..3])
+        .count();
+    assert_eq!(
+        mismatched, 0,
+        "the trade screen composites byte-identically"
+    );
+
+    // The screen opens on the player's strip, so the price readout shows the
+    // halved sell value; focusing the merchant redraws it at full price.
+    assert!(shop.player_panel_active);
+    harness.chrome_input(ChromeInput::Down);
+    let merchant_focused = harness.capture();
+    save_png("native-play-trade-merchant.png", &merchant_focused);
+    assert_ne!(
+        trade, merchant_focused,
+        "the sell margin and the prompts redraw with the focus"
+    );
+
+    // Buy the magazine: stock index 2, price 60 against the recovered 100.
+    for _ in 0..2 {
+        harness.chrome_input(ChromeInput::Right);
+    }
+    assert_eq!(
+        harness
+            .gameplay()
+            .shop
+            .as_ref()
+            .expect("still open")
+            .counterparty_selected,
+        2,
+        "the right arrow walked the merchant strip"
+    );
+    harness.chrome_input(ChromeInput::Fire);
+    harness.step(Vec::new());
+    let snapshot = harness.play.session.snapshot();
+    assert_eq!(
+        snapshot.money,
+        money_before - 60,
+        "the recovered buy debited the full price"
+    );
+    assert_eq!(
+        snapshot.inventory.get("aks-74u-magazine").copied(),
+        Some(1),
+        "the bought magazine reached the inventory"
+    );
+    // Merchant stock never shrinks, so the screen stays open.
+    assert!(
+        harness.gameplay().shop.is_some(),
+        "the recovered merchant list does not empty"
+    );
+
+    // The right soft key leaves, and the world resumes.
+    harness.chrome_input(ChromeInput::SoftRight);
+    harness.step(Vec::new());
+    assert!(harness.gameplay().shop.is_none());
+    assert_eq!(harness.play.screen_name(), "playing");
+}
