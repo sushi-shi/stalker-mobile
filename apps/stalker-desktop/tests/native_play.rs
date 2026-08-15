@@ -795,3 +795,204 @@ fn native_play_loot_pickup_opens_and_closes_the_recovered_transfer_screen() {
     let resumed = harness.capture();
     save_png("native-play-after-transfer.png", &resumed);
 }
+
+/// The pause menu's Inventory and Character rows, driven for real.
+///
+/// Both screens are recovered `InventoryController` children: row 3 opens
+/// `EquipmentScreen` (context 3), row 4 `CharacterScreen` (context 5). This
+/// opens each through the recovered key model and performs one real
+/// state-changing flow on each -- equipping an item and spending an upgrade
+/// point -- asserting the engine state and the pixels together.
+#[test]
+fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() {
+    if !jar_path().exists() {
+        return; // original archives are intentionally not distributed
+    }
+    let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
+    let mut harness = Harness::open(&content, "levels/l0");
+    harness.step(Vec::new());
+    harness.chrome_input(ChromeInput::SoftRight);
+    harness.chrome_input(ChromeInput::Fire);
+    harness.chrome_input(ChromeInput::SoftRight);
+    assert_eq!(harness.play.screen_name(), "playing");
+
+    // Something equippable and something consumable, through the recovered
+    // grant path.
+    harness.play.session.give_item(110).expect("leather jacket");
+    harness.play.session.give_item(101).expect("first-aid kit");
+    harness.step(Vec::new());
+    assert_eq!(
+        harness.gameplay().inventory_order,
+        vec![116, 110, 101],
+        "the pistol, then the two grants, in recovered slot order"
+    );
+
+    // Pause, then row 3. The recovered list skips the blank row 2.
+    harness.chrome_input(ChromeInput::SoftLeft);
+    assert_eq!(harness.play.screen_name(), "list");
+    harness.chrome_input(ChromeInput::Down);
+    harness.chrome_input(ChromeInput::Down);
+    harness.chrome_input(ChromeInput::Fire);
+    assert_eq!(harness.play.screen_name(), "inventory");
+    let inventory_frame = harness.capture();
+    save_png("native-play-inventory.png", &inventory_frame);
+    let chrome = harness.play.chrome_rgba().to_vec();
+    let mismatched = inventory_frame
+        .chunks_exact(4)
+        .zip(chrome.chunks_exact(4))
+        .filter(|(gpu, cpu)| gpu[..3] != cpu[..3])
+        .count();
+    assert_eq!(
+        mismatched, 0,
+        "the equipment screen composites byte-identically"
+    );
+
+    // Walk the strip to the jacket with the recovered right arrow.
+    let selected = |harness: &Harness| -> i16 {
+        let stalker_present::screens::ChromeScreen::Inventory(equipment) =
+            &harness.play.flow.screen
+        else {
+            panic!("the equipment screen is up");
+        };
+        equipment.selected_item(harness.play.session.gameplay().expect("gameplay"))
+    };
+    for _ in 0..8 {
+        if selected(&harness) == 110 {
+            break;
+        }
+        harness.chrome_input(ChromeInput::Right);
+    }
+    assert_eq!(selected(&harness), 110, "the carousel reached the jacket");
+    assert!(
+        !harness
+            .gameplay()
+            .player
+            .equipped_item_ids_by_slot
+            .contains(&110),
+        "not equipped yet"
+    );
+    let before_equip = harness.capture();
+
+    // Fire is the recovered equip toggle.
+    harness.chrome_input(ChromeInput::Fire);
+    harness.step(Vec::new());
+    assert!(
+        harness
+            .gameplay()
+            .player
+            .equipped_item_ids_by_slot
+            .contains(&110),
+        "the recovered toggle equipped the jacket"
+    );
+    let equipped_frame = harness.capture();
+    save_png("native-play-inventory-equipped.png", &equipped_frame);
+    assert_ne!(
+        before_equip, equipped_frame,
+        "equipping redraws: the amber equipped outline and the slot box appear"
+    );
+    // drawSelectionOutline switches to the equipped amber and
+    // drawEquippedItemOutline boxes the slot holding it.
+    let amber = equipped_frame
+        .chunks_exact(4)
+        .filter(|pixel| {
+            (u32::from(pixel[0]) << 16) | (u32::from(pixel[1]) << 8) | u32::from(pixel[2])
+                == 0x00ee_9d31
+        })
+        .count();
+    let amber_before = before_equip
+        .chunks_exact(4)
+        .filter(|pixel| {
+            (u32::from(pixel[0]) << 16) | (u32::from(pixel[1]) << 8) | u32::from(pixel[2])
+                == 0x00ee_9d31
+        })
+        .count();
+    assert!(
+        amber > amber_before,
+        "the equipped item draws more of the recovered amber ({amber_before} -> {amber})"
+    );
+
+    // Consuming an item changes the weight the screen draws.
+    let weight_before = stalker_present::inventory::carried_weight_tenths(harness.gameplay());
+    for _ in 0..8 {
+        if selected(&harness) == 101 {
+            break;
+        }
+        harness.chrome_input(ChromeInput::Right);
+    }
+    assert_eq!(
+        selected(&harness),
+        101,
+        "the carousel reached the first aid"
+    );
+    harness.chrome_input(ChromeInput::Fire);
+    harness.step(Vec::new());
+    let weight_after = stalker_present::inventory::carried_weight_tenths(harness.gameplay());
+    assert_eq!(
+        harness.gameplay().inventory_order,
+        vec![116, 110],
+        "the recovered activate consumed the kit"
+    );
+    assert_eq!(
+        weight_after,
+        weight_before - 5,
+        "the carried weight lost the kit's recovered 0.5 kg"
+    );
+    save_png("native-play-inventory-consumed.png", &harness.capture());
+
+    // Right soft returns to the pause menu; row 4 is the character screen.
+    harness.chrome_input(ChromeInput::SoftRight);
+    assert_eq!(harness.play.screen_name(), "list");
+    for _ in 0..3 {
+        harness.chrome_input(ChromeInput::Down);
+    }
+    harness.chrome_input(ChromeInput::Fire);
+    assert_eq!(harness.play.screen_name(), "character");
+    let character_frame = harness.capture();
+    save_png("native-play-character.png", &character_frame);
+    let chrome = harness.play.chrome_rgba().to_vec();
+    let mismatched = character_frame
+        .chunks_exact(4)
+        .zip(chrome.chunks_exact(4))
+        .filter(|(gpu, cpu)| gpu[..3] != cpu[..3])
+        .count();
+    assert_eq!(
+        mismatched, 0,
+        "the character screen composites byte-identically"
+    );
+
+    // The left soft key spends a point on the selected attribute. A fresh
+    // campaign is level 1 with nothing spent, so exactly one is available
+    // and accuracy takes the recovered ten-percent step.
+    let accuracy_before = harness.gameplay().player.weapon_accuracy_percent;
+    assert_eq!(
+        harness.gameplay().player.attribute_upgrade_counts,
+        [0, 0, 0]
+    );
+    harness.chrome_input(ChromeInput::SoftLeft);
+    harness.step(Vec::new());
+    assert_eq!(
+        harness.gameplay().player.attribute_upgrade_counts,
+        [1, 0, 0],
+        "the upgrade landed on the selected attribute"
+    );
+    assert_eq!(
+        harness.gameplay().player.weapon_accuracy_percent,
+        accuracy_before + accuracy_before * 10 / 100,
+        "accuracy took the recovered ten-percent step"
+    );
+    let upgraded_frame = harness.capture();
+    save_png("native-play-character-upgraded.png", &upgraded_frame);
+    assert_ne!(
+        character_frame, upgraded_frame,
+        "the upgraded counts redraw"
+    );
+
+    // The second press is refused: level 1 grants exactly one point.
+    harness.chrome_input(ChromeInput::SoftLeft);
+    harness.step(Vec::new());
+    assert_eq!(
+        harness.gameplay().player.attribute_upgrade_counts,
+        [1, 0, 0],
+        "the recovered budget refuses a second point at level 1"
+    );
+}
