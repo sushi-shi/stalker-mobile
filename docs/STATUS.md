@@ -4,6 +4,43 @@ Last updated: 2026-08-13
 
 ## Completed
 
+- Closed the consolidation sweep (2026-08-14): every routed cross-lane note
+  resolved. Audio emissions landed in the engine (footstep during sublevel
+  walks at `legMillis % 800 < 100`, StopAudio on the load-routing and
+  finalize arms, the recovered 0.8/0.5 volume table replacing the
+  hardcoded 1.0) and are now oracle-verified frame-for-frame — the
+  transliteration session exposes its deterministic MMAPI trace, and the
+  gameplay oracle compares raw Stopped/Rewound/Volume/Started deltas every
+  stepped frame; that comparison also exposed that the oracle's boot had
+  been answering the first-boot ENABLE_SOUND confirm with "no", silently
+  muting the reference. Section-transition camera legs now interpolate
+  with the exact recovered arithmetic (500 ms yaw blend dropping pitch,
+  two translation legs with leg 2's restarted clock, and `applyCameraBob`'s
+  bitwise-AND `& 1000` phase — not modulo — pinned by the 1250 & 1000 =
+  224 case). `thirdPersonTransitionActive` is real engine state from the
+  recovered per-location table, ducking footsteps and hiding the HUD's
+  weapon/reticle layer. Money notifications are an engine event with the
+  recovered paint-frame lifetime including the byte-wrap under which a
+  >127-FPS host never expires. OPENING_NARRATIVE is a true engine mode
+  (WorldMode 14) with the simulation clock frozen, matching
+  GameplayScreen's outer gate; the main menu is confirmed MIDlet-side. The
+  recovered settings flow shipped (boot ENABLE_SOUND confirm, live
+  toggles, the one place menu music dies). A previously routed note was
+  REFUTED by bytecode: the N70 never hides consumed type-4 pickups — no
+  hiding was added. "Play more games" resolved as a genuine no-op on this
+  archive (no SiteURL in the manifest). The gameplay oracle now runs 16/16
+  scenarios with per-frame audio comparison (merchant tiers 2-3, scripted
+  arms incl. the give-panel discard, radio phase-1 broadcast,
+  continue-to-different-location; arm 50 proven placement-less in every
+  recovered level). Major find: a real transliteration defect — Java's
+  `beginDialogue` switches to DIALOGUE synchronously before the update
+  tail, but the transliteration deferred it, rolling an extra
+  `resolveHostileAttack` on dialogue-opening frames under an open damage
+  window; fixed with ledgers re-reviewed, 342 dialogue branches green.
+  Deferred with named blockers: Inventory/Character pause screens (the
+  3,139 lines of recovered InventoryController/ItemCarousel drawing),
+  Help/About InformationScreen.
+
 - Migrated the economy and interaction subsystems with frame-exact
   verification (2026-08-13): merchant trade (tiers 1-3 stock lists, the
   TradeScreen/ItemCarousel state machine with relatch-to-zero after every
