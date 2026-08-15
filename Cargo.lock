@@ -2891,10 +2891,12 @@ dependencies = [
 name = "stalker-gameplay-oracle"
 version = "0.1.0"
 dependencies = [
+ "stalker-audio",
  "stalker-content",
  "stalker-engine",
  "stalker-game-xlat",
  "stalker-linux",
+ "stalker-platform",
  "stalker-scene",
 ]
 
