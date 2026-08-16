@@ -5,15 +5,102 @@ import { buildSlugs, formatBytes, loadCatalog } from "../../../lib/catalog";
 const catalog = loadCatalog();
 const slugs = [...buildSlugs(catalog.builds)];
 const base = import.meta.env.BASE_URL;
+const lineageCounts = new Map<string, number>();
+for (const build of catalog.builds) {
+  lineageCounts.set(build.lineage, (lineageCounts.get(build.lineage) ?? 0) + 1);
+}
+// Wording follows `docs/BEHAVIORAL_DIFFERENCES.md` and the `[[lineages]]`
+// declarations in `java/reconstruction/builds.toml`; each lineage's source
+// layers and reviewed class-tree shape are the evidence, so nothing here
+// claims more than the reconstruction has established.
+const lineages = [
+  {
+    id: "m3g",
+    summary: "A 35-class JSR-184 engine. The recovered baseline: the named Java source and the strict Rust transliteration both follow it.",
+  },
+  {
+    id: "custom-se",
+    summary: "Mascot Capsule Micro3D on Sony Ericsson, as a 42-class renderer/runtime split with its own model and animation formats and its own combat balance. An adapter, not an M3G subclass.",
+  },
+  {
+    id: "custom-general",
+    summary: "A 29/30-class software-rendered engine with a distinct gameplay screen, target-record schema, input worker, screen graph, and inventory IDs.",
+  },
+  {
+    id: "custom-low",
+    summary: "A smaller 27-class software renderer with another application and input policy and a reduced screen graph.",
+  },
+].map((lineage) => ({ ...lineage, count: lineageCounts.get(lineage.id) ?? 0 }));
 ---
 <Layout title="Build archive · S.T.A.L.K.E.R. Mobile Archive">
   <div class="page">
-    <header class="page-heading"><div><div class="eyebrow">46 payloads · four lineages</div><h1>Builds</h1></div></header>
-    <table class="encyclopedia-table build-table">
-      <thead><tr><th scope="col">Archive</th><th scope="col">Lineage</th><th scope="col">Resources</th><th scope="col">Size</th></tr></thead>
+    <header class="page-heading">
+      <div><div class="eyebrow">{catalog.builds.length} payloads · {lineages.length} lineages</div><h1>Builds</h1></div>
+      <p>
+        Every surviving payload, and the engine lineage its class tree belongs to. A lineage is a
+        separate implementation of the game rather than a graphics setting: the four differ in their
+        renderer, their class tree, and their reviewed source layers, so an unreviewed method in one
+        says nothing about the others.
+      </p>
+    </header>
+    <dl class="lineage-key">
+      {lineages.map((lineage) => (
+        <div>
+          <dt><code>{lineage.id}</code> <small>{lineage.count} build{lineage.count === 1 ? "" : "s"}</small></dt>
+          <dd>{lineage.summary}</dd>
+        </div>
+      ))}
+    </dl>
+    <table class="encyclopedia-table build-table" data-sortable-table>
+      <thead><tr>
+        <th scope="col" data-sort="text" aria-sort="ascending"><button type="button">Archive</button></th>
+        <th scope="col" data-sort="text"><button type="button">Lineage</button></th>
+        <th scope="col" data-sort="number"><button type="button">Resources</button></th>
+        <th scope="col" data-sort="number"><button type="button">Size</button></th>
+        <th scope="col">Provenance</th>
+      </tr></thead>
       <tbody>{slugs.map(([slug, build]) => (
-        <tr><th scope="row"><a href={`${base}archive/builds/${slug}/`}>{build.archive}</a><small><code>{build.sha256.slice(0, 16)}…</code></small></th><td>{build.lineage}</td><td>{build.resource_count}</td><td>{formatBytes(build.size)}</td></tr>
+        <tr>
+          <th scope="row" data-value={build.archive}>
+            <a href={`${base}museum/?build=${encodeURIComponent(build.archive)}`}>{build.archive}</a>
+            <small><code>{build.sha256.slice(0, 16)}…</code></small>
+          </th>
+          <td data-value={build.lineage}>{build.lineage}</td>
+          <td data-value={build.resource_count}>{build.resource_count}</td>
+          <td data-value={build.size}>{formatBytes(build.size)}</td>
+          <td><a href={`${base}archive/builds/${slug}/`} data-build-page>build page</a></td>
+        </tr>
       ))}</tbody>
     </table>
   </div>
 </Layout>
+
+<script is:inline>
+  // Progressive enhancement: the table ships sorted by archive name and every
+  // row's links work with scripting off. This only reorders existing rows.
+  for (const table of document.querySelectorAll("[data-sortable-table]")) {
+    const headers = [...table.querySelectorAll("thead th[data-sort]")];
+    const body = table.querySelector("tbody");
+    const cellValue = (row, index) => {
+      const cell = row.children[index];
+      return cell?.dataset.value ?? cell?.textContent?.trim() ?? "";
+    };
+    headers.forEach((header, index) => {
+      const button = header.querySelector("button");
+      if (!button) return;
+      button.addEventListener("click", () => {
+        const ascending = header.getAttribute("aria-sort") !== "ascending";
+        const numeric = header.dataset.sort === "number";
+        const rows = [...body.rows].sort((left, right) => {
+          const a = cellValue(left, index);
+          const b = cellValue(right, index);
+          const order = numeric ? Number(a) - Number(b) : a.localeCompare(b, "en");
+          return ascending ? order : -order;
+        });
+        for (const row of rows) body.appendChild(row);
+        for (const other of headers) other.removeAttribute("aria-sort");
+        header.setAttribute("aria-sort", ascending ? "ascending" : "descending");
+      });
+    });
+  }
+</script>

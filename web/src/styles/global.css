@@ -268,6 +268,17 @@ body.museum {
 .museum-nav a, .museum-nav .disabled { text-align: center; padding: .45rem; border: 1px solid var(--line); text-decoration: none; }
 .museum-set-nav { margin-top: .35rem; }
 .museum-nav .disabled { color: var(--muted); opacity: .4; cursor: not-allowed; }
+.lineage-key { display: grid; gap: .6rem; margin: 0 0 1.5rem; }
+.lineage-key div { display: grid; grid-template-columns: minmax(9rem, auto) 1fr; gap: .75rem; align-items: baseline; }
+.lineage-key dt { font: .8rem ui-monospace, monospace; }
+.lineage-key dt small { color: var(--muted); font-size: .68rem; }
+.lineage-key dd { margin: 0; color: var(--muted); }
+.build-table thead button { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+.build-table thead button::after { content: " ↕"; opacity: .35; }
+.build-table th[aria-sort="ascending"] button::after { content: " ↑"; opacity: 1; }
+.build-table th[aria-sort="descending"] button::after { content: " ↓"; opacity: 1; }
+.native-reference { margin-top: 1rem; }
+.native-reference .derivative-grid { grid-template-columns: 1fr; margin-top: .35rem; }
 .museum-build-control, .museum-index-build-control { display: grid; gap: .25rem; color: var(--muted); font: .65rem ui-monospace,monospace; text-transform: uppercase; letter-spacing: .04em; }
 .museum-build-control select, .museum-index-build-control select { min-width: 0; padding: .35rem; font: .72rem ui-monospace,monospace; }
 .museum-index-build-control { width: min(100%, 32rem); margin: 0 0 1rem; }

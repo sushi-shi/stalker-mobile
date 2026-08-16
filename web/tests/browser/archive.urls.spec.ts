@@ -14,7 +14,7 @@ const TRAILING_HASH = /-[0-9a-f]{8}$/;
 
 async function buildLinks(page: import("@playwright/test").Page) {
   await page.goto("/archive/builds/", { waitUntil: "domcontentloaded" });
-  return page.locator(".build-table tbody th a");
+  return page.locator(".build-table tbody a[data-build-page]");
 }
 
 test("every build page has a distinct, readable, hash-free URL", async ({ page, browserErrors: _browserErrors }) => {
