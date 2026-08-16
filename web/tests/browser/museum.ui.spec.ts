@@ -14,6 +14,35 @@ const tinyPng = "1b4514ce5ac6902005648c3c4f2224657028b34c127005ea5bef119fac27118
 const uazK750 = "0584ffd3b272773097d240d20c86ee32de1ed3be4e3aa441105e8998690ad62d";
 const uazK500 = "9d5e3311a633848651199ee77671d64e2a09505522545d1243a6acc86471be7b";
 const twoRoomLevel = "b0ad2a3f56dc9c62d8491716822784e10b1f80181473b3b7e3a5100915fdf7b3";
+// One Mascot model name, both of its payloads: 256x256 atlas (K750 builds) and
+// 196x196 atlas (the other seven Sony Ericsson builds).
+const woodTableK750 = "26fc4d5e072553ca432a8a98e6edefd715888018e8283f8bbbb965aad65a6007";
+const woodTableK500 = "b1dd5fce16c659bac46645151ebe87da62b82ded7b7184023390e973c46845e3";
+
+test("each model is listed once and a build lens picks that build's payload", async ({ page, browserErrors: _browserErrors }) => {
+  await page.goto("/museum/", { waitUntil: "networkidle" });
+  // Both WoodTable payloads keep their own page; the listing shows one card,
+  // opening on the larger atlas.
+  const grouped = page.locator(`[data-resource-sha="${woodTableK750}"]`);
+  await expect(grouped).toHaveCount(1);
+  await expect(page.locator(`[data-resource-sha="${woodTableK500}"]`)).toHaveCount(0);
+  const models = page.locator('#type-model-mascot-mbac [data-resource-card]');
+  await expect(models).toHaveCount(82);
+  const cardHref = () => grouped.locator("a").first().getAttribute("href");
+  expect(await cardHref()).toContain(woodTableK750);
+
+  const selector = page.locator("[data-museum-index-build]");
+  await selector.selectOption("sony-ericsson-k300_en.jar");
+  await expect.poll(cardHref).toContain(woodTableK500);
+  expect(await cardHref()).toContain("build=sony-ericsson-k300_en.jar");
+
+  await selector.selectOption("sony-ericsson-k750_en.jar");
+  await expect.poll(cardHref).toContain(woodTableK750);
+  // A build that ships no Mascot models hides the whole group rather than
+  // linking cards it does not contain.
+  await selector.selectOption("nokia-n70_ru.jar");
+  await expect(page.locator("#type-model-mascot-mbac")).toBeHidden();
+});
 
 test("museum lists every recovered map and restores its browsing position", async ({ page, browserErrors: _browserErrors }) => {
   await page.goto("/museum/", { waitUntil: "networkidle" });
