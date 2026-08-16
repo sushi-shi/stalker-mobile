@@ -202,6 +202,29 @@ export interface MascotMbacAnalysis {
   material_flags: number[];
 }
 
+export interface DataPackFontSummary {
+  glyph_count: number;
+  height: number;
+  fallback_width: number;
+  spacing: number;
+}
+
+export interface DataPackImageSlotSummary {
+  slot: number;
+  crop_count: number;
+}
+
+export interface DataPackAnalysis {
+  format: "data_pack";
+  fonts: DataPackFontSummary[];
+  text_entry_count: number;
+  text_glyph_count: number;
+  sprite_count: number;
+  composite_count: number;
+  composite_part_count: number;
+  image_slots: DataPackImageSlotSummary[];
+}
+
 export interface MascotMtraAnalysis {
   format: "mascot_mtra";
   version: number;
@@ -280,7 +303,7 @@ export interface LevelAnalysis {
   }>;
 }
 
-export type FormatAnalysis = M3gAnalysis | MascotMbacAnalysis | MascotMtraAnalysis | SmafAnalysis | LevelAnalysis;
+export type FormatAnalysis = M3gAnalysis | MascotMbacAnalysis | MascotMtraAnalysis | SmafAnalysis | LevelAnalysis | DataPackAnalysis;
 
 export interface ResourceRecord {
   sha256: string;

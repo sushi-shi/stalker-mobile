@@ -256,6 +256,21 @@ struct BuildBoundLevelEnemy {
     components: Vec<BuildBoundCharacterComponent>,
 }
 
+#[derive(Debug, Serialize)]
+struct DataPackFontSummary {
+    glyph_count: usize,
+    height: i8,
+    fallback_width: i8,
+    spacing: i8,
+}
+
+#[derive(Debug, Serialize)]
+struct DataPackImageSlotSummary {
+    /// The `/i<slot>.png` this index names.
+    slot: i8,
+    crop_count: usize,
+}
+
 #[derive(Debug, Clone, Serialize)]
 struct DerivedAsset {
     id: String,
@@ -360,6 +375,21 @@ enum FormatAnalysis {
         texture_count: u16,
         pattern_count: usize,
         material_flags: Vec<u16>,
+    },
+    DataPack {
+        /// Bitmap font atlases stored inside the pack, with their glyph tables.
+        fonts: Vec<DataPackFontSummary>,
+        /// Localized string slots, stored as glyph indices into the fonts.
+        text_entry_count: usize,
+        text_glyph_count: usize,
+        /// The flat sprite table `ResourceManager.drawSprite` indexes.
+        sprite_count: usize,
+        /// Composite panels (`drawCompositeSprite`) and their parts.
+        composite_count: usize,
+        composite_part_count: usize,
+        /// `ResourceManager.images` slots the sprite table crops from, with
+        /// how many rectangles each one carries.
+        image_slots: Vec<DataPackImageSlotSummary>,
     },
     MascotMtra {
         version: u8,
@@ -1142,6 +1172,35 @@ fn format_analysis(
             texture_count: model.texture_count,
             pattern_count: model.patterns.len(),
             material_flags,
+        }));
+    }
+    if kind == "custom/data" {
+        let pack = stalker_formats::data_pack::parse(data)?;
+        let sprites = &pack.sprites;
+        let mut crops_by_slot = BTreeMap::<i8, usize>::new();
+        for slot in &sprites.image_indices {
+            *crops_by_slot.entry(*slot).or_default() += 1;
+        }
+        return Ok(Some(FormatAnalysis::DataPack {
+            fonts: pack
+                .fonts
+                .iter()
+                .map(|font| DataPackFontSummary {
+                    glyph_count: font.glyph_x.len(),
+                    height: font.height,
+                    fallback_width: font.fallback_width,
+                    spacing: font.spacing,
+                })
+                .collect(),
+            text_entry_count: pack.text.entry_count(),
+            text_glyph_count: pack.text.glyph_indices.len(),
+            sprite_count: sprites.image_indices.len(),
+            composite_count: sprites.group_offsets.len().saturating_sub(1),
+            composite_part_count: sprites.composition_sprite.len(),
+            image_slots: crops_by_slot
+                .into_iter()
+                .map(|(slot, crop_count)| DataPackImageSlotSummary { slot, crop_count })
+                .collect(),
         }));
     }
     if kind == "animation/mascot-mtra" {

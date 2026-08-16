@@ -81,6 +81,7 @@ const m3g = resource.analysis?.format === "m3g" ? resource.analysis : null;
 const mascot = resource.analysis?.format === "mascot_mbac" ? resource.analysis : null;
 const smaf = resource.analysis?.format === "smaf" ? resource.analysis : null;
 const level = resource.analysis?.format === "level" ? resource.analysis : null;
+const dataPack = resource.analysis?.format === "data_pack" ? resource.analysis : null;
 const sceneAsset = resource.derivatives.find((asset) => asset.kind === "application/vnd.stalker.scene+json");
 const mapAsset = resource.derivatives.find((asset) => asset.kind === "application/vnd.stalker.map+json");
 const mapPreview = resource.derivatives.find((asset) => asset.kind === "image/svg+xml");
@@ -295,6 +296,12 @@ const characterCycleMs = characterSkinSets[0]?.movement_cycle_ms ?? 0;
         {atlasLabel && <><dt>texture atlas</dt><dd>{atlasLabel} · shipped by {versionOptions.find((variant) => variant.sha256 === resource.sha256)?.archives.length ?? 0} build{(versionOptions.find((variant) => variant.sha256 === resource.sha256)?.archives.length ?? 0) === 1 ? "" : "s"}{hasAlternateVersion ? ` · same geometry as the ${versionOptions.filter((variant) => variant.sha256 !== resource.sha256).map((variant) => variant.label.split(" · ")[0]).join(", ")} payload` : ""}</dd></>}
         {animationTrack && <><dt>animation track</dt><dd>{animationTrack.blob_url ? <a href={assetUrl(animationTrack.blob_url, base)!} download={animationTrack.name}>{animationTrack.name}</a> : animationTrack.name} · {animationTrack.bone_count} bone{animationTrack.bone_count === 1 ? "" : "s"} · {animationTrack.frame_counts.join(", ")} frames<br />{animationTrack.drives_bones ? "drives this model's skeleton" : "not applied: a single-bone skeleton has no joint to deform, so this model is posed at its bind pose"}</dd></>}
         {objectRegistries.map((set) => <><dt>object registry</dt><dd>{set.registry_url ? <a href={assetUrl(set.registry_url, base)!} download={set.registry_name}>{set.registry_name}</a> : set.registry_name} · <code>{set.registry_sha256.slice(0, 12)}…</code> · {set.objects.length} definitions for {set.archives.length} build{set.archives.length === 1 ? "" : "s"}</dd></>)}
+        {dataPack && <>
+          <dt>bitmap fonts</dt><dd>{dataPack.fonts.map((font) => `${font.glyph_count} glyphs · ${font.height} px`).join(" · ") || "none"}</dd>
+          <dt>text table</dt><dd>{dataPack.text_entry_count} slots · {dataPack.text_glyph_count} glyph indices</dd>
+          <dt>sprite table</dt><dd>{dataPack.sprite_count} rectangles across {dataPack.image_slots.length} image slot{dataPack.image_slots.length === 1 ? "" : "s"} ({dataPack.image_slots.map((entry) => `i${entry.slot}.png×${entry.crop_count}`).join(", ")})</dd>
+          <dt>composites</dt><dd>{dataPack.composite_count} panels · {dataPack.composite_part_count} parts</dd>
+        </>}
         {smaf && <><dt>SMAF tracks</dt><dd>{smaf.tracks.length}</dd><dt>events</dt><dd>{smaf.event_count} · {smaf.note_count} notes</dd><dt>duration</dt><dd>{smaf.duration_ms === null ? "—" : `${(smaf.duration_ms / 1000).toFixed(3)} s`}</dd><dt>playback</dt><dd>approximate MIDI transcription</dd></>}
         {level && <><dt>sections</dt><dd>{level.section_count}</dd><dt>viewpoints</dt><dd>{level.viewpoint_count}</dd><dt>placed records</dt><dd>{level.scenery_count + level.light_count + level.oriented_prop_count + level.interactive_count}</dd><dt>resolved objects</dt><dd>{level.referenced_object_count} of {level.object_definition_count} definitions</dd><dt>resource variants</dt><dd>{resource.level_object_sets.length}</dd><dt>enemies</dt><dd>{level.enemy_count}</dd></>}
       </dl>
