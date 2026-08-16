@@ -169,3 +169,67 @@ fn the_menu_track_does_not_clip_at_the_recovered_level() {
         peak * gain
     );
 }
+
+/// The rendered menu track's loudness, pinned in both directions.
+///
+/// The clipping test above bounds only the *peak*, and the renderer
+/// peak-limits to 0.9 by construction -- so it passes unchanged even if a
+/// synth or gain change doubles how loud the track actually sounds.
+/// Loudness is average energy, not peak, so this pins RMS instead: the
+/// playtest complaint that started this was "too loud", and a limiter makes
+/// exactly that regression invisible to a peak check.
+///
+/// The renderer is deterministic (the baseline test above asserts it renders
+/// identically twice), so the band is tight. It is two-sided on purpose: a
+/// change that silences the track is as much a regression as one that blows
+/// it up.
+#[test]
+fn the_menu_track_holds_its_measured_loudness() {
+    let jar = originals_dir().join("Stalker_ru_nokn70.jar");
+    if !jar.exists() {
+        return;
+    }
+    let entries = jar_entries(&jar, &["0.mid"]);
+    let (_, bytes) = entries
+        .iter()
+        .find(|(name, _)| name == "0.mid")
+        .expect("the menu track");
+    let song = stalker_audio::midi::parse(bytes).expect("menu music parses");
+    let pcm = stalker_audio::synth::render(&song);
+    assert!(!pcm.is_empty(), "the menu track renders samples");
+    let rms = (pcm
+        .iter()
+        .map(|&sample| f64::from(sample) * f64::from(sample))
+        .sum::<f64>()
+        / pcm.len() as f64)
+        .sqrt();
+    // Measured on the recovered `0.mid` through the shipped placeholder
+    // synthesizer: 0.189721. The +/-5% band absorbs float summation order
+    // across targets while still failing any real timbre or level change.
+    assert!(
+        (0.1802..=0.1992).contains(&rms),
+        "menu track RMS drifted to {rms:.6} (pinned at 0.189721 +/-5%); \
+         re-measure and update this bound only with the change reviewed"
+    );
+    // The loudness ceiling the host actually plays at. Independent of the
+    // pin above: whatever the synth does, level 80 must not exceed this.
+    let gain = f64::from(stalker_audio::tracks::gain_for_level(
+        stalker_audio::tracks::NORMAL_LEVEL,
+    ));
+    let played = rms * gain;
+    assert!(
+        played <= 0.20,
+        "the menu track plays at RMS {played:.6} after gain {gain}, over the 0.20 ceiling"
+    );
+    // Crest factor: peak-limiting alone must not be doing the work. A track
+    // squashed flat against the limiter would show a crest near 1.
+    let peak = f64::from(
+        pcm.iter()
+            .fold(0.0f32, |peak, &sample| peak.max(sample.abs())),
+    );
+    let crest = peak / rms;
+    assert!(
+        crest > 3.0,
+        "crest factor {crest:.2}: the track reads as limiter-squashed, not dynamic"
+    );
+}
