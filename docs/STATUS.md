@@ -4,6 +4,34 @@ Last updated: 2026-08-13
 
 ## Completed
 
+- Fixed the Mascot colour key in generated previews, natural level ordering,
+  and two character-exhibit defects (2026-08-16). The magenta in level
+  previews was `t3.bmp` palette index 0, RGB (252, 2, 252) — the Mascot
+  colour key, invisible to an earlier PNG-only sweep because it is a BMP.
+  The materials were never at fault: the flag word's bit 0 already sets the
+  alpha threshold, but BMP carries no alpha channel, so the recovered alpha
+  test had nothing to reject. `level_snapshot_assets` decoded placement
+  texture overrides, sprites and character skins with the general `image`
+  decoder rather than the Mascot decoder that owns the index-0 rule, so
+  every keyed texel came back opaque; the browser was unaffected because it
+  reads the derived preview the exporter already builds through
+  `mascot::parse_texture`. All three sites now route through
+  `Texture::decode_catalog`. Ten previews were affected out of 334, and each
+  one's changed-pixel count after the fix equals its former magenta count
+  exactly. The regression test carries a canary asserting the generic decode
+  still reproduces the magenta, so it cannot pass vacuously. Levels now sort
+  naturally (l0, l1, l2 … l16) in the exporter, the frontend and the desktop
+  `--list-levels`; an attempt to extend that to `resource_display_name` was
+  caught and reverted by diffing generated catalogs, because it silently
+  renamed twelve `i<slot>.png` payloads and would have regrouped their
+  version families — that name is payload identity, not presentation. The
+  character exhibit's selectors are independent again (the texture set is a
+  page navigation, and the archetype and stance were read from the URL but
+  never written back, so a navigation dropped them along with the build
+  lens), and a death stance is exposed — not as a sixth stance, since its
+  window is a function of the stance fallen from, so the exhibit keeps the
+  movement stance while dying and restores it afterwards.
+
 - Bound every level model's own texture, corrected free-look handedness, and
   made the museum open a whole level in 3D (2026-08-16). Level models were
   rendering white because `build_material_texture_names` in the site exporter
