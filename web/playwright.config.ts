@@ -51,7 +51,7 @@ export default defineConfig({
   projects: [
     {
       name: "chromium-webgl2-swiftshader",
-      testMatch: [/(museum\.(visual|ui)|encyclopedia\.visual)\.spec\.ts/],
+      testMatch: [/(museum\.(visual|ui)|encyclopedia\.visual|archive\.urls)\.spec\.ts/],
       use: {
         launchOptions: {
           executablePath: chromium,

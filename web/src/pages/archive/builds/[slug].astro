@@ -1,13 +1,13 @@
 ---
 import Layout from "../../../layouts/Layout.astro";
 import ResourceCard from "../../../components/ResourceCard.astro";
-import { buildSlug, formatBytes, loadCatalog } from "../../../lib/catalog";
+import { buildSlugs, formatBytes, loadCatalog } from "../../../lib/catalog";
 import type { BuildRecord, ResourceRecord } from "../../../lib/types";
 
 export function getStaticPaths() {
   const catalog = loadCatalog();
-  return catalog.builds.map((build) => ({
-    params: { slug: buildSlug(build) },
+  return [...buildSlugs(catalog.builds)].map(([slug, build]) => ({
+    params: { slug },
     props: { build, resources: catalog.resources.filter((resource) => resource.occurrences.some((item) => item.archive === build.archive)) },
   }));
 }
