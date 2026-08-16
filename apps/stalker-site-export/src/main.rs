@@ -1336,8 +1336,24 @@ fn sort_resources(resources: &mut [ResourceRecord]) {
     });
 }
 
+/// The texture each of a model's materials names *for itself*, indexed by
+/// material, so a level instance whose registry record carries no texture
+/// override can still bind the model's own image.
+///
+/// A missing arm here is silent and expensive: the composer binds material
+/// images positionally, so an empty vector makes every material fall through
+/// to the shared opaque-white pixel. `custom/z1` had no arm, which left all
+/// 63 recovered `.z1` models -- 1,120 of the 1,450 placed level instances --
+/// untextured white in the museum, while the handful of instances that *do*
+/// carry a registry override (trees, sprites, characters) rendered correctly
+/// and disguised the gap.
 fn build_material_texture_names(kind: &str, path: &str, data: &[u8]) -> Result<Vec<String>> {
     match kind {
+        "custom/z1" => Ok(stalker_scene::from_z1(data)?
+            .materials
+            .into_iter()
+            .map(|material| material.texture.unwrap_or_default())
+            .collect()),
         "model/m3g" => Ok(stalker_scene::from_m3g(data)?
             .materials
             .into_iter()
@@ -3397,5 +3413,127 @@ mod tests {
             safe[0].objects[0].model.sha256.as_deref(),
             Some("low-model")
         );
+    }
+
+    /// A `.z1` model must publish the texture *its own materials* name, not an
+    /// empty list.
+    ///
+    /// `build_material_texture_names` had no `custom/z1` arm, so every z1 fell
+    /// through to `_ => Ok(Vec::new())`. The composer binds material images
+    /// positionally, so an empty list silently became the opaque-white pixel
+    /// for all 63 recovered z1 models. Driving the real fixture through the
+    /// real function is the only way to catch it: the older level test
+    /// hand-builds `material_texture_names: Vec::new()` and therefore bakes
+    /// the defect into its own input.
+    #[test]
+    fn a_z1_model_publishes_its_own_material_texture_names() {
+        let z1 = include_bytes!("../../../crates/stalker-formats/tests/fixtures/Asphalt1_00.z1")
+            .to_vec();
+        let names = build_material_texture_names("custom/z1", "Asphalt1_00.z1", &z1).unwrap();
+        assert_eq!(names, vec!["texobj2.png".to_owned()]);
+        // The named image really is a sibling resource in the same build, so
+        // the reference below can resolve; a name that resolved to nothing
+        // would be just as white as no name at all.
+        assert_eq!(
+            stalker_scene::from_z1(&z1).unwrap().materials.len(),
+            names.len(),
+            "one name per material, in material order"
+        );
+    }
+
+    /// The level assembly must bind a real image for an instance whose
+    /// registry record carries **no** texture override.
+    ///
+    /// Registry entry 0 is `Room1_00.z1` with `texture = "none"`, which is the
+    /// shape 1,120 of the 1,450 placed instances have. Overridden records
+    /// (trees, sprites, characters) kept working throughout and are what
+    /// disguised the defect, so this asserts the no-override path end to end:
+    /// a material texture reference with a resolvable sha256 and asset URL.
+    #[test]
+    fn a_level_object_without_a_texture_override_still_binds_its_material_image() {
+        let occurrences = vec![OccurrenceRecord {
+            build_id: 1,
+            archive: "n70.jar".to_owned(),
+            lineage: "m3g".to_owned(),
+            path: "l0".to_owned(),
+            compressed_size: 0,
+            crc32: 0,
+        }];
+        // Derived from real z1 bytes through the real ingest function, so this
+        // test fails if the `custom/z1` arm is ever dropped again. (The only
+        // z1 fixture in the tree is Asphalt1_00; it stands in for the room
+        // model here, and like every recovered z1 it names its own texture.)
+        let z1 = include_bytes!("../../../crates/stalker-formats/tests/fixtures/Asphalt1_00.z1")
+            .to_vec();
+        let model = BuildResource {
+            sha256: "room-model".to_owned(),
+            kind: "custom/z1".to_owned(),
+            width: None,
+            height: None,
+            material_texture_names: build_material_texture_names("custom/z1", "Room1_00.z1", &z1)
+                .unwrap(),
+        };
+        let texture = BuildResource {
+            sha256: "texobj2-image".to_owned(),
+            kind: "image/png".to_owned(),
+            width: Some(64),
+            height: Some(64),
+            material_texture_names: Vec::new(),
+        };
+        let resources_by_build = HashMap::from([(
+            1,
+            HashMap::from([
+                ("room1_00.z1".to_owned(), model),
+                ("texobj2.png".to_owned(), texture),
+            ]),
+        )]);
+        let registries_by_build = HashMap::from([(
+            1,
+            BuildObjectRegistry {
+                path: "objects".to_owned(),
+                sha256: "registry".to_owned(),
+                data: include_bytes!("../../../crates/stalker-formats/tests/fixtures/objects")
+                    .to_vec(),
+            },
+        )]);
+
+        let (full, _) = level_object_sets(
+            &occurrences,
+            &resources_by_build,
+            &registries_by_build,
+            ExportProfile::Full,
+        )
+        .unwrap();
+        let room = &full[0].objects[0];
+        assert_eq!(room.model.name, "Room1_00.z1");
+        assert_eq!(
+            room.texture.sha256, None,
+            "this record declares no override -- that is the case under test"
+        );
+        assert_eq!(room.material_textures.len(), 1);
+        let material = &room.material_textures[0];
+        assert_eq!(material.material_index, 0);
+        assert_eq!(material.name, "texobj2.png");
+        assert_eq!(
+            material.sha256.as_deref(),
+            Some("texobj2-image"),
+            "the model's own material texture must resolve to a real image"
+        );
+        assert_eq!(
+            material.url.as_deref(),
+            Some("generated/blobs/texobj2-image"),
+            "and the browser must be given a URL to fetch it from"
+        );
+        assert_eq!((material.width, material.height), (Some(64), Some(64)));
+
+        // The safe profile still must not leak the asset URL.
+        let (safe, _) = level_object_sets(
+            &occurrences,
+            &resources_by_build,
+            &registries_by_build,
+            ExportProfile::Safe,
+        )
+        .unwrap();
+        assert!(safe[0].objects[0].material_textures[0].url.is_none());
     }
 }
