@@ -1045,6 +1045,16 @@ impl SkeletonAction {
         self.frame_count / self.preview_frames_per_second * 1_000.0
     }
 
+    /// Whether this action changes anything as its frame advances.
+    ///
+    /// An action with no bone channels and at most one dynamic-pattern entry
+    /// evaluates identically at every frame: the bone matrices are all
+    /// identity and the pattern mask is constant. Reporting a duration for it
+    /// would offer the viewer a timeline that cannot move.
+    pub fn animates(&self) -> bool {
+        !self.bones.is_empty() || self.dynamic_patterns.len() > 1
+    }
+
     fn bone_matrix(&self, bone: &SkeletonBoneAction, frame: f32) -> glam::Mat4 {
         let compose = |translation: [f32; 3], direction: [f32; 3], roll: f32, scale: [f32; 3]| {
             glam::Mat4::from_translation(glam::Vec3::from_array(translation))
@@ -2155,7 +2165,19 @@ pub fn from_mascot(
             // several context-specific rates; 30 Hz is the deterministic
             // museum preview rate and remains explicit in exported SceneV1.
             preview_frames_per_second: 30.0,
-            bones: action.bones.iter().map(mascot_bone_action).collect(),
+            // A model whose skeleton is a single root bone has no joint to
+            // deform: its one channel moves the entire model rigidly, and
+            // that motion belongs to whatever the game attaches the model to
+            // rather than to the model itself. `weap_*.mbac` share
+            // `anim_weap.mtra` with the arm that carries them, so applying it
+            // to the standalone model swings it through roughly forty-eight
+            // of its own bounding radii. Keep the recovered table's pattern
+            // channel, which selects visible geometry rather than moving it.
+            bones: if model.bones.len() == 1 {
+                Vec::new()
+            } else {
+                action.bones.iter().map(mascot_bone_action).collect()
+            },
             dynamic_patterns: action
                 .dynamic_patterns
                 .iter()
@@ -2377,7 +2399,11 @@ pub fn from_mascot(
             None,
         )?;
     }
-    let animation_duration_ms = skeleton.action.as_ref().map(SkeletonAction::duration_ms);
+    let animation_duration_ms = skeleton
+        .action
+        .as_ref()
+        .filter(|action| action.animates())
+        .map(SkeletonAction::duration_ms);
     let bounds = bounds(&primitives, Some(&skeleton))?;
     Ok(Scene {
         source_format: "mascot-mbac".into(),
@@ -3761,6 +3787,92 @@ mod tests {
             .flat_map(|primitive| &primitive.vertices)
             .flat_map(|vertex| vertex.position)
             .all(|component| component.abs() < 2.0));
+    }
+
+    /// Every Mascot model that the recovered runtime binds to an MTRA action
+    /// table, checked against the real corpus.
+    ///
+    /// The rule under test is the bone count, never a filename: a model whose
+    /// skeleton is a single root bone renders statically, because its one
+    /// channel would move the whole model rigidly with the carrier's motion.
+    /// `weap_AK74`, `weap_groza`, `weap_l85`, and `flash` are single-bone and
+    /// become static; the four twelve-bone `pers_*` characters keep the
+    /// deformation the same table drives.
+    #[test]
+    fn single_bone_mascot_models_render_statically() {
+        let database = rusqlite::Connection::open("../../_reference/resources.sqlite3").unwrap();
+        let payload = |path: &str, archive: &str| -> Vec<u8> {
+            database
+                .query_row(
+                    "SELECT r.data FROM occurrences o JOIN resources r ON r.id=o.resource_id \
+                     JOIN builds b ON b.id=o.build_id WHERE o.path=?1 AND b.archive=?2",
+                    [path, archive],
+                    |row| row.get(0),
+                )
+                .unwrap_or_else(|error| panic!("{path} in {archive}: {error}"))
+        };
+        // Both Mascot atlas variants ship every one of these models.
+        for archive in ["sony-ericsson-k300_en.jar", "sony-ericsson-k750_en.jar"] {
+            for (model, track, bones, animated) in [
+                ("weap_AK74.mbac", "anim_weap.mtra", 1, false),
+                ("weap_groza.mbac", "anim_weap.mtra", 1, false),
+                ("weap_l85.mbac", "anim_weap.mtra", 1, false),
+                ("flash.mbac", "flash.mtra", 1, false),
+                ("pers_bandit.mbac", "anim_pers.mtra", 12, true),
+                ("pers_killer.mbac", "anim_pers.mtra", 12, true),
+                ("pers_soldier.mbac", "anim_pers.mtra", 12, true),
+                ("pers_stalker.mbac", "anim_pers.mtra", 12, true),
+            ] {
+                let action = payload(track, archive);
+                let scene = from_mascot(
+                    &payload(model, archive),
+                    "t3.bmp",
+                    [256, 256],
+                    Some(&action),
+                )
+                .unwrap_or_else(|error| panic!("{model} in {archive}: {error}"));
+                let skeleton = scene
+                    .skeleton
+                    .as_ref()
+                    .expect("Mascot models carry a skeleton");
+                assert_eq!(skeleton.bones.len(), bones, "{model} bone count");
+                let table = skeleton.action.as_ref().expect("the MTRA table was read");
+                // The recovered pattern channel survives either way; only the
+                // bone channel of a single-bone model is dropped.
+                assert_eq!(table.dynamic_patterns.len(), 1, "{model} pattern channel");
+                assert_eq!(table.bones.is_empty(), !animated, "{model} bone channel");
+                assert_eq!(scene.animation_duration_ms.is_some(), animated, "{model}");
+
+                // Pose equality across the whole 280-frame table is the actual
+                // claim: a static model is the same geometry at every frame.
+                let start = skeleton.matrices_at(0.0);
+                let mut widest = 0.0f32;
+                for frame in 0..280 {
+                    let now = skeleton.matrices_at(frame as f32 * 1_000.0 / 30.0);
+                    for (bind, posed) in start.iter().zip(&now) {
+                        widest = widest.max(
+                            (*bind - *posed)
+                                .to_cols_array()
+                                .iter()
+                                .fold(0.0f32, |worst, value| worst.max(value.abs())),
+                        );
+                    }
+                }
+                if animated {
+                    // The characters really do deform, by far more than their
+                    // own radius; this is the coverage the rule must not cost.
+                    assert!(widest > scene.bounds.radius, "{model} moved {widest}");
+                } else {
+                    assert_eq!(widest, 0.0, "{model} moved {widest}");
+                }
+                // Every primitive stays visible: dropping bone motion must not
+                // disturb the recovered pattern selection.
+                assert!(scene
+                    .primitives
+                    .iter()
+                    .all(|primitive| scene.primitive_visible_at(primitive, 4_000.0)));
+            }
+        }
     }
 
     #[test]
