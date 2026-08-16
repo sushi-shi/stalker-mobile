@@ -10,17 +10,12 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlCanvasElement, KeyboardEvent, PointerEvent, WheelEvent};
 use wgpu::util::DeviceExt;
 
-use stalker_content::{ContentDatabase, LevelId};
-use stalker_engine::{InspectionCamera, InspectionRuntime, InspectionSession};
-use stalker_exhibit::{
-    exhibit_world_layout, ExhibitLayoutV1, ExhibitLevelAnchors, ExhibitWorldLayout,
-};
+use stalker_engine::{InspectionCamera, InspectionRuntime};
 /// The JSR-184 render state -- shader, layouts, uniforms, pipelines, depth,
 /// samplers -- is owned by `stalker-gpu`, level assembly and partitions by
 /// `stalker-scene::compose`, and the orbit/fly camera plus render-bundle
@@ -32,541 +27,13 @@ use stalker_gpu::{
     Draw, FrameScope, GpuModel, MaterialUniform, RenderScope, SectionLightCameras,
 };
 use stalker_present::{
-    fly_pointer_direction, level_inspection_runtime, level_render_bundle, locality_fly_radius,
-    up_axis_vector, Camera, CameraMode, LevelRenderBundle, Presentation,
-    FLY_KEYBOARD_RADII_PER_SECOND, FLY_POINTER_CLICK_RADII, FLY_POINTER_RADII_PER_SECOND,
+    fly_pointer_direction, level_inspection_runtime, locality_fly_radius, up_axis_vector, Camera,
+    CameraMode, FLY_KEYBOARD_RADII_PER_SECOND, FLY_POINTER_CLICK_RADII,
+    FLY_POINTER_RADII_PER_SECOND,
 };
 use stalker_scene::compose::{
-    assemble_level_scene as compose_level_scene, compose_exhibit_scene, ExhibitLevelScene,
     LevelModelAsset, LevelPartitions, LevelPlacementManifest, LevelSectionPartition, LivePrimitive,
 };
-
-#[derive(Debug, Serialize)]
-struct EditorBoard {
-    level: String,
-    initial_section: Option<usize>,
-    initial_viewpoint: Option<usize>,
-    bounds: stalker_scene::Bounds,
-    rooms: Vec<EditorRoom>,
-    connections: Vec<EditorConnection>,
-}
-
-#[derive(Debug, Serialize)]
-struct EditorRoom {
-    section: usize,
-    board_position: [f32; 2],
-    heading_degrees: f32,
-    viewpoints: usize,
-    instances: usize,
-    enemies: usize,
-}
-
-#[derive(Debug, Serialize)]
-struct EditorConnection {
-    from_section: usize,
-    from_viewpoint: Option<usize>,
-    to_section: usize,
-    to_viewpoint: Option<usize>,
-    kind: String,
-}
-
-/// Browser-facing proof of the shared import/inspection/presentation path.
-///
-/// The existing GPU viewer is migrated incrementally, but new museum/editor
-/// code can already load an original JAR and navigate its real rooms without
-/// reimplementing level state in TypeScript.
-#[wasm_bindgen]
-pub struct ModernInspection {
-    session: Rc<RefCell<InspectionSession>>,
-    /// Shared with the session; retained so cross-map exhibit previews can
-    /// open additional level sessions from the same imported archive.
-    content: Arc<ContentDatabase>,
-}
-
-#[wasm_bindgen]
-impl ModernInspection {
-    #[wasm_bindgen(constructor)]
-    pub fn new(jar_bytes: Vec<u8>, level_id: String) -> Result<ModernInspection, JsValue> {
-        let content = Arc::new(
-            ContentDatabase::import_jar(&jar_bytes)
-                .map_err(|error| JsValue::from_str(&error.to_string()))?,
-        );
-        let level =
-            LevelId::new(level_id).map_err(|error| JsValue::from_str(&error.to_string()))?;
-        let session = InspectionSession::open_level(Arc::clone(&content), &level)
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        Ok(Self {
-            session: Rc::new(RefCell::new(session)),
-            content,
-        })
-    }
-
-    pub fn enter_section(&self, section: usize) -> Result<(), JsValue> {
-        self.session
-            .borrow_mut()
-            .enter_section(section)
-            .map_err(|error| JsValue::from_str(&error.to_string()))
-    }
-
-    pub fn enter_viewpoint(&self, section: usize, viewpoint: usize) -> Result<(), JsValue> {
-        self.session
-            .borrow_mut()
-            .enter_viewpoint(section, viewpoint)
-            .map_err(|error| JsValue::from_str(&error.to_string()))
-    }
-
-    pub fn set_free_camera(
-        &self,
-        x: f32,
-        y: f32,
-        z: f32,
-        yaw_degrees: f32,
-        pitch_degrees: f32,
-    ) -> Result<(), JsValue> {
-        if ![x, y, z, yaw_degrees, pitch_degrees]
-            .iter()
-            .all(|value| value.is_finite())
-        {
-            return Err(JsValue::from_str("camera values must be finite"));
-        }
-        self.session.borrow_mut().set_free_camera(InspectionCamera {
-            position: [x, y, z],
-            yaw_degrees,
-            pitch_degrees: pitch_degrees.clamp(-89.0, 89.0),
-            free_flight: true,
-        });
-        Ok(())
-    }
-
-    pub fn advance_animation(&self, elapsed_milliseconds: f32) {
-        self.session
-            .borrow_mut()
-            .advance_animation(elapsed_milliseconds);
-    }
-
-    pub fn inspection_snapshot_json(&self) -> Result<String, JsValue> {
-        serde_json::to_string(&self.session.borrow().snapshot())
-            .map_err(|error| JsValue::from_str(&error.to_string()))
-    }
-
-    pub fn render_snapshot_json(&self) -> Result<String, JsValue> {
-        let snapshot = self.session.borrow().snapshot();
-        serde_json::to_string(&Presentation::extract_inspection(&snapshot))
-            .map_err(|error| JsValue::from_str(&error.to_string()))
-    }
-
-    /// Returns the recovered room graph used by the exhibit editor. Board
-    /// coordinates are seeded from real section anchors and may be rearranged
-    /// only in exhibit metadata.
-    pub fn level_board_json(&self) -> Result<String, JsValue> {
-        let session = self.session.borrow();
-        let level = session.level_map();
-        let rooms = level
-            .sections
-            .iter()
-            .map(|section| EditorRoom {
-                section: section.index,
-                board_position: [section.anchor[0], section.anchor[2]],
-                heading_degrees: section.heading_degrees,
-                viewpoints: section.viewpoints.len(),
-                instances: section.instances.len(),
-                enemies: section.enemies.len(),
-            })
-            .collect();
-        let mut connections = Vec::new();
-        for section in &level.sections {
-            for (viewpoint_index, viewpoint) in section.viewpoints.iter().enumerate() {
-                if let Some(destination) = viewpoint.destination_section_index {
-                    connections.push(EditorConnection {
-                        from_section: section.index,
-                        from_viewpoint: Some(viewpoint_index),
-                        to_section: destination,
-                        to_viewpoint: viewpoint.destination_viewpoint_index,
-                        kind: "viewpoint".into(),
-                    });
-                }
-            }
-            if let Some(destination) = section.link.and_then(|link| link.section_index) {
-                connections.push(EditorConnection {
-                    from_section: section.index,
-                    from_viewpoint: None,
-                    to_section: destination,
-                    to_viewpoint: None,
-                    kind: "section_link".into(),
-                });
-            }
-        }
-        let snapshot = session.snapshot();
-        serde_json::to_string(&EditorBoard {
-            level: snapshot.level.as_str().to_owned(),
-            initial_section: level.initial_section_index,
-            initial_viewpoint: level.initial_viewpoint_index,
-            bounds: level.bounds,
-            rooms,
-            connections,
-        })
-        .map_err(|error| JsValue::from_str(&error.to_string()))
-    }
-
-    pub fn validate_exhibit_json(&self, layout_json: Vec<u8>) -> Result<String, JsValue> {
-        let layout = ExhibitLayoutV1::from_json(&layout_json)
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        serde_json::to_string(&layout.validate(self.session.borrow().content()))
-            .map_err(|error| JsValue::from_str(&error.to_string()))
-    }
-
-    /// Renderer-neutral placement data and exact archive asset names for the
-    /// editor's live canvas. The browser only decodes the named PNG bytes; all
-    /// placement, camera, and room state remains in Rust -- shared with the
-    /// native host through `stalker_present::level_render_bundle`.
-    pub fn render_bundle_json(&self) -> Result<String, JsValue> {
-        let session = self.session.borrow();
-        let bundle = level_render_bundle(&session, stalker_scene::LevelRuntimeProfile::M3g)
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        serde_json::to_string(&bundle).map_err(|error| JsValue::from_str(&error.to_string()))
-    }
-
-    pub fn asset_bytes(&self, name: String) -> Result<Vec<u8>, JsValue> {
-        self.session
-            .borrow()
-            .content()
-            .asset(&name)
-            .map(|asset| asset.bytes().to_vec())
-            .ok_or_else(|| JsValue::from_str(&format!("archive asset {name} is absent")))
-    }
-
-    /// Starts the public museum's resident level renderer while sharing this
-    /// editor object's existing InspectionSession.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn start_viewer(
-        &self,
-        canvas: HtmlCanvasElement,
-        model_names: js_sys::Array,
-        texture_names: js_sys::Array,
-        model_formats: js_sys::Array,
-        model_data: js_sys::Array,
-        texture_images: js_sys::Array,
-        material_texture_images: js_sys::Array,
-        sprite_texture_names: js_sys::Array,
-        sprite_texture_images: js_sys::Array,
-    ) -> Result<Viewer, JsValue> {
-        let bundle: stalker_present::LevelRenderBundle =
-            serde_json::from_str(&self.render_bundle_json()?)
-                .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        let asset_count = model_names.length();
-        if texture_names.length() != asset_count
-            || model_formats.length() != asset_count
-            || model_data.length() != asset_count
-            || texture_images.length() != asset_count
-            || material_texture_images.length() != asset_count
-        {
-            return Err(JsValue::from_str(
-                "editor model, texture, format, data, and image arrays disagree",
-            ));
-        }
-        let mut assets = HashMap::new();
-        for index in 0..asset_count {
-            let model_name = array_string(&model_names, index, "model name")?;
-            let texture_name = array_string(&texture_names, index, "texture name")?;
-            let format = array_string(&model_formats, index, "model format")?;
-            let bytes = model_data
-                .get(index)
-                .dyn_into::<js_sys::Uint8Array>()
-                .map_err(|_| JsValue::from_str(&format!("model data {index} is not Uint8Array")))?
-                .to_vec();
-            let scene = match format.as_str() {
-                "z1" => stalker_scene::from_z1(&bytes),
-                "m3g" => stalker_scene::from_m3g(&bytes),
-                _ => {
-                    return Err(JsValue::from_str(&format!(
-                        "unsupported editor model format {format}"
-                    )))
-                }
-            }
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
-            let per_material_images = material_texture_images
-                .get(index)
-                .dyn_into::<js_sys::Array>()
-                .map_err(|_| {
-                    JsValue::from_str(&format!("material texture images {index} is not an Array"))
-                })?;
-            assets.insert(
-                (model_name, texture_name),
-                LevelModelAsset {
-                    scene: Rc::new(scene),
-                    texture_override_image: Some(texture_images.get(index)),
-                    material_texture_images: (0..per_material_images.length())
-                        .map(|image_index| Some(per_material_images.get(image_index)))
-                        .collect(),
-                },
-            );
-        }
-        if sprite_texture_names.length() != sprite_texture_images.length() {
-            return Err(JsValue::from_str(
-                "editor sprite texture names and images disagree",
-            ));
-        }
-        let mut sprite_textures = HashMap::new();
-        for index in 0..sprite_texture_names.length() {
-            sprite_textures.insert(
-                array_string(&sprite_texture_names, index, "sprite texture name")?,
-                sprite_texture_images.get(index),
-            );
-        }
-        let section_index = self.session.borrow().section_index();
-        let (scene, images, live, sky, partitions, _) =
-            assemble_level_scene(&bundle.manifest, section_index, &assets, &sprite_textures)?;
-        start_scene_viewer(
-            canvas,
-            scene,
-            images,
-            live,
-            sky,
-            Some(partitions),
-            Some(InspectionState::Session(Rc::clone(&self.session))),
-            None,
-            None,
-        )
-        .await
-    }
-
-    /// What a cross-map exhibit preview must load: the referenced levels with
-    /// their board-derived world placement, and every archive texture name to
-    /// decode. Placement comes from `stalker_exhibit::exhibit_world_layout`,
-    /// so the browser only decodes PNG bytes; all mapping stays in Rust.
-    pub fn exhibit_bundle_json(&self, layout_json: Vec<u8>) -> Result<String, JsValue> {
-        let layout = ExhibitLayoutV1::from_json(&layout_json)
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        let (world, levels) = exhibit_levels(&self.content, &layout)?;
-        let mut texture_names = std::collections::BTreeSet::new();
-        for level in &levels {
-            for asset in &level.bundle.assets {
-                if let Some(texture) = &asset.texture {
-                    texture_names.insert(texture.clone());
-                }
-                for material in asset.material_textures.iter().flatten() {
-                    texture_names.insert(material.clone());
-                }
-            }
-            texture_names.extend(level.bundle.sprite_textures.iter().cloned());
-        }
-        let levels = world
-            .levels
-            .iter()
-            .map(|placement| ExhibitBundleLevel {
-                level: placement.level.as_str().to_owned(),
-                root_offset: placement.root_offset,
-                sections: levels
-                    .iter()
-                    .find(|level| level.level == placement.level)
-                    .map_or(0, |level| level.bundle.manifest.sections.len()),
-            })
-            .collect();
-        serde_json::to_string(&ExhibitBundle {
-            world_per_board_unit: world.world_per_board_unit,
-            levels,
-            texture_names: texture_names.into_iter().collect(),
-        })
-        .map_err(|error| JsValue::from_str(&error.to_string()))
-    }
-
-    /// Starts the cross-map exhibit viewer: every level the exhibit board
-    /// references, assembled through the shared level composition and placed
-    /// by the board's per-level root offsets into one resident scene, so the
-    /// camera can fly continuously from a room on one map to a room on
-    /// another. `texture_names`/`texture_images` are the browser-decoded
-    /// pixels for exactly the names `exhibit_bundle_json` listed.
-    pub async fn start_exhibit_viewer(
-        &self,
-        canvas: HtmlCanvasElement,
-        layout_json: Vec<u8>,
-        texture_names: js_sys::Array,
-        texture_images: js_sys::Array,
-    ) -> Result<Viewer, JsValue> {
-        if texture_names.length() != texture_images.length() {
-            return Err(JsValue::from_str(
-                "exhibit texture name and image arrays disagree",
-            ));
-        }
-        let mut images = HashMap::new();
-        for index in 0..texture_names.length() {
-            images.insert(
-                array_string(&texture_names, index, "texture name")?,
-                texture_images.get(index),
-            );
-        }
-        let layout = ExhibitLayoutV1::from_json(&layout_json)
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        let (world, levels) = exhibit_levels(&self.content, &layout)?;
-        let mut placed = Vec::with_capacity(world.levels.len());
-        for placement in &world.levels {
-            let level = levels
-                .iter()
-                .find(|level| level.level == placement.level)
-                .expect("the world layout only places referenced levels");
-            let mut assets = HashMap::new();
-            for asset in &level.bundle.assets {
-                let bytes = self
-                    .content
-                    .asset(&asset.model)
-                    .ok_or_else(|| {
-                        JsValue::from_str(&format!("archive model {} is absent", asset.model))
-                    })?
-                    .bytes();
-                let scene = match asset.format.as_str() {
-                    "z1" => stalker_scene::from_z1(bytes),
-                    "m3g" => stalker_scene::from_m3g(bytes),
-                    _ => {
-                        return Err(JsValue::from_str(&format!(
-                            "unsupported exhibit model format {}",
-                            asset.format
-                        )))
-                    }
-                }
-                .map_err(|error| JsValue::from_str(&format!("model {}: {error}", asset.model)))?;
-                let texture_key = asset.texture.clone().unwrap_or_default();
-                let texture_override_image = asset
-                    .texture
-                    .as_ref()
-                    .map(|name| exhibit_texture(&images, name))
-                    .transpose()?;
-                let material_texture_images = asset
-                    .material_textures
-                    .iter()
-                    .map(|name| {
-                        name.as_ref()
-                            .map(|name| exhibit_texture(&images, name))
-                            .transpose()
-                    })
-                    .collect::<Result<Vec<_>, JsValue>>()?;
-                assets.insert(
-                    (asset.model.clone(), texture_key),
-                    LevelModelAsset {
-                        scene: Rc::new(scene),
-                        texture_override_image,
-                        material_texture_images,
-                    },
-                );
-            }
-            let mut sprite_textures = HashMap::new();
-            for name in &level.bundle.sprite_textures {
-                sprite_textures.insert(name.clone(), exhibit_texture(&images, name)?);
-            }
-            let assembled = compose_level_scene(&level.bundle.manifest, &assets, &sprite_textures)
-                .map_err(|error| {
-                    JsValue::from_str(&format!("level {}: {error}", placement.level))
-                })?;
-            placed.push(ExhibitLevelScene {
-                assembled,
-                root_offset: placement.root_offset,
-            });
-        }
-        let exhibit =
-            compose_exhibit_scene(placed).map_err(|error| JsValue::from_str(&error.to_string()))?;
-        let texture_array = js_sys::Array::new();
-        for image in exhibit.texture_images {
-            texture_array.push(&image.unwrap_or(JsValue::UNDEFINED));
-        }
-        start_scene_viewer(
-            canvas,
-            exhibit.scene,
-            texture_array,
-            exhibit.live_primitives,
-            exhibit.sky_primitives,
-            Some(exhibit.partitions),
-            None,
-            Some(exhibit.levels.len()),
-            None,
-        )
-        .await
-    }
-}
-
-#[derive(Debug, Serialize)]
-struct ExhibitBundleLevel {
-    level: String,
-    root_offset: [f32; 3],
-    sections: usize,
-}
-
-#[derive(Debug, Serialize)]
-struct ExhibitBundle {
-    world_per_board_unit: f32,
-    levels: Vec<ExhibitBundleLevel>,
-    /// Every archive texture name the exhibit needs decoded, sorted.
-    texture_names: Vec<String>,
-}
-
-/// One referenced level's render bundle plus its recovered board anchors.
-struct ExhibitLevelData {
-    level: LevelId,
-    bundle: LevelRenderBundle,
-}
-
-/// Opens every level the exhibit board references (sorted by level ID),
-/// extracts its render bundle through the shared `stalker-present` path, and
-/// derives the board-to-world placement from the recovered section anchors.
-fn exhibit_levels(
-    content: &Arc<ContentDatabase>,
-    layout: &ExhibitLayoutV1,
-) -> Result<(ExhibitWorldLayout, Vec<ExhibitLevelData>), JsValue> {
-    let referenced = layout
-        .rooms
-        .iter()
-        .map(|room| room.room.level.clone())
-        .collect::<std::collections::BTreeSet<_>>();
-    if referenced.is_empty() {
-        return Err(JsValue::from_str("the exhibit references no rooms"));
-    }
-    let mut anchors = Vec::with_capacity(referenced.len());
-    let mut levels = Vec::with_capacity(referenced.len());
-    for level_id in referenced {
-        let session = InspectionSession::open_level(Arc::clone(content), &level_id)
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        let bundle = level_render_bundle(&session, stalker_scene::LevelRuntimeProfile::M3g)
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        let map = session.level_map();
-        anchors.push(ExhibitLevelAnchors {
-            level: level_id.clone(),
-            profile: stalker_scene::LevelRuntimeProfile::M3g,
-            anchors: map
-                .sections
-                .iter()
-                .map(|section| (section.index, section.anchor))
-                .collect(),
-            radius: map.bounds.radius,
-        });
-        levels.push(ExhibitLevelData {
-            level: level_id,
-            bundle,
-        });
-    }
-    let world = exhibit_world_layout(layout, &anchors)
-        .map_err(|error| JsValue::from_str(&error.to_string()))?;
-    Ok((world, levels))
-}
-
-fn exhibit_texture(images: &HashMap<String, JsValue>, name: &str) -> Result<JsValue, JsValue> {
-    images
-        .get(name)
-        .cloned()
-        .ok_or_else(|| JsValue::from_str(&format!("exhibit texture {name} was not decoded")))
-}
-
-/// Validates browser-edited museum metadata against immutable rooms imported
-/// from the supplied original archive.
-#[wasm_bindgen]
-pub fn validate_exhibit_layout(
-    jar_bytes: Vec<u8>,
-    layout_json: Vec<u8>,
-) -> Result<String, JsValue> {
-    let content = ContentDatabase::import_jar(&jar_bytes)
-        .map_err(|error| JsValue::from_str(&error.to_string()))?;
-    let layout = ExhibitLayoutV1::from_json(&layout_json)
-        .map_err(|error| JsValue::from_str(&error.to_string()))?;
-    serde_json::to_string(&layout.validate(&content))
-        .map_err(|error| JsValue::from_str(&error.to_string()))
-}
 
 /// Evaluates one scene node for the shared instance layout.
 ///
@@ -608,7 +75,6 @@ struct ResidentBufferReport {
     materials: usize,
     lights: usize,
     sections: usize,
-    exhibit_levels: usize,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -695,88 +161,51 @@ fn material_bind_groups(
     (bind_groups, texture_bytes)
 }
 
-enum InspectionState {
-    Runtime(InspectionRuntime),
-    Session(Rc<RefCell<InspectionSession>>),
-}
+/// The engine's level inspection runtime at the browser boundary: the only
+/// thing added here is the `JsValue` error conversion the wasm-bindgen methods
+/// need, so room, viewpoint, camera, and animation state keep exactly one
+/// owner inside `stalker-engine`.
+struct InspectionState(InspectionRuntime);
 
 impl InspectionState {
     fn section_index(&self) -> usize {
-        match self {
-            Self::Runtime(runtime) => runtime.section_index(),
-            Self::Session(session) => session.borrow().section_index(),
-        }
+        self.0.section_index()
     }
 
     fn camera(&self) -> InspectionCamera {
-        match self {
-            Self::Runtime(runtime) => runtime.camera(),
-            Self::Session(session) => session.borrow().camera(),
-        }
+        self.0.camera()
     }
 
     fn select_section(&mut self, section: usize, reset_camera: bool) -> Result<(), JsValue> {
-        match self {
-            Self::Runtime(runtime) => runtime
-                .select_section(section, reset_camera)
-                .map_err(|error| JsValue::from_str(&error.to_string())),
-            Self::Session(session) => session
-                .borrow_mut()
-                .select_section(section, reset_camera)
-                .map_err(|error| JsValue::from_str(&error.to_string())),
-        }
+        self.0
+            .select_section(section, reset_camera)
+            .map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
     fn enter_viewpoint(&mut self, section: usize, viewpoint: usize) -> Result<(), JsValue> {
-        match self {
-            Self::Runtime(runtime) => runtime
-                .enter_viewpoint(section, viewpoint)
-                .map_err(|error| JsValue::from_str(&error.to_string())),
-            Self::Session(session) => session
-                .borrow_mut()
-                .enter_viewpoint(section, viewpoint)
-                .map_err(|error| JsValue::from_str(&error.to_string())),
-        }
+        self.0
+            .enter_viewpoint(section, viewpoint)
+            .map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
     fn update_camera(&mut self, camera: InspectionCamera) {
-        match self {
-            Self::Runtime(runtime) => runtime.update_camera(camera),
-            Self::Session(session) => session.borrow_mut().update_camera(camera),
-        }
+        self.0.update_camera(camera);
     }
 
     fn animation_time_milliseconds(&self) -> f32 {
-        match self {
-            Self::Runtime(runtime) => runtime.animation_time_milliseconds(),
-            Self::Session(session) => session.borrow().animation_time_milliseconds(),
-        }
+        self.0.animation_time_milliseconds()
     }
 
     fn set_animation_time(&mut self, milliseconds: f32) {
-        match self {
-            Self::Runtime(runtime) => runtime.set_animation_time(milliseconds),
-            Self::Session(session) => session.borrow_mut().set_animation_time(milliseconds),
-        }
+        self.0.set_animation_time(milliseconds);
     }
 
     fn section_count(&self) -> usize {
-        match self {
-            Self::Runtime(runtime) => runtime.section_count(),
-            Self::Session(session) => session.borrow().level_map().sections.len(),
-        }
+        self.0.section_count()
     }
 
     fn viewpoint_count(&self, section: usize) -> Option<usize> {
-        match self {
-            Self::Runtime(runtime) => runtime.viewpoint_count(section),
-            Self::Session(session) => session
-                .borrow()
-                .level_map()
-                .sections
-                .get(section)
-                .map(|section| section.viewpoints.len()),
-        }
+        self.0.viewpoint_count(section)
     }
 }
 
@@ -812,13 +241,8 @@ struct App {
     primitive_is_sky: Vec<bool>,
     render_scope: RenderScope,
     sky_visible: bool,
-    /// How many placed maps a cross-map exhibit scene holds; `None` for
-    /// ordinary standalone and single-level scenes. Exhibit scenes render
-    /// only in exhibit scope and have no per-room navigation state.
-    exhibit_level_count: Option<usize>,
-    /// Every resident section's bounding sphere (already in world space, so
-    /// exhibit sections carry their board offsets), feeding the smooth
-    /// locality-based fly speed. Empty for standalone scenes.
+    /// Every resident section's bounding sphere in world space, feeding the
+    /// smooth locality-based fly speed. Empty for standalone scenes.
     fly_room_spheres: Vec<(Vec3, f32)>,
     /// Total bytes of the uploaded material textures, for the resident-memory
     /// report only.
@@ -882,7 +306,6 @@ impl App {
         placed_sky_primitives: Vec<bool>,
         level_partitions: Option<LevelPartitions>,
         inspection_state: Option<InspectionState>,
-        exhibit_level_count: Option<usize>,
         game: Option<GameDriver>,
     ) -> Result<Self, JsValue> {
         // A live game renders on the faithful N70 logical canvas; the page
@@ -1108,13 +531,7 @@ impl App {
                 "play chrome",
             )
         });
-        // A cross-map exhibit scene opens directly in exhibit scope (its only
-        // scope) with that scope's hidden-sky default.
-        let render_scope = if exhibit_level_count.is_some() {
-            RenderScope::Exhibit
-        } else {
-            RenderScope::Section
-        };
+        let render_scope = RenderScope::Section;
         Ok(Self {
             canvas,
             renderer_backend,
@@ -1141,7 +558,6 @@ impl App {
             primitive_is_sky,
             render_scope,
             sky_visible: render_scope.default_sky_visible(),
-            exhibit_level_count,
             fly_room_spheres,
             material_texture_bytes,
             depth,
@@ -1318,9 +734,9 @@ impl App {
                 1.0
             };
             // Speed follows the smooth locality-based room scale rather than
-            // the active section's radius, so flight through a whole level or
-            // a cross-map exhibit never snaps at room or map boundaries;
-            // Shift boost multiplies it as before.
+            // the active section's radius, so flight through a whole level
+            // never snaps at room boundaries; Shift boost multiplies it as
+            // before.
             let speed_radius = self.fly_speed_radius();
             self.camera.position += movement.normalize_or_zero()
                 * speed_radius
@@ -1379,9 +795,9 @@ impl App {
                 animation_time_ms,
             )),
         );
-        // Level and exhibit scope refresh every section's camera uniform with
-        // the shared pose and that section's own light slice, so a draw is
-        // lit by the room that placed it rather than by the active room.
+        // Level scope refreshes every section's camera uniform with the
+        // shared pose and that section's own light slice, so a draw is lit by
+        // the room that placed it rather than by the active room.
         if self.render_scope != RenderScope::Section {
             self.section_cameras.refresh(
                 &self.queue,
@@ -1572,37 +988,19 @@ impl Viewer {
     /// Selects what a level frame draws: `"section"` renders only the active
     /// room against its recovered background; `"level"` renders every
     /// resident room simultaneously against black, each lit by its own
-    /// section's lights; `"exhibit"` is the cross-map equivalent and is the
-    /// only scope an exhibit scene renders in (its resident scene is a union
-    /// of placed maps with no per-room navigation). Entering a scope applies
-    /// its default sky-mesh visibility; `set_sky_visible` may override it
-    /// afterwards. The camera is deliberately left untouched so switching
-    /// scope mid-flight never snaps the view.
+    /// section's lights. Entering a scope applies its default sky-mesh
+    /// visibility; `set_sky_visible` may override it afterwards. The camera is
+    /// deliberately left untouched so switching scope mid-flight never snaps
+    /// the view.
     pub fn set_render_scope(&self, scope: &str) -> Result<(), JsValue> {
         let mut app = self.app.borrow_mut();
         let scope = match scope {
             "section" => RenderScope::Section,
             "level" => RenderScope::Level,
-            "exhibit" => RenderScope::Exhibit,
-            _ => {
-                return Err(JsValue::from_str(
-                    "render scope must be section, level, or exhibit",
-                ))
-            }
+            _ => return Err(JsValue::from_str("render scope must be section or level")),
         };
-        match scope {
-            RenderScope::Section | RenderScope::Level if app.exhibit_level_count.is_some() => {
-                return Err(JsValue::from_str(
-                    "exhibit scenes render only in exhibit scope",
-                ));
-            }
-            RenderScope::Level if app.level_partitions.is_none() => {
-                return Err(JsValue::from_str("viewer is not a level scene"));
-            }
-            RenderScope::Exhibit if app.exhibit_level_count.is_none() => {
-                return Err(JsValue::from_str("viewer is not an exhibit scene"));
-            }
-            _ => {}
+        if scope == RenderScope::Level && app.level_partitions.is_none() {
+            return Err(JsValue::from_str("viewer is not a level scene"));
         }
         app.render_scope = scope;
         app.sky_visible = scope.default_sky_visible();
@@ -1613,15 +1011,8 @@ impl Viewer {
         match self.app.borrow().render_scope {
             RenderScope::Section => "section",
             RenderScope::Level => "level",
-            RenderScope::Exhibit => "exhibit",
         }
         .to_owned()
-    }
-
-    /// How many placed maps a cross-map exhibit scene holds; zero for
-    /// ordinary standalone and single-level scenes.
-    pub fn exhibit_level_count(&self) -> usize {
-        self.app.borrow().exhibit_level_count.unwrap_or(0)
     }
 
     /// The resident GPU allocation sizes of this scene, for evidence and
@@ -1643,7 +1034,6 @@ impl Viewer {
                 .level_partitions
                 .as_ref()
                 .map_or(0, |partitions| partitions.sections.len()),
-            exhibit_levels: app.exhibit_level_count.unwrap_or(0),
         })
         .map_err(|error| JsValue::from_str(&error.to_string()))
     }
@@ -2222,7 +1612,6 @@ pub async fn start_z1_viewer(
         None,
         None,
         None,
-        None,
     )
     .await
 }
@@ -2244,7 +1633,6 @@ pub async fn start_m3g_viewer(
         None,
         None,
         None,
-        None,
     )
     .await
 }
@@ -2263,7 +1651,6 @@ pub async fn start_scene_viewer_json(
         texture_images,
         Vec::new(),
         Vec::new(),
-        None,
         None,
         None,
         None,
@@ -2376,8 +1763,7 @@ pub async fn start_level_scene_viewer_json(
         live_primitives,
         sky_primitives,
         Some(level_partitions),
-        Some(InspectionState::Runtime(inspection_runtime)),
-        None,
+        Some(InspectionState(inspection_runtime)),
         None,
     )
     .await
@@ -2392,7 +1778,6 @@ async fn start_scene_viewer(
     placed_sky_primitives: Vec<bool>,
     level_partitions: Option<LevelPartitions>,
     inspection_state: Option<InspectionState>,
-    exhibit_level_count: Option<usize>,
     game: Option<GameDriver>,
 ) -> Result<Viewer, JsValue> {
     std::panic::set_hook(Box::new(|panic| {
@@ -2418,7 +1803,6 @@ async fn start_scene_viewer(
             placed_sky_primitives,
             level_partitions,
             inspection_state,
-            exhibit_level_count,
             game,
         )
         .await?,

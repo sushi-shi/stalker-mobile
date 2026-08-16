@@ -2859,17 +2859,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "stalker-exhibit"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "stalker-content",
- "stalker-present",
- "stalker-scene",
-]
-
-[[package]]
 name = "stalker-formats"
 version = "0.1.0"
 dependencies = [
@@ -3024,7 +3013,6 @@ dependencies = [
  "stalker-audio",
  "stalker-content",
  "stalker-engine",
- "stalker-exhibit",
  "stalker-formats",
  "stalker-gpu",
  "stalker-present",

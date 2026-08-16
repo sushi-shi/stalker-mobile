@@ -24,7 +24,7 @@ test:
 
 # Check the platform-neutral modern runtime and its real-JAR vertical slice.
 modern-check:
-    cargo test -p stalker-content -p stalker-engine -p stalker-present -p stalker-exhibit
+    cargo test -p stalker-content -p stalker-engine -p stalker-present
     cargo test -p stalker-dialogue-oracle
     cargo check -p stalker-web --target wasm32-unknown-unknown
     cd web && pnpm check

@@ -2,8 +2,7 @@ use stalker_content::{ContentDatabase, LevelId, N70_TEXT_SLOT_COUNT};
 use std::{fs, path::PathBuf};
 
 fn n70_jar() -> Option<Vec<u8>> {
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar");
     path.exists().then(|| fs::read(path).unwrap())
 }
 

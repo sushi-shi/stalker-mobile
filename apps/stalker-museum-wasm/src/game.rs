@@ -905,7 +905,6 @@ impl ModernGame {
             assembled.sky_primitives,
             Some(assembled.partitions),
             None,
-            None,
             Some(driver),
         )
         .await

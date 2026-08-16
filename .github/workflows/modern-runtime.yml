@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test -p stalker-content -p stalker-engine -p stalker-present -p stalker-exhibit
+      - run: cargo test -p stalker-content -p stalker-engine -p stalker-present
 
   wasm:
     runs-on: ubuntu-latest

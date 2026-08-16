@@ -25,7 +25,7 @@ use crate::{
     Jsr184Layouts, Jsr184Pipelines, MaterialUniform, SceneGeometry,
 };
 
-/// What one frame draws from a resident level (or exhibit).
+/// What one frame draws from a resident level.
 ///
 /// `Section` is the historical museum view: the active room's primitives and
 /// lights only, cleared to that room's recovered background color. `Level`
@@ -33,43 +33,33 @@ use crate::{
 /// space -- the arrangement the reference level editor shows -- against black,
 /// with each primitive lit by its *owning* room's lights. The active section
 /// stays meaningful in both scopes for camera framing, labels, and thumbnails.
-///
-/// `Exhibit` extends the level idea across maps: several assembled levels,
-/// each moved by its exhibit-board root offset, resident in one scene so the
-/// camera can fly continuously between rooms of different maps. Its frame
-/// rules deliberately mirror `Level` -- every resident primitive draws, each
-/// lit by its owning section's lights, skies default hidden, black clear --
-/// because an exhibit scene is a union of placed levels; what distinguishes
-/// the scope is the resident scene shape (flat cross-level partitions, no
-/// active-section navigation), which the constructors enforce.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderScope {
     Section,
     Level,
-    Exhibit,
 }
 
 impl RenderScope {
     /// Sky meshes are room-enclosing boxes: shown inside one room they are its
-    /// recovered sky, shown across a whole level or exhibit they occlude every
+    /// recovered sky, shown across a whole level they occlude every
     /// neighbouring room, so each scope carries its own default.
     pub fn default_sky_visible(self) -> bool {
         self == Self::Section
     }
 
     /// The bounds a camera frames on reset: the active room in section scope,
-    /// the whole resident scene in level and exhibit scope -- the reference
-    /// level editor's all-rooms arrangement, or the board's all-maps one.
+    /// the whole resident scene in level scope -- the reference level editor's
+    /// all-rooms arrangement.
     pub fn framing_bounds(self, section_bounds: Bounds, level_bounds: Bounds) -> Bounds {
         match self {
             Self::Section => section_bounds,
-            Self::Level | Self::Exhibit => level_bounds,
+            Self::Level => level_bounds,
         }
     }
 
-    /// Level and exhibit scope widen only the far clip plane to the whole
-    /// resident scene so distant rooms (and distant maps) stay visible during
-    /// cross-room flight; feed this to `Camera::scoped_matrix`.
+    /// Level scope widens only the far clip plane to the whole resident scene
+    /// so distant rooms stay visible during cross-room flight; feed this to
+    /// `Camera::scoped_matrix`.
     pub fn far_clip_radius(self, level_radius: f32) -> Option<f32> {
         (self != Self::Section).then_some(level_radius)
     }
@@ -88,12 +78,12 @@ pub struct FrameScope<'a> {
 
 impl<'a> FrameScope<'a> {
     /// The partition filter this frame applies: section scope keeps the
-    /// historical active-room filter, level and exhibit scope draw every
-    /// resident section.
+    /// historical active-room filter, level scope draws every resident
+    /// section.
     pub fn resident_range(&self) -> Option<&'a Range<usize>> {
         match self.scope {
             RenderScope::Section => self.active_range,
-            RenderScope::Level | RenderScope::Exhibit => None,
+            RenderScope::Level => None,
         }
     }
 }
@@ -126,12 +116,12 @@ pub fn scoped_primitive_visible_at(
 }
 
 /// The frame's clear color: the active room's recovered background in section
-/// scope, black in level and exhibit scope -- the reference level editor
-/// shows the all-rooms arrangement against black.
+/// scope, black in level scope -- the reference level editor shows the
+/// all-rooms arrangement against black.
 pub fn scoped_background_color(scope: RenderScope, background: Option<u32>) -> wgpu::Color {
     match scope {
         RenderScope::Section => level_background_color(background),
-        RenderScope::Level | RenderScope::Exhibit => wgpu::Color::BLACK,
+        RenderScope::Level => wgpu::Color::BLACK,
     }
 }
 
@@ -230,8 +220,8 @@ impl SectionLightCameras {
         self.bind_groups.is_empty()
     }
 
-    /// How many per-section camera uniforms are resident -- one per level (or
-    /// exhibit) section. Memory accounting uses this; rendering never does.
+    /// How many per-section camera uniforms are resident -- one per level
+    /// section. Memory accounting uses this; rendering never does.
     pub fn len(&self) -> usize {
         self.bind_groups.len()
     }
@@ -858,12 +848,6 @@ impl LevelSceneRenderer {
                     return Err(FrameError("the scene is not a level".into()));
                 }
             }
-            // This renderer holds one level's resident scene; a cross-map
-            // exhibit is composed before construction and owns its own
-            // viewer state, so the scope cannot be entered after the fact.
-            RenderScope::Exhibit => {
-                return Err(FrameError("the resident scene is not an exhibit".into()))
-            }
         }
         self.render_scope = scope;
         self.sky_visible = scope.default_sky_visible();
@@ -1267,64 +1251,5 @@ mod tests {
         );
         assert_eq!(RenderScope::Section.far_clip_radius(9.0), None);
         assert_eq!(RenderScope::Level.far_clip_radius(9.0), Some(9.0));
-    }
-
-    /// Exhibit scope mirrors level scope's frame rules -- every resident
-    /// section draws with hidden-sky default against black, framed and
-    /// far-clipped on the whole resident scene -- while section and level
-    /// scope keep exactly their historical behavior.
-    #[test]
-    fn exhibit_scope_mirrors_level_frame_rules() {
-        assert!(!RenderScope::Exhibit.default_sky_visible());
-        assert_eq!(
-            scoped_background_color(RenderScope::Exhibit, Some(0x00ff_0000)),
-            wgpu::Color::BLACK
-        );
-        let scene_bounds = Bounds {
-            minimum: [-9.0; 3],
-            maximum: [9.0; 3],
-            center: [0.0; 3],
-            radius: 9.0,
-        };
-        let section_bounds = Bounds {
-            minimum: [0.0; 3],
-            maximum: [1.0; 3],
-            center: [0.5; 3],
-            radius: 1.0,
-        };
-        assert_eq!(
-            RenderScope::Exhibit
-                .framing_bounds(section_bounds, scene_bounds)
-                .radius,
-            9.0
-        );
-        assert_eq!(RenderScope::Exhibit.far_clip_radius(9.0), Some(9.0));
-        // Every resident primitive draws regardless of the active range.
-        let range = 1..2;
-        let frame_scope = FrameScope {
-            scope: RenderScope::Exhibit,
-            sky_visible: false,
-            active_range: Some(&range),
-        };
-        assert_eq!(frame_scope.resident_range(), None);
-        let scene = scene_with(vec![primitive(), primitive()], vec![light(), light()]);
-        let live: [Option<LivePrimitive>; 2] = [None, None];
-        assert!(scoped_primitive_visible_at(
-            &scene,
-            &live,
-            &frame_scope,
-            &[false, false],
-            0,
-            0.0
-        ));
-        // Hidden skies are still filtered in exhibit scope.
-        assert!(!scoped_primitive_visible_at(
-            &scene,
-            &live,
-            &frame_scope,
-            &[true, false],
-            0,
-            0.0
-        ));
     }
 }

@@ -677,12 +677,7 @@ impl ApplicationHandler for HostApp {
                                 // exactly where it is, so flight is seamless.
                                 let scope = match gpu.renderer.render_scope() {
                                     RenderScope::Section => RenderScope::Level,
-                                    // Cross-map exhibit scenes are not loaded
-                                    // by this host yet; L only toggles the
-                                    // single resident level's scope.
-                                    RenderScope::Level | RenderScope::Exhibit => {
-                                        RenderScope::Section
-                                    }
+                                    RenderScope::Level => RenderScope::Section,
                                 };
                                 match gpu.renderer.set_render_scope(scope) {
                                     Ok(()) => println!(
@@ -690,7 +685,6 @@ impl ApplicationHandler for HostApp {
                                         match scope {
                                             RenderScope::Section => "section",
                                             RenderScope::Level => "level",
-                                            RenderScope::Exhibit => "exhibit",
                                         }
                                     ),
                                     Err(error) => eprintln!("warning: {error}"),

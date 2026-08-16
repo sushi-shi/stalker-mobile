@@ -145,7 +145,8 @@ fn every_catalog_z1_rasterizes_with_its_first_surviving_texture_set() {
 #[test]
 fn mascot_character_binds_its_atlas_and_changes_pose() {
     let model_sha256 = "6711478afd0ca5b52b7220bbfd755a257de5584fcecfb0e7b77ecd6ec14ba153";
-    let loaded = load_catalog_scene(&database(), model_sha256, "sony-ericsson-k500_en.jar").unwrap();
+    let loaded =
+        load_catalog_scene(&database(), model_sha256, "sony-ericsson-k500_en.jar").unwrap();
     assert_eq!(loaded.scene.source_format, "mascot-mbac");
     assert_eq!(loaded.scene.skeleton.as_ref().unwrap().bones.len(), 12);
     assert_eq!(loaded.scene.animation_duration_ms, Some(9_333.333));

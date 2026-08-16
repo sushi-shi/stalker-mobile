@@ -19,7 +19,6 @@ stalker-audio = { path = "../../crates/stalker-audio" }
 stalker-content = { path = "../../crates/stalker-content" }
 stalker-engine = { path = "../../crates/stalker-engine" }
 stalker-formats = { path = "../../crates/stalker-formats" }
-stalker-exhibit = { path = "../../crates/stalker-exhibit" }
 stalker-present = { path = "../../crates/stalker-present" }
 stalker-scene = { path = "../../crates/stalker-scene" }
 wasm-bindgen = "=0.2.121"

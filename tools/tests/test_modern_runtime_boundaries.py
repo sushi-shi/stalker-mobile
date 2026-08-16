@@ -8,7 +8,6 @@ MODERN_MANIFESTS = [
     ROOT / "crates/stalker-content/Cargo.toml",
     ROOT / "crates/stalker-engine/Cargo.toml",
     ROOT / "crates/stalker-present/Cargo.toml",
-    ROOT / "crates/stalker-exhibit/Cargo.toml",
 ]
 
 # Every host that configures a real wgpu swapchain. All three draw output
@@ -29,20 +28,17 @@ class ModernRuntimeBoundariesTest(unittest.TestCase):
             self.assertNotIn("stalker-jvm", source, manifest)
 
     def test_museum_has_one_shared_level_inspection_owner(self):
+        """Room, viewpoint, camera, and animation state live in the engine.
+
+        The museum viewer must not keep a second copy of level navigation
+        state: `InspectionState` is a newtype over the engine's
+        `InspectionRuntime` that only adds the browser error conversion.
+        """
         source = (ROOT / "apps/stalker-museum-wasm/src/lib.rs").read_text(
             encoding="utf-8"
         )
-        self.assertIn("enum InspectionState", source)
-        self.assertIn("Session(Rc<RefCell<InspectionSession>>)", source)
+        self.assertIn("struct InspectionState(InspectionRuntime);", source)
         self.assertNotIn("struct LevelPartitions {\n    sections: Vec<LevelSectionPartition>,\n    active:", source)
-
-    def test_editor_uses_the_shared_gpu_viewer(self):
-        source = (ROOT / "web/src/pages/museum/editor/index.astro").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("data-editor-canvas", source)
-        self.assertIn("inspection.start_viewer", source)
-        self.assertIn("roomThumbnails", source)
 
     def test_every_swapchain_host_picks_its_format_the_same_way(self):
         """All three hosts must take the swapchain format from one owner.

@@ -5,8 +5,7 @@ use std::{fs, path::PathBuf, sync::Arc};
 
 #[test]
 fn real_jar_room_flows_through_shared_inspection_and_presentation() {
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar");
     if !path.exists() {
         return;
     }

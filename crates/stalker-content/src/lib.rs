@@ -20,7 +20,7 @@ pub use dialogue::{
     compile_dialogue, Action, Comparison, Condition, DialogueChoice, DialogueCompileError,
     DialogueGraph, DialogueNode, DialoguePhase, Speech, Transition,
 };
-pub use id::{DialogueId, EntityId, ExhibitId, ItemId, LevelId, StableIdError, TextKey};
+pub use id::{DialogueId, EntityId, ItemId, LevelId, StableIdError, TextKey};
 pub use import::{
     AssetKind, AssetRecord, ContentDatabase, ContentError, ContentFingerprint, ContentProfile,
     ImportError, ImportedLevel,

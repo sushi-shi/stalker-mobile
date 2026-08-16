@@ -77,7 +77,6 @@ macro_rules! stable_id {
 
 stable_id!(DialogueId);
 stable_id!(EntityId);
-stable_id!(ExhibitId);
 stable_id!(ItemId);
 stable_id!(LevelId);
 stable_id!(TextKey);

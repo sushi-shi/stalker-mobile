@@ -5,8 +5,7 @@ use std::{fs, path::PathBuf, sync::Arc};
 
 #[test]
 fn dialogue_choice_flows_from_input_to_campaign_save_and_render_snapshot() {
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar");
     if !path.exists() {
         return;
     }
