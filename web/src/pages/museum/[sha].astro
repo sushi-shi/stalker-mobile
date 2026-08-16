@@ -844,9 +844,9 @@ const characterCycleMs = characterSkinSets[0]?.movement_cycle_ms ?? 0;
           [...weaponSelector.options].forEach((option) => {
             if (!weapons.has(option.value)) option.remove();
           });
-          const requestedArchetype = Number(parameters.get("archetype"));
-          characterArchetype = characterSet.archetypes.find((option) => option.archetype === requestedArchetype)
-            || characterSet.archetypes[0];
+          const requestedArchetype = parameters.get("archetype");
+          characterArchetype = characterSet.archetypes.find((option) =>
+            String(option.archetype) === requestedArchetype) || characterSet.archetypes[0];
           factionSelector.value = characterArchetype.faction;
           weaponSelector.value = String(characterArchetype.weapon_user_id);
           const tier = document.querySelector("[data-character-tier]");
@@ -869,10 +869,9 @@ const characterCycleMs = characterSkinSets[0]?.movement_cycle_ms ?? 0;
               ? module.start_scene_viewer_json
               : module.start_z1_viewer)(canvas, modelBytes, textureImages);
         if (characterSet) {
-          const requestedStance = Number(parameters.get("stance"));
-          if (characterSet.stances.some((entry) => entry.stance === requestedStance)) {
-            viewer.set_character_stance(requestedStance);
-          }
+          const requestedStance = parameters.get("stance");
+          const stance = characterSet.stances.find((entry) => String(entry.stance) === requestedStance);
+          if (stance) viewer.set_character_stance(stance.stance);
           stanceSelector.value = String(viewer.character_stance());
           const applyArchetype = async () => {
             const option = characterSet.archetypes.find((candidate) =>
