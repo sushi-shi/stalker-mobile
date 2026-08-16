@@ -152,16 +152,6 @@ audio { width: 100%; }
 .texture-crops span[data-tier="1"] { border-color: rgba(133,178,202,.85); }
 .texture-crops span[data-tier="2"] { border-color: rgba(202,150,133,.85); }
 .texture-stage img.smooth { image-rendering: auto; }
-.map-article img { image-rendering: auto; background: #f8f8f5; }
-.map-viewer { position: relative; width: 100%; height: 100%; min-height: 480px; overflow: hidden; background: #101412; }
-.map-stage { width: 100%; height: 100%; min-height: 480px; position: relative; }
-.map-stage canvas { position: relative; z-index: 1; display: block; width: 100%; height: 100%; min-height: 480px; touch-action: none; cursor: grab; }
-.map-stage canvas:active { cursor: grabbing; }
-.map-fallback { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #f8f8f5; }
-.map-toolbar { position: absolute; z-index: 3; left: .65rem; bottom: .65rem; display: flex; gap: .25rem; align-items: center; max-width: calc(100% - 1.3rem); padding: .25rem; border: 1px solid #555b53; background: #101210; }
-.map-toolbar button { padding: .32rem .55rem; font: .66rem ui-monospace,monospace; }
-.map-toolbar button[aria-pressed="true"] { color: #b7ca85; border-color: #b7ca85; }
-.map-toolbar output { min-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #a4aaa1; font: .64rem ui-monospace,monospace; }
 
 body.museum {
   color-scheme: dark;
@@ -248,12 +238,11 @@ body.museum {
 .immersive .site-header { position: fixed; width: 100%; min-height: 3.5rem; }
 .rust-viewer { position: relative; width: 100%; height: 100%; min-height: 480px; overflow: hidden; background: #020302; }
 .rust-viewer canvas { position: relative; z-index: 1; display: block; width: 100%; height: 100%; min-height: 480px; touch-action: none; outline: none; }
-.level-exhibit, .level-map-stage { position: relative; width: 100%; height: 100%; min-height: 480px; }
+.level-exhibit { position: relative; width: 100%; height: 100%; min-height: 480px; }
 .level-exhibit > .rust-viewer { position: absolute; inset: 0; }
 .viewer-fallback { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; image-rendering: auto; }
 .viewer-loading { position: absolute; z-index: 2; inset: 0; display: grid; place-items: center; color: var(--muted); background: #090a09; font: .72rem ui-monospace,monospace; }
 .viewer-toolbar { position: absolute; z-index: 3; left: .65rem; bottom: .65rem; display: flex; align-items: end; gap: .25rem; padding: .25rem; border: 1px solid var(--line); background: #101210; }
-.level-mode-toolbar { top: .65rem; bottom: auto; }
 .viewer-toolbar button { padding: .32rem .55rem; font: .66rem ui-monospace,monospace; }
 .viewer-toolbar button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
 .texture-set-control, .animation-controls label { display: grid; gap: .15rem; font: .56rem ui-monospace,monospace; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
@@ -264,7 +253,7 @@ body.museum {
 .level-room-links { display: flex; gap: .2rem; }
 .museum-shell { position: fixed; inset: 0; background: #050605; padding-top: 3.5rem; display: grid; grid-template-columns: 1fr minmax(260px, 330px); }
 .museum-stage { min-width: 0; display: grid; place-items: center; overflow: hidden; position: relative; }
-.museum-stage .texture-viewer, .museum-stage .map-viewer, .museum-stage .audio-exhibit, .museum-stage .empty-exhibit { border: 0; width: 100%; height: 100%; min-height: 0; }
+.museum-stage .texture-viewer, .museum-stage .audio-exhibit, .museum-stage .empty-exhibit { border: 0; width: 100%; height: 100%; min-height: 0; }
 .museum-stage .texture-stage { min-height: 0; }
 .museum-stage .checkerboard { background-color: #111; background-image: linear-gradient(45deg,#1b1e1a 25%,transparent 25%),linear-gradient(-45deg,#1b1e1a 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#1b1e1a 75%),linear-gradient(-45deg,transparent 75%,#1b1e1a 75%); }
 .museum-panel { border-left: 1px solid var(--line-soft); background: #101210; padding: .85rem; overflow-y: auto; font-size: .84rem; }
@@ -307,8 +296,6 @@ body.museum {
   .museum-shell { grid-template-columns: 1fr; grid-template-rows: minmax(55vh,1fr) auto; padding-top: 5.4rem; overflow-y: auto; }
   .museum-panel { border-left: 0; border-top: 1px solid var(--line-soft); max-height: 42vh; }
   .viewer-toolbar { max-width: calc(100% - 1rem); flex-wrap: wrap; }
-  .map-toolbar { flex-wrap: wrap; }
-  .map-toolbar output { min-width: 8rem; }
   .editor-import, .editor-workspace, .editor-document { grid-template-columns: 1fr; }
   .editor-board-panel { min-height: 520px; }
   .editor-board { min-height: 440px; }

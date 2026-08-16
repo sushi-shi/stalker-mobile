@@ -2,7 +2,6 @@
 import Layout from "../../layouts/Layout.astro";
 import StatusBadge from "../../components/StatusBadge.astro";
 import TextureViewer from "../../components/TextureViewer.astro";
-import MapViewer from "../../components/MapViewer.astro";
 import { assetUrl, displayName, formatBytes, isExhibit, loadCatalog, resourceArchives, resourceVersionKey, textureAtlasLabel } from "../../lib/catalog";
 import type { ResourceRecord } from "../../lib/types";
 
@@ -83,8 +82,6 @@ const smaf = resource.analysis?.format === "smaf" ? resource.analysis : null;
 const level = resource.analysis?.format === "level" ? resource.analysis : null;
 const dataPack = resource.analysis?.format === "data_pack" ? resource.analysis : null;
 const sceneAsset = resource.derivatives.find((asset) => asset.kind === "application/vnd.stalker.scene+json");
-const mapAsset = resource.derivatives.find((asset) => asset.kind === "application/vnd.stalker.map+json");
-const mapPreview = resource.derivatives.find((asset) => asset.kind === "image/svg+xml");
 const interactiveScene = resource.kind === "custom/z1" || Boolean(sceneAsset);
 const viewerSource = resource.kind === "model/mascot-mbac" ? sceneAsset?.url : resource.blob_url;
 const textureSets = resource.texture_sets.map((set) => ({
@@ -139,21 +136,17 @@ const characterCycleMs = characterSkinSets[0]?.movement_cycle_ms ?? 0;
     <section class="museum-stage">
       {resource.kind.startsWith("image/") && preview ? (
         <TextureViewer src={preview} alt={`Texture ${name}`} naturalWidth={resource.width} naturalHeight={resource.height} />
-      ) : level && mapAsset && mapPreview ? (
-        placementSets.length ? (
+      ) : level && placementSets.length ? (
           <div class="level-exhibit" data-level-exhibit data-version-family={versionFamily} data-placement-sets={JSON.stringify(placementSets)} data-wasm={`${base}wasm/stalker-web/stalker_web.js`} data-base={base}>
-            <div class="level-map-stage" data-level-map-stage>
-              <MapViewer src={assetUrl(mapAsset.url, base)!} preview={assetUrl(mapPreview.url, base)!} alt={`Recovered map for ${name}`} />
-            </div>
-            <div class="rust-viewer" data-level-scene-stage hidden>
-              <canvas aria-label={`Assembled 3D room viewer for ${name}`}></canvas>
+            <div class="rust-viewer" data-level-scene-stage>
+              <canvas aria-label={`Assembled 3D level viewer for ${name}`}></canvas>
               <div class="viewer-loading" data-level-loading>selecting exact room assets…</div>
               <div class="viewer-toolbar" aria-label="Assembled room controls">
                 <button type="button" data-level-camera="orbit" aria-pressed="false">orbit</button>
                 <button type="button" data-level-camera="fly" aria-pressed="true">fly</button>
                 <button type="button" data-level-camera="reset">frame</button>
                 <button type="button" data-level-back-faces aria-pressed="true">back faces</button>
-                <button type="button" data-level-scope aria-pressed="false" title="Render every connected room at once and fly between them">whole level</button>
+                <button type="button" data-level-scope aria-pressed="true" title="Render every connected room at once and fly between them">whole level</button>
                 <div class="animation-controls" data-level-animation-controls hidden>
                   <button type="button" data-level-animation-toggle aria-pressed="true">pause</button>
                   <label>
@@ -174,14 +167,7 @@ const characterCycleMs = characterSkinSets[0]?.movement_cycle_ms ?? 0;
                 <div class="level-room-links" data-level-room-links hidden aria-label="Linked rooms"></div>
               </div>
             </div>
-            <div class="viewer-toolbar level-mode-toolbar" aria-label="Level view">
-              <button type="button" data-level-mode="map" aria-pressed="true">map</button>
-              <button type="button" data-level-mode="scene" aria-pressed="false">3D room</button>
-            </div>
           </div>
-        ) : (
-          <MapViewer src={assetUrl(mapAsset.url, base)!} preview={assetUrl(mapPreview.url, base)!} alt={`Recovered map for ${name}`} />
-        )
       ) : resource.kind.startsWith("audio/") && audio.length ? (
         <div class="audio-exhibit"><div class="audio-exhibit-inner"><div class="audio-disc" aria-hidden="true"></div><audio controls preload="metadata">{audio.map((asset) => <source src={assetUrl(asset.url, base)!} type={asset.kind} />)}</audio></div></div>
       ) : interactiveScene ? (
@@ -428,13 +414,11 @@ const characterCycleMs = characterSkinSets[0]?.movement_cycle_ms ?? 0;
 
   const levelExhibit = document.querySelector("[data-level-exhibit]");
   if (levelExhibit) {
-    const mapStage = levelExhibit.querySelector("[data-level-map-stage]");
     const sceneStage = levelExhibit.querySelector("[data-level-scene-stage]");
     const canvas = sceneStage.querySelector("canvas");
     const loading = sceneStage.querySelector("[data-level-loading]");
     const setSelector = sceneStage.querySelector("[data-level-set]");
     const sectionSelector = sceneStage.querySelector("[data-level-section]");
-    const modeButtons = levelExhibit.querySelectorAll("[data-level-mode]");
     const placementSets = JSON.parse(levelExhibit.dataset.placementSets || "[]");
     const parameters = new URL(window.location.href).searchParams;
     let levelStarted = false;
@@ -449,12 +433,6 @@ const characterCycleMs = characterSkinSets[0]?.movement_cycle_ms ?? 0;
       }
     };
     document.addEventListener("stalker-before-museum-navigation", saveLevelCamera);
-    const setMode = (mode) => {
-      const scene = mode === "scene";
-      mapStage.hidden = scene;
-      sceneStage.hidden = !scene;
-      modeButtons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.levelMode === mode)));
-    };
     const fetchLevelAsset = async (url, label) => {
       const normalized = url.startsWith("generated/") ? `${levelExhibit.dataset.base}${url}` : url;
       const resolved = new URL(normalized, window.location.origin);
@@ -465,7 +443,6 @@ const characterCycleMs = characterSkinSets[0]?.movement_cycle_ms ?? 0;
     const loadLevelScene = async () => {
       if (levelStarted) return;
       levelStarted = true;
-      setMode("scene");
       try {
         const requestedSet = parameters.get("objects");
         const requestedBuild = parameters.get("build");
@@ -725,6 +702,11 @@ const characterCycleMs = characterSkinSets[0]?.movement_cycle_ms ?? 0;
           scopeToggle?.setAttribute("aria-pressed", String(scope === "level"));
           sceneStage.dataset.renderScope = scope;
         };
+        // A level exhibit opens as the *whole* level so the visitor lands in
+        // the same view the exhibit card previews, and can fly straight from
+        // one room into the next. `?scope=section` restores the single-room
+        // framing, which is otherwise unchanged.
+        viewer.set_render_scope(parameters.get("scope") === "section" ? "section" : "level");
         updateScopeToggle();
         scopeToggle?.addEventListener("click", () => {
           viewer.set_render_scope(scopeToggle.getAttribute("aria-pressed") === "true" ? "section" : "level");
@@ -760,30 +742,16 @@ const characterCycleMs = characterSkinSets[0]?.movement_cycle_ms ?? 0;
         loading.textContent = `viewer error: ${error instanceof Error ? error.message : String(error)}`;
       }
     };
-    modeButtons.forEach((button) => button.addEventListener("click", () => {
-      if (button.dataset.levelMode === "scene") {
-        const url = new URL(window.location.href);
-        url.searchParams.set("view", "3d");
-        history.replaceState(null, "", url);
-        loadLevelScene();
-      } else {
-        setMode("map");
-        const url = new URL(window.location.href);
-        url.searchParams.delete("view");
-        history.replaceState(null, "", url);
-      }
-    }));
     setSelector.addEventListener("change", () => {
       saveLevelCamera();
       const url = new URL(window.location.href);
-      url.searchParams.set("view", "3d");
       url.searchParams.set("objects", setSelector.value);
       if (sectionSelector.value) url.searchParams.set("section", sectionSelector.value);
       url.searchParams.delete("build");
       window.location.href = url.href;
     });
-    if (parameters.get("view") === "3d") loadLevelScene();
-    else setMode("map");
+    // A level exhibit *is* the 3D level: there is no second view to choose.
+    loadLevelScene();
   }
 
   const viewerHost = document.querySelector("[data-rust-viewer]");

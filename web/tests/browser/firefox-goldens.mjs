@@ -267,7 +267,7 @@ async function main() {
       || !afterBuildSwitch.next.includes("build=sony-ericsson-k500_en.jar")
     ) throw new Error("museum build lens did not scope exhibit navigation");
     await webdriver("POST", `${session}/url`, {
-      url: `http://127.0.0.1:${staticPort}/museum/${twoRoomLevel}/?view=3d&objects=set-0&test=1`,
+      url: `http://127.0.0.1:${staticPort}/museum/${twoRoomLevel}/?objects=set-0&scope=section&test=1`,
     });
     await waitFor(async () => {
       const result = await webdriver("POST", `${session}/execute/sync`, {
@@ -474,7 +474,7 @@ async function main() {
       || dropdownRoom.queryViewpoint !== null
     ) throw new Error(`generic room selection retained stale portal state: ${JSON.stringify(dropdownRoom)}`);
     await webdriver("POST", `${session}/url`, {
-      url: `http://127.0.0.1:${staticPort}/museum/${twoRoomLevel}/?view=3d&objects=set-0&section=1&viewpoint=0&test=1`,
+      url: `http://127.0.0.1:${staticPort}/museum/${twoRoomLevel}/?objects=set-0&section=1&viewpoint=0&test=1`,
     });
     const deepLinkedRoom = await waitFor(async () => webdriver("POST", `${session}/execute/sync`, {
       script: "const viewer=window.__stalkerLevelViewer,stage=document.querySelector('[data-level-scene-stage]'),loading=document.querySelector('[data-level-loading]'); if(loading?.textContent?.startsWith('viewer error:'))throw new Error(loading.textContent); if(stage?.dataset.viewerReady!=='true'||!viewer)return null; return {section:viewer.level_section(),viewpoint:stage.dataset.activeLevelViewpoint,camera:JSON.parse(viewer.camera_state_json())};",

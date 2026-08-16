@@ -79,7 +79,7 @@ export async function cameraState(page: Page) {
 export async function openLevel(
   page: Page,
   sha256: string,
-  parameters = "view=3d&objects=set-0&test=1",
+  parameters = "objects=set-0&test=1",
 ) {
   await page.goto(`/museum/${sha256}/?${parameters}`, { waitUntil: "networkidle" });
   const stage = page.locator("[data-level-scene-stage]");

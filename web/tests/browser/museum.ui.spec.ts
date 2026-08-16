@@ -170,6 +170,27 @@ test("level starts at the recovered player pose in fly mode", async ({ page, bro
   await expect(stage).toHaveAttribute("data-active-level-viewpoint", String(recovered.viewpoint));
 });
 
+test("a level opens as the whole level, and section scope remains reachable", async ({ page, browserErrors: _browserErrors }) => {
+  // A level exhibit is the level: it opens with every connected room resident
+  // so the visitor can fly between them, matching the card's preview. There is
+  // no 2D map to choose first.
+  const { stage } = await openLevel(page, twoRoomLevel);
+  await expect(stage).toHaveAttribute("data-render-scope", "level");
+  const scopeToggle = page.locator("[data-level-scope]");
+  await expect(scopeToggle).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("[data-level-mode]")).toHaveCount(0);
+
+  // The toggle still returns to the single-room framing.
+  await scopeToggle.click();
+  await expect(stage).toHaveAttribute("data-render-scope", "section");
+  await expect(scopeToggle).toHaveAttribute("aria-pressed", "false");
+
+  // And `?scope=section` opens directly in it, which is what keeps the
+  // section-scope pixel golden comparable to its stored baseline.
+  const { stage: sectionStage } = await openLevel(page, twoRoomLevel, "objects=set-0&scope=section&test=1");
+  await expect(sectionStage).toHaveAttribute("data-render-scope", "section");
+});
+
 test("fly canvas clicks navigate, capture an unbounded pointer, and Escape leaves fly", async ({ page, browserErrors: _browserErrors }) => {
   const { stage, canvas } = await openLevel(page, twoRoomLevel);
   const box = await canvas.boundingBox();
