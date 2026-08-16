@@ -77,8 +77,9 @@ the museum index, makes ordinary previous/next traverse only artifacts present
 in that archive, and selects the same-name model hash and texture set belonging
 to it. This remains independent of the model-version and texture-set controls.
 
-The index groups all recovered level resources under **Built maps** with their
-SVG previews. Returning from an exhibit restores the same resource card and
+The index groups all recovered level resources under **Built maps**, ordered
+naturally by name, each with a whole-level render of the scene the viewer
+opens. Returning from an exhibit restores the same resource card and
 its viewport offset; this semantic anchor is stable where a raw `scrollY` is
 not. Level 3D views start at the recovered initial player viewpoint in Fly mode.
 The first canvas click captures the pointer for unbounded look, LMB/RMB move
@@ -87,9 +88,14 @@ Escape releases capture and returns to Orbit. Exact level-build changes retain
 the serialized camera instead of reframing the room.
 
 Every resource index and generated catalog uses one canonical ordering:
-case-insensitive resource media type first, then the case-insensitive canonical
-filename, then exact filename and SHA-256 as stable tie-breakers. The canonical
-filename is the lexicographically first basename among all occurrences. The
+case-insensitive resource media type first, then the canonical filename
+compared naturally — digit runs compare by numeric value, so `l2` precedes
+`l10` — then exact filename and SHA-256 as stable tie-breakers. The canonical
+filename itself is still the *lexicographically* first basename among all
+occurrences, and deliberately so: that name is payload identity, not
+presentation. Ordering it naturally would rename payloads shipped as
+`i2.png` in one build and `i10.png` in another, and regroup their version
+families. The
 Rust exporter is authoritative for generated JSON, while the frontend repeats
 the comparator when loading a catalog so older or externally supplied catalogs
 receive the same presentation order.
@@ -106,7 +112,7 @@ receive the same presentation order.
 | MMF / SMAF | Rust CRC/chunk/event analysis, labeled approximate MIDI transcription, synthesized Ogg/MP3 playback, and original/MIDI downloads; faithful Yamaha MA synthesis remains pending |
 | M3G | Typed Rust geometry/light/animation decoding; static `ForestDecors` and animated `pers` have native snapshots and interactive Rust/WASM views, while meshless `Lights` exports a ten-light SceneV1 used by rooms |
 | Mascot | All 164 unique MBAC models convert to SceneV1 with exact same-build BMP atlas binding; 16 model variants pair with the three MTRA tables and play skeletal/pattern animation natively and in WASM |
-| Levels/maps | Semantic LevelMapV1 conversion with a 34-item Built maps museum group, SVG previews, interactive pan/zoom/layers, build-aware object links, complete exact-build partitioned Rust/WASM scenes with correctly scaled/placed textured models, live M3G/Mascot animation, camera-facing sprites, recovered lights and characters, reload-free portals, recovered player-start Fly camera, pointer-lock navigation, and camera-preserving build switches; collision and gameplay visibility remain pending |
+| Levels/maps | Semantic LevelMapV1 conversion with a 34-item Built maps museum group and whole-level render previews, build-aware object links, complete exact-build partitioned Rust/WASM scenes with correctly scaled/placed textured models, live M3G/Mascot animation, camera-facing sprites, recovered lights and characters, reload-free portals, recovered player-start Fly camera, pointer-lock navigation, and camera-preserving build switches; collision and gameplay visibility remain pending |
 
 The verified full build contains 46 builds, 616 resources, 4,303 occurrences,
 and 1,268 static pages. Of the unique resources, 599 have rendered or playable
