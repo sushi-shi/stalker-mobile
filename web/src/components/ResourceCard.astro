@@ -1,17 +1,33 @@
 ---
-import { assetUrl, displayName, formatBytes, kindLabel } from "../lib/catalog";
+import { assetUrl, displayName, formatBytes, isExhibit, kindLabel, resourceArchives, textureAtlasLabel } from "../lib/catalog";
 import type { ResourceRecord } from "../lib/types";
 import StatusBadge from "./StatusBadge.astro";
 
-interface Props { resource: ResourceRecord; destination?: "archive" | "museum" }
-const { resource, destination = "archive" } = Astro.props;
+interface Props {
+  resource: ResourceRecord;
+  /**
+   * Byte-distinct payloads of the same named model shown by this one card.
+   * Defaults to the single payload. The card links to `resource`; a build lens
+   * retargets it through `data-build-targets`.
+   */
+  variants?: ResourceRecord[];
+}
+const { resource, variants = [resource] } = Astro.props;
 const base = import.meta.env.BASE_URL;
 const preview = assetUrl(resource.preview_url, base);
 const name = displayName(resource);
-const href = destination === "museum"
-  ? `${base}museum/${resource.sha256}/`
-  : `${base}archive/resources/${resource.sha256}/`;
-const searchable = `${name} ${resource.kind} ${resource.sha256} ${resource.occurrences.map((o) => `${o.archive} ${o.path} ${o.lineage}`).join(" ")}`.toLowerCase();
+// Sixteen catalogued payloads are build metadata rather than exhibits. They
+// stay listed with their identity and their bytes; only the museum link is
+// withheld, because there is no museum page to send anyone to.
+const href = isExhibit(resource) ? `${base}museum/${resource.sha256}/` : null;
+const blob = assetUrl(resource.blob_url, base);
+const archives = [...new Set(variants.flatMap(resourceArchives))].sort();
+const occurrences = variants.reduce((total, variant) => total + variant.occurrences.length, 0);
+const atlases = [...new Set(variants.map(textureAtlasLabel).filter((label): label is string => Boolean(label)))];
+const buildTargets = Object.fromEntries(
+  variants.flatMap((variant) => resourceArchives(variant).map((archive) => [archive, variant.sha256])),
+);
+const searchable = `${name} ${resource.kind} ${variants.map((variant) => variant.sha256).join(" ")} ${variants.flatMap((variant) => variant.occurrences.map((o) => `${o.archive} ${o.path} ${o.lineage}`)).join(" ")}`.toLowerCase();
 ---
 <article
   class="resource-card"
@@ -19,26 +35,33 @@ const searchable = `${name} ${resource.kind} ${resource.sha256} ${resource.occur
   data-resource-sha={resource.sha256}
   data-kind={resource.kind}
   data-status={resource.render_status}
-  data-builds={resource.occurrences.map((occurrence) => occurrence.archive).join("\n")}
+  data-builds={archives.join("\n")}
+  data-build-targets={variants.length > 1 ? JSON.stringify(buildTargets) : undefined}
   data-search={searchable}
 >
-  <a class="resource-preview" href={href}>
-    {preview && (resource.kind.startsWith("image/") || /\.(png|svg)$/.test(resource.preview_url ?? "")) ? (
-      <img src={preview} alt={`Preview of ${name}`} loading="lazy" />
-    ) : resource.kind.startsWith("audio/") ? (
-      <span class="resource-symbol" aria-hidden="true">♪</span>
-    ) : resource.kind.includes("z1") || resource.kind.startsWith("model/") ? (
-      <span class="resource-symbol resource-symbol-model" aria-hidden="true">◇</span>
-    ) : (
-      <span class="resource-symbol" aria-hidden="true">⌁</span>
-    )}
-  </a>
+  {href ? (
+    <a class="resource-preview" href={href}>
+      {preview && (resource.kind.startsWith("image/") || /\.(png|svg)$/.test(resource.preview_url ?? "")) ? (
+        <img src={preview} alt={`Preview of ${name}`} loading="lazy" />
+      ) : resource.kind.startsWith("audio/") ? (
+        <span class="resource-symbol" aria-hidden="true">♪</span>
+      ) : resource.kind.includes("z1") || resource.kind.startsWith("model/") ? (
+        <span class="resource-symbol resource-symbol-model" aria-hidden="true">◇</span>
+      ) : (
+        <span class="resource-symbol" aria-hidden="true">⌁</span>
+      )}
+    </a>
+  ) : (
+    <div class="resource-preview"><span class="resource-symbol" aria-hidden="true">⌁</span></div>
+  )}
   <div class="resource-card-body">
     <div class="eyebrow">{kindLabel(resource.kind)} · {formatBytes(resource.size)}</div>
-    <h2><a href={href}>{name}</a></h2>
+    <h2>{href ? <a href={href}>{name}</a> : name}</h2>
     <div class="card-meta">
       <StatusBadge status={resource.render_status} />
-      <span>{resource.occurrences.length} occurrence{resource.occurrences.length === 1 ? "" : "s"}</span>
+      <span>{occurrences} occurrence{occurrences === 1 ? "" : "s"}</span>
+      {variants.length > 1 && <span>{variants.length} variants{atlases.length > 1 ? ` · ${atlases.join(", ")}` : ""}</span>}
+      {!href && blob && <a href={blob} download={name}>payload</a>}
     </div>
   </div>
 </article>

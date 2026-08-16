@@ -3798,6 +3798,150 @@ mod tests {
     /// `weap_AK74`, `weap_groza`, `weap_l85`, and `flash` are single-bone and
     /// become static; the four twelve-bone `pers_*` characters keep the
     /// deformation the same table drives.
+    /// What separates the two surviving payloads of every Mascot model name.
+    ///
+    /// All 82 `.mbac` names ship as exactly two payloads: one in the seven
+    /// Sony Ericsson builds that carry 196x196 atlases, one in the two K750
+    /// builds that carry 256x256 ones. Their geometry is byte-identical --
+    /// same vertices, normals, bones, and vertex indices -- and their texture
+    /// coordinates index the different atlas. That is the claim the museum
+    /// makes when it lists one card per model and offers an atlas switcher, so
+    /// it is checked here against the whole corpus rather than sampled.
+    ///
+    /// "Identical apart from the texture coordinates" would be too strong, so
+    /// it is deliberately not asserted. Every one of the 82 pairs also differs
+    /// in the first ten bytes of the retained 20-byte footer, whose second
+    /// half is always equal -- the shape of a content digest over data that
+    /// includes the coordinates. And two names change their polygon material
+    /// word as well (bit 9 against bit 8): `Fire1_00`, and `flash`, which is
+    /// what makes `flash` the only pair whose payloads differ in size, 201
+    /// against 198 bytes -- eight polygons times three fewer material bits.
+    /// Those two are named here rather than hidden.
+    #[test]
+    fn each_mascot_model_name_survives_as_two_atlas_variants() {
+        let database = rusqlite::Connection::open("../../_reference/resources.sqlite3").unwrap();
+        let mut statement = database
+            .prepare(
+                "SELECT o.path, r.sha256, r.data, b.archive FROM occurrences o \
+                 JOIN resources r ON r.id=o.resource_id JOIN builds b ON b.id=o.build_id \
+                 WHERE r.kind='model/mascot-mbac' ORDER BY o.path, r.sha256, b.archive",
+            )
+            .unwrap();
+        let rows: Vec<(String, String, Vec<u8>, String)> = statement
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+
+        /// One byte-distinct payload of a model name and the builds shipping it.
+        struct Payload {
+            data: Vec<u8>,
+            archives: Vec<String>,
+        }
+        let mut names: BTreeMap<String, BTreeMap<String, Payload>> = BTreeMap::new();
+        for (path, sha256, data, archive) in rows {
+            names
+                .entry(path)
+                .or_default()
+                .entry(sha256)
+                .or_insert(Payload {
+                    data,
+                    archives: Vec::new(),
+                })
+                .archives
+                .push(archive);
+        }
+        assert_eq!(names.len(), 82, "distinct Mascot model names");
+
+        // Builds whose shared atlases are 196x196; the two K750 builds are
+        // the 256x256 side. Read from the corpus, not assumed.
+        let atlas_width = |archive: &str| -> u32 {
+            let data: Vec<u8> = database
+                .query_row(
+                    "SELECT r.data FROM occurrences o JOIN resources r ON r.id=o.resource_id \
+                     JOIN builds b ON b.id=o.build_id WHERE b.archive=?1 AND o.path='t1.bmp'",
+                    [archive],
+                    |row| row.get(0),
+                )
+                .unwrap_or_else(|error| panic!("{archive} t1.bmp: {error}"));
+            stalker_formats::mascot::parse_bitmap(&data).unwrap().width
+        };
+
+        let mut material_word_exceptions = Vec::new();
+        for (name, payloads) in &names {
+            assert_eq!(payloads.len(), 2, "{name} payload count");
+            let parsed = payloads
+                .iter()
+                .map(|(sha256, payload)| {
+                    let model = stalker_formats::mascot::parse_model(&payload.data)
+                        .unwrap_or_else(|error| panic!("{name} {sha256}: {error}"));
+                    let width = atlas_width(&payload.archives[0]);
+                    assert!(
+                        payload
+                            .archives
+                            .iter()
+                            .all(|archive| atlas_width(archive) == width),
+                        "{name} {sha256} spans mixed atlas sizes"
+                    );
+                    (model, width)
+                })
+                .collect::<Vec<_>>();
+            let [(left, left_atlas), (right, right_atlas)] = &parsed[..] else {
+                unreachable!("payload count was asserted");
+            };
+
+            // Geometry is byte-identical on both sides.
+            assert_eq!(left.vertices, right.vertices, "{name} vertices");
+            assert_eq!(left.normals, right.normals, "{name} normals");
+            assert_eq!(left.bones, right.bones, "{name} bones");
+            assert_eq!(left.patterns, right.patterns, "{name} patterns");
+            assert_eq!(left.colored_polygons, right.colored_polygons, "{name}");
+            assert_eq!(
+                left.textured_polygons.len(),
+                right.textured_polygons.len(),
+                "{name} polygon count"
+            );
+            for (index, (a, b)) in left
+                .textured_polygons
+                .iter()
+                .zip(&right.textured_polygons)
+                .enumerate()
+            {
+                assert_eq!(a.indices, b.indices, "{name} polygon {index} indices");
+                assert_ne!(a.texcoords, b.texcoords, "{name} polygon {index} UVs");
+                if a.material != b.material {
+                    material_word_exceptions.push(name.clone());
+                }
+            }
+
+            // The two atlases differ, and each payload's coordinates stay
+            // inside the atlas its builds ship.
+            assert_ne!(left_atlas, right_atlas, "{name} atlas sizes");
+            for (model, atlas) in &parsed {
+                let widest = model
+                    .textured_polygons
+                    .iter()
+                    .flat_map(|polygon| &polygon.texcoords)
+                    .flat_map(|texcoord| texcoord.iter().copied())
+                    .max()
+                    .unwrap_or(0);
+                assert!(
+                    u32::from(widest) < *atlas,
+                    "{name}: texel {widest} outside its {atlas}px atlas"
+                );
+            }
+        }
+        material_word_exceptions.sort_unstable();
+        material_word_exceptions.dedup();
+        assert_eq!(
+            material_word_exceptions,
+            vec!["Fire1_00.mbac".to_owned(), "flash.mbac".to_owned()],
+            "models differing by more than their texture coordinates"
+        );
+    }
+
     #[test]
     fn single_bone_mascot_models_render_statically() {
         let database = rusqlite::Connection::open("../../_reference/resources.sqlite3").unwrap();

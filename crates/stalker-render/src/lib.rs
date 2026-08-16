@@ -218,6 +218,31 @@ fn normalized_path(path: &str) -> String {
     path.trim_start_matches('/').to_lowercase()
 }
 
+/// The shared Mascot atlas and MTRA action table the recovered runtime binds to
+/// a model whose entry the build's `objects` registry does not carry.
+///
+/// The registry maps ordinary scenery to its atlas by name; characters, the
+/// weapons they carry, and the muzzle flash are bound in code instead, and they
+/// are the only models with an action table at all. One owner so the exporter
+/// and the renderer cannot disagree about which track drives which model.
+pub fn mascot_special_binding(model_path: &str) -> Option<(&'static str, Option<&'static str>)> {
+    let path = normalized_path(model_path);
+    let path = path.rsplit('/').next().unwrap_or(&path);
+    if path.starts_with("pers_") {
+        Some(("t3.bmp", Some("anim_pers.mtra")))
+    } else if path.starts_with("weap_") {
+        Some(("t2.bmp", Some("anim_weap.mtra")))
+    } else if path == "flash.mbac" {
+        Some(("t3.bmp", Some("flash.mtra")))
+    } else if path == "sky3_00.mbac" {
+        // Sky3 survives in the archive but is absent from the object table;
+        // its sibling sky models and UV range identify the shared sky atlas.
+        Some(("t3.bmp", None))
+    } else {
+        None
+    }
+}
+
 /// Loads one model with the texture resources visible in a specific build.
 pub fn load_catalog_scene(
     database: &Path,
@@ -276,19 +301,7 @@ pub fn load_catalog_scene(
         .collect::<HashMap<_, _>>();
     let mascot_texture = if model_kind == "model/mascot-mbac" {
         let model_path = normalized_path(&model_path);
-        let special = if model_path.starts_with("pers_") {
-            Some(("t3.bmp", Some("anim_pers.mtra")))
-        } else if model_path.starts_with("weap_") {
-            Some(("t2.bmp", Some("anim_weap.mtra")))
-        } else if model_path == "flash.mbac" {
-            Some(("t3.bmp", Some("flash.mtra")))
-        } else if model_path == "sky3_00.mbac" {
-            // Sky3 survives in the archive but is absent from the object table;
-            // its sibling sky models and UV range identify the shared sky atlas.
-            Some(("t3.bmp", None))
-        } else {
-            None
-        };
+        let special = mascot_special_binding(&model_path);
         let (texture_name, action_name) = if let Some(special) = special {
             (special.0.to_owned(), special.1)
         } else {

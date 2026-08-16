@@ -1,7 +1,7 @@
 ---
 import Layout from "../../../layouts/Layout.astro";
 import ResourceCard from "../../../components/ResourceCard.astro";
-import { buildSlugs, formatBytes, loadCatalog } from "../../../lib/catalog";
+import { assetUrl, buildSlugs, displayName, formatBytes, isExhibit, loadCatalog } from "../../../lib/catalog";
 import type { BuildRecord, ResourceRecord } from "../../../lib/types";
 
 export function getStaticPaths() {
@@ -13,17 +13,69 @@ export function getStaticPaths() {
 }
 interface Props { build: BuildRecord; resources: ResourceRecord[] }
 const { build, resources } = Astro.props;
+const base = import.meta.env.BASE_URL;
+const exhibits = resources.filter(isExhibit);
+// Payloads with nothing to exhibit: this build's own manifest, its `objects`
+// registry, the Mascot animation tables, and one zero-byte file. They belong
+// to the build rather than to the museum, so this is where they are listed and
+// where their bytes stay reachable.
+const metadata = resources.filter((resource) => !isExhibit(resource));
+const manifestEntries = Object.entries(build.manifest ?? {});
+const pathIn = (resource: ResourceRecord) =>
+  resource.occurrences.find((occurrence) => occurrence.archive === build.archive)?.path ?? displayName(resource);
 ---
 <Layout title={`${build.archive} · Build archive`}>
   <div class="page">
-    <header class="page-heading"><div><div class="eyebrow">{build.lineage} · {formatBytes(build.size)}</div><h1>{build.archive}</h1></div></header>
+    <header class="page-heading">
+      <div><div class="eyebrow">{build.lineage} · {formatBytes(build.size)}</div><h1>{build.archive}</h1></div>
+      <p><a class="button-link" href={`${base}museum/?build=${encodeURIComponent(build.archive)}`}>Browse this build in the museum</a></p>
+    </header>
     <div class="detail-panel">
       <dl class="metadata">
         <dt>SHA-256</dt><dd>{build.sha256}</dd><dt>classes</dt><dd>{build.class_count}</dd>
         <dt>resources</dt><dd>{build.resource_count}</dd><dt>lineage</dt><dd>{build.lineage}</dd>
+        {build.manifest_sha256 && (
+          <>
+            <dt>manifest</dt>
+            <dd>
+              <code>{build.manifest_sha256.slice(0, 16)}…</code>
+              {build.manifest_url && <> · <a href={assetUrl(build.manifest_url, base)!} download="MANIFEST.MF">download MANIFEST.MF</a></>}
+            </dd>
+          </>
+        )}
       </dl>
     </div>
+    {manifestEntries.length > 0 && (
+      <>
+        <h2>Manifest attributes</h2>
+        <table class="encyclopedia-table">
+          <thead><tr><th scope="col">Attribute</th><th scope="col">Value</th></tr></thead>
+          <tbody>{manifestEntries.map(([key, value]) => (
+            <tr><th scope="row">{key}</th><td>{value}</td></tr>
+          ))}</tbody>
+        </table>
+      </>
+    )}
     <h2>Resources in this payload</h2>
-    <div class="resource-grid">{resources.map((resource) => <ResourceCard resource={resource} />)}</div>
+    <div class="resource-grid">{exhibits.map((resource) => <ResourceCard resource={resource} />)}</div>
+    {metadata.length > 0 && (
+      <>
+        <h2>Payload metadata</h2>
+        <p class="result-count">Data files carried by this build that have nothing to render on their own.</p>
+        <table class="encyclopedia-table">
+          <thead><tr><th scope="col">Path</th><th scope="col">Kind</th><th scope="col">Size</th><th scope="col">SHA-256</th></tr></thead>
+          <tbody>{metadata.map((resource) => (
+            <tr>
+              <th scope="row">{resource.blob_url
+                ? <a href={assetUrl(resource.blob_url, base)!} download={displayName(resource)}>{pathIn(resource)}</a>
+                : pathIn(resource)}</th>
+              <td>{resource.kind}</td>
+              <td>{formatBytes(resource.size)}</td>
+              <td><code>{resource.sha256.slice(0, 16)}…</code></td>
+            </tr>
+          ))}</tbody>
+        </table>
+      </>
+    )}
   </div>
 </Layout>

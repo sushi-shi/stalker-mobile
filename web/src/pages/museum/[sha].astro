@@ -3,14 +3,12 @@ import Layout from "../../layouts/Layout.astro";
 import StatusBadge from "../../components/StatusBadge.astro";
 import TextureViewer from "../../components/TextureViewer.astro";
 import MapViewer from "../../components/MapViewer.astro";
-import { assetUrl, displayName, formatBytes, loadCatalog, resourceVersionKey } from "../../lib/catalog";
+import { assetUrl, displayName, formatBytes, isExhibit, loadCatalog, resourceArchives, resourceVersionKey, textureAtlasLabel } from "../../lib/catalog";
 import type { ResourceRecord } from "../../lib/types";
 
 export function getStaticPaths() {
   const catalog = loadCatalog();
-  const exhibits = catalog.resources.filter((resource) =>
-    resource.render_status !== "metadata_only" || resource.kind.startsWith("model/"),
-  );
+  const exhibits = catalog.resources.filter(isExhibit);
   const versionsByFamily = new Map<string, ResourceRecord[]>();
   for (const exhibit of exhibits) {
     const family = resourceVersionKey(exhibit);
@@ -47,14 +45,25 @@ const { resource, resourceVersions, buildNavigation, previous, next } = Astro.pr
 const base = import.meta.env.BASE_URL;
 const name = displayName(resource);
 const versionFamily = resourceVersionKey(resource);
+// What actually separates two payloads of one model name is the texture atlas
+// their coordinates index -- the geometry is byte-identical -- so the switcher
+// is labelled by that resolution and by the builds that ship it. It is
+// deliberately not labelled by polygon count, which is the same on both sides.
 const versionOptions = resourceVersions.map((variant) => {
-  const archives = [...new Set(variant.occurrences.map((occurrence) => occurrence.archive))]
-    .sort((left, right) => left.localeCompare(right, "en"));
+  const archives = resourceArchives(variant);
+  const atlas = textureAtlasLabel(variant);
+  const builds = `${archives[0] ?? "unknown build"}${archives.length > 1 ? ` +${archives.length - 1}` : ""}`;
   return {
     sha256: variant.sha256,
-    label: `${archives[0] ?? "unknown build"}${archives.length > 1 ? ` +${archives.length - 1}` : ""} · ${variant.sha256.slice(0, 8)}`,
+    label: atlas ? `${atlas} · ${builds}` : `${builds} · ${variant.sha256.slice(0, 8)}`,
+    archives,
   };
 });
+const variantsDifferByAtlas = new Set(resourceVersions.map(textureAtlasLabel)).size === resourceVersions.length
+  && resourceVersions.every((variant) => textureAtlasLabel(variant));
+const atlasLabel = textureAtlasLabel(resource);
+const animationTrack = resource.animation_track;
+const objectRegistries = [...new Map(resource.level_object_sets.map((set) => [set.registry_sha256, set])).values()];
 const versionIndex = Math.max(0, resourceVersions.findIndex((variant) => variant.sha256 === resource.sha256));
 const hasAlternateVersion = resourceVersions.length > 1;
 const previousVersion = resourceVersions.at(versionIndex - 1) ?? resourceVersions.at(-1)!;
@@ -160,8 +169,8 @@ const placementSets = resource.level_object_sets
             <button type="button" data-back-faces aria-pressed="true" title="Show surfaces from both sides for free-camera inspection">back faces</button>
             {versionOptions.length > 1 && (
               <label class="texture-set-control">
-                model version
-                <select data-model-version aria-label="Model resource version">
+                {variantsDifferByAtlas ? "texture atlas" : "model version"}
+                <select data-model-version aria-label={variantsDifferByAtlas ? "Texture atlas variant" : "Model resource version"}>
                   {versionOptions.map((variant) => (
                     <option value={`${base}museum/${variant.sha256}/`} selected={variant.sha256 === resource.sha256}>{variant.label}</option>
                   ))}
@@ -206,11 +215,22 @@ const placementSets = resource.level_object_sets
         {resource.texture_sets.length > 0 && <><dt>texture sets</dt><dd>{resource.texture_sets.length} device variant{resource.texture_sets.length === 1 ? "" : "s"}</dd></>}
         {m3g && <><dt>M3G version</dt><dd>{m3g.major_version}.{m3g.minor_version}</dd><dt>objects</dt><dd>{m3g.object_count} across {m3g.sections.length} sections</dd><dt>animation</dt><dd>{m3g.animation_track_count ? `${m3g.animation_track_count} tracks · ${m3g.animation_duration_ms} ms · ${m3g.animated_mesh_count} animated meshes` : "none"}</dd><dt>skinned meshes</dt><dd>{m3g.skinned_mesh_count}</dd><dt>references</dt><dd>{m3g.external_references.length ? m3g.external_references.join(", ") : "none"}</dd></>}
         {mascot && <><dt>Mascot version</dt><dd>{mascot.version}</dd><dt>geometry</dt><dd>{mascot.vertex_count} vertices · {mascot.textured_polygon_count + mascot.colored_polygon_count} polygons</dd><dt>skeleton</dt><dd>{mascot.bone_count} bone{mascot.bone_count === 1 ? "" : "s"}</dd><dt>patterns</dt><dd>{mascot.pattern_count}</dd></>}
+        {atlasLabel && <><dt>texture atlas</dt><dd>{atlasLabel} · shipped by {versionOptions.find((variant) => variant.sha256 === resource.sha256)?.archives.length ?? 0} build{(versionOptions.find((variant) => variant.sha256 === resource.sha256)?.archives.length ?? 0) === 1 ? "" : "s"}{hasAlternateVersion ? ` · same geometry as the ${versionOptions.filter((variant) => variant.sha256 !== resource.sha256).map((variant) => variant.label.split(" · ")[0]).join(", ")} payload` : ""}</dd></>}
+        {animationTrack && <><dt>animation track</dt><dd>{animationTrack.blob_url ? <a href={assetUrl(animationTrack.blob_url, base)!} download={animationTrack.name}>{animationTrack.name}</a> : animationTrack.name} · {animationTrack.bone_count} bone{animationTrack.bone_count === 1 ? "" : "s"} · {animationTrack.frame_counts.join(", ")} frames<br />{animationTrack.drives_bones ? "drives this model's skeleton" : "not applied: a single-bone skeleton has no joint to deform, so this model is posed at its bind pose"}</dd></>}
+        {objectRegistries.map((set) => <><dt>object registry</dt><dd>{set.registry_url ? <a href={assetUrl(set.registry_url, base)!} download={set.registry_name}>{set.registry_name}</a> : set.registry_name} · <code>{set.registry_sha256.slice(0, 12)}…</code> · {set.objects.length} definitions for {set.archives.length} build{set.archives.length === 1 ? "" : "s"}</dd></>)}
         {smaf && <><dt>SMAF tracks</dt><dd>{smaf.tracks.length}</dd><dt>events</dt><dd>{smaf.event_count} · {smaf.note_count} notes</dd><dt>duration</dt><dd>{smaf.duration_ms === null ? "—" : `${(smaf.duration_ms / 1000).toFixed(3)} s`}</dd><dt>playback</dt><dd>approximate MIDI transcription</dd></>}
         {level && <><dt>sections</dt><dd>{level.section_count}</dd><dt>viewpoints</dt><dd>{level.viewpoint_count}</dd><dt>placed records</dt><dd>{level.scenery_count + level.light_count + level.oriented_prop_count + level.interactive_count}</dd><dt>resolved objects</dt><dd>{level.referenced_object_count} of {level.object_definition_count} definitions</dd><dt>resource variants</dt><dd>{resource.level_object_sets.length}</dd><dt>enemies</dt><dd>{level.enemy_count}</dd></>}
       </dl>
       {smaf && <p>{smaf.approximation_notice}</p>}
-      <p><a href={`${base}archive/resources/${resource.sha256}/`}>open encyclopedia entry</a></p>
+      {interactiveScene && images.length > 0 && (
+        <section class="native-reference">
+          <div class="eyebrow">native reference</div>
+          <div class="derivative-grid">{images.map((image) => (
+            <figure><img src={assetUrl(image.url, base)!} alt={image.label} /><figcaption>{image.label}</figcaption></figure>
+          ))}</div>
+        </section>
+      )}
+      {resource.blob_url && <p><a href={assetUrl(resource.blob_url, base)!} download={name}>download this payload</a></p>}
       <label class="museum-build-control">
         museum build
         <select data-museum-build data-build-navigation={JSON.stringify(buildNavigation)} aria-label="Museum game build">

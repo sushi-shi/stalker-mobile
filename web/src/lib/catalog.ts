@@ -69,6 +69,86 @@ export function resourceVersionKey(resource: ResourceRecord): string {
   return `${resource.kind}:${displayName(resource).toLocaleLowerCase("en")}`;
 }
 
+/**
+ * Whether a resource is shown as a museum exhibit, i.e. whether
+ * `/museum/<sha256>/` exists for it.
+ *
+ * One owner: the museum index, the museum routes, and every card that decides
+ * where to link read this. Sixteen catalogued payloads answer `false` -- build
+ * manifests, the `objects` registries, the Mascot `.mtra` tracks, and one
+ * zero-byte file -- and they are presented where they belong instead: on the
+ * build page that ships them, and on the model and level pages they drive.
+ */
+export function isExhibit(resource: ResourceRecord): boolean {
+  return resource.render_status !== "metadata_only" || resource.kind.startsWith("model/");
+}
+
+/**
+ * The texture atlas a model addresses, as `[width, height]`.
+ *
+ * Read from the shipped atlas' own header, which is the evidence that
+ * separates the two payloads of every Mascot model name: identical geometry
+ * whose texture coordinates index either a 196x196 or a 256x256 atlas.
+ */
+export function textureAtlasSize(resource: ResourceRecord): [number, number] | null {
+  for (const set of resource.texture_sets) {
+    for (const texture of set.textures) {
+      if (texture.width && texture.height) return [texture.width, texture.height];
+    }
+  }
+  return null;
+}
+
+/** `"256x256 atlas"`, or null when the resource addresses no sized atlas. */
+export function textureAtlasLabel(resource: ResourceRecord): string | null {
+  const size = textureAtlasSize(resource);
+  return size ? `${size[0]}×${size[1]} atlas` : null;
+}
+
+/** Every build that ships a resource, in stable order. */
+export function resourceArchives(resource: ResourceRecord): string[] {
+  return [...new Set(resource.occurrences.map((occurrence) => occurrence.archive))].sort(compareText);
+}
+
+/**
+ * One entry per named model, holding every byte-distinct payload of that name.
+ *
+ * Purely presentational: the catalog still carries all 616 payloads and every
+ * occurrence, and each payload keeps its own museum page. Grouping only stops
+ * the listing from showing all 82 Mascot models twice, once per texture atlas.
+ * The preferred payload is the one addressing the largest atlas, so a visitor
+ * meets the highest-resolution surviving variant first.
+ */
+export interface ModelFamily {
+  key: string;
+  preferred: ResourceRecord;
+  variants: ResourceRecord[];
+  /** Which payload each build ships, so a build lens can retarget the link. */
+  buildTargets: Record<string, string>;
+}
+
+export function modelFamilies(resources: ResourceRecord[]): ModelFamily[] {
+  const families = new Map<string, ResourceRecord[]>();
+  for (const resource of resources) {
+    const key = resourceVersionKey(resource);
+    families.set(key, [...(families.get(key) ?? []), resource]);
+  }
+  return [...families].map(([key, variants]) => {
+    const ordered = [...variants].sort((left, right) => {
+      const leftSize = textureAtlasSize(left);
+      const rightSize = textureAtlasSize(right);
+      const leftArea = leftSize ? leftSize[0] * leftSize[1] : 0;
+      const rightArea = rightSize ? rightSize[0] * rightSize[1] : 0;
+      return rightArea - leftArea || compareResources(left, right);
+    });
+    const buildTargets: Record<string, string> = {};
+    for (const variant of ordered) {
+      for (const archive of resourceArchives(variant)) buildTargets[archive] = variant.sha256;
+    }
+    return { key, preferred: ordered[0], variants: ordered, buildTargets };
+  });
+}
+
 /** Canonical website order: resource type, human-visible filename, then hash. */
 export function compareResources(left: ResourceRecord, right: ResourceRecord): number {
   return compareText(left.kind, right.kind)

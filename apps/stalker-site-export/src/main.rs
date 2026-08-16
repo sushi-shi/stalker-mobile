@@ -52,6 +52,11 @@ struct BuildRecord {
     lineage: String,
     class_count: u32,
     manifest: Value,
+    /// The build's own `META-INF/MANIFEST.MF` payload. It is per-build
+    /// metadata with nothing to exhibit, so the build page is where it is
+    /// presented and where its bytes stay reachable.
+    manifest_sha256: Option<String>,
+    manifest_url: Option<String>,
     resource_count: usize,
 }
 
@@ -77,6 +82,7 @@ struct BuildResource {
 
 #[derive(Debug, Clone)]
 struct BuildObjectRegistry {
+    path: String,
     sha256: String,
     data: Vec<u8>,
 }
@@ -124,7 +130,13 @@ struct LevelObjectReference {
 struct LevelObjectSet {
     id: String,
     runtime_profile: stalker_scene::LevelRuntimeProfile,
+    /// The build's `objects` registry: the table that binds every placed model
+    /// index to its archive model and atlas. It is a data file with nothing to
+    /// render on its own, so the level pages it produced are where it is
+    /// presented and where its payload stays reachable.
+    registry_name: String,
     registry_sha256: String,
+    registry_url: Option<String>,
     archives: Vec<String>,
     objects: Vec<LevelObjectReference>,
     enemy_archetypes: Vec<BuildBoundEnemyArchetype>,
@@ -254,6 +266,26 @@ struct DerivedAsset {
     height: Option<u32>,
 }
 
+/// The Mascot MTRA action table the recovered runtime binds to one model.
+///
+/// An `.mtra` file is a bone/pattern key-frame table with no geometry of its
+/// own; it means nothing except against the skeleton it drives. It is
+/// therefore presented on the pages of the models it drives rather than as an
+/// exhibit, and this reference is what keeps its payload reachable.
+#[derive(Debug, Clone, Serialize)]
+struct AnimationTrackReference {
+    name: String,
+    sha256: String,
+    blob_url: Option<String>,
+    bone_count: u16,
+    frame_counts: Vec<u16>,
+    /// Whether the museum poses the model with this table's bone channel. A
+    /// single-bone skeleton has no joint to deform, so its one channel would
+    /// move the whole model with its carrier's motion; those models render at
+    /// their bind pose instead.
+    drives_bones: bool,
+}
+
 #[derive(Debug, Serialize)]
 struct ResourceRecord {
     sha256: String,
@@ -268,6 +300,7 @@ struct ResourceRecord {
     derivatives: Vec<DerivedAsset>,
     texture_sets: Vec<TextureSet>,
     level_object_sets: Vec<LevelObjectSet>,
+    animation_track: Option<AnimationTrackReference>,
     analysis: Option<FormatAnalysis>,
     occurrences: Vec<OccurrenceRecord>,
 }
@@ -462,6 +495,22 @@ fn png_dimensions(data: &[u8]) -> (Option<u32>, Option<u32>) {
         (Some(width), Some(height))
     } else {
         (None, None)
+    }
+}
+
+/// Pixel dimensions taken from an image resource's own header.
+///
+/// The resource database records dimensions for PNG only, so the Mascot BMP
+/// atlases arrived without any. Their size is load-bearing: the two payloads
+/// of every `.mbac` name are the same geometry addressed against a 196x196 or
+/// a 256x256 atlas, and the atlas header is the evidence that says which.
+fn image_dimensions(kind: &str, data: &[u8]) -> (Option<u32>, Option<u32>) {
+    match kind {
+        "image/png" => png_dimensions(data),
+        "image/bmp" => stalker_formats::mascot::parse_bitmap(data).map_or((None, None), |bitmap| {
+            (Some(bitmap.width), Some(bitmap.height.unsigned_abs()))
+        }),
+        _ => (None, None),
     }
 }
 
@@ -1296,6 +1345,46 @@ fn scene_texture_sets(
     Ok(sets)
 }
 
+/// One build's MTRA action tables, keyed by archive name.
+#[derive(Debug, Clone)]
+struct BuildActionTable {
+    sha256: String,
+    bone_count: u16,
+    frame_counts: Vec<u16>,
+}
+
+/// Resolves the MTRA table the recovered runtime binds to a Mascot model, in
+/// the builds that ship the model. `stalker_render::mascot_special_binding`
+/// owns which track drives which model.
+fn mascot_animation_track(
+    path: &str,
+    model_bone_count: usize,
+    occurrences: &[OccurrenceRecord],
+    tracks_by_build: &HashMap<i64, HashMap<String, BuildActionTable>>,
+    profile: ExportProfile,
+) -> Result<Option<AnimationTrackReference>> {
+    let Some((_, Some(track))) = stalker_render::mascot_special_binding(path) else {
+        return Ok(None);
+    };
+    let found = occurrences.iter().find_map(|occurrence| {
+        tracks_by_build
+            .get(&occurrence.build_id)
+            .and_then(|tables| tables.get(track))
+    });
+    let table = found
+        .ok_or_else(|| format!("no build shipping {path} contains its action table {track}"))?;
+    Ok(Some(AnimationTrackReference {
+        name: track.to_owned(),
+        sha256: table.sha256.clone(),
+        blob_url: (profile == ExportProfile::Full)
+            .then(|| format!("generated/blobs/{}", table.sha256)),
+        bone_count: table.bone_count,
+        frame_counts: table.frame_counts.clone(),
+        // Mirrors the single-bone rule in `stalker_scene::from_mascot`.
+        drives_bones: model_bone_count > 1,
+    }))
+}
+
 fn level_asset_url(resource: &BuildResource, profile: ExportProfile) -> Option<String> {
     (profile == ExportProfile::Full).then(|| match resource.kind.as_str() {
         "image/bmp" => format!("generated/derived/{}/preview.png", resource.sha256),
@@ -1721,7 +1810,10 @@ fn level_object_sets(
             sets.push(LevelObjectSet {
                 id: format!("set-{}", sets.len()),
                 runtime_profile,
+                registry_name: registry.path.clone(),
                 registry_sha256: registry.sha256.clone(),
+                registry_url: (profile == ExportProfile::Full)
+                    .then(|| format!("generated/blobs/{}", registry.sha256)),
                 archives: vec![occurrence.archive.clone()],
                 objects,
                 enemy_archetypes,
@@ -1997,13 +2089,17 @@ fn export(arguments: Arguments) -> Result<()> {
     )?;
 
     let mut build_statement = connection.prepare(
-        "SELECT b.id, b.archive, b.sha256, b.size, b.lineage, b.class_count, b.manifest_json, count(o.path) \
+        "SELECT b.id, b.archive, b.sha256, b.size, b.lineage, b.class_count, b.manifest_json, \
+         count(o.path), \
+         (SELECT r.sha256 FROM occurrences m JOIN resources r ON r.id=m.resource_id \
+          WHERE m.build_id=b.id AND r.kind='metadata/manifest' ORDER BY m.path LIMIT 1) \
          FROM builds b LEFT JOIN occurrences o ON o.build_id=b.id \
          GROUP BY b.id ORDER BY b.archive",
     )?;
     let builds = build_statement
         .query_map([], |row| {
             let manifest_json: String = row.get(6)?;
+            let manifest_sha256: Option<String> = row.get(8)?;
             Ok(BuildRecord {
                 archive: row.get(1)?,
                 sha256: row.get(2)?,
@@ -2011,6 +2107,11 @@ fn export(arguments: Arguments) -> Result<()> {
                 lineage: row.get(4)?,
                 class_count: row.get(5)?,
                 manifest: serde_json::from_str(&manifest_json).unwrap_or(Value::Null),
+                manifest_url: manifest_sha256.as_ref().and_then(|sha256| {
+                    (arguments.profile == ExportProfile::Full)
+                        .then(|| format!("generated/blobs/{sha256}"))
+                }),
+                manifest_sha256,
                 resource_count: row.get::<_, i64>(7)? as usize,
             })
         })?
@@ -2042,6 +2143,10 @@ fn export(arguments: Arguments) -> Result<()> {
         ))
     })? {
         let (build_id, path, sha256, kind, width, height, data) = row?;
+        let (width, height) = match (width, height) {
+            (Some(width), Some(height)) => (Some(width), Some(height)),
+            _ => image_dimensions(&kind, &data),
+        };
         let resource = BuildResource {
             sha256,
             kind: kind.clone(),
@@ -2054,8 +2159,37 @@ fn export(arguments: Arguments) -> Result<()> {
             .or_default()
             .insert(normalized_resource_path(&path), resource);
     }
+    let mut action_table_statement = connection.prepare(
+        "SELECT o.build_id, o.path, r.sha256, r.data \
+         FROM occurrences o JOIN resources r ON r.id=o.resource_id \
+         WHERE r.kind='animation/mascot-mtra' ORDER BY o.build_id, o.path",
+    )?;
+    let mut tracks_by_build: HashMap<i64, HashMap<String, BuildActionTable>> = HashMap::new();
+    for row in action_table_statement.query_map([], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, Vec<u8>>(3)?,
+        ))
+    })? {
+        let (build_id, path, sha256, data) = row?;
+        let table = stalker_formats::mascot::parse_action_table(&data)?;
+        tracks_by_build.entry(build_id).or_default().insert(
+            normalized_resource_path(&path),
+            BuildActionTable {
+                sha256,
+                bone_count: table.bone_count,
+                frame_counts: table
+                    .actions
+                    .iter()
+                    .map(|action| action.frame_count)
+                    .collect(),
+            },
+        );
+    }
     let mut object_registry_statement = connection.prepare(
-        "SELECT o.build_id, r.sha256, r.data \
+        "SELECT o.build_id, o.path, r.sha256, r.data \
          FROM occurrences o JOIN resources r ON r.id=o.resource_id \
          WHERE r.kind='custom/objects' ORDER BY o.build_id",
     )?;
@@ -2064,8 +2198,9 @@ fn export(arguments: Arguments) -> Result<()> {
         Ok((
             row.get::<_, i64>(0)?,
             BuildObjectRegistry {
-                sha256: row.get(1)?,
-                data: row.get(2)?,
+                path: normalized_resource_path(&row.get::<_, String>(1)?),
+                sha256: row.get(2)?,
+                data: row.get(3)?,
             },
         ))
     })? {
@@ -2088,6 +2223,10 @@ fn export(arguments: Arguments) -> Result<()> {
         let width: Option<u32> = row.get(5)?;
         let height: Option<u32> = row.get(6)?;
         let data: Vec<u8> = row.get(7)?;
+        let (width, height) = match (width, height) {
+            (Some(width), Some(height)) => (Some(width), Some(height)),
+            _ => image_dimensions(&kind, &data),
+        };
         let occurrences = occurrence_statement
             .query_map(params![resource_id], |occurrence| {
                 Ok(OccurrenceRecord {
@@ -2189,6 +2328,25 @@ fn export(arguments: Arguments) -> Result<()> {
             Vec::new()
         };
         let analysis = format_analysis(&kind, &data, level_map.as_ref())?;
+        let animation_track = if kind == "model/mascot-mbac" {
+            let path = occurrences
+                .first()
+                .map(|occurrence| normalized_resource_path(&occurrence.path))
+                .unwrap_or_default();
+            let bone_count = match &analysis {
+                Some(FormatAnalysis::MascotMbac { bone_count, .. }) => *bone_count,
+                _ => return Err(format!("{sha256} has no Mascot analysis").into()),
+            };
+            mascot_animation_track(
+                &path,
+                bone_count,
+                &occurrences,
+                &tracks_by_build,
+                arguments.profile,
+            )?
+        } else {
+            None
+        };
         if scene
             .as_ref()
             .is_some_and(|scene| !scene.primitives.is_empty())
@@ -2223,6 +2381,7 @@ fn export(arguments: Arguments) -> Result<()> {
             derivatives,
             texture_sets,
             level_object_sets,
+            animation_track,
             analysis,
             occurrences,
         };
@@ -2285,6 +2444,7 @@ mod tests {
             derivatives: Vec::new(),
             texture_sets: Vec::new(),
             level_object_sets: Vec::new(),
+            animation_track: None,
             analysis: None,
             occurrences: vec![OccurrenceRecord {
                 build_id: 0,
@@ -2477,6 +2637,7 @@ mod tests {
             ),
         ]);
         let registry = BuildObjectRegistry {
+            path: "objects".to_owned(),
             sha256: "registry".to_owned(),
             data: include_bytes!("../../../crates/stalker-formats/tests/fixtures/objects").to_vec(),
         };

@@ -20,6 +20,9 @@ export interface BuildRecord {
   lineage: string;
   class_count: number;
   manifest: Record<string, string> | null;
+  /** The build's own META-INF/MANIFEST.MF payload, presented on its page. */
+  manifest_sha256: string | null;
+  manifest_url: string | null;
   resource_count: number;
 }
 
@@ -78,10 +81,23 @@ export interface LevelObjectReference {
 export interface LevelObjectSet {
   id: string;
   runtime_profile: "m3g" | "mascot";
+  /** The build's `objects` registry, which bound these placements. */
+  registry_name: string;
   registry_sha256: string;
+  registry_url: string | null;
   archives: string[];
   objects: LevelObjectReference[];
   placement_url: string | null;
+}
+
+/** The Mascot MTRA table the recovered runtime binds to one model. */
+export interface AnimationTrackReference {
+  name: string;
+  sha256: string;
+  blob_url: string | null;
+  bone_count: number;
+  frame_counts: number[];
+  drives_bones: boolean;
 }
 
 export interface M3gAnalysis {
@@ -219,6 +235,7 @@ export interface ResourceRecord {
   derivatives: DerivedAsset[];
   texture_sets: TextureSet[];
   level_object_sets: LevelObjectSet[];
+  animation_track: AnimationTrackReference | null;
   analysis: FormatAnalysis | null;
   occurrences: OccurrenceRecord[];
 }

@@ -1,20 +1,26 @@
 ---
 import Layout from "../../layouts/Layout.astro";
 import ResourceCard from "../../components/ResourceCard.astro";
-import { kindLabel, loadCatalog } from "../../lib/catalog";
+import { isExhibit, kindLabel, loadCatalog, modelFamilies } from "../../lib/catalog";
+import type { ResourceRecord } from "../../lib/types";
 
 const catalog = loadCatalog();
-const exhibits = catalog.resources.filter((resource) =>
-  resource.render_status !== "metadata_only" || resource.kind.startsWith("model/"),
-);
-const resourcesByKind = new Map<string, typeof exhibits>();
+const exhibits = catalog.resources.filter(isExhibit);
+const resourcesByKind = new Map<string, ResourceRecord[]>();
 for (const exhibit of exhibits) {
   resourcesByKind.set(exhibit.kind, [...(resourcesByKind.get(exhibit.kind) ?? []), exhibit]);
 }
+// Every Mascot model name survives as two payloads with the same geometry
+// addressed against a different texture atlas, so an ungrouped listing showed
+// all 82 of them twice. Models are listed once per name, opening on the
+// largest-atlas payload; the other payload keeps its own page and is reached
+// through the model page's atlas switcher or through a build lens.
 const exhibitGroups = [...resourcesByKind].map(([kind, resources]) => ({
   kind,
   label: kind === "custom/level" ? "Built maps" : kindLabel(kind),
-  resources,
+  entries: kind.startsWith("model/")
+    ? modelFamilies(resources).map((family) => ({ resource: family.preferred, variants: family.variants }))
+    : resources.map((resource) => ({ resource, variants: [resource] })),
 }));
 ---
 <Layout title="Museum · S.T.A.L.K.E.R. Mobile Archive" museum>
@@ -35,7 +41,7 @@ const exhibitGroups = [...resourcesByKind].map(([kind, resources]) => ({
     <nav class="museum-kind-index" aria-label="Museum exhibit types">
       {exhibitGroups.map((group) => (
         <a href={`#${group.kind === "custom/level" ? "built-maps" : `type-${group.kind.replace(/[^a-z0-9]+/g, "-")}`}`}>
-          {group.label} <span>{group.resources.length}</span>
+          {group.label} <span>{group.entries.length}</span>
         </a>
       ))}
     </nav>
@@ -45,8 +51,8 @@ const exhibitGroups = [...resourcesByKind].map(([kind, resources]) => ({
         data-museum-resource-group
         id={group.kind === "custom/level" ? "built-maps" : `type-${group.kind.replace(/[^a-z0-9]+/g, "-")}`}
       >
-        <h2>{group.label} <small>{group.kind} · {group.resources.length}</small></h2>
-        <div class="resource-grid">{group.resources.map((resource) => <ResourceCard resource={resource} destination="museum" />)}</div>
+        <h2>{group.label} <small>{group.kind} · {group.entries.length}</small></h2>
+        <div class="resource-grid">{group.entries.map((entry) => <ResourceCard resource={entry.resource} variants={entry.variants} />)}</div>
       </section>
     ))}
   </div>
@@ -78,8 +84,13 @@ const exhibitGroups = [...resourcesByKind].map(([kind, resources]) => ({
     cards.forEach((card) => {
       const visible = !archive || (card.dataset.builds || "").split("\n").includes(archive);
       card.hidden = !visible;
+      // A grouped model card links to its largest-atlas payload. Under a build
+      // lens it must lead to the payload that build actually ships instead.
+      const targets = card.dataset.buildTargets ? JSON.parse(card.dataset.buildTargets) : null;
+      const target = archive && targets ? targets[archive] : null;
       card.querySelectorAll('a[href*="/museum/"]').forEach((link) => {
         const url = new URL(link.href);
+        if (target) url.pathname = url.pathname.replace(/[0-9a-f]{64}/, target);
         if (archive) url.searchParams.set("build", archive);
         else url.searchParams.delete("build");
         link.href = url.href;
