@@ -2386,8 +2386,11 @@ fn level_placement_manifest(
 /// changes, both move together.
 ///
 /// Textures come from `load_catalog_scene`, which resolves each model's own
-/// material texture names against the same build -- the resolution the site
-/// export had been missing for `custom/z1`.
+/// material texture names against the same build directly. That is a
+/// deliberately *different* route from the manifest's `material_textures`
+/// references the browser follows, so this preview is not a check on them:
+/// `load_catalog_scene` always resolved z1 material names correctly, which is
+/// why standalone z1 exhibits looked right while assembled levels went white.
 fn level_snapshot_assets(
     database: &Path,
     output: &Path,
