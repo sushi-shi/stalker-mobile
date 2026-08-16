@@ -272,6 +272,25 @@ body.museum {
 .build-table thead button::after { content: " ↕"; opacity: .35; }
 .build-table th[aria-sort="ascending"] button::after { content: " ↑"; opacity: 1; }
 .build-table th[aria-sort="descending"] button::after { content: " ↓"; opacity: 1; }
+.light-palette { width: 100%; height: 100%; overflow-y: auto; background: #0b0c0b; }
+.light-palette-inner { padding: 1.2rem; max-width: 72rem; margin: 0 auto; }
+.light-palette-lede { margin: 0 0 1rem; color: var(--muted); font-size: .84rem; line-height: 1.6; }
+.light-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill,minmax(260px,1fr)); gap: .6rem; }
+.light-card { display: grid; grid-template-columns: auto 1fr; gap: .6rem; padding: .6rem; border: 1px solid var(--line-soft); background: #101210; }
+.light-card.is-unused { opacity: .55; border-style: dashed; }
+.light-card strong { font: .74rem ui-monospace,monospace; }
+.light-card dl { display: grid; grid-template-columns: minmax(5rem,auto) 1fr; gap: .1rem .5rem; margin: .35rem 0 0; font-size: .74rem; }
+.light-card dt { color: var(--muted); }
+.light-card dd { margin: 0; }
+.light-swatch { display: block; width: 1.5rem; height: 1.5rem; border: 1px solid var(--line); }
+.light-swatch.is-inline { display: inline-block; width: .7rem; height: .7rem; margin-right: .3rem; vertical-align: baseline; }
+.node-roster { margin-top: 1rem; }
+.node-roster ul { list-style: none; margin: .35rem 0 0; padding: 0; display: grid; gap: .3rem; }
+.node-roster li { display: grid; grid-template-columns: 2.4rem 1fr; gap: .5rem; padding: .35rem .45rem; border: 1px solid var(--line-soft); font-size: .74rem; line-height: 1.45; }
+.node-roster li.is-unused { border-style: dashed; color: var(--muted); }
+.node-roster li.is-hidden-node { opacity: .7; }
+.node-roster strong { font: .74rem ui-monospace,monospace; }
+.node-roster span { color: var(--muted); }
 .native-reference { margin-top: 1rem; }
 .native-reference .derivative-grid { grid-template-columns: 1fr; margin-top: .35rem; }
 .museum-build-lede { margin: 0 0 .75rem; padding: .6rem .75rem; border: 1px solid var(--line-soft); background: #111311; color: var(--muted); font-size: .82rem; line-height: 1.5; }

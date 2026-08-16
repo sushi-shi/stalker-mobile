@@ -379,6 +379,11 @@ struct App {
     /// wall-clock-to-exhibit-clock conversion -- every recovered window, cycle,
     /// and pose value downstream stays in recovered milliseconds.
     playback_speed: f32,
+    /// `World.find`-style node selection for a raw M3G palette exhibit: the
+    /// node user IDs this viewer is currently showing. Empty means the whole
+    /// file, matching the selection convention `stalker-scene` already uses
+    /// for level placements.
+    node_selection: Vec<u32>,
 }
 
 /// The default and faithful playback rate.
@@ -730,6 +735,7 @@ impl App {
             character,
             level_exhibit,
             playback_speed: RECOVERED_PLAYBACK_SPEED,
+            node_selection: Vec::new(),
         })
     }
 
@@ -746,6 +752,26 @@ impl App {
         self.level_partitions
             .as_ref()?
             .section(self.active_section_index()?)
+    }
+
+    /// Bounds of the selected palette entries, so framing follows the node on
+    /// show instead of the whole container.
+    fn node_selection_bounds(&self) -> Option<stalker_scene::Bounds> {
+        if self.node_selection.is_empty() {
+            return None;
+        }
+        let selected = self
+            .scene
+            .primitives
+            .iter()
+            .filter(|primitive| {
+                primitive
+                    .source_user_id
+                    .is_some_and(|user_id| self.node_selection.contains(&user_id))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        stalker_scene::primitive_bounds(&selected, self.scene.skeleton.as_ref()).ok()
     }
 
     /// The bounds the camera frames on reset: the active room in section
@@ -954,6 +980,19 @@ impl App {
             if game.enemy_primitive_hidden(primitive_index) {
                 return false;
             }
+        }
+        // A raw M3G exhibit shows one palette entry at a time, because
+        // `World.loadLocation` duplicates exactly one `World.find` result per
+        // placed record and discards the rest of the loaded file.
+        if !self.node_selection.is_empty()
+            && !self
+                .scene
+                .primitives
+                .get(primitive_index)
+                .and_then(|primitive| primitive.source_user_id)
+                .is_some_and(|user_id| self.node_selection.contains(&user_id))
+        {
+            return false;
         }
         if let Some(exhibit) = &self.character {
             // Meshes outside the composed group -- the two weapons this
@@ -1552,6 +1591,42 @@ impl Viewer {
 
     /// Controls the museum-only inspection override. Disabling it restores
     /// the material's recovered game culling and lighting behavior.
+    /// Shows only the listed `World.find` node user IDs and reframes on them.
+    /// An empty list restores the whole container.
+    ///
+    /// An M3G file is a palette: `World.loadLocation` loads it, duplicates the
+    /// single `World.find(userID)` result a level record names, and drops
+    /// everything else, so drawing every node at once shows an arrangement the
+    /// game never had. The composed character exhibit already owns its own
+    /// selection and rejects this call rather than fighting it.
+    pub fn set_node_selection(&self, user_ids: Vec<u32>) -> Result<(), JsValue> {
+        let mut app = self.app.borrow_mut();
+        if app.character.is_some() {
+            return Err(JsValue::from_str(
+                "the composed character exhibit owns its own node selection",
+            ));
+        }
+        let available = app
+            .scene
+            .primitives
+            .iter()
+            .filter_map(|primitive| primitive.source_user_id)
+            .collect::<HashSet<_>>();
+        if let Some(missing) = user_ids.iter().find(|user_id| !available.contains(user_id)) {
+            return Err(JsValue::from_str(&format!(
+                "this model has no renderable node with user ID {missing}"
+            )));
+        }
+        app.node_selection = user_ids;
+        let bounds = app.node_selection_bounds().unwrap_or(app.scene.bounds);
+        app.bounds = bounds;
+        Ok(())
+    }
+
+    pub fn node_selection(&self) -> Vec<u32> {
+        self.app.borrow().node_selection.clone()
+    }
+
     pub fn set_show_back_faces(&self, show: bool) {
         self.app.borrow_mut().show_back_faces = show;
     }
