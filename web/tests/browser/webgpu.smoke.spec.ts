@@ -645,6 +645,30 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
     .toBe(146);
 });
 
+test("WebGPU level page opens as the whole level with section scope still reachable", async ({ page, browserErrors: _browserErrors }) => {
+  // Item 4's headline behaviour: a level exhibit *is* the level. It opens with
+  // every connected room resident so the visitor can fly between them, which
+  // is also what the exhibit card previews, and there is no 2D map mode to
+  // pick first. This lives in the WebGPU project rather than the WebGL2 one
+  // because only this project has a working adapter here; the WebGL2 project
+  // cannot start any viewer at all.
+  const { stage } = await openLevel(page, twoRoomLevel);
+  expect(await stage.getAttribute("data-render-scope")).toBe("level");
+  const scopeToggle = stage.locator("[data-level-scope]");
+  await expect(scopeToggle).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("[data-level-mode]")).toHaveCount(0);
+
+  // The toggle still returns to the single-room framing...
+  await scopeToggle.click();
+  expect(await stage.getAttribute("data-render-scope")).toBe("section");
+  await expect(scopeToggle).toHaveAttribute("aria-pressed", "false");
+
+  // ...and `?scope=section` opens directly in it, which is what keeps the
+  // section-scope pixel golden comparable to its stored baseline.
+  const { stage: sectionStage } = await openLevel(page, twoRoomLevel, "objects=set-0&scope=section&test=1");
+  expect(await sectionStage.getAttribute("data-render-scope")).toBe("section");
+});
+
 test("WebGPU whole-level scope on the public level page keeps flight seamless", async ({ page, browserErrors: _browserErrors }, testInfo) => {
   test.setTimeout(120_000);
   // A level now opens in whole-level scope, so this test opens the section
