@@ -5,6 +5,12 @@ if (!chromium) {
   throw new Error("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH is unset; run tests through `nix develop`");
 }
 
+// `reuseExistingServer` will happily adopt whatever is already listening on
+// this port, including a preview server another worktree left running over its
+// own `_dist`. The suite then passes or fails on a site this checkout never
+// built. Point parallel checkouts at different ports instead.
+const port = Number(process.env.STALKER_SITE_PORT ?? 4323);
+
 const deterministicArgs = [
   "--use-gl=angle",
   "--use-angle=swiftshader",
@@ -34,7 +40,7 @@ export default defineConfig({
     },
   },
   use: {
-    baseURL: "http://127.0.0.1:4323",
+    baseURL: `http://127.0.0.1:${port}`,
     viewport: { width: 1_280, height: 800 },
     deviceScaleFactor: 1,
     colorScheme: "dark",
@@ -43,8 +49,8 @@ export default defineConfig({
     launchOptions: { executablePath: chromium },
   },
   webServer: {
-    command: "python3 -m http.server 4323 --directory _dist",
-    url: "http://127.0.0.1:4323/museum/",
+    command: `python3 -m http.server ${port} --directory _dist`,
+    url: `http://127.0.0.1:${port}/museum/`,
     reuseExistingServer: !process.env.CI,
     timeout: 30_000,
   },
