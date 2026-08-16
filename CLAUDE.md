@@ -90,8 +90,13 @@ decompiler output.
 
 ## Non-negotiable rules
 
-- Never modify `_originals/`. Delete only a cryptographically proven accidental
-  duplicate; preserve meaningful aliases even when payload bytes match.
+- Never modify the *contents* of `_originals/`: no repackaging, recompressing,
+  or editing archives, and no deletions except a cryptographically proven
+  accidental duplicate. Preserve meaningful aliases even when payload bytes
+  match. Filenames there are curatorial rather than as-distributed, and are
+  normalized to `<device>_<language>`; every build's previous name and its
+  payload `sha256` are recorded in `java/reconstruction/builds.toml`, which
+  remains the provenance authority since `_originals/` is Git-ignored.
 - Preserve provenance and unknown fields. Assign semantics only when bytecode,
   consumers, or cross-build evidence supports them.
 - Parsers must reject malformed/truncated input without panicking and be tested
