@@ -4,7 +4,6 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::env;
 use std::error::Error;
-use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -680,147 +679,12 @@ fn encode_audio(
     ])
 }
 
-fn level_map_svg(map: &stalker_scene::LevelMap) -> String {
-    const WIDTH: f32 = 960.0;
-    const HEIGHT: f32 = 720.0;
-    const LEFT: f32 = 40.0;
-    const TOP: f32 = 40.0;
-    const RIGHT: f32 = 40.0;
-    const BOTTOM: f32 = 90.0;
-    let span_x = (map.bounds.maximum[0] - map.bounds.minimum[0]).max(1.0);
-    let span_z = (map.bounds.maximum[2] - map.bounds.minimum[2]).max(1.0);
-    let scale = ((WIDTH - LEFT - RIGHT) / span_x).min((HEIGHT - TOP - BOTTOM) / span_z);
-    let drawing_width = span_x * scale;
-    let drawing_height = span_z * scale;
-    let offset_x = LEFT + (WIDTH - LEFT - RIGHT - drawing_width) * 0.5;
-    let offset_y = TOP + (HEIGHT - TOP - BOTTOM - drawing_height) * 0.5;
-    let project = |position: [f32; 3]| {
-        (
-            offset_x + (position[0] - map.bounds.minimum[0]) * scale,
-            offset_y + (map.bounds.maximum[2] - position[2]) * scale,
-        )
-    };
-    let mut svg = String::from(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 720" role="img" aria-labelledby="title desc"><title id="title">Recovered level map</title><desc id="desc">Top-down projection of room anchors, viewpoints, objects, lights, interactive records, and enemies.</desc><rect width="960" height="720" fill="#f8f8f5"/><g stroke-linecap="round" stroke-linejoin="round">"##,
-    );
-    for section in &map.sections {
-        for viewpoint in &section.viewpoints {
-            let Some(destination) = viewpoint
-                .destination_section_index
-                .and_then(|index| map.sections.get(index))
-            else {
-                continue;
-            };
-            let (x1, y1) = project(viewpoint.position);
-            let (x2, y2) = project(destination.anchor);
-            let _ = write!(
-                svg,
-                r##"<path d="M{x1:.2} {y1:.2} L{x2:.2} {y2:.2}" stroke="#7d8b8a" stroke-width="1" stroke-dasharray="4 4" opacity=".65"/>"##,
-            );
-        }
-    }
-    for section in &map.sections {
-        let (anchor_x, anchor_y) = project(section.anchor);
-        for path in &section.transition_paths {
-            let (x, y) = project(path.position);
-            let _ = write!(
-                svg,
-                r##"<circle cx="{x:.2}" cy="{y:.2}" r="2.2" fill="#247a8b"><title>section {} transition path</title></circle>"##,
-                section.index + 1,
-            );
-        }
-        for viewpoint in &section.viewpoints {
-            let (x, y) = project(viewpoint.position);
-            let destination = viewpoint
-                .destination_section_index
-                .map_or_else(|| "none".into(), |index| (index + 1).to_string());
-            let _ = write!(
-                svg,
-                r##"<rect x="{:.2}" y="{:.2}" width="6" height="6" fill="#136f8a" transform="rotate(45 {x:.2} {y:.2})"><title>section {} viewpoint; destination section {destination}</title></rect>"##,
-                x - 3.0,
-                y - 3.0,
-                section.index + 1,
-            );
-        }
-        for instance in &section.instances {
-            let (x, y) = project(instance.position);
-            let (color, radius, label) = match instance.kind {
-                stalker_scene::LevelInstanceKind::Scenery => ("#68716d", 1.8, "scenery"),
-                stalker_scene::LevelInstanceKind::Light => ("#d29d19", 3.0, "light"),
-                stalker_scene::LevelInstanceKind::OrientedProp => ("#8d6840", 2.4, "oriented prop"),
-                stalker_scene::LevelInstanceKind::Interactive => {
-                    ("#76528b", 3.2, "interactive object")
-                }
-            };
-            let object = instance.object_index.map_or_else(
-                || "none".into(),
-                |index| {
-                    map.object_registry
-                        .as_ref()
-                        .and_then(|registry| registry.definitions.get(usize::from(index)))
-                        .map_or_else(
-                            || index.to_string(),
-                            |definition| {
-                                let name = [&definition.model, &definition.texture]
-                                    .into_iter()
-                                    .find(|name| {
-                                        !name.is_empty() && *name != "none" && *name != "*"
-                                    })
-                                    .map_or("placeholder", String::as_str);
-                                format!("{index} ({name})")
-                            },
-                        )
-                },
-            );
-            let _ = write!(
-                svg,
-                r##"<circle cx="{x:.2}" cy="{y:.2}" r="{radius}" fill="{color}"><title>section {} {label}; object {object}</title></circle>"##,
-                section.index + 1,
-            );
-        }
-        for enemy in &section.enemies {
-            let (x, y) = project(enemy.position);
-            for alternate in enemy.alternate_positions {
-                let (alternate_x, alternate_y) = project(alternate);
-                let _ = write!(
-                    svg,
-                    r##"<path d="M{x:.2} {y:.2} L{alternate_x:.2} {alternate_y:.2}" stroke="#9d3c3c" stroke-width=".8" opacity=".45"/>"##,
-                );
-            }
-            let _ = write!(
-                svg,
-                r##"<path d="M{x:.2} {:.2} L{:.2} {:.2} L{:.2} {:.2} Z" fill="#a12d2d"><title>section {} enemy archetype {}</title></path>"##,
-                y - 4.0,
-                x - 3.8,
-                y + 3.0,
-                x + 3.8,
-                y + 3.0,
-                section.index + 1,
-                enemy.archetype,
-            );
-        }
-        let _ = write!(
-            svg,
-            r##"<circle cx="{anchor_x:.2}" cy="{anchor_y:.2}" r="5" fill="#182c3a" stroke="#fff" stroke-width="1.5"><title>section {} anchor</title></circle><text x="{:.2}" y="{:.2}" font-family="sans-serif" font-size="10" fill="#182c3a">{}</text>"##,
-            section.index + 1,
-            anchor_x + 7.0,
-            anchor_y - 7.0,
-            section.index + 1,
-        );
-    }
-    svg.push_str(
-        r##"</g><g font-family="sans-serif" font-size="12" fill="#303632"><text x="40" y="676">● section</text><text x="130" y="676" fill="#136f8a">◆ viewpoint</text><text x="240" y="676" fill="#68716d">● scenery</text><text x="340" y="676" fill="#8d6840">● prop</text><text x="420" y="676" fill="#d29d19">● light</text><text x="500" y="676" fill="#76528b">● interactive</text><text x="610" y="676" fill="#a12d2d">▲ enemy</text><text x="40" y="700" fill="#69716d">Recovered X/Z coordinates; dashed lines connect viewpoints to destination section anchors.</text></g></svg>"##,
-    );
-    svg
-}
-
 fn derive_assets(
     output: &Path,
     sha256: &str,
     kind: &str,
     data: &[u8],
     blob_path: &Path,
-    level_map: Option<&stalker_scene::LevelMap>,
 ) -> Result<Vec<DerivedAsset>> {
     match kind {
         "image/png" => Ok(Vec::new()),
@@ -877,33 +741,6 @@ fn derive_assets(
                     )
                 })
                 .collect()
-        }
-        "custom/level" => {
-            let map = level_map.ok_or("level export is missing its same-build object registry")?;
-            let svg = level_map_svg(map);
-            let mut preview = derivative(
-                output,
-                sha256,
-                "map-preview.svg",
-                "Recovered top-down level map".into(),
-                "image/svg+xml",
-                svg.as_bytes(),
-            )?;
-            preview.width = Some(960);
-            preview.height = Some(720);
-            let mut map_json = serde_json::to_vec_pretty(&map)?;
-            map_json.push(b'\n');
-            Ok(vec![
-                preview,
-                derivative(
-                    output,
-                    sha256,
-                    "map-v1.json",
-                    "Normalized LevelMapV1".into(),
-                    "application/vnd.stalker.map+json",
-                    &map_json,
-                )?,
-            ])
         }
         "custom/z1" => {
             let scene = stalker_scene::from_z1(data)?;
@@ -2344,169 +2181,7 @@ fn level_placement_assets(
     }
     let mut assets = Vec::with_capacity(sets.len());
     for set in sets {
-        let graph = map.placement_graph(set.runtime_profile)?;
-        let sections = graph
-            .sections
-            .into_iter()
-            .map(|section| {
-                let source_section = map.sections.get(section.index).ok_or_else(|| {
-                    format!(
-                        "{} placement section {} is absent from its source map",
-                        level_sha256, section.index
-                    )
-                })?;
-                let instances = section
-                    .instances
-                    .into_iter()
-                    .map(|instance| {
-                        let object = set
-                            .objects
-                            .get(usize::from(instance.object_index))
-                            .ok_or_else(|| {
-                                format!(
-                                    "{} placement object {} is absent from {}",
-                                    level_sha256, instance.object_index, set.id
-                                )
-                            })?;
-                        if object.model.name != instance.model
-                            || object.texture.name != instance.texture
-                        {
-                            return Err(format!(
-                                "{} placement object {} disagrees with build-bound registry {}",
-                                level_sha256, instance.object_index, set.id
-                            )
-                            .into());
-                        }
-                        Ok(BuildBoundLevelInstance {
-                            kind: instance.kind,
-                            kind_index: instance.kind_index,
-                            object_index: instance.object_index,
-                            object_type: instance.object_type,
-                            subtype: instance.subtype,
-                            model: object.model.clone(),
-                            texture: object.texture.clone(),
-                            material_textures: object.material_textures.clone(),
-                            source_user_ids: if set.runtime_profile
-                                == stalker_scene::LevelRuntimeProfile::M3g
-                                && instance.object_type == 3
-                            {
-                                vec![u32::try_from(instance.flags).map_err(|_| {
-                                    format!(
-                                        "{} M3G mesh object {} has negative user ID {}",
-                                        level_sha256, instance.object_index, instance.flags
-                                    )
-                                })?]
-                            } else {
-                                Vec::new()
-                            },
-                            texture_override_user_ids: Vec::new(),
-                            render_mode: instance.render_mode,
-                            flags: instance.flags,
-                            registry_scale: instance.registry_scale,
-                            sprite: instance.sprite,
-                            animation_time_ms: 0.0,
-                            character_components: object.character_components.clone(),
-                            transform: instance.transform,
-                            unresolved_reason: instance.unresolved_reason,
-                        })
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                let enemies = source_section
-                    .enemies
-                    .iter()
-                    .enumerate()
-                    .map(|(index, enemy)| {
-                        let resources = set
-                            .enemy_archetypes
-                            .iter()
-                            .find(|resources| resources.archetype == enemy.archetype)
-                            .ok_or_else(|| {
-                                format!(
-                                    "{} section {} enemy {} has unsupported archetype {}",
-                                    level_sha256, section.index, index, enemy.archetype
-                                )
-                            })?;
-                        Ok(BuildBoundLevelEnemy {
-                            index,
-                            archetype: enemy.archetype,
-                            viewpoint_index: enemy.viewpoint_index,
-                            direction_flags: enemy.direction_flags,
-                            transform: enemy.placement_transform(set.runtime_profile),
-                            components: resources.components.clone(),
-                        })
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                Ok(BuildBoundLevelPlacementSection {
-                    index: section.index,
-                    ambient_light_color: source_section.ambient_light_color,
-                    ambient_light_intensity: source_section.ambient_light_intensity,
-                    background_color: source_section.background_color,
-                    viewpoints: source_section
-                        .viewpoints
-                        .iter()
-                        .enumerate()
-                        .map(|(viewpoint_index, viewpoint)| {
-                            let camera = source_section
-                                .viewpoint_camera_pose(set.runtime_profile, viewpoint_index)
-                                .expect("enumerated viewpoint must have a camera pose");
-                            BuildBoundLevelViewpoint {
-                                index: viewpoint_index,
-                                position: viewpoint.position,
-                                camera,
-                                destination_section_index: viewpoint.destination_section_index,
-                                destination_viewpoint_index: viewpoint.destination_viewpoint_index,
-                                yaw_limits_degrees: viewpoint.yaw_limits_degrees,
-                                transition_kind: viewpoint.transition_kind,
-                                transition_index: viewpoint.transition_index,
-                            }
-                        })
-                        .collect(),
-                    navigation: source_section
-                        .viewpoints
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(viewpoint_index, viewpoint)| {
-                            viewpoint.destination_section_index.map(|destination| {
-                                BuildBoundLevelNavigation {
-                                    kind: BuildBoundLevelNavigationKind::Viewpoint,
-                                    source_viewpoint_index: Some(viewpoint_index),
-                                    destination_section_index: destination,
-                                    destination_viewpoint_index: viewpoint
-                                        .destination_viewpoint_index,
-                                    transition_kind: viewpoint.transition_kind,
-                                    transition_index: viewpoint.transition_index,
-                                }
-                            })
-                        })
-                        .chain(source_section.link.and_then(|link| {
-                            link.section_index
-                                .map(|destination| BuildBoundLevelNavigation {
-                                    kind: BuildBoundLevelNavigationKind::SectionLink,
-                                    source_viewpoint_index: None,
-                                    destination_section_index: destination,
-                                    destination_viewpoint_index: None,
-                                    transition_kind: link.raw_kind,
-                                    transition_index: None,
-                                })
-                        }))
-                        .collect(),
-                    instances,
-                    enemies,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let manifest = BuildBoundLevelPlacementManifest {
-            format: "stalker-build-bound-level-placement-v5",
-            version: 5,
-            level_sha256: level_sha256.to_owned(),
-            object_set_id: set.id.clone(),
-            runtime_profile: set.runtime_profile,
-            registry_sha256: set.registry_sha256.clone(),
-            archives: set.archives.clone(),
-            initial_section_index: map.initial_section_index,
-            initial_viewpoint_index: map.initial_viewpoint_index,
-            sections,
-        };
+        let manifest = level_placement_manifest(level_sha256, map, set)?;
         let mut json = serde_json::to_vec_pretty(&manifest)?;
         json.push(b'\n');
         let filename = format!("placement-{}-v5.json", set.id);
@@ -2525,6 +2200,335 @@ fn level_placement_assets(
         assets.push(asset);
     }
     Ok(assets)
+}
+
+/// The build-bound placement graph for one object set.
+///
+/// Split out of [`level_placement_assets`] so the whole-level preview can
+/// assemble the *same* manifest the museum viewer consumes rather than a
+/// parallel description of the level.
+fn level_placement_manifest(
+    level_sha256: &str,
+    map: &stalker_scene::LevelMap,
+    set: &LevelObjectSet,
+) -> Result<BuildBoundLevelPlacementManifest> {
+    let graph = map.placement_graph(set.runtime_profile)?;
+    let sections = graph
+        .sections
+        .into_iter()
+        .map(|section| {
+            let source_section = map.sections.get(section.index).ok_or_else(|| {
+                format!(
+                    "{} placement section {} is absent from its source map",
+                    level_sha256, section.index
+                )
+            })?;
+            let instances = section
+                .instances
+                .into_iter()
+                .map(|instance| {
+                    let object = set
+                        .objects
+                        .get(usize::from(instance.object_index))
+                        .ok_or_else(|| {
+                            format!(
+                                "{} placement object {} is absent from {}",
+                                level_sha256, instance.object_index, set.id
+                            )
+                        })?;
+                    if object.model.name != instance.model
+                        || object.texture.name != instance.texture
+                    {
+                        return Err(format!(
+                            "{} placement object {} disagrees with build-bound registry {}",
+                            level_sha256, instance.object_index, set.id
+                        )
+                        .into());
+                    }
+                    Ok(BuildBoundLevelInstance {
+                        kind: instance.kind,
+                        kind_index: instance.kind_index,
+                        object_index: instance.object_index,
+                        object_type: instance.object_type,
+                        subtype: instance.subtype,
+                        model: object.model.clone(),
+                        texture: object.texture.clone(),
+                        material_textures: object.material_textures.clone(),
+                        source_user_ids: if set.runtime_profile
+                            == stalker_scene::LevelRuntimeProfile::M3g
+                            && instance.object_type == 3
+                        {
+                            vec![u32::try_from(instance.flags).map_err(|_| {
+                                format!(
+                                    "{} M3G mesh object {} has negative user ID {}",
+                                    level_sha256, instance.object_index, instance.flags
+                                )
+                            })?]
+                        } else {
+                            Vec::new()
+                        },
+                        texture_override_user_ids: Vec::new(),
+                        render_mode: instance.render_mode,
+                        flags: instance.flags,
+                        registry_scale: instance.registry_scale,
+                        sprite: instance.sprite,
+                        animation_time_ms: 0.0,
+                        character_components: object.character_components.clone(),
+                        transform: instance.transform,
+                        unresolved_reason: instance.unresolved_reason,
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let enemies = source_section
+                .enemies
+                .iter()
+                .enumerate()
+                .map(|(index, enemy)| {
+                    let resources = set
+                        .enemy_archetypes
+                        .iter()
+                        .find(|resources| resources.archetype == enemy.archetype)
+                        .ok_or_else(|| {
+                            format!(
+                                "{} section {} enemy {} has unsupported archetype {}",
+                                level_sha256, section.index, index, enemy.archetype
+                            )
+                        })?;
+                    Ok(BuildBoundLevelEnemy {
+                        index,
+                        archetype: enemy.archetype,
+                        viewpoint_index: enemy.viewpoint_index,
+                        direction_flags: enemy.direction_flags,
+                        transform: enemy.placement_transform(set.runtime_profile),
+                        components: resources.components.clone(),
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Ok(BuildBoundLevelPlacementSection {
+                index: section.index,
+                ambient_light_color: source_section.ambient_light_color,
+                ambient_light_intensity: source_section.ambient_light_intensity,
+                background_color: source_section.background_color,
+                viewpoints: source_section
+                    .viewpoints
+                    .iter()
+                    .enumerate()
+                    .map(|(viewpoint_index, viewpoint)| {
+                        let camera = source_section
+                            .viewpoint_camera_pose(set.runtime_profile, viewpoint_index)
+                            .expect("enumerated viewpoint must have a camera pose");
+                        BuildBoundLevelViewpoint {
+                            index: viewpoint_index,
+                            position: viewpoint.position,
+                            camera,
+                            destination_section_index: viewpoint.destination_section_index,
+                            destination_viewpoint_index: viewpoint.destination_viewpoint_index,
+                            yaw_limits_degrees: viewpoint.yaw_limits_degrees,
+                            transition_kind: viewpoint.transition_kind,
+                            transition_index: viewpoint.transition_index,
+                        }
+                    })
+                    .collect(),
+                navigation: source_section
+                    .viewpoints
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(viewpoint_index, viewpoint)| {
+                        viewpoint.destination_section_index.map(|destination| {
+                            BuildBoundLevelNavigation {
+                                kind: BuildBoundLevelNavigationKind::Viewpoint,
+                                source_viewpoint_index: Some(viewpoint_index),
+                                destination_section_index: destination,
+                                destination_viewpoint_index: viewpoint.destination_viewpoint_index,
+                                transition_kind: viewpoint.transition_kind,
+                                transition_index: viewpoint.transition_index,
+                            }
+                        })
+                    })
+                    .chain(source_section.link.and_then(|link| {
+                        link.section_index
+                            .map(|destination| BuildBoundLevelNavigation {
+                                kind: BuildBoundLevelNavigationKind::SectionLink,
+                                source_viewpoint_index: None,
+                                destination_section_index: destination,
+                                destination_viewpoint_index: None,
+                                transition_kind: link.raw_kind,
+                                transition_index: None,
+                            })
+                    }))
+                    .collect(),
+                instances,
+                enemies,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(BuildBoundLevelPlacementManifest {
+        format: "stalker-build-bound-level-placement-v5",
+        version: 5,
+        level_sha256: level_sha256.to_owned(),
+        object_set_id: set.id.clone(),
+        runtime_profile: set.runtime_profile,
+        registry_sha256: set.registry_sha256.clone(),
+        archives: set.archives.clone(),
+        initial_section_index: map.initial_section_index,
+        initial_viewpoint_index: map.initial_viewpoint_index,
+        sections,
+    })
+}
+
+/// The exhibit-card preview of a level: the *whole* level, rendered.
+///
+/// A level exhibit opens in whole-level scope, so its card must show the same
+/// thing the visitor lands in rather than a top-down diagram of it. The
+/// manifest fed to the composer here is byte-for-byte the one the museum
+/// viewer fetches, and the composer is the same `assemble_level_scene` the
+/// browser runs, so the card cannot drift from the exhibit: if the assembly
+/// changes, both move together.
+///
+/// Textures come from `load_catalog_scene`, which resolves each model's own
+/// material texture names against the same build -- the resolution the site
+/// export had been missing for `custom/z1`.
+fn level_snapshot_assets(
+    database: &Path,
+    output: &Path,
+    level_sha256: &str,
+    map: &stalker_scene::LevelMap,
+    sets: &[LevelObjectSet],
+) -> Result<Vec<DerivedAsset>> {
+    use stalker_scene::compose::{LevelModelAsset, LevelPlacementManifest, LevelPlacementResource};
+
+    // One preview per level, from the first object set, matching the set the
+    // exhibit selects by default.
+    let Some(set) = sets.first() else {
+        return Ok(Vec::new());
+    };
+    let Some(archive) = set.archives.first() else {
+        return Ok(Vec::new());
+    };
+    let manifest = level_placement_manifest(level_sha256, map, set)?;
+    let manifest: LevelPlacementManifest = serde_json::from_slice(&serde_json::to_vec(&manifest)?)?;
+
+    // Every distinct (model, texture-override) pair the level places, in the
+    // same key shape `assemble_level_scene` looks assets up by.
+    let mut wanted: Vec<(LevelPlacementResource, Option<LevelPlacementResource>)> = Vec::new();
+    let mut sprite_hashes: Vec<LevelPlacementResource> = Vec::new();
+    for section in &manifest.sections {
+        for instance in &section.instances {
+            if instance.sprite.is_some() {
+                sprite_hashes.push(instance.texture.clone());
+                continue;
+            }
+            if instance.transform.is_none() {
+                continue;
+            }
+            if instance.character_components.is_empty() {
+                wanted.push((instance.model.clone(), Some(instance.texture.clone())));
+            } else {
+                for component in &instance.character_components {
+                    if component.initially_visible {
+                        wanted.push((component.model.clone(), component.texture_override.clone()));
+                    }
+                }
+            }
+        }
+        for enemy in &section.enemies {
+            for component in &enemy.components {
+                if component.initially_visible {
+                    wanted.push((component.model.clone(), component.texture_override.clone()));
+                }
+            }
+        }
+    }
+
+    let mut assets: HashMap<(String, String), LevelModelAsset<stalker_render::Texture>> =
+        HashMap::new();
+    for (model, texture_override) in wanted {
+        let Some(model_key) = model.sha256.clone() else {
+            continue;
+        };
+        let texture_key = texture_override
+            .as_ref()
+            .and_then(|texture| texture.sha256.clone())
+            .unwrap_or_default();
+        if assets.contains_key(&(model_key.clone(), texture_key.clone())) {
+            continue;
+        }
+        // A placement can name a resource this build does not package, or one
+        // whose kind the CPU renderer does not load. The museum simply skips
+        // such an instance, so the preview must too rather than fail the
+        // whole export.
+        let Ok(loaded) = stalker_render::load_catalog_scene(database, &model_key, archive) else {
+            continue;
+        };
+        let texture_override_image = if texture_key.is_empty() {
+            None
+        } else {
+            catalog_blob(database, &texture_key)
+                .ok()
+                .and_then(|bytes| stalker_render::Texture::decode(&bytes).ok())
+        };
+        assets.insert(
+            (model_key, texture_key),
+            LevelModelAsset {
+                scene: std::rc::Rc::new(loaded.scene),
+                texture_override_image,
+                material_texture_images: loaded.textures,
+            },
+        );
+    }
+
+    let mut sprite_textures = HashMap::new();
+    for sprite in sprite_hashes {
+        let Some(key) = sprite.sha256 else {
+            continue;
+        };
+        if sprite_textures.contains_key(&key) {
+            continue;
+        }
+        let Ok(bytes) = catalog_blob(database, &key) else {
+            continue;
+        };
+        let Ok(texture) = stalker_render::Texture::decode(&bytes) else {
+            continue;
+        };
+        sprite_textures.insert(key, texture);
+    }
+
+    let assembled =
+        stalker_scene::compose::assemble_level_scene(&manifest, &assets, &sprite_textures)?;
+    let mut scene = assembled.scene;
+
+    // Drop the sky meshes, exactly as `RenderScope::Level` does. They are
+    // room-enclosing boxes, so in a whole-level view every room's sky would
+    // wrap its neighbours and the preview would be a stack of coloured
+    // crates. Only primitives are removed -- materials keep their indices, so
+    // `texture_images` stays slot-aligned -- and the bounds are re-derived so
+    // the framing fits the geometry that is actually left.
+    scene.primitives = scene
+        .primitives
+        .into_iter()
+        .zip(assembled.sky_primitives)
+        .filter(|(_, is_sky)| !is_sky)
+        .map(|(primitive, _)| primitive)
+        .collect();
+    if scene.primitives.is_empty() {
+        return Ok(Vec::new());
+    }
+    scene.bounds = stalker_scene::primitive_bounds(&scene.primitives, scene.skeleton.as_ref())?;
+
+    let snapshot = stalker_render::render(
+        &scene,
+        &assembled.texture_images,
+        stalker_render::SnapshotOptions::museum_preview(),
+    )?;
+    Ok(vec![derivative(
+        output,
+        level_sha256,
+        "snapshot-level.png",
+        format!("Whole recovered level · {} · {archive}", set.id),
+        "image/png",
+        &snapshot.png_bytes()?,
+    )?])
 }
 
 /// The deterministic preview of the shared character model, composed rather
@@ -2864,14 +2868,7 @@ fn export(arguments: Arguments) -> Result<()> {
         let (blob_url, mut derivatives) = if arguments.profile == ExportProfile::Full {
             fs::create_dir_all(blob_path.parent().expect("blob parent"))?;
             fs::write(&blob_path, &data)?;
-            let derivatives = derive_assets(
-                &arguments.output,
-                &sha256,
-                &kind,
-                &data,
-                &blob_path,
-                level_map.as_ref(),
-            )?;
+            let derivatives = derive_assets(&arguments.output, &sha256, &kind, &data, &blob_path)?;
             (Some(format!("generated/{blob_relative}")), derivatives)
         } else {
             (None, Vec::new())
@@ -2883,6 +2880,15 @@ fn export(arguments: Arguments) -> Result<()> {
                     &sha256,
                     map,
                     &mut level_object_sets,
+                )?);
+                // The card preview is the whole level, so it must be built
+                // from the manifests written just above.
+                derivatives.extend(level_snapshot_assets(
+                    &arguments.database,
+                    &arguments.output,
+                    &sha256,
+                    map,
+                    &level_object_sets,
                 )?);
             }
         }

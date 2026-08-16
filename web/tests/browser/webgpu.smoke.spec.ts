@@ -647,7 +647,12 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
 
 test("WebGPU whole-level scope on the public level page keeps flight seamless", async ({ page, browserErrors: _browserErrors }, testInfo) => {
   test.setTimeout(120_000);
-  const { stage } = await openLevel(page, twoRoomLevel);
+  // A level now opens in whole-level scope, so this test opens the section
+  // view explicitly: what it checks is the *transition* -- that entering
+  // whole-level scope does not snap the fly camera, and that it draws more
+  // than the same vantage in section scope -- which needs section scope as
+  // its starting point.
+  const { stage } = await openLevel(page, twoRoomLevel, "objects=set-0&scope=section&test=1");
   const toggle = stage.locator("[data-level-scope]");
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   expect(await stage.getAttribute("data-render-scope")).toBe("section");

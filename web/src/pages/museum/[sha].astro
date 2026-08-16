@@ -598,7 +598,6 @@ const characterCycleMs = characterSkinSets[0]?.movement_cycle_ms ?? 0;
         }
         const updateSectionUrl = (sectionIndex, viewpointIndex) => {
           const url = new URL(window.location.href);
-          url.searchParams.set("view", "3d");
           url.searchParams.set("objects", setSelector.value);
           url.searchParams.set("section", String(sectionIndex));
           if (Number.isInteger(viewpointIndex)) url.searchParams.set("viewpoint", String(viewpointIndex));
