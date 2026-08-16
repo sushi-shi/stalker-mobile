@@ -73,9 +73,13 @@ const { src, alt, naturalWidth, naturalHeight } = Astro.props;
     // The page fills the outline layer once it knows which build's sprite table
     // applies; the control only appears when there is something to outline.
     if (crops && cropsToggle) {
-      new MutationObserver(() => {
+      const syncCropsControl = () => {
         cropsToggle.hidden = crops.childElementCount === 0;
-      }).observe(crops, { childList: true });
+      };
+      // The page's inline script may have filled the layer already, or may
+      // still be resolving which build applies, so check both.
+      syncCropsControl();
+      new MutationObserver(syncCropsControl).observe(crops, { childList: true });
     }
     viewer.addEventListener("click", (event) => {
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-action]");

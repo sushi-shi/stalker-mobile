@@ -14,6 +14,10 @@ const tinyPng = "1b4514ce5ac6902005648c3c4f2224657028b34c127005ea5bef119fac27118
 const uazK750 = "0584ffd3b272773097d240d20c86ee32de1ed3be4e3aa441105e8998690ad62d";
 const uazK500 = "9d5e3311a633848651199ee77671d64e2a09505522545d1243a6acc86471be7b";
 const twoRoomLevel = "b0ad2a3f56dc9c62d8491716822784e10b1f80181473b3b7e3a5100915fdf7b3";
+// The 2D editions' character sheets: seven subjects repeated at several
+// uniform scales, which is what their `d` sprite tables lay out.
+const characterSheet = "3d9a8c77ec73e152793d7fbe909239ddf38c7166b63f15630868ae0218152fc4";
+const lowEndCharacterSheet = "56e812cf588e3425d4055ef008c804c6ca58bc9789c558470a3e723e0094aee9";
 // One Mascot model name, both of its payloads: 256x256 atlas (K750 builds) and
 // 196x196 atlas (the other seven Sony Ericsson builds).
 const woodTableK750 = "26fc4d5e072553ca432a8a98e6edefd715888018e8283f8bbbb965aad65a6007";
@@ -72,6 +76,55 @@ test("resource-kind tallies count what the build lens is showing", async ({ page
   await page.locator("[data-museum-index-build]").selectOption("");
   await expect(heading("audio/midi")).toHaveText("21");
   await expect(indexEntry("model/mascot-mbac")).toBeVisible();
+});
+
+test("a build with no 3D payload is presented as the 2D sprite edition", async ({ page, browserErrors: _browserErrors }) => {
+  await page.goto("/museum/", { waitUntil: "networkidle" });
+  const lede = page.locator("[data-museum-build-lede]");
+  await expect(lede).toBeHidden();
+
+  const selector = page.locator("[data-museum-index-build]");
+  await selector.selectOption("motorola-e398_en.jar");
+  await expect(lede).toBeVisible();
+  await expect(lede).toContainText("custom-general lineage");
+  await expect(lede).toContainText("2D sprite edition");
+  await expect(lede).toContainText("33 images");
+  await expect(lede).toContainText("1 data pack");
+  // The empty 3D shelves stay hidden; nothing about the build reads as broken.
+  await expect(page.locator("#type-model-m3g")).toBeHidden();
+  await expect(page.locator("#built-maps")).toBeHidden();
+
+  // A build that does carry 3D payloads gets a plain inventory instead.
+  await selector.selectOption("nokia-n70_ru.jar");
+  await expect(lede).toContainText("m3g lineage");
+  await expect(lede).not.toContainText("2D sprite edition");
+});
+
+test("the build's sprite table identifies an anonymous image", async ({ page, browserErrors: _browserErrors }) => {
+  // The same payload is `i5.png` in lg-m4410 and `i13.png` in motorola-e398,
+  // which is exactly why the identification has to follow the build lens.
+  await page.goto(`/museum/${characterSheet}/?build=lg-m4410_en.jar`, { waitUntil: "networkidle" });
+  const summary = page.locator("[data-sprite-atlas-summary]");
+  await expect(summary).toContainText("image slot 5");
+  await expect(summary).toContainText("sprite sheet");
+  await expect(summary).toContainText("28 crops");
+  await expect(summary).toContainText("4 scale tiers of 7 crops");
+  const outlines = page.locator("[data-texture-crops] span");
+  await expect(outlines).toHaveCount(28);
+  await expect(page.locator("[data-texture-crops]")).toBeHidden();
+  await page.locator("[data-texture-crops-toggle]").click();
+  await expect(page.locator("[data-texture-crops]")).toBeVisible();
+
+  await page.goto(`/museum/${characterSheet}/?build=motorola-e398_en.jar`, { waitUntil: "networkidle" });
+  await expect(summary).toContainText("image slot 13");
+  await expect(summary).toContainText("4 scale tiers of 7 crops");
+
+  // The low-end sheet is the same idea at three scales of seven subjects.
+  await page.goto(`/museum/${lowEndCharacterSheet}/?build=lg-c1100_ru.jar`, { waitUntil: "networkidle" });
+  await expect(summary).toContainText("image slot 16");
+  await expect(summary).toContainText("21 crops");
+  await expect(summary).toContainText("3 scale tiers of 7 crops");
+  await expect(page.locator("[data-texture-crops] span")).toHaveCount(21);
 });
 
 test("museum lists every recovered map and restores its browsing position", async ({ page, browserErrors: _browserErrors }) => {

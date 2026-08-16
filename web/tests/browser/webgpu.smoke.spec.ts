@@ -64,6 +64,104 @@ test("WebGPU renders the opaque WoodTable depth canary", async ({ page, browserE
   await canvas.screenshot({ path: testInfo.outputPath("wood-table-webgpu.png") });
 });
 
+// The shared character model, whose payload every M3G build carries.
+const characterModel = "642315ad490375c0db7cce99069e75b66cc2b016185296eed14f15cac3940c06";
+
+const openCharacter = async (page: Page, build: string) => {
+  await page.goto(`/museum/${characterModel}/?build=${build}&test=1`, { waitUntil: "networkidle" });
+  const host = page.locator("[data-rust-viewer]");
+  await expect
+    .poll(async () => {
+      if (await host.getAttribute("data-viewer-error")) return "error";
+      return await host.getAttribute("data-viewer-ready") === "true" ? "ready" : "pending";
+    }, { timeout: 30_000 })
+    .toBe("ready");
+  await page.evaluate(() => {
+    const viewer = (window as unknown as Record<string, any>).__stalkerMuseumViewer;
+    viewer.set_animation_playing(false);
+  });
+  return host;
+};
+
+const characterFrame = async (page: Page, stance: number, cycleMs: number) => {
+  await page.evaluate((requested) => {
+    const viewer = (window as unknown as Record<string, any>).__stalkerMuseumViewer;
+    viewer.set_character_stance(requested.stance);
+    viewer.set_animation_time_ms(requested.cycleMs);
+  }, { stance, cycleMs });
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  }));
+  const pose = await page.evaluate(() => {
+    const viewer = (window as unknown as Record<string, any>).__stalkerMuseumViewer;
+    return {
+      pose: viewer.character_pose_time_ms(),
+      clock: viewer.animation_time_ms(),
+      archetype: viewer.character_archetype(),
+    };
+  });
+  const capture = await captureViewer(page, "__stalkerMuseumViewer", 160, 200);
+  return { ...pose, png: capture.png, foreground: capture.foregroundPixels };
+};
+
+test("WebGPU composes the character exhibit as one enemy group on the stance cycle", async ({ page, browserErrors: _browserErrors }, testInfo) => {
+  const host = await openCharacter(page, "nokia-n70_ru.jar");
+  const factions = host.locator("[data-character-faction] option");
+  // This build packages all four faction skins, so the lens offers four.
+  await expect(factions).toHaveCount(4);
+  await expect(host.locator("[data-character-weapon] option")).toHaveCount(3);
+  await expect(host.locator("[data-character-stance] option")).toHaveCount(5);
+
+  // The recovered cycle ramps to the window end over its first 250 ms and then
+  // holds there through the middle of the 2,000 ms cycle.
+  const enter = await characterFrame(page, 3, 0);
+  const held = await characterFrame(page, 3, 250);
+  const middle = await characterFrame(page, 3, 1_000);
+  expect(enter.pose).toBe(1_200);
+  expect(held.pose).toBe(1_400);
+  expect(middle.pose).toBe(1_400);
+  expect(held.png).toBe(middle.png);
+  expect(enter.png).not.toBe(held.png);
+  // The exhibit's timeline is the movement cycle, never the authored clip.
+  expect(middle.clock).toBe(1_000);
+  expect(enter.foreground).toBeGreaterThan(0);
+
+  // Another stance is a different window of the same clip.
+  const otherStance = await characterFrame(page, 1, 1_000);
+  expect(otherStance.pose).toBe(1_100);
+  expect(otherStance.png).not.toBe(middle.png);
+  savePng(testInfo.outputPath("character-bandit-stance3.png"), middle.png);
+
+  // Switching faction rebinds the body skin, so the same pose renders
+  // differently while the composed group stays the same size.
+  const bandit = middle;
+  await page.selectOption("[data-character-faction]", "soldier");
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as Record<string, any>).__stalkerMuseumViewer.character_archetype()))
+    .toBe(10);
+  const soldier = await characterFrame(page, 3, 1_000);
+  expect(soldier.pose).toBe(bandit.pose);
+  expect(soldier.png).not.toBe(bandit.png);
+  savePng(testInfo.outputPath("character-soldier-stance3.png"), soldier.png);
+
+  // A different weapon mesh is a different silhouette at the same pose.
+  await page.selectOption("[data-character-weapon]", "24");
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as Record<string, any>).__stalkerMuseumViewer.character_archetype()))
+    .toBe(12);
+  const otherWeapon = await characterFrame(page, 3, 1_000);
+  expect(otherWeapon.png).not.toBe(soldier.png);
+});
+
+test("WebGPU character exhibit follows the build's enemy-skin tier", async ({ page, browserErrors: _browserErrors }) => {
+  // Twelve of the twenty M3G builds package `pstalker.png` alone and draw
+  // every enemy with it, so their lens must offer one skin, not four.
+  const host = await openCharacter(page, "nokia-6111_ru.jar");
+  await expect(host.locator("[data-character-faction] option")).toHaveCount(1);
+  await expect(host.locator("[data-character-faction] option")).toHaveText(/pstalker\.png/);
+  await expect(page.locator("[data-character-tier]")).toHaveText(/single-skin tier/);
+});
+
 // The play page's engine-state hook: the same public GameSnapshot the
 // engine's native tests consume, read through the ModernGame handle.
 const playGameplay = (page: Page) =>
