@@ -2994,7 +2994,9 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "stalker-engine",
  "stalker-formats",
+ "stalker-present",
  "stalker-render",
  "stalker-scene",
 ]

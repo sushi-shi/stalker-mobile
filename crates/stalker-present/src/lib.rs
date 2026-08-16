@@ -20,8 +20,10 @@ pub use camera::{
     FLY_POINTER_RADII_PER_SECOND,
 };
 pub use level::{
-    level_inspection_runtime, level_inspection_sections, level_render_bundle, world_render_bundle,
-    LevelBundleError, LevelRenderAsset, LevelRenderBundle,
+    enemy_body_texture_name, enemy_weapon_slot, enemy_weapon_user_id, level_inspection_runtime,
+    level_inspection_sections, level_render_bundle, weapon_slot_name, world_render_bundle,
+    LevelBundleError, LevelRenderAsset, LevelRenderBundle, CHARACTER_BODY_USER_IDS,
+    ENEMY_ARCHETYPE_COUNT,
 };
 
 use serde::{Deserialize, Serialize};
@@ -135,7 +137,13 @@ pub struct EnemyFrame {
 
 /// `stanceAnimationWindow(byte)`: the recovered per-stance animation window
 /// of the shared `pers.m3g` timeline.
-fn stance_animation_window(stance: i8) -> (i32, i32) {
+///
+/// The five windows are 200 ms slices of a 2,800 ms authored clip, so the
+/// window bounds and the movement cycle they are stretched over
+/// ([`stalker_engine::ENEMY_MOVEMENT_CYCLE_MILLIS`]) are deliberately
+/// different numbers. `EnemyStance.NONE` (`-1`) and any unrecovered value
+/// collapse to `(0, 0)`, matching the original's default arm.
+pub fn stance_animation_window(stance: i8) -> (i32, i32) {
     match stance {
         0 => (300, 500),
         1 => (900, 1100),
@@ -144,6 +152,38 @@ fn stance_animation_window(stance: i8) -> (i32, i32) {
         4 => (600, 800),
         _ => (0, 0),
     }
+}
+
+/// `animateEnemyMovement`'s pose clock for one stance: the stance window of
+/// [`stance_animation_window`] interpolated across a movement cycle.
+///
+/// `elapsed_ms` is how far into the cycle the enemy is, `cycle_millis` the
+/// cycle length the original reads from its own field
+/// ([`stalker_engine::ENEMY_MOVEMENT_CYCLE_MILLIS`] in the recovered game).
+/// The recovered shape is a ramp from the window start to its end over
+/// `cycle/2 - 750` ms, a hold at the window end across the middle 1,500 ms,
+/// and the mirrored ramp back. Both the live enemy clock and the museum's
+/// character exhibit read the cycle through this one owner.
+pub fn stance_cycle_pose_time_ms(stance: i8, elapsed_ms: i32, cycle_millis: i32) -> f32 {
+    let (start, end) = stance_animation_window(stance);
+    if stance < 0 {
+        // Between stances the original leaves the last animated frame, which
+        // the retreat interpolation ends at the window start.
+        return start as f32;
+    }
+    let half = cycle_millis / 2;
+    if elapsed_ms > half - 750 && elapsed_ms < half + 750 {
+        return end as f32;
+    }
+    let span = half - 750;
+    if span <= 0 || elapsed_ms > cycle_millis {
+        return start as f32;
+    }
+    if elapsed_ms <= span {
+        return (start + (end - start) * elapsed_ms.max(0) / span) as f32;
+    }
+    let remaining = cycle_millis - elapsed_ms;
+    (start + (end - start) * remaining.max(0) / span) as f32
 }
 
 /// The recovered pose clock of one enemy, derived statelessly from the
@@ -180,12 +220,6 @@ fn enemy_pose_time_ms(gameplay: &stalker_engine::GameplayState, index: usize) ->
             .clamp(0, 500);
         return (start + (end - start) * elapsed / 500) as f32;
     }
-    let (start, end) = stance_animation_window(stance);
-    if stance < 0 {
-        // Between stances the original leaves the last animated frame, which
-        // the retreat interpolation ends at the window start.
-        return start as f32;
-    }
     let cycle = gameplay.enemies.movement_cycle_millis;
     let elapsed = cycle
         - (gameplay
@@ -195,19 +229,7 @@ fn enemy_pose_time_ms(gameplay: &stalker_engine::GameplayState, index: usize) ->
             .copied()
             .unwrap_or(0)
             - now);
-    let half = cycle / 2;
-    if elapsed > half - 750 && elapsed < half + 750 {
-        return end as f32;
-    }
-    let span = half - 750;
-    if span <= 0 || elapsed > cycle {
-        return start as f32;
-    }
-    if elapsed <= span {
-        return (start + (end - start) * elapsed.max(0) / span) as f32;
-    }
-    let remaining = cycle - elapsed;
-    (start + (end - start) * remaining.max(0) / span) as f32
+    stance_cycle_pose_time_ms(stance, elapsed, cycle)
 }
 
 /// `applyCameraBob()`'s pitch offset: the phase is `simulationTimeMillis &
@@ -838,5 +860,73 @@ mod tests {
         assert_eq!(camera.pose.pitch_degrees, 89.0);
         assert!(camera.pose.position[1] > 0.0);
         assert_ne!(camera.pose.position[2], 0.0);
+    }
+
+    #[test]
+    fn stance_cycle_ramps_to_the_window_end_holds_and_returns() {
+        let cycle = ENEMY_MOVEMENT_CYCLE_MILLIS;
+        for stance in 0..5_i8 {
+            let (start, end) = stance_animation_window(stance);
+            // Every recovered window is a 200 ms slice of the 2,800 ms clip,
+            // which is why the cycle and the clip are different numbers.
+            assert_eq!(end - start, 200, "stance {stance}");
+            assert_eq!(
+                stance_cycle_pose_time_ms(stance, 0, cycle),
+                start as f32,
+                "stance {stance} enters at the window start"
+            );
+            // The ramp is `cycle / 2 - 750` long, so the hold begins at 250 ms
+            // and runs to 1,750 ms of a 2,000 ms cycle.
+            assert_eq!(stance_cycle_pose_time_ms(stance, 250, cycle), end as f32);
+            assert_eq!(stance_cycle_pose_time_ms(stance, 1_000, cycle), end as f32);
+            assert_eq!(stance_cycle_pose_time_ms(stance, 1_749, cycle), end as f32);
+            assert_eq!(
+                stance_cycle_pose_time_ms(stance, 1_750, cycle),
+                (start + 200) as f32
+            );
+            assert_eq!(
+                stance_cycle_pose_time_ms(stance, cycle, cycle),
+                start as f32
+            );
+            // Mid-ramp is strictly inside the window, never outside it.
+            let midpoint = stance_cycle_pose_time_ms(stance, 125, cycle);
+            assert!(
+                midpoint > start as f32 && midpoint < end as f32,
+                "stance {stance}"
+            );
+        }
+        // `EnemyStance.NONE` holds the frame the retreat interpolation ends at.
+        assert_eq!(stance_cycle_pose_time_ms(-1, 500, cycle), 0.0);
+    }
+
+    #[test]
+    fn enemy_archetype_table_matches_the_recovered_variant_ranges() {
+        let expected = [
+            ("pbandit.png", 22, 0),
+            ("pbandit.png", 22, 1),
+            ("pbandit.png", 23, 2),
+            ("pbandit.png", 24, 3),
+            ("pkiller.png", 22, 1),
+            ("pkiller.png", 23, 2),
+            ("pkiller.png", 24, 3),
+            ("pstalker.png", 22, 1),
+            ("pstalker.png", 23, 2),
+            ("pstalker.png", 24, 3),
+            ("psoldier.png", 22, 1),
+            ("psoldier.png", 23, 2),
+            ("psoldier.png", 24, 3),
+        ];
+        assert_eq!(expected.len(), ENEMY_ARCHETYPE_COUNT as usize);
+        for (archetype, (texture, weapon, slot)) in (0_i8..).zip(expected) {
+            assert_eq!(enemy_body_texture_name(archetype), Some(texture));
+            assert_eq!(enemy_weapon_user_id(archetype), Some(weapon));
+            assert_eq!(enemy_weapon_slot(archetype), Some(slot));
+            assert!(weapon_slot_name(slot).is_some());
+        }
+        for outside in [-1_i8, ENEMY_ARCHETYPE_COUNT] {
+            assert_eq!(enemy_body_texture_name(outside), None);
+            assert_eq!(enemy_weapon_user_id(outside), None);
+            assert_eq!(enemy_weapon_slot(outside), None);
+        }
     }
 }

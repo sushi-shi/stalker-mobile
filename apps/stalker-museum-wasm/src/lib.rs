@@ -15,7 +15,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{HtmlCanvasElement, KeyboardEvent, PointerEvent, WheelEvent};
 use wgpu::util::DeviceExt;
 
-use stalker_engine::{InspectionCamera, InspectionRuntime};
+use stalker_engine::{InspectionCamera, InspectionRuntime, ENEMY_MOVEMENT_CYCLE_MILLIS};
 /// The JSR-184 render state -- shader, layouts, uniforms, pipelines, depth,
 /// samplers -- is owned by `stalker-gpu`, level assembly and partitions by
 /// `stalker-scene::compose`, and the orbit/fly camera plus render-bundle
@@ -161,6 +161,79 @@ fn material_bind_groups(
     (bind_groups, texture_bytes)
 }
 
+/// The museum's recovered character exhibit: `pers.m3g` shown the way
+/// `CharacterModelFactory` builds an enemy group rather than as the raw file.
+///
+/// The file holds twenty meshes -- twelve body parts, three enemy weapons, the
+/// third-person player attachment, and four target-marker anchors -- and the
+/// recovered runtime never draws them all at once: it duplicates the twelve
+/// body parts, re-skins them with the variant's faction texture, adds exactly
+/// one weapon mesh, and duplicates the anchors and the muzzle-flash light with
+/// rendering disabled. It also never plays the 2,800 ms clip straight through;
+/// it samples one 200 ms stance window and interpolates it across the movement
+/// cycle. Both rules live in `stalker-present`; this struct is only the
+/// exhibit's selection state.
+struct CharacterExhibit {
+    /// Recovered enemy variant (`EnemyVariant`, 0-12): a faction body texture
+    /// crossed with a weapon tier.
+    archetype: i8,
+    /// `World.enemyMovementDirection` (`EnemyStance`, 0-4).
+    stance: i8,
+    /// `ENEMY_MOVEMENT_CYCLE_MILLIS`: the exhibit's own timeline, deliberately
+    /// not the clip length.
+    cycle_millis: i32,
+    /// Per-primitive membership of the composed group.
+    visible: Vec<bool>,
+}
+
+impl CharacterExhibit {
+    /// The primitives one enemy group draws: the twelve body meshes plus the
+    /// single weapon mesh the variant attaches.
+    fn visibility(scene: &stalker_scene::Scene, archetype: i8) -> Result<Vec<bool>, JsValue> {
+        let weapon = stalker_present::enemy_weapon_user_id(archetype).ok_or_else(|| {
+            JsValue::from_str(&format!("unsupported M3G enemy archetype {archetype}"))
+        })?;
+        Ok(scene
+            .primitives
+            .iter()
+            .map(|primitive| {
+                primitive.source_user_id.is_some_and(|user_id| {
+                    stalker_present::CHARACTER_BODY_USER_IDS.contains(&user_id) || user_id == weapon
+                })
+            })
+            .collect())
+    }
+
+    fn new(scene: &stalker_scene::Scene, archetype: i8) -> Result<Self, JsValue> {
+        Ok(Self {
+            archetype,
+            stance: 0,
+            cycle_millis: ENEMY_MOVEMENT_CYCLE_MILLIS,
+            visible: Self::visibility(scene, archetype)?,
+        })
+    }
+
+    fn pose_time_ms(&self, cycle_elapsed_ms: f32) -> f32 {
+        stalker_present::stance_cycle_pose_time_ms(
+            self.stance,
+            cycle_elapsed_ms as i32,
+            self.cycle_millis,
+        )
+    }
+
+    /// Animation-sampled bounds of the composed group, for framing.
+    fn composed_bounds(&self, scene: &stalker_scene::Scene) -> Option<stalker_scene::Bounds> {
+        let composed = scene
+            .primitives
+            .iter()
+            .zip(&self.visible)
+            .filter(|(_, visible)| **visible)
+            .map(|(primitive, _)| primitive.clone())
+            .collect::<Vec<_>>();
+        stalker_scene::primitive_bounds(&composed, scene.skeleton.as_ref()).ok()
+    }
+}
+
 /// The engine's level inspection runtime at the browser boundary: the only
 /// thing added here is the `JsValue` error conversion the wasm-bindgen methods
 /// need, so room, viewpoint, camera, and animation state keep exactly one
@@ -277,6 +350,9 @@ struct App {
     /// The fixed logical surface of the faithful 176x208 canvas; `None` keeps
     /// the museum's client-size x device-pixel-ratio surface.
     fixed_surface: Option<(u32, u32)>,
+    /// Recovered character composition: present when this viewer shows
+    /// `pers.m3g` as an enemy group rather than as the raw file.
+    character: Option<CharacterExhibit>,
 }
 
 type AssembledLevelScene = (
@@ -309,7 +385,11 @@ impl App {
         level_partitions: Option<LevelPartitions>,
         inspection_state: Option<InspectionState>,
         game: Option<GameDriver>,
+        character_archetype: Option<i8>,
     ) -> Result<Self, JsValue> {
+        let character = character_archetype
+            .map(|archetype| CharacterExhibit::new(&scene, archetype))
+            .transpose()?;
         // A live game renders on the faithful N70 logical canvas; the page
         // upscales it by an integer factor with pixelated CSS scaling.
         let fixed_surface = game.as_ref().map(|_| {
@@ -444,6 +524,13 @@ impl App {
             .zip(active_section)
             .and_then(|(partitions, section)| partitions.section(section))
             .map(|partition| partition.bounds)
+            .or_else(|| {
+                // Frame what the composed character group actually draws, not
+                // every mesh the shared file carries.
+                character
+                    .as_ref()
+                    .and_then(|exhibit| exhibit.composed_bounds(&scene))
+            })
             .unwrap_or(scene.bounds);
         let mut camera = Camera::new(bounds, up_axis_vector(scene.up_axis));
         if let Some(inspection) = inspection_state.as_ref() {
@@ -573,9 +660,15 @@ impl App {
             fly_pointer_buttons: 0,
             last_pointer: Vec2::ZERO,
             last_frame_ms: 0.0,
-            animation_duration_ms: scene.animation_duration_ms,
+            // The character exhibit's timeline is the recovered movement
+            // cycle, not the authored clip: the pose it samples never leaves
+            // one 200 ms stance window.
+            animation_duration_ms: match &character {
+                Some(exhibit) => Some(exhibit.cycle_millis as f32),
+                None => scene.animation_duration_ms,
+            },
             standalone_animation_time_ms: 0.0,
-            animation_playing: scene.animation_duration_ms.is_some(),
+            animation_playing: character.is_some() || scene.animation_duration_ms.is_some(),
             running: true,
             capture_in_progress: false,
             // Museum rotation is two-sided by default. Both orientations draw
@@ -588,6 +681,7 @@ impl App {
             game,
             overlay,
             fixed_surface,
+            character,
         })
     }
 
@@ -643,7 +737,9 @@ impl App {
         )
     }
 
-    fn animation_time_ms(&self) -> f32 {
+    /// The exhibit's own timeline: what the scrubber shows, what playback
+    /// advances, and what `animation_duration_ms` wraps.
+    fn animation_clock_ms(&self) -> f32 {
         if let Some(game) = &self.game {
             // The game's world clock (frozen while paused or in dialogue) is
             // what recovered world animation advances on.
@@ -653,6 +749,17 @@ impl App {
             self.standalone_animation_time_ms,
             InspectionState::animation_time_milliseconds,
         )
+    }
+
+    /// The clip time the renderer poses the scene at. It equals the timeline
+    /// everywhere except the character exhibit, whose timeline is the movement
+    /// cycle and whose pose is that cycle mapped through the stance window.
+    fn animation_time_ms(&self) -> f32 {
+        let clock = self.animation_clock_ms();
+        match &self.character {
+            Some(exhibit) => exhibit.pose_time_ms(clock),
+            None => clock,
+        }
     }
 
     fn set_animation_time_ms(&mut self, time_ms: f32) {
@@ -700,7 +807,7 @@ impl App {
         };
         self.last_frame_ms = timestamp_ms;
         if self.animation_playing && delta > 0.0 {
-            let mut animation_time_ms = self.animation_time_ms() + delta * 1_000.0;
+            let mut animation_time_ms = self.animation_clock_ms() + delta * 1_000.0;
             if let Some(duration) = self
                 .animation_duration_ms
                 .filter(|duration| *duration > 0.0)
@@ -770,6 +877,20 @@ impl App {
     fn primitive_visible_at(&self, primitive_index: usize) -> bool {
         if let Some(game) = &self.game {
             if game.enemy_primitive_hidden(primitive_index) {
+                return false;
+            }
+        }
+        if let Some(exhibit) = &self.character {
+            // Meshes outside the composed group -- the two weapons this
+            // variant does not carry, the third-person player attachment, and
+            // the four target-marker anchors -- are duplicated with rendering
+            // disabled or never duplicated at all.
+            if !exhibit
+                .visible
+                .get(primitive_index)
+                .copied()
+                .unwrap_or(false)
+            {
                 return false;
             }
         }
@@ -1378,8 +1499,83 @@ impl Viewer {
         self.app.borrow().animation_duration_ms.unwrap_or(0.0)
     }
 
+    /// The exhibit timeline position the scrubber tracks. For the character
+    /// exhibit this is the position inside the movement cycle, not the clip
+    /// time the pose is sampled at -- see [`Viewer::character_pose_time_ms`].
     pub fn animation_time_ms(&self) -> f32 {
+        self.app.borrow().animation_clock_ms()
+    }
+
+    /// The clip time the composed character group is posed at this frame: the
+    /// selected stance window interpolated across the movement cycle.
+    pub fn character_pose_time_ms(&self) -> f32 {
         self.app.borrow().animation_time_ms()
+    }
+
+    /// The recovered enemy variant this exhibit composes, or `-1` when the
+    /// viewer is not a character exhibit.
+    pub fn character_archetype(&self) -> i8 {
+        self.app
+            .borrow()
+            .character
+            .as_ref()
+            .map_or(-1, |exhibit| exhibit.archetype)
+    }
+
+    /// Rebinds the composed group to another recovered enemy variant: the
+    /// faction body texture and the single weapon mesh move together, exactly
+    /// as `loadEnemyCharacterModel` binds them.
+    ///
+    /// `texture_images` carries one decoded image per scene material, as the
+    /// standalone entry points take it; the page rebuilds it for the variant's
+    /// `p*.png` and the body materials it covers.
+    pub fn set_character_archetype(
+        &self,
+        archetype: i8,
+        texture_images: js_sys::Array,
+    ) -> Result<(), JsValue> {
+        let mut app = self.app.borrow_mut();
+        if app.character.is_none() {
+            return Err(JsValue::from_str("viewer is not a character exhibit"));
+        }
+        let visible = CharacterExhibit::visibility(&app.scene, archetype)?;
+        let (bind_groups, texture_bytes) = material_bind_groups(
+            &app.device,
+            &app.queue,
+            &app.pipelines.layouts,
+            &app.scene,
+            &texture_images,
+        );
+        app.material_bind_groups = bind_groups;
+        app.material_texture_bytes = texture_bytes;
+        if let Some(exhibit) = app.character.as_mut() {
+            exhibit.archetype = archetype;
+            exhibit.visible = visible;
+        }
+        Ok(())
+    }
+
+    /// Selects the recovered stance (`EnemyStance` 0-4) whose 200 ms window
+    /// the movement cycle interpolates. `-1` is the recovered "no stance"
+    /// value, which holds the last animated frame.
+    pub fn set_character_stance(&self, stance: i8) -> Result<(), JsValue> {
+        if !(-1..5).contains(&stance) {
+            return Err(JsValue::from_str(&format!("unknown enemy stance {stance}")));
+        }
+        let mut app = self.app.borrow_mut();
+        let Some(exhibit) = app.character.as_mut() else {
+            return Err(JsValue::from_str("viewer is not a character exhibit"));
+        };
+        exhibit.stance = stance;
+        Ok(())
+    }
+
+    pub fn character_stance(&self) -> i8 {
+        self.app
+            .borrow()
+            .character
+            .as_ref()
+            .map_or(-1, |exhibit| exhibit.stance)
     }
 }
 
@@ -1624,6 +1820,7 @@ pub async fn start_z1_viewer(
         None,
         None,
         None,
+        None,
     )
     .await
 }
@@ -1645,6 +1842,39 @@ pub async fn start_m3g_viewer(
         None,
         None,
         None,
+        None,
+    )
+    .await
+}
+
+/// Shows the shared character model the way `CharacterModelFactory` composes
+/// an enemy: the twelve body meshes wearing the variant's faction skin plus
+/// the one weapon mesh it attaches, posed by the recovered stance cycle rather
+/// than by the raw 2,800 ms clip.
+///
+/// The model itself ships no skin -- every body appearance names `null.png`
+/// with a white diffuse -- so the page supplies the archive `p*.png` its build
+/// packages through `texture_images`, in scene-material order, exactly as the
+/// plain M3G entry point takes them.
+#[wasm_bindgen]
+pub async fn start_character_viewer(
+    canvas: HtmlCanvasElement,
+    data: Vec<u8>,
+    texture_images: js_sys::Array,
+    archetype: i8,
+) -> Result<Viewer, JsValue> {
+    let scene =
+        stalker_scene::from_m3g(&data).map_err(|error| JsValue::from_str(&error.to_string()))?;
+    start_scene_viewer(
+        canvas,
+        scene,
+        texture_images,
+        Vec::new(),
+        Vec::new(),
+        None,
+        None,
+        None,
+        Some(archetype),
     )
     .await
 }
@@ -1663,6 +1893,7 @@ pub async fn start_scene_viewer_json(
         texture_images,
         Vec::new(),
         Vec::new(),
+        None,
         None,
         None,
         None,
@@ -1777,6 +2008,7 @@ pub async fn start_level_scene_viewer_json(
         Some(level_partitions),
         Some(InspectionState(inspection_runtime)),
         None,
+        None,
     )
     .await
 }
@@ -1791,6 +2023,7 @@ async fn start_scene_viewer(
     level_partitions: Option<LevelPartitions>,
     inspection_state: Option<InspectionState>,
     game: Option<GameDriver>,
+    character_archetype: Option<i8>,
 ) -> Result<Viewer, JsValue> {
     std::panic::set_hook(Box::new(|panic| {
         console_error_panic_hook::hook(panic);
@@ -1816,6 +2049,7 @@ async fn start_scene_viewer(
             level_partitions,
             inspection_state,
             game,
+            character_archetype,
         )
         .await?,
     ));

@@ -134,7 +134,7 @@ fn special_character_components(
 ) -> Result<Vec<LevelCharacterComponent>, LevelBundleError> {
     let animation_code = u8::try_from(animation_code)
         .map_err(|_| LevelBundleError("negative M3G character animation code".into()))?;
-    let body_ids = (1..=12).collect::<Vec<_>>();
+    let body_ids = CHARACTER_BODY_USER_IDS.to_vec();
     let mut components = vec![character_component(
         model,
         texture,
@@ -156,27 +156,86 @@ fn special_character_components(
     Ok(components)
 }
 
-/// The recovered enemy archetype table: body texture plus accessory user ID.
-fn enemy_components(
-    archetype: i8,
-    asset_keys: &mut AssetKeys,
-) -> Result<Vec<LevelCharacterComponent>, LevelBundleError> {
-    let texture = match archetype {
-        0..=3 => "pbandit.png",
-        4..=6 => "pkiller.png",
-        7..=9 => "pstalker.png",
-        10..=12 => "psoldier.png",
-        _ => return Err(LevelBundleError("unsupported M3G enemy archetype".into())),
-    };
-    let accessory = match archetype {
+/// The twelve `pers.m3g` body meshes every character group duplicates
+/// (`CharacterNodeId.BODY_PART_FIRST`..`BODY_PART_LAST`). These are the meshes
+/// `applyEnemyBodyTexture` re-skins; everything else in the file keeps the
+/// appearance the model ships with.
+pub const CHARACTER_BODY_USER_IDS: [u32; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+
+/// Exclusive upper bound of the recovered enemy variant range
+/// (`EnemyVariant.COUNT`).
+pub const ENEMY_ARCHETYPE_COUNT: i8 = 13;
+
+/// `applyEnemyBodyTexture`: the faction body texture an enemy variant is
+/// skinned with, or `None` outside the recovered variant range.
+///
+/// Only eight of the twenty M3G builds package all four of these; the other
+/// twelve ship and reference `pstalker.png` alone. See
+/// `java/reconstruction/content/enemy-skins.toml` -- a consumer must decide
+/// which tier the build it is presenting belongs to rather than assuming this
+/// mapping.
+pub fn enemy_body_texture_name(archetype: i8) -> Option<&'static str> {
+    match archetype {
+        0..=3 => Some("pbandit.png"),
+        4..=6 => Some("pkiller.png"),
+        7..=9 => Some("pstalker.png"),
+        10..=12 => Some("psoldier.png"),
+        _ => None,
+    }
+}
+
+/// `attachEnemyWeaponModel`: the single weapon mesh user ID an enemy variant
+/// adds to its character group. The three recovered weapon meshes are 22-24;
+/// every other mesh in `pers.m3g` stays out of an enemy group or is duplicated
+/// with rendering disabled.
+pub fn enemy_weapon_user_id(archetype: i8) -> Option<u32> {
+    let mesh = match archetype {
         0 => 22,
         1..=3 => archetype + 21,
         4..=6 => archetype + 18,
         7..=9 => archetype + 15,
         10..=12 => archetype + 12,
-        _ => unreachable!(),
-    } as u32;
-    let body_ids = (1..=12).collect::<Vec<_>>();
+        _ => return None,
+    };
+    u32::try_from(mesh).ok()
+}
+
+/// `attachEnemyWeaponModel`'s second assignment: the `WeaponSlot` an enemy
+/// variant records in `enemyWeaponTypeBySlot`, which its attack logic then
+/// reads. Variant 0 is the only one that records the unarmed slot while still
+/// attaching the slot-1 mesh.
+pub fn enemy_weapon_slot(archetype: i8) -> Option<i8> {
+    match archetype {
+        0 => Some(0),
+        1..=3 => Some(archetype),
+        4..=6 => Some(archetype - 3),
+        7..=9 => Some(archetype - 6),
+        10..=12 => Some(archetype - 9),
+        _ => None,
+    }
+}
+
+/// The weapon a `WeaponSlot` holds, as `WeaponSlot` names them.
+pub fn weapon_slot_name(slot: i8) -> Option<&'static str> {
+    match slot {
+        stalker_engine::items::weapon_slot::PISTOL => Some("Fort-12 pistol"),
+        stalker_engine::items::weapon_slot::AK_47 => Some("AK-47"),
+        stalker_engine::items::weapon_slot::GROZA_OC_14 => Some("OC-14 Groza"),
+        stalker_engine::items::weapon_slot::ENFIELD_L85S => Some("Enfield L85S"),
+        _ => None,
+    }
+}
+
+/// The recovered enemy archetype table: body texture plus accessory user ID.
+fn enemy_components(
+    archetype: i8,
+    asset_keys: &mut AssetKeys,
+) -> Result<Vec<LevelCharacterComponent>, LevelBundleError> {
+    let texture = enemy_body_texture_name(archetype)
+        .ok_or_else(|| LevelBundleError("unsupported M3G enemy archetype".into()))?;
+    let accessory = enemy_weapon_user_id(archetype)
+        .ok_or_else(|| LevelBundleError("unsupported M3G enemy archetype".into()))?;
+    let body_ids = CHARACTER_BODY_USER_IDS.to_vec();
     Ok(vec![
         character_component(
             "pers.m3g",

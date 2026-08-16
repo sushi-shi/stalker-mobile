@@ -58,6 +58,36 @@ export interface TextureSet {
   textures: TextureReference[];
 }
 
+/** One distinct enemy rendering a build can compose from the shared character model. */
+export interface CharacterArchetypeOption {
+  archetype: number;
+  faction: string;
+  texture_name: string;
+  weapon_user_id: number;
+  weapon_slot: number;
+  weapon_name: string;
+  textures: TextureReference[];
+}
+
+/** One recovered enemy stance and the clip window it selects. */
+export interface CharacterStance {
+  stance: number;
+  window_start_ms: number;
+  window_end_ms: number;
+}
+
+/** The enemy skins a group of builds packages, and what they can compose. */
+export interface CharacterSkinSet {
+  id: string;
+  archives: string[];
+  tier: "four-faction" | "single";
+  body_user_ids: number[];
+  clip_duration_ms: number;
+  movement_cycle_ms: number;
+  stances: CharacterStance[];
+  archetypes: CharacterArchetypeOption[];
+}
+
 export interface LevelResourceReference {
   name: string;
   sha256: string | null;
@@ -234,6 +264,7 @@ export interface ResourceRecord {
   preview_url: string | null;
   derivatives: DerivedAsset[];
   texture_sets: TextureSet[];
+  character_skin_sets: CharacterSkinSet[];
   level_object_sets: LevelObjectSet[];
   animation_track: AnimationTrackReference | null;
   analysis: FormatAnalysis | null;

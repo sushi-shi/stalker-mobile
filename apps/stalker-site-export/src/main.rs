@@ -299,6 +299,9 @@ struct ResourceRecord {
     preview_url: Option<String>,
     derivatives: Vec<DerivedAsset>,
     texture_sets: Vec<TextureSet>,
+    /// Present only on the shared character model: what each build can compose
+    /// from the enemy skins it packages.
+    character_skin_sets: Vec<CharacterSkinSet>,
     level_object_sets: Vec<LevelObjectSet>,
     animation_track: Option<AnimationTrackReference>,
     analysis: Option<FormatAnalysis>,
@@ -1345,6 +1348,213 @@ fn scene_texture_sets(
     Ok(sets)
 }
 
+/// One distinct enemy rendering a build can compose from the shared character
+/// model: a faction body texture crossed with one of the three weapon meshes,
+/// carried by a real `EnemyVariant` id.
+///
+/// The four-faction tier can compose twelve; variant 0 (the tier-0 bandit) is
+/// left out because it attaches the same weapon mesh as variant 1 and wears
+/// the same skin, so it would be a duplicate of an entry already present.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct CharacterArchetypeOption {
+    /// `EnemyVariant` id (0-12) the museum passes to the viewer.
+    archetype: i8,
+    faction: String,
+    /// The `p*.png` `applyEnemyBodyTexture` binds over the twelve body meshes.
+    texture_name: String,
+    /// The one `pers.m3g` mesh `attachEnemyWeaponModel` adds (22-24).
+    weapon_user_id: u32,
+    /// The `WeaponSlot` the same call records for this variant, and its name.
+    weapon_slot: i8,
+    weapon_name: String,
+    /// Per-scene-material texture list, in material order, with the faction
+    /// skin substituted over every body material. Shaped exactly like a
+    /// `TextureSet`, so the page loads it through the same path.
+    textures: Vec<TextureReference>,
+}
+
+/// One recovered `EnemyStance` and the 200 ms window of the authored clip it
+/// selects. `EnemyStance` recovers no name beyond the index, so the window is
+/// the only honest label.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct CharacterStance {
+    stance: i8,
+    window_start_ms: i32,
+    window_end_ms: i32,
+}
+
+/// The enemy skins one group of builds packages for the shared character
+/// model, and the renderings they can therefore compose.
+///
+/// `java/reconstruction/content/enemy-skins.toml` records the content policy:
+/// eight M3G builds package all four faction skins and twelve package
+/// `pstalker.png` alone and draw every enemy with it. The tier here is read
+/// from what each payload actually contains, so the museum's build lens picks
+/// the selector rather than the selector assuming a tier.
+#[derive(Debug, Serialize)]
+struct CharacterSkinSet {
+    id: String,
+    archives: Vec<String>,
+    /// `"four-faction"` or `"single"`.
+    tier: &'static str,
+    /// The body meshes the faction skin is bound over
+    /// (`CharacterNodeId.BODY_PART_FIRST`..`BODY_PART_LAST`).
+    body_user_ids: Vec<u32>,
+    /// The authored clip length in the file, kept beside the cycle so the two
+    /// are never confused.
+    clip_duration_ms: f32,
+    /// `ENEMY_MOVEMENT_CYCLE_MILLIS`: what one stance window is stretched over.
+    movement_cycle_ms: i32,
+    stances: Vec<CharacterStance>,
+    archetypes: Vec<CharacterArchetypeOption>,
+}
+
+fn character_stances() -> Vec<CharacterStance> {
+    (0..5)
+        .map(|stance| {
+            let (window_start_ms, window_end_ms) = stalker_present::stance_animation_window(stance);
+            CharacterStance {
+                stance,
+                window_start_ms,
+                window_end_ms,
+            }
+        })
+        .collect()
+}
+
+/// The four faction skins in recovered variant order.
+const FACTION_SKINS: [(&str, &str, i8); 4] = [
+    ("bandit", "pbandit.png", 1),
+    ("killer", "pkiller.png", 4),
+    ("stalker", "pstalker.png", 7),
+    ("soldier", "psoldier.png", 10),
+];
+
+/// Whether a converted scene is the shared character model: it carries the
+/// twelve recovered body meshes and all three enemy weapon meshes as node user
+/// IDs. Recognised by structure rather than by archive name.
+fn is_character_model(scene: &stalker_scene::Scene) -> bool {
+    let user_ids = scene
+        .primitives
+        .iter()
+        .filter_map(|primitive| primitive.source_user_id)
+        .collect::<std::collections::HashSet<_>>();
+    stalker_present::CHARACTER_BODY_USER_IDS
+        .iter()
+        .chain([22u32, 23, 24].iter())
+        .all(|user_id| user_ids.contains(user_id))
+}
+
+fn character_skin_sets(
+    scene: &stalker_scene::Scene,
+    occurrences: &[OccurrenceRecord],
+    resources_by_build: &HashMap<i64, HashMap<String, BuildResource>>,
+    profile: ExportProfile,
+) -> Vec<CharacterSkinSet> {
+    if !is_character_model(scene) {
+        return Vec::new();
+    }
+    let body_materials = scene
+        .primitives
+        .iter()
+        .filter(|primitive| {
+            primitive
+                .source_user_id
+                .is_some_and(|user_id| stalker_present::CHARACTER_BODY_USER_IDS.contains(&user_id))
+        })
+        .map(|primitive| primitive.material_index)
+        .collect::<std::collections::HashSet<_>>();
+    let mut sets: Vec<CharacterSkinSet> = Vec::new();
+    for occurrence in occurrences {
+        let build_resources = resources_by_build
+            .get(&occurrence.build_id)
+            .expect("occurrence build index");
+        let packaged = |name: &str| {
+            build_resources
+                .get(&normalized_resource_path(name))
+                .filter(|resource| resource.kind.starts_with("image/"))
+        };
+        let shipped = FACTION_SKINS
+            .iter()
+            .filter(|(_, texture, _)| packaged(texture).is_some())
+            .collect::<Vec<_>>();
+        let (tier, factions) = match shipped.len() {
+            0 => continue,
+            1 => ("single", shipped),
+            _ => ("four-faction", shipped),
+        };
+        let body_materials = &body_materials;
+        let archetypes = factions
+            .iter()
+            .flat_map(|(faction, texture_name, first_armed_variant)| {
+                (0..3).map(move |tier_offset| {
+                    let archetype = first_armed_variant + tier_offset;
+                    let weapon_user_id = stalker_present::enemy_weapon_user_id(archetype)
+                        .expect("recovered enemy variant");
+                    let weapon_slot = stalker_present::enemy_weapon_slot(archetype)
+                        .expect("recovered enemy variant");
+                    let weapon_name = stalker_present::weapon_slot_name(weapon_slot)
+                        .expect("recovered weapon slot")
+                        .to_owned();
+                    let textures = scene
+                        .materials
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(material_index, material)| {
+                            let name = if body_materials.contains(&material_index) {
+                                (*texture_name).to_owned()
+                            } else {
+                                material.texture.clone()?
+                            };
+                            let resource = build_resources
+                                .get(&normalized_resource_path(&name))
+                                .filter(|resource| resource.kind.starts_with("image/"));
+                            Some(TextureReference {
+                                material_index,
+                                sha256: resource.map(|resource| resource.sha256.clone()),
+                                url: resource.and_then(|resource| {
+                                    (profile == ExportProfile::Full)
+                                        .then(|| format!("generated/blobs/{}", resource.sha256))
+                                }),
+                                width: resource.and_then(|resource| resource.width),
+                                height: resource.and_then(|resource| resource.height),
+                                name,
+                            })
+                        })
+                        .collect();
+                    CharacterArchetypeOption {
+                        archetype,
+                        faction: (*faction).to_owned(),
+                        texture_name: (*texture_name).to_owned(),
+                        weapon_user_id,
+                        weapon_slot,
+                        weapon_name,
+                        textures,
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        if let Some(existing) = sets
+            .iter_mut()
+            .find(|set| set.tier == tier && set.archetypes == archetypes)
+        {
+            existing.archives.push(occurrence.archive.clone());
+        } else {
+            sets.push(CharacterSkinSet {
+                id: format!("skins-{}", sets.len()),
+                archives: vec![occurrence.archive.clone()],
+                tier,
+                body_user_ids: stalker_present::CHARACTER_BODY_USER_IDS.to_vec(),
+                clip_duration_ms: scene.animation_duration_ms.unwrap_or_default(),
+                movement_cycle_ms: stalker_engine::ENEMY_MOVEMENT_CYCLE_MILLIS,
+                stances: character_stances(),
+                archetypes,
+            });
+        }
+    }
+    sets
+}
+
 /// One build's MTRA action tables, keyed by archive name.
 #[derive(Debug, Clone)]
 struct BuildActionTable {
@@ -1472,26 +1682,17 @@ fn character_component(
     }
 }
 
+/// `applyEnemyBodyTexture` and `attachEnemyWeaponModel` have one owner in
+/// `stalker-present`, shared with the museum viewer and the native host; these
+/// only add the exporter's error type.
 fn m3g_character_skin(archetype: i8) -> Result<&'static str> {
-    match archetype {
-        0..=3 => Ok("pbandit.png"),
-        4..=6 => Ok("pkiller.png"),
-        7..=9 => Ok("pstalker.png"),
-        10..=12 => Ok("psoldier.png"),
-        _ => Err(format!("unsupported M3G enemy archetype {archetype}").into()),
-    }
+    stalker_present::enemy_body_texture_name(archetype)
+        .ok_or_else(|| format!("unsupported M3G enemy archetype {archetype}").into())
 }
 
 fn m3g_character_accessory_user_id(archetype: i8) -> Result<u32> {
-    let user_id = match archetype {
-        0 => 22,
-        1..=3 => archetype + 21,
-        4..=6 => archetype + 18,
-        7..=9 => archetype + 15,
-        10..=12 => archetype + 12,
-        _ => return Err(format!("unsupported M3G enemy archetype {archetype}").into()),
-    };
-    Ok(user_id as u32)
+    stalker_present::enemy_weapon_user_id(archetype)
+        .ok_or_else(|| format!("unsupported M3G enemy archetype {archetype}").into())
 }
 
 fn mascot_character_model(archetype: i8) -> Result<&'static str> {
@@ -1522,7 +1723,7 @@ fn enemy_archetype_resources(
 ) -> Result<BuildBoundEnemyArchetype> {
     let components = match runtime_profile {
         stalker_scene::LevelRuntimeProfile::M3g => {
-            let body_user_ids = (1..=12).collect::<Vec<_>>();
+            let body_user_ids = stalker_present::CHARACTER_BODY_USER_IDS.to_vec();
             vec![
                 character_component(
                     CharacterComponentDefinition {
@@ -1627,7 +1828,7 @@ fn special_character_components(
                 .into());
             }
             let animation_time_ms = f32::from(definition.animation_code) * 100.0;
-            let body_user_ids = (1..=12).collect::<Vec<_>>();
+            let body_user_ids = stalker_present::CHARACTER_BODY_USER_IDS.to_vec();
             let mut components = vec![character_component(
                 CharacterComponentDefinition {
                     role: CharacterComponentRole::Body,
@@ -2327,6 +2528,12 @@ fn export(arguments: Arguments) -> Result<()> {
         } else {
             Vec::new()
         };
+        let character_skin_sets = match &scene {
+            Some(scene) => {
+                character_skin_sets(scene, &occurrences, &resources_by_build, arguments.profile)
+            }
+            None => Vec::new(),
+        };
         let analysis = format_analysis(&kind, &data, level_map.as_ref())?;
         let animation_track = if kind == "model/mascot-mbac" {
             let path = occurrences
@@ -2380,6 +2587,7 @@ fn export(arguments: Arguments) -> Result<()> {
             preview_url,
             derivatives,
             texture_sets,
+            character_skin_sets,
             level_object_sets,
             animation_track,
             analysis,
@@ -2443,6 +2651,7 @@ mod tests {
             preview_url: None,
             derivatives: Vec::new(),
             texture_sets: Vec::new(),
+            character_skin_sets: Vec::new(),
             level_object_sets: Vec::new(),
             animation_track: None,
             analysis: None,

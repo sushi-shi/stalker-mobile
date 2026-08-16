@@ -1500,6 +1500,19 @@ pub fn assemble_static_scene_instances(
     })
 }
 
+/// Animation-sampled bounds of a set of primitives.
+///
+/// Composed views draw a *subset* of a source file -- the museum's character
+/// exhibit shows the twelve body meshes plus one weapon and hides the rest --
+/// so framing them needs the bounds of what is actually drawn rather than
+/// [`Scene::bounds`], which covers every mesh in the file.
+pub fn primitive_bounds(
+    primitives: &[Primitive],
+    skeleton: Option<&Skeleton>,
+) -> Result<Bounds, SceneError> {
+    bounds(primitives, skeleton)
+}
+
 fn bounds(primitives: &[Primitive], skeleton: Option<&Skeleton>) -> Result<Bounds, SceneError> {
     let mut minimum = [f32::INFINITY; 3];
     let mut maximum = [f32::NEG_INFINITY; 3];

@@ -9,6 +9,8 @@ image = { version = "0.25", default-features = false, features = ["bmp", "png"] 
 rusqlite = { version = "0.38", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+stalker-engine = { path = "../../crates/stalker-engine" }
 stalker-formats = { path = "../../crates/stalker-formats" }
+stalker-present = { path = "../../crates/stalker-present" }
 stalker-render = { path = "../../crates/stalker-render" }
 stalker-scene = { path = "../../crates/stalker-scene" }
