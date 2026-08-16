@@ -260,7 +260,7 @@ pub fn initial_camera(
 use stalker_audio::director::{AudioDirector, AudioSink, CountingSink, ScreenKind, SinkOp};
 use stalker_engine::{GameEvent, GameSession, HostCommand, InputCommand};
 use stalker_present::driver::{GamePresenter, LivePose};
-use stalker_present::hud::{render_hud, ChromeFrame, HudState};
+use stalker_present::hud::HudState;
 use stalker_present::pack::ChromePack;
 use stalker_present::screens::{ChromeAction, ChromeInput, ChromeScreen, PlayChrome};
 use stalker_present::surface::Surface;
@@ -430,6 +430,12 @@ impl NativePlay {
         wall_now: i64,
     ) -> Result<Vec<PlayHostAction>, DesktopError> {
         let snapshot = self.session.snapshot();
+        // `Canvas.serviceRepaints()`: the device delivers `paint` and
+        // `keyPressed` through one serialized event queue, so the repaint
+        // `showScreen` posts at activation always runs before the next key.
+        // winit hands us key events straight from the OS batch and only
+        // redraws once it drains, so the owed paint runs here instead.
+        self.service_repaint(&snapshot, wall_now);
         let actions = self.flow.handle_input(
             input,
             Some(&snapshot),
@@ -472,7 +478,36 @@ impl NativePlay {
                 ChromeAction::Exit => host_actions.push(PlayHostAction::Exit),
             }
         }
+        // `MainMenuScreen.activate` starts the menu track inside the key
+        // handler that opened it, not on a later paint. Observing the edge
+        // only from the frame loop loses the cue whenever a screen is
+        // entered and left between two frames, so the edge is taken here as
+        // well; the director ignores a repeated screen.
+        let mut ops = Vec::new();
+        self.audio.observe_screen(self.screen_kind(), &mut ops);
+        self.apply_audio_ops(&ops);
         Ok(host_actions)
+    }
+
+    /// One chrome paint (`GameCanvas.paint`) into the CPU surface.
+    fn paint(&mut self, snapshot: &stalker_engine::GameSnapshot, wall_now: i64) {
+        stalker_present::screens::paint_chrome(
+            &mut self.flow,
+            &mut self.surface,
+            &self.pack,
+            &mut self.hud,
+            snapshot,
+            self.level_map.as_deref(),
+            wall_now,
+        );
+    }
+
+    /// `Canvas.serviceRepaints()`: run the paint the last activation posted,
+    /// so a key can never overtake its own screen's first render.
+    fn service_repaint(&mut self, snapshot: &stalker_engine::GameSnapshot, wall_now: i64) {
+        if self.flow.repaint_pending() {
+            self.paint(snapshot, wall_now);
+        }
     }
 
     /// Whether chrome consumes directional/fire input this frame instead of
@@ -541,22 +576,7 @@ impl NativePlay {
         }
         self.apply_audio_ops(&audio_ops);
         let snapshot = self.session.snapshot();
-        self.surface.begin_frame();
-        if !self
-            .flow
-            .render_overlay(&mut self.surface, &self.pack, Some(&snapshot), wall_now)
-        {
-            render_hud(
-                &mut self.surface,
-                &self.pack,
-                &ChromeFrame {
-                    snapshot: &snapshot,
-                    level_map: self.level_map.as_deref(),
-                    wall_now,
-                },
-                &mut self.hud,
-            );
-        }
+        self.paint(&snapshot, wall_now);
         if !self.gameplay_active() {
             return Ok(None);
         }

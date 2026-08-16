@@ -565,14 +565,35 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   await expect.poll(() => chromeScreen(page)).toBe("list");
   await pressKey(page, "ArrowDown");
   await pressKey(page, "ArrowDown");
-  await pressKey(page, "Enter");
-  await expect.poll(() => chromeScreen(page)).toBe("inventory");
+  // The activation and the very first carousel key, inside one synchronous
+  // block so no `requestAnimationFrame` can run between them -- exactly what
+  // a loaded machine, a background tab, or a heavy first frame produces.
+  // `EquipmentScreen.render` is what assigns `ItemCarousel.context`, and
+  // `EquipmentScreen.keyPressed` never sets it (unlike the transfer and
+  // trade screens, which re-establish the static themselves), so the arrow
+  // only survives because the host services the repaint `showScreen` posts
+  // at activation -- the ordering MIDP's single serialized event queue gives
+  // the original for free. `chrome_key` is the page's own keydown entry
+  // point; calling it directly is what removes the animation-frame gap a
+  // real `page.keyboard.press` pair would leave.
+  const activated = await page.evaluate(() => {
+    const game = (window as unknown as Record<string, any>).__stalkerPlayGame;
+    game.chrome_key("Enter");
+    const screen: string = game.chrome_screen();
+    // Slot 0 is the unremovable pistol; one step right reaches the grant.
+    game.chrome_key("ArrowRight");
+    return screen;
+  });
+  expect(activated, "the pause row opened the equipment screen").toBe("inventory");
   const inventoryFrame = await captureViewer(page, "__stalkerPlayViewer", 176, 208);
   savePng(testInfo.outputPath("play-inventory.png"), inventoryFrame.png);
   expect(inventoryFrame.distinctColors).toBeGreaterThanOrEqual(8);
   expect(inventoryFrame.foregroundPixels).toBeGreaterThan(1_000);
   // The equipment screen is opaque chrome, so the composited WebGPU frame
-  // must be byte-identical to the shared CPU chrome reference.
+  // must be byte-identical to the shared CPU chrome reference -- with no
+  // settle at all: every composite refreshes the overlay texture from the
+  // chrome surface, so a screen a key opened between two animation frames
+  // still composites as itself.
   const inventoryMismatch = await page.evaluate(async () => {
     const viewer = (window as unknown as Record<string, any>).__stalkerPlayViewer;
     const game = (window as unknown as Record<string, any>).__stalkerPlayGame;
@@ -590,15 +611,10 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   });
   expect(inventoryMismatch, "the equipment screen composites byte-identically").toBe(0);
 
-  // The recovered `ItemCarousel.context` static is assigned by
-  // `EquipmentScreen.render`, not by its activate, so the strip only answers
-  // arrows once the screen has actually painted once. On the device the
-  // repaint always beats the next keypress; here the render loop has to be
-  // given a frame first.
-  await page.waitForTimeout(500);
-
-  // Slot 0 is the unremovable pistol; one step right reaches the grant.
-  await pressKey(page, "ArrowRight");
+  // The recovered fire toggle equips whatever the early arrow selected. It
+  // reaches the jacket only if that arrow was honored: a dropped one leaves
+  // the cursor on the pistol, which `deactivateInventoryItem` refuses to
+  // unequip, so nothing at all would change.
   await pressKey(page, "Enter");
   await expect
     .poll(async () =>

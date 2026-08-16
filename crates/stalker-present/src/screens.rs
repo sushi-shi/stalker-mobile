@@ -1025,6 +1025,23 @@ pub struct PlayChrome {
     /// as the original's paint sets `openingNarrativeFinished` for the next
     /// update to consume.
     pending_engine: Vec<InputCommand>,
+    /// The repaint `Application.showScreen` posts at every activation
+    /// (`canvas.repaint()`), still owed.
+    ///
+    /// MIDP delivers `Canvas.paint` and `Canvas.keyPressed` through one
+    /// serialized event queue, so the repaint an activation enqueues is
+    /// always serviced before the key the player presses next. Both of our
+    /// hosts instead run a free frame loop and route input straight from the
+    /// OS/DOM event, which lets a key overtake the activation's paint. The
+    /// screens rely on that ordering: `EquipmentScreen.render` is what
+    /// assigns `ItemCarousel.context`, and `EquipmentScreen.keyPressed` —
+    /// unlike the transfer and trade screens, which re-establish the static
+    /// themselves — never sets it, so an arrow that overtakes the first
+    /// equipment paint finds the boot value and is silently dropped.
+    ///
+    /// Hosts therefore service this latch (`Canvas.serviceRepaints()`)
+    /// before they route input; see [`Self::repaint_pending`].
+    repaint_pending: bool,
 }
 
 impl PlayChrome {
@@ -1039,20 +1056,43 @@ impl PlayChrome {
             character: CharacterChrome::default(),
             carousel_context: 0,
             pending_engine: Vec::new(),
+            // `Application`'s constructor ends in `requestRepaint()`.
+            repaint_pending: true,
         };
         flow.decide_boot_screen();
         flow
+    }
+
+    /// `Application.showScreen`: install the activated screen and post the
+    /// repaint that call makes (`this.canvas.repaint()`). Every screen
+    /// change goes through here so no activation can lose its paint.
+    fn show_screen(&mut self, screen: ChromeScreen) {
+        self.screen = screen;
+        self.repaint_pending = true;
+    }
+
+    /// Whether an activation's repaint is still owed. Hosts must service it
+    /// (paint the chrome) before routing the next input, which is the
+    /// ordering MIDP's single serialized event queue gives the original.
+    pub fn repaint_pending(&self) -> bool {
+        self.repaint_pending
+    }
+
+    /// The archival page's direct-start affordance: jump the flow straight
+    /// into gameplay. An activation like any other, so it posts its repaint.
+    pub fn skip_to_play(&mut self) {
+        self.show_screen(ChromeScreen::Playing);
     }
 
     /// The recovered `FinishStartupTransition` split: `sound_setting != 1`
     /// goes straight to the menu (nominally WITH_MUSIC; the disabled gate
     /// keeps it silent), 1 asks the ENABLE_SOUND confirmation.
     fn decide_boot_screen(&mut self) {
-        self.screen = if self.settings[0] == 1 {
+        self.show_screen(if self.settings[0] == 1 {
             ChromeScreen::SoundConfirm
         } else {
             ChromeScreen::MainMenu(MainMenuChrome::new(self.save_available))
-        };
+        });
     }
 
     /// Seeds the persisted settings record. Call right after construction,
@@ -1128,17 +1168,17 @@ impl PlayChrome {
                 let Some(gameplay) = snapshot.gameplay.as_ref() else {
                     return;
                 };
-                self.screen = ChromeScreen::Exchange(ExchangeChrome::open(
+                self.show_screen(ChromeScreen::Exchange(ExchangeChrome::open(
                     pack,
                     shop.screen,
                     shop,
                     gameplay,
                     wall_now,
-                ));
+                )));
             }
             // The engine closed it (the right soft key, or the transfer
             // list running out): hand the frame back to the HUD.
-            (ChromeScreen::Exchange(_), None) => self.screen = ChromeScreen::Playing,
+            (ChromeScreen::Exchange(_), None) => self.show_screen(ChromeScreen::Playing),
             _ => {}
         }
     }
@@ -1185,27 +1225,29 @@ impl PlayChrome {
                 }
                 ChromeInput::Fire => match menu.selected_action() {
                     MenuEntryAction::NewGame => {
-                        self.screen = ChromeScreen::Narrative(OpeningNarrative::begin(wall_now));
+                        self.show_screen(ChromeScreen::Narrative(OpeningNarrative::begin(
+                            wall_now,
+                        )));
                         vec![ChromeAction::StartNewGame]
                     }
                     MenuEntryAction::LoadSave => {
-                        self.screen = ChromeScreen::Playing;
+                        self.show_screen(ChromeScreen::Playing);
                         vec![ChromeAction::RestoreSave]
                     }
                     MenuEntryAction::Settings => {
-                        self.screen = ChromeScreen::Settings(SettingsChrome::open(wall_now));
+                        self.show_screen(ChromeScreen::Settings(SettingsChrome::open(wall_now)));
                         Vec::new()
                     }
                     MenuEntryAction::Help => {
-                        self.screen = ChromeScreen::Information(InformationChrome::open(
+                        self.show_screen(ChromeScreen::Information(InformationChrome::open(
                             information_context::HELP,
-                        ));
+                        )));
                         Vec::new()
                     }
                     MenuEntryAction::About => {
-                        self.screen = ChromeScreen::Information(InformationChrome::open(
+                        self.show_screen(ChromeScreen::Information(InformationChrome::open(
                             information_context::ABOUT,
-                        ));
+                        )));
                         Vec::new()
                     }
                     MenuEntryAction::Exit => vec![ChromeAction::Exit],
@@ -1223,7 +1265,9 @@ impl PlayChrome {
                 if back {
                     // The recovered MENU_1 route: back to the menu with
                     // music (the host's menu edge replays the track).
-                    self.screen = ChromeScreen::MainMenu(MainMenuChrome::new(self.save_available));
+                    self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new(
+                        self.save_available,
+                    )));
                 }
                 Vec::new()
             }
@@ -1238,7 +1282,7 @@ impl PlayChrome {
                 {
                     EquipmentOutcome::None => Vec::new(),
                     EquipmentOutcome::BackToPauseMenu => {
-                        self.screen = ChromeScreen::List(ListChrome::pause_menu(wall_now));
+                        self.show_screen(ChromeScreen::List(ListChrome::pause_menu(wall_now)));
                         Vec::new()
                     }
                     EquipmentOutcome::ActivateItem(raw_item_id) => {
@@ -1274,7 +1318,7 @@ impl PlayChrome {
             ChromeScreen::Character => match self.character.key_pressed(input) {
                 CharacterOutcome::None => Vec::new(),
                 CharacterOutcome::BackToPauseMenu => {
-                    self.screen = ChromeScreen::List(ListChrome::pause_menu(wall_now));
+                    self.show_screen(ChromeScreen::List(ListChrome::pause_menu(wall_now)));
                     Vec::new()
                 }
                 CharacterOutcome::UpgradeAttribute(index) => {
@@ -1287,14 +1331,18 @@ impl PlayChrome {
                 // The right soft key is "Yes": sound stays enabled and the
                 // menu opens with music.
                 ChromeInput::SoftRight => {
-                    self.screen = ChromeScreen::MainMenu(MainMenuChrome::new(self.save_available));
+                    self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new(
+                        self.save_available,
+                    )));
                     Vec::new()
                 }
                 // The left soft key is "No": the recovered DISABLE_SOUND arm
                 // writes setting 0, saves the record, and opens the menu.
                 ChromeInput::SoftLeft => {
                     self.settings[0] = 0;
-                    self.screen = ChromeScreen::MainMenu(MainMenuChrome::new(self.save_available));
+                    self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new(
+                        self.save_available,
+                    )));
                     vec![ChromeAction::PersistSettings {
                         sound: false,
                         vibration: self.settings[1] == 1,
@@ -1321,7 +1369,9 @@ impl PlayChrome {
                 // The left soft key: the recovered SAVE_SETTINGS route back
                 // to the menu (which replays the music — MainMenuWithMusic).
                 ChromeInput::SoftLeft => {
-                    self.screen = ChromeScreen::MainMenu(MainMenuChrome::new(self.save_available));
+                    self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new(
+                        self.save_available,
+                    )));
                     vec![ChromeAction::PersistSettings {
                         sound: self.settings[0] == 1,
                         vibration: self.settings[1] == 1,
@@ -1351,46 +1401,46 @@ impl PlayChrome {
                         Vec::new()
                     }
                     ChromeInput::SoftLeft if list.context == ListContext::Journal => {
-                        self.screen = ChromeScreen::List(ListChrome::pause_menu(wall_now));
+                        self.show_screen(ChromeScreen::List(ListChrome::pause_menu(wall_now)));
                         Vec::new()
                     }
                     ChromeInput::Fire | ChromeInput::SoftRight => match list.confirm(snapshot) {
                         ListEntryAction::Resume => {
-                            self.screen = ChromeScreen::Playing;
+                            self.show_screen(ChromeScreen::Playing);
                             vec![ChromeAction::Engine(InputCommand::Pause { paused: false })]
                         }
                         ListEntryAction::ToMainMenu => {
-                            self.screen = ChromeScreen::MainMenu(MainMenuChrome::new(false));
+                            self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new(false)));
                             Vec::new()
                         }
                         ListEntryAction::OpenMap => {
-                            self.screen = ChromeScreen::Playing;
+                            self.show_screen(ChromeScreen::Playing);
                             vec![
                                 ChromeAction::Engine(InputCommand::Pause { paused: false }),
                                 ChromeAction::Engine(InputCommand::OpenMap),
                             ]
                         }
                         ListEntryAction::OpenJournal => {
-                            self.screen = ChromeScreen::List(ListChrome::journal(wall_now));
+                            self.show_screen(ChromeScreen::List(ListChrome::journal(wall_now)));
                             Vec::new()
                         }
                         ListEntryAction::OpenInventory => {
                             if let (Some(pack), Some(gameplay)) = (pack, snapshot.gameplay.as_ref())
                             {
-                                self.screen = ChromeScreen::Inventory(EquipmentChrome::open(
+                                self.show_screen(ChromeScreen::Inventory(EquipmentChrome::open(
                                     pack, gameplay, wall_now,
-                                ));
+                                )));
                             }
                             Vec::new()
                         }
                         ListEntryAction::OpenCharacter => {
                             // `CharacterScreen.activate` is `return true;`;
                             // the flow-owned cursor persists.
-                            self.screen = ChromeScreen::Character;
+                            self.show_screen(ChromeScreen::Character);
                             Vec::new()
                         }
                         ListEntryAction::None if list.context == ListContext::Journal => {
-                            self.screen = ChromeScreen::List(ListChrome::pause_menu(wall_now));
+                            self.show_screen(ChromeScreen::List(ListChrome::pause_menu(wall_now)));
                             Vec::new()
                         }
                         _ => Vec::new(),
@@ -1444,7 +1494,7 @@ impl PlayChrome {
                 _ => match input {
                     // The recovered left soft key: pause and open the menu.
                     ChromeInput::SoftLeft => {
-                        self.screen = ChromeScreen::List(ListChrome::pause_menu(wall_now));
+                        self.show_screen(ChromeScreen::List(ListChrome::pause_menu(wall_now)));
                         vec![ChromeAction::Engine(InputCommand::Pause { paused: true })]
                     }
                     // The recovered right soft key: radio/map/toggle arm.
@@ -1460,7 +1510,23 @@ impl PlayChrome {
 
     /// Draws the active chrome screen. During `Playing` the caller draws the
     /// HUD itself (it owns the `HudState`); this returns `false` then.
+    ///
+    /// This is `GameCanvas.paint`: whichever screen is active gets its
+    /// `render`, so the repaint any activation posted is serviced here — on
+    /// every exit path, including the one that hands the frame to the HUD.
     pub fn render_overlay(
+        &mut self,
+        surface: &mut Surface,
+        pack: &ChromePack,
+        snapshot: Option<&stalker_engine::GameSnapshot>,
+        wall_now: i64,
+    ) -> bool {
+        let drawn = self.paint_active_screen(surface, pack, snapshot, wall_now);
+        self.repaint_pending = false;
+        drawn
+    }
+
+    fn paint_active_screen(
         &mut self,
         surface: &mut Surface,
         pack: &ChromePack,
@@ -1479,7 +1545,7 @@ impl PlayChrome {
                 // The engine consumed a dismissal (or a load skipped the
                 // narrative outright): hand the frame back to the HUD.
                 if gameplay.is_some_and(|gameplay| gameplay.mode != PlayMode::OpeningNarrative) {
-                    self.screen = ChromeScreen::Playing;
+                    self.show_screen(ChromeScreen::Playing);
                     return false;
                 }
                 let already_finished = narrative.finished;
@@ -1553,6 +1619,62 @@ impl PlayChrome {
             ChromeScreen::Playing => false,
         }
     }
+}
+
+/// One chrome paint, shared by every host: `GameCanvas.paint` handing the
+/// frame to `activeScreen.render`, with the in-game HUD as what the
+/// `Playing` screen draws.
+///
+/// Hosts call this from their frame loop, and again — before routing an
+/// input — whenever [`PlayChrome::repaint_pending`] is set. That second call
+/// is `Canvas.serviceRepaints()`: it keeps a key from overtaking the paint
+/// its own activation requested, which is the ordering MIDP's single
+/// serialized event queue gives the original for free.
+pub fn paint_chrome(
+    flow: &mut PlayChrome,
+    surface: &mut Surface,
+    pack: &ChromePack,
+    hud_state: &mut hud::HudState,
+    snapshot: &stalker_engine::GameSnapshot,
+    level_map: Option<&stalker_scene::LevelMap>,
+    wall_now: i64,
+) {
+    surface.begin_frame();
+    if !flow.render_overlay(surface, pack, Some(snapshot), wall_now) {
+        hud::render_hud(
+            surface,
+            pack,
+            &hud::ChromeFrame {
+                snapshot,
+                level_map,
+                wall_now,
+            },
+            hud_state,
+        );
+    }
+}
+
+/// Services an owed activation repaint before an input is routed.
+///
+/// Returns whether a paint ran. Hosts call this at the top of their chrome
+/// input entry point; it is the browser's and the window's stand-in for the
+/// device's serialized `repaint` → `keyPressed` ordering.
+pub fn service_repaint(
+    flow: &mut PlayChrome,
+    surface: &mut Surface,
+    pack: &ChromePack,
+    hud_state: &mut hud::HudState,
+    snapshot: &stalker_engine::GameSnapshot,
+    level_map: Option<&stalker_scene::LevelMap>,
+    wall_now: i64,
+) -> bool {
+    if !flow.repaint_pending() {
+        return false;
+    }
+    paint_chrome(
+        flow, surface, pack, hud_state, snapshot, level_map, wall_now,
+    );
+    true
 }
 
 #[cfg(test)]

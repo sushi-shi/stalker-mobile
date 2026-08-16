@@ -28,7 +28,7 @@ use stalker_engine::{
 };
 use stalker_formats::data_pack::DataPack;
 use stalker_present::driver::GamePresenter;
-use stalker_present::hud::{render_hud, ChromeFrame, HudState};
+use stalker_present::hud::HudState;
 use stalker_present::pack::ChromePack;
 use stalker_present::screens::{ChromeAction, ChromeInput, PlayChrome};
 use stalker_present::surface::Surface;
@@ -53,6 +53,11 @@ pub(crate) struct ChromeContext {
     /// The render loop's last timestamp, so input handling shares one wall
     /// clock with drawing (`performance.now()` milliseconds).
     wall_now_ms: i64,
+    /// Whether [`Self::surface`] has been repainted since the overlay pass
+    /// last took a copy. The GPU texture is a view of this surface, so every
+    /// composite refreshes it first and no frame can present a screen the
+    /// flow has already left.
+    overlay_dirty: bool,
 }
 
 impl ChromeContext {
@@ -60,6 +65,51 @@ impl ChromeContext {
     /// opening narrative freeze the world exactly as the original modes do.
     pub(crate) fn gameplay_active(&self) -> bool {
         self.flow.gameplay_active()
+    }
+
+    /// One chrome paint (`GameCanvas.paint`) into the CPU surface.
+    fn paint(&mut self, snapshot: &stalker_engine::GameSnapshot, wall_now: i64) {
+        stalker_present::screens::paint_chrome(
+            &mut self.flow,
+            &mut self.surface,
+            &self.pack,
+            &mut self.hud,
+            snapshot,
+            self.level_map.as_deref(),
+            wall_now,
+        );
+        self.overlay_dirty = true;
+    }
+
+    /// `Canvas.serviceRepaints()`: run the paint the last activation posted,
+    /// so a key can never overtake its own screen's first render. The
+    /// browser delivers `keydown` immediately while paints wait for
+    /// `requestAnimationFrame`; MIDP puts both in one serialized queue.
+    fn service_repaint(&mut self, snapshot: &stalker_engine::GameSnapshot, wall_now: i64) {
+        if self.flow.repaint_pending() {
+            self.paint(snapshot, wall_now);
+        }
+    }
+
+    /// The active screen as the shared audio director names it.
+    fn screen_kind(&self) -> ScreenKind {
+        match &self.flow.screen {
+            stalker_present::screens::ChromeScreen::MainMenu(_) => ScreenKind::MainMenu,
+            stalker_present::screens::ChromeScreen::Narrative(_) => ScreenKind::Narrative,
+            stalker_present::screens::ChromeScreen::Playing => ScreenKind::Playing,
+            stalker_present::screens::ChromeScreen::List(_) => ScreenKind::List,
+            stalker_present::screens::ChromeScreen::SoundConfirm => ScreenKind::SoundConfirm,
+            stalker_present::screens::ChromeScreen::Settings(_) => ScreenKind::Settings,
+            // Help/About sit over the menu and keep its music playing.
+            stalker_present::screens::ChromeScreen::Information(_) => ScreenKind::Information,
+            // The inventory and character screens are pause-family:
+            // silent, like the list menu they open from. The exchange
+            // screens are opened from the world and are silent too; the
+            // director only acts on main-menu edges, so they share it.
+            stalker_present::screens::ChromeScreen::Inventory(_)
+            | stalker_present::screens::ChromeScreen::Character
+            | stalker_present::screens::ChromeScreen::Exchange(_) => ScreenKind::List,
+        }
     }
 }
 
@@ -113,6 +163,27 @@ impl GameDriver {
 }
 
 impl crate::App {
+    /// Hands the chrome surface to the overlay pass whenever it has been
+    /// repainted since the last upload.
+    ///
+    /// Every composite calls this — the swapchain frame and every capture —
+    /// so the pixels that reach the screen always show the screen the flow
+    /// is actually on, including a screen activated by a key that landed
+    /// between two animation frames.
+    pub(crate) fn sync_chrome_overlay(&self) {
+        let (Some(game), Some(overlay)) = (self.game.as_ref(), self.overlay.as_ref()) else {
+            return;
+        };
+        let Ok(mut chrome) = game.chrome.try_borrow_mut() else {
+            return;
+        };
+        if !chrome.overlay_dirty {
+            return;
+        }
+        overlay.update(&self.queue, chrome.surface.rgba());
+        chrome.overlay_dirty = false;
+    }
+
     /// Advances the live session and applies its dynamic state to the
     /// resident scene: one engine frame, then camera pose, enemy positions,
     /// and the fixed-pose freeze for enemies and type-4 characters.
@@ -129,23 +200,7 @@ impl crate::App {
         // menu itself never advances the session.
         let mut audio_ops = Vec::new();
         {
-            let screen = match &chrome.flow.screen {
-                stalker_present::screens::ChromeScreen::MainMenu(_) => ScreenKind::MainMenu,
-                stalker_present::screens::ChromeScreen::Narrative(_) => ScreenKind::Narrative,
-                stalker_present::screens::ChromeScreen::Playing => ScreenKind::Playing,
-                stalker_present::screens::ChromeScreen::List(_) => ScreenKind::List,
-                stalker_present::screens::ChromeScreen::SoundConfirm => ScreenKind::SoundConfirm,
-                stalker_present::screens::ChromeScreen::Settings(_) => ScreenKind::Settings,
-                // Help/About sit over the menu and keep its music playing.
-                stalker_present::screens::ChromeScreen::Information(_) => ScreenKind::Information,
-                // The inventory and character screens are pause-family:
-                // silent, like the list menu they open from. The exchange
-                // screens are opened from the world and are silent too; the
-                // director only acts on main-menu edges, so they share it.
-                stalker_present::screens::ChromeScreen::Inventory(_)
-                | stalker_present::screens::ChromeScreen::Character
-                | stalker_present::screens::ChromeScreen::Exchange(_) => ScreenKind::List,
-            };
+            let screen = chrome.screen_kind();
             let mut audio = game.audio.borrow_mut();
             audio.director.observe_screen(screen, &mut audio_ops);
         }
@@ -186,40 +241,15 @@ impl crate::App {
             session.snapshot()
         };
         game.audio.borrow_mut().apply(&audio_ops);
-        // Rasterize this frame's recovered chrome and hand it to the
-        // overlay pass: menu/narrative/pause screens, or the in-game HUD.
-        {
-            let ChromeContext {
-                pack,
-                surface,
-                hud,
-                flow,
-                level_map,
-                ..
-            } = &mut *chrome;
-            surface.begin_frame();
-            if !flow.render_overlay(surface, pack, Some(&snapshot), wall_now) {
-                render_hud(
-                    surface,
-                    pack,
-                    &ChromeFrame {
-                        snapshot: &snapshot,
-                        level_map: level_map.as_deref(),
-                        wall_now,
-                    },
-                    hud,
-                );
-            }
-            // The paint side's engine commands (the narrative scroll ran
-            // out) queue for the next frame's advance, exactly as the
-            // original's paint latch is consumed by the next update.
-            game.pending
-                .borrow_mut()
-                .extend(flow.take_engine_commands());
-            if let Some(overlay) = self.overlay.as_ref() {
-                overlay.update(&self.queue, surface.rgba());
-            }
-        }
+        // Rasterize this frame's recovered chrome; the overlay pass picks it
+        // up from `sync_chrome_overlay` before anything composites.
+        chrome.paint(&snapshot, wall_now);
+        // The paint side's engine commands (the narrative scroll ran out)
+        // queue for the next frame's advance, exactly as the original's
+        // paint latch is consumed by the next update.
+        game.pending
+            .borrow_mut()
+            .extend(chrome.flow.take_engine_commands());
         drop(chrome);
         if !advance {
             return;
@@ -352,6 +382,7 @@ impl ModernGame {
             flow: PlayChrome::new(false),
             level_map,
             wall_now_ms: 0,
+            overlay_dirty: false,
         }));
         let audio = Rc::new(RefCell::new(crate::audio::PlayAudio::new(&content)));
         Ok(Self {
@@ -403,6 +434,12 @@ impl ModernGame {
         };
         let snapshot = self.session.borrow_mut().snapshot();
         let mut chrome = self.chrome.borrow_mut();
+        // The device delivers `paint` and `keyPressed` through one
+        // serialized event queue, so the repaint `showScreen` posts at
+        // activation always runs before the next key. `keydown` arrives here
+        // outside the animation frame, so the owed paint runs now instead.
+        let wall_now_ms = chrome.wall_now_ms;
+        chrome.service_repaint(&snapshot, wall_now_ms);
         let mode = snapshot.gameplay.as_ref().map(|gameplay| gameplay.mode);
         // In free play the directional keys belong to the page's recovered
         // aim model; chrome takes them only on its own screens.
@@ -478,7 +515,19 @@ impl ModernGame {
                 ChromeAction::Exit => page_action = "exit".to_owned(),
             }
         }
+        // `MainMenuScreen.activate` starts the menu track inside the key
+        // handler that opened it, not on a later paint. Observing the edge
+        // only from the frame loop loses the cue whenever a screen is
+        // entered and left between two animation frames, so the edge is
+        // taken here as well; the director ignores a repeated screen.
+        let screen = chrome.screen_kind();
         drop(chrome);
+        {
+            let mut audio = self.audio.borrow_mut();
+            let mut ops = Vec::new();
+            audio.director.observe_screen(screen, &mut ops);
+            audio.apply(&ops);
+        }
         if let Some((sound, vibration, _persist)) = settings_change {
             // The recovered live application: the gates flip immediately and
             // disabling sound stops the channel.
@@ -547,7 +596,7 @@ impl ModernGame {
     /// dismissal too, so a fresh campaign skipped this way leaves the
     /// engine's OPENING_NARRATIVE mode; other modes ignore the command.
     pub fn chrome_skip_to_play(&self) {
-        self.chrome.borrow_mut().flow.screen = stalker_present::screens::ChromeScreen::Playing;
+        self.chrome.borrow_mut().flow.skip_to_play();
         self.pending
             .borrow_mut()
             .push(InputCommand::DismissNarrative);

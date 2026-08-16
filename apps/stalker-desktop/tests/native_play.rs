@@ -298,6 +298,19 @@ impl Harness {
         self.step(pending);
     }
 
+    /// One chrome key with **no** host frame after it: the winit event batch
+    /// that carries two presses before `about_to_wait` asks for a redraw,
+    /// and the browser's two `keydown`s inside one animation frame. Queued
+    /// engine commands come back for the caller to deliver later.
+    fn chrome_input_without_frame(&mut self, input: ChromeInput) -> Vec<InputCommand> {
+        let mut pending = Vec::new();
+        let wall = self.now_ms as i64;
+        self.play
+            .chrome_input(input, &mut pending, wall)
+            .expect("chrome input");
+        pending
+    }
+
     fn capture(&self) -> Vec<u8> {
         let section = self
             .play
@@ -835,6 +848,14 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
     harness.chrome_input(ChromeInput::Fire);
     assert_eq!(harness.play.screen_name(), "inventory");
     let inventory_frame = harness.capture();
+    let selected = |harness: &Harness| -> i16 {
+        let stalker_present::screens::ChromeScreen::Inventory(equipment) =
+            &harness.play.flow.screen
+        else {
+            panic!("the equipment screen is up");
+        };
+        equipment.selected_item(harness.play.session.gameplay().expect("gameplay"))
+    };
     save_png("native-play-inventory.png", &inventory_frame);
     let chrome = harness.play.chrome_rgba().to_vec();
     let mismatched = inventory_frame
@@ -848,14 +869,6 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
     );
 
     // Walk the strip to the jacket with the recovered right arrow.
-    let selected = |harness: &Harness| -> i16 {
-        let stalker_present::screens::ChromeScreen::Inventory(equipment) =
-            &harness.play.flow.screen
-        else {
-            panic!("the equipment screen is up");
-        };
-        equipment.selected_item(harness.play.session.gameplay().expect("gameplay"))
-    };
     for _ in 0..8 {
         if selected(&harness) == 110 {
             break;
@@ -994,6 +1007,118 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
         harness.gameplay().player.attribute_upgrade_counts,
         [1, 0, 0],
         "the recovered budget refuses a second point at level 1"
+    );
+}
+
+/// The menu track still starts for a menu that never saw a host frame.
+///
+/// `MainMenuScreen.activate` calls `AudioManager.play(SoundId.MENU_MUSIC)`
+/// inside the key handler that opened the screen -- an activation effect,
+/// not a paint or a poll. A host that samples the active screen once per
+/// frame silently loses the cue whenever the menu is entered and left
+/// between two frames, which is what a loaded machine produces: the boot
+/// confirmation answers straight into the menu and the very next key starts
+/// a new game.
+#[test]
+fn native_play_starts_the_menu_track_for_a_menu_that_never_saw_a_frame() {
+    if !jar_path().exists() {
+        return; // original archives are intentionally not distributed
+    }
+    let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
+    let mut harness = Harness::open(&content, "levels/l0");
+    assert_eq!(harness.play.screen_name(), "sound_confirm");
+    // One event batch: no frame runs between any of these.
+    harness.chrome_input_without_frame(ChromeInput::SoftRight);
+    assert_eq!(harness.play.screen_name(), "main_menu");
+    let queued = harness.chrome_input_without_frame(ChromeInput::Fire);
+    assert_eq!(harness.play.screen_name(), "narrative");
+    assert!(
+        harness
+            .play
+            .audio
+            .stats()
+            .started
+            .get("menu-music")
+            .copied()
+            .unwrap_or(0)
+            >= 1,
+        "the menu the player passed through still started its recovered track"
+    );
+    harness.step(queued);
+}
+
+/// A key that reaches a screen before that screen's first paint.
+///
+/// `EquipmentScreen.render` is what assigns `ItemCarousel.context`, and
+/// `EquipmentScreen.keyPressed` -- unlike `ItemTransferScreen.keyPressed`
+/// and `TradeScreen.keyPressed`, which re-establish the static themselves
+/// before delegating -- never sets it. On the device that is safe:
+/// `Application.showScreen` posts `canvas.repaint()` at activation, and MIDP
+/// delivers `Canvas.paint` and `Canvas.keyPressed` through one serialized
+/// event queue, so the activation's paint always precedes the next key.
+///
+/// A host that routes input straight from the OS event has no such queue --
+/// winit hands over a whole event batch before `about_to_wait` asks for a
+/// redraw -- so it services the owed repaint itself. Without that the arrow
+/// finds the boot context 0, takes the no-context arm, writes nothing back,
+/// and the strip silently refuses to move.
+#[test]
+fn native_play_honors_a_carousel_key_that_beats_the_first_equipment_paint() {
+    if !jar_path().exists() {
+        return; // original archives are intentionally not distributed
+    }
+    let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
+    let mut harness = Harness::open(&content, "levels/l0");
+    harness.step(Vec::new());
+    harness.chrome_input(ChromeInput::SoftRight);
+    harness.chrome_input(ChromeInput::Fire);
+    harness.chrome_input(ChromeInput::SoftRight);
+    assert_eq!(harness.play.screen_name(), "playing");
+    harness.play.session.give_item(110).expect("leather jacket");
+    harness.step(Vec::new());
+
+    let selected = |harness: &Harness| -> i16 {
+        let stalker_present::screens::ChromeScreen::Inventory(equipment) =
+            &harness.play.flow.screen
+        else {
+            panic!("the equipment screen is up");
+        };
+        equipment.selected_item(harness.play.session.gameplay().expect("gameplay"))
+    };
+
+    // Pause and step to the Inventory row, then open it and press the
+    // recovered right arrow in the same event batch: no frame runs between
+    // the activation and the key, exactly as it does under host load.
+    harness.chrome_input(ChromeInput::SoftLeft);
+    harness.chrome_input(ChromeInput::Down);
+    harness.chrome_input(ChromeInput::Down);
+    let queued = harness.chrome_input_without_frame(ChromeInput::Fire);
+    assert_eq!(harness.play.screen_name(), "inventory");
+    assert_eq!(
+        selected(&harness),
+        116,
+        "the strip opens on slot 0, the unremovable pistol"
+    );
+    harness.chrome_input_without_frame(ChromeInput::Right);
+    assert_eq!(
+        selected(&harness),
+        110,
+        "the arrow that beat the first equipment paint still moved the strip"
+    );
+    harness.step(queued);
+
+    // And the frame that follows shows the moved cursor: the paint the host
+    // serviced for the key is the same paint the screen would have had.
+    let moved = harness.capture();
+    let chrome = harness.play.chrome_rgba().to_vec();
+    let mismatched = moved
+        .chunks_exact(4)
+        .zip(chrome.chunks_exact(4))
+        .filter(|(gpu, cpu)| gpu[..3] != cpu[..3])
+        .count();
+    assert_eq!(
+        mismatched, 0,
+        "the equipment screen composites byte-identically after the early key"
     );
 }
 

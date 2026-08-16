@@ -1423,6 +1423,10 @@ impl App {
         color_view: &wgpu::TextureView,
         depth: &stalker_gpu::DepthTexture,
     ) {
+        // The overlay texture is a view of the chrome surface: refresh it
+        // here so a screen opened by a key that landed between animation
+        // frames still composites as itself.
+        self.sync_chrome_overlay();
         self.encode_scene_pass(encoder, color_view, depth);
         if let Some(overlay) = self.overlay.as_ref() {
             overlay.encode(encoder, color_view);
