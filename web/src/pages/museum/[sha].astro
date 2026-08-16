@@ -122,13 +122,18 @@ const characterWindowMs = characterStances[0]
   ? characterStances[0].window_end_ms - characterStances[0].window_start_ms
   : 0;
 const characterClipDurationMs = characterSkinSets[0]?.clip_duration_ms ?? 0;
+// `i<slot>.png` names are anonymous on their own. The shipping `d` pack is not:
+// its sprite table states which rectangles the code crops from each slot, which
+// composite panels draw them, and -- where the runs are laid out that way --
+// that the same subjects repeat at several uniform scales.
+const spriteAtlasSets = resource.sprite_atlas_sets;
 const characterCycleMs = characterSkinSets[0]?.movement_cycle_ms ?? 0;
 ---
 <Layout title={`${name} · Museum`} immersive>
   <div class="museum-shell">
     <section class="museum-stage">
       {resource.kind.startsWith("image/") && preview ? (
-        <TextureViewer src={preview} alt={`Texture ${name}`} />
+        <TextureViewer src={preview} alt={`Texture ${name}`} naturalWidth={resource.width} naturalHeight={resource.height} />
       ) : level && mapAsset && mapPreview ? (
         placementSets.length ? (
           <div class="level-exhibit" data-level-exhibit data-version-family={versionFamily} data-placement-sets={JSON.stringify(placementSets)} data-wasm={`${base}wasm/stalker-web/stalker_web.js`} data-base={base}>
@@ -269,6 +274,10 @@ const characterCycleMs = characterSkinSets[0]?.movement_cycle_ms ?? 0;
         <dt>found in</dt><dd>{resource.occurrences.length} build occurrence{resource.occurrences.length === 1 ? "" : "s"}</dd>
         <dt>path</dt><dd>{resource.occurrences[0]?.path ?? "—"}</dd>
         {resource.texture_sets.length > 0 && <><dt>texture sets</dt><dd>{resource.texture_sets.length} device variant{resource.texture_sets.length === 1 ? "" : "s"}</dd></>}
+        {spriteAtlasSets.length > 0 && <>
+          <dt>sprite table</dt>
+          <dd data-sprite-atlas-summary data-sprite-atlas-sets={JSON.stringify(spriteAtlasSets)}>read from the selected build's <code>d</code> pack</dd>
+        </>}
         {characterExhibit && <>
           <dt>character group</dt>
           <dd>The recovered runtime duplicates the {characterSkinSets[0].body_user_ids.length} body meshes and adds exactly one of the three weapon meshes. The four target-marker anchors and the muzzle-flash light are duplicated with rendering disabled, so this exhibit hides them too.</dd>
@@ -356,6 +365,54 @@ const characterCycleMs = characterSkinSets[0]?.movement_cycle_ms ?? 0;
       else url.searchParams.delete("build");
       window.location.href = url.href;
     });
+  }
+
+  // The build lens decides which `d` pack applies, so the sprite outlines and
+  // the summary are resolved here rather than baked into the page.
+  const spriteSummary = document.querySelector("[data-sprite-atlas-summary]");
+  if (spriteSummary) {
+    const sets = JSON.parse(spriteSummary.dataset.spriteAtlasSets || "[]");
+    const requestedBuild = new URL(window.location.href).searchParams.get("build") || "";
+    const set = sets.find((candidate) => candidate.archives.includes(requestedBuild)) || sets[0];
+    if (set) {
+      const plural = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+      const role = {
+        "panel-atlas": "UI panel atlas",
+        "sprite-sheet": "sprite sheet",
+        "single-sprite": "single sprite",
+        unreferenced: "not cited by the sprite table",
+      }[set.role];
+      const composites = new Set(set.crops.flatMap((crop) => crop.composites));
+      const detail = [
+        `image slot ${set.image_slot}`,
+        role,
+        set.crops.length ? plural(set.crops.length, "crop") : null,
+        set.scale_tiers.length > 1
+          ? `${plural(set.scale_tiers.length, "scale tier")} of ${plural(set.scale_tiers[0].crop_count, "crop")} (${set.scale_tiers.map((tier) => `${Math.round(tier.scale * 100)}%`).join(", ")})`
+          : null,
+        composites.size ? `drawn by ${plural(composites.size, "composite panel")}` : null,
+        set.direct_crop_count ? `${set.direct_crop_count} drawn directly` : null,
+      ].filter(Boolean);
+      spriteSummary.textContent = detail.join(" · ");
+      const layer = document.querySelector("[data-texture-crops]");
+      const width = Number(layer?.dataset.naturalWidth || 0);
+      const height = Number(layer?.dataset.naturalHeight || 0);
+      if (layer && width > 0 && height > 0) {
+        // Tiers are contiguous runs of the crop list, so position is the tier.
+        const tierLength = set.scale_tiers[0]?.crop_count || 0;
+        for (const [index, crop] of set.crops.entries()) {
+          const outline = document.createElement("span");
+          outline.style.left = `${(crop.x / width) * 100}%`;
+          outline.style.top = `${(crop.y / height) * 100}%`;
+          outline.style.width = `${(crop.width / width) * 100}%`;
+          outline.style.height = `${(crop.height / height) * 100}%`;
+          const tier = tierLength ? Math.floor(index / tierLength) : 0;
+          if (tier > 0) outline.dataset.tier = String(tier);
+          outline.title = `sprite ${crop.sprite} · ${crop.width}×${crop.height} at ${crop.x},${crop.y}${crop.composites.length ? ` · composites ${crop.composites.join(", ")}` : " · drawn directly"}`;
+          layer.append(outline);
+        }
+      }
+    }
   }
 
   const levelExhibit = document.querySelector("[data-level-exhibit]");

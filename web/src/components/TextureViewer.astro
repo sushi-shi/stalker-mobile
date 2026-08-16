@@ -1,6 +1,6 @@
 ---
-interface Props { src: string; alt: string }
-const { src, alt } = Astro.props;
+interface Props { src: string; alt: string; naturalWidth?: number | null; naturalHeight?: number | null }
+const { src, alt, naturalWidth, naturalHeight } = Astro.props;
 ---
 <section class="texture-viewer checkerboard" data-texture-viewer>
   <div class="texture-toolbar" aria-label="Texture controls">
@@ -10,10 +10,20 @@ const { src, alt } = Astro.props;
     <button type="button" data-action="reset">reset</button>
     <button type="button" data-action="smooth" aria-pressed="false">smooth</button>
     <button type="button" data-action="checker" aria-pressed="true">alpha</button>
+    <button type="button" data-action="crops" data-texture-crops-toggle aria-pressed="false" hidden title="Outline every rectangle the build's sprite table crops from this image">sprites</button>
   </div>
   <div class="texture-stage">
     <div class="texture-canvas" data-texture-canvas>
-      <img src={src} alt={alt} data-texture draggable="false" />
+      <div class="texture-frame" data-texture-frame>
+        <img src={src} alt={alt} data-texture draggable="false" />
+        <div
+          class="texture-crops"
+          data-texture-crops
+          data-natural-width={naturalWidth ?? undefined}
+          data-natural-height={naturalHeight ?? undefined}
+          hidden
+        ></div>
+      </div>
     </div>
   </div>
 </section>
@@ -25,8 +35,11 @@ const { src, alt } = Astro.props;
     const image = viewer.querySelector<HTMLImageElement>("[data-texture]");
     const stage = viewer.querySelector<HTMLElement>(".texture-stage");
     const canvas = viewer.querySelector<HTMLElement>("[data-texture-canvas]");
+    const frame = viewer.querySelector<HTMLElement>("[data-texture-frame]");
+    const crops = viewer.querySelector<HTMLElement>("[data-texture-crops]");
+    const cropsToggle = viewer.querySelector<HTMLButtonElement>("[data-texture-crops-toggle]");
     const output = viewer.querySelector<HTMLOutputElement>("[data-zoom]");
-    if (!image || !stage || !canvas || !output) return;
+    if (!image || !stage || !canvas || !frame || !output) return;
     let zoom = 1;
     let defaultZoom = 1;
     const update = (center = true) => {
@@ -34,6 +47,8 @@ const { src, alt } = Astro.props;
       const height = Math.max(1, image.naturalHeight * zoom);
       image.style.width = `${width}px`;
       image.style.height = `${height}px`;
+      frame.style.width = `${width}px`;
+      frame.style.height = `${height}px`;
       canvas.style.width = `${Math.max(stage.clientWidth, width)}px`;
       canvas.style.height = `${Math.max(stage.clientHeight, height)}px`;
       output.value = `${Math.round(zoom * 100)}%`;
@@ -55,6 +70,13 @@ const { src, alt } = Astro.props;
     };
     if (image.complete && image.naturalWidth > 0) chooseDefaultZoom();
     else image.addEventListener("load", chooseDefaultZoom, { once: true });
+    // The page fills the outline layer once it knows which build's sprite table
+    // applies; the control only appears when there is something to outline.
+    if (crops && cropsToggle) {
+      new MutationObserver(() => {
+        cropsToggle.hidden = crops.childElementCount === 0;
+      }).observe(crops, { childList: true });
+    }
     viewer.addEventListener("click", (event) => {
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-action]");
       if (!button) return;
@@ -69,6 +91,11 @@ const { src, alt } = Astro.props;
         case "checker":
           viewer.classList.toggle("checkerboard");
           button.setAttribute("aria-pressed", String(viewer.classList.contains("checkerboard")));
+          break;
+        case "crops":
+          if (!crops) break;
+          crops.hidden = !crops.hidden;
+          button.setAttribute("aria-pressed", String(!crops.hidden));
           break;
       }
     });

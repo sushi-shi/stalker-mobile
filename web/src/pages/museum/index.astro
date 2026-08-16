@@ -22,6 +22,34 @@ const exhibitGroups = [...resourcesByKind].map(([kind, resources]) => ({
     ? modelFamilies(resources).map((family) => ({ resource: family.preferred, variants: family.variants }))
     : resources.map((resource) => ({ resource, variants: [resource] })),
 }));
+// A build that ships no model payload is not a museum with empty shelves; it is
+// a different edition of the game, drawn entirely from sprites. Say so, from
+// what the payload contains rather than from any claim about the handset.
+const MODEL_KINDS = new Set(["model/m3g", "model/mascot-mbac", "custom/z1"]);
+const buildsByLineage = new Map<string, string[]>();
+for (const build of catalog.builds) {
+  buildsByLineage.set(build.lineage, [...(buildsByLineage.get(build.lineage) ?? []), build.archive]);
+}
+const buildProfiles = Object.fromEntries(catalog.builds.map((build) => {
+  const owned = catalog.resources.filter((resource) =>
+    resource.occurrences.some((occurrence) => occurrence.archive === build.archive));
+  const count = (predicate: (kind: string) => boolean) =>
+    owned.filter((resource) => predicate(resource.kind)).length;
+  const lineageArchives = new Set(buildsByLineage.get(build.lineage) ?? []);
+  const lineageModels = catalog.resources.some((resource) =>
+    MODEL_KINDS.has(resource.kind)
+    && resource.occurrences.some((occurrence) => lineageArchives.has(occurrence.archive)));
+  return [build.archive, {
+    lineage: build.lineage,
+    lineage_builds: lineageArchives.size,
+    lineage_has_models: lineageModels,
+    models: count((kind) => MODEL_KINDS.has(kind)),
+    levels: count((kind) => kind === "custom/level"),
+    images: count((kind) => kind.startsWith("image/")),
+    audio: count((kind) => kind.startsWith("audio/")),
+    packs: count((kind) => kind === "custom/data" || kind === "custom/g2d"),
+  }];
+}));
 ---
 <Layout title="Museum · S.T.A.L.K.E.R. Mobile Archive" museum>
   <div class="page museum-index">
@@ -31,9 +59,10 @@ const exhibitGroups = [...resourcesByKind].map(([kind, resources]) => ({
         <p>Choose an artifact, then move through related resources with the exhibit controls.</p>
       </div>
     </header>
+    <p class="museum-build-lede" data-museum-build-lede hidden></p>
     <label class="museum-index-build-control">
       museum build
-      <select data-museum-index-build aria-label="Museum game build">
+      <select data-museum-index-build data-build-profiles={JSON.stringify(buildProfiles)} aria-label="Museum game build">
         <option value="">all builds · complete dump</option>
         {catalog.builds.map((build) => <option value={build.archive}>{build.archive}</option>)}
       </select>
@@ -63,6 +92,8 @@ const exhibitGroups = [...resourcesByKind].map(([kind, resources]) => ({
 
 <script is:inline>
   const selector = document.querySelector("[data-museum-index-build]");
+  const lede = document.querySelector("[data-museum-build-lede]");
+  const buildProfiles = JSON.parse(selector.dataset.buildProfiles || "{}");
   const cards = [...document.querySelectorAll("[data-resource-card]")];
   const groups = [...document.querySelectorAll("[data-museum-resource-group]")];
   const kindLinks = new Map(
@@ -122,6 +153,25 @@ const exhibitGroups = [...resourcesByKind].map(([kind, resources]) => ({
         slot.textContent = String(visible);
       });
     });
+    if (lede) {
+      const profile = archive ? buildProfiles[archive] : null;
+      if (!profile) {
+        lede.hidden = true;
+      } else {
+        const plural = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+        const parts = [
+          profile.models ? plural(profile.models, "model") : null,
+          profile.levels ? plural(profile.levels, "built map") : null,
+          plural(profile.images, "image"),
+          profile.audio ? plural(profile.audio, "audio file") : null,
+          profile.packs ? plural(profile.packs, "data pack") : null,
+        ].filter(Boolean);
+        lede.textContent = profile.models === 0 && !profile.lineage_has_models
+          ? `${archive} belongs to the ${profile.lineage} lineage: none of its ${plural(profile.lineage_builds, "build")} carries a 3D payload of any kind. This is the 2D sprite edition, and what you see here — ${parts.join(", ")} — is the whole game.`
+          : `${archive} · ${profile.lineage} lineage · ${parts.join(", ")}.`;
+        lede.hidden = false;
+      }
+    }
     if (replaceHistory) {
       const url = new URL(window.location.href);
       if (archive) url.searchParams.set("build", archive);

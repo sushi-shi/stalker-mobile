@@ -302,6 +302,9 @@ struct ResourceRecord {
     /// Present only on the shared character model: what each build can compose
     /// from the enemy skins it packages.
     character_skin_sets: Vec<CharacterSkinSet>,
+    /// Present on images the shipping `d` sprite table crops from: what that
+    /// table says this image holds.
+    sprite_atlas_sets: Vec<SpriteAtlasSet>,
     level_object_sets: Vec<LevelObjectSet>,
     animation_track: Option<AnimationTrackReference>,
     analysis: Option<FormatAnalysis>,
@@ -1348,6 +1351,220 @@ fn scene_texture_sets(
     Ok(sets)
 }
 
+/// One build's parsed `d` bootstrap pack, which is where every sprite
+/// rectangle in that build lives.
+#[derive(Debug, Clone)]
+struct BuildDataPack {
+    sha256: String,
+    pack: stalker_formats::data_pack::DataPack,
+}
+
+/// One rectangle the build's `d` sprite table crops from an image.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct SpriteCrop {
+    /// Index into the flat sprite table; `ResourceManager.drawSprite` takes it.
+    sprite: usize,
+    x: i16,
+    y: i16,
+    width: i16,
+    height: i16,
+    /// The stored MIDP `drawRegion` transform.
+    transform: i8,
+    /// Composite records that draw this crop as one of their parts, if any.
+    composites: Vec<usize>,
+}
+
+/// A repetition of one run of crops at a uniform smaller scale. Sheets that
+/// carry the same subjects at several sizes are how these builds scale a
+/// sprite with distance, and the sprite table states it outright: the runs are
+/// contiguous and every crop in a run shrinks by the same factor.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct SpriteScaleTier {
+    /// Mean size ratio to the first run; the first run is always `1.0`.
+    scale: f32,
+    first_sprite: usize,
+    crop_count: usize,
+}
+
+/// What one build's `d` pack says about one image.
+///
+/// `ResourceManager.loadImage` builds each path as `"/i" + slot + ".png"`, so
+/// the digits in the archive name are the slot the sprite table's image index
+/// refers to. Everything here is read from that table rather than assigned by
+/// hand.
+#[derive(Debug, Serialize)]
+struct SpriteAtlasSet {
+    id: String,
+    archives: Vec<String>,
+    /// The `ResourceManager.images` slot this archive name resolves to.
+    image_slot: u8,
+    /// The `d` payload that carries the table.
+    pack_sha256: String,
+    /// `"panel-atlas"`, `"sprite-sheet"`, `"single-sprite"`, or
+    /// `"unreferenced"`.
+    role: &'static str,
+    crops: Vec<SpriteCrop>,
+    /// Crops the code draws directly rather than through a composite panel.
+    direct_crop_count: usize,
+    scale_tiers: Vec<SpriteScaleTier>,
+}
+
+/// The image slot an archive name resolves to, or `None` when the name is not
+/// one `ResourceManager.loadImage` can build.
+fn image_slot(path: &str) -> Option<u8> {
+    normalized_resource_path(path)
+        .strip_prefix('i')?
+        .strip_suffix(".png")?
+        .parse()
+        .ok()
+}
+
+/// Splits a run of crops into uniformly scaled repetitions, when the table is
+/// laid out that way.
+///
+/// Requires at least two runs of at least two crops each, every run the same
+/// length, and every crop in a run scaled from the matching crop of the first
+/// run by one shared factor. The factor is the median of the per-dimension
+/// ratios rather than their mean, because the shipped sheets round each small
+/// crop independently and one subject in a run can land a few pixels off the
+/// shared factor; a quarter of the ratios may sit outside the tight band, none
+/// may sit far outside it. A run whose factor is not clearly below one is a
+/// repeat rather than a smaller tier, which keeps repeated same-size UI glyphs
+/// out.
+fn sprite_scale_tiers(crops: &[SpriteCrop]) -> Vec<SpriteScaleTier> {
+    let total = crops.len();
+    for length in (2..=total / 2).rev() {
+        if !total.is_multiple_of(length) {
+            continue;
+        }
+        let runs = total / length;
+        let mut tiers = vec![SpriteScaleTier {
+            scale: 1.0,
+            first_sprite: crops[0].sprite,
+            crop_count: length,
+        }];
+        for run in 1..runs {
+            let mut ratios = (0..length)
+                .flat_map(|slot| {
+                    let base = &crops[slot];
+                    let scaled = &crops[run * length + slot];
+                    [
+                        f32::from(scaled.width) / f32::from(base.width.max(1)),
+                        f32::from(scaled.height) / f32::from(base.height.max(1)),
+                    ]
+                })
+                .collect::<Vec<_>>();
+            ratios.sort_by(|left, right| left.total_cmp(right));
+            let scale = ratios[ratios.len() / 2];
+            let close = ratios
+                .iter()
+                .filter(|ratio| (**ratio - scale).abs() <= 0.08)
+                .count();
+            let uniform = close * 4 >= ratios.len() * 3
+                && ratios.iter().all(|ratio| (ratio - scale).abs() <= 0.25);
+            if !uniform || !(0.2..=0.95).contains(&scale) {
+                break;
+            }
+            tiers.push(SpriteScaleTier {
+                scale,
+                first_sprite: crops[run * length].sprite,
+                crop_count: length,
+            });
+        }
+        // Tiers must be complete and strictly shrink, or the runs are unrelated.
+        if tiers.len() == runs && tiers.windows(2).all(|pair| pair[1].scale < pair[0].scale) {
+            return tiers;
+        }
+    }
+    Vec::new()
+}
+
+fn sprite_atlas_sets(
+    kind: &str,
+    occurrences: &[OccurrenceRecord],
+    packs_by_build: &HashMap<i64, BuildDataPack>,
+) -> Vec<SpriteAtlasSet> {
+    if kind != "image/png" {
+        return Vec::new();
+    }
+    let mut sets: Vec<SpriteAtlasSet> = Vec::new();
+    for occurrence in occurrences {
+        let (Some(slot), Some(build_pack)) = (
+            image_slot(&occurrence.path),
+            packs_by_build.get(&occurrence.build_id),
+        ) else {
+            continue;
+        };
+        let sprites = &build_pack.pack.sprites;
+        let mut composites_by_sprite: HashMap<usize, Vec<usize>> = HashMap::new();
+        let offsets = &sprites.group_offsets;
+        for composite in 0..offsets.len().saturating_sub(1) {
+            let (start, end) = (offsets[composite].max(0), offsets[composite + 1].max(0));
+            for part in start..end {
+                // A negative reference nests another composite rather than
+                // naming a sprite.
+                if let Some(&reference) = sprites.composition_sprite.get(part.max(0) as usize) {
+                    if reference >= 0 {
+                        composites_by_sprite
+                            .entry(reference as usize)
+                            .or_default()
+                            .push(composite);
+                    }
+                }
+            }
+        }
+        let crops = sprites
+            .image_indices
+            .iter()
+            .enumerate()
+            .filter(|(_, &image)| image >= 0 && image as u8 == slot)
+            .map(|(sprite, _)| SpriteCrop {
+                sprite,
+                x: sprites.source_x.get(sprite).copied().unwrap_or_default(),
+                y: sprites.source_y.get(sprite).copied().unwrap_or_default(),
+                width: sprites.width.get(sprite).copied().unwrap_or_default(),
+                height: sprites.height.get(sprite).copied().unwrap_or_default(),
+                transform: sprites.transforms.get(sprite).copied().unwrap_or_default(),
+                composites: composites_by_sprite
+                    .get(&sprite)
+                    .cloned()
+                    .unwrap_or_default(),
+            })
+            .collect::<Vec<_>>();
+        let direct_crop_count = crops
+            .iter()
+            .filter(|crop| crop.composites.is_empty())
+            .count();
+        let role = match (crops.len(), direct_crop_count) {
+            (0, _) => "unreferenced",
+            (1, _) => "single-sprite",
+            (_, 0) => "panel-atlas",
+            _ => "sprite-sheet",
+        };
+        let scale_tiers = sprite_scale_tiers(&crops);
+        if let Some(existing) = sets.iter_mut().find(|set| {
+            set.image_slot == slot
+                && set.pack_sha256 == build_pack.sha256
+                && set.crops == crops
+                && set.scale_tiers == scale_tiers
+        }) {
+            existing.archives.push(occurrence.archive.clone());
+        } else {
+            sets.push(SpriteAtlasSet {
+                id: format!("sprites-{}", sets.len()),
+                archives: vec![occurrence.archive.clone()],
+                image_slot: slot,
+                pack_sha256: build_pack.sha256.clone(),
+                role,
+                crops,
+                direct_crop_count,
+                scale_tiers,
+            });
+        }
+    }
+    sets
+}
+
 /// One distinct enemy rendering a build can compose from the shared character
 /// model: a faction body texture crossed with one of the three weapon meshes,
 /// carried by a real `EnemyVariant` id.
@@ -2360,6 +2577,29 @@ fn export(arguments: Arguments) -> Result<()> {
             .or_default()
             .insert(normalized_resource_path(&path), resource);
     }
+    let mut data_pack_statement = connection.prepare(
+        "SELECT o.build_id, r.sha256, r.data \
+         FROM occurrences o JOIN resources r ON r.id=o.resource_id \
+         WHERE r.kind='custom/data' ORDER BY o.build_id",
+    )?;
+    let mut packs_by_build = HashMap::<i64, BuildDataPack>::new();
+    for row in data_pack_statement.query_map([], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Vec<u8>>(2)?,
+        ))
+    })? {
+        let (build_id, sha256, data) = row?;
+        let pack = stalker_formats::data_pack::parse(&data)?;
+        if let Some(previous) = packs_by_build.insert(build_id, BuildDataPack { sha256, pack }) {
+            return Err(format!(
+                "build {build_id} has more than one d pack (first {})",
+                previous.sha256
+            )
+            .into());
+        }
+    }
     let mut action_table_statement = connection.prepare(
         "SELECT o.build_id, o.path, r.sha256, r.data \
          FROM occurrences o JOIN resources r ON r.id=o.resource_id \
@@ -2528,6 +2768,7 @@ fn export(arguments: Arguments) -> Result<()> {
         } else {
             Vec::new()
         };
+        let sprite_atlas_sets = sprite_atlas_sets(&kind, &occurrences, &packs_by_build);
         let character_skin_sets = match &scene {
             Some(scene) => {
                 character_skin_sets(scene, &occurrences, &resources_by_build, arguments.profile)
@@ -2588,6 +2829,7 @@ fn export(arguments: Arguments) -> Result<()> {
             derivatives,
             texture_sets,
             character_skin_sets,
+            sprite_atlas_sets,
             level_object_sets,
             animation_track,
             analysis,
@@ -2652,6 +2894,7 @@ mod tests {
             derivatives: Vec::new(),
             texture_sets: Vec::new(),
             character_skin_sets: Vec::new(),
+            sprite_atlas_sets: Vec::new(),
             level_object_sets: Vec::new(),
             animation_track: None,
             analysis: None,
@@ -2728,6 +2971,80 @@ mod tests {
             render_status("model/m3g", ExportProfile::Full, &[scene, snapshot]),
             "rendered"
         );
+    }
+
+    fn crop(sprite: usize, width: i16, height: i16) -> SpriteCrop {
+        SpriteCrop {
+            sprite,
+            x: 0,
+            y: 0,
+            width,
+            height,
+            transform: 0,
+            composites: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn scale_tiers_are_only_claimed_for_uniformly_scaled_runs() {
+        // The lg-c1100 character sheet: seven subjects repeated at two smaller
+        // uniform scales, in the order the sprite table stores them.
+        let sheet = [
+            (25, 44),
+            (24, 64),
+            (27, 48),
+            (30, 57),
+            (38, 53),
+            (51, 38),
+            (51, 23),
+            (21, 36),
+            (19, 52),
+            (23, 40),
+            (25, 47),
+            (33, 44),
+            (43, 31),
+            (42, 18),
+            (13, 21),
+            (11, 30),
+            (14, 23),
+            (14, 27),
+            (19, 25),
+            (24, 20),
+            (19, 11),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (width, height))| crop(102 + index, width, height))
+        .collect::<Vec<_>>();
+        let tiers = sprite_scale_tiers(&sheet);
+        assert_eq!(tiers.len(), 3);
+        assert!(tiers.iter().all(|tier| tier.crop_count == 7));
+        assert_eq!(tiers[0].scale, 1.0);
+        assert_eq!(tiers[0].first_sprite, 102);
+        assert_eq!(tiers[1].first_sprite, 109);
+        assert_eq!(tiers[2].first_sprite, 116);
+        assert!((0.80..0.86).contains(&tiers[1].scale));
+        assert!((0.44..0.52).contains(&tiers[2].scale));
+
+        // Repeated same-size UI glyphs are a repeat, not a smaller tier.
+        let glyphs = (0..8).map(|index| crop(index, 4, 5)).collect::<Vec<_>>();
+        assert!(sprite_scale_tiers(&glyphs).is_empty());
+        // Unrelated rectangles claim nothing.
+        let mixed = [(80, 12), (7, 40), (13, 13), (44, 3)]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (width, height))| crop(index, width, height))
+            .collect::<Vec<_>>();
+        assert!(sprite_scale_tiers(&mixed).is_empty());
+    }
+
+    #[test]
+    fn image_slot_reads_the_name_resource_manager_builds() {
+        assert_eq!(image_slot("i0.png"), Some(0));
+        assert_eq!(image_slot("/i16.png"), Some(16));
+        assert_eq!(image_slot("icon.png"), None);
+        assert_eq!(image_slot("pbandit.png"), None);
+        assert_eq!(image_slot("s/0.mid"), None);
     }
 
     #[test]

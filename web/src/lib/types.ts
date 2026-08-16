@@ -69,6 +69,36 @@ export interface CharacterArchetypeOption {
   textures: TextureReference[];
 }
 
+/** One rectangle a build's `d` sprite table crops from an image. */
+export interface SpriteCrop {
+  sprite: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  transform: number;
+  composites: number[];
+}
+
+/** A uniformly scaled repetition of one run of crops. */
+export interface SpriteScaleTier {
+  scale: number;
+  first_sprite: number;
+  crop_count: number;
+}
+
+/** What one build's `d` pack says about one image. */
+export interface SpriteAtlasSet {
+  id: string;
+  archives: string[];
+  image_slot: number;
+  pack_sha256: string;
+  role: "panel-atlas" | "sprite-sheet" | "single-sprite" | "unreferenced";
+  crops: SpriteCrop[];
+  direct_crop_count: number;
+  scale_tiers: SpriteScaleTier[];
+}
+
 /** One recovered enemy stance and the clip window it selects. */
 export interface CharacterStance {
   stance: number;
@@ -265,6 +295,7 @@ export interface ResourceRecord {
   derivatives: DerivedAsset[];
   texture_sets: TextureSet[];
   character_skin_sets: CharacterSkinSet[];
+  sprite_atlas_sets: SpriteAtlasSet[];
   level_object_sets: LevelObjectSet[];
   animation_track: AnimationTrackReference | null;
   analysis: FormatAnalysis | null;
