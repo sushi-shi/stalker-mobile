@@ -115,13 +115,18 @@ const characterFactions = [...new Map(characterSkinSets.flatMap((set) =>
 const characterWeapons = [...new Map(characterSkinSets.flatMap((set) =>
   set.archetypes.map((option) => [option.weapon_user_id, option.weapon_name] as const))).entries()];
 // `EnemyStance` names nothing beyond its index, so the recovered window is the
-// only honest label.
+// only honest label. The death fall is a different clock over the same clip,
+// so it says so rather than posing as a sixth stance.
 const characterStances = (characterSkinSets[0]?.stances ?? []).map((entry) => ({
   ...entry,
-  label: `stance ${entry.stance} · ${entry.window_start_ms}–${entry.window_end_ms} ms`,
+  label: entry.kind === "death"
+    ? `death · ${entry.window_start_ms}–${entry.window_end_ms} ms fall`
+    : `stance ${entry.stance} · ${entry.window_start_ms}–${entry.window_end_ms} ms`,
 }));
-const characterWindowMs = characterStances[0]
-  ? characterStances[0].window_end_ms - characterStances[0].window_start_ms
+const characterMovementStances = characterStances.filter((entry) => entry.kind !== "death");
+const characterDeathStance = characterStances.find((entry) => entry.kind === "death");
+const characterWindowMs = characterMovementStances[0]
+  ? characterMovementStances[0].window_end_ms - characterMovementStances[0].window_start_ms
   : 0;
 const characterClipDurationMs = characterSkinSets[0]?.clip_duration_ms ?? 0;
 // `i<slot>.png` names are anonymous on their own. The shipping `d` pack is not:
@@ -276,6 +281,8 @@ const characterCycleMs = characterSkinSets[0]?.movement_cycle_ms ?? 0;
           <dd data-character-tier>the selected build's packaged skins</dd>
           <dt>stance cycle</dt>
           <dd>One {characterWindowMs} ms window of the {characterClipDurationMs} ms authored clip, interpolated across the {characterCycleMs} ms movement cycle. The clip is never played straight through.</dd>
+          {characterDeathStance && <><dt>death fall</dt>
+          <dd>Selecting <em>death</em> runs <code>animateEnemyDeath</code> instead: one fall into frame {characterDeathStance.window_end_ms}, which the corpse then holds. It is entered <em>from</em> a stance rather than replacing one — stances 0 and 4 fall from frame {characterDeathStance.window_start_ms}, the rest from later — so the stance you were in still chooses the fall.</dd></>}
         </>}
         {m3g && <><dt>M3G version</dt><dd>{m3g.major_version}.{m3g.minor_version}</dd><dt>objects</dt><dd>{m3g.object_count} across {m3g.sections.length} sections</dd><dt>animation</dt><dd>{m3g.animation_track_count ? `${m3g.animation_track_count} tracks · ${m3g.animation_duration_ms} ms · ${m3g.animated_mesh_count} animated meshes` : "none"}</dd><dt>skinned meshes</dt><dd>{m3g.skinned_mesh_count}</dd><dt>references</dt><dd>{m3g.external_references.length ? m3g.external_references.join(", ") : "none"}</dd></>}
         {mascot && <><dt>Mascot version</dt><dd>{mascot.version}</dd><dt>geometry</dt><dd>{mascot.vertex_count} vertices · {mascot.textured_polygon_count + mascot.colored_polygon_count} polygons</dd><dt>skeleton</dt><dd>{mascot.bone_count} bone{mascot.bone_count === 1 ? "" : "s"}</dd><dt>patterns</dt><dd>{mascot.pattern_count}</dd></>}
@@ -840,17 +847,33 @@ const characterCycleMs = characterSkinSets[0]?.movement_cycle_ms ?? 0;
           const stance = characterSet.stances.find((entry) => String(entry.stance) === requestedStance);
           if (stance) viewer.set_character_stance(stance.stance);
           stanceSelector.value = String(viewer.character_stance());
+          // Every other control on this page navigates rather than mutating,
+          // and a navigation only carries what the URL holds. Write the
+          // composed enemy back as it changes so switching the texture set,
+          // the build lens or the payload keeps the visitor's enemy instead of
+          // resetting it to the first archetype in the first stance.
+          const rememberCharacter = () => {
+            const url = new URL(window.location.href);
+            url.searchParams.set("archetype", String(viewer.character_archetype()));
+            url.searchParams.set("stance", String(viewer.character_stance()));
+            history.replaceState(null, "", url);
+          };
+          // Written once on load too, so a visitor who never touched these
+          // controls still keeps the enemy they were shown.
+          rememberCharacter();
           const applyArchetype = async () => {
             const option = characterSet.archetypes.find((candidate) =>
               candidate.faction === factionSelector.value
               && String(candidate.weapon_user_id) === weaponSelector.value,
             ) || characterSet.archetypes[0];
             viewer.set_character_archetype(option.archetype, await loadTextureImages(option.textures));
+            rememberCharacter();
           };
           factionSelector.addEventListener("change", applyArchetype);
           weaponSelector.addEventListener("change", applyArchetype);
           stanceSelector.addEventListener("change", () => {
             viewer.set_character_stance(Number(stanceSelector.value));
+            rememberCharacter();
           });
         }
         const cameraStateKey = `stalker-museum-camera:${viewerHost.dataset.versionFamily || viewerHost.dataset.resource}`;

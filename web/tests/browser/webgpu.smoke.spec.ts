@@ -67,9 +67,7 @@ test("WebGPU renders the opaque WoodTable depth canary", async ({ page, browserE
 // The shared character model, whose payload every M3G build carries.
 const characterModel = "642315ad490375c0db7cce99069e75b66cc2b016185296eed14f15cac3940c06";
 
-const openCharacter = async (page: Page, build: string) => {
-  const query = build ? `build=${build}&test=1` : "test=1";
-  await page.goto(`/museum/${characterModel}/?${query}`, { waitUntil: "networkidle" });
+const settleCharacter = async (page: Page) => {
   const host = page.locator("[data-rust-viewer]");
   await expect
     .poll(async () => {
@@ -83,6 +81,15 @@ const openCharacter = async (page: Page, build: string) => {
   });
   return host;
 };
+
+const openCharacter = async (page: Page, build: string) => {
+  const query = build ? `build=${build}&test=1` : "test=1";
+  await page.goto(`/museum/${characterModel}/?${query}`, { waitUntil: "networkidle" });
+  return settleCharacter(page);
+};
+
+const characterArchetype = (page: Page) =>
+  page.evaluate(() => (window as unknown as Record<string, any>).__stalkerMuseumViewer.character_archetype());
 
 const characterFrame = async (page: Page, stance: number, cycleMs: number) => {
   await page.evaluate((requested) => {
@@ -111,7 +118,9 @@ test("WebGPU composes the character exhibit as one enemy group on the stance cyc
   // This build packages all four faction skins, so the lens offers four.
   await expect(factions).toHaveCount(4);
   await expect(host.locator("[data-character-weapon] option")).toHaveCount(3);
-  await expect(host.locator("[data-character-stance] option")).toHaveCount(5);
+  // Five recovered movement stances plus `animateEnemyDeath`'s fall.
+  await expect(host.locator("[data-character-stance] option")).toHaveCount(6);
+  await expect(host.locator("[data-character-stance] option").last()).toHaveText(/death/);
 
   // The recovered cycle ramps to the window end over its first 250 ms and then
   // holds there through the middle of the 2,000 ms cycle.
@@ -152,6 +161,68 @@ test("WebGPU composes the character exhibit as one enemy group on the stance cyc
     .toBe(12);
   const otherWeapon = await characterFrame(page, 3, 1_000);
   expect(otherWeapon.png).not.toBe(soldier.png);
+});
+
+test("WebGPU plays the recovered death fall and then holds the corpse", async ({ page, browserErrors: _browserErrors }, testInfo) => {
+  await openCharacter(page, "nokia-n70_ru.jar");
+
+  // The fall is entered *from* a stance rather than replacing one, so the
+  // stance selected first chooses its window: 1700 for stances 1 to 3.
+  await characterFrame(page, 3, 0);
+  const enter = await characterFrame(page, 5, 0);
+  const half = await characterFrame(page, 5, 250);
+  const landed = await characterFrame(page, 5, 500);
+  const corpse = await characterFrame(page, 5, 1_900);
+  expect(enter.pose).toBe(1_700);
+  expect(half.pose).toBe(1_850);
+  expect(landed.pose).toBe(2_000);
+  // The fall runs once; the rest of the timeline holds the frame it landed on.
+  expect(corpse.pose).toBe(2_000);
+  expect(landed.png).toBe(corpse.png);
+  expect(enter.png).not.toBe(landed.png);
+  expect(enter.foreground).toBeGreaterThan(0);
+  savePng(testInfo.outputPath("character-corpse.png"), corpse.png);
+
+  // Stances 0 and 4 fall from a different frame, and the death entry is not a
+  // sixth stance: returning to a movement stance restores its own window.
+  await characterFrame(page, 0, 0);
+  const crouchedFall = await characterFrame(page, 5, 0);
+  expect(crouchedFall.pose).toBe(1_500);
+  expect(crouchedFall.png).not.toBe(enter.png);
+  const restored = await characterFrame(page, 3, 1_000);
+  expect(restored.pose).toBe(1_400);
+});
+
+test("WebGPU character exhibit keeps its enemy across a texture-set change", async ({ page, browserErrors: _browserErrors }) => {
+  const host = await openCharacter(page, "");
+  // Compose an enemy that is not the default in any of its three selections.
+  await page.selectOption("[data-character-faction]", "soldier");
+  await expect.poll(() => characterArchetype(page)).toBe(10);
+  await page.selectOption("[data-character-weapon]", "24");
+  await expect.poll(() => characterArchetype(page)).toBe(12);
+  await page.selectOption("[data-character-stance]", "3");
+
+  const textureSets = host.locator("[data-texture-set] option");
+  await expect(textureSets).toHaveCount(3);
+  const selected = await page.inputValue("[data-texture-set]");
+  const other = (await textureSets.all().then((options) =>
+    Promise.all(options.map((option) => option.getAttribute("value"))))).find((value) => value !== selected);
+  if (!other) throw new Error("the exhibit offers no second texture set");
+
+  // The texture set is a page navigation, and a navigation only carries what
+  // the URL holds -- so this is the selector that used to reset the other
+  // three back to the first archetype in stance 0.
+  await page.selectOption("[data-texture-set]", other);
+  await page.waitForURL(new RegExp(`textures=${other}`));
+  await settleCharacter(page);
+
+  await expect(page.locator("[data-texture-set]")).toHaveValue(other);
+  await expect(page.locator("[data-character-faction]")).toHaveValue("soldier");
+  await expect(page.locator("[data-character-weapon]")).toHaveValue("24");
+  await expect(page.locator("[data-character-stance]")).toHaveValue("3");
+  expect(await characterArchetype(page)).toBe(12);
+  const posed = await characterFrame(page, 3, 1_000);
+  expect(posed.pose).toBe(1_400);
 });
 
 test("WebGPU character exhibit follows the build's enemy-skin tier", async ({ page, browserErrors: _browserErrors }) => {

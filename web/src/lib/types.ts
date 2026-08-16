@@ -99,11 +99,15 @@ export interface SpriteAtlasSet {
   scale_tiers: SpriteScaleTier[];
 }
 
-/** One recovered enemy stance and the clip window it selects. */
+/**
+ * One selectable pose clock of the shared character clip, and the window it
+ * covers: the five recovered movement stances, plus the death fall.
+ */
 export interface CharacterStance {
   stance: number;
   window_start_ms: number;
   window_end_ms: number;
+  kind: "movement" | "death";
 }
 
 /** The enemy skins a group of builds packages, and what they can compose. */

@@ -177,8 +177,12 @@ struct CharacterExhibit {
     /// Recovered enemy variant (`EnemyVariant`, 0-12): a faction body texture
     /// crossed with a weapon tier.
     archetype: i8,
-    /// `World.enemyMovementDirection` (`EnemyStance`, 0-4).
+    /// `World.enemyMovementDirection` (`EnemyStance`, 0-4). Kept while dying
+    /// too, because the death window is a function of the stance fallen from.
     stance: i8,
+    /// Whether the exhibit plays `animateEnemyDeath`'s fall instead of the
+    /// movement cycle.
+    dying: bool,
     /// `ENEMY_MOVEMENT_CYCLE_MILLIS`: the exhibit's own timeline, deliberately
     /// not the clip length.
     cycle_millis: i32,
@@ -208,12 +212,22 @@ impl CharacterExhibit {
         Ok(Self {
             archetype,
             stance: 0,
+            dying: false,
             cycle_millis: ENEMY_MOVEMENT_CYCLE_MILLIS,
             visible: Self::visibility(scene, archetype)?,
         })
     }
 
     fn pose_time_ms(&self, cycle_elapsed_ms: f32) -> f32 {
+        if self.dying {
+            // The fall is shorter than the exhibit's timeline, so the rest of
+            // the cycle holds the corpse frame -- which is what the game shows
+            // once `animateEnemyDeath` releases the dying slot.
+            return stalker_present::stance_death_pose_time_ms(
+                self.stance,
+                cycle_elapsed_ms as i32,
+            );
+        }
         stalker_present::stance_cycle_pose_time_ms(
             self.stance,
             cycle_elapsed_ms as i32,
@@ -1558,24 +1572,35 @@ impl Viewer {
     /// Selects the recovered stance (`EnemyStance` 0-4) whose 200 ms window
     /// the movement cycle interpolates. `-1` is the recovered "no stance"
     /// value, which holds the last animated frame.
+    ///
+    /// [`stalker_present::DEATH_STANCE_SELECTOR`] instead plays
+    /// `animateEnemyDeath`'s fall and then holds the corpse. It does not
+    /// replace the stance: the fall's window is a function of the stance being
+    /// fallen from, so the last movement stance is kept and restored when a
+    /// movement stance is selected again.
     pub fn set_character_stance(&self, stance: i8) -> Result<(), JsValue> {
-        if !(-1..5).contains(&stance) {
+        if !(-1..=stalker_present::DEATH_STANCE_SELECTOR).contains(&stance) {
             return Err(JsValue::from_str(&format!("unknown enemy stance {stance}")));
         }
         let mut app = self.app.borrow_mut();
         let Some(exhibit) = app.character.as_mut() else {
             return Err(JsValue::from_str("viewer is not a character exhibit"));
         };
-        exhibit.stance = stance;
+        exhibit.dying = stance == stalker_present::DEATH_STANCE_SELECTOR;
+        if !exhibit.dying {
+            exhibit.stance = stance;
+        }
         Ok(())
     }
 
     pub fn character_stance(&self) -> i8 {
-        self.app
-            .borrow()
-            .character
-            .as_ref()
-            .map_or(-1, |exhibit| exhibit.stance)
+        self.app.borrow().character.as_ref().map_or(-1, |exhibit| {
+            if exhibit.dying {
+                stalker_present::DEATH_STANCE_SELECTOR
+            } else {
+                exhibit.stance
+            }
+        })
     }
 }
 

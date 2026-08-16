@@ -186,6 +186,55 @@ pub fn stance_cycle_pose_time_ms(stance: i8, elapsed_ms: i32, cycle_millis: i32)
     (start + (end - start) * remaining.max(0) / span) as f32
 }
 
+/// The length of the recovered death fall. `animateEnemyDeath` animates only
+/// while the elapsed time is within this window and releases the dying slot
+/// afterwards.
+pub const ENEMY_DEATH_FALL_MILLIS: i32 = 500;
+
+/// The museum stance selector's value for the death fall.
+///
+/// `EnemyStance` recovers 0-4 plus `NONE` (`-1`), and the fall is a *different
+/// clock over the same clip* rather than a sixth stance -- it is entered by
+/// dying, not by choosing it, and its window is a function of the stance the
+/// enemy was already in. Exposing it one past the recovered range keeps that
+/// distinction visible. The site export and the viewer share this constant so
+/// the published option value and the viewer's reading of it cannot drift.
+pub const DEATH_STANCE_SELECTOR: i8 = 5;
+
+/// The clip frame every corpse holds once its fall is over.
+///
+/// Past the fall the original clears `dyingEnemyIndex` instead of animating
+/// further, so the body simply keeps the last frame it reached -- which is the
+/// end of every recovered death window.
+pub const ENEMY_CORPSE_POSE_MS: f32 = 2_000.0;
+
+/// `animateEnemyDeath(byte, byte)`: the frames the shared `pers.m3g` timeline
+/// interpolates between while an enemy in `stance` drops.
+///
+/// The recovered switch pairs stances 0 and 4 against 1, 2 and 3, and every
+/// arm ends on the same corpse frame. An unrecovered stance collapses to
+/// `(0, 0)`, matching the original's uninitialised locals.
+pub fn stance_death_window(stance: i8) -> (i32, i32) {
+    match stance {
+        0 | 4 => (1500, 2000),
+        1..=3 => (1700, 2000),
+        _ => (0, 0),
+    }
+}
+
+/// `animateEnemyDeath`'s pose clock: the death window of
+/// [`stance_death_window`] interpolated across the fall.
+///
+/// `elapsed_ms` is how far into the fall the enemy is. The original animates
+/// only inside the window and releases the slot past it, so values outside are
+/// clamped to the frames the body actually holds. Both the live enemy clock
+/// and the museum's character exhibit read the fall through this one owner.
+pub fn stance_death_pose_time_ms(stance: i8, elapsed_ms: i32) -> f32 {
+    let (start, end) = stance_death_window(stance);
+    let elapsed = elapsed_ms.clamp(0, ENEMY_DEATH_FALL_MILLIS);
+    (start + (end - start) * elapsed / ENEMY_DEATH_FALL_MILLIS) as f32
+}
+
 /// The recovered pose clock of one enemy, derived statelessly from the
 /// engine's public gameplay state with the original's integer arithmetic.
 fn enemy_pose_time_ms(gameplay: &stalker_engine::GameplayState, index: usize) -> f32 {
@@ -199,26 +248,20 @@ fn enemy_pose_time_ms(gameplay: &stalker_engine::GameplayState, index: usize) ->
         .copied()
         .unwrap_or(false);
     if defeated || dying {
-        // `animateEnemyDeath`: the fall interpolates to frame 2000 across the
-        // 500 ms window; past it the corpse holds the final frame.
+        // `animateEnemyDeath`: the fall interpolates to the corpse frame
+        // across its window; past it the body holds that final frame.
         if !dying {
-            return 2000.0;
+            return ENEMY_CORPSE_POSE_MS;
         }
-        let (start, end) = match stance {
-            0 | 4 => (1500, 2000),
-            1..=3 => (1700, 2000),
-            _ => (0, 0),
-        };
-        let elapsed = (500
+        let elapsed = ENEMY_DEATH_FALL_MILLIS
             - (gameplay
                 .enemies
                 .death_ends_at_millis
                 .get(index)
                 .copied()
                 .unwrap_or(0)
-                - now))
-            .clamp(0, 500);
-        return (start + (end - start) * elapsed / 500) as f32;
+                - now);
+        return stance_death_pose_time_ms(stance, elapsed);
     }
     let cycle = gameplay.enemies.movement_cycle_millis;
     let elapsed = cycle
@@ -897,6 +940,43 @@ mod tests {
         }
         // `EnemyStance.NONE` holds the frame the retreat interpolation ends at.
         assert_eq!(stance_cycle_pose_time_ms(-1, 500, cycle), 0.0);
+    }
+
+    #[test]
+    fn the_death_fall_runs_each_stance_window_to_the_one_corpse_frame() {
+        for stance in 0..5_i8 {
+            let (start, end) = stance_death_window(stance);
+            // The recovered switch pairs 0 with 4 and 1 through 3, and every
+            // arm lands on the frame the corpse then holds.
+            assert_eq!(start, if matches!(stance, 0 | 4) { 1500 } else { 1700 });
+            assert_eq!(end as f32, ENEMY_CORPSE_POSE_MS);
+
+            assert_eq!(stance_death_pose_time_ms(stance, 0), start as f32);
+            assert_eq!(
+                stance_death_pose_time_ms(stance, ENEMY_DEATH_FALL_MILLIS),
+                end as f32
+            );
+            // Halfway through the fall is strictly inside the window.
+            let midpoint = stance_death_pose_time_ms(stance, ENEMY_DEATH_FALL_MILLIS / 2);
+            assert!(
+                midpoint > start as f32 && midpoint < end as f32,
+                "stance {stance}"
+            );
+            // The original stops animating past the window, so the body holds
+            // the corpse frame however long it is asked for.
+            assert_eq!(
+                stance_death_pose_time_ms(stance, ENEMY_DEATH_FALL_MILLIS * 4),
+                ENEMY_CORPSE_POSE_MS
+            );
+            assert_eq!(stance_death_pose_time_ms(stance, -1_000), start as f32);
+            // The fall is a different span of the clip from the stance cycle,
+            // so the two clocks can never be confused for one another.
+            let (cycle_start, cycle_end) = stance_animation_window(stance);
+            assert!(cycle_start < start && cycle_end < start, "stance {stance}");
+        }
+        // An unrecovered stance keeps the original's uninitialised locals.
+        assert_eq!(stance_death_window(-1), (0, 0));
+        assert_eq!(stance_death_pose_time_ms(-1, 250), 0.0);
     }
 
     #[test]

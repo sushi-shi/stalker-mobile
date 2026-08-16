@@ -1564,14 +1564,18 @@ struct CharacterArchetypeOption {
     textures: Vec<TextureReference>,
 }
 
-/// One recovered `EnemyStance` and the 200 ms window of the authored clip it
-/// selects. `EnemyStance` recovers no name beyond the index, so the window is
-/// the only honest label.
+/// One selectable pose clock of the shared character clip, and the window of
+/// that clip it covers. `EnemyStance` recovers no name beyond the index, so
+/// the window is the only honest label.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 struct CharacterStance {
     stance: i8,
     window_start_ms: i32,
     window_end_ms: i32,
+    /// `"movement"` for the five recovered stances, whose 200 ms window the
+    /// movement cycle interpolates, or `"death"` for `animateEnemyDeath`'s
+    /// fall, which runs once and then holds the corpse frame.
+    kind: &'static str,
 }
 
 /// The enemy skins one group of builds packages for the shared character
@@ -1600,16 +1604,33 @@ struct CharacterSkinSet {
     archetypes: Vec<CharacterArchetypeOption>,
 }
 
+/// The five recovered movement stances, then the death fall.
+///
+/// The fall is published with the widest span it can occupy: `animateEnemyDeath`
+/// starts at 1500 for stances 0 and 4 and at 1700 for 1 through 3, so the exact
+/// start depends on the stance the enemy falls from, while every arm ends on
+/// the corpse frame.
 fn character_stances() -> Vec<CharacterStance> {
-    (0..5)
-        .map(|stance| {
-            let (window_start_ms, window_end_ms) = stalker_present::stance_animation_window(stance);
-            CharacterStance {
-                stance,
-                window_start_ms,
-                window_end_ms,
-            }
-        })
+    let movement = (0..5).map(|stance| {
+        let (window_start_ms, window_end_ms) = stalker_present::stance_animation_window(stance);
+        CharacterStance {
+            stance,
+            window_start_ms,
+            window_end_ms,
+            kind: "movement",
+        }
+    });
+    let death_start = (0..5)
+        .map(|stance| stalker_present::stance_death_window(stance).0)
+        .min()
+        .expect("five recovered stances");
+    movement
+        .chain(std::iter::once(CharacterStance {
+            stance: stalker_present::DEATH_STANCE_SELECTOR,
+            window_start_ms: death_start,
+            window_end_ms: stalker_present::ENEMY_CORPSE_POSE_MS as i32,
+            kind: "death",
+        }))
         .collect()
 }
 
