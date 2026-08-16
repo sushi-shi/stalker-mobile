@@ -10,9 +10,19 @@ export function loadCatalog(): CatalogV1 {
   return catalog;
 }
 
+/**
+ * Case-insensitive natural order, repeating the exporter's `compare_natural`.
+ *
+ * `numeric` is what keeps the recovered `l0`…`l16` levels in map order: without
+ * it the collator reads the names as text and lists `l1, l10, …, l16, l2`.
+ */
+const collate: Intl.CollatorOptions = { numeric: true };
+
 function compareText(left: string, right: string): number {
-  const folded = left.toLocaleLowerCase("en").localeCompare(right.toLocaleLowerCase("en"), "en");
-  return folded || left.localeCompare(right, "en");
+  const folded = left
+    .toLocaleLowerCase("en")
+    .localeCompare(right.toLocaleLowerCase("en"), "en", collate);
+  return folded || left.localeCompare(right, "en", collate);
 }
 
 /**

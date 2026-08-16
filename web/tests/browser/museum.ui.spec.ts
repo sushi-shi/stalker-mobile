@@ -132,6 +132,12 @@ test("museum lists every recovered map and restores its browsing position", asyn
   const maps = page.locator("#built-maps [data-resource-card]");
   await expect(maps).toHaveCount(34);
   await expect(maps.locator(".resource-preview img")).toHaveCount(34);
+  // Map order, not spelling order: the levels are `l0`..`l16` unpadded, so a
+  // plain text sort would list `l1, l10, .., l16, l2`. Each name appears twice
+  // because two byte-distinct payloads survive per level.
+  expect(await maps.locator("h2").allInnerTexts()).toEqual(
+    Array.from({ length: 17 }, (_, index) => [`l${index}`, `l${index}`]).flat(),
+  );
   const anchor = maps.first();
   await anchor.scrollIntoViewIfNeeded();
   const expectedTop = (await anchor.boundingBox())?.y;

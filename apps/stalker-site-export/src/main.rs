@@ -1,6 +1,7 @@
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use serde_json::Value;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::env;
 use std::error::Error;
@@ -1144,15 +1145,63 @@ fn normalized_resource_path(path: &str) -> String {
     path.trim_start_matches('/').to_lowercase()
 }
 
+/// Natural order: runs of ASCII digits compare by value, everything else by
+/// byte.
+///
+/// The recovered levels are named `l0` through `l16` with no zero padding, so
+/// plain byte order interleaves them into `l0, l1, l10 … l16, l2 … l9`. Digit
+/// runs are compared as numbers instead, which is what a visitor reading a
+/// list of maps expects. Equal values spelled differently (`l1` against `l01`)
+/// fall back to the shorter run so the order stays total, and non-digit bytes
+/// keep byte order, which is code-point order for UTF-8.
+fn compare_natural(left: &str, right: &str) -> Ordering {
+    fn digit_run<'a>(text: &'a [u8], at: &mut usize) -> &'a [u8] {
+        let start = *at;
+        while text.get(*at).is_some_and(u8::is_ascii_digit) {
+            *at += 1;
+        }
+        &text[start..*at]
+    }
+
+    fn value(run: &[u8]) -> &[u8] {
+        &run[run
+            .iter()
+            .position(|digit| *digit != b'0')
+            .unwrap_or(run.len())..]
+    }
+
+    let (left, right) = (left.as_bytes(), right.as_bytes());
+    let (mut left_at, mut right_at) = (0_usize, 0_usize);
+    while left_at < left.len() && right_at < right.len() {
+        let order = if left[left_at].is_ascii_digit() && right[right_at].is_ascii_digit() {
+            let left_run = digit_run(left, &mut left_at);
+            let right_run = digit_run(right, &mut right_at);
+            value(left_run)
+                .len()
+                .cmp(&value(right_run).len())
+                .then_with(|| value(left_run).cmp(value(right_run)))
+                .then_with(|| left_run.len().cmp(&right_run.len()))
+        } else {
+            let order = left[left_at].cmp(&right[right_at]);
+            left_at += 1;
+            right_at += 1;
+            order
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+    (left.len() - left_at).cmp(&(right.len() - right_at))
+}
+
 fn resource_display_name(resource: &ResourceRecord) -> String {
     resource
         .occurrences
         .iter()
         .filter_map(|occurrence| occurrence.path.rsplit('/').find(|part| !part.is_empty()))
         .min_by(|left, right| {
-            left.to_ascii_lowercase()
-                .cmp(&right.to_ascii_lowercase())
-                .then_with(|| left.cmp(right))
+            compare_natural(&left.to_ascii_lowercase(), &right.to_ascii_lowercase())
+                .then_with(|| compare_natural(left, right))
         })
         .unwrap_or(&resource.sha256[..resource.sha256.len().min(12)])
         .to_owned()
@@ -1164,11 +1213,14 @@ fn sort_resources(resources: &mut [ResourceRecord]) {
             .to_ascii_lowercase()
             .cmp(&right.kind.to_ascii_lowercase())
             .then_with(|| {
-                resource_display_name(left)
-                    .to_ascii_lowercase()
-                    .cmp(&resource_display_name(right).to_ascii_lowercase())
+                compare_natural(
+                    &resource_display_name(left).to_ascii_lowercase(),
+                    &resource_display_name(right).to_ascii_lowercase(),
+                )
             })
-            .then_with(|| resource_display_name(left).cmp(&resource_display_name(right)))
+            .then_with(|| {
+                compare_natural(&resource_display_name(left), &resource_display_name(right))
+            })
             .then_with(|| left.sha256.cmp(&right.sha256))
     });
 }
@@ -3121,6 +3173,54 @@ mod tests {
                 ("model/m3g", "zebra.m3g".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn sorts_the_recovered_level_family_by_map_number_not_by_spelling() {
+        // The names as the archive spells them, deliberately shuffled.
+        let mut resources = (0..17)
+            .rev()
+            .map(|level| resource("custom/level", &format!("l{level}"), &format!("{level:02}")))
+            .collect::<Vec<_>>();
+
+        sort_resources(&mut resources);
+
+        let order = resources
+            .iter()
+            .map(resource_display_name)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            order,
+            (0..17).map(|level| format!("l{level}")).collect::<Vec<_>>()
+        );
+        // The regression this pins: byte order puts `l10` second.
+        assert_eq!(order[1], "l1");
+        assert_eq!(order[2], "l2");
+        assert_eq!(order[10], "l10");
+    }
+
+    #[test]
+    fn natural_order_compares_digit_runs_by_value_and_stays_total() {
+        assert_eq!(compare_natural("l2", "l10"), Ordering::Less);
+        assert_eq!(compare_natural("l10", "l2"), Ordering::Greater);
+        assert_eq!(compare_natural("l16", "l16"), Ordering::Equal);
+        // A digit run only competes with another digit run.
+        assert_eq!(compare_natural("l2", "la"), Ordering::Less);
+        assert_eq!(compare_natural("tex10.png", "tex9.png"), Ordering::Greater);
+        // Leading zeros do not change a value, so a padded name still sorts by
+        // the number it spells.
+        assert_eq!(compare_natural("l007", "l10"), Ordering::Less);
+        assert_eq!(compare_natural("l010", "l7"), Ordering::Greater);
+        // Same value, different spelling: the shorter run first, so the order
+        // is total rather than merely consistent.
+        assert_eq!(compare_natural("l0007", "l7"), Ordering::Greater);
+        assert_eq!(compare_natural("l7", "l0007"), Ordering::Less);
+        // A prefix sorts before the longer name that extends it.
+        assert_eq!(compare_natural("l1", "l1a"), Ordering::Less);
+        assert_eq!(compare_natural("", "l0"), Ordering::Less);
+        assert_eq!(compare_natural("", ""), Ordering::Equal);
+        // Multi-byte text keeps code-point order.
+        assert_eq!(compare_natural("Ω", "Δ"), Ordering::Greater);
     }
 
     #[test]

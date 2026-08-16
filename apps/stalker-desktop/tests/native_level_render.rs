@@ -432,3 +432,23 @@ fn the_initial_camera_is_the_recovered_entry_pose() {
     assert!((camera.yaw.to_degrees() - pose.yaw_degrees).abs() < 1e-3);
     assert_eq!(camera.up, up_axis_vector(loaded.assembled.scene.up_axis));
 }
+
+/// `--list-levels` is read as a list of maps, so it must run `l0` through
+/// `l16` rather than in the stable-ID spelling order the content database
+/// keys by.
+#[test]
+fn the_level_listing_runs_in_map_order() {
+    let path = jar_path();
+    if !path.exists() {
+        eprintln!("original archives are intentionally not distributed; skipping");
+        return;
+    }
+    let content = import_content(&std::fs::read(path).expect("read JAR")).expect("import");
+    let ids = stalker_desktop::level_ids(&content);
+    assert_eq!(
+        ids,
+        (0..17)
+            .map(|level| format!("levels/l{level}"))
+            .collect::<Vec<_>>()
+    );
+}

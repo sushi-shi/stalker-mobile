@@ -64,14 +64,15 @@ pub fn import_content(jar_bytes: &[u8]) -> Result<Arc<ContentDatabase>, DesktopE
         .map_err(|error| DesktopError(format!("cannot import JAR: {error}")))
 }
 
-/// The recovered level IDs of an imported archive, in stable order.
+/// The recovered level IDs of an imported archive, in play order.
+///
+/// `ContentDatabase` keys levels by their stable string ID, so iterating it
+/// yields `levels/l1, levels/l10, … levels/l2`. A listing is read as a list of
+/// maps, so order it by the location each ID plays instead of by its spelling.
 pub fn level_ids(content: &ContentDatabase) -> Vec<String> {
-    let mut ids = content
-        .level_ids()
-        .map(|id| id.as_str().to_owned())
-        .collect::<Vec<_>>();
-    ids.sort();
-    ids
+    let mut ids = content.level_ids().cloned().collect::<Vec<_>>();
+    ids.sort_by_key(stalker_engine::locations::location_of_level);
+    ids.into_iter().map(|id| id.as_str().to_owned()).collect()
 }
 
 fn decode_texture(
