@@ -19,6 +19,14 @@ pub const FLY_POINTER_RADII_PER_SECOND: f32 = 0.4;
 /// Deterministic step for a click that begins and ends between frames.
 pub const FLY_POINTER_CLICK_RADII: f32 = 0.015;
 
+/// Fly-mode pointer look sensitivity, in radians per pixel of pointer motion.
+pub const FLY_LOOK_RADIANS_PER_PIXEL: f32 = 0.003;
+/// Orbit-mode drag sensitivity, in radians per pixel of pointer motion.
+pub const ORBIT_DRAG_RADIANS_PER_PIXEL: f32 = 0.008;
+/// Pitch clamp shared by every host, just shy of straight up or down so the
+/// look-at basis never degenerates against the up axis.
+pub const PITCH_LIMIT_RADIANS: f32 = 1.52;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CameraMode {
     Orbit,
@@ -118,17 +126,83 @@ impl Camera {
         camera
     }
 
+    /// The horizontal axis the yaw sweep is measured from, paired with `X`.
+    fn horizontal_forward(&self) -> Vec3 {
+        if self.up.z > 0.5 {
+            Vec3::Y
+        } else {
+            Vec3::Z
+        }
+    }
+
+    /// `+1` when a rising yaw turns the view toward the camera's right, `-1`
+    /// when it turns left.
+    ///
+    /// The yaw sweep is built from `X` and [`Self::horizontal_forward`], and
+    /// those two bases have *opposite* orientation about their own up axis:
+    /// `X x Z = -Y` for a Y-up scene but `X x Y = +Z` for a Z-up one. So a
+    /// rising yaw turns left in Y-up M3G scenes and right in Z-up Mascot
+    /// scenes. Hard-coding either sign is therefore correct on one axis and
+    /// inverted on the other, which is how the shipped code ended up with
+    /// orbit subtracting and fly adding: each had been tuned against a
+    /// different kind of scene. Deriving it keeps every pose bit-identical
+    /// (this is only consulted when a delta is applied) while making the
+    /// direction correct everywhere.
+    fn yaw_sign_toward_right(&self) -> f32 {
+        let orientation = Vec3::X.cross(self.horizontal_forward()).dot(self.up);
+        if orientation < 0.0 {
+            -1.0
+        } else {
+            1.0
+        }
+    }
+
     pub fn update_orbit_position(&mut self) {
         let horizontal = self.distance * self.pitch.cos();
-        let horizontal_forward = if self.up.z > 0.5 { Vec3::Y } else { Vec3::Z };
+        let horizontal_forward = self.horizontal_forward();
         self.position = self.target
             + Vec3::X * (horizontal * self.yaw.sin())
             + self.up * (self.distance * self.pitch.sin())
             + horizontal_forward * (horizontal * self.yaw.cos());
     }
 
+    /// Rotate the view by a pointer delta measured in pixels, with the single
+    /// sign convention every host shares.
+    ///
+    /// A positive `dx` (pointer moving right) turns the view right and a
+    /// positive `dy` (pointer moving down) looks down -- the non-inverted
+    /// first-person convention, which the recovered game aim in `play.rs`
+    /// also follows. The yaw sign needed to achieve that depends on the
+    /// scene's up axis, so it comes from [`Self::yaw_sign_toward_right`]
+    /// rather than a literal.
+    ///
+    /// This rule existed twice per host, once for orbit and once for fly, and
+    /// the two copies disagreed: orbit subtracted `dx` while fly added it. So
+    /// the fly camera yawed backwards in Y-up M3G scenes -- the reported
+    /// defect -- while the orbit camera yawed backwards in Z-up Mascot ones.
+    /// Neither host could catch it: `stalker-web` is wasm-only and the desktop
+    /// handlers sit inside a winit event match. Keeping the rule here, once,
+    /// makes it natively testable on both axes.
+    pub fn apply_look_delta(&mut self, dx: f32, dy: f32, radians_per_pixel: f32) {
+        self.yaw += dx * radians_per_pixel * self.yaw_sign_toward_right();
+        self.pitch =
+            (self.pitch + dy * radians_per_pixel).clamp(-PITCH_LIMIT_RADIANS, PITCH_LIMIT_RADIANS);
+    }
+
+    /// Orbit drag: turn the view by a pointer delta and re-derive the orbit
+    /// position around the unchanged target.
+    pub fn orbit_drag(&mut self, dx: f32, dy: f32) {
+        self.apply_look_delta(dx, dy, ORBIT_DRAG_RADIANS_PER_PIXEL);
+        self.update_orbit_position();
+    }
+
+    /// Fly look: turn the view in place, leaving the position alone.
+    pub fn fly_look(&mut self, dx: f32, dy: f32) {
+        self.apply_look_delta(dx, dy, FLY_LOOK_RADIANS_PER_PIXEL);
+    }
+
     pub fn forward(&self) -> Vec3 {
-        let horizontal_forward = if self.up.z > 0.5 { Vec3::Y } else { Vec3::Z };
+        let horizontal_forward = self.horizontal_forward();
         (-Vec3::X * (self.yaw.sin() * self.pitch.cos())
             - self.up * self.pitch.sin()
             - horizontal_forward * (self.yaw.cos() * self.pitch.cos()))
@@ -287,6 +361,103 @@ mod tests {
             camera.scoped_matrix(1.5, Some(camera.radius * 64.0)),
             camera.matrix(1.5)
         );
+    }
+
+    /// The screen-space right vector of the current view, used to state
+    /// "turned right" without depending on any yaw sign convention.
+    fn camera_right(camera: &Camera) -> Vec3 {
+        camera.view_direction().cross(camera.up).normalize()
+    }
+
+    /// The reported defect: in fly mode the camera yawed *opposite* to
+    /// horizontal pointer movement. Stated without reference to the yaw sign
+    /// -- after a rightward pointer delta the new facing must lean toward the
+    /// old facing's right-hand side -- so it holds for Y-up and Z-up scenes
+    /// alike and cannot be satisfied by flipping a constant somewhere else.
+    #[test]
+    fn pointer_right_turns_the_view_right_in_both_modes() {
+        for up in [Vec3::Y, Vec3::Z] {
+            for mode in [CameraMode::Orbit, CameraMode::Fly] {
+                let mut camera = Camera::new(bounds(), up);
+                camera.mode = mode;
+                let before = camera.view_direction();
+                let right = camera_right(&camera);
+                let pitch = camera.pitch;
+                match mode {
+                    CameraMode::Orbit => camera.orbit_drag(40.0, 0.0),
+                    CameraMode::Fly => camera.fly_look(40.0, 0.0),
+                }
+                let after = camera.view_direction();
+                assert!(
+                    after.dot(right) > 0.05,
+                    "{mode:?} with up {up:?} did not turn right: {before:?} -> {after:?}"
+                );
+                assert_eq!(
+                    camera.pitch, pitch,
+                    "a horizontal delta must not change pitch"
+                );
+            }
+        }
+    }
+
+    /// Pointer down looks down -- the non-inverted convention -- in both
+    /// modes, and the pitch clamp keeps the look-at basis away from the pole.
+    #[test]
+    fn pointer_down_looks_down_and_pitch_stays_clamped() {
+        for mode in [CameraMode::Orbit, CameraMode::Fly] {
+            let mut camera = Camera::new(bounds(), Vec3::Y);
+            camera.mode = mode;
+            let before = camera.view_direction().dot(camera.up);
+            camera.apply_look_delta(0.0, 30.0, FLY_LOOK_RADIANS_PER_PIXEL);
+            if mode == CameraMode::Orbit {
+                camera.update_orbit_position();
+            }
+            assert!(
+                camera.view_direction().dot(camera.up) < before,
+                "{mode:?} did not look down"
+            );
+        }
+        let mut camera = Camera::new(bounds(), Vec3::Y);
+        camera.apply_look_delta(0.0, 1.0e6, FLY_LOOK_RADIANS_PER_PIXEL);
+        assert_eq!(camera.pitch, PITCH_LIMIT_RADIANS);
+        camera.apply_look_delta(0.0, -1.0e6, FLY_LOOK_RADIANS_PER_PIXEL);
+        assert_eq!(camera.pitch, -PITCH_LIMIT_RADIANS);
+    }
+
+    /// Orbit and fly differ only in sensitivity, never in direction. The two
+    /// used to disagree in sign, which is exactly the bug users hit.
+    #[test]
+    fn orbit_and_fly_look_in_the_same_direction() {
+        let mut orbit = Camera::new(bounds(), Vec3::Y);
+        let mut fly = Camera::new(bounds(), Vec3::Y);
+        orbit.apply_look_delta(10.0, 7.0, ORBIT_DRAG_RADIANS_PER_PIXEL);
+        fly.apply_look_delta(10.0, 7.0, FLY_LOOK_RADIANS_PER_PIXEL);
+        let orbit_yaw = orbit.yaw - 0.75;
+        let fly_yaw = fly.yaw - 0.75;
+        assert!(orbit_yaw < 0.0 && fly_yaw < 0.0, "{orbit_yaw} {fly_yaw}");
+        assert!((orbit.pitch - 0.35) > 0.0 && (fly.pitch - 0.35) > 0.0);
+        // Identical up to the two sensitivities, so no host can drift.
+        let ratio = ORBIT_DRAG_RADIANS_PER_PIXEL / FLY_LOOK_RADIANS_PER_PIXEL;
+        assert!((orbit_yaw - fly_yaw * ratio).abs() < 1e-6);
+    }
+
+    /// The orbit drag path is unchanged by the consolidation: it must still be
+    /// exactly the historical `yaw -= dx * 0.008` / `pitch += dy * 0.008`
+    /// followed by an orbit position update, or every browser golden that
+    /// drags the inspection camera would move.
+    #[test]
+    fn orbit_drag_matches_the_historical_expression() {
+        let mut consolidated = Camera::new(bounds(), Vec3::Y);
+        let mut historical = Camera::new(bounds(), Vec3::Y);
+        for (dx, dy) in [(12.0, -5.0), (-3.0, 40.0), (0.0, 0.0), (250.0, 250.0)] {
+            consolidated.orbit_drag(dx, dy);
+            historical.yaw -= dx * 0.008;
+            historical.pitch = (historical.pitch + dy * 0.008).clamp(-1.52, 1.52);
+            historical.update_orbit_position();
+            assert_eq!(consolidated.yaw, historical.yaw);
+            assert_eq!(consolidated.pitch, historical.pitch);
+            assert_eq!(consolidated.position, historical.position);
+        }
     }
 
     #[test]

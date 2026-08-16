@@ -181,6 +181,12 @@ mod drift_tests {
             "fn fly_pointer_direction",
             "ScreenAxes::from_view",
             "cross(Vec3::Y)",
+            // The look-delta sign is up-axis dependent and was wrong here for
+            // years in exactly this shape. It belongs to the shared camera's
+            // `orbit_drag`/`fly_look`, never to a host-local expression.
+            "camera.yaw +=",
+            "camera.yaw -=",
+            "clamp(-1.52",
         ] {
             assert!(
                 !museum.contains(forbidden),

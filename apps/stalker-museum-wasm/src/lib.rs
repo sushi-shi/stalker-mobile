@@ -1644,9 +1644,8 @@ fn attach_events(app: &Rc<RefCell<App>>) -> Result<(), JsValue> {
         let event: PointerEvent = event.unchecked_into();
         let mut app = pointer_app.borrow_mut();
         if app.camera.mode == CameraMode::Fly {
-            app.camera.yaw += event.movement_x() as f32 * 0.003;
-            app.camera.pitch =
-                (app.camera.pitch + event.movement_y() as f32 * 0.003).clamp(-1.52, 1.52);
+            app.camera
+                .fly_look(event.movement_x() as f32, event.movement_y() as f32);
             return;
         }
         let current = Vec2::new(event.client_x() as f32, event.client_y() as f32);
@@ -1654,9 +1653,7 @@ fn attach_events(app: &Rc<RefCell<App>>) -> Result<(), JsValue> {
         app.last_pointer = current;
         match app.drag_button {
             Some(0) => {
-                app.camera.yaw -= delta.x * 0.008;
-                app.camera.pitch = (app.camera.pitch + delta.y * 0.008).clamp(-1.52, 1.52);
-                app.camera.update_orbit_position();
+                app.camera.orbit_drag(delta.x, delta.y);
             }
             Some(2) => {
                 // The pan plane must be built against the *scene's* up axis.

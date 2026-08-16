@@ -751,9 +751,7 @@ impl ApplicationHandler for HostApp {
                 }
                 match gpu.drag_button {
                     Some(MouseButton::Left) => {
-                        gpu.camera.yaw -= delta.x * 0.008;
-                        gpu.camera.pitch = (gpu.camera.pitch + delta.y * 0.008).clamp(-1.52, 1.52);
-                        gpu.camera.update_orbit_position();
+                        gpu.camera.orbit_drag(delta.x, delta.y);
                     }
                     Some(MouseButton::Right) => {
                         // Pan in the scene's own screen plane, like the museum.
@@ -800,9 +798,7 @@ impl ApplicationHandler for HostApp {
         if let DeviceEvent::MouseMotion { delta } = event {
             if let Some(gpu) = self.gpu.as_mut() {
                 if gpu.camera.mode == CameraMode::Fly {
-                    gpu.camera.yaw += delta.0 as f32 * 0.003;
-                    gpu.camera.pitch =
-                        (gpu.camera.pitch + delta.1 as f32 * 0.003).clamp(-1.52, 1.52);
+                    gpu.camera.fly_look(delta.0 as f32, delta.1 as f32);
                 }
             }
         }
