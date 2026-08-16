@@ -4,6 +4,47 @@ Last updated: 2026-08-13
 
 ## Completed
 
+- Stopped alpha-blended geometry from writing depth (2026-08-16). Every
+  pipeline set `depth_write_enabled: true`, so a fully transparent texel
+  wrote colour with `srcAlpha = 0` — invisible — while still stamping
+  depth, rejecting whatever was drawn behind it afterwards. The symptom was
+  view-dependent (correct from one side, black from the other), which is
+  the signature of unsorted blending, and it reproduced on both formats:
+  M3G tree curtains erasing the row behind them, and `Fire1_00.mbac`'s
+  additive faces erasing each other. `create_pipeline` now derives depth
+  writing from `blend.is_none()` so a pipeline cannot hold a blend equation
+  and a depth write at once, and `frame::TransparencyOrder` draws the
+  opaque head in recovered file order followed by a blended tail sorted
+  back-to-front by world centroid. `render_flag` was investigated and is
+  NOT a depth bit in any of the three formats — it is M3G polygon culling,
+  the Z1 material flag byte, and the Mascot material word respectively. The
+  real JSR-184 control, `CompositingMode.depth_write_enabled`, is parsed
+  but was dropped by SceneV1; every corpus value is `true`, the game never
+  calls `setDepthWriteEnable`, and every shipped `Appearance.layer` is 0,
+  so no recovered ordering or depth policy existed to honour. Both facts
+  are now pinned by corpus tests so a future build carrying different
+  values fails the gate instead of being silently overridden. Mascot has no
+  reference implementation, so its rule is stated as inference: additive
+  modes are treated as non-occluders because `dst + src` is
+  order-independent, while alpha-tested cutouts keep their depth write
+  since the shader discards them. Two regression tests on a real adapter
+  were verified to fail against the pre-fix code, one covering two draws
+  and one covering a single primitive occluding its own far faces, which
+  sorting alone cannot fix. No golden changed, and not by luck: none of the
+  23 museum visual goldens carries a blended material, and the only blended
+  Z1 model in the 63-mesh corpus has no browser golden.
+
+- Established that the wedge crossing the l0 road is recovered content, not
+  a rendering defect (2026-08-16). It is `ForestDecors.m3g` primitive 3,
+  M3G `user_id` 4: 48 vertices forming a two-band wall that follows the
+  road's curve, textured from its own `texobj2.png` atlas cell containing
+  dirt with a grass strip — a roadside embankment, buried at its lower
+  band and grass-capped above. Being `CULL_BACK`, it disappears from
+  outside the bowl and fills the frame from inside, which is why a museum
+  free-flight camera sees it in a way the game's fixed viewpoints never
+  did. The competing explanations were both disproved: the two ground
+  meshes are adjacent halves rather than coplanar z-fighting surfaces.
+
 - Simplified the site and museum around what the corpus actually is
   (2026-08-16). Archives are named `<device>_<language>` and build pages
   are addressed the same way (`/archive/builds/nokia-n70-ru/`), with the
