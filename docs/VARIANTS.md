@@ -28,12 +28,12 @@ files and 63 `*.z1` resources, and directly calls `javax.microedition.m3g`.
 
 Recommended references:
 
-- `Stalker_ru_nokn70.jar`: canonical preservation code/content baseline and
+- `nokia-n70_ru.jar`: canonical preservation code/content baseline and
   richest/highest-size M3G asset package.
-- `Stalker_en_nok6630.jar`: English semantic naming reference and the largest
+- `nokia-6630_en.jar`: English semantic naming reference and the largest
   audio set (12 audio entries).
-- `Stalker_ru_noke61.jar`: landscape rendering and UI reference.
-- `Stalker_ru_noke60.zip`: very-high-resolution portrait/UI reference.
+- `nokia-e61_ru.jar`: landscape rendering and UI reference.
+- `nokia-e60_ru.zip`: very-high-resolution portrait/UI reference.
 
 ## Lineage B: Sony Ericsson Mascot Capsule Micro3D (42 classes)
 
@@ -44,13 +44,13 @@ distinct 42-class implementation.
 | Target | Canvas | Languages/downloads |
 |---|---:|---|
 | K300 | 128x128 | `en`, `ru` |
-| K500 | 128x160 | unprefixed, `ru` |
+| K500 | 128x160 | `en`, `ru` |
 | K700 | 176x220 | `ru` |
-| K750 | 176x220 | unprefixed, `ru` |
-| S700 | 240x320 | unprefixed, `ru` |
+| K750 | 176x220 | `en`, `ru` |
+| S700 | 240x320 | `en`, `ru` |
 
-Recommended reference: `Stalker_en_SerK300.jar` for readable strings, with
-`Stalker_ru_SerK750.jar` for its larger asset payload.
+Recommended reference: `sony-ericsson-k300_en.jar` for readable strings, with
+`sony-ericsson-k750_ru.jar` for its larger asset payload.
 
 ## Lineage C: general low-resource renderer (29-30 classes)
 
@@ -60,41 +60,41 @@ divergent than in the Nokia family.
 | Target | Canvas | Languages/downloads |
 |---|---:|---|
 | Nokia 6600 | 176x208 | `CZ` |
-| Motorola L6 | 128x160 | unprefixed, `ru` |
-| Motorola E398 | 176x220 | unprefixed; unique 29-class branch |
-| Motorola E1000 / RAZR V3x | 240x320 | unprefixed, `en`, `ru` |
-| LG M4410 | 176x220 | unprefixed, `ru` |
-| LG U8120 | 176x220 | unprefixed |
-| Samsung D600 | 240x320 | unprefixed |
+| Motorola L6 | 128x160 | `en`, `ru` |
+| Motorola E398 | 176x220 | `en`; unique 29-class branch |
+| Motorola E1000 / RAZR V3x | 240x320 | `en`, `en`, `ru` |
+| LG M4410 | 176x220 | `en`, `ru` |
+| LG U8120 | 176x220 | `en` |
+| Samsung D600 | 240x320 | `en` |
 | Sony Ericsson M600 | 240x320 | `en`, `ru` |
 
-`Stalker_ru_mote1000.jar` and `Stalker_ru_motrazrv3x.jar` are byte-identical
-intentional aliases. `Stalker_e1000.jar` and `Stalker_en_motrazrv3x.jar` have
+`motorola-e1000_ru.jar` and `motorola-razr-v3x_ru.jar` are byte-identical
+intentional aliases. `motorola-e1000_en.jar` and `motorola-razr-v3x_en.jar` have
 identical non-class resources but different bytecode.
 
-Recommended reference: `Stalker_en_motrazrv3x.jar`.
+Recommended reference: `motorola-razr-v3x_en.jar`.
 
 ## Lineage D: low-end custom renderer (27 classes)
 
 | Target | Likely canvas | Languages/downloads |
 |---|---:|---|
 | LG C1100 | 128x128 | `en`, `ru` |
-| Samsung X620 | 128x160 | unprefixed |
+| Samsung X620 | 128x160 | `en` |
 
 The English and Russian LG C1100 builds have byte-for-byte identical class
 files; their localization is entirely resource-driven. The Samsung build uses
 `com.samsung.util.AudioClip` and contains no MIDI/AMR files recognized by the
 inventory scan.
 
-Recommended reference: `Stalker_en_lgc1100.jar`.
+Recommended reference: `lg-c1100_en.jar`.
 
 ## Exact duplicate policy
 
-- Removed from the workspace: `Stalker_ru_nokn70(1).jar`, an accidental copy of
-  `Stalker_ru_nokn70.jar` (SHA-256
+- Removed from the workspace: `nokia-n70_ru(1).jar`, an accidental copy of
+  `nokia-n70_ru.jar` (SHA-256
   `6cee6edeff457c3ee89339e148ca02b07b2e84e789c0fe457560ab1ac80346c9`).
-- Retained as device aliases: `Stalker_ru_mote1000.jar` and
-  `Stalker_ru_motrazrv3x.jar` (SHA-256
+- Retained as device aliases: `motorola-e1000_ru.jar` and
+  `motorola-razr-v3x_ru.jar` (SHA-256
   `6aa10a76569a0b0f7cfa9ff8dd54cd0e28039f69bdfd442befc62fba09d995f6`).
 
 Run `tools/corpus/classify.py` to regenerate a machine-readable inventory from the

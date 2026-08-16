@@ -384,7 +384,7 @@ Last updated: 2026-08-13
 - Landed the modern native Linux desktop frontend and unified both hosts on
   shared execution (2026-08-13, merge 364c9da). `apps/stalker-desktop` is a
   thin winit/wgpu host: `cargo run -p stalker-desktop -- --jar
-  _originals/Stalker_ru_nokn70.jar` imports the JAR automatically, opens any
+  _originals/nokia-n70_ru.jar` imports the JAR automatically, opens any
   recovered level (`--level`, `--list-levels`), and drives the same
   `InspectionSession` as the museum — orbit/fly cameras, `[`/`]` section
   switching over resident ranges, `V` viewpoint entry at recovered poses,
@@ -940,9 +940,9 @@ Last updated: 2026-08-13
   the Nokia/high-end lineage) JSR-184 Mobile 3D Graphics.
 - Classified 47 discovered payload instances as 45 unique JAR payloads before
   duplicate cleanup.
-- Moved the accidental byte-for-byte copy `Stalker_ru_nokn70(1).jar` out of the
-  workspace after verifying it matched `Stalker_ru_nokn70.jar` by SHA-256.
-- Kept `Stalker_ru_mote1000.jar` and `Stalker_ru_motrazrv3x.jar`: the JAR bytes
+- Moved the accidental byte-for-byte copy `nokia-n70_ru(1).jar` out of the
+  workspace after verifying it matched `nokia-n70_ru.jar` by SHA-256.
+- Kept `motorola-e1000_ru.jar` and `motorola-razr-v3x_ru.jar`: the JAR bytes
   are identical, but they are intentional device aliases with separate JADs.
 - Closed the enemy half of the playable slice (2026-08-04):
   `initializeEnemyRuntime`, `animateEnemyDeath` and `updateEnemyTargetMarker`
@@ -1495,7 +1495,7 @@ Last updated: 2026-08-13
   all 46 archives. The selected build filters the museum index, persists in
   links, scopes ordinary exhibit previous/next navigation, and resolves a
   same-name resource family to the exact hash and texture set in that build.
-  Firefox verification selected `Stalker_SEK500.jar`, routed the K750 UAZ page
+  Firefox verification selected `sony-ericsson-k500_en.jar`, routed the K750 UAZ page
   to the K500-family hash, showed 121 build artifacts, and preserved the camera.
 - Added same-build Z1 texture resolution and device-variant selection. All 63
   models resolve without missing material textures into 127 texture sets; the
@@ -2282,9 +2282,12 @@ it does not prove the output matches the device.
   or `loadLocation` writes `currentConnectionIndex`; its only other writer is
   the input-driven `tryEnterSublevelConnection`. The cheapest way to settle it
   is one more emulator capture with the viewpoint index logged.
-- What language is used by the unprefixed legacy downloads? Their device assets
-  often match Russian releases, but filenames and payload comparisons alone do
-  not prove the localized text language.
+- ~~What language is used by the unprefixed legacy downloads?~~ **Answered
+  2026-08-16: all ten are English.** Their decoded text tables match known
+  English builds exactly and no table group mixes languages; three ship a `d`
+  pack byte-identical to an English build; none touches the Cyrillic-only
+  glyph page; and the alphabet each ships in slot 60 is Latin. Recorded per
+  build as `language_evidence` in `java/reconstruction/builds.toml`.
 - Which remaining Z1 blend, lighting, and color-space details differ from a
   Java ME reference renderer, especially on translucent materials?
 - How closely does the recovered M3G light setup match a reference runtime, and

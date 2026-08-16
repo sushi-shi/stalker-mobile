@@ -3,7 +3,7 @@
 ## Contract and scope
 
 The strict Rust transliteration and the named Java application use
-`Stalker_ru_nokn70.jar`—the Russian Nokia N70 M3G build—as their behavioral
+`nokia-n70_ru.jar`—the Russian Nokia N70 M3G build—as their behavioral
 baseline. This document records every **reviewed, semantically understood**
 difference between that baseline and another surviving build.
 

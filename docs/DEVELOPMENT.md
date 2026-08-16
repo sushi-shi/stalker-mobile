@@ -21,7 +21,7 @@ description.
 ## Everyday workflows
 
 ```sh
-just game /path/to/Stalker_ru_nokn70.jar
+just game /path/to/nokia-n70_ru.jar
 just website
 just test
 just check

@@ -2866,7 +2866,7 @@ slice closes that separate install-property and host boundary.
 `MIDlet.getAppProperty` is not a classpath lookup. An installed MIDlet sees the
 JAR manifest overlaid by its application descriptor, and N70's
 `SiteURL: http://wap.igraem.net` exists only in
-`_originals/Stalker_ru_nokn70.jad`. The native launcher previously opened the
+`_originals/nokia-n70_ru.jad`. The native launcher previously opened the
 JAR alone, so `UiLayout.siteUrl` was null even though the original distribution
 supplied the property. `JarResourceSource` now reads an optional same-stem JAD,
 parses folded attributes, and gives descriptor values precedence over manifest

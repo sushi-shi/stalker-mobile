@@ -20,7 +20,7 @@ nix profile install .#stalker-linux
 Run it with your own compatible game JAR:
 
 ```sh
-stalker-linux --jar /path/to/Stalker_ru_nokn70.jar
+stalker-linux --jar /path/to/nokia-n70_ru.jar
 ```
 
 The game reads the JAR directly; no manual extraction or conversion is needed.
@@ -28,14 +28,14 @@ The game reads the JAR directly; no manual extraction or conversion is needed.
 For a one-off run without installing:
 
 ```sh
-nix run .#stalker-linux -- --jar /path/to/Stalker_ru_nokn70.jar
+nix run .#stalker-linux -- --jar /path/to/nokia-n70_ru.jar
 ```
 
 To produce a standalone Nix build result:
 
 ```sh
 nix build .#stalker-linux
-./result/bin/stalker-linux --jar /path/to/Stalker_ru_nokn70.jar
+./result/bin/stalker-linux --jar /path/to/nokia-n70_ru.jar
 ```
 
 ## Controls
@@ -78,7 +78,7 @@ Enter the complete environment and use the short top-level workflows:
 
 ```sh
 nix develop
-just game /path/to/Stalker_ru_nokn70.jar
+just game /path/to/nokia-n70_ru.jar
 just website
 just modern-check
 just test

@@ -86,7 +86,7 @@ golden threshold, while structural material/depth tests still identify cause.
 | Closed Z1 inspection contamination | `16660174…5244` (`Sky1_00.z1`) and `4ba85caf…702c` (`Room1_00.z1`) | explicit faithful and same-pass two-sided views; no interior sky slabs, translucency, or black stripes |
 | Texture build variants | `15913695…f3825` | both resolution-labelled options; camera state unchanged after switch |
 | Same-name model versions | `0584ffd3…d62d` and `9d5e3311…be7b` (`UAZ1_00.mbac`) | dropdown and set links connect both hashes; family-keyed camera state is unchanged |
-| Museum build lens | the same UAZ pair under `Stalker_SEK500.jar` | routes to the K500 hash/set, build-scopes exhibit navigation, and preserves camera; complete-dump mode remains available |
+| Museum build lens | the same UAZ pair under `sony-ericsson-k500_en.jar` | routes to the K500 hash/set, build-scopes exhibit navigation, and preserves camera; complete-dump mode remains available |
 | Native encyclopedia preview parity | `d81060af…5feb` (`Lamp3_00.mbac`), `d598de3e…79db` (`IndustryBuildB1_00.mbac`), `e29d46ba…319c` (`Fire1_00.mbac`) | checked static pixels use two-sided museum preview; Fire is nonempty at recovered pattern frame |
 | Portal-aware level scene | `b0ad2a3f…df7b3` (`l0`, Mascot set 0) | checked player-start image has spatially distinct placements; exact recovered section/viewpoint, build-preserved camera, two resident partitions, portal/deep-link poses, trusted LMB/RMB movement, rightward look, and Escape release |
 | Small PNG inspection | a 32×32-or-smaller PNG | centered, fitted integer zoom, reset returns to fitted zoom |

@@ -319,7 +319,7 @@ Each ported file opens with a provenance header:
 
 ```rust
 //! Transliterated from `java/src/main/java/defpackage/World.java`
-//! (original `ah.class` in `Stalker_ru_nokn70.jar`).
+//! (original `ah.class` in `nokia-n70_ru.jar`).
 //!
 //! Implementation #1: strict transliteration. See docs/TRANSLITERATION.md.
 ```
