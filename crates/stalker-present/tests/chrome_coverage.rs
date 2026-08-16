@@ -385,26 +385,37 @@ fn every_chrome_screen_paints() {
 
 /// A screen never inherits the previous screen's pixels.
 ///
-/// The playtest saw a switched option keep the old background. Any screen
-/// that leans on what the surface already held -- a partial clear, an
-/// optimization that skips the background when "only a row changed" --
-/// paints differently into a reused surface than into a fresh one. Painting
-/// every screen both ways and comparing catches that for all of them at
-/// once, not just the case that was reported.
+/// The playtest saw a switched option keep the old background. The host
+/// clears the chrome surface at the top of every frame, which hides the
+/// whole class as long as the clear is there -- so testing through that
+/// clear proves nothing. This paints each screen *straight onto the previous
+/// screen's pixels with no clear at all* and requires the result to be
+/// byte-identical to a clean composite of the same state. Any screen that
+/// leans on the clear -- a partial repaint, an optimization that skips the
+/// background when "only a row changed", an inherited background -- fails
+/// here, and it covers every screen at once rather than the one case that
+/// was reported.
+///
+/// `Playing` is excluded and checked for the opposite: the in-game HUD is
+/// deliberately a partial overlay over the live 3D frame.
 #[test]
 fn no_chrome_screen_inherits_the_previous_frame() {
     let Some(world) = open_world() else {
         return; // original archives are intentionally not distributed
     };
-    // One surface carried across the whole walk, so each paint lands on the
-    // previous screen's pixels.
-    let mut reused = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
     for (screen, snapshot) in states(&world) {
+        // Seed a surface with a different screen's finished pixels.
+        let mut carried_over = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
+        carried_over.begin_frame();
+        let mut seed = PlayChrome::new(true);
+        seed.screen = ChromeScreen::MainMenu(MainMenuChrome::new(true));
+        seed.render_overlay(&mut carried_over, &world.pack, Some(&world.playing), 900);
+
+        // No `begin_frame`: the screen under test paints over that.
         let mut carried = PlayChrome::new(true);
         carried.screen = screen.clone();
-        reused.begin_frame();
         let carried_overlay =
-            carried.render_overlay(&mut reused, &world.pack, Some(snapshot), 1_000);
+            carried.render_overlay(&mut carried_over, &world.pack, Some(snapshot), 1_000);
 
         let mut fresh_flow = PlayChrome::new(true);
         fresh_flow.screen = screen;
@@ -415,10 +426,20 @@ fn no_chrome_screen_inherits_the_previous_frame() {
 
         let name = screen_name(&fresh_flow.screen);
         assert_eq!(carried_overlay, fresh_overlay, "{name} overlay decision");
+        if name == "playing" {
+            assert!(!fresh_overlay, "the HUD is the host's own partial draw");
+            continue;
+        }
+        let differing = carried_over
+            .rgba()
+            .chunks_exact(4)
+            .zip(fresh.rgba().chunks_exact(4))
+            .filter(|(carried, fresh)| carried != fresh)
+            .count();
         assert_eq!(
-            reused.rgba(),
-            fresh.rgba(),
-            "{name} painted differently over the previous screen than onto a clean frame"
+            differing, 0,
+            "{name} kept {differing} pixels of the screen before it: \
+             it does not repaint its own background"
         );
     }
 }
@@ -449,7 +470,8 @@ fn the_settings_toggle_repaints_over_its_own_previous_frame() {
         &mut dialogue,
         1_000,
     );
-    surface.begin_frame();
+    // Deliberately no `begin_frame`: the ON glyph is still on the surface,
+    // so an OFF glyph narrower than it would leave the old one showing.
     flow.render_overlay(&mut surface, &world.pack, None, 1_000);
     assert_ne!(before, surface.rgba(), "the toggled value redraws");
 
