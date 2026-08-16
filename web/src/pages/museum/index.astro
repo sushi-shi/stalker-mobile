@@ -40,18 +40,21 @@ const exhibitGroups = [...resourcesByKind].map(([kind, resources]) => ({
     </label>
     <nav class="museum-kind-index" aria-label="Museum exhibit types">
       {exhibitGroups.map((group) => (
-        <a href={`#${group.kind === "custom/level" ? "built-maps" : `type-${group.kind.replace(/[^a-z0-9]+/g, "-")}`}`}>
-          {group.label} <span>{group.entries.length}</span>
+        <a
+          href={`#${group.kind === "custom/level" ? "built-maps" : `type-${group.kind.replace(/[^a-z0-9]+/g, "-")}`}`}
+          data-museum-kind-link={group.kind}
+        >
+          {group.label} <span data-museum-kind-count>{group.entries.length}</span>
         </a>
       ))}
     </nav>
     {exhibitGroups.map((group) => (
       <section
         class="museum-resource-group"
-        data-museum-resource-group
+        data-museum-resource-group={group.kind}
         id={group.kind === "custom/level" ? "built-maps" : `type-${group.kind.replace(/[^a-z0-9]+/g, "-")}`}
       >
-        <h2>{group.label} <small>{group.kind} · {group.entries.length}</small></h2>
+        <h2>{group.label} <small>{group.kind} · <span data-museum-kind-count>{group.entries.length}</span></small></h2>
         <div class="resource-grid">{group.entries.map((entry) => <ResourceCard resource={entry.resource} variants={entry.variants} />)}</div>
       </section>
     ))}
@@ -62,6 +65,9 @@ const exhibitGroups = [...resourcesByKind].map(([kind, resources]) => ({
   const selector = document.querySelector("[data-museum-index-build]");
   const cards = [...document.querySelectorAll("[data-resource-card]")];
   const groups = [...document.querySelectorAll("[data-museum-resource-group]")];
+  const kindLinks = new Map(
+    [...document.querySelectorAll("[data-museum-kind-link]")].map((link) => [link.dataset.museumKindLink, link]),
+  );
   let cardNavigationSaved = false;
   const scrollKey = (archive) => `stalker-museum-scroll:${window.location.pathname}:${archive || "all"}`;
   const scrollAnchor = (preferredCard = null) => preferredCard || cards
@@ -96,8 +102,25 @@ const exhibitGroups = [...resourcesByKind].map(([kind, resources]) => ({
         link.href = url.href;
       });
     });
+    // A tally has to name what the lens is showing, not what the whole corpus
+    // holds: with a build selected, `audio/midi` reading 21 while four cards
+    // are on screen is simply wrong. The visible-card count is the same number
+    // the grid renders, including the model grouping, so the heading, the type
+    // index, and the grid can never disagree.
     groups.forEach((group) => {
-      group.hidden = !group.querySelector("[data-resource-card]:not([hidden])");
+      const visible = group.querySelectorAll("[data-resource-card]:not([hidden])").length;
+      group.hidden = visible === 0;
+      group.querySelectorAll("[data-museum-kind-count]").forEach((slot) => {
+        slot.textContent = String(visible);
+      });
+      const link = kindLinks.get(group.dataset.museumResourceGroup);
+      if (!link) return;
+      // An index entry pointing into a hidden section is a dead link, so it
+      // leaves with the section it names.
+      link.hidden = visible === 0;
+      link.querySelectorAll("[data-museum-kind-count]").forEach((slot) => {
+        slot.textContent = String(visible);
+      });
     });
     if (replaceHistory) {
       const url = new URL(window.location.href);

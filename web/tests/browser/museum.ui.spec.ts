@@ -44,6 +44,36 @@ test("each model is listed once and a build lens picks that build's payload", as
   await expect(page.locator("#type-model-mascot-mbac")).toBeHidden();
 });
 
+test("resource-kind tallies count what the build lens is showing", async ({ page, browserErrors: _browserErrors }) => {
+  await page.goto("/museum/", { waitUntil: "networkidle" });
+  const heading = (kind: string) => page.locator(`[data-museum-resource-group="${kind}"] h2 [data-museum-kind-count]`);
+  const indexEntry = (kind: string) => page.locator(`[data-museum-kind-link="${kind}"]`);
+  const visibleCards = (kind: string) =>
+    page.locator(`[data-museum-resource-group="${kind}"] [data-resource-card]:not([hidden])`);
+
+  // Whole corpus: 21 unique MIDI payloads across all 46 builds.
+  await expect(heading("audio/midi")).toHaveText("21");
+  await expect(indexEntry("audio/midi").locator("[data-museum-kind-count]")).toHaveText("21");
+
+  // lg-c1100_ru ships 26 PNGs, 4 MIDIs and one `custom/data` blob, and no
+  // Mascot models at all. Every tally must say so, not repeat the corpus
+  // total.
+  await page.locator("[data-museum-index-build]").selectOption("lg-c1100_ru.jar");
+  await expect(heading("audio/midi")).toHaveText("4");
+  await expect(indexEntry("audio/midi").locator("[data-museum-kind-count]")).toHaveText("4");
+  await expect(visibleCards("audio/midi")).toHaveCount(4);
+  await expect(heading("image/png")).toHaveText("26");
+  await expect(visibleCards("image/png")).toHaveCount(26);
+  await expect(heading("custom/data")).toHaveText("1");
+  // An index entry whose section is empty under the lens leaves with it.
+  await expect(indexEntry("model/mascot-mbac")).toBeHidden();
+
+  // Clearing the lens restores the corpus totals.
+  await page.locator("[data-museum-index-build]").selectOption("");
+  await expect(heading("audio/midi")).toHaveText("21");
+  await expect(indexEntry("model/mascot-mbac")).toBeVisible();
+});
+
 test("museum lists every recovered map and restores its browsing position", async ({ page, browserErrors: _browserErrors }) => {
   await page.goto("/museum/", { waitUntil: "networkidle" });
   const maps = page.locator("#built-maps [data-resource-card]");
