@@ -9,6 +9,10 @@ and museum code:
   for the Astro site.
 
 The strict native game runner is intentionally not here; it lives under
-`transliteration/apps/` because it executes the behavioral specification. A
-future modern desktop game and runtime-backed museum frontend can be added here
-after their shared engine boundaries are designed and reviewed.
+`transliteration/apps/` because it executes the behavioral specification.
+
+`stalker-desktop` is the modern native frontend: it imports a JAR with
+`--jar`, inspects any recovered level, and plays the migrated game with
+`--play`. `stalker-museum-wasm` (crate `stalker-web`) is the browser host for
+both the museum and the `/play/` page. Both consume the same shared engine,
+presentation, and GPU crates.

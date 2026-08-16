@@ -25,11 +25,11 @@ against exact class hashes. See `JAVA_PRESERVATION.md` for the schema and rules.
 | `z` | `CharacterModelFactory` | Loads `pers.m3g`, chooses bandit/killer/stalker/soldier skins, duplicates meshes, and applies animation. | High |
 | `x` | `Hud` | Loads `g2d`, weapon/radiation/damage images, and draws HUD elements. | High |
 | `g` | `GameState` | Largest class; owns inventory/combat/player/progression state and the main gameplay update behavior. Its item economy is bytecode-checked in N70, English 6630, and K300. | Medium |
-| `p` | `UiGlobals` | Central screen references, canvas-derived dimensions, and shared layout constants. | Medium |
-| `u` | `LoaderScreen` | Implements `Screen`, drives staged resource initialization, and shows startup guidance. | High |
+| `p` | `UiLayout` | Central screen references, canvas-derived dimensions, and shared layout constants. | Medium |
+| `u` | `LoadingScreen` | Implements `Screen`, drives staged resource initialization, and shows startup guidance. | High |
 | `o` | `DebugScreen` | Explicit debugger strings, free-memory display, key logging, and RMS deletion. | High |
 | `af` | `InputState` | Large boolean key/action state table plus timing fields. | Medium |
-| `y` | `MenuController` | Implements `Screen`, owns arrays of other screens, exits via MIDlet/platform request. | Medium |
+| `y` | `MainMenuScreen` | Implements `Screen`, owns arrays of other screens, exits via MIDlet/platform request. | Medium |
 
 The remaining small `Screen` implementations (`a`, `aa`, `ab`, `ad`, `c`,
 `d`, `f`, `i`, `k`, `l`, `m`, `q`, `r`, `t`, and `w`) are menus, overlays, and
