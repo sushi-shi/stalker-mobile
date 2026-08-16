@@ -1,8 +1,8 @@
 # Repository-owned ignored directories use an underscore prefix. Keeping bulk
 # data out of git also keeps it out of /nix/store: a git-backed flake only
 # copies tracked files into the store on evaluation.
-/_originals/
-/_reference/
+/_originals
+/_reference
 /web/_dist/
 /web/_public/
 /web/_playwright-report/
