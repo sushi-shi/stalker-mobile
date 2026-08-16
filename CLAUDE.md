@@ -127,8 +127,26 @@ decompiler output.
   (matching the transliteration's `pack_argb`); native surfaces and headless
   targets are explicitly non-sRGB because the shader outputs display-encoded
   values.
+- Alpha-blended geometry must never write depth: a transparent texel would
+  stamp depth and erase whatever is drawn behind it, view-dependently. Draw
+  opaque geometry first in recovered order, then blended geometry sorted
+  back-to-front, with depth testing still enabled. `render_flag` is not a
+  depth bit in any format — it is M3G polygon culling, the Z1 material flag
+  byte, and the Mascot material word. The JSR-184 control is
+  `CompositingMode.depth_write_enabled`; every corpus value is `true`, the
+  game never calls `setDepthWriteEnable`, and every shipped
+  `Appearance.layer` is `0`, so no recovered depth or ordering policy exists
+  to honor. Corpus tests pin both facts.
+- Mascot has no reference implementation anywhere in the project, so its
+  raster rules are inference, not oracle-backed: additive modes are treated
+  as non-occluders because `dst + src` is order-independent, while
+  alpha-tested cutouts keep their depth write because the shader discards
+  them. Label such rules as inferred.
 - Level museum scenes are archival reconstruction, not complete game emulation;
-  collision and combat visibility remain pending.
+  collision and combat visibility remain pending. The museum's free camera
+  reaches viewpoints the game's fixed cameras never had, so `CULL_BACK`
+  geometry can appear to intrude; confirm against the recovered content
+  before treating it as a rendering defect.
 
 Current status and detailed discoveries belong in `docs/STATUS.md`; format and
 architecture contracts belong in the focused documents under `docs/`, not in
