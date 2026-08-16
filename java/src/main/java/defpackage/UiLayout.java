@@ -3,7 +3,7 @@ package defpackage;
 import javax.microedition.lcdui.Font;
 
 /* JADX INFO: renamed from: p */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:p.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:p.class */
 public final class UiLayout {
     public static short[] currentMainMenuTextIds;
     public static final short[] mainMenuTextIdsWithoutLoad = {TextId.CONTINUE_TEXT_20, TextId.NEW_GAME_21, TextId.SETTINGS_23, TextId.HELP_24, TextId.ABOUT_25, TextId.PLAY_MORE_GAMES_26, TextId.EXIT_27};

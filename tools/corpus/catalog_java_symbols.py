@@ -32,10 +32,10 @@ RESOURCE_LITERAL = re.compile(
     re.IGNORECASE,
 )
 REFERENCE_ARCHIVES = {
-    "m3g": "Stalker_en_nok6630.jar",
-    "custom-general": "Stalker_en_motrazrv3x.jar",
-    "custom-se": "Stalker_en_SerK300.jar",
-    "custom-low": "Stalker_en_lgc1100.jar",
+    "m3g": "nokia-6630_en.jar",
+    "custom-general": "motorola-razr-v3x_en.jar",
+    "custom-se": "sony-ericsson-k300_en.jar",
+    "custom-low": "lg-c1100_en.jar",
 }
 
 

@@ -526,7 +526,7 @@ def main() -> int:
 
         semantic_methods = reviewed_java_methods()
         original = reviewed_java_edges(
-            connection, "Stalker_ru_nokn70.jar", semantic_methods
+            connection, "nokia-n70_ru.jar", semantic_methods
         )
         manifested = manifest_java_edges(resolved_manifests)
         covered = original & manifested
@@ -536,7 +536,7 @@ def main() -> int:
         covered_cross_class = original_cross_class & manifested
         reviewed_bodies = reviewed_java_bodies()
         external = reviewed_external_java_edges(
-            connection, "Stalker_ru_nokn70.jar", reviewed_bodies
+            connection, "nokia-n70_ru.jar", reviewed_bodies
         )
         covered_external = external & manifested
 

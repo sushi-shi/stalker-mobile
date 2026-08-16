@@ -4,7 +4,7 @@ schema_version = 1
 id = "application_custom_low"
 internal_name = "MainClass"
 lineage = "custom-low"
-canonical_archive = "Stalker_en_lgc1100.jar"
+canonical_archive = "lg-c1100_en.jar"
 expected_builds = 3
 expected_method_occurrences = 41
 expected_distinct_signatures = 14
@@ -30,7 +30,7 @@ descriptor = "()V"
 semantic_name = "constructApplication"
 presence = "universal"
 archive_count = 3
-archives_sha256 = "dcb5fe916b90898a9c789c3599cd8a088ea9b4f1ccc473371971ea23c27fe4d8"
+archives_sha256 = "ccef23cb5ef2230ac1746deb9097bf3b1c036d02fa06a1bcd104b7c4f8aba0b5"
 evidence = ["Constructs Display/Canvas, reads SiteURL, creates initial screens, and enters LoadingScreen"]
 
 [[methods.shapes]]
@@ -39,7 +39,7 @@ semantic_name = "constructApplicationSgx620"
 classification = "device-policy"
 policy = "sgx620-application-construction"
 archive_count = 1
-archives_sha256 = "5d1f9f22c13738673d01439470dfb34ac00c44ce675014d27e112a28dc30ede2"
+archives_sha256 = "bd7c6b58392e3176eb587add8750f91a8b0f9ba1cd0393d3875baafd6cec796d"
 evidence = ["Uses the SGX620 initial helper set without LCDUI soft-key Commands or CommandListener"]
 
 [[methods.shapes]]
@@ -48,7 +48,7 @@ semantic_name = "constructApplicationLgc1100"
 classification = "device-policy"
 policy = "lgc1100-command-application-construction"
 archive_count = 2
-archives_sha256 = "5182193b48219ad74912157332c5160b66379efb6bafc2674b4034340215ad1b"
+archives_sha256 = "53be8289ce5b03feae0e9baf20f4dc1f7ac25f7fee0116fffae432c577deee28"
 evidence = ["Creates < and > LCDUI Commands, registers CommandListener, initializes the platform hook, and yields before screen construction"]
 
 [[methods]]
@@ -57,7 +57,7 @@ descriptor = "()V"
 semantic_name = "initializeScreens"
 presence = "universal"
 archive_count = 3
-archives_sha256 = "dcb5fe916b90898a9c789c3599cd8a088ea9b4f1ccc473371971ea23c27fe4d8"
+archives_sha256 = "ccef23cb5ef2230ac1746deb9097bf3b1c036d02fa06a1bcd104b7c4f8aba0b5"
 evidence = ["Constructs and initializes the remaining custom-low screen graph"]
 
 [[methods.shapes]]
@@ -66,7 +66,7 @@ semantic_name = "initializeLgc1100Screens"
 classification = "device-policy"
 policy = "lgc1100-screen-graph"
 archive_count = 2
-archives_sha256 = "5182193b48219ad74912157332c5160b66379efb6bafc2674b4034340215ad1b"
+archives_sha256 = "53be8289ce5b03feae0e9baf20f4dc1f7ac25f7fee0116fffae432c577deee28"
 evidence = ["Uses the LGC1100 screen/controller field layout and shared platform initialization hook"]
 
 [[methods.shapes]]
@@ -75,7 +75,7 @@ semantic_name = "initializeSgx620Screens"
 classification = "device-policy"
 policy = "sgx620-screen-graph"
 archive_count = 1
-archives_sha256 = "5d1f9f22c13738673d01439470dfb34ac00c44ce675014d27e112a28dc30ede2"
+archives_sha256 = "bd7c6b58392e3176eb587add8750f91a8b0f9ba1cd0393d3875baafd6cec796d"
 evidence = ["Uses the SGX620 explicit screen/controller field layout"]
 
 [[methods]]
@@ -84,7 +84,7 @@ descriptor = "(Ljavax/microedition/lcdui/Command;Ljavax/microedition/lcdui/Displ
 semantic_name = "commandAction"
 presence = "variant-only"
 archive_count = 2
-archives_sha256 = "5182193b48219ad74912157332c5160b66379efb6bafc2674b4034340215ad1b"
+archives_sha256 = "53be8289ce5b03feae0e9baf20f4dc1f7ac25f7fee0116fffae432c577deee28"
 evidence = ["LGC1100 maps its two LCDUI Commands onto synthetic left/right soft-key codes"]
 
 [[methods.shapes]]
@@ -93,5 +93,5 @@ semantic_name = "commandAction"
 classification = "device-policy"
 policy = "lgc1100-command-softkeys"
 archive_count = 2
-archives_sha256 = "5182193b48219ad74912157332c5160b66379efb6bafc2674b4034340215ad1b"
+archives_sha256 = "53be8289ce5b03feae0e9baf20f4dc1f7ac25f7fee0116fffae432c577deee28"
 evidence = ["Maps < to key -203 and > to key -202 on the GameCanvas"]

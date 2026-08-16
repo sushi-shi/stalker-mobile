@@ -3,7 +3,7 @@ package defpackage;
 import javax.microedition.lcdui.Graphics;
 
 /* JADX INFO: renamed from: ad */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:ad.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:ad.class */
 public class FramedScreen implements Screen {
     public byte frameCompositeId;
     public short[][] promptTextIdsByRoleAndContext;

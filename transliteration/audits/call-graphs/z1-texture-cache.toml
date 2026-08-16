@@ -1,5 +1,5 @@
 scenario = "z1-texture-cache"
-archive = "Stalker_ru_nokn70.jar"
+archive = "nokia-n70_ru.jar"
 edge_count = 32
 
 # Every direct call in findTextureCacheEntry, loadTexture2D and createSprite

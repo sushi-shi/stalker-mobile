@@ -19,7 +19,7 @@ use stalker_gpu::{CameraView, DepthTexture, LevelSceneRenderer, RgbaImage, Scene
 use stalker_present::{up_axis_vector, Camera};
 
 fn jar_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/Stalker_ru_nokn70.jar")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar")
 }
 
 struct Offscreen {

@@ -351,7 +351,7 @@ fn the_blit_preserves_every_pixel_exactly() {
 #[test]
 fn a_real_frame_survives_the_blit() {
     let _gpu_guard = GPU_TEST_LOCK.lock().expect("GPU test lock");
-    let path = std::path::Path::new("../../../_originals/Stalker_ru_nokn70.jar");
+    let path = std::path::Path::new("../../../_originals/nokia-n70_ru.jar");
     if !path.exists() {
         eprintln!("skipping: _originals/ not present");
         return;

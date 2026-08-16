@@ -4,7 +4,7 @@ import java.util.Vector;
 import javax.microedition.lcdui.Graphics;
 
 /* JADX INFO: renamed from: d */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:d.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:d.class */
 public final class ScrollableTextScreen implements Screen {
     public int headerLeftX;
     public int headerRightX;

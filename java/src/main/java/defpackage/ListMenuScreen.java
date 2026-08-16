@@ -4,7 +4,7 @@ import java.util.Vector;
 import javax.microedition.lcdui.Graphics;
 
 /* JADX INFO: renamed from: c */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:c.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:c.class */
 public class ListMenuScreen extends FramedScreen {
     public int itemCount;
     public int selectedItemIndex;

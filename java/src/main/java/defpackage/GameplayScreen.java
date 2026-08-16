@@ -4,7 +4,7 @@ import java.util.Random;
 import javax.microedition.lcdui.Graphics;
 
 /* JADX INFO: renamed from: aa */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:aa.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:aa.class */
 public final class GameplayScreen implements Screen {
     /** Written as 8 by the constructor and never read in the N70 corpus. */
     public byte constructorByte8Artifact;

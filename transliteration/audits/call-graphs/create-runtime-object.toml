@@ -1,5 +1,5 @@
 scenario = "create-runtime-object"
-archive = "Stalker_ru_nokn70.jar"
+archive = "nokia-n70_ru.jar"
 edge_count = 15
 
 # Every runtime-affecting direct call in World.createRuntimeObject. The omitted

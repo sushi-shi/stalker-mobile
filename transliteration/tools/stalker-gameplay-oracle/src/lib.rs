@@ -50,7 +50,7 @@ pub const N70_CANVAS: Canvas = Canvas {
 pub const AIM_TOLERANCE_DEGREES: f32 = 0.0;
 
 pub fn jar_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../_originals/Stalker_ru_nokn70.jar")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../_originals/nokia-n70_ru.jar")
 }
 
 pub fn scratch(label: &str) -> PathBuf {

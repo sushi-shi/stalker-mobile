@@ -28,7 +28,7 @@ test("museum exposes the local exhibit editor without bundled game resources", a
 });
 
 test("local JAR drives room editing, inspection, validation, and JSON export", async ({ page, browserErrors: _browserErrors }) => {
-  const jar = path.resolve("../_originals/Stalker_ru_nokn70.jar");
+  const jar = path.resolve("../_originals/nokia-n70_ru.jar");
   test.skip(!existsSync(jar), "original archives are intentionally not distributed");
   await page.goto("/museum/editor/?test=1", { waitUntil: "networkidle" });
   await page.locator("[data-editor-jar]").setInputFiles(jar);
@@ -236,10 +236,10 @@ test("museum build lens crosses model hashes and preserves its camera", async ({
   const selector = page.locator("[data-museum-build]");
   await expect(selector.locator("option")).toHaveCount(47);
   await expect(selector.locator('option[value=""]')).toHaveText("all builds · complete dump");
-  await selector.selectOption("Stalker_SEK500.jar");
-  await page.waitForURL(new RegExp(`/museum/${uazK500}/.*build=Stalker_SEK500`));
+  await selector.selectOption("sony-ericsson-k500_en.jar");
+  await page.waitForURL(new RegExp(`/museum/${uazK500}/.*build=sony-ericsson-k500_en`));
   await expect(page.locator("[data-rust-viewer]")).toHaveAttribute("data-viewer-ready", "true", { timeout: 30_000 });
-  await expect(page.locator("[data-museum-build]")).toHaveValue("Stalker_SEK500.jar");
+  await expect(page.locator("[data-museum-build]")).toHaveValue("sony-ericsson-k500_en.jar");
   const after = await cameraState(page);
   for (const field of ["yaw", "pitch", "distance"] as const) {
     expect(after[field]).toBeCloseTo(before[field], 5);

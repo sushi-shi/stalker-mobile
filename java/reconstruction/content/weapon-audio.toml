@@ -34,14 +34,14 @@ evidence = [
   "Nokia 6111 packages its six tracks as MIDI where 6230i and N70 use AMR at the same indices",
 ]
 archives = [
-  "Stalker_cz_nok6111.jar",
-  "Stalker_cz_nok6230i.jar",
-  "Stalker_cz_nokn70.jar",
-  "Stalker_en_nok6111.jar",
-  "Stalker_en_nok6230i.jar",
-  "Stalker_ru_nok6111.jar",
-  "Stalker_ru_nok6230i.jar",
-  "Stalker_ru_nokn70.jar",
+  "nokia-6111_cz.jar",
+  "nokia-6230i_cz.jar",
+  "nokia-n70_cz.jar",
+  "nokia-6111_en.jar",
+  "nokia-6230i_en.jar",
+  "nokia-6111_ru.jar",
+  "nokia-6230i_ru.jar",
+  "nokia-n70_ru.jar",
 ]
 
 [[policies]]
@@ -58,10 +58,10 @@ evidence = [
   "applyDamage plays a track and vibrates for 100 ms",
 ]
 archives = [
-  "Stalker_cz_nok6630_N3250.zip::Stalker_cz_nok6630.jar",
-  "Stalker_en_nok6630.jar",
-  "Stalker_ru_nok6630.jar",
-  "Stalker_ru_samz140v.jar",
+  "nokia-6630-or-3250_cz.zip::Stalker_cz_nok6630.jar",
+  "nokia-6630_en.jar",
+  "nokia-6630_ru.jar",
+  "samsung-z140v_ru.jar",
 ]
 
 [[policies]]
@@ -79,14 +79,14 @@ evidence = [
   "The doubled vibration is the only combat feedback these builds emit",
 ]
 archives = [
-  "Stalker_cz_nok7370.jar",
-  "Stalker_cz_noke50.zip::Stalker_cz_noke50.jar",
-  "Stalker_cz_noke60.zip::Stalker_cz_noke60.jar",
-  "Stalker_en_nok7370.jar",
-  "Stalker_ru_nok7370.jar",
-  "Stalker_ru_noke50.zip::Stalker_ru_noke50.jar",
-  "Stalker_ru_noke60.zip::Stalker_ru_noke60.jar",
-  "Stalker_ru_noke61.jar",
+  "nokia-7370_cz.jar",
+  "nokia-e50_cz.zip::Stalker_cz_noke50.jar",
+  "nokia-e60_cz.zip::Stalker_cz_noke60.jar",
+  "nokia-7370_en.jar",
+  "nokia-7370_ru.jar",
+  "nokia-e50_ru.zip::Stalker_ru_noke50.jar",
+  "nokia-e60_ru.zip::Stalker_ru_noke60.jar",
+  "nokia-e61_ru.jar",
 ]
 
 [notes]

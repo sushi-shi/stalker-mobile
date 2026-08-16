@@ -19,8 +19,8 @@ from report_build_variation import (  # noqa: E402
 
 REPORTER = ROOT / "tools/corpus/report_build_variation.py"
 LEDGERS = sorted((ROOT / "java/reconstruction/variants").glob("*.toml"))
-BASELINE = "Stalker_ru_nokn70.jar"
-CZECH_N70 = "Stalker_cz_nokn70.jar"
+BASELINE = "nokia-n70_ru.jar"
+CZECH_N70 = "nokia-n70_cz.jar"
 
 
 def run(*arguments: str) -> subprocess.CompletedProcess:

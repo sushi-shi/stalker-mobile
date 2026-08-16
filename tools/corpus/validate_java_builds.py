@@ -16,7 +16,7 @@ from analyze_java_variants import load_build_trees
 
 
 ROOT = Path(__file__).resolve().parents[2]
-LANGUAGES = {"en", "ru", "cz", "unprefixed"}
+LANGUAGES = {"en", "ru", "cz"}
 ORIENTATIONS = {"portrait", "landscape"}
 CANVAS_EVIDENCE = {"full-screen-assets", "device-documented"}
 # Full-screen UI images are named /i<n>.png and loaded by ResourceManager. Their
@@ -80,6 +80,35 @@ def derive_canvas_sizes(resources: Path) -> dict[str, tuple[int, int]]:
     return derived
 
 
+def validate_archive_names(builds: list[dict]) -> None:
+    """Every archive is named `<device>_<language>` and keeps its collected name.
+
+    The pair is unique across the corpus, so the name needs no disambiguating
+    hash and the website can spend it directly as a URL. `_originals/` is not
+    version controlled, so `collected_as` is the only surviving record of the
+    curatorial filename each payload arrived under.
+    """
+    collected_counts: Counter[str] = Counter()
+    for build in builds:
+        archive = build["archive"]
+        # A JAR nested in a collected ZIP keeps its own name: renaming it would
+        # mean repackaging the archive, which would not preserve the payload.
+        outer = archive.split("::", 1)[0]
+        stem, _, extension = outer.rpartition(".")
+        expected = f"{build.get('device')}_{build.get('language')}"
+        if stem != expected:
+            raise ValueError(
+                f"{archive}: archive must be named {expected}.{extension}"
+            )
+        collected = build.get("collected_as")
+        if not collected:
+            raise ValueError(f"{archive}: missing collected_as provenance")
+        collected_counts[collected] += 1
+    reused = sorted(name for name, count in collected_counts.items() if count != 1)
+    if reused:
+        raise ValueError(f"collected_as must identify one payload each: {reused}")
+
+
 def validate(
     database: Path, manifest_path: Path, java_root: Path, resources: Path
 ) -> ValidationSummary:
@@ -119,6 +148,8 @@ def validate(
         missing = sorted(set(catalog) - manifest_archives)
         extra = sorted(manifest_archives - set(catalog))
         raise ValueError(f"build coverage mismatch; missing={missing}, extra={extra}")
+
+    validate_archive_names(builds)
 
     build_by_archive = {}
     for build in builds:
@@ -174,7 +205,7 @@ def validate(
         if expected_lineage == "m3g":
             expected_balance_profile = (
                 "m3g-czech-n70"
-                if archive == "Stalker_cz_nokn70.jar"
+                if archive == "nokia-n70_cz.jar"
                 else "m3g"
             )
         elif expected_lineage == "custom-se":

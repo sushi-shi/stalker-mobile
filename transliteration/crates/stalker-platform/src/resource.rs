@@ -276,7 +276,7 @@ mod tests {
     #[test]
     fn reads_the_original_n70_archive() {
         let archive =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../_originals/Stalker_ru_nokn70.jar");
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../_originals/nokia-n70_ru.jar");
         if !archive.exists() {
             eprintln!("skipping: {} not present", archive.display());
             return;

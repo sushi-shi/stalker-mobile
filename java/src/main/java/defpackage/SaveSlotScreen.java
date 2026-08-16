@@ -1,7 +1,7 @@
 package defpackage;
 
 /* JADX INFO: renamed from: ag */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:ag.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:ag.class */
 public final class SaveSlotScreen extends ListMenuScreen {
     /** Three N70 profile names, stored as encoded BitmapFont glyph bytes. */
     public byte[][] profileNames = new byte[3][];

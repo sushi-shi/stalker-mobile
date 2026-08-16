@@ -36,7 +36,7 @@ use stalker_present::{FAITHFUL_LOGICAL_HEIGHT, FAITHFUL_LOGICAL_WIDTH};
 
 fn jar_bytes() -> Option<Vec<u8>> {
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../_originals/Stalker_ru_nokn70.jar");
+        .join("../../_originals/nokia-n70_ru.jar");
     std::fs::read(path).ok()
 }
 

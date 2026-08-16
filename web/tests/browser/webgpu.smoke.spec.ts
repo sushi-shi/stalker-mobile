@@ -65,7 +65,7 @@ test("WebGPU renders the opaque WoodTable depth canary", async ({ page, browserE
 });
 
 test("WebGPU renders a local N70 room and produces editor thumbnails", async ({ page, browserErrors: _browserErrors }, testInfo) => {
-  const jar = path.resolve("../_originals/Stalker_ru_nokn70.jar");
+  const jar = path.resolve("../_originals/nokia-n70_ru.jar");
   test.skip(!existsSync(jar), "original archives are intentionally not distributed");
   await page.goto("/museum/editor/?test=1", { waitUntil: "networkidle" });
   await page.locator("[data-editor-jar]").setInputFiles(jar);
@@ -226,7 +226,7 @@ test("WebGPU renders a local N70 room and produces editor thumbnails", async ({ 
 
 test("WebGPU renders a two-map exhibit with rooms from both maps in one capture", async ({ page, browserErrors: _browserErrors }, testInfo) => {
   test.setTimeout(240_000);
-  const jar = path.resolve("../_originals/Stalker_ru_nokn70.jar");
+  const jar = path.resolve("../_originals/nokia-n70_ru.jar");
   test.skip(!existsSync(jar), "original archives are intentionally not distributed");
   await page.goto("/museum/editor/?test=1", { waitUntil: "networkidle" });
   // Open directly on l4 and accumulate l5 -- the two largest recovered maps
@@ -497,7 +497,7 @@ const bandit0Observation = (page: Page, slot: string) =>
 
 test("WebGPU plays the live gameplay slice on the play page", async ({ page, browserErrors: _browserErrors }, testInfo) => {
   test.setTimeout(300_000);
-  const jar = path.resolve("../_originals/Stalker_ru_nokn70.jar");
+  const jar = path.resolve("../_originals/nokia-n70_ru.jar");
   test.skip(!existsSync(jar), "original archives are intentionally not distributed");
 
   // Menu -> new game on l0, the campaign's recovered starting location.

@@ -3,7 +3,7 @@ package defpackage;
 import javax.microedition.lcdui.Graphics;
 
 /* JADX INFO: renamed from: r */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:r.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:r.class */
 public class ConfirmationDialog extends FramedScreen {
     public ConfirmationDialog() {
         ((FramedScreen) this).promptTextIdsByRoleAndContext = new short[][]{new short[]{TextId.BLANK_0, TextId.NEW_GAME_21, TextId.BLANK_18, TextId.EXIT_27, TextId.BLANK_19, TextId.REWRITE_16}, new short[]{TextId.BLANK_0, TextId.CANCEL_7, TextId.NO_4, TextId.NO_4, TextId.NO_4, TextId.CANCEL_7}, new short[]{TextId.BLANK_0, TextId.OK_2, TextId.YES_3, TextId.YES_3, TextId.YES_3, TextId.OK_2}, new short[]{TextId.BLANK_0, TextId.START_NEW_GAME_28, TextId.LEAVE_THE_GAME_33, TextId.LEAVE_APPLICATION_32, TextId.ENABLE_SOUND_34, TextId.REWRITE_16}};

@@ -4,7 +4,7 @@ schema_version = 1
 id = "game_canvas_custom_general"
 internal_name = "b"
 lineage = "custom-general"
-canonical_archive = "Stalker_en_motrazrv3x.jar"
+canonical_archive = "motorola-razr-v3x_en.jar"
 expected_builds = 14
 expected_method_occurrences = 130
 expected_distinct_signatures = 11
@@ -22,7 +22,7 @@ descriptor = "(I)I"
 semantic_name = "normalizeKeyCode"
 presence = "universal"
 archive_count = 14
-archives_sha256 = "e949c6f162c467cf0ea25d45e106f6580a9c0e427e37c828de56dd958e823a3b"
+archives_sha256 = "fef70869dada6f06943fba768217d3b7cfa7b5d59c40dca5e9380d2388d0be47"
 evidence = ["Normalizes each device family's raw fire and soft-key codes for non-gameplay screens"]
 
 [[methods.shapes]]
@@ -31,7 +31,7 @@ semantic_name = "normalizeE398KeyCode"
 classification = "device-policy"
 policy = "motorola-e398-positive-key-map"
 archive_count = 1
-archives_sha256 = "3c958f8e9aeedc93d607a0cbe72ccbb40c65f721bd4fee7412755790a5f7bd86"
+archives_sha256 = "5679b1e4b4d9119a6c72f68ecc2baf3f7b8dbf7c374ddf70e1b3c346055adbb2"
 evidence = ["Maps positive Motorola codes 22/21 and treats 20 or 5 as select before falling back to the E398 hardcoded game-action map"]
 
 [[methods.shapes]]
@@ -40,7 +40,7 @@ semantic_name = "normalizeM600KeyCode"
 classification = "device-policy"
 policy = "sony-ericsson-m600-star-hash-map"
 archive_count = 2
-archives_sha256 = "c736058790db28eb61a96406b218a9e1fd6c7063e33c6e1d01fea2697ccd5b10"
+archives_sha256 = "20ebb7ace1db4ae1fb64c3bf59482a9ee233345b3c07f018a03387a6efae5ce9"
 evidence = ["Maps # to fire, * to the second soft action, suppresses Canvas FIRE, and treats raw -5 or numeric 5 as select"]
 
 [[methods.shapes]]
@@ -49,7 +49,7 @@ semantic_name = "normalizeDeviceKeyCode"
 classification = "device-policy"
 policy = "standard-software-device-key-map"
 archive_count = 11
-archives_sha256 = "0fa290c41de6266d9aa49f904026d54fc684fe744f763575e4500b3d67d525c8"
+archives_sha256 = "b68445ef93e51ed3f0407dc1a2aae4fe15fb30abb12605a651c7ef837256a886"
 evidence = ["Uses the device family's two negative soft-key codes, maps raw fire or numeric 5 to select, and delegates remaining actions to Canvas"]
 
 [[methods]]
@@ -58,7 +58,7 @@ descriptor = "(I)I"
 semantic_name = "getGameAction"
 presence = "universal"
 archive_count = 14
-archives_sha256 = "e949c6f162c467cf0ea25d45e106f6580a9c0e427e37c828de56dd958e823a3b"
+archives_sha256 = "fef70869dada6f06943fba768217d3b7cfa7b5d59c40dca5e9380d2388d0be47"
 evidence = ["Converts raw device codes into the game's direction/fire/soft-action numbers"]
 
 [[methods.shapes]]
@@ -67,7 +67,7 @@ semantic_name = "getLgM4410GameAction"
 classification = "device-policy"
 policy = "lg-m4410-numeric-and-203-202-map"
 archive_count = 2
-archives_sha256 = "93a9c02ba0d7dc11e916462ea6a821c8e1f484ae7bfee097b5578e5c0ca656b7"
+archives_sha256 = "760a6aee79a1574fa488cc7691a9c566ca0bf1323b95a691cf85dcb5c3371f07"
 evidence = ["Hardcodes numeric 2/4/5/6/8 directions and fire plus LG codes -203/-202 before delegating"]
 
 [[methods.shapes]]
@@ -76,7 +76,7 @@ semantic_name = "getM600GameAction"
 classification = "device-policy"
 policy = "sony-ericsson-m600-star-hash-actions"
 archive_count = 2
-archives_sha256 = "c736058790db28eb61a96406b218a9e1fd6c7063e33c6e1d01fea2697ccd5b10"
+archives_sha256 = "20ebb7ace1db4ae1fb64c3bf59482a9ee233345b3c07f018a03387a6efae5ce9"
 evidence = ["Maps # and * to the two internal soft actions and delegates all other codes"]
 
 [[methods.shapes]]
@@ -85,7 +85,7 @@ semantic_name = "getMotorolaGameAction"
 classification = "device-policy"
 policy = "motorola-22-21-soft-actions"
 archive_count = 6
-archives_sha256 = "94b958a0bf58d7d18fffcf89ab182670b49b4a62f57f151f4f5d9ec2ada39103"
+archives_sha256 = "56716f4139ec2a73bd6b6144dc10fc32548cbec730db0b1182bcc37935e71693"
 evidence = ["Maps Motorola raw codes -22/-21 to the two internal soft actions and delegates all others"]
 
 [[methods.shapes]]
@@ -94,7 +94,7 @@ semantic_name = "getE398GameAction"
 classification = "device-policy"
 policy = "motorola-e398-complete-positive-map"
 archive_count = 1
-archives_sha256 = "3c958f8e9aeedc93d607a0cbe72ccbb40c65f721bd4fee7412755790a5f7bd86"
+archives_sha256 = "5679b1e4b4d9119a6c72f68ecc2baf3f7b8dbf7c374ddf70e1b3c346055adbb2"
 evidence = ["Hardcodes positive Motorola codes and numeric directions/fire, returning -1 rather than calling Canvas for unknown codes"]
 
 [[methods.shapes]]
@@ -103,7 +103,7 @@ semantic_name = "getNokiaGameAction"
 classification = "device-policy"
 policy = "nokia-minus7-minus6-soft-actions"
 archive_count = 2
-archives_sha256 = "d87036638fc8c1e38328d06d3fe7a02be069bb690ddb98a00b90b8c8b7b1ddd0"
+archives_sha256 = "2def37b3e3a814f90d3fadf9a4d06325445976fdb9db8b21e319fb11ddc80ef9"
 evidence = ["Maps Nokia/SGD codes -7/-6 to the two internal soft actions and delegates all others"]
 
 [[methods.shapes]]
@@ -112,7 +112,7 @@ semantic_name = "getLgU8120GameAction"
 classification = "device-policy"
 policy = "lg-u8120-numeric-and-nokia-soft-map"
 archive_count = 1
-archives_sha256 = "121d3caeea52b0431457ac36223d62923335593b2bc76409ee5c66aada81d7cd"
+archives_sha256 = "05b561326db0b422dab8bb3cbcc50be99a43d32e3e7cbaa6855ee1f18f4958ce"
 evidence = ["Hardcodes numeric directions/fire plus -7/-6 soft actions before delegating"]
 
 [[methods]]
@@ -121,7 +121,7 @@ descriptor = "(I)V"
 semantic_name = "keyPressed"
 presence = "universal"
 archive_count = 14
-archives_sha256 = "e949c6f162c467cf0ea25d45e106f6580a9c0e427e37c828de56dd958e823a3b"
+archives_sha256 = "fef70869dada6f06943fba768217d3b7cfa7b5d59c40dca5e9380d2388d0be47"
 evidence = ["Honors the global input-delay deadline, then routes gameplay/dialog/menu keys according to screen role"]
 
 [[methods.shapes]]
@@ -130,7 +130,7 @@ semantic_name = "keyPressedAlternateScreenLayout"
 classification = "symbol-layout-adapter"
 policy = "alternate-obfuscated-screen-graph"
 archive_count = 5
-archives_sha256 = "b7afba3352c7df1481f413e5fce7d005a67a6a470f833206bb48a9a2508d8a61"
+archives_sha256 = "d9ba89402003f5fb6ec160b4fa5ab14cba38b82624598b875700c0a61176a698"
 evidence = ["Performs the same role-based routing through the alternate k/z/y/u Screen descriptor layout"]
 
 [[methods.shapes]]
@@ -139,7 +139,7 @@ semantic_name = "keyPressedStandardScreenLayout"
 classification = "symbol-layout-adapter"
 policy = "standard-obfuscated-screen-graph"
 archive_count = 8
-archives_sha256 = "0a9efc916114ff4274f65743fe675d5aa38d69bac481b5d6fce44ddff9d78e4d"
+archives_sha256 = "119c4545e79c9506c2f88d4c464053c73f6c081c4f6864ca9888d37d75fd4736"
 evidence = ["Performs role-based routing through the j/y/x/t Screen descriptor layout"]
 
 [[methods.shapes]]
@@ -148,7 +148,7 @@ semantic_name = "keyPressedE398"
 classification = "device-policy"
 policy = "e398-absolute-raw-key-routing"
 archive_count = 1
-archives_sha256 = "3c958f8e9aeedc93d607a0cbe72ccbb40c65f721bd4fee7412755790a5f7bd86"
+archives_sha256 = "5679b1e4b4d9119a6c72f68ecc2baf3f7b8dbf7c374ddf70e1b3c346055adbb2"
 evidence = ["Applies Math.abs to the raw Motorola code before the standard role-based routing"]
 
 [[methods]]
@@ -157,7 +157,7 @@ descriptor = "(I)V"
 semantic_name = "keyReleased"
 presence = "universal"
 archive_count = 14
-archives_sha256 = "e949c6f162c467cf0ea25d45e106f6580a9c0e427e37c828de56dd958e823a3b"
+archives_sha256 = "fef70869dada6f06943fba768217d3b7cfa7b5d59c40dca5e9380d2388d0be47"
 evidence = ["Releases the gameplay input latch; most builds retain an otherwise-unused normalization call"]
 
 [[methods.shapes]]
@@ -166,7 +166,7 @@ semantic_name = "keyReleasedStandardScreenLayout"
 classification = "symbol-layout-adapter"
 policy = "standard-screen-layout-release"
 archive_count = 8
-archives_sha256 = "0a9efc916114ff4274f65743fe675d5aa38d69bac481b5d6fce44ddff9d78e4d"
+archives_sha256 = "119c4545e79c9506c2f88d4c464053c73f6c081c4f6864ca9888d37d75fd4736"
 evidence = ["For gameplay, invokes normalization then releases the gameplay input latch through the standard Screen graph"]
 
 [[methods.shapes]]
@@ -175,7 +175,7 @@ semantic_name = "keyReleasedAlternateScreenLayout"
 classification = "symbol-layout-adapter"
 policy = "alternate-screen-layout-release"
 archive_count = 5
-archives_sha256 = "b7afba3352c7df1481f413e5fce7d005a67a6a470f833206bb48a9a2508d8a61"
+archives_sha256 = "d9ba89402003f5fb6ec160b4fa5ab14cba38b82624598b875700c0a61176a698"
 evidence = ["Preserves the same normalize-and-release behavior through the alternate Screen graph"]
 
 [[methods.shapes]]
@@ -184,7 +184,7 @@ semantic_name = "keyReleasedE398"
 classification = "device-policy"
 policy = "e398-direct-gameplay-release"
 archive_count = 1
-archives_sha256 = "3c958f8e9aeedc93d607a0cbe72ccbb40c65f721bd4fee7412755790a5f7bd86"
+archives_sha256 = "5679b1e4b4d9119a6c72f68ecc2baf3f7b8dbf7c374ddf70e1b3c346055adbb2"
 evidence = ["E398 releases the gameplay input latch without invoking normalization"]
 
 [[methods]]
@@ -193,7 +193,7 @@ descriptor = "(Ljavax/microedition/lcdui/Graphics;)V"
 semantic_name = "paint"
 presence = "universal"
 archive_count = 14
-archives_sha256 = "e949c6f162c467cf0ea25d45e106f6580a9c0e427e37c828de56dd958e823a3b"
+archives_sha256 = "fef70869dada6f06943fba768217d3b7cfa7b5d59c40dca5e9380d2388d0be47"
 evidence = ["Publishes the current Graphics and renders the active Screen"]
 
 [[methods.shapes]]
@@ -202,7 +202,7 @@ semantic_name = "paintWithoutDefaultFont"
 classification = "device-policy"
 policy = "legacy-l6-preserve-graphics-font"
 archive_count = 2
-archives_sha256 = "38ebab8a06a1972fac1503e990e719e31d65006ee3e4e5de889691172d68e27b"
+archives_sha256 = "e14d2eae342d127b1ee6dd91d92a85111ceb8e5e832369ba63f0a1ce0890c01a"
 evidence = ["Legacy L6 builds render without first installing the shared UI font on Graphics"]
 
 [[methods.shapes]]
@@ -211,7 +211,7 @@ semantic_name = "paintWithDefaultFont"
 classification = "common-semantic-with-policy"
 policy = "install-shared-font-before-render"
 archive_count = 12
-archives_sha256 = "224329d19e977ea638a280f4e2cd03cceb65eae806a698cff88c15aa12f312c9"
+archives_sha256 = "c9ff9ac26cda778c95f28b5066be3305bf02977ca532126485f21317d7ae68fc"
 evidence = ["Sets the shared UI font on Graphics before rendering the active Screen"]
 
 [[methods]]
@@ -220,7 +220,7 @@ descriptor = "(II)V"
 semantic_name = "pointerPressed"
 presence = "variant-only"
 archive_count = 2
-archives_sha256 = "c736058790db28eb61a96406b218a9e1fd6c7063e33c6e1d01fea2697ccd5b10"
+archives_sha256 = "20ebb7ace1db4ae1fb64c3bf59482a9ee233345b3c07f018a03387a6efae5ce9"
 evidence = ["M600 touch input maps two on-screen rectangles to #/* keys and forwards other coordinates to the active Screen"]
 
 [[methods.shapes]]
@@ -229,7 +229,7 @@ semantic_name = "pointerPressed"
 classification = "device-policy"
 policy = "m600-touch-softkey-regions"
 archive_count = 2
-archives_sha256 = "c736058790db28eb61a96406b218a9e1fd6c7063e33c6e1d01fea2697ccd5b10"
+archives_sha256 = "20ebb7ace1db4ae1fb64c3bf59482a9ee233345b3c07f018a03387a6efae5ce9"
 evidence = ["Tests the two recovered soft-key rectangles, synthesizes key 35 or 42, and otherwise calls Screen.pointerPressed"]
 
 [[methods]]
@@ -238,7 +238,7 @@ descriptor = "(II)V"
 semantic_name = "pointerReleased"
 presence = "variant-only"
 archive_count = 2
-archives_sha256 = "c736058790db28eb61a96406b218a9e1fd6c7063e33c6e1d01fea2697ccd5b10"
+archives_sha256 = "20ebb7ace1db4ae1fb64c3bf59482a9ee233345b3c07f018a03387a6efae5ce9"
 evidence = ["M600 declares an intentionally empty pointer-release callback"]
 
 [[methods.shapes]]
@@ -247,7 +247,7 @@ semantic_name = "pointerReleased"
 classification = "device-policy"
 policy = "m600-empty-pointer-release"
 archive_count = 2
-archives_sha256 = "c736058790db28eb61a96406b218a9e1fd6c7063e33c6e1d01fea2697ccd5b10"
+archives_sha256 = "20ebb7ace1db4ae1fb64c3bf59482a9ee233345b3c07f018a03387a6efae5ce9"
 evidence = ["The method returns without changing input state"]
 
 [[methods]]
@@ -256,7 +256,7 @@ descriptor = "()V"
 semantic_name = "showNotify"
 presence = "universal"
 archive_count = 14
-archives_sha256 = "e949c6f162c467cf0ea25d45e106f6580a9c0e427e37c828de56dd958e823a3b"
+archives_sha256 = "fef70869dada6f06943fba768217d3b7cfa7b5d59c40dca5e9380d2388d0be47"
 evidence = ["Wakes the software gameplay worker when the Canvas becomes visible"]
 
 [[methods.shapes]]
@@ -265,7 +265,7 @@ semantic_name = "showNotifySynchronized"
 classification = "common-semantic-with-policy"
 policy = "legacy-l6-synchronized-notify"
 archive_count = 2
-archives_sha256 = "38ebab8a06a1972fac1503e990e719e31d65006ee3e4e5de889691172d68e27b"
+archives_sha256 = "e14d2eae342d127b1ee6dd91d92a85111ceb8e5e832369ba63f0a1ce0890c01a"
 evidence = ["Legacy L6 acquires the Canvas monitor before notifyAll and catches any exception"]
 
 [[methods.shapes]]
@@ -274,5 +274,5 @@ semantic_name = "showNotifyUnsynchronized"
 classification = "common-semantic-with-policy"
 policy = "preserved-unsynchronized-notify-defect"
 archive_count = 12
-archives_sha256 = "224329d19e977ea638a280f4e2cd03cceb65eae806a698cff88c15aa12f312c9"
+archives_sha256 = "c9ff9ac26cda778c95f28b5066be3305bf02977ca532126485f21317d7ae68fc"
 evidence = ["Calls notifyAll without owning the Canvas monitor, catches and prints the resulting exception; this historical defect must not be normalized away"]

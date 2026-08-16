@@ -4,7 +4,7 @@ import javax.microedition.rms.RecordStore;
 import javax.microedition.rms.RecordStoreException;
 
 /* JADX INFO: renamed from: k */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:k.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:k.class */
 public final class SettingsScreen extends ListMenuScreen {
     /** Per-row persisted values: sound and vibration, encoded as 0=off/1=on. */
     public byte[] settingValues = {1, 1};

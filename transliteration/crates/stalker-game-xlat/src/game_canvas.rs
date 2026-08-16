@@ -1,5 +1,5 @@
 //! Transliterated from `java/src/main/java/defpackage/GameCanvas.java`
-//! (original `b.class` in `Stalker_ru_nokn70.jar`).
+//! (original `b.class` in `nokia-n70_ru.jar`).
 //!
 //! Implementation #1: strict transliteration. See docs/TRANSLITERATION.md.
 //!

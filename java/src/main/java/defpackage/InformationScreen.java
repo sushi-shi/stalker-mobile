@@ -4,7 +4,7 @@ import java.util.Vector;
 import javax.microedition.lcdui.Graphics;
 
 /* JADX INFO: renamed from: ab */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:ab.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:ab.class */
 public final class InformationScreen extends FramedScreen {
     public short contentTextId;
     private static final short[] creditsLineTextIds = {TextId.T_A_L_K_392, TextId.VERSION_1_393, TextId.C_DEVELOPER_379, TextId.QPLAZE_380, TextId.WWW_381, TextId.C_PUBLISHER_382, TextId.NOMOC_383, TextId.WWW_384};

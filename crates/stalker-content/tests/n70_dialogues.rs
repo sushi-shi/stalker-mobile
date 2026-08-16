@@ -224,7 +224,7 @@ fn assert_recovered_condition(condition: &Condition) {
 #[test]
 fn referenced_slots_carry_real_text_in_the_original_archive() {
     let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/Stalker_ru_nokn70.jar");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar");
     let Ok(bytes) = fs::read(&path) else {
         eprintln!("corpus absent; skipping archive text check");
         return;

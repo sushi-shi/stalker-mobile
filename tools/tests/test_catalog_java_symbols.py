@@ -68,11 +68,11 @@ class CorpusTests(unittest.TestCase):
         archive, payload = next(
             (archive, payload)
             for archive, payload in jar_payloads()
-            if archive == "Stalker_en_nok6630.jar"
+            if archive == "nokia-6630_en.jar"
         )
         with zipfile.ZipFile(io.BytesIO(payload)) as jar:
             main = symbols.parse_class("Main.class", jar.read("Main.class"))
-        self.assertEqual(archive, "Stalker_en_nok6630.jar")
+        self.assertEqual(archive, "nokia-6630_en.jar")
         self.assertEqual(main.internal_name, "Main")
         self.assertEqual(main.super_name, "javax/microedition/midlet/MIDlet")
         self.assertTrue(any(method.name == "startApp" for method in main.methods))
@@ -83,12 +83,12 @@ class CorpusTests(unittest.TestCase):
         by_archive = {build.archive: build for build in self.builds}
         m3g = next(
             item
-            for item in by_archive["Stalker_en_nok6630.jar"].classes
+            for item in by_archive["nokia-6630_en.jar"].classes
             if item.internal_name == "j"
         )
         low = next(
             item
-            for item in by_archive["Stalker_en_lgc1100.jar"].classes
+            for item in by_archive["lg-c1100_en.jar"].classes
             if item.internal_name == "h"
         )
         self.assertEqual(symbols.similarity(m3g, low), 1.0)
@@ -97,10 +97,10 @@ class CorpusTests(unittest.TestCase):
     def test_hud_variant_member_shapes_are_locked(self) -> None:
         by_archive = {build.archive: build for build in self.builds}
         expected = {
-            "Stalker_en_nok6630.jar": ("x", 57, 33),
-            "Stalker_ru_nokn70.jar": ("x", 57, 30),
-            "Stalker_ru_noke61.jar": ("x", 56, 30),
-            "Stalker_en_SerK300.jar": ("ab", 59, 32),
+            "nokia-6630_en.jar": ("x", 57, 33),
+            "nokia-n70_ru.jar": ("x", 57, 30),
+            "nokia-e61_ru.jar": ("x", 56, 30),
+            "sony-ericsson-k300_en.jar": ("ab", 59, 32),
         }
         for archive, (internal_name, field_count, method_count) in expected.items():
             hud = next(
@@ -123,10 +123,10 @@ class CorpusTests(unittest.TestCase):
                 for item in hud["occurrences"]
             },
             {
-                ("Stalker_en_nok6630.jar", "x"),
-                ("Stalker_ru_nokn70.jar", "x"),
-                ("Stalker_ru_noke61.jar", "x"),
-                ("Stalker_en_SerK300.jar", "ab"),
+                ("nokia-6630_en.jar", "x"),
+                ("nokia-n70_ru.jar", "x"),
+                ("nokia-e61_ru.jar", "x"),
+                ("sony-ericsson-k300_en.jar", "ab"),
             },
         )
         variant_fields = {
@@ -160,11 +160,11 @@ class CorpusTests(unittest.TestCase):
 
         fields = {item["semantic_name"]: item for item in hud["fields"]}
         self.assertNotIn(
-            "Stalker_ru_noke61.jar",
+            "nokia-e61_ru.jar",
             {item["archive"] for item in fields["hudFrameImage"]["occurrences"]},
         )
         self.assertNotIn(
-            "Stalker_en_SerK300.jar",
+            "sony-ericsson-k300_en.jar",
             {item["archive"] for item in fields["loadingStepCount"]["occurrences"]},
         )
 

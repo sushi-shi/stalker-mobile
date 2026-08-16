@@ -1,6 +1,6 @@
 //! Transliterated from
 //! `java/src/main/java/defpackage/CharacterModelFactory.java`
-//! (original `z.class` in `Stalker_ru_nokn70.jar`).
+//! (original `z.class` in `nokia-n70_ru.jar`).
 //!
 //! Implementation #1: strict transliteration. See docs/TRANSLITERATION.md.
 //!

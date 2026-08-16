@@ -5,7 +5,7 @@ import javax.microedition.media.Player;
 import javax.microedition.media.control.VolumeControl;
 
 /* JADX INFO: renamed from: v */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:v.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:v.class */
 public final class AudioManager {
     public static boolean soundEnabled = true;
     public static boolean vibrationEnabled = true;

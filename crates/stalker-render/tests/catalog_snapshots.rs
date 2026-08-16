@@ -19,7 +19,7 @@ const CASES: &[ReferenceCase] = &[
     ReferenceCase {
         label: "industry-standard",
         model_sha256: "7ce450c1579113705a458658309757e33550536baeea2a598fc4f3fb3cb96de4",
-        archive: "Stalker_en_nok6630.jar",
+        archive: "nokia-6630_en.jar",
         texture_sha256: &[
             "a3ced8a96d2c3ca18f989721b9a7d60a338abc816f7272fd478ffcf5c739a8ca",
             "6bba23272b7a8f8033279258e1a1fff351e050360cdb528c1e8e6d76e564c990",
@@ -31,7 +31,7 @@ const CASES: &[ReferenceCase] = &[
     ReferenceCase {
         label: "industry-6230i",
         model_sha256: "7ce450c1579113705a458658309757e33550536baeea2a598fc4f3fb3cb96de4",
-        archive: "Stalker_en_nok6230i.jar",
+        archive: "nokia-6230i_en.jar",
         texture_sha256: &[
             "a3ced8a96d2c3ca18f989721b9a7d60a338abc816f7272fd478ffcf5c739a8ca",
             "6bba23272b7a8f8033279258e1a1fff351e050360cdb528c1e8e6d76e564c990",
@@ -43,7 +43,7 @@ const CASES: &[ReferenceCase] = &[
     ReferenceCase {
         label: "industry-n70-hires",
         model_sha256: "7ce450c1579113705a458658309757e33550536baeea2a598fc4f3fb3cb96de4",
-        archive: "Stalker_ru_nokn70.jar",
+        archive: "nokia-n70_ru.jar",
         texture_sha256: &[
             "34eb4c5d8ef47cc64a868b9a97f21a81687c28d9edb47775ff67d6f0b1fa49dd",
             "cdf28210d9f21a7f5cf2d5a806faaec58af2a30b39f2933dbecb2b74155edd1b",
@@ -55,7 +55,7 @@ const CASES: &[ReferenceCase] = &[
     ReferenceCase {
         label: "green-acid-additive",
         model_sha256: "f7fd1669aa982b7df07cb49e69dfc08ede014edd1d2ef8b83f914b33aaad0dda",
-        archive: "Stalker_en_nok6630.jar",
+        archive: "nokia-6630_en.jar",
         texture_sha256: &["a3ced8a96d2c3ca18f989721b9a7d60a338abc816f7272fd478ffcf5c739a8ca"],
         pixel_fnv1a64: 0x2a6bb0102f0d4a35,
         foreground_pixels: 6_789,
@@ -63,7 +63,7 @@ const CASES: &[ReferenceCase] = &[
     ReferenceCase {
         label: "barrel-cull-none",
         model_sha256: "e5298305bf96301e845b64f63f626acced3f3d546e600215f983ddef950f81d4",
-        archive: "Stalker_en_nok6630.jar",
+        archive: "nokia-6630_en.jar",
         texture_sha256: &["6bba23272b7a8f8033279258e1a1fff351e050360cdb528c1e8e6d76e564c990"],
         pixel_fnv1a64: 0x3c36b6950437b784,
         foreground_pixels: 19_847,
@@ -145,7 +145,7 @@ fn every_catalog_z1_rasterizes_with_its_first_surviving_texture_set() {
 #[test]
 fn mascot_character_binds_its_atlas_and_changes_pose() {
     let model_sha256 = "6711478afd0ca5b52b7220bbfd755a257de5584fcecfb0e7b77ecd6ec14ba153";
-    let loaded = load_catalog_scene(&database(), model_sha256, "Stalker_SEK500.jar").unwrap();
+    let loaded = load_catalog_scene(&database(), model_sha256, "sony-ericsson-k500_en.jar").unwrap();
     assert_eq!(loaded.scene.source_format, "mascot-mbac");
     assert_eq!(loaded.scene.skeleton.as_ref().unwrap().bones.len(), 12);
     assert_eq!(loaded.scene.animation_duration_ms, Some(9_333.333));
@@ -225,7 +225,7 @@ fn every_geometry_m3g_rasterizes_with_original_external_textures() {
         "69e03807ddb703512aa188a12ec2aadadcb9e577b6cbdfac4cd23f9937c1a901",
         "642315ad490375c0db7cce99069e75b66cc2b016185296eed14f15cac3940c06",
     ] {
-        let loaded = load_catalog_scene(&database(), model_sha256, "Stalker_en_nok6630.jar")
+        let loaded = load_catalog_scene(&database(), model_sha256, "nokia-6630_en.jar")
             .unwrap_or_else(|error| panic!("{model_sha256}: {error}"));
         assert_eq!(loaded.scene.source_format, "m3g");
         assert!(loaded.texture_sha256.iter().any(Option::is_some));
@@ -275,7 +275,7 @@ fn every_geometry_m3g_rasterizes_with_original_external_textures() {
 #[test]
 fn barrel_cull_none_is_visible_from_both_sides_with_both_texture_sets() {
     let model_sha256 = "e5298305bf96301e845b64f63f626acced3f3d546e600215f983ddef950f81d4";
-    for archive in ["Stalker_en_nok6630.jar", "Stalker_ru_nokn70.jar"] {
+    for archive in ["nokia-6630_en.jar", "nokia-n70_ru.jar"] {
         let loaded = load_catalog_scene(&database(), model_sha256, archive).unwrap();
         assert!(!loaded.scene.cull_back_faces);
         assert!(loaded.scene.two_sided_lighting);
@@ -307,7 +307,7 @@ fn barrel_cull_none_is_visible_from_both_sides_with_both_texture_sets() {
 #[test]
 fn museum_inspection_keeps_open_stone_visible_from_below() {
     let model_sha256 = "c9a11db49081b5b7f0dd31f37a0f2c0d143336ced9ffa2d3ed1114945d358aad";
-    let loaded = load_catalog_scene(&database(), model_sha256, "Stalker_ru_nokn70.jar").unwrap();
+    let loaded = load_catalog_scene(&database(), model_sha256, "nokia-n70_ru.jar").unwrap();
     assert!(loaded.scene.cull_back_faces);
 
     let game = render(

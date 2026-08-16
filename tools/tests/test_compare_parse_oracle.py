@@ -115,7 +115,7 @@ class DeclaredScenarios(unittest.TestCase):
                 self.module.emit_candidate = lambda _scenario, _archive: {"only": "1"}
                 with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                     failed = self.module.compare_one(
-                        "probe", Path("Stalker_ru_nokn70.jar"), False
+                        "probe", Path("nokia-n70_ru.jar"), False
                     )
             finally:
                 self.module.COVERAGE = original_coverage

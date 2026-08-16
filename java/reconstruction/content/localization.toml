@@ -15,11 +15,11 @@ schema_version = 1
 
 [[languages]]
 id = "en"
-source_archive = "Stalker_en_nok6630.jar"
+source_archive = "nokia-6630_en.jar"
 data_pack_sha256 = "fa7675ea072c163f7187c59a7ac5da712da9c56078b06bf7570ba54d555e1a54"
 equivalent_data_packs = 1
 evidence = [
-  "Extracting the `d` pack of Stalker_en_nok6630.jar reproduces every file in _reference/localization/en/ byte-identically",
+  "Extracting the `d` pack of nokia-6630_en.jar reproduces every file in _reference/localization/en/ byte-identically",
   "The English table is the only one decoded without placeholders and drives tools/java/generate_semantic_constants.py",
 ]
 
@@ -50,11 +50,11 @@ size = 104716
 
 [[languages]]
 id = "ru"
-source_archive = "Stalker_ru_nokn70.jar"
+source_archive = "nokia-n70_ru.jar"
 data_pack_sha256 = "1aa9c0f94dd5681640ab77e2ad113f72dc396cd8592f6bbc512ff9a1db21de7c"
 equivalent_data_packs = 8
 evidence = [
-  "Extracting the `d` pack of Stalker_ru_nokn70.jar reproduces every file in _reference/localization/ru/ byte-identically",
+  "Extracting the `d` pack of nokia-n70_ru.jar reproduces every file in _reference/localization/ru/ byte-identically",
   "8 distinct `d` packs decode to this same string table, so the strings are device-independent within the language",
 ]
 
@@ -85,11 +85,11 @@ size = 142982
 
 [[languages]]
 id = "cz"
-source_archive = "Stalker_cz_nokn70.jar"
+source_archive = "nokia-n70_cz.jar"
 data_pack_sha256 = "25d532291b19ae62c479fbc2636f0562d5f46c033b68021190f0bf8ff8ba9791"
 equivalent_data_packs = 5
 evidence = [
-  "Extracting the `d` pack of Stalker_cz_nokn70.jar reproduces every file in _reference/localization/cz/ byte-identically",
+  "Extracting the `d` pack of nokia-n70_cz.jar reproduces every file in _reference/localization/cz/ byte-identically",
   "5 distinct `d` packs decode to this same string table, so the strings are device-independent within the language",
 ]
 

@@ -3,7 +3,7 @@ use std::{fs, path::PathBuf};
 
 fn n70_jar() -> Option<Vec<u8>> {
     let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/Stalker_ru_nokn70.jar");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar");
     path.exists().then(|| fs::read(path).unwrap())
 }
 

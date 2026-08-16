@@ -19,9 +19,9 @@ java -cp "$classes_dir" defpackage.CanonicalBehaviorTest
 java -cp "$classes_dir" org.stalkermobile.preserved.GameStateTest
 
 for reference_jar in \
-    "$project_root/_originals/Stalker_ru_nokn70.jar" \
-    "$project_root/_originals/Stalker_en_nok6630.jar" \
-    "$project_root/_originals/Stalker_en_SerK300.jar"; do
+    "$project_root/_originals/nokia-n70_ru.jar" \
+    "$project_root/_originals/nokia-6630_en.jar" \
+    "$project_root/_originals/sony-ericsson-k300_en.jar"; do
     java -cp "$classes_dir:$reference_jar" \
         org.stalkermobile.preserved.GameStateTest compare-original
 done
@@ -49,7 +49,7 @@ while IFS=$'\t' read -r archive _sha _bytes _classes lineage _rest; do
     balance_profile=m3g
     if [[ "$lineage" == "custom-se" ]]; then
         balance_profile=mascot
-    elif [[ "$archive" == "Stalker_cz_nokn70.jar" ]]; then
+    elif [[ "$archive" == "nokia-n70_cz.jar" ]]; then
         balance_profile=m3g-czech-n70
     fi
 

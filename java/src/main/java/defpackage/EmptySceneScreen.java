@@ -3,7 +3,7 @@ package defpackage;
 import javax.microedition.lcdui.Graphics;
 
 /* JADX INFO: renamed from: a */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:a.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:a.class */
 public final class EmptySceneScreen implements Screen {
     public EmptySceneScreen(InventoryController inventoryController) {
     }

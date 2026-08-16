@@ -11,7 +11,7 @@ import javax.microedition.m3g.Mesh;
 import javax.microedition.m3g.Object3D;
 
 /* JADX INFO: renamed from: z */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:z.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:z.class */
 public final class CharacterModelFactory {
 
     /* JADX INFO: renamed from: a, reason: collision with other field name */

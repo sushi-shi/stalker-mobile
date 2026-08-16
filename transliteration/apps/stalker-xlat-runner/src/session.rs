@@ -2598,7 +2598,7 @@ mod tests {
     use std::path::Path;
 
     fn archive() -> Option<std::path::PathBuf> {
-        let path = Path::new("../../../_originals/Stalker_ru_nokn70.jar");
+        let path = Path::new("../../../_originals/nokia-n70_ru.jar");
         path.exists().then(|| path.to_path_buf())
     }
 

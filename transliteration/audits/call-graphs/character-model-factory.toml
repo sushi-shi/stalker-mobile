@@ -1,5 +1,5 @@
 scenario = "character-model-factory"
-archive = "Stalker_ru_nokn70.jar"
+archive = "nokia-n70_ru.jar"
 edge_count = 37
 
 # Every runtime-affecting direct call in the two character constructors and

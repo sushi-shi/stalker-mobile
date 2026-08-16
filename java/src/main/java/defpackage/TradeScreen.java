@@ -3,7 +3,7 @@ package defpackage;
 import javax.microedition.lcdui.Graphics;
 
 /* JADX INFO: renamed from: q */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:q.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:q.class */
 public final class TradeScreen implements Screen {
     public InventoryController inventoryController;
 

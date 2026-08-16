@@ -15,7 +15,7 @@ use stalker_desktop::audio::NativeAudioSink;
 use stalker_desktop::import_content;
 
 fn jar_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/Stalker_ru_nokn70.jar")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar")
 }
 
 #[test]

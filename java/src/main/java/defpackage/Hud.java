@@ -6,7 +6,7 @@ import javax.microedition.lcdui.Graphics;
 import javax.microedition.lcdui.Image;
 
 /* JADX INFO: renamed from: x */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:x.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:x.class */
 public final class Hud {
 
     /* JADX INFO: renamed from: d */

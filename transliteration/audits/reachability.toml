@@ -1,5 +1,5 @@
 version = 1
-archive = "Stalker_ru_nokn70.jar"
+archive = "nokia-n70_ru.jar"
 
 # Java is deliberately a conservative class-hierarchy closure. The seven
 # additional retail-dead virtual/branch cases below were manually proved from

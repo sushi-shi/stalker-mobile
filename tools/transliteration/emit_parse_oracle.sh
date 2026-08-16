@@ -18,7 +18,7 @@ shift || true
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 # Resolve before any `cd`, so a relative argument still works.
-archive="$(realpath "${1:-$root/_originals/Stalker_ru_nokn70.jar}")"
+archive="$(realpath "${1:-$root/_originals/nokia-n70_ru.jar}")"
 output="${2:-/dev/stdout}"
 source_root="$root/java/src/main/java/defpackage"
 test_root="$root/java/src/test/java/defpackage"

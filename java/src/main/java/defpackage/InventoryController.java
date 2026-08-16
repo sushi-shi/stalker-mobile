@@ -3,7 +3,7 @@ package defpackage;
 import javax.microedition.lcdui.Graphics;
 
 /* JADX INFO: renamed from: f */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:f.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:f.class */
 public final class InventoryController implements Screen {
     public Screen activeScreen;
 

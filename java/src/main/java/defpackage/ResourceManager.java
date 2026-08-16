@@ -12,7 +12,7 @@ import javax.microedition.rms.RecordStoreException;
 import javax.microedition.rms.RecordStoreNotFoundException;
 
 /* JADX INFO: renamed from: s */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:s.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:s.class */
 public final class ResourceManager {
 
     /* JADX INFO: renamed from: a */

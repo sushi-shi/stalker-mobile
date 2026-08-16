@@ -13,7 +13,7 @@ use std::path::Path;
 
 fn archive() -> Option<JarResourceSource> {
     let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../_originals/Stalker_ru_nokn70.jar");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../_originals/nokia-n70_ru.jar");
     JarResourceSource::open(&path).ok()
 }
 

@@ -344,7 +344,7 @@ package-web-play: site-build-safe
     @echo "deployable safe play bundle: web/_dist"
 
 # Run the native Linux game with the canonical N70 archive by default.
-game jar="_originals/Stalker_ru_nokn70.jar":
+game jar="_originals/nokia-n70_ru.jar":
     cargo run --manifest-path Cargo.toml -p stalker-linux -- --jar {{quote(jar)}}
 
 # Start the local encyclopedia website.

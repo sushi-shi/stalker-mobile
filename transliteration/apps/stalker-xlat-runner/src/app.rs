@@ -580,7 +580,7 @@ mod tests {
     /// actual host decision with the real loading screen and its virtual clock.
     #[test]
     fn the_native_scheduler_resumes_the_startup_splash_without_a_repaint() {
-        let archive = std::path::Path::new("../../../_originals/Stalker_ru_nokn70.jar");
+        let archive = std::path::Path::new("../../../_originals/nokia-n70_ru.jar");
         if !archive.exists() {
             eprintln!("skipping: _originals/ not present");
             return;
@@ -648,7 +648,7 @@ mod tests {
     /// oracles cannot prove is connected.
     #[test]
     fn bevy_lifecycle_messages_reach_the_midlet_canvas_and_rms() {
-        let archive = std::path::Path::new("../../../_originals/Stalker_ru_nokn70.jar");
+        let archive = std::path::Path::new("../../../_originals/nokia-n70_ru.jar");
         if !archive.exists() {
             eprintln!("skipping: _originals/ not present");
             return;
@@ -785,7 +785,7 @@ mod tests {
     /// Drive the real boot and raw-key route, then require Bevy's exit message.
     #[test]
     fn the_main_menu_exit_route_terminates_the_native_host() {
-        let archive = std::path::Path::new("../../../_originals/Stalker_ru_nokn70.jar");
+        let archive = std::path::Path::new("../../../_originals/nokia-n70_ru.jar");
         if !archive.exists() {
             eprintln!("skipping: _originals/ not present");
             return;
@@ -868,7 +868,7 @@ mod tests {
     /// before shutdown, and retain N70's missing-break resume side effect.
     #[test]
     fn play_more_games_delivers_the_jad_url_before_exiting() {
-        let archive = std::path::Path::new("../../../_originals/Stalker_ru_nokn70.jar");
+        let archive = std::path::Path::new("../../../_originals/nokia-n70_ru.jar");
         if !archive.exists() {
             eprintln!("skipping: _originals/ not present");
             return;

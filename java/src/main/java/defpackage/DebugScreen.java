@@ -7,7 +7,7 @@ import javax.microedition.rms.RecordStoreException;
 import javax.microedition.rms.RecordStoreNotOpenException;
 
 /* JADX INFO: renamed from: o */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:o.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:o.class */
 public final class DebugScreen implements Screen {
     private static int debuggerCount;
     private static int selectedDebuggerIndex;

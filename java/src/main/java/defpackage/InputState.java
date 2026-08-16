@@ -1,7 +1,7 @@
 package defpackage;
 
 /* JADX INFO: renamed from: af */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:af.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:af.class */
 public final class InputState {
     public static boolean leftHeldPastAccelerationThreshold;
     public static boolean rightHeldPastAccelerationThreshold;

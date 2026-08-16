@@ -3,7 +3,7 @@ package defpackage;
 import javax.microedition.lcdui.Graphics;
 
 /* JADX INFO: renamed from: j */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:j.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:j.class */
 public interface Screen {
     /* JADX INFO: renamed from: a */
     void initialize();

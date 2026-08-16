@@ -1,7 +1,7 @@
 package defpackage;
 
 /* JADX INFO: renamed from: n */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:n.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:n.class */
 public final class IntervalTimer {
     private boolean firstPollPending;
     private boolean repeating;

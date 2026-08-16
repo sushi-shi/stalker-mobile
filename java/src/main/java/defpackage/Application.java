@@ -5,7 +5,7 @@ import javax.microedition.midlet.MIDlet;
 import javax.microedition.midlet.MIDletStateChangeException;
 
 /* JADX INFO: renamed from: Main */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:Main.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:Main.class */
 public class Application extends MIDlet {
 
     /* JADX INFO: renamed from: a */

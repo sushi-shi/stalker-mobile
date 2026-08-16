@@ -50,7 +50,7 @@ fn set_dialogue_phase(
 }
 
 fn archive() -> Option<std::path::PathBuf> {
-    let path = std::path::Path::new("../../../_originals/Stalker_ru_nokn70.jar");
+    let path = std::path::Path::new("../../../_originals/nokia-n70_ru.jar");
     path.exists().then(|| path.to_path_buf())
 }
 

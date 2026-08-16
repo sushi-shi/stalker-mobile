@@ -5,7 +5,7 @@ import javax.microedition.rms.RecordStore;
 import javax.microedition.rms.RecordStoreException;
 
 /* JADX INFO: renamed from: t */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:t.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:t.class */
 public final class PlayerNameScreen extends ConfirmationDialog {
     public static final int glyphRowStride = UiLayout.uiLineHeight + 4;
 

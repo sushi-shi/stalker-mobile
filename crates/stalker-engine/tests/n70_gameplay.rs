@@ -9,7 +9,7 @@ use std::{fs, path::PathBuf, sync::Arc};
 
 fn content() -> Option<Arc<ContentDatabase>> {
     let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/Stalker_ru_nokn70.jar");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar");
     let bytes = fs::read(path).ok()?;
     Some(Arc::new(ContentDatabase::import_jar(&bytes).unwrap()))
 }

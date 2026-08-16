@@ -3,7 +3,7 @@
 //! The original device had no `Math.asin`, so the game ships a 145-entry
 //! sine lookup table with deliberately uneven spacing (dense near 0 and 90
 //! degrees) and interpolates linearly between entries
-//! (`PlatformUtil.java` — original `e.class` in `Stalker_ru_nokn70.jar`).
+//! (`PlatformUtil.java` — original `e.class` in `nokia-n70_ru.jar`).
 //! The quantization is observable gameplay behavior: whether an aim rests
 //! inside an enemy, connection, or interactive window can differ between
 //! the table result and a closed-form `acos` by a fraction of a degree,

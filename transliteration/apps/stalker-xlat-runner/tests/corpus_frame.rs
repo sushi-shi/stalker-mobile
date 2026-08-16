@@ -14,7 +14,7 @@ use stalker_me::m3g::{NodeKind, Scene, Transform};
 use stalker_platform::{JarResourceSource, ResourceSource};
 
 fn archive() -> Option<JarResourceSource> {
-    let path = Path::new("../../../_originals/Stalker_ru_nokn70.jar");
+    let path = Path::new("../../../_originals/nokia-n70_ru.jar");
     JarResourceSource::open(path).ok()
 }
 

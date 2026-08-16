@@ -3,7 +3,7 @@ package defpackage;
 import javax.microedition.lcdui.Graphics;
 
 /* JADX INFO: renamed from: m */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:m.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:m.class */
 public final class CharacterScreen implements Screen {
     public byte selectedAttributeIndex;
 

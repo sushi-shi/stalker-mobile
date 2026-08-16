@@ -1,6 +1,6 @@
 schema_version = 1
-archive = "Stalker_ru_nokn70.jar"
-semantic_reference = "Stalker_en_nok6630.jar"
+archive = "nokia-n70_ru.jar"
+semantic_reference = "nokia-6630_en.jar"
 auxiliary_sources = [
     "ItemType",
     "ObjectRegistryType",

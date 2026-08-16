@@ -4,7 +4,7 @@ import javax.microedition.lcdui.Graphics;
 import javax.microedition.lcdui.Image;
 
 /* JADX INFO: renamed from: u */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:u.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:u.class */
 public final class LoadingScreen implements Screen {
 
     /* JADX INFO: renamed from: a, reason: collision with other field name */

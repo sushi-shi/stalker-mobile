@@ -8,7 +8,7 @@ import javax.microedition.lcdui.Graphics;
 import javax.microedition.lcdui.Image;
 
 /* JADX INFO: renamed from: h */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:h.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:h.class */
 public final class BitmapFont {
     public static short[] textOffsets;
     public static byte[] textGlyphs;

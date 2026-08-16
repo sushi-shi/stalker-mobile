@@ -5,7 +5,7 @@ use std::{fs, path::PathBuf};
 #[test]
 fn exhibit_metadata_validates_against_real_recovered_rooms() {
     let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/Stalker_ru_nokn70.jar");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar");
     if !path.exists() {
         return;
     }

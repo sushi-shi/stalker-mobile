@@ -43,16 +43,16 @@ except ModuleNotFoundError:  # pragma: no cover - Python < 3.11
 
 ROOT = Path(__file__).resolve().parents[2]
 COVERAGE = ROOT / "_reference" / "parse-oracle" / "coverage.toml"
-DEFAULT_ARCHIVE = "Stalker_ru_nokn70.jar"
+DEFAULT_ARCHIVE = "nokia-n70_ru.jar"
 
 # One representative per engine lineage, per docs/VARIANTS.md. Every scenario
 # that reads original bytes should agree on all four; the port models N70's
 # *code*, but its parsers are meant to read any build's *data*.
 LINEAGE_ARCHIVES = [
     DEFAULT_ARCHIVE,          # M3G, the semantic and code baseline
-    "Stalker_en_nok6630.jar", # M3G, the English semantic reference
-    "Stalker_ru_noke61.jar",  # M3G, landscape
-    "Stalker_en_SerK300.jar", # custom-SE/Mascot
+    "nokia-6630_en.jar", # M3G, the English semantic reference
+    "nokia-e61_ru.jar",  # M3G, landscape
+    "sony-ericsson-k300_en.jar", # custom-SE/Mascot
 ]
 
 # Scenarios that read the archive rather than exercising N70-only game logic.
@@ -141,7 +141,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--archive",
-        default=str(ROOT / "_originals" / "Stalker_ru_nokn70.jar"),
+        default=str(ROOT / "_originals" / "nokia-n70_ru.jar"),
     )
     parser.add_argument(
         "--update-ratchet",
@@ -266,7 +266,7 @@ def compare_one(scenario: str, archive: Path, update_ratchet: bool) -> bool:
             "compared": len(shared),
         }
         for name in sorted(merged):
-            # `data-pack@Stalker_en_SerK300` is not a bare TOML key.
+            # `data-pack@sony-ericsson-k300_en` is not a bare TOML key.
             toml_key = name if "@" not in name else f'"{name}"'
             lines.append(f"[scenario.{toml_key}]")
             lines.append(f"unmodelled_budget = {merged[name]['unmodelled_budget']}")

@@ -1,7 +1,7 @@
 //! The world map: availability, selection, and the journey animation's input.
 //!
 //! Transliterated from `java/src/main/java/defpackage/GameState.java`
-//! (original `g.class` in `Stalker_ru_nokn70.jar`) --
+//! (original `g.class` in `nokia-n70_ru.jar`) --
 //! `isMapLocationAvailable`, `unlockMapLocation`, `rebuildAvailableMapLocations`,
 //! `commitMapTravelSelection`, `enterMapTravelScreen`, `hasAlternativeMapLocation`
 //! and `handleMapTravelInput`.

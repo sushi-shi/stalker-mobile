@@ -5,7 +5,7 @@ import javax.microedition.lcdui.Graphics;
 import javax.microedition.m3g.Graphics3D;
 
 /* JADX INFO: renamed from: b */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:b.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:b.class */
 public final class GameCanvas extends Canvas {
 
     /* JADX INFO: renamed from: a */

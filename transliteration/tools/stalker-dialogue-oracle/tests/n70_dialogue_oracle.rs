@@ -491,7 +491,7 @@ fn content() -> Option<&'static Arc<ContentDatabase>> {
     CONTENT
         .get_or_init(|| {
             let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../_originals/Stalker_ru_nokn70.jar");
+                .join("../../../_originals/nokia-n70_ru.jar");
             let bytes = fs::read(path).ok()?;
             Some(Arc::new(ContentDatabase::import_jar(&bytes).unwrap()))
         })

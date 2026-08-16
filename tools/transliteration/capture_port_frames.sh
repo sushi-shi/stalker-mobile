@@ -21,14 +21,14 @@
 #     --route-dir DIR  read routes from here instead of tools/transliteration/java-me/routes
 #     --passes N       run the whole matrix N times (default 2, for flakiness)
 #     --binary PATH    use this stalker-linux instead of building one
-#     --jar PATH       archive to run (default _originals/Stalker_ru_nokn70.jar)
+#     --jar PATH       archive to run (default _originals/nokia-n70_ru.jar)
 #
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="$REPO_ROOT/_reference/java-me-captures/port"
 ROUTE_DIR="$REPO_ROOT/tools/transliteration/java-me/routes"
-JAR="$REPO_ROOT/_originals/Stalker_ru_nokn70.jar"
+JAR="$REPO_ROOT/_originals/nokia-n70_ru.jar"
 BINARY=""
 ROUTE_FILTER=""
 PASSES=2

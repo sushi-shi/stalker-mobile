@@ -19,7 +19,7 @@ jadx --quiet \
     --mappings-path "$root_dir/java/reconstruction/mappings/m3g-n70/mappings.tiny" \
     --mappings-mode read \
     -d "$work_dir/jadx" \
-    "$root_dir/_originals/Stalker_ru_nokn70.jar"
+    "$root_dir/_originals/nokia-n70_ru.jar"
 
 mkdir -p "$output"
 cp "$work_dir"/jadx/sources/defpackage/*.java "$output"/

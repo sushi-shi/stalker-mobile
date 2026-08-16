@@ -4,7 +4,7 @@ schema_version = 1
 id = "resource_manager_mascot"
 internal_name = "u"
 lineage = "custom-se"
-canonical_archive = "Stalker_en_SerK300.jar"
+canonical_archive = "sony-ericsson-k300_en.jar"
 expected_builds = 9
 expected_method_occurrences = 225
 expected_distinct_signatures = 25
@@ -46,7 +46,7 @@ descriptor = "(Ljava/io/DataInputStream;)V"
 semantic_name = "readSpriteTables"
 presence = "universal"
 archive_count = 9
-archives_sha256 = "cdb7f16df55bf13dde8be26a691611b567c47364fea45f65be5fcc94c01b78b2"
+archives_sha256 = "6f101e0b991364a6fa8413aef453fd12578894bf529518ad7d1b37c7764182bb"
 evidence = ["Reads identical sprite/composite table schemas and applies one of four display-layout anchor policies"]
 
 [[methods.shapes]]
@@ -55,7 +55,7 @@ semantic_name = "readSpriteTablesK500"
 classification = "device-policy"
 policy = "mascot-k500-sprite-layout"
 archive_count = 2
-archives_sha256 = "37864c252a061f6705550cf48576b6b35454090154ffe18f3a98bf5b406da196"
+archives_sha256 = "4f760fd70f279306ded620b6f9b3356a10ea64cfea85fb31021ac8cf1c179f5a"
 evidence = ["K500 uses composite/layout indices 25, 2, and 14 and omits the six shared-screen anchor assignments"]
 
 [[methods.shapes]]
@@ -64,7 +64,7 @@ semantic_name = "readSpriteTablesS700"
 classification = "device-policy"
 policy = "mascot-s700-sprite-layout"
 archive_count = 2
-archives_sha256 = "91cbd2e0670a7ac12832529cb0397d36d42f321dbade90a83bb93f40e4c14708"
+archives_sha256 = "a46ea230e713338a63b3255a07ffc0bfe117b46f4002baa6bbf2292a644696a1"
 evidence = ["S700 derives six shared-screen anchors from composite 50 with nested part 10"]
 
 [[methods.shapes]]
@@ -73,7 +73,7 @@ semantic_name = "readSpriteTablesK300"
 classification = "device-policy"
 policy = "mascot-k300-sprite-layout"
 archive_count = 2
-archives_sha256 = "17958c31cdb64548cda27a93b3c0ed31d888175ad5c45bfc4ea37391043f3aa8"
+archives_sha256 = "197bb094cb641957b13893b612904417f4b1962207645071f4060a7a992ef9cd"
 evidence = ["K300 uses composite/layout indices 27, 2, and 14 and omits the six shared-screen anchor assignments"]
 
 [[methods.shapes]]
@@ -82,5 +82,5 @@ semantic_name = "readSpriteTablesK700K750"
 classification = "device-policy"
 policy = "mascot-k700-k750-sprite-layout"
 archive_count = 3
-archives_sha256 = "a9d8b9906bff70a12508c16cf57680b22e2f2d8342ff3b4d1fd1546ac467e8dc"
+archives_sha256 = "e333c7bf2f1c728f5775466deac5c8deabb7318d24cd4061de94ba4775cb8602"
 evidence = ["K700/K750 derives six shared-screen anchors from composite 50 with nested part 9"]

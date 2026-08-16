@@ -1,5 +1,5 @@
 //! Transliterated from `java/src/main/java/defpackage/IntervalTimer.java`
-//! (original `n.class` in `Stalker_ru_nokn70.jar`).
+//! (original `n.class` in `nokia-n70_ru.jar`).
 //!
 //! Implementation #1: strict transliteration. See docs/TRANSLITERATION.md.
 

@@ -20,7 +20,7 @@ const CANVAS_WIDTH: i32 = 176;
 const CANVAS_HEIGHT: i32 = 208;
 
 fn archive() -> Option<JarResourceSource> {
-    let path = Path::new("../../../_originals/Stalker_ru_nokn70.jar");
+    let path = Path::new("../../../_originals/nokia-n70_ru.jar");
     JarResourceSource::open(path).ok()
 }
 

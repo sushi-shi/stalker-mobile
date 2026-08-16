@@ -33,7 +33,7 @@ class JavaSnapshotManifestTest(unittest.TestCase):
             marker = 'id = "leather_jacket_stats"'
             before, game_state = text.split(marker, 1)
             occurrence = """[[classes.fields.occurrences]]
-archive = "Stalker_ru_nokn70.jar"
+archive = "nokia-n70_ru.jar"
 obfuscated_name = "a"
 descriptor = "[S"
 

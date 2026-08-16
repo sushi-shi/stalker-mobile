@@ -76,7 +76,7 @@ impl Second {
         semantic_methods = call_graphs.reviewed_java_methods()
         with closing(sqlite3.connect(call_graphs.DATABASE)) as connection:
             original = call_graphs.reviewed_java_edges(
-                connection, "Stalker_ru_nokn70.jar", semantic_methods
+                connection, "nokia-n70_ru.jar", semantic_methods
             )
         manifested = call_graphs.manifest_java_edges(manifests)
         cross_class = {
@@ -101,7 +101,7 @@ impl Second {
         reviewed_bodies = call_graphs.reviewed_java_bodies()
         with closing(sqlite3.connect(call_graphs.DATABASE)) as connection:
             external = call_graphs.reviewed_external_java_edges(
-                connection, "Stalker_ru_nokn70.jar", reviewed_bodies
+                connection, "nokia-n70_ru.jar", reviewed_bodies
             )
         manifested = call_graphs.manifest_java_edges(manifests)
 
@@ -113,7 +113,7 @@ impl Second {
     def test_an_erased_edge_needs_an_explicit_evidenced_adaptation(self) -> None:
         manifest = '''
 scenario = "undocumented-erasure"
-archive = "Stalker_ru_nokn70.jar"
+archive = "nokia-n70_ru.jar"
 edge_count = 1
 [[edge]]
 semantic = "IntervalTimer.reset -> IntervalTimer.poll"
@@ -133,7 +133,7 @@ java_callee = "n.a:()I"
     def test_an_adaptation_without_live_host_evidence_fails(self) -> None:
         manifest = '''
 scenario = "unevidenced-adaptation"
-archive = "Stalker_ru_nokn70.jar"
+archive = "nokia-n70_ru.jar"
 edge_count = 1
 [[edge]]
 semantic = "MainMenuScreen.renderForward -> MainMenuScreen.busyWaitMillis"
@@ -151,7 +151,7 @@ adaptation = { reason = "host pacing", evidence_file = "transliteration/apps/sta
     def test_an_erased_platform_call_can_cite_the_hash_locked_body_audit(self) -> None:
         manifest = '''
 scenario = "audited-object-constructor"
-archive = "Stalker_ru_nokn70.jar"
+archive = "nokia-n70_ru.jar"
 edge_count = 1
 [[edge]]
 semantic = "BitmapFont.<init> -> Object.<init>"
@@ -170,7 +170,7 @@ adaptation = { reason = "Rust has no Java Object superclass", audit_classificati
     def test_a_body_audit_adaptation_ratchets_its_classification(self) -> None:
         manifest = '''
 scenario = "wrong-audited-classification"
-archive = "Stalker_ru_nokn70.jar"
+archive = "nokia-n70_ru.jar"
 edge_count = 1
 [[edge]]
 semantic = "BitmapFont.<init> -> Object.<init>"
@@ -190,7 +190,7 @@ adaptation = { reason = "Rust has no Java Object superclass", audit_classificati
     def test_a_missing_rust_hop_fails_the_gate(self) -> None:
         manifest = '''
 scenario = "broken"
-archive = "Stalker_ru_nokn70.jar"
+archive = "nokia-n70_ru.jar"
 edge_count = 1
 [[edge]]
 semantic = "dialogue dispatch"
@@ -211,7 +211,7 @@ callee = "a_function_that_does_not_exist("
     def test_a_real_raw_edge_with_the_wrong_semantic_label_fails_the_gate(self) -> None:
         manifest = '''
 scenario = "mislabelled"
-archive = "Stalker_ru_nokn70.jar"
+archive = "nokia-n70_ru.jar"
 edge_count = 1
 [[edge]]
 semantic = "GameState.handleGameplayInput -> GameState.advanceDialogue"
@@ -236,7 +236,7 @@ callee = "map_travel::rebuild_available_map_locations("
     def test_a_forbidden_candidate_only_edge_fails_the_gate(self) -> None:
         manifest = '''
 scenario = "broken-extra-edge"
-archive = "Stalker_ru_nokn70.jar"
+archive = "nokia-n70_ru.jar"
 edge_count = 0
 forbidden_count = 1
 [[forbidden_rust]]
@@ -256,7 +256,7 @@ callee = "render_frame_with_fault("
     def test_an_out_of_order_rust_sequence_fails_the_gate(self) -> None:
         manifest = '''
 scenario = "broken-order"
-archive = "Stalker_ru_nokn70.jar"
+archive = "nokia-n70_ru.jar"
 edge_count = 0
 sequence_count = 1
 [[rust_sequence]]

@@ -4,7 +4,7 @@ schema_version = 1
 id = "world_m3g"
 internal_name = "ah"
 lineages = ["m3g"]
-canonical_archive = "Stalker_ru_nokn70.jar"
+canonical_archive = "nokia-n70_ru.jar"
 expected_builds = 20
 expected_methods_per_build = 89
 expected_distinct_method_shapes = 109
@@ -25,14 +25,14 @@ shape_sha256 = "005f1a5ffdaf8ace0107a6e9f96bbcb639345b04c365d7f6caaf36afad1e329e
 classification = "device-policy"
 policy = "create-runtime-object-005f1a5ffdaf"
 archive_count = 4
-archives_sha256 = "48b15241d0874ffd160aa30dd933b57b6d24049f95dfa1f58219632443c592d6"
+archives_sha256 = "b9691847a19c82ef05a8281a719731a37452eea107a21dc016f4249e9211f759"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 [[methods.shapes]]
 shape_sha256 = "62fc0fe7531106a0e79a730bb432be458ab06bea59d59aca5dd4dcf96a1dbd4b"
 classification = "device-policy"
 policy = "create-runtime-object-62fc0fe75311"
 archive_count = 6
-archives_sha256 = "f91cb645fa6765c77fa6ce91acd02524311996f1e8e7db2ff28e1c2d6c1074f2"
+archives_sha256 = "a36c8a4d327322a62758547d6beb210f6f3af6aa99b6715d7a20f49762ef18ec"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods.shapes]]
@@ -40,7 +40,7 @@ shape_sha256 = "7b9ccacc90bb8fdc032a0010b13b4f236b7a7ed7d39a32a651ea6a5587b122ab
 classification = "device-policy"
 policy = "create-runtime-object-7b9ccacc90bb"
 archive_count = 10
-archives_sha256 = "f194c5e1715eea8aafe8d4da4efdf23e83ce4f6194f83eba0386a681c18c334c"
+archives_sha256 = "80c10324c77f7f5a364081f65ea4ae8e71fc815ea02a1430b05a049f2a603035"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods]]
@@ -55,7 +55,7 @@ shape_sha256 = "4a1e36cf5bfd1c705745a9c6b83af028ce25da1a6d79afa174c145fdc04f7583
 classification = "device-policy"
 policy = "release-current-sublevel-runtime-4a1e36cf5bfd"
 archive_count = 12
-archives_sha256 = "b875cbb2b61390f1c9763fd24894e08f61535b41867daf7862ddd6baa61e1f12"
+archives_sha256 = "76ffd57c16004d0b1c8ce04c295050ffc20021c097a57d799ffa2642807c5ad3"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods.shapes]]
@@ -63,7 +63,7 @@ shape_sha256 = "dcc16602e4bba189d3fa8f4da17300156d66aa4791ce9448faf99998b57d10de
 classification = "device-policy"
 policy = "release-current-sublevel-runtime-dcc16602e4bb"
 archive_count = 8
-archives_sha256 = "6cfa80597b375568aa1afd3c99eba2215a35da2e3e67f17b8ee4c94fb7ec60ce"
+archives_sha256 = "9ea233ce03a1ea71a2d851f6b28e04202c27c3dd6cdc1d36dedbdc4c8430a959"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods]]
@@ -78,7 +78,7 @@ shape_sha256 = "589feaad967c4bc1a8b5d38ed221eea7c0ebbfa1d3454430958637fc3064b83d
 classification = "device-policy"
 policy = "instantiate-sublevel-runtime-589feaad967c"
 archive_count = 8
-archives_sha256 = "6cfa80597b375568aa1afd3c99eba2215a35da2e3e67f17b8ee4c94fb7ec60ce"
+archives_sha256 = "9ea233ce03a1ea71a2d851f6b28e04202c27c3dd6cdc1d36dedbdc4c8430a959"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods.shapes]]
@@ -86,7 +86,7 @@ shape_sha256 = "658fe884087ac8b263e4f4895178742bfc89df74265e940db9344d1df08e54ed
 classification = "device-policy"
 policy = "instantiate-sublevel-runtime-658fe884087a"
 archive_count = 4
-archives_sha256 = "c4ef5de02f46b7ca9b7c869996e3cd111a4f7667bd6f00587e506bbfa8e24161"
+archives_sha256 = "232ce48fa8893a09ffd0153df9fdf1d48bb8907d932c2280fa9d21e0fd36d1a2"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods.shapes]]
@@ -94,7 +94,7 @@ shape_sha256 = "7a572b54928e4fcf03c4aa0bed2e3a009603e55daaf4133618c91e205921b97d
 classification = "device-policy"
 policy = "instantiate-sublevel-runtime-7a572b54928e"
 archive_count = 4
-archives_sha256 = "6d1e4691d1dfca186dff03d9593562df1340bbdbfe5c7dcaf4b4cbcffd753805"
+archives_sha256 = "cdccda97907534531cbacc9c08d8376b5e392219418b58a3006cd57163b471a8"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods.shapes]]
@@ -102,7 +102,7 @@ shape_sha256 = "df244731a9b398d554b8228e26dec03ae65f0be960ea7bf8f2be81ea146ddad8
 classification = "device-policy"
 policy = "instantiate-sublevel-runtime-df244731a9b3"
 archive_count = 4
-archives_sha256 = "48b15241d0874ffd160aa30dd933b57b6d24049f95dfa1f58219632443c592d6"
+archives_sha256 = "b9691847a19c82ef05a8281a719731a37452eea107a21dc016f4249e9211f759"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods]]
@@ -117,7 +117,7 @@ shape_sha256 = "c1a8495fbb70e2cf99c85be8e9a5b6e7473742474c8c1612249e09889a0a79aa
 classification = "device-policy"
 policy = "ensure-third-person-player-model-c1a8495fbb70"
 archive_count = 14
-archives_sha256 = "bb318e1059b38beb7d3b0ac292572cfedda53c7b976fc2a48164191eba73d0ce"
+archives_sha256 = "27c64884daf38db1a15fbd033d5443906072091399ed0e94e8359c358ef25906"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods.shapes]]
@@ -125,7 +125,7 @@ shape_sha256 = "d695ec6696fc50c6b3dbbce80a08a377a69f4a81482bca97fe4b38483c64f61c
 classification = "device-policy"
 policy = "ensure-third-person-player-model-d695ec6696fc"
 archive_count = 6
-archives_sha256 = "ecd8187a48cdf3a5ba204c4ab9e50b82f6fc8827002c3ca24fed0c5694221d81"
+archives_sha256 = "f0859c37ee83f6c324c705f3b91d937a0128e46bfb9adc1625a427ad32df5c9a"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods]]
@@ -140,7 +140,7 @@ shape_sha256 = "76e73b10a45089ed1e543221c7974e0dfdbbd6ac78376a6035b87bfa270259a3
 classification = "device-policy"
 policy = "configure-sublevel-environment-76e73b10a450"
 archive_count = 19
-archives_sha256 = "68c59b5373ccf496da840e14bde56897c6000df057d473236df0320815c6bd7c"
+archives_sha256 = "63b2cd77b01b121b82b88cb767f6e39ed255280cdb4c41e4883ddbbb597840b8"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods.shapes]]
@@ -148,7 +148,7 @@ shape_sha256 = "89af20fd9243f546ce65b71c1507147af5ba759c81c7bee59292e135a48a8ebc
 classification = "device-policy"
 policy = "configure-sublevel-environment-89af20fd9243"
 archive_count = 1
-archives_sha256 = "26bfcf4b70c82c450fd5a2b3ef268181905743f572434df18e3efd04834d7f71"
+archives_sha256 = "4fccaba3b5a10d2db98af87ff26a0ce69cc56f16f5006bb18bab118b0bbf7b44"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods]]
@@ -163,7 +163,7 @@ shape_sha256 = "261987ca67c9c2eed412cf8708b8869b9cacf65e5dd84abd1df64c0f5a31c0df
 classification = "device-policy"
 policy = "set-world-mode-261987ca67c9"
 archive_count = 1
-archives_sha256 = "5ebeeca8fd6211fe5075790aace54f4f7edd3ceeed246753a4521f41b7fc48dd"
+archives_sha256 = "1b1433421097200f7610f630b789395079532540c8367923dbbda9375edfa41b"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods.shapes]]
@@ -171,7 +171,7 @@ shape_sha256 = "9a0532782ce4c22a713298803d1f9aff70ac3abedb43944a06f1a4704b6ea060
 classification = "device-policy"
 policy = "set-world-mode-9a0532782ce4"
 archive_count = 8
-archives_sha256 = "6cfa80597b375568aa1afd3c99eba2215a35da2e3e67f17b8ee4c94fb7ec60ce"
+archives_sha256 = "9ea233ce03a1ea71a2d851f6b28e04202c27c3dd6cdc1d36dedbdc4c8430a959"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods.shapes]]
@@ -179,7 +179,7 @@ shape_sha256 = "e71c00bf575473fd891166f6746d1f6c1b759354ce54c3122f3550e42610e108
 classification = "device-policy"
 policy = "set-world-mode-e71c00bf5754"
 archive_count = 1
-archives_sha256 = "26bfcf4b70c82c450fd5a2b3ef268181905743f572434df18e3efd04834d7f71"
+archives_sha256 = "4fccaba3b5a10d2db98af87ff26a0ce69cc56f16f5006bb18bab118b0bbf7b44"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods.shapes]]
@@ -187,7 +187,7 @@ shape_sha256 = "f49d59edefe80705ddb4cad3accb8e5724bf4c4e3cf246b8cb673f9d1a7e3d34
 classification = "device-policy"
 policy = "set-world-mode-f49d59edefe8"
 archive_count = 3
-archives_sha256 = "80ce9c8e4e139b4f895b7252c4a11089b1b8eb3c55cbcb184cbdc3871e90d6fc"
+archives_sha256 = "c4c9a0cefa9ad6d9b212f878e962d5eee718d593b35dc36f5f6ad402ca7f9736"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods.shapes]]
@@ -195,7 +195,7 @@ shape_sha256 = "ffdca534fd1b48da60441c270450e35d9a83d0738ad0435984d4919f9e3f1ad1
 classification = "device-policy"
 policy = "set-world-mode-ffdca534fd1b"
 archive_count = 7
-archives_sha256 = "b3c6a0a550b25504e447c212fc5f5704d1e603e6f7ece729fc1fd2188600b5e9"
+archives_sha256 = "579386bd1a3fb3ae684826f9698a2485d52da523fa7ceac19a71b62c09f3c8b6"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods]]
@@ -210,7 +210,7 @@ shape_sha256 = "8bedd35a2bbe57d5398b38df684fb1740d0a02d9526a6b60423edda1c95be8ed
 classification = "device-policy"
 policy = "update-weapon-recoil-camera-8bedd35a2bbe"
 archive_count = 4
-archives_sha256 = "48b15241d0874ffd160aa30dd933b57b6d24049f95dfa1f58219632443c592d6"
+archives_sha256 = "b9691847a19c82ef05a8281a719731a37452eea107a21dc016f4249e9211f759"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods.shapes]]
@@ -218,7 +218,7 @@ shape_sha256 = "9896e2747b7cfb9784788c16e9d9380fbd76601912699cb42ddd4444f3301213
 classification = "device-policy"
 policy = "update-weapon-recoil-camera-9896e2747b7c"
 archive_count = 16
-archives_sha256 = "9bc82046661299b687b211787482b933b5cde4559db12d9a043a8bf326431ec5"
+archives_sha256 = "1ff03b5c3421849ea151e7b18a0975a02cb79293e9cfdfa88d471807b53f2a7f"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods]]
@@ -233,7 +233,7 @@ shape_sha256 = "00c398a28cedc70220f84357885a1e2c06e8d5e1dce0dbf2fa6fb88a1b95c2dd
 classification = "device-policy"
 policy = "animate-sublevel-connection-00c398a28ced"
 archive_count = 1
-archives_sha256 = "26bfcf4b70c82c450fd5a2b3ef268181905743f572434df18e3efd04834d7f71"
+archives_sha256 = "4fccaba3b5a10d2db98af87ff26a0ce69cc56f16f5006bb18bab118b0bbf7b44"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods.shapes]]
@@ -241,7 +241,7 @@ shape_sha256 = "4ec10942922a4a218e58ba7a0b61f96b503c597ea15572433d537e1679f9bc81
 classification = "device-policy"
 policy = "animate-sublevel-connection-4ec10942922a"
 archive_count = 11
-archives_sha256 = "92de405875b0b720eb22c8a6abdbb68fcb01ab94c41c2aa54efb83d4a749cbf2"
+archives_sha256 = "68a945e93071ec04493fc8527e8bb284c8d6fd4f1c88f3dc930de69f1b7165ce"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods.shapes]]
@@ -249,7 +249,7 @@ shape_sha256 = "bb1b77c357319e49d840a1a68961e593c419aa9716e27993a937f6f39520606a
 classification = "device-policy"
 policy = "animate-sublevel-connection-bb1b77c35731"
 archive_count = 3
-archives_sha256 = "80ce9c8e4e139b4f895b7252c4a11089b1b8eb3c55cbcb184cbdc3871e90d6fc"
+archives_sha256 = "c4c9a0cefa9ad6d9b212f878e962d5eee718d593b35dc36f5f6ad402ca7f9736"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods.shapes]]
@@ -257,7 +257,7 @@ shape_sha256 = "e6ffb5c915ce0154a4e34b652d2099529d7d4c83e48f38f6774f5e599c36c281
 classification = "device-policy"
 policy = "animate-sublevel-connection-e6ffb5c915ce"
 archive_count = 2
-archives_sha256 = "a01f206dbd5bb37d26be2ac957376b52b760b48e061602b2ae72e57906bee2a6"
+archives_sha256 = "5c2f0826d3c5168df681f3cb316adbda2aafa0e69ba7f65c8beea55363640b34"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods.shapes]]
@@ -265,7 +265,7 @@ shape_sha256 = "fc1d0577f81e9a773bfb2f6456ec699549f827611753abdb13d59945f4e9bc93
 classification = "device-policy"
 policy = "animate-sublevel-connection-fc1d0577f81e"
 archive_count = 3
-archives_sha256 = "be1b87d70a60cc846bd3886da3bd1d7a319462effe31af391598829dda9c8a86"
+archives_sha256 = "540841b662eb6f254fc3d23a79b6700214d67facd1aca920c5126dc0447ec3ca"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods]]
@@ -280,7 +280,7 @@ shape_sha256 = "19c97a0cac4e0e5ad8f933bb84ce4b34c86e1ce0f8ed8752409314b51363f3d3
 classification = "device-policy"
 policy = "unload-world-19c97a0cac4e"
 archive_count = 4
-archives_sha256 = "48b15241d0874ffd160aa30dd933b57b6d24049f95dfa1f58219632443c592d6"
+archives_sha256 = "b9691847a19c82ef05a8281a719731a37452eea107a21dc016f4249e9211f759"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods.shapes]]
@@ -288,7 +288,7 @@ shape_sha256 = "38a34b3665ccb12f631fbb5fe777e5a0f92c8f99964d17c745542638cc39994f
 classification = "device-policy"
 policy = "unload-world-38a34b3665cc"
 archive_count = 16
-archives_sha256 = "9bc82046661299b687b211787482b933b5cde4559db12d9a043a8bf326431ec5"
+archives_sha256 = "1ff03b5c3421849ea151e7b18a0975a02cb79293e9cfdfa88d471807b53f2a7f"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods]]
@@ -303,7 +303,7 @@ shape_sha256 = "24e007a38127f17c91715a51b080b4eb3d1b61a365045832462088d4c16f1509
 classification = "device-policy"
 policy = "initialize-static-world-tables-24e007a38127"
 archive_count = 4
-archives_sha256 = "6d1e4691d1dfca186dff03d9593562df1340bbdbfe5c7dcaf4b4cbcffd753805"
+archives_sha256 = "cdccda97907534531cbacc9c08d8376b5e392219418b58a3006cd57163b471a8"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods.shapes]]
@@ -311,7 +311,7 @@ shape_sha256 = "a552cfea6a3ce7e409fde6754986ca84c4dae27dcbc0d6d81a09953bdc71c911
 classification = "device-policy"
 policy = "initialize-static-world-tables-a552cfea6a3c"
 archive_count = 12
-archives_sha256 = "7ceff767d97876727dc1cad1f0c59865d5e0a0c67e05ef68d3af3f738d0f8c6e"
+archives_sha256 = "37b4929985c53a623ddc215a84031755c2d6ee9bf7c4ed50bb8c91263d1f907a"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]
 
 [[methods.shapes]]
@@ -319,5 +319,5 @@ shape_sha256 = "a5bbd1d6d7e17df7ebfb3eab303b5a40205ebf78b3da09862c3b01f7e9490805
 classification = "device-policy"
 policy = "initialize-static-world-tables-a5bbd1d6d7e1"
 archive_count = 4
-archives_sha256 = "48b15241d0874ffd160aa30dd933b57b6d24049f95dfa1f58219632443c592d6"
+archives_sha256 = "b9691847a19c82ef05a8281a719731a37452eea107a21dc016f4249e9211f759"
 evidence = ["Exact M3G World shape group; source-level policy review remains attached to this immutable hash"]

@@ -114,7 +114,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
-DEFAULT_JAR = REPO_ROOT / "_originals" / "Stalker_ru_nokn70.jar"
+DEFAULT_JAR = REPO_ROOT / "_originals" / "nokia-n70_ru.jar"
 ROUTE_DIR = REPO_ROOT / "tools/transliteration/java-me/routes"
 RATCHET = REPO_ROOT / "tools/transliteration/java-me/agreement.toml"
 

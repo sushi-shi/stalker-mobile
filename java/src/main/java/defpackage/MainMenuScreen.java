@@ -4,7 +4,7 @@ import javax.microedition.lcdui.Graphics;
 import javax.microedition.midlet.MIDletStateChangeException;
 
 /* JADX INFO: renamed from: y */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:y.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:y.class */
 public final class MainMenuScreen implements Screen {
     private int previousSelectedIndex;
     private int menuItemCount;

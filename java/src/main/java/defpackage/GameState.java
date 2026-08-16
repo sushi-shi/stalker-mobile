@@ -1,7 +1,7 @@
 package defpackage;
 
 /* JADX INFO: renamed from: g */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:g.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:g.class */
 public final class GameState {
     /** Reviewed replacement for each original four-short armor stat table. */
     public static final class ArmorStats {

@@ -32,7 +32,7 @@ fn jar_entries(path: &PathBuf, suffixes: &[&str]) -> Vec<(String, Vec<u8>)> {
 
 #[test]
 fn the_n70_baseline_blobs_parse_with_the_recovered_shape() {
-    let jar = originals_dir().join("Stalker_ru_nokn70.jar");
+    let jar = originals_dir().join("nokia-n70_ru.jar");
     if !jar.exists() {
         return; // original archives are intentionally not distributed
     }
@@ -139,7 +139,7 @@ fn every_surviving_builds_audio_blobs_parse() {
 /// not a defect in the recovered data.
 #[test]
 fn the_menu_track_does_not_clip_at_the_recovered_level() {
-    let jar = originals_dir().join("Stalker_ru_nokn70.jar");
+    let jar = originals_dir().join("nokia-n70_ru.jar");
     if !jar.exists() {
         return;
     }
@@ -185,7 +185,7 @@ fn the_menu_track_does_not_clip_at_the_recovered_level() {
 /// it up.
 #[test]
 fn the_menu_track_holds_its_measured_loudness() {
-    let jar = originals_dir().join("Stalker_ru_nokn70.jar");
+    let jar = originals_dir().join("nokia-n70_ru.jar");
     if !jar.exists() {
         return;
     }

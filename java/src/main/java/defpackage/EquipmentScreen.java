@@ -3,7 +3,7 @@ package defpackage;
 import javax.microedition.lcdui.Graphics;
 
 /* JADX INFO: renamed from: l */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:l.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:l.class */
 public final class EquipmentScreen implements Screen {
     public ScrollableTextScreen itemDescriptionScreen;
 

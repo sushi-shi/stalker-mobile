@@ -19,7 +19,7 @@ import javax.microedition.m3g.Sprite3D;
 import javax.microedition.m3g.Transform;
 
 /* JADX INFO: renamed from: ah */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:ah.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:ah.class */
 public final class World {
     /** Stable world-state IDs used by the original dispatcher and save boundaries. */
     public enum WorldMode {

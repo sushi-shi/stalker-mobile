@@ -87,7 +87,7 @@ class ContentPolicyTest(unittest.TestCase):
 
     def test_a_build_moved_between_audio_tiers_is_rejected(self):
         path = self.perturbed(
-            "weapon-audio.toml", '  "Stalker_ru_samz140v.jar",\n', ""
+            "weapon-audio.toml", '  "samsung-z140v_ru.jar",\n', ""
         )
         problems = policies.validate_weapon_audio(path, RESOURCES, SYMBOLS)
         self.assertTrue(any("membership is stale" in p for p in problems), problems)
@@ -95,15 +95,15 @@ class ContentPolicyTest(unittest.TestCase):
     def test_a_wrong_localization_source_is_rejected(self):
         path = self.perturbed(
             "localization.toml",
-            'source_archive = "Stalker_ru_nokn70.jar"',
-            'source_archive = "Stalker_ru_nok6630.jar"',
+            'source_archive = "nokia-n70_ru.jar"',
+            'source_archive = "nokia-6630_ru.jar"',
         )
         problems = policies.validate_localization(path, RESOURCES, LOCALIZATION)
         self.assertTrue(any("records data pack" in p for p in problems), problems)
 
     def test_a_stale_skin_tier_membership_is_rejected(self):
         path = self.perturbed(
-            "enemy-skins.toml", '  "Stalker_ru_nok7370.jar",\n', ""
+            "enemy-skins.toml", '  "nokia-7370_ru.jar",\n', ""
         )
         problems = policies.validate_enemy_skins(path, RESOURCES, SYMBOLS)
         self.assertTrue(problems)

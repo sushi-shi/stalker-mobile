@@ -18,7 +18,7 @@ import javax.microedition.m3g.VertexArray;
 import javax.microedition.m3g.VertexBuffer;
 
 /* JADX INFO: renamed from: ac */
-/* JADX INFO: loaded from: Stalker_ru_nokn70.jar:ac.class */
+/* JADX INFO: loaded from: nokia-n70_ru.jar:ac.class */
 public final class Z1MeshLoader {
     public static VertexArray positionVertexArray;
     public static VertexArray normalVertexArray;

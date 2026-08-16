@@ -246,7 +246,7 @@ async function main() {
       args: [],
     }), "UAZ viewer did not initialize");
     const beforeBuildSwitch = await webdriver("POST", `${session}/execute/sync`, {
-      script: "const viewer=window.__stalkerMuseumViewer,state=JSON.parse(viewer.camera_state_json()); state.yaw+=0.42; state.pitch=-0.31; viewer.set_camera_state_json(JSON.stringify(state)); const model=document.querySelector('[data-model-version]'); const build=document.querySelector('[data-museum-build]'); if(model.options.length!==2||document.querySelectorAll('[data-model-version-link]').length!==2||build.options.length!==47) throw new Error('version/build controls are incomplete'); build.value='Stalker_SEK500.jar'; build.dispatchEvent(new Event('change',{bubbles:true})); return JSON.parse(viewer.camera_state_json());",
+      script: "const viewer=window.__stalkerMuseumViewer,state=JSON.parse(viewer.camera_state_json()); state.yaw+=0.42; state.pitch=-0.31; viewer.set_camera_state_json(JSON.stringify(state)); const model=document.querySelector('[data-model-version]'); const build=document.querySelector('[data-museum-build]'); if(model.options.length!==2||document.querySelectorAll('[data-model-version-link]').length!==2||build.options.length!==47) throw new Error('version/build controls are incomplete'); build.value='sony-ericsson-k500_en.jar'; build.dispatchEvent(new Event('change',{bubbles:true})); return JSON.parse(viewer.camera_state_json());",
       args: [],
     });
     const afterBuildSwitch = await waitFor(async () => {
@@ -262,9 +262,9 @@ async function main() {
       }
     }
     if (
-      afterBuildSwitch.build !== "Stalker_SEK500.jar"
-      || !afterBuildSwitch.previous.includes("build=Stalker_SEK500.jar")
-      || !afterBuildSwitch.next.includes("build=Stalker_SEK500.jar")
+      afterBuildSwitch.build !== "sony-ericsson-k500_en.jar"
+      || !afterBuildSwitch.previous.includes("build=sony-ericsson-k500_en.jar")
+      || !afterBuildSwitch.next.includes("build=sony-ericsson-k500_en.jar")
     ) throw new Error("museum build lens did not scope exhibit navigation");
     await webdriver("POST", `${session}/url`, {
       url: `http://127.0.0.1:${staticPort}/museum/${twoRoomLevel}/?view=3d&objects=set-0&test=1`,

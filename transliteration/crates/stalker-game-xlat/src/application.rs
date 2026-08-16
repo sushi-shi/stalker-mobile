@@ -1,5 +1,5 @@
 //! Transliterated from `java/src/main/java/defpackage/Application.java`
-//! (original `Main.class` in `Stalker_ru_nokn70.jar`).
+//! (original `Main.class` in `nokia-n70_ru.jar`).
 //!
 //! Implementation #1: strict transliteration. See docs/TRANSLITERATION.md.
 //!
