@@ -68,7 +68,7 @@ docs/             architecture, formats, variants, and research notes
 
 The transliteration is an executable behavioral specification. The new
 maintainable implementation lives in `stalker-content`, `stalker-engine`,
-`stalker-present`, and `stalker-exhibit`; it does not preserve the original
+`stalker-present`, and `stalker-audio`; it does not preserve the original
 Java architecture or depend on the transliteration at runtime. Its staged
 implementation contract is [docs/MODERN_ENGINE_PLAN.md](docs/MODERN_ENGINE_PLAN.md).
 

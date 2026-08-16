@@ -4,6 +4,37 @@ Last updated: 2026-08-13
 
 ## Completed
 
+- Simplified the site and museum around what the corpus actually is
+  (2026-08-16). Archives are named `<device>_<language>` and build pages
+  are addressed the same way (`/archive/builds/nokia-n70-ru/`), with the
+  full digest kept on the page and a test that fails on any slug
+  collision. Build rows now lead into the museum for that build, with the
+  provenance page one click away; the lineage column is explained from
+  `builds.toml` evidence and the table sorts by any column with scripting
+  off. The separate `/archive/resources/` section was retired after its 16
+  museum-orphans were rehomed first: ten `MANIFEST.MF` payloads onto their
+  build pages, the three Mascot `.mtra` tracks onto the models they drive,
+  the two `objects` registries onto the levels they bound, and the
+  zero-byte payload into a per-build metadata table derived from the same
+  predicate the museum routes use, so a future non-exhibit payload cannot
+  silently become unreachable. The museum now lists each Mascot model once
+  instead of twice, opening on the 256-atlas variant with a switcher
+  labelled by texture resolution and owning builds. The atlas split is
+  evidence, not inference: `t1/t2/t3.bmp` measure 196x196 in the seven
+  non-K750 Sony Ericsson builds and 256x256 in the two K750 builds, and a
+  payload-only predicate was rejected because it classifies only 133 of 164
+  blobs correctly. A corpus test pins the comparison across all 82 names
+  and records that "only the UVs differ" is false for every pair — all 82
+  also differ in a retained 20-byte footer, and `Fire1_00` and `flash`
+  differ in a polygon material word, which is exactly why `flash` is the
+  one size-unequal pair. Single-bone Mascot models no longer animate
+  (`weap_AK74`, `weap_groza`, `weap_l85`, `flash`), driven off the recovered
+  bone count rather than filenames; their root was swinging by roughly 48
+  bounding radii. The exhibit editor, the `stalker-exhibit` crate, and the
+  cross-map exhibit scope were withdrawn — they had no users and shipped no
+  documents, while the whole-level scope already provides the
+  see-the-map-at-once view without authoring.
+
 - Restored the recovered input/paint ordering in both hosts and gated the
   classes the playtest exposed (2026-08-16). Root cause of input being
   dropped before a screen's first paint is an asymmetry in the original:

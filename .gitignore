@@ -3,6 +3,7 @@
 # copies tracked files into the store on evaluation.
 /_originals
 /_reference
+/.claude/
 /web/_dist/
 /web/_public/
 /web/_playwright-report/

@@ -16,7 +16,6 @@ The modern engine will:
 - provide mechanically verifiable localization coverage;
 - share world loading, animation, rendering, cameras, and navigation with the
   museum;
-- include a browser museum-layout editor inspired by `SM_level_editor.webp`;
 - preserve the original presentation on a scalable logical canvas; and
 - default to faithful behavior, with behavior-changing optimizations requiring
   separate review.
@@ -37,32 +36,23 @@ The architecture is now executable rather than only proposed:
   `InspectionSession`.
 - `stalker-present` provides the 176x208 faithful logical canvas, shared render
   snapshots, and unrestricted free-camera behavior.
-- `stalker-exhibit` provides validated immutable-room references, portals,
-  bookmarks, annotations, routes, JSON exchange, and undo/redo state.
 - The WASM museum exports the shared JAR importer and inspection/presentation
   path. `InspectionRuntime` is the single owner of section, viewpoint, camera
   pose, and animation state for the public museum; resident GPU partitions are
   immutable render ranges rather than another navigation state machine.
-  Corpus tests exercise a real N70 JAR through import, room inspection,
-  presentation extraction, and exhibit validation.
-- `/museum/editor/` is a local, JAR-backed exhibit editor. Its room board and
-  connections come from `InspectionSession`, it can accumulate rooms across
-  maps, author cross-map portals, entries, camera bookmarks and annotations,
-  undo/redo edits, validate through `stalker-exhibit`, and import/export the
-  exhibit JSON. The editor now loads exact model/texture bytes from that JAR
-  into the same resident wgpu level renderer as the public museum and shares
-  its `InspectionSession` with the canvas and inspector. Renderer-backed room
-  thumbnails render the real scene pass (color plus `Depth32Float`) into an
-  offscreen target with direct RGBA readback, and the Chromium WebGPU browser
-  test asserts pixel diversity and foreground-vs-background content plus a
-  reviewed canary image — never PNG serialization length.
+  Corpus tests exercise a real N70 JAR through import, room inspection, and
+  presentation extraction.
+- Offscreen capture renders the real scene pass (color plus `Depth32Float`)
+  into a copyable target with direct RGBA readback; the Chromium WebGPU
+  browser test asserts pixel diversity and foreground-vs-background content
+  plus a reviewed canary image — never PNG serialization length.
 - The museum viewer renders either the single active section or the whole
   level at once (`set_render_scope`): level scope draws every resident
   section in the original shared coordinates with per-owning-section
   lighting, a black background, derived sky identity with per-scope
   visibility defaults (`set_sky_visible`), and seamless cross-room free
-  flight. The public level page and the editor preview expose the toggle;
-  section scope remains pixel-identical to the historical path.
+  flight. The public level page exposes the toggle; section scope remains
+  pixel-identical to the historical path.
 
 This completes the architectural foundation, the first inspection vertical
 slice, and implementation-sequence stage 4: generated thumbnails and editor
@@ -89,8 +79,6 @@ Add these libraries:
   and saves.
 - `stalker-present`: camera controllers, faithful UI layout, Unicode text
   shaping, render extraction, and renderer-facing snapshots.
-- `stalker-exhibit`: museum exhibit documents, annotations, cross-map
-  navigation, camera bookmarks, and validation.
 
 Retain and evolve:
 
@@ -244,35 +232,19 @@ Expose behavior-oriented APIs rather than internal storage:
 rooms, lights, cameras, and animation but disables AI, combat, campaign
 mutation, and gameplay transitions unless explicitly enabled.
 
-## Museum exhibit SDK
+## Museum exhibit SDK (withdrawn)
 
-The editor authors museum metadata, not gameplay levels. `ExhibitLayoutV1`
-contains stable exhibit and localization IDs, references to recovered maps and
-sections, two-dimensional room-board positions, cross-map museum portals, entry
-cameras, named camera bookmarks, optional guided routes, labels, annotations,
-presentation order, and visibility settings.
+An exhibit-authoring layer was built and then removed on 2026-08-16: an
+`ExhibitLayoutV1` document, the `stalker-exhibit` crate, a cross-map render
+scope, and a browser editor at `/museum/editor/` modelled on
+`SM_level_editor.webp`. It authored museum metadata only and could not modify
+recovered geometry, placements, enemies, triggers, or legacy bytes.
 
-It cannot modify recovered geometry, placements, enemies, triggers, or legacy
-bytes.
-
-The browser editor provides:
-
-- a top-down room board resembling `SM_level_editor.webp`;
-- renderer-generated room thumbnails;
-- draggable room arrangement;
-- connection lines and endpoint labels;
-- cross-map portal editing;
-- shared live 3D preview;
-- orbit and unrestricted free-fly cameras;
-- camera bookmark capture;
-- annotation editing;
-- undo/redo;
-- validation with clickable diagnostics;
-- JSON import/export for `ExhibitLayoutV1`; and
-- play-preview through the real museum runtime.
-
-Museum visitors retain unrestricted free-flight independently of authored
-cameras and tours.
+It was withdrawn because it had no users and shipped no documents: the public
+museum already exposes every level, and the whole-level render scope already
+provides the "see the map at once, fly between rooms" view without any
+authoring step. Museum visitors keep unrestricted free flight, which was the
+part that mattered.
 
 ## Implementation sequence
 
@@ -291,13 +263,13 @@ cameras and tours.
    the museum drive the same imported level through the shared
    `stalker-scene::compose`, `stalker-present`, and `stalker-gpu::frame`
    layers; Windows is untested (winit/wgpu-portable host).
-4. Move museum levels to `InspectionSession` and implement resident navigation
-   plus the exhibit-layout editor. **Implemented:** the public renderer uses
-   shared inspection state; the editor uses the same resident renderer and
-   session for live 3D, navigation, bookmarks, and generated thumbnails, with
-   pixel-sensitive Chromium WebGPU verification (the Chromium WebGL2 suite
-   remains blocked by the environment-wide adapter gap; Firefox goldens carry
-   the WebGL2 evidence).
+4. Move museum levels to `InspectionSession` and implement resident
+   navigation. **Implemented:** the public renderer uses shared inspection
+   state and the whole-level render scope, with pixel-sensitive Chromium
+   WebGPU verification (the Chromium WebGL2 suite remains blocked by the
+   environment-wide adapter gap; Firefox goldens carry the WebGL2 evidence).
+   The exhibit-layout editor that this stage also delivered was withdrawn;
+   see the withdrawn-SDK section above.
 5. Implement a gameplay slice covering player state, one NPC dialogue,
    inventory, one enemy encounter, damage/death, and one section transition;
    compare it against Java and the transliteration. **Implemented:** the
@@ -352,6 +324,5 @@ cameras and tours.
   ecosystem.
 - No scripting language, Rust plugin ABI, original-format level export, or
   legacy save compatibility is included.
-- The museum editor changes exhibit metadata only.
 - Presentation uses a scalable faithful logical canvas, not a responsive
   redesign.
