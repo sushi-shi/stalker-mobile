@@ -228,7 +228,11 @@ async function main() {
       }
       const differencePath = join(actualRoot, `${pose.name}.diff.png`);
       const compared = spawnSync("magick", ["compare", "-metric", "AE", "-fuzz", "1%", baselinePath, actualPath, differencePath], { encoding: "utf8" });
-      const differingPixels = Number.parseInt((compared.stderr || compared.stdout).trim(), 10);
+      // `magick compare -metric AE` switches to scientific notation for
+      // large counts ("6.74765e+09"). `Number.parseInt` stops at the ".",
+      // turning a wholly different image into "6 pixels differ" -- which
+      // silently passed a 626-pixel budget. Parse the whole number.
+      const differingPixels = Number.parseFloat((compared.stderr || compared.stdout).trim());
       const dimensions = await webdriver("POST", `${session}/execute/sync`, {
         script: "const canvas=document.querySelector('[data-rust-viewer] canvas'); return [canvas.clientWidth,canvas.clientHeight];",
         args: [],
@@ -316,7 +320,11 @@ async function main() {
     } else {
       const levelDifferencePath = join(actualRoot, `${levelName}.diff.png`);
       const compared = spawnSync("magick", ["compare", "-metric", "AE", "-fuzz", "1%", levelBaselinePath, levelActualPath, levelDifferencePath], { encoding: "utf8" });
-      const differingPixels = Number.parseInt((compared.stderr || compared.stdout).trim(), 10);
+      // `magick compare -metric AE` switches to scientific notation for
+      // large counts ("6.74765e+09"). `Number.parseInt` stops at the ".",
+      // turning a wholly different image into "6 pixels differ" -- which
+      // silently passed a 626-pixel budget. Parse the whole number.
+      const differingPixels = Number.parseFloat((compared.stderr || compared.stdout).trim());
       const levelDimensions = await webdriver("POST", `${session}/execute/sync`, {
         script: "const canvas=document.querySelector('[data-level-scene-stage] canvas'); return [canvas.clientWidth,canvas.clientHeight];",
         args: [],
