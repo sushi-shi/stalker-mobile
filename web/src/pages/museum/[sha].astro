@@ -827,8 +827,10 @@ const characterCycleMs = characterSkinSets[0]?.movement_cycle_ms ?? 0;
         // picks which enemy skins exist, and the recovered stance cycle drives
         // the pose instead of the authored clip.
         const characterSkinSets = JSON.parse(viewerHost.dataset.characterSkins || "[]");
+        // Without a build lens the museum is showing the complete dump, so it
+        // offers the fullest tier rather than whichever payload sorts first.
         const characterSet = characterSkinSets.find((set) => set.archives.includes(requestedBuild))
-          || characterSkinSets[0];
+          || [...characterSkinSets].sort((left, right) => right.archetypes.length - left.archetypes.length)[0];
         const factionSelector = viewerHost.querySelector("[data-character-faction]");
         const weaponSelector = viewerHost.querySelector("[data-character-weapon]");
         const stanceSelector = viewerHost.querySelector("[data-character-stance]");

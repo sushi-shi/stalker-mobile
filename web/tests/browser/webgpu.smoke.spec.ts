@@ -68,7 +68,8 @@ test("WebGPU renders the opaque WoodTable depth canary", async ({ page, browserE
 const characterModel = "642315ad490375c0db7cce99069e75b66cc2b016185296eed14f15cac3940c06";
 
 const openCharacter = async (page: Page, build: string) => {
-  await page.goto(`/museum/${characterModel}/?build=${build}&test=1`, { waitUntil: "networkidle" });
+  const query = build ? `build=${build}&test=1` : "test=1";
+  await page.goto(`/museum/${characterModel}/?${query}`, { waitUntil: "networkidle" });
   const host = page.locator("[data-rust-viewer]");
   await expect
     .poll(async () => {
@@ -160,6 +161,11 @@ test("WebGPU character exhibit follows the build's enemy-skin tier", async ({ pa
   await expect(host.locator("[data-character-faction] option")).toHaveCount(1);
   await expect(host.locator("[data-character-faction] option")).toHaveText(/pstalker\.png/);
   await expect(page.locator("[data-character-tier]")).toHaveText(/single-skin tier/);
+
+  // Without a lens the museum shows the complete dump, so it offers the
+  // fullest tier rather than whichever payload happens to sort first.
+  const unlensed = await openCharacter(page, "");
+  await expect(unlensed.locator("[data-character-faction] option")).toHaveCount(4);
 });
 
 // The play page's engine-state hook: the same public GameSnapshot the
