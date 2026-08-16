@@ -358,12 +358,13 @@ pub fn level_background_color(background: Option<u32>) -> wgpu::Color {
 /// The order one frame encodes its draws in: opaque geometry first in
 /// recovered file order, then blended geometry back to front.
 ///
-/// JSR-184 sorts nothing for the application. `Graphics3D.render(World)` orders
-/// objects by `Appearance.layer` and leaves the order *within* a layer
-/// undefined, and every appearance the corpus ships is layer 0 -- so the
-/// content encodes no ordering at all and `ForestDecors.m3g` interleaves a
-/// blended tree curtain (primitive 1) ahead of two opaque ground meshes
-/// (primitives 2 and 3). Paired with the depth-write rule in
+/// JSR-184 sorts nothing for the application. The retained
+/// `Graphics3D.render(World)` call the game makes exposes exactly one ordering
+/// control, `Appearance.layer`, and every appearance the corpus ships is
+/// layer 0 -- so the content encodes no ordering at all, and
+/// `ForestDecors.m3g` interleaves a blended tree curtain (primitive 1) ahead
+/// of two opaque ground meshes (primitives 2 and 3). Paired with the
+/// depth-write rule in
 /// [`crate::pipeline`], drawing that curtain first is now harmless rather than
 /// destructive, and sorting the blended tail is what makes overlapping
 /// transparent surfaces composite in the right order instead of an arbitrary

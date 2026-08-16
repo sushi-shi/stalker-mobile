@@ -31,17 +31,18 @@
 //!
 //! There is no recovered per-material value that says otherwise.
 //! `CompositingMode.depth_write_enabled` is the JSR-184 bit for this and the
-//! M3G parser preserves it, but every one of the corpus's five compositing
-//! modes sets it `true`, and the game's own Java never calls
+//! M3G parser preserves it, but every compositing mode in the three shipped
+//! M3G files sets it `true`, and the game's own Java never calls
 //! `setDepthWriteEnable`. `Material::render_flag` is *not* that bit either: for
 //! M3G it is `PolygonMode.culling` (160 `CULL_BACK`), and for Z1 and Mascot it
-//! is the raw material flag word. JSR-184 leaves the draw order of objects
-//! within one `Appearance` layer undefined and every shipped appearance is
-//! layer 0, so ordering was never encoded in the content at all. The museum
-//! therefore supplies the standard transparency rule -- opaque first, blended
-//! after and back to front (see [`crate::frame::TransparencyOrder`]), with
-//! depth writes off for the blended half -- rather than inventing a per-material
-//! flag the corpus does not have.
+//! is the raw material flag word. Ordering is not in the content either:
+//! `Appearance.layer` is the only draw-order control the retained
+//! `Graphics3D.render(World)` call exposes, and every shipped appearance is
+//! layer 0. Both facts are asserted by `stalker-formats`' M3G corpus test. The
+//! museum therefore supplies the standard transparency rule -- opaque first,
+//! blended after and back to front (see [`crate::frame::TransparencyOrder`]),
+//! with depth writes off for the blended half -- rather than inventing a
+//! per-material flag the corpus does not have.
 
 use crate::uniform::{CameraUniform, MaterialUniform};
 use crate::vertex::{GpuModel, GpuVertex};
