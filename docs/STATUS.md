@@ -4,6 +4,33 @@ Last updated: 2026-08-13
 
 ## Completed
 
+- Bound every level model's own texture, corrected free-look handedness, and
+  made the museum open a whole level in 3D (2026-08-16). Level models were
+  rendering white because `build_material_texture_names` in the site exporter
+  had arms for `model/m3g` and `model/mascot-mbac` but none for `custom/z1`,
+  so every `.z1` fell through to an empty list at catalog-ingest time; the
+  placement manifests then carried no material textures, and `compose.rs`,
+  which binds images positionally, pushed `None` per slot — which is a white
+  pixel, silently. Only records carrying an explicit texture override (trees,
+  sprites, characters) kept working, which is why a level read as "one tree
+  textured, everything else white". Standalone z1 exhibits were always
+  correct, because only the level-assembly route was affected. Measured over a
+  full export: 6,720 z1 instances with no bound texture before, 7,840 with one
+  after; the object-set merge key includes material textures, so 17 additional
+  build-bound sets now correctly separate builds shipping different texture
+  payloads. Free-look was inverted in fly mode, but not by a single flipped
+  constant: orbit used `-=` and fly `+=`, and neither sign is universally
+  right because the yaw basis has opposite handedness per up axis (`X × Z =
+  −Y` for Y-up M3G, `X × Y = +Z` for Z-up Mascot), so matching fly to orbit
+  would have fixed M3G and regressed every Mascot scene. The sign is now
+  derived from the scene's up axis behind one shared entry point for all
+  hosts, consulted only when a delta is applied so every default and restored
+  pose stays bit-identical; the play page keeps its separately recovered aim.
+  The 2D map view was removed, levels open in the whole-level render scope
+  with `?scope=section` still available, and a level's card preview is now a
+  real whole-level render built from the same manifest and assembler as the
+  viewer, with sky meshes dropped to match the scope's default.
+
 - Stopped alpha-blended geometry from writing depth (2026-08-16). Every
   pipeline set `depth_write_enabled: true`, so a fully transparent texel
   wrote colour with `srcAlpha = 0` — invisible — while still stamping
@@ -2189,6 +2216,28 @@ Last updated: 2026-08-13
 
 ## Next
 
+**The Firefox/WebGL2 golden gate has been passing vacuously and its
+baselines are stale.** `magick compare -metric AE` reports scientific
+notation for large counts, and the harness parsed it with `parseInt`, so
+`3.5848e+09` became `3` and cleared a 626-pixel budget. Every
+"goldens byte-identical" result recorded in this document before
+2026-08-16 should be read as unverified. With the comparator fixed to
+`parseFloat`, all five goldens fail — because the baselines predate the
+sRGB double-encode fix of 2026-08-13: the background pixel reads
+`srgba(22,29,22)` in the baseline against `srgba(2,3,2)` now, which is
+that defect's exact signature, and the baseline image still renders a
+pre-normalization archive name in its build dropdown. Independent
+evidence that the current render is the correct one: the CPU reference
+snapshots pass 7/7, the WebGPU tests assert byte-identical GPU-vs-CPU
+composites, and the native l0 frame was checked against the recovered
+game's own emulator output. The baselines therefore need a reviewed
+regeneration rather than a blind `--update`. A second defect remains
+even with the parse fixed: `AE` should be bounded by the pixel count
+(625,100 here) but returns roughly 5,700 times that, so the
+0.1%-of-pixels budget is being compared against a differently scaled
+quantity and means nothing until the metric or the budget is defined
+against what the tool actually returns.
+
 **The 23 museum visual views have no committed baselines.** Only three
 `chromium-webgl2-swiftshader` PNGs are tracked under
 `web/tests/browser/snapshots/`, and those are `encyclopedia-*` shots of
@@ -2293,7 +2342,8 @@ it does not prove the output matches the device.
    collision/navigation boundaries and gameplay-controlled spawn visibility.
    Validate portal camera direction against Java ME reference footage when it
    becomes available. Reuse this assembly layer in the future desktop Rust
-   runtime; keep the top-down map as the static encyclopedia view.
+   runtime. (The top-down map view was removed on 2026-08-16; levels open in
+   the whole-level 3D scope instead.)
 3. Capture matching camera poses from a Java ME reference runtime or original
    footage and compare them with the deterministic Z1 baselines. Validate the
    recovered ambient/omni/spot light result and add the remaining M3G specular
