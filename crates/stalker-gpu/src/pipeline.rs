@@ -16,6 +16,32 @@
 //! Selecting the culled set restores the recovered per-material culling. Either
 //! way the SceneV1 material keeps its source flags -- nothing in this module
 //! rewrites them.
+//!
+//! # Blended geometry tests depth but does not write it
+//!
+//! A blended fragment is not an occluder: its *transparent* texels must leave
+//! the depth buffer alone, or they stamp a near depth value and reject whatever
+//! is drawn behind them afterwards. `ForestDecors.m3g` is the corpus case --
+//! its `texforest1.png` tree curtains declare `CompositingMode.ALPHA` with
+//! alpha threshold **zero**, so nothing discards a transparent texel and the
+//! blend is the only thing making a tree a tree. With depth writes on, the
+//! empty space between the branches erased the ground meshes that follow it in
+//! file order, and the defect flipped with the viewing direction because the
+//! rejection depends on which surface reaches the depth buffer first.
+//!
+//! There is no recovered per-material value that says otherwise.
+//! `CompositingMode.depth_write_enabled` is the JSR-184 bit for this and the
+//! M3G parser preserves it, but every one of the corpus's five compositing
+//! modes sets it `true`, and the game's own Java never calls
+//! `setDepthWriteEnable`. `Material::render_flag` is *not* that bit either: for
+//! M3G it is `PolygonMode.culling` (160 `CULL_BACK`), and for Z1 and Mascot it
+//! is the raw material flag word. JSR-184 leaves the draw order of objects
+//! within one `Appearance` layer undefined and every shipped appearance is
+//! layer 0, so ordering was never encoded in the content at all. The museum
+//! therefore supplies the standard transparency rule -- opaque first, blended
+//! after and back to front (see [`crate::frame::TransparencyOrder`]), with
+//! depth writes off for the blended half -- rather than inventing a per-material
+//! flag the corpus does not have.
 
 use crate::uniform::{CameraUniform, MaterialUniform};
 use crate::vertex::{GpuModel, GpuVertex};
@@ -38,6 +64,22 @@ pub const HALF_BLEND_CONSTANT: wgpu::Color = wgpu::Color {
     b: 0.5,
     a: 1.0,
 };
+
+/// Whether a recovered SceneV1 blending mode composites with what is already
+/// in the frame buffer.
+///
+/// Mode 0 is JSR-184 `REPLACE` -- the loader default the Java never overrides,
+/// and the normalised form of the raw constant 68. Every other recovered value
+/// blends: the Mascot vendor codes 2/4/6, and the raw JSR-184 constants 64
+/// (`ALPHA`) and 65 (`ALPHA_ADD`).
+///
+/// This is the single owner of that split. [`BlendPipelines::new`] asks it
+/// which pipelines may write depth and [`crate::frame::TransparencyOrder`] asks
+/// it which draws are sorted back to front; deriving them separately would let
+/// the depth rule and the order rule disagree about one material.
+pub fn is_blended(blending_mode: i8) -> bool {
+    blending_mode != 0
+}
 
 /// The two bind group layouts the shader declares, plus the pipeline layout
 /// that orders them: group 0 is the camera, group 1 is the material.
@@ -153,6 +195,9 @@ impl Jsr184Layouts {
 }
 
 /// One pipeline per JSR-184 blending mode, all sharing a `cull_mode`.
+///
+/// `opaque` is the only member that writes depth; see the module docs for why
+/// the blended members test depth without writing it.
 pub struct BlendPipelines {
     pub opaque: wgpu::RenderPipeline,
     pub alpha: wgpu::RenderPipeline,
@@ -211,45 +256,24 @@ impl BlendPipelines {
             },
             alpha: wgpu::BlendComponent::OVER,
         };
+        let blended = |blend: wgpu::BlendState| {
+            create_pipeline(
+                device,
+                layout,
+                shader,
+                format,
+                cull_mode,
+                Some(blend),
+                label,
+            )
+        };
         Self {
             opaque: create_pipeline(device, layout, shader, format, cull_mode, None, label),
-            alpha: create_pipeline(
-                device,
-                layout,
-                shader,
-                format,
-                cull_mode,
-                Some(wgpu::BlendState::ALPHA_BLENDING),
-                label,
-            ),
-            additive: create_pipeline(
-                device,
-                layout,
-                shader,
-                format,
-                cull_mode,
-                Some(additive),
-                label,
-            ),
-            alpha_additive: create_pipeline(
-                device,
-                layout,
-                shader,
-                format,
-                cull_mode,
-                Some(alpha_additive),
-                label,
-            ),
-            half: create_pipeline(device, layout, shader, format, cull_mode, Some(half), label),
-            subtract: create_pipeline(
-                device,
-                layout,
-                shader,
-                format,
-                cull_mode,
-                Some(subtract),
-                label,
-            ),
+            alpha: blended(wgpu::BlendState::ALPHA_BLENDING),
+            additive: blended(additive),
+            alpha_additive: blended(alpha_additive),
+            half: blended(half),
+            subtract: blended(subtract),
         }
     }
 
@@ -331,7 +355,9 @@ impl Jsr184Pipelines {
 }
 
 /// Builds one pipeline. Every field here is shared by both culling variants
-/// except `cull_mode` and `blend`.
+/// except `cull_mode` and `blend` -- and the depth-write rule, which is derived
+/// from `blend` rather than passed in so no pipeline can be handed a blend
+/// equation and a depth write at the same time.
 fn create_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
@@ -367,7 +393,10 @@ fn create_pipeline(
         },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
-            depth_write_enabled: true,
+            // Only the unblended pipeline writes depth. Depth *testing* stays
+            // on for every pipeline: a blended surface still hides behind
+            // opaque geometry, it just stops occluding.
+            depth_write_enabled: blend.is_none(),
             depth_compare: wgpu::CompareFunction::Less,
             stencil: wgpu::StencilState::default(),
             bias: Default::default(),
@@ -487,6 +516,21 @@ mod tests {
         assert_eq!(HALF_BLEND_CONSTANT.g, 0.5);
         assert_eq!(HALF_BLEND_CONSTANT.b, 0.5);
         assert_eq!(HALF_BLEND_CONSTANT.a, 1.0);
+    }
+
+    /// Mode 0 replaces; everything else the corpus ships composites. Getting
+    /// this wrong in either direction is a visible defect: a blended mode
+    /// misread as opaque writes depth and erases what is behind it, and an
+    /// opaque mode misread as blended stops occluding anything.
+    #[test]
+    fn only_the_replace_mode_counts_as_unblended() {
+        assert!(!is_blended(0));
+        // Mascot vendor codes, then the raw JSR-184 constants. 68 (`REPLACE`)
+        // is normalised to 0 by the converters and never reaches this far, so
+        // it is deliberately absent.
+        for mode in [2i8, 4, 6, 64, 65] {
+            assert!(is_blended(mode), "mode {mode} composites");
+        }
     }
 
     /// Two-sided inspection must remain a single depth-tested pass. The only

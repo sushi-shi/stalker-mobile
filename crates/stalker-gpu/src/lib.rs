@@ -73,13 +73,13 @@ pub use frame::{
     material_bind_groups_from_images, needs_model_stream_update, needs_vertex_stream_update,
     primitive_visible_at, scoped_background_color, scoped_primitive_visible_at, FrameError,
     FrameScope, LevelSceneRenderer, RenderScope, RgbaImage, SceneFrameParams, ScenePassResources,
-    SectionLightCameras,
+    SectionLightCameras, TransparencyOrder,
 };
 pub use geometry::{scene_vertices_at, Draw, SceneGeometry};
 pub use overlay::OverlayRenderer;
 pub use pipeline::{
-    camera_uniform_buffer, material_uniform_buffer, BlendPipelines, DepthTexture, Jsr184Layouts,
-    Jsr184Pipelines, DEPTH_FORMAT, HALF_BLEND_CONSTANT,
+    camera_uniform_buffer, is_blended, material_uniform_buffer, BlendPipelines, DepthTexture,
+    Jsr184Layouts, Jsr184Pipelines, DEPTH_FORMAT, HALF_BLEND_CONSTANT,
 };
 pub use texture::{
     display_surface_format, material_sampler, material_texture, write_white_pixel,

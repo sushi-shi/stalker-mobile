@@ -439,6 +439,14 @@ fn parses_every_unique_m3g_container_from_the_catalog() {
         polygon_modes,
         BTreeSet::from([(160, 165, 168, false, false, true)])
     );
+    // (depth test, depth write, color write, alpha write, alpha threshold).
+    // The depth-write column is load-bearing evidence, not trivia: it is the
+    // JSR-184 bit that would tell a renderer to stop a blended surface from
+    // occluding what is behind it, and every shipped appearance sets it
+    // `true`. `stalker-gpu`'s pipelines therefore derive the rule from the
+    // blend equation instead of from content. If a build ever turns up with
+    // `false` here, that decision has to be revisited rather than quietly
+    // overridden -- which is why this asserts the exact set.
     assert_eq!(
         compositing_flags,
         BTreeSet::from([(true, true, true, false, 0)])

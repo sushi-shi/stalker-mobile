@@ -225,6 +225,8 @@ struct App {
     vertex_ranges: Vec<Range<usize>>,
     live_primitives: Vec<Option<LivePrimitive>>,
     draws: Vec<Draw>,
+    /// Opaque-first, blended-back-to-front draw ordering for the scene pass.
+    transparency: stalker_gpu::TransparencyOrder,
     material_bind_groups: Vec<wgpu::BindGroup>,
     material_blending_modes: Vec<i8>,
     material_cull_back_faces: Vec<bool>,
@@ -514,12 +516,14 @@ impl App {
             .materials
             .iter()
             .map(|material| material.blending_mode)
-            .collect();
+            .collect::<Vec<_>>();
         let material_cull_back_faces = scene
             .materials
             .iter()
             .map(|material| material.cull_back_faces.unwrap_or(scene.cull_back_faces))
             .collect();
+        let transparency =
+            stalker_gpu::TransparencyOrder::new(&scene, &draws, &material_blending_modes);
         let depth = stalker_gpu::DepthTexture::new(&device, width, height, "museum depth texture");
         // A live game composites the recovered 176x208 chrome over the frame.
         let overlay = game.as_ref().map(|_| {
@@ -548,6 +552,7 @@ impl App {
             vertex_ranges,
             live_primitives,
             draws,
+            transparency,
             material_bind_groups,
             material_blending_modes,
             material_cull_back_faces,
@@ -855,6 +860,12 @@ impl App {
         color_view: &wgpu::TextureView,
         depth: &stalker_gpu::DepthTexture,
     ) {
+        let draw_order = self.transparency.frame_order(
+            &self.transforms,
+            &self.camera_aligned,
+            self.camera.position,
+            self.animation_time_ms(),
+        );
         stalker_gpu::encode_scene_pass(
             encoder,
             color_view,
@@ -877,6 +888,7 @@ impl App {
                     self.primitive_partition_slots.as_slice(),
                     &self.section_cameras,
                 )),
+                draw_order: &draw_order,
                 label: "museum render pass",
             },
             |primitive_index| self.primitive_visible_at(primitive_index),

@@ -355,6 +355,128 @@ pub fn level_background_color(background: Option<u32>) -> wgpu::Color {
     }
 }
 
+/// The order one frame encodes its draws in: opaque geometry first in
+/// recovered file order, then blended geometry back to front.
+///
+/// JSR-184 sorts nothing for the application. `Graphics3D.render(World)` orders
+/// objects by `Appearance.layer` and leaves the order *within* a layer
+/// undefined, and every appearance the corpus ships is layer 0 -- so the
+/// content encodes no ordering at all and `ForestDecors.m3g` interleaves a
+/// blended tree curtain (primitive 1) ahead of two opaque ground meshes
+/// (primitives 2 and 3). Paired with the depth-write rule in
+/// [`crate::pipeline`], drawing that curtain first is now harmless rather than
+/// destructive, and sorting the blended tail is what makes overlapping
+/// transparent surfaces composite in the right order instead of an arbitrary
+/// one.
+///
+/// The sort key is each primitive's world-space centroid distance from the eye.
+/// That is per primitive, not per triangle: two blended surfaces that
+/// interpenetrate still cannot both be right, which is the standard limit of
+/// sorted transparency and not something a depth buffer can fix either.
+pub struct TransparencyOrder {
+    /// Draw indices whose material replaces rather than blends, in recovered
+    /// file order. These never move.
+    opaque: Vec<u32>,
+    /// Draw indices whose material blends, re-sorted every frame.
+    blended: Vec<u32>,
+    /// Per draw: the model index it instances, and that primitive's local
+    /// centroid. Only the blended entries are ever read; the vector is kept
+    /// dense so a draw index can address it directly.
+    sort_keys: Vec<(usize, glam::Vec3)>,
+}
+
+impl TransparencyOrder {
+    /// Splits a resident scene's draws into the opaque head and the blended
+    /// tail and records the centroid each blended draw sorts by.
+    pub fn new(scene: &Scene, draws: &[Draw], material_blending_modes: &[i8]) -> Self {
+        let mut opaque = Vec::new();
+        let mut blended = Vec::new();
+        let mut sort_keys = Vec::with_capacity(draws.len());
+        for (index, draw) in draws.iter().enumerate() {
+            let index = index as u32;
+            if crate::pipeline::is_blended(material_blending_modes[draw.material_index]) {
+                blended.push(index);
+            } else {
+                opaque.push(index);
+            }
+            sort_keys.push((
+                draw.model_index,
+                primitive_centroid(&scene.primitives[draw.model_index]),
+            ));
+        }
+        Self {
+            opaque,
+            blended,
+            sort_keys,
+        }
+    }
+
+    /// This frame's draw order for the camera at `eye`.
+    ///
+    /// Node transforms are evaluated at `animation_time_ms`, so an animated
+    /// primitive sorts by where it actually is this frame. A camera-aligned
+    /// sprite sorts by its node origin, which is the one point of it the
+    /// screen-plane basis does not move.
+    pub fn frame_order(
+        &self,
+        transforms: &[NodeTransform],
+        camera_aligned: &[bool],
+        eye: glam::Vec3,
+        animation_time_ms: f32,
+    ) -> Vec<u32> {
+        let mut order = self.opaque.clone();
+        if self.blended.is_empty() {
+            return order;
+        }
+        let distance = |draw: u32| {
+            let (model, centroid) = self.sort_keys[draw as usize];
+            let matrix = transforms[model].matrix_at(animation_time_ms);
+            let origin = if camera_aligned[model] {
+                matrix.transform_point3(glam::Vec3::ZERO)
+            } else {
+                matrix.transform_point3(centroid)
+            };
+            (origin - eye).length_squared()
+        };
+        let mut sorted = self
+            .blended
+            .iter()
+            .map(|draw| (distance(*draw), *draw))
+            .collect::<Vec<_>>();
+        // Farthest first. `total_cmp` keeps a NaN centroid from making the sort
+        // order depend on comparison order, and the draw index breaks ties so
+        // two coincident surfaces keep recovered file order.
+        sorted.sort_by(|left, right| {
+            right
+                .0
+                .total_cmp(&left.0)
+                .then_with(|| left.1.cmp(&right.1))
+        });
+        order.extend(sorted.into_iter().map(|(_, draw)| draw));
+        order
+    }
+}
+
+/// The mean of a primitive's recovered vertex positions, in its own local
+/// space.
+///
+/// Skinned and sprite-sheet primitives move their vertices per frame; the
+/// resident centroid is deliberately the bind-pose one, because re-averaging
+/// every vertex of every blended primitive each frame would cost far more than
+/// the ordering is worth and a sort key only has to be approximately right.
+fn primitive_centroid(primitive: &stalker_scene::Primitive) -> glam::Vec3 {
+    if primitive.vertices.is_empty() {
+        return glam::Vec3::ZERO;
+    }
+    let sum = primitive
+        .vertices
+        .iter()
+        .fold(glam::Vec3::ZERO, |sum, vertex| {
+            sum + glam::Vec3::from(vertex.position)
+        });
+    sum / primitive.vertices.len() as f32
+}
+
 /// The resident buffers and material state one scene pass draws from.
 pub struct ScenePassResources<'a> {
     pub pipelines: &'a Jsr184Pipelines,
@@ -374,12 +496,17 @@ pub struct ScenePassResources<'a> {
     /// `camera_bind_group` for the whole pass -- section scope's command
     /// stream stays byte-identical to the pre-scope museum.
     pub section_cameras: Option<(&'a [Option<usize>], &'a SectionLightCameras)>,
+    /// The order `draws` is encoded in, from
+    /// [`TransparencyOrder::frame_order`]: opaque first, blended back to front.
+    /// A scene with no blended material gets recovered file order back, so its
+    /// command stream is unchanged.
+    pub draw_order: &'a [u32],
     pub label: &'a str,
 }
 
 /// Encodes the single-pass two-sided `Depth32Float` inspection pass: draws in
-/// primitive order, selecting the shared blend/cull pipeline per material and
-/// its blend constant where the mode requires one.
+/// [`TransparencyOrder`] order, selecting the shared blend/cull pipeline per
+/// material and its blend constant where the mode requires one.
 pub fn encode_scene_pass(
     encoder: &mut wgpu::CommandEncoder,
     color_view: &wgpu::TextureView,
@@ -409,7 +536,14 @@ pub fn encode_scene_pass(
     // `None` is the shared active-section uniform bound above; without
     // `section_cameras` the pass never rebinds group 0.
     let mut bound_camera_slot: Option<usize> = None;
-    for draw in resources.draws {
+    // Indexed rather than looked up: `draw_order` is built from this same
+    // `draws` slice, so an out-of-range entry is a wiring error that should
+    // stop the frame instead of silently dropping geometry.
+    for draw in resources
+        .draw_order
+        .iter()
+        .map(|index| &resources.draws[*index as usize])
+    {
         if !visible(draw.model_index) {
             continue;
         }
@@ -597,6 +731,7 @@ pub struct LevelSceneRenderer {
     camera_aligned: Vec<bool>,
     vertex_ranges: Vec<Range<usize>>,
     draws: Vec<Draw>,
+    transparency: TransparencyOrder,
     pipelines: Jsr184Pipelines,
     vertex_buffer: wgpu::Buffer,
     model_buffer: wgpu::Buffer,
@@ -725,12 +860,13 @@ impl LevelSceneRenderer {
             .materials
             .iter()
             .map(|material| material.blending_mode)
-            .collect();
+            .collect::<Vec<_>>();
         let material_cull_back_faces = scene
             .materials
             .iter()
             .map(|material| material.cull_back_faces.unwrap_or(scene.cull_back_faces))
-            .collect();
+            .collect::<Vec<_>>();
+        let transparency = TransparencyOrder::new(&scene, &draws, &material_blending_modes);
         let partition_slots = partitions
             .as_ref()
             .map(|partitions| partitions.primitive_slots(scene.primitives.len()))
@@ -751,6 +887,7 @@ impl LevelSceneRenderer {
             camera_aligned,
             vertex_ranges,
             draws,
+            transparency,
             pipelines,
             vertex_buffer,
             model_buffer,
@@ -947,6 +1084,12 @@ impl LevelSceneRenderer {
             sky_visible: self.sky_visible,
             active_range: partition.map(|partition| &partition.primitive_range),
         };
+        let draw_order = self.transparency.frame_order(
+            &self.transforms,
+            &self.camera_aligned,
+            frame.view.eye_position,
+            frame.animation_time_ms,
+        );
         encode_scene_pass(
             encoder,
             color_view,
@@ -969,6 +1112,7 @@ impl LevelSceneRenderer {
                 section_cameras: (self.render_scope == RenderScope::Level
                     && !self.section_cameras.is_empty())
                 .then_some((self.partition_slots.as_slice(), &self.section_cameras)),
+                draw_order: &draw_order,
                 label: "shared scene pass",
             },
             |primitive_index| {
@@ -1135,6 +1279,86 @@ mod tests {
         let fallback = level_background_color(None);
         assert!((fallback.r - 0.008).abs() < 1e-9);
         assert!((fallback.g - 0.012).abs() < 1e-9);
+    }
+
+    /// A scene of one blending mode only: whichever mode that is, the order is
+    /// the recovered file order and the pass encodes exactly what it used to.
+    #[test]
+    fn a_single_blending_mode_keeps_recovered_file_order() {
+        for mode in [0i8, 64] {
+            let mut scene = scene_with(vec![primitive(), primitive(), primitive()], Vec::new());
+            scene.materials[0].blending_mode = mode;
+            let SceneGeometry { draws, .. } = SceneGeometry::new(&scene);
+            let order = TransparencyOrder::new(&scene, &draws, &[mode]);
+            let transforms = vec![NodeTransform::default(); 3];
+            assert_eq!(
+                order.frame_order(&transforms, &[false; 3], glam::Vec3::ZERO, 0.0),
+                [0, 1, 2]
+            );
+        }
+    }
+
+    /// Opaque draws keep file order and come first; blended draws follow,
+    /// farthest from the eye first, and re-sort when the eye moves.
+    #[test]
+    fn blended_draws_are_encoded_last_and_back_to_front() {
+        // Materials 0 and 2 replace; material 1 blends.
+        let modes = [0i8, 64, 0];
+        let mut scene = scene_with(
+            vec![primitive(), primitive(), primitive(), primitive()],
+            Vec::new(),
+        );
+        scene.materials = modes
+            .iter()
+            .map(|mode| Material {
+                blending_mode: *mode,
+                ..scene.materials[0].clone()
+            })
+            .collect();
+        // Draw 0 opaque, draws 1 and 3 blended, draw 2 opaque.
+        for (index, material_index) in [0usize, 1, 2, 1].into_iter().enumerate() {
+            scene.primitives[index].material_index = material_index;
+        }
+        let SceneGeometry { draws, .. } = SceneGeometry::new(&scene);
+        let order = TransparencyOrder::new(&scene, &draws, &modes);
+
+        // Draw 1 sits at z = 1 and draw 3 at z = 5.
+        let at = |z: f32| NodeTransform {
+            translation: [0.0, 0.0, z],
+            ..Default::default()
+        };
+        let transforms = vec![at(0.0), at(1.0), at(0.0), at(5.0)];
+        let camera_aligned = [false; 4];
+        assert_eq!(
+            order.frame_order(&transforms, &camera_aligned, glam::Vec3::ZERO, 0.0),
+            [0, 2, 3, 1],
+            "opaque first in file order, then the farthest blended draw"
+        );
+        assert_eq!(
+            order.frame_order(
+                &transforms,
+                &camera_aligned,
+                glam::Vec3::new(0.0, 0.0, 10.0),
+                0.0
+            ),
+            [0, 2, 1, 3],
+            "moving the eye past both blended draws reverses their order"
+        );
+    }
+
+    /// Coincident blended draws fall back to recovered file order rather than
+    /// to whatever the sort happened to do, so a frame stays reproducible.
+    #[test]
+    fn blended_draws_at_equal_distance_keep_file_order() {
+        let mut scene = scene_with(vec![primitive(), primitive(), primitive()], Vec::new());
+        scene.materials[0].blending_mode = 64;
+        let SceneGeometry { draws, .. } = SceneGeometry::new(&scene);
+        let order = TransparencyOrder::new(&scene, &draws, &[64]);
+        let transforms = vec![NodeTransform::default(); 3];
+        assert_eq!(
+            order.frame_order(&transforms, &[false; 3], glam::Vec3::ONE, 0.0),
+            [0, 1, 2]
+        );
     }
 
     /// Static scenes never rewrite their streams; skeletons, sprites, and
