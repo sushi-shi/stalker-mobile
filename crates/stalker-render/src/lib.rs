@@ -80,6 +80,27 @@ impl Texture {
         })
     }
 
+    /// Decodes a catalog image blob the way the recovered runtime binds it.
+    ///
+    /// Mascot atlases are 8-bit palette BMPs whose palette entry 0 is a colour
+    /// key rather than a drawable colour -- `t3.bmp` stores it as
+    /// `(252, 2, 252)`. `stalker_formats::mascot::parse_texture` owns that rule
+    /// and clears alpha on index 0; a general BMP decoder has no notion of it
+    /// and hands back opaque magenta instead. A Mascot material that sets flag
+    /// bit 0 asks for the alpha test, so decoding such an atlas generically
+    /// leaves the test nothing to reject and paints the key colour.
+    ///
+    /// This is the same "Mascot first, general image second" order the exporter
+    /// already uses to derive a blob's `preview.png`, which is what the browser
+    /// fetches -- so routing every catalog texture through one owner is what
+    /// keeps the native preview and the museum showing the same pixels.
+    pub fn decode_catalog(data: &[u8]) -> Result<Self, RenderError> {
+        match stalker_formats::mascot::parse_texture(data) {
+            Ok(texture) => Self::from_rgba(texture.width, texture.height, texture.rgba),
+            Err(_) => Self::decode(data),
+        }
+    }
+
     pub fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self, RenderError> {
         let expected = usize::try_from(width)
             .ok()

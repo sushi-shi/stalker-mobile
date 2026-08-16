@@ -1,10 +1,38 @@
 use rusqlite::Connection;
-use stalker_render::{load_catalog_scene, render, SnapshotOptions};
+use stalker_render::{load_catalog_scene, render, SnapshotOptions, Texture};
 use std::path::PathBuf;
 
 fn database() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_reference/resources.sqlite3")
 }
+
+fn catalog_blob(sha256: &str) -> Vec<u8> {
+    Connection::open(database())
+        .unwrap()
+        .query_row(
+            "SELECT data FROM resources WHERE sha256=?",
+            rusqlite::params![sha256],
+            |row| row.get(0),
+        )
+        .unwrap_or_else(|error| panic!("catalog blob {sha256}: {error}"))
+}
+
+/// Palette entry 0 of `t3.bmp`, the only Mascot atlas whose colour key is a
+/// drawable-looking colour rather than a near-black. Kept literal because the
+/// point of the test below is that this exact triple must never be painted.
+const T3_COLOUR_KEY: [u8; 3] = [252, 2, 252];
+
+/// Both surviving `t3.bmp` payloads and a build that packages each.
+const T3_ATLASES: &[(&str, &str)] = &[
+    (
+        "4831d549cd128bea0c730dd2d1e105992764019beca43f3f953a95ebbb1dbc29",
+        "sony-ericsson-k300_en.jar",
+    ),
+    (
+        "e3f3e70030e12e1e9b3c67c10013ef18ffe41530ffd7db13c3becc6689d87a86",
+        "sony-ericsson-k750_en.jar",
+    ),
+];
 
 struct ReferenceCase {
     label: &'static str,
@@ -303,6 +331,175 @@ fn barrel_cull_none_is_visible_from_both_sides_with_both_texture_sets() {
             );
         }
     }
+}
+
+/// A pixel whose hue can only have come from a `t3.bmp` colour-key texel.
+///
+/// The key survives lighting as a scaled `(252, 2, 252)`, so an exact match
+/// would miss it on a lit material. Red equal to blue with green under a
+/// sixteenth of them selects palette entry 0 of `t3.bmp` and *nothing else* in
+/// any surviving Mascot atlas -- t1, t2 and the rest of t3 contain no entry
+/// that clears it -- and the `[2, 3, 2]` snapshot background stays under the
+/// brightness floor.
+fn wears_the_colour_key(pixel: &[u8]) -> bool {
+    pixel[0] == pixel[2] && pixel[0] >= 32 && u32::from(pixel[1]) * 16 < u32::from(pixel[0])
+}
+
+#[test]
+fn the_mascot_colour_key_only_decodes_transparent_through_the_catalog_route() {
+    for (texture_sha256, archive) in T3_ATLASES {
+        let blob = catalog_blob(texture_sha256);
+        let keyed = stalker_formats::mascot::parse_texture(&blob).unwrap();
+        let keyed_out = keyed
+            .rgba
+            .chunks_exact(4)
+            .filter(|texel| texel[3] == 0)
+            .count();
+        assert!(keyed_out > 0, "{archive} keys no texel out");
+        // Transparency and the key colour are the same set: the atlas keys out
+        // exactly the texels drawn in palette entry 0, and leaves none opaque.
+        assert!(
+            keyed
+                .rgba
+                .chunks_exact(4)
+                .all(|texel| (texel[3] == 0) == (texel[..3] == T3_COLOUR_KEY)),
+            "{archive} colour key and alpha disagree"
+        );
+
+        // The general BMP decoder has no notion of the key, so it hands every
+        // one of those texels back opaque in its raw magenta. That is what
+        // painted the tree curtains into solid rectangles.
+        let generic = image::load_from_memory(&blob).unwrap().into_rgba8();
+        assert_eq!(
+            generic
+                .pixels()
+                .filter(|pixel| pixel.0[3] == 255 && pixel.0[..3] == T3_COLOUR_KEY)
+                .count(),
+            keyed_out,
+            "{archive} generic decode should leave every keyed texel opaque"
+        );
+
+        let expected = Texture::from_rgba(keyed.width, keyed.height, keyed.rgba).unwrap();
+        assert_eq!(
+            Texture::decode_catalog(&blob).unwrap(),
+            expected,
+            "{archive} catalog decode must honour the colour key"
+        );
+        assert_ne!(
+            Texture::decode(&blob).unwrap(),
+            expected,
+            "{archive} general decode must not silently match"
+        );
+    }
+}
+
+#[test]
+fn a_mascot_level_preview_never_paints_the_atlas_colour_key() {
+    use stalker_scene::compose::{
+        assemble_level_scene, LevelModelAsset, LevelPlacementInstance, LevelPlacementManifest,
+        LevelPlacementResource, LevelPlacementSection,
+    };
+    use std::collections::HashMap;
+    use std::rc::Rc;
+
+    // The tree curtain: the model that showed the defect, and its atlas.
+    let model_sha256 = "afbf2cce1226a8e6209f81714a88b175cd9b60bde64e7a6752015bfe6fe523d4";
+    let (texture_sha256, archive) = T3_ATLASES[0];
+    let loaded = load_catalog_scene(&database(), model_sha256, archive).unwrap();
+    assert_eq!(loaded.scene.source_format, "mascot-mbac");
+    // Flag bit 0 is what asks for the alpha test; without it the colour key
+    // would be a texture the material never inspects and this test would pass
+    // for the wrong reason.
+    assert!(
+        loaded
+            .scene
+            .materials
+            .iter()
+            .any(|material| material.render_flag & 1 != 0 && material.use_texture_alpha),
+        "{model_sha256} sets no alpha-tested Mascot material"
+    );
+
+    let blob = catalog_blob(texture_sha256);
+    let resource = |name: &str, sha256: &str| LevelPlacementResource {
+        name: name.to_owned(),
+        sha256: Some(sha256.to_owned()),
+    };
+    let manifest = LevelPlacementManifest {
+        runtime_profile: stalker_scene::LevelRuntimeProfile::Mascot,
+        initial_section_index: None,
+        initial_viewpoint_index: None,
+        sections: vec![LevelPlacementSection {
+            index: 0,
+            ambient_light_color: 0x00ff_ffff,
+            ambient_light_intensity: 1.0,
+            background_color: 0,
+            viewpoints: Vec::new(),
+            instances: vec![LevelPlacementInstance {
+                object_type: 0,
+                render_mode: 0,
+                flags: 0,
+                model: resource("ForestWall1_00.mbac", model_sha256),
+                texture: resource("t3.bmp", texture_sha256),
+                source_user_ids: Vec::new(),
+                texture_override_user_ids: Vec::new(),
+                sprite: None,
+                animation_time_ms: 0.0,
+                character_components: Vec::new(),
+                transform: Some(stalker_scene::NodeTransform::default()),
+            }],
+            enemies: Vec::new(),
+        }],
+    };
+
+    // The exporter's whole-level preview: one asset table keyed exactly as
+    // `assemble_level_scene` looks placements up, then the museum preview
+    // camera. The only variable is how the override atlas was decoded.
+    let preview = |override_image: Texture| {
+        let mut assets = HashMap::new();
+        assets.insert(
+            (model_sha256.to_owned(), texture_sha256.to_owned()),
+            LevelModelAsset {
+                scene: Rc::new(loaded.scene.clone()),
+                texture_override_image: Some(override_image),
+                material_texture_images: loaded.textures.clone(),
+            },
+        );
+        let assembled = assemble_level_scene(&manifest, &assets, &HashMap::new()).unwrap();
+        render(
+            &assembled.scene,
+            &assembled.texture_images,
+            SnapshotOptions::museum_preview(),
+        )
+        .unwrap()
+    };
+
+    let keyed = preview(Texture::decode_catalog(&blob).unwrap());
+    assert!(
+        keyed.foreground_pixels() > 1_000,
+        "the curtain must still draw its foliage"
+    );
+    assert_eq!(
+        keyed
+            .rgba
+            .chunks_exact(4)
+            .filter(|pixel| wears_the_colour_key(pixel))
+            .count(),
+        0,
+        "an alpha-tested Mascot preview painted the atlas colour key"
+    );
+
+    // Canary: decoding the same atlas generically is the defect, so the
+    // assertion above cannot pass vacuously.
+    let generic = preview(Texture::decode(&blob).unwrap());
+    assert!(
+        generic
+            .rgba
+            .chunks_exact(4)
+            .filter(|pixel| wears_the_colour_key(pixel))
+            .count()
+            > 100,
+        "the generic decode should still reproduce the magenta curtain"
+    );
 }
 
 #[test]

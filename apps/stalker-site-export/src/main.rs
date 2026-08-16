@@ -2468,7 +2468,7 @@ fn level_snapshot_assets(
         } else {
             catalog_blob(database, &texture_key)
                 .ok()
-                .and_then(|bytes| stalker_render::Texture::decode(&bytes).ok())
+                .and_then(|bytes| stalker_render::Texture::decode_catalog(&bytes).ok())
         };
         assets.insert(
             (model_key, texture_key),
@@ -2491,7 +2491,7 @@ fn level_snapshot_assets(
         let Ok(bytes) = catalog_blob(database, &key) else {
             continue;
         };
-        let Ok(texture) = stalker_render::Texture::decode(&bytes) else {
+        let Ok(texture) = stalker_render::Texture::decode_catalog(&bytes) else {
             continue;
         };
         sprite_textures.insert(key, texture);
@@ -2575,7 +2575,8 @@ fn character_snapshot_assets(
                 .find(|texture| texture.name == option.texture_name)
                 .and_then(|texture| texture.sha256.as_deref())
                 .ok_or_else(|| format!("{archive} does not package {}", option.texture_name))?;
-            let skin = stalker_render::Texture::decode(&catalog_blob(database, skin_sha256)?)?;
+            let skin =
+                stalker_render::Texture::decode_catalog(&catalog_blob(database, skin_sha256)?)?;
             for primitive in &scene.primitives {
                 if primitive
                     .source_user_id
