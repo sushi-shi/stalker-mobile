@@ -122,6 +122,64 @@ export interface CharacterSkinSet {
   archetypes: CharacterArchetypeOption[];
 }
 
+/** What the recovered level registries and level records do with one node. */
+export interface M3gNodeUsage {
+  /** `/objects` definitions whose `flags` byte selects this node. */
+  registry_indices: number[];
+  /** `ObjectRegistryType`: 2 `M3G_LIGHT`, 3 `M3G_MESH`; null when undeclared. */
+  object_type: number | null;
+  instance_count: number;
+  section_count: number;
+  level_count: number;
+  levels: Array<{ level: string; sections: number[]; instance_count: number }>;
+  /** Builds whose registry declares it. A declaration is not a placement. */
+  archives: string[];
+  /**
+   * Registry entries the level records put in the same rooms as this node.
+   * Co-placement is an observation about rooms, not a proven per-object bind.
+   */
+  companions: Array<{
+    registry_index: number;
+    name: string;
+    object_type: number;
+    sections_shared: number;
+    sections_total: number;
+  }>;
+}
+
+/** The JSR-184 light one addressable node carries, as shipped. */
+export interface M3gLightSummary {
+  mode: number;
+  mode_name: "ambient" | "directional" | "omni" | "spot" | "unknown";
+  color: [number, number, number];
+  intensity: number;
+  /** Constant, linear, and quadratic terms, in that order. */
+  attenuation: [number, number, number];
+  spot_angle_degrees: number;
+  spot_exponent: number;
+  animated_properties: string[];
+}
+
+/**
+ * One addressable node of an M3G container. The file is a palette:
+ * `World.loadLocation` duplicates the single `World.find(userID)` result a
+ * level record names and discards the rest, so the museum shows one entry at
+ * a time rather than the whole file.
+ */
+export interface M3gNodeSummary {
+  user_id: number;
+  kind: "mesh" | "light";
+  role: string | null;
+  drawn: boolean;
+  vertex_count: number;
+  triangle_count: number;
+  /** Extent swept by the node's own animation; the bind pose when static. */
+  size: [number, number, number] | null;
+  texture: string | null;
+  light: M3gLightSummary | null;
+  usage: M3gNodeUsage;
+}
+
 export interface LevelResourceReference {
   name: string;
   sha256: string | null;
@@ -323,6 +381,7 @@ export interface ResourceRecord {
   texture_sets: TextureSet[];
   character_skin_sets: CharacterSkinSet[];
   sprite_atlas_sets: SpriteAtlasSet[];
+  model_nodes: M3gNodeSummary[];
   level_object_sets: LevelObjectSet[];
   animation_track: AnimationTrackReference | null;
   analysis: FormatAnalysis | null;

@@ -661,4 +661,276 @@ fn parses_every_unique_mascot_model_and_action_table_from_the_catalog() {
         .iter()
         .all(|texture| texture.rgba.chunks_exact(4).any(|pixel| pixel[3] == 0)));
 }
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// An M3G container is a palette, not a scene: `World.createRuntimeObject`
+/// loads the file, calls `World.find(objectFlags[objectId])`, duplicates that
+/// one node, then nulls the loaded world and calls `System.gc()`. Both the
+/// `M3G_LIGHT` (type 2) and the `M3G_MESH` (type 3) arm do it, so the `flags`
+/// byte of a registry definition *is* the node user ID.
+///
+/// This pins what each shipped node is actually used for, because the museum
+/// presents these files one node at a time and states those counts. Two facts
+/// here are findings rather than trivia:
+///
+/// * `ForestDecors.m3g` ships seven meshes and no definition in any surviving
+///   build names 6 or 7. They are authored content the game cannot reach.
+/// * A declaration is not a placement. Every M3G level carries the whole
+///   99-entry registry, so all five reachable ForestDecors entries are
+///   *declared* by all seventeen levels while only twenty-five records place
+///   one.
+#[test]
+fn every_m3g_palette_node_has_a_recovered_usage() {
+    let database = rusqlite::Connection::open("../../_reference/resources.sqlite3").unwrap();
+
+    let mut statement = database
+        .prepare(
+            "SELECT (SELECT o.path FROM occurrences o WHERE o.resource_id=r.id LIMIT 1), r.data \
+             FROM resources r WHERE r.kind='model/m3g' ORDER BY r.sha256",
+        )
+        .unwrap();
+    let models = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let mut shipped = BTreeMap::<String, (BTreeSet<u32>, BTreeSet<u32>)>::new();
+    for (path, blob) in &models {
+        let graph =
+            stalker_formats::m3g_objects::decode(&stalker_formats::m3g::parse(blob).unwrap())
+                .unwrap();
+        let entry = shipped.entry(path.to_lowercase()).or_default();
+        for object in &graph.objects {
+            match object {
+                stalker_formats::m3g_objects::DecodedObject::Mesh(mesh) => {
+                    entry.0.insert(mesh.node.transformable.object.user_id);
+                }
+                stalker_formats::m3g_objects::DecodedObject::Light(light) => {
+                    entry.1.insert(light.node.transformable.object.user_id);
+                }
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(
+        shipped
+            .iter()
+            .map(|(path, (meshes, lights))| (path.as_str(), meshes.len(), lights.len()))
+            .collect::<Vec<_>>(),
+        [
+            // The rig's own omni light is the muzzle flash, node 50.
+            ("forestdecors.m3g", 7, 1),
+            ("lights.m3g", 0, 10),
+            ("pers.m3g", 20, 1),
+        ]
+    );
+    assert_eq!(
+        shipped["forestdecors.m3g"].0,
+        (1..=7).collect::<BTreeSet<_>>()
+    );
+    assert_eq!(shipped["lights.m3g"].1, (1..=10).collect::<BTreeSet<_>>());
+    // `CharacterNodeId`: body 1-12, enemy weapons 22-24, the third-person
+    // player attachment 25, and the four target anchors 30-33.
+    assert_eq!(
+        shipped["pers.m3g"].0,
+        (1..=12)
+            .chain(22..=25)
+            .chain(30..=33)
+            .collect::<BTreeSet<_>>()
+    );
+
+    // Every registry definition that addresses an M3G node, and the builds
+    // that ship it. A definition is a declaration only.
+    let mut registry_statement = database
+        .prepare("SELECT sha256, data FROM resources WHERE kind='custom/objects' ORDER BY sha256")
+        .unwrap();
+    let registries = registry_statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let mut declared = BTreeSet::<(String, u32)>::new();
+    let mut tables = BTreeMap::new();
+    for (sha256, blob) in &registries {
+        let table = stalker_formats::objects::parse(blob).unwrap();
+        for definition in &table.objects {
+            if matches!(definition.object_type, 2 | 3) {
+                declared.insert((
+                    definition.model.to_lowercase(),
+                    u32::try_from(definition.flags).unwrap(),
+                ));
+            }
+        }
+        tables.insert(sha256.clone(), table);
+    }
+    assert_eq!(
+        declared,
+        (1..=5)
+            .map(|user_id| ("forestdecors.m3g".to_owned(), user_id))
+            .chain((1..=10).map(|user_id| ("lights.m3g".to_owned(), user_id)))
+            .collect::<BTreeSet<_>>(),
+        "no registry in any build names ForestDecors nodes 6 or 7"
+    );
+
+    // Replay every unique (registry, level) pair and attribute each placed
+    // record to the node its definition selects. Counting per build would
+    // multiply one placement by the twenty builds that share these payloads.
+    let mut placement_statement = database
+        .prepare(
+            "SELECT DISTINCT registry.sha256, level.sha256, levels.path, level.data \
+             FROM occurrences levels \
+             JOIN resources level ON level.id = levels.resource_id \
+             JOIN occurrences registries ON registries.build_id = levels.build_id \
+             JOIN resources registry ON registry.id = registries.resource_id \
+             WHERE level.kind='custom/level' AND registry.kind='custom/objects' \
+             ORDER BY registry.sha256, levels.path",
+        )
+        .unwrap();
+    let placements = placement_statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Vec<u8>>(3)?,
+            ))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let mut instances = BTreeMap::<(String, u32), usize>::new();
+    let mut rooms = BTreeMap::<(String, u32), BTreeSet<(String, usize)>>::new();
+    for (registry_sha256, path, blob) in &placements {
+        let table = &tables[registry_sha256];
+        let level = stalker_formats::level::parse(blob).unwrap();
+        for (section_index, section) in level.sections.iter().enumerate() {
+            let indices = section
+                .records_c
+                .iter()
+                .map(|record| record.signed_4)
+                .chain(section.records_d.iter().map(|record| record.signed_4))
+                .chain(section.records_e.iter().map(|record| record.signed_6))
+                .chain(
+                    section
+                        .records_f
+                        .iter()
+                        .map(|record| record.unsigned_6_to_7[0] as i8),
+                );
+            for object_index in indices {
+                let Some(definition) = usize::try_from(object_index)
+                    .ok()
+                    .and_then(|index| table.objects.get(index))
+                else {
+                    continue;
+                };
+                if !matches!(definition.object_type, 2 | 3) {
+                    continue;
+                }
+                let key = (
+                    definition.model.to_lowercase(),
+                    u32::try_from(definition.flags).unwrap(),
+                );
+                *instances.entry(key.clone()).or_default() += 1;
+                rooms
+                    .entry(key)
+                    .or_default()
+                    .insert((path.clone(), section_index));
+            }
+        }
+    }
+    let counts = |model: &str, range: std::ops::RangeInclusive<u32>| {
+        range
+            .map(|user_id| {
+                instances
+                    .get(&(model.to_owned(), user_id))
+                    .copied()
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+    };
+    // Twenty-five placements of five distinct entries. The embankment (1) and
+    // the road strip (3) sit beside tree curtains (2, 5) in the file, which is
+    // exactly why drawing the whole palette at once looks like a defect.
+    assert_eq!(counts("forestdecors.m3g", 1..=7), [3, 7, 6, 4, 5, 0, 0]);
+    assert_eq!(
+        counts("lights.m3g", 1..=10),
+        [63, 7, 11, 24, 20, 4, 4, 1, 9, 12]
+    );
+    let forest_rooms = (1..=5)
+        .filter_map(|user_id| rooms.get(&("forestdecors.m3g".to_owned(), user_id)))
+        .flatten()
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        forest_rooms.len(),
+        9,
+        "sections placing a ForestDecors node"
+    );
+    assert_eq!(
+        forest_rooms
+            .iter()
+            .map(|(level, _)| level.as_str())
+            .collect::<BTreeSet<_>>()
+            .len(),
+        8,
+        "levels placing a ForestDecors node"
+    );
+
+    // The two registries are parallel catalogs of one game, and they differ on
+    // how a glow is made. Where the Mascot registry places `Fire1_00` and
+    // `LampGlare1_00` as meshes, the M3G registry puts a `SCALED_SPRITE` in
+    // the same slot and places real `Lights.m3g` lights beside it. The acid
+    // pool is the exception that keeps the claim honest: both lineages ship
+    // `GreenAcid1_00` as a mesh, and M3G adds the acid-green light 9 on top.
+    let slot = |table: &stalker_formats::objects::ObjectTable, index: usize| {
+        let definition = &table.objects[index];
+        (
+            definition.object_type,
+            definition.model.clone(),
+            definition.texture.clone(),
+        )
+    };
+    let m3g = &tables["a827b319675d7129b7382119f0012091bdd2d3d2b4fd4e96c81015fc95170975"];
+    let mascot = &tables["b5aaf6a390389c16275d2fc0e07505ae8863c04f7f75818fc815654c2a5879fb"];
+    assert_eq!(
+        slot(m3g, 10),
+        (1, "none".to_owned(), "sfire1.png".to_owned())
+    );
+    assert_eq!(
+        slot(mascot, 10),
+        (0, "Fire1_00.mbac".to_owned(), "t3.bmp".to_owned())
+    );
+    assert_eq!(
+        slot(m3g, 18),
+        (1, "none".to_owned(), "sglare1.png".to_owned())
+    );
+    assert_eq!(
+        slot(mascot, 18),
+        (0, "LampGlare1_00.mbac".to_owned(), "t1.bmp".to_owned())
+    );
+    let glow_meshes = |table: &stalker_formats::objects::ObjectTable| {
+        table
+            .objects
+            .iter()
+            .filter(|definition| {
+                ["fire", "glare", "acid"]
+                    .iter()
+                    .any(|name| definition.model.to_lowercase().contains(name))
+            })
+            .map(|definition| definition.model.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(glow_meshes(m3g), ["GreenAcid1_00.z1"]);
+    assert_eq!(
+        glow_meshes(mascot),
+        [
+            "Fire1_00.mbac",
+            "LampGlare1_00.mbac",
+            "RedGlare_00.mbac",
+            "GreenAcid1_00.mbac"
+        ]
+    );
+}

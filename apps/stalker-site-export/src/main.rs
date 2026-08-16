@@ -2,7 +2,7 @@ use rusqlite::{params, Connection};
 use serde::Serialize;
 use serde_json::Value;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
 use std::error::Error;
 use std::fs;
@@ -320,6 +320,11 @@ struct ResourceRecord {
     /// Present on images the shipping `d` sprite table crops from: what that
     /// table says this image holds.
     sprite_atlas_sets: Vec<SpriteAtlasSet>,
+    /// Present on `model/m3g` containers: the addressable nodes the file holds
+    /// and what the recovered level registries do with each one. An M3G
+    /// container is a palette rather than a scene, so a viewer that draws all
+    /// of it at once shows an arrangement the game never had.
+    model_nodes: Vec<M3gNodeSummary>,
     level_object_sets: Vec<LevelObjectSet>,
     animation_track: Option<AnimationTrackReference>,
     analysis: Option<FormatAnalysis>,
@@ -1642,6 +1647,437 @@ const FACTION_SKINS: [(&str, &str, i8); 4] = [
     ("soldier", "psoldier.png", 10),
 ];
 
+/// One addressable node of an M3G container, with what the recovered level
+/// registries do with it.
+///
+/// `World.loadLocation` treats an M3G file as a palette rather than a scene:
+/// both the `M3G_LIGHT` and the `M3G_MESH` arm do `Loader.load(file)`,
+/// `World.find(userID)`, `duplicate()`, place the one copy, then null the
+/// loaded world and call `System.gc()`. Nothing else in the file survives the
+/// load, so a per-node account is the only presentation that matches what the
+/// game ever drew.
+#[derive(Debug, Serialize)]
+struct M3gNodeSummary {
+    /// `Object3D.getUserID`: the identity `World.find` addresses.
+    user_id: u32,
+    /// `"mesh"` or `"light"`.
+    kind: &'static str,
+    /// Recovered role, where the named Java source names one.
+    role: Option<&'static str>,
+    /// Whether the recovered runtime ever draws this node. The character
+    /// rig's target anchors and muzzle-flash light are duplicated with
+    /// rendering disabled, so they are addressable but never visible.
+    drawn: bool,
+    vertex_count: usize,
+    triangle_count: usize,
+    /// Axis-aligned extent swept by the node's own animation, in scene units;
+    /// the bind pose for a static node. Absent for lights.
+    size: Option<[f32; 3]>,
+    texture: Option<String>,
+    light: Option<M3gLightSummary>,
+    usage: M3gNodeUsage,
+}
+
+/// The JSR-184 light a `Lights.m3g`-style node carries, as shipped.
+#[derive(Debug, Serialize)]
+struct M3gLightSummary {
+    /// JSR-184 constants: 128 ambient, 129 directional, 130 omni, 131 spot.
+    mode: u8,
+    mode_name: &'static str,
+    color: [f32; 3],
+    intensity: f32,
+    /// Constant, linear, and quadratic terms, in that order.
+    attenuation: [f32; 3],
+    spot_angle_degrees: f32,
+    spot_exponent: f32,
+    /// Animated `AnimationTrack` properties bound to this light.
+    animated_properties: Vec<&'static str>,
+}
+
+/// What the recovered level registries and level records do with one node.
+///
+/// Counts are over unique level payloads, not over builds: the twenty M3G
+/// builds share one `/objects` registry and one set of level blobs, so summing
+/// per build would multiply the same placement twenty times.
+#[derive(Debug, Default, Serialize)]
+struct M3gNodeUsage {
+    /// `/objects` definitions whose `flags` byte selects this node.
+    registry_indices: Vec<usize>,
+    /// `ObjectRegistryType` code of those definitions: 2 `M3G_LIGHT`, 3
+    /// `M3G_MESH`. Absent when no definition names the node at all.
+    object_type: Option<i8>,
+    /// Placed level records that select this node.
+    instance_count: usize,
+    /// Distinct `(level, section)` pairs holding at least one placement.
+    section_count: usize,
+    level_count: usize,
+    levels: Vec<M3gNodeLevelUsage>,
+    /// Builds whose registry declares the node. A declaration is not a
+    /// placement: every M3G level carries the whole registry, so this counts
+    /// builds, never rooms.
+    archives: Vec<String>,
+    /// Other registry entries the level records put in the same rooms as this
+    /// node, most-shared first. Co-placement is an observation about rooms,
+    /// not a proven per-object binding, and the museum says so.
+    companions: Vec<M3gNodeCompanion>,
+}
+
+#[derive(Debug, Serialize)]
+struct M3gNodeCompanion {
+    registry_index: usize,
+    /// Registry model name, or the texture for a `SCALED_SPRITE` entry, which
+    /// carries no model of its own.
+    name: String,
+    object_type: i8,
+    sections_shared: usize,
+    sections_total: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct M3gNodeLevelUsage {
+    level: String,
+    sections: Vec<usize>,
+    instance_count: usize,
+}
+
+/// `(model file name, node user ID)` to its recovered placements.
+type M3gNodeUsageIndex = HashMap<(String, u32), M3gNodeUsage>;
+
+/// Replays every recovered level through its own build's `/objects` registry
+/// and attributes each placed record to the M3G node the registry's `flags`
+/// byte selects, which is the value `World.find` receives.
+fn m3g_node_usage_index(
+    connection: &Connection,
+    registries_by_build: &HashMap<i64, BuildObjectRegistry>,
+) -> Result<M3gNodeUsageIndex> {
+    let mut statement = connection.prepare(
+        "SELECT o.build_id, b.archive, b.lineage, o.path, r.sha256, r.data \
+         FROM occurrences o JOIN resources r ON r.id=o.resource_id \
+         JOIN builds b ON b.id=o.build_id \
+         WHERE r.kind='custom/level' ORDER BY b.archive, o.path",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, Vec<u8>>(5)?,
+            ))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+
+    let mut index = M3gNodeUsageIndex::new();
+    let mut counted = HashSet::new();
+    let mut declared = HashSet::new();
+    // Which registry entries each recovered room places, so a node's usage can
+    // name what the level designer put beside it.
+    let mut room_contents: Vec<(HashSet<(String, u32)>, HashSet<u8>)> = Vec::new();
+    let mut registry_names = BTreeMap::<u8, (String, i8)>::new();
+    for (build_id, archive, lineage, path, level_sha256, data) in rows {
+        let Ok(runtime_profile) = level_runtime_profile(&lineage) else {
+            continue;
+        };
+        let registry = registries_by_build
+            .get(&build_id)
+            .ok_or_else(|| format!("{archive} has no same-build objects registry"))?;
+
+        // Declarations are per build; the same registry in twenty builds is
+        // twenty archives that ship the node, and one set of placements.
+        if declared.insert((registry.sha256.clone(), archive.clone())) {
+            for (definition_index, definition) in stalker_formats::objects::parse(&registry.data)?
+                .objects
+                .iter()
+                .enumerate()
+            {
+                let Some(user_id) = m3g_node_user_id(definition.object_type, definition.flags)
+                else {
+                    continue;
+                };
+                let entry = index
+                    .entry((definition.model.to_lowercase(), user_id))
+                    .or_default();
+                if !entry.registry_indices.contains(&definition_index) {
+                    entry.registry_indices.push(definition_index);
+                }
+                entry.object_type = Some(definition.object_type);
+                entry.archives.push(archive.clone());
+            }
+        }
+
+        // Placements are per level payload. One registry and one level blob
+        // produce the same rooms in every build that ships them.
+        if !counted.insert((registry.sha256.clone(), level_sha256)) {
+            continue;
+        }
+        let map = stalker_scene::from_level_with_objects(&data, &registry.data)?;
+        let level = normalized_resource_path(&path);
+        for section in map.placement_graph(runtime_profile)?.sections {
+            let mut room = (HashSet::new(), HashSet::new());
+            for instance in &section.instances {
+                room.1.insert(instance.object_index);
+                registry_names
+                    .entry(instance.object_index)
+                    .or_insert_with(|| {
+                        (
+                            match m3g_node_user_id(instance.object_type, instance.flags) {
+                                // Several registry entries name one M3G
+                                // palette, so the node they select is what
+                                // distinguishes them to a reader.
+                                Some(user_id) => format!("{} node {user_id}", instance.model),
+                                // A `SCALED_SPRITE` entry carries no model,
+                                // only the texture the runtime crops from.
+                                None if instance.model.is_empty() || instance.model == "none" => {
+                                    instance.texture.clone()
+                                }
+                                None => instance.model.clone(),
+                            },
+                            instance.object_type,
+                        )
+                    });
+                let Some(user_id) = m3g_node_user_id(instance.object_type, instance.flags) else {
+                    continue;
+                };
+                room.0.insert((instance.model.to_lowercase(), user_id));
+                let entry = index
+                    .entry((instance.model.to_lowercase(), user_id))
+                    .or_default();
+                entry.instance_count += 1;
+                match entry.levels.iter_mut().find(|usage| usage.level == level) {
+                    Some(usage) => {
+                        usage.instance_count += 1;
+                        if !usage.sections.contains(&section.index) {
+                            usage.sections.push(section.index);
+                            entry.section_count += 1;
+                        }
+                    }
+                    None => {
+                        entry.levels.push(M3gNodeLevelUsage {
+                            level: level.clone(),
+                            sections: vec![section.index],
+                            instance_count: 1,
+                        });
+                        entry.level_count += 1;
+                        entry.section_count += 1;
+                    }
+                }
+            }
+            room_contents.push(room);
+        }
+    }
+    // A companion is a registry entry that shares rooms with the node. Only
+    // majority sharers are kept: below half it says nothing about the pairing.
+    for (key, usage) in &mut index {
+        let rooms = room_contents
+            .iter()
+            .filter(|(nodes, _)| nodes.contains(key))
+            .collect::<Vec<_>>();
+        if rooms.is_empty() {
+            continue;
+        }
+        let mut companions = BTreeMap::<u8, usize>::new();
+        for (_, entries) in &rooms {
+            for object_index in entries.iter() {
+                *companions.entry(*object_index).or_default() += 1;
+            }
+        }
+        let mut ranked = companions
+            .into_iter()
+            .filter_map(|(object_index, shared)| {
+                let (name, object_type) = registry_names.get(&object_index)?;
+                // The node's own registry entries are not companions.
+                let same_file = name.to_lowercase().starts_with(&key.0);
+                (!same_file && shared * 2 >= rooms.len()).then(|| M3gNodeCompanion {
+                    registry_index: usize::from(object_index),
+                    name: name.clone(),
+                    object_type: *object_type,
+                    sections_shared: shared,
+                    sections_total: rooms.len(),
+                })
+            })
+            .collect::<Vec<_>>();
+        ranked.sort_by(|left, right| {
+            right
+                .sections_shared
+                .cmp(&left.sections_shared)
+                .then(left.registry_index.cmp(&right.registry_index))
+        });
+        ranked.truncate(4);
+        usage.companions = ranked;
+    }
+    for usage in index.values_mut() {
+        usage.archives.sort_unstable();
+        usage.archives.dedup();
+        usage.registry_indices.sort_unstable();
+        usage
+            .levels
+            .sort_by(|left, right| compare_natural(&left.level, &right.level));
+    }
+    Ok(index)
+}
+
+/// The node user ID a registry definition selects, for the two loader arms
+/// that address an M3G container by user ID. `World.createRuntimeObject`
+/// passes `objectFlags[objectId]` straight to `World.find` for both.
+fn m3g_node_user_id(object_type: i8, flags: i8) -> Option<u32> {
+    match object_type {
+        2 | 3 => u32::try_from(flags).ok(),
+        _ => None,
+    }
+}
+
+/// Recovered role of one `pers.m3g` node, as `CharacterNodeId` names it. The
+/// rig is one character, not four: the four factions come from swapping a
+/// `p*.png` over the same twelve body meshes.
+fn character_node_role(user_id: u32) -> Option<&'static str> {
+    match user_id {
+        1..=12 => Some("body part"),
+        22..=24 => Some("enemy weapon"),
+        25 => Some("third-person player attachment"),
+        30 => Some("target anchor · read for stances 0 and 4"),
+        31 => Some("target anchor · read for stances 1, 2 and 3"),
+        32 | 33 => Some("target anchor · duplicated, never read"),
+        50 => Some("muzzle-flash light"),
+        _ => None,
+    }
+}
+
+/// Whether the recovered runtime ever draws a `pers.m3g` node.
+/// `CharacterModelFactory` duplicates the target anchors and the muzzle-flash
+/// light with rendering disabled and reads them only for their world
+/// transforms.
+fn character_node_drawn(user_id: u32) -> bool {
+    !matches!(user_id, 30..=33 | 50)
+}
+
+fn m3g_light_mode_name(mode: u8) -> &'static str {
+    match mode {
+        128 => "ambient",
+        129 => "directional",
+        130 => "omni",
+        131 => "spot",
+        _ => "unknown",
+    }
+}
+
+/// The addressable nodes of one M3G container, annotated with their recovered
+/// usage. Character-rig roles are attached only when the scene is structurally
+/// the shared rig, never by archive name.
+fn m3g_model_nodes(
+    scene: &stalker_scene::Scene,
+    file_name: &str,
+    usage_index: &M3gNodeUsageIndex,
+) -> Vec<M3gNodeSummary> {
+    let character = is_character_model(scene);
+    let usage_of = |user_id: u32| {
+        usage_index
+            .get(&(file_name.to_owned(), user_id))
+            .map_or_else(M3gNodeUsage::default, |usage| M3gNodeUsage {
+                registry_indices: usage.registry_indices.clone(),
+                object_type: usage.object_type,
+                companions: usage
+                    .companions
+                    .iter()
+                    .map(|companion| M3gNodeCompanion {
+                        registry_index: companion.registry_index,
+                        name: companion.name.clone(),
+                        object_type: companion.object_type,
+                        sections_shared: companion.sections_shared,
+                        sections_total: companion.sections_total,
+                    })
+                    .collect(),
+                instance_count: usage.instance_count,
+                section_count: usage.section_count,
+                level_count: usage.level_count,
+                levels: usage
+                    .levels
+                    .iter()
+                    .map(|level| M3gNodeLevelUsage {
+                        level: level.level.clone(),
+                        sections: level.sections.clone(),
+                        instance_count: level.instance_count,
+                    })
+                    .collect(),
+                archives: usage.archives.clone(),
+            })
+    };
+    let mut nodes = Vec::new();
+    for primitive in &scene.primitives {
+        let Some(user_id) = primitive.source_user_id else {
+            continue;
+        };
+        let extent = stalker_scene::primitive_bounds(
+            std::slice::from_ref(primitive),
+            scene.skeleton.as_ref(),
+        )
+        .ok()
+        .map(|bounds| {
+            [
+                bounds.maximum[0] - bounds.minimum[0],
+                bounds.maximum[1] - bounds.minimum[1],
+                bounds.maximum[2] - bounds.minimum[2],
+            ]
+        });
+        nodes.push(M3gNodeSummary {
+            user_id,
+            kind: "mesh",
+            role: character.then(|| character_node_role(user_id)).flatten(),
+            drawn: !character || character_node_drawn(user_id),
+            vertex_count: primitive.vertices.len(),
+            triangle_count: primitive.indices.len() / 3,
+            size: extent,
+            texture: scene
+                .materials
+                .get(primitive.material_index)
+                .and_then(|material| material.texture.clone()),
+            light: None,
+            usage: usage_of(user_id),
+        });
+    }
+    for light in &scene.lights {
+        let mut animated_properties = Vec::new();
+        if light.color_animation.is_some() {
+            animated_properties.push("colour");
+        }
+        if light.intensity_animation.is_some() {
+            animated_properties.push("intensity");
+        }
+        if light.transform.orientation_animation.is_some() {
+            animated_properties.push("orientation");
+        }
+        if light.transform.translation_animation.is_some() {
+            animated_properties.push("translation");
+        }
+        nodes.push(M3gNodeSummary {
+            user_id: light.user_id,
+            kind: "light",
+            role: character
+                .then(|| character_node_role(light.user_id))
+                .flatten(),
+            drawn: false,
+            vertex_count: 0,
+            triangle_count: 0,
+            size: None,
+            texture: None,
+            light: Some(M3gLightSummary {
+                mode: light.mode,
+                mode_name: m3g_light_mode_name(light.mode),
+                color: light.color,
+                intensity: light.intensity,
+                attenuation: light.attenuation,
+                spot_angle_degrees: light.spot_angle_degrees,
+                spot_exponent: light.spot_exponent,
+                animated_properties,
+            }),
+            usage: usage_of(light.user_id),
+        });
+    }
+    nodes.sort_by_key(|node| (node.kind == "light", node.user_id));
+    nodes
+}
+
 /// Whether a converted scene is the shared character model: it carries the
 /// twelve recovered body meshes and all three enemy weapon meshes as node user
 /// IDs. Recognised by structure rather than by archive name.
@@ -2923,6 +3359,7 @@ fn export(arguments: Arguments) -> Result<()> {
             }
         }
     }
+    let m3g_node_usage = m3g_node_usage_index(&connection, &registries_by_build)?;
     let mut resource_rows = resource_statement.query([])?;
     let mut resources = Vec::new();
     let mut occurrence_count = 0;
@@ -3042,6 +3479,16 @@ fn export(arguments: Arguments) -> Result<()> {
             Vec::new()
         };
         let sprite_atlas_sets = sprite_atlas_sets(&kind, &occurrences, &packs_by_build);
+        let model_nodes = match (kind.as_str(), &scene) {
+            ("model/m3g", Some(scene)) => {
+                let file_name = occurrences
+                    .first()
+                    .map(|occurrence| normalized_resource_path(&occurrence.path))
+                    .unwrap_or_default();
+                m3g_model_nodes(scene, &file_name, &m3g_node_usage)
+            }
+            _ => Vec::new(),
+        };
         let character_skin_sets = match &scene {
             Some(scene) => {
                 character_skin_sets(scene, &occurrences, &resources_by_build, arguments.profile)
@@ -3111,6 +3558,7 @@ fn export(arguments: Arguments) -> Result<()> {
             texture_sets,
             character_skin_sets,
             sprite_atlas_sets,
+            model_nodes,
             level_object_sets,
             animation_track,
             analysis,
@@ -3176,6 +3624,7 @@ mod tests {
             texture_sets: Vec::new(),
             character_skin_sets: Vec::new(),
             sprite_atlas_sets: Vec::new(),
+            model_nodes: Vec::new(),
             level_object_sets: Vec::new(),
             animation_track: None,
             analysis: None,
