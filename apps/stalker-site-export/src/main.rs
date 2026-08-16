@@ -2452,6 +2452,95 @@ fn level_placement_assets(
     Ok(assets)
 }
 
+/// The deterministic preview of the shared character model, composed rather
+/// than raw.
+///
+/// The model ships no skin, so a snapshot of the file as it stands is a white
+/// slab with three weapons stacked on one hip and a flat player-attachment
+/// panel beside it. What the game draws is one enemy group, so that is what
+/// the shelf card and the loading fallback show: the twelve body meshes
+/// wearing the build's own faction texture, one weapon mesh, and the pose the
+/// stance cycle holds through the middle of a movement cycle.
+fn character_snapshot_assets(
+    database: &Path,
+    output: &Path,
+    model_sha256: &str,
+    sets: &[CharacterSkinSet],
+) -> Result<Vec<DerivedAsset>> {
+    sets.iter()
+        .map(|set| {
+            let archive = set
+                .archives
+                .first()
+                .ok_or_else(|| format!("character skin set {} has no build provenance", set.id))?;
+            let option = set
+                .archetypes
+                .first()
+                .ok_or_else(|| format!("character skin set {} composes nothing", set.id))?;
+            let loaded = stalker_render::load_catalog_scene(database, model_sha256, archive)?;
+            let mut scene = loaded.scene;
+            scene.primitives.retain(|primitive| {
+                primitive.source_user_id.is_some_and(|user_id| {
+                    set.body_user_ids.contains(&user_id) || user_id == option.weapon_user_id
+                })
+            });
+            scene.bounds =
+                stalker_scene::primitive_bounds(&scene.primitives, scene.skeleton.as_ref())?;
+            let mut textures = loaded.textures;
+            let skin_sha256 = option
+                .textures
+                .iter()
+                .find(|texture| texture.name == option.texture_name)
+                .and_then(|texture| texture.sha256.as_deref())
+                .ok_or_else(|| format!("{archive} does not package {}", option.texture_name))?;
+            let skin = stalker_render::Texture::decode(&catalog_blob(database, skin_sha256)?)?;
+            for primitive in &scene.primitives {
+                if primitive
+                    .source_user_id
+                    .is_some_and(|user_id| set.body_user_ids.contains(&user_id))
+                {
+                    if let Some(slot) = textures.get_mut(primitive.material_index) {
+                        *slot = Some(skin.clone());
+                    }
+                }
+            }
+            let snapshot = stalker_render::render(
+                &scene,
+                &textures,
+                stalker_render::SnapshotOptions {
+                    animation_time_ms: stalker_present::stance_cycle_pose_time_ms(
+                        0,
+                        set.movement_cycle_ms / 2,
+                        set.movement_cycle_ms,
+                    ),
+                    ..stalker_render::SnapshotOptions::museum_preview()
+                },
+            )?;
+            derivative(
+                output,
+                model_sha256,
+                &format!("snapshot-{}.png", set.id),
+                format!(
+                    "Composed {} enemy · {} · {archive}",
+                    option.faction, option.weapon_name
+                ),
+                "image/png",
+                &snapshot.png_bytes()?,
+            )
+        })
+        .collect()
+}
+
+fn catalog_blob(database: &Path, sha256: &str) -> Result<Vec<u8>> {
+    let connection =
+        Connection::open_with_flags(database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    Ok(connection.query_row(
+        "SELECT data FROM resources WHERE sha256=?",
+        params![sha256],
+        |row| row.get(0),
+    )?)
+}
+
 fn scene_snapshot_assets(
     database: &Path,
     output: &Path,
@@ -2800,6 +2889,14 @@ fn export(arguments: Arguments) -> Result<()> {
             .is_some_and(|scene| !scene.primitives.is_empty())
             && arguments.profile == ExportProfile::Full
         {
+            // The composed previews lead, so the shelf card and the viewer
+            // fallback show an enemy rather than the unskinned file.
+            derivatives.extend(character_snapshot_assets(
+                &arguments.database,
+                &arguments.output,
+                &sha256,
+                &character_skin_sets,
+            )?);
             derivatives.extend(scene_snapshot_assets(
                 &arguments.database,
                 &arguments.output,

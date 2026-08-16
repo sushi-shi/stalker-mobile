@@ -72,7 +72,11 @@ const preview = assetUrl(resource.preview_url, base);
 const playableAudioKinds = new Set(["audio/ogg", "audio/mpeg", "audio/wav"]);
 const audio = resource.derivatives.filter((asset) => playableAudioKinds.has(asset.kind));
 const images = resource.derivatives.filter((asset) => asset.kind === "image/png");
-const snapshot = images.find((image) => image.id.includes(":snapshot-set-0.png")) ?? images[0];
+// A composed preview, where one exists, is what the exhibit resolves into, so
+// the loading fallback should not flash the unskinned payload first.
+const snapshot = images.find((image) => image.id.includes(":snapshot-skins-"))
+  ?? images.find((image) => image.id.includes(":snapshot-set-0.png"))
+  ?? images[0];
 const m3g = resource.analysis?.format === "m3g" ? resource.analysis : null;
 const mascot = resource.analysis?.format === "mascot_mbac" ? resource.analysis : null;
 const smaf = resource.analysis?.format === "smaf" ? resource.analysis : null;
