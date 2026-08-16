@@ -4,6 +4,38 @@ Last updated: 2026-08-13
 
 ## Completed
 
+- Restored the recovered input/paint ordering in both hosts and gated the
+  classes the playtest exposed (2026-08-16). Root cause of input being
+  dropped before a screen's first paint is an asymmetry in the original:
+  `ItemCarousel.context` is a static that `activate` shadows without
+  assigning, `EquipmentScreen.render` is its only writer, and
+  `EquipmentScreen.keyPressed` never sets it — while the transfer and
+  trade screens' `keyPressed` re-establish it because their own `render`
+  flips it mid-frame. That is safe on the device because
+  `Application.showScreen` posts `canvas.repaint()` at activation and MIDP
+  serializes `paint` and `keyPressed` through one event queue, so the
+  activation paint always precedes the next key. Both hosts broke the
+  ordering by routing DOM/winit input straight through while paints waited
+  for the frame loop, so a carousel key landing first read boot context 0
+  and was silently dropped — visible to any player on a slow machine or a
+  throttled tab. `PlayChrome` now owns the repaint that `showScreen`
+  posts and both hosts service it before routing input, the equivalent of
+  `Canvas.serviceRepaints()`; the recovered drawing and the context
+  assignment are untouched. Two further symptoms of the same ordering went
+  with it: the browser only uploaded the overlay texture inside the
+  animation frame (captures could composite a screen the flow had left),
+  and the menu track's start cue — which `MainMenuScreen.activate` fires
+  inside the key handler — was lost when the menu was entered and left
+  between two frames. Both hosts carry deterministic negative controls
+  proving the fix bites, and the browser test now asserts the composite
+  with no settle at all (the previous 500 ms wait is deleted). New gates
+  cover the four blind spots: every engine command consumed in a state has
+  a live producer (this would have caught the loot freeze's five
+  zero-producer commands), every chrome screen paints ink, no screen
+  inherits the previous frame's pixels, the menu track holds its measured
+  RMS rather than only a peak the renderer limits by construction, and all
+  three hosts pick their swapchain format through one rule.
+
 - Decoded the Russian text table and added Belarusian/Ukrainian draft
   locales (2026-08-16). The Russian text had never existed in decodable
   form: `_reference/localization/ru/text-glyphs.tsv` stores each slot as
@@ -2084,6 +2116,30 @@ Last updated: 2026-08-13
   silently unless run by hand. Worth either closing or gating deliberately.
 
 ## Next
+
+**The 23 museum visual views have no committed baselines.** Only three
+`chromium-webgl2-swiftshader` PNGs are tracked under
+`web/tests/browser/snapshots/`, and those are `encyclopedia-*` shots of
+static site-export images, so they exercise no browser GPU path at all. The
+`museum.visual.spec.ts` views would be *created* rather than compared if
+that project could run, which it cannot in the development environment
+("no WebGPU or WebGL2 adapter"). Nothing regressed silently through the
+2026-08-16 sRGB surface-format fix — there was never a gate there to
+regress — but the museum's browser rendering is unbaselined and should be
+given real baselines where an adapter exists before release. Discriminating
+coverage that does run today: the WebGPU play test's byte-identical
+GPU-vs-CPU composite (an sRGB pick fails it by roughly +48/255), and
+`crates/stalker-gpu/tests/surface_color_space.rs`. The Firefox/WebGL2
+goldens confirm no regression but cannot discriminate the fix, since their
+pre-fix baselines still match — proving that backend was never on the sRGB
+path.
+
+**Release-phase decisions pending** (see `docs/MODERN_ENGINE_PLAN.md`):
+the menu-music volume curve (the recovered MMAPI level 80 is currently
+mapped linearly; JSR-135 leaves the curve to the device and the corpus
+carries no evidence of the N70's), the placeholder synth's timbre, glyph
+coverage for the Belarusian and Ukrainian drafts, and native review of
+those drafts' 12 flagged messages.
 
 **Layer 2.5 is closed (2026-08-13): the canonical tree matches the
 bytecode's numeric shape.** Naming completeness and literal accounting do
