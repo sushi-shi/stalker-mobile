@@ -10,15 +10,23 @@ export function loadCatalog(): CatalogV1 {
   return catalog;
 }
 
+function compareText(left: string, right: string): number {
+  const folded = left.toLocaleLowerCase("en").localeCompare(right.toLocaleLowerCase("en"), "en");
+  return folded || left.localeCompare(right, "en");
+}
+
 /**
  * Case-insensitive natural order, repeating the exporter's `compare_natural`.
  *
  * `numeric` is what keeps the recovered `l0`…`l16` levels in map order: without
  * it the collator reads the names as text and lists `l1, l10, …, l16, l2`.
+ *
+ * Only listings use this. Picking *which* basename names a payload stays on
+ * `compareText`, because that choice is an identity the version families group
+ * by rather than a presentation order.
  */
-const collate: Intl.CollatorOptions = { numeric: true };
-
-function compareText(left: string, right: string): number {
+function compareNatural(left: string, right: string): number {
+  const collate: Intl.CollatorOptions = { numeric: true };
   const folded = left
     .toLocaleLowerCase("en")
     .localeCompare(right.toLocaleLowerCase("en"), "en", collate);
@@ -162,7 +170,7 @@ export function modelFamilies(resources: ResourceRecord[]): ModelFamily[] {
 /** Canonical website order: resource type, human-visible filename, then hash. */
 export function compareResources(left: ResourceRecord, right: ResourceRecord): number {
   return compareText(left.kind, right.kind)
-    || compareText(displayName(left), displayName(right))
+    || compareNatural(displayName(left), displayName(right))
     || left.sha256.localeCompare(right.sha256, "en");
 }
 

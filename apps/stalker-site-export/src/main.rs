@@ -1194,14 +1194,24 @@ fn compare_natural(left: &str, right: &str) -> Ordering {
     (left.len() - left_at).cmp(&(right.len() - right_at))
 }
 
+/// The name a payload is shown under, picked from the basenames its
+/// occurrences use.
+///
+/// This is an identity decision, not a presentation one: `resourceVersionKey`
+/// groups byte-distinct payloads by it. Twelve payloads are packaged under two
+/// unrelated slot names in different builds (`i2.png` in one, `i10.png` in
+/// another), so the tie-break here deliberately stays plain byte order --
+/// natural order would rename them and regroup their families. Ordering the
+/// listing is [`sort_resources`]'s job.
 fn resource_display_name(resource: &ResourceRecord) -> String {
     resource
         .occurrences
         .iter()
         .filter_map(|occurrence| occurrence.path.rsplit('/').find(|part| !part.is_empty()))
         .min_by(|left, right| {
-            compare_natural(&left.to_ascii_lowercase(), &right.to_ascii_lowercase())
-                .then_with(|| compare_natural(left, right))
+            left.to_ascii_lowercase()
+                .cmp(&right.to_ascii_lowercase())
+                .then_with(|| left.cmp(right))
         })
         .unwrap_or(&resource.sha256[..resource.sha256.len().min(12)])
         .to_owned()
@@ -3197,6 +3207,24 @@ mod tests {
         assert_eq!(order[1], "l1");
         assert_eq!(order[2], "l2");
         assert_eq!(order[10], "l10");
+    }
+
+    #[test]
+    fn a_payload_packaged_under_two_slot_names_keeps_its_byte_order_name() {
+        // Twelve `i<slot>.png` payloads ship under two unrelated slot names,
+        // one per build. Which name a payload is *known* by is an identity the
+        // version families group on, so it stays in byte order even though the
+        // listing around it is now ordered naturally.
+        let mut record = resource("image/png", "i10.png", "01");
+        record.occurrences.push(OccurrenceRecord {
+            build_id: 1,
+            archive: "other.jar".to_owned(),
+            lineage: "fixture".to_owned(),
+            path: "i2.png".to_owned(),
+            compressed_size: 0,
+            crc32: 0,
+        });
+        assert_eq!(resource_display_name(&record), "i10.png");
     }
 
     #[test]
