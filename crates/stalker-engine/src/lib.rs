@@ -1514,6 +1514,34 @@ pub struct InspectionSection {
     pub index: usize,
     pub default_camera: InspectionCamera,
     pub viewpoints: BTreeMap<usize, InspectionCamera>,
+    /// The recovered camera a visitor entering this room *without* coming
+    /// through a portal lands on: a room picked from a selector, or named by a
+    /// URL that carries no viewpoint of its own.
+    ///
+    /// The game has no such entry -- it only ever arrives through a
+    /// connection, at that connection's destination viewpoint -- so the choice
+    /// is a museum one, and the honest options are all recovered cameras. This
+    /// is the level's initial viewpoint for the level's initial room, and each
+    /// other room's first recovered viewpoint. `None` only where a room
+    /// recovered no viewpoints at all, and there
+    /// [`InspectionRuntime::enter_section`] falls back to framing its bounds.
+    pub entry_viewpoint: Option<usize>,
+}
+
+impl InspectionSection {
+    /// Fills in [`InspectionSection::entry_viewpoint`] from the recovered
+    /// data, and is the only place that rule is written down.
+    ///
+    /// `level_initial_viewpoint` is the level header's initial viewpoint, and
+    /// is passed only for the level's initial room; every other room takes its
+    /// own first recovered viewpoint. A room that recovered no viewpoints
+    /// keeps `None`.
+    pub fn with_recovered_entry(mut self, level_initial_viewpoint: Option<usize>) -> Self {
+        self.entry_viewpoint = level_initial_viewpoint
+            .filter(|viewpoint| self.viewpoints.contains_key(viewpoint))
+            .or_else(|| self.viewpoints.keys().copied().next());
+        self
+    }
 }
 
 /// Shared mutable state for every level-inspection host.
@@ -1561,8 +1589,34 @@ impl InspectionRuntime {
         Ok(runtime)
     }
 
-    pub fn enter_section(&mut self, section_index: usize) -> Result<(), InspectionRuntimeError> {
-        self.select_section(section_index, true)
+    /// Enters a room the way a visitor picks one: at its recovered entry
+    /// viewpoint, falling back to framing its bounds only where the room
+    /// recovered no viewpoint at all. Returns the viewpoint entered, so the
+    /// caller can put it in a URL and get the same camera back.
+    ///
+    /// This is what makes arriving by selector and arriving by link the same
+    /// arrival. They used to differ: a selector called `select_section` and
+    /// framed the room's bounding box -- a camera the game never had -- while
+    /// a link entered the recovered pose.
+    pub fn enter_section(
+        &mut self,
+        section_index: usize,
+    ) -> Result<Option<usize>, InspectionRuntimeError> {
+        let entry = self
+            .sections
+            .get(&section_index)
+            .ok_or(InspectionRuntimeError::MissingSection(section_index))?
+            .entry_viewpoint;
+        match entry {
+            Some(viewpoint) => {
+                self.enter_viewpoint(section_index, viewpoint)?;
+                Ok(Some(viewpoint))
+            }
+            None => {
+                self.select_section(section_index, true)?;
+                Ok(None)
+            }
+        }
     }
 
     pub fn select_section(
@@ -1735,8 +1789,15 @@ impl InspectionSession {
         &self.world
     }
 
-    pub fn enter_section(&mut self, section_index: usize) -> Result<(), EngineError> {
-        self.select_section(section_index, true)
+    /// Enters a room at its recovered entry viewpoint, framing its bounds only
+    /// where it recovered none; returns the viewpoint entered.
+    pub fn enter_section(&mut self, section_index: usize) -> Result<Option<usize>, EngineError> {
+        self.runtime
+            .enter_section(section_index)
+            .map_err(|_| EngineError::MissingSection {
+                level: self.world.level_id().clone(),
+                section: section_index,
+            })
     }
 
     pub fn select_section(
@@ -1971,7 +2032,9 @@ mod tests {
                 index: 7,
                 default_camera,
                 viewpoints: BTreeMap::from([(3, viewpoint_camera)]),
-            }],
+                entry_viewpoint: None,
+            }
+            .with_recovered_entry(Some(3))],
             7,
             Some(3),
         )
@@ -1984,9 +2047,11 @@ mod tests {
         runtime.advance_animation(-10.0);
         assert_eq!(runtime.animation_time_milliseconds(), 250.0);
 
-        runtime.enter_section(7).unwrap();
-        assert_eq!(runtime.viewpoint_index(), None);
-        assert_eq!(runtime.camera(), default_camera);
+        // Picking the room by hand lands on its recovered entry viewpoint, not
+        // on the framing default -- the same camera a link to it gives.
+        assert_eq!(runtime.enter_section(7).unwrap(), Some(3));
+        assert_eq!(runtime.viewpoint_index(), Some(3));
+        assert_eq!(runtime.camera(), viewpoint_camera);
 
         let moved_camera = InspectionCamera {
             position: [8.0, 9.0, 10.0],
@@ -1997,5 +2062,54 @@ mod tests {
         runtime.set_free_camera(moved_camera);
         assert_eq!(runtime.camera(), moved_camera);
         assert_eq!(runtime.viewpoint_index(), None);
+        // Leaving and picking the room again returns the recovered camera.
+        assert_eq!(runtime.enter_section(7).unwrap(), Some(3));
+        assert_eq!(runtime.camera(), viewpoint_camera);
+    }
+
+    /// The recovered entry rule, and the one case that still frames bounds.
+    #[test]
+    fn a_room_without_a_recovered_viewpoint_falls_back_to_its_bounds() {
+        let camera = |x: f32| InspectionCamera {
+            position: [x, 0.0, 0.0],
+            yaw_degrees: 0.0,
+            pitch_degrees: 0.0,
+            free_flight: false,
+        };
+        let section =
+            |index: usize, viewpoints: BTreeMap<usize, InspectionCamera>| InspectionSection {
+                index,
+                default_camera: camera(-1.0),
+                viewpoints,
+                entry_viewpoint: None,
+            };
+        // The level's initial room takes the level's initial viewpoint even
+        // when it is not that room's lowest.
+        let initial = section(0, BTreeMap::from([(0, camera(1.0)), (1, camera(2.0))]))
+            .with_recovered_entry(Some(1));
+        assert_eq!(initial.entry_viewpoint, Some(1));
+        // Every other room takes its own first recovered viewpoint.
+        let ordinary = section(1, BTreeMap::from([(2, camera(3.0)), (1, camera(4.0))]))
+            .with_recovered_entry(None);
+        assert_eq!(ordinary.entry_viewpoint, Some(1));
+        // A level header naming a viewpoint this room does not have cannot
+        // invent one; the room's own first viewpoint wins.
+        let mismatched =
+            section(2, BTreeMap::from([(5, camera(5.0))])).with_recovered_entry(Some(9));
+        assert_eq!(mismatched.entry_viewpoint, Some(5));
+        // ...and a room with no recovered viewpoint keeps none.
+        let viewpointless = section(3, BTreeMap::new()).with_recovered_entry(Some(0));
+        assert_eq!(viewpointless.entry_viewpoint, None);
+
+        let mut runtime =
+            InspectionRuntime::new([initial, ordinary, mismatched, viewpointless], 0, None)
+                .unwrap();
+        assert_eq!(runtime.enter_section(1).unwrap(), Some(1));
+        assert_eq!(runtime.camera(), camera(4.0));
+        // The only bounds-framing case left: no recovered viewpoint to enter.
+        assert_eq!(runtime.enter_section(3).unwrap(), None);
+        assert_eq!(runtime.viewpoint_index(), None);
+        assert_eq!(runtime.camera(), camera(-1.0));
+        assert!(runtime.enter_section(9).is_err());
     }
 }

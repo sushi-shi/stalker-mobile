@@ -536,7 +536,13 @@ pub fn level_inspection_sections(
                         )
                     })
                     .collect::<BTreeMap<_, _>>(),
+                entry_viewpoint: None,
             }
+            .with_recovered_entry(
+                (manifest.initial_section_index == Some(section.index))
+                    .then_some(manifest.initial_viewpoint_index)
+                    .flatten(),
+            )
         })
         .collect()
 }

@@ -23,8 +23,9 @@ use stalker_engine::{InspectionCamera, InspectionRuntime, ENEMY_MOVEMENT_CYCLE_M
 /// cannot drift apart. What stays here is museum-specific: the canvas
 /// surface, browser texture upload, and the DOM event wiring.
 use stalker_gpu::{
-    active_lights, scoped_background_color, scoped_primitive_visible_at, CameraUniform, CameraView,
-    Draw, FrameScope, GpuModel, MaterialUniform, RenderScope, SectionLightCameras,
+    active_lights, scoped_background_color, scoped_primitive_visible_at, sky_section_slot,
+    CameraUniform, CameraView, Draw, FrameScope, GpuModel, MaterialUniform, RenderScope,
+    SectionLightCameras,
 };
 use stalker_present::driver::GamePresenter;
 use stalker_present::{
@@ -264,15 +265,15 @@ impl InspectionState {
         self.0.camera()
     }
 
-    fn select_section(&mut self, section: usize, reset_camera: bool) -> Result<(), JsValue> {
-        self.0
-            .select_section(section, reset_camera)
-            .map_err(|error| JsValue::from_str(&error.to_string()))
-    }
-
     fn enter_viewpoint(&mut self, section: usize, viewpoint: usize) -> Result<(), JsValue> {
         self.0
             .enter_viewpoint(section, viewpoint)
+            .map_err(|error| JsValue::from_str(&error.to_string()))
+    }
+
+    fn enter_section(&mut self, section: usize) -> Result<Option<usize>, JsValue> {
+        self.0
+            .enter_section(section)
             .map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
@@ -1326,14 +1327,18 @@ impl Viewer {
         self.app.borrow().sky_visible
     }
 
-    /// Selects an already-uploaded level section. Geometry, textures, viewer
-    /// controls, and animation state stay resident; `reset_camera` only frames
-    /// the destination room when requested by navigation UI.
-    pub fn set_level_section(
-        &self,
-        section_index: usize,
-        reset_camera: bool,
-    ) -> Result<(), JsValue> {
+    /// Enters a resident section the way a visitor picks one out of a list or
+    /// names one in a URL: at that room's recovered entry viewpoint.
+    ///
+    /// Returns the viewpoint entered so the caller can put it in the URL and
+    /// get this exact camera back. `undefined` means the room recovered no
+    /// viewpoint at all and its bounds were framed instead -- the only
+    /// remaining case where the museum shows a camera the game never had.
+    ///
+    /// Picking a room used to call `set_level_section(index, true)` and frame
+    /// its bounding box, so choosing a room by hand and arriving at the same
+    /// room by link gave two different cameras for the same room.
+    pub fn enter_level_section(&self, section_index: usize) -> Result<Option<usize>, JsValue> {
         let mut app = self.app.borrow_mut();
         let section = app
             .level_partitions
@@ -1348,20 +1353,20 @@ impl Viewer {
             .ok_or_else(|| {
                 JsValue::from_str(&format!("level section {section_index} is absent"))
             })?;
-        app.inspection_state
+        let entered = app
+            .inspection_state
             .as_mut()
             .ok_or_else(|| JsValue::from_str("viewer is not a level scene"))?
-            .select_section(section_index, reset_camera)?;
+            .enter_section(section_index)?;
+        let pose = app
+            .inspection_state
+            .as_ref()
+            .expect("section entry proved inspection state exists")
+            .camera();
         app.bounds = section.bounds;
-        if reset_camera {
-            let mode = app.camera.mode;
-            app.camera.reset(section.bounds);
-            app.camera.mode = mode;
-        } else {
-            app.camera.radius = section.bounds.radius.max(0.0001);
-        }
+        app.camera.apply_inspection_pose(section.bounds, pose);
         app.sync_inspection_camera();
-        Ok(())
+        Ok(entered)
     }
 
     /// Enters a resident section at the exact camera position and initial yaw

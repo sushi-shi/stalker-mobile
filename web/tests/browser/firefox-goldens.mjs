@@ -656,17 +656,41 @@ async function main() {
       || !cameraPositionMatches
       || !cameraYawMatches
     ) throw new Error(`room switch reloaded or lost viewer state: ${JSON.stringify(switchedRoom)}`);
+    // Picking a room out of the selector must land on that room's *recovered*
+    // entry viewpoint, not on a framing of its bounding box -- a camera the
+    // game never had. It must also drop the portal viewpoint it arrived with
+    // rather than keeping room 1's entry while showing room 0.
+    const sourceCamera = levelManifest.sections
+      .find((section) => section.index === 0)
+      ?.viewpoints.find((viewpoint) => viewpoint.index === 0)?.camera;
+    if (!sourceCamera) throw new Error("the two-room level lost section 0 viewpoint 0");
     const dropdownRoom = await webdriver("POST", `${session}/execute/sync`, {
-      script: "const selector=document.querySelector('[data-level-section]'); selector.value='0'; selector.dispatchEvent(new Event('change',{bubbles:true})); const stage=document.querySelector('[data-level-scene-stage]'),parameters=new URL(location.href).searchParams; return {same:window.__stalkerLevelViewer===window.__stalkerLevelViewerIdentity,section:window.__stalkerLevelViewer.level_section(),viewpoint:stage.dataset.activeLevelViewpoint??null,query:parameters.get('section'),queryViewpoint:parameters.get('viewpoint')};",
+      script: "const selector=document.querySelector('[data-level-section]'); selector.value='0'; selector.dispatchEvent(new Event('change',{bubbles:true})); const stage=document.querySelector('[data-level-scene-stage]'),parameters=new URL(location.href).searchParams; return {same:window.__stalkerLevelViewer===window.__stalkerLevelViewerIdentity,section:window.__stalkerLevelViewer.level_section(),viewpoint:stage.dataset.activeLevelViewpoint??null,query:parameters.get('section'),queryViewpoint:parameters.get('viewpoint'),href:location.href,camera:JSON.parse(window.__stalkerLevelViewer.camera_state_json())};",
       args: [],
     });
+    const sameCamera = (expected, actual) => expected.position
+      .every((value, index) => Math.abs(value - actual.position[index]) < 1e-5)
+      && Math.abs(expected.yaw_degrees * Math.PI / 180 - actual.yaw) < 1e-5;
     if (
       !dropdownRoom.same
       || dropdownRoom.section !== 0
-      || dropdownRoom.viewpoint !== null
+      || dropdownRoom.viewpoint !== "0"
       || dropdownRoom.query !== "0"
-      || dropdownRoom.queryViewpoint !== null
-    ) throw new Error(`generic room selection retained stale portal state: ${JSON.stringify(dropdownRoom)}`);
+      || dropdownRoom.queryViewpoint !== "0"
+      || !sameCamera(sourceCamera, dropdownRoom.camera)
+    ) throw new Error(`room selection did not enter the recovered viewpoint: ${JSON.stringify(dropdownRoom)}`);
+    // ...and the URL it wrote must reproduce that camera on a cold load, so
+    // arriving by selector and arriving by link are the same arrival.
+    await webdriver("POST", `${session}/url`, { url: dropdownRoom.href });
+    const reloadedRoom = await waitFor(async () => webdriver("POST", `${session}/execute/sync`, {
+      script: "const viewer=window.__stalkerLevelViewer,stage=document.querySelector('[data-level-scene-stage]'),loading=document.querySelector('[data-level-loading]'); if(loading?.textContent?.startsWith('viewer error:'))throw new Error(loading.textContent); if(stage?.dataset.viewerReady!=='true'||!viewer)return null; return {section:viewer.level_section(),viewpoint:stage.dataset.activeLevelViewpoint,camera:JSON.parse(viewer.camera_state_json())};",
+      args: [],
+    }), "the selector's own URL did not reload", 60_000);
+    if (
+      reloadedRoom.section !== 0
+      || reloadedRoom.viewpoint !== "0"
+      || !sameCamera(sourceCamera, reloadedRoom.camera)
+    ) throw new Error(`the selector's URL gave a different camera: ${JSON.stringify(reloadedRoom)}`);
     await webdriver("POST", `${session}/url`, {
       url: `http://127.0.0.1:${staticPort}/museum/${twoRoomLevel}/?objects=set-0&section=1&viewpoint=0&test=1`,
     });

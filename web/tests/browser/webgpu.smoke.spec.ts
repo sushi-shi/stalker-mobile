@@ -1041,7 +1041,10 @@ test("WebGPU whole-level scope on the public level page keeps flight seamless", 
     const viewer = (window as typeof window & { __stalkerLevelViewer?: any }).__stalkerLevelViewer;
     return { scope: viewer.render_scope(), skyVisible: viewer.sky_visible() };
   });
-  expect(scopeState).toEqual({ scope: "level", skyVisible: false });
+  // Whole-level scope keeps the recovered sky rather than suppressing it; the
+  // room-enclosing boxes are made non-occluding by residency instead, so only
+  // the sky of the room holding the camera is drawn.
+  expect(scopeState).toEqual({ scope: "level", skyVisible: true });
   const playerView = await captureViewer(page, "__stalkerLevelViewer", 320, 240);
   savePng(testInfo.outputPath("level-page-player-pose-level-scope.png"), playerView.png);
   expect(playerView.opaque).toBe(320 * 240);
@@ -1053,7 +1056,20 @@ test("WebGPU whole-level scope on the public level page keeps flight seamless", 
   await stage.locator('[data-level-camera="reset"]').click();
   const wholeLevel = await captureViewer(page, "__stalkerLevelViewer", 320, 240);
   savePng(testInfo.outputPath("level-page-whole-level.png"), wholeLevel.png);
-  expect(wholeLevel.backgroundColor).toBe(0);
+  // The recovered background, read from the level's own manifest rather than
+  // hard-coded: `configureSublevelEnvironment` disables the M3G colour clear
+  // and `fillWorldBackground` paints this colour across the viewport, in every
+  // scope. Whole-level scope used to answer black here regardless, which is
+  // how a sky-blue level came to be exhibited as a black void.
+  const recoveredBackground = await page.evaluate(async () => {
+    const exhibit = document.querySelector<HTMLElement>("[data-level-exhibit]");
+    const sets = JSON.parse(exhibit?.dataset.placementSets || "[]");
+    const manifest = await (await fetch(sets[0].placement_url)).json();
+    return manifest.sections.map((section: any) => section.background_color);
+  });
+  expect(new Set(recoveredBackground).size).toBe(1);
+  expect(recoveredBackground[0]).not.toBe(0);
+  expect(wholeLevel.backgroundColor).toBe(recoveredBackground[0]);
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   expect(await stage.getAttribute("data-render-scope")).toBe("section");

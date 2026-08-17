@@ -60,7 +60,13 @@ impl LevelWorld {
                         free_flight: true,
                     },
                     viewpoints,
+                    entry_viewpoint: None,
                 }
+                .with_recovered_entry(
+                    (index == initial_section_index)
+                        .then_some(map.initial_viewpoint_index)
+                        .flatten(),
+                )
             })
             .collect();
         Ok(Self {

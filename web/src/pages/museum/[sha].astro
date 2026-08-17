@@ -821,18 +821,27 @@ const playbackSpeeds = [
           else url.searchParams.delete("viewpoint");
           history.replaceState(null, "", url);
         };
+        // A portal route names the viewpoint it leads to. Picking a room from
+        // the selector, or naming one in a URL that carries no viewpoint,
+        // names none -- and then the room is entered at its own *recovered*
+        // entry viewpoint rather than at a framing of its bounding box, which
+        // is a camera the game never had. `enter_level_section` owns that rule
+        // and reports the viewpoint it entered, so the URL below describes the
+        // camera exactly and a reload reproduces it.
         const switchSection = (sectionIndex, viewpointIndex = null) => {
+          let entered = viewpointIndex;
           if (Number.isInteger(viewpointIndex)) viewer.enter_level_viewpoint(sectionIndex, viewpointIndex);
-          else viewer.set_level_section(sectionIndex, true);
+          else entered = viewer.enter_level_section(sectionIndex) ?? null;
           sectionSelector.value = String(sectionIndex);
-          updateSectionUrl(sectionIndex, viewpointIndex);
+          updateSectionUrl(sectionIndex, entered);
           renderRoomLinks(sectionIndex);
           sceneStage.dataset.activeLevelSection = String(sectionIndex);
-          if (Number.isInteger(viewpointIndex)) sceneStage.dataset.activeLevelViewpoint = String(viewpointIndex);
+          if (Number.isInteger(entered)) sceneStage.dataset.activeLevelViewpoint = String(entered);
           else delete sceneStage.dataset.activeLevelViewpoint;
           sceneStage.dispatchEvent(new CustomEvent("stalker-level-section-change", {
-            detail: { sectionIndex, viewpointIndex },
+            detail: { sectionIndex, viewpointIndex: entered },
           }));
+          return entered;
         };
         const renderRoomLinks = (sectionIndex) => {
           if (!roomLinks) return;
@@ -857,7 +866,12 @@ const playbackSpeeds = [
           }));
         };
         sectionSelector.addEventListener("change", () => switchSection(Number(sectionSelector.value)));
-        if (selectedViewpoint !== null) viewer.enter_level_viewpoint(selectedSection, selectedViewpoint);
+        // The initial arrival takes the same route as a selector arrival, so
+        // `?section=N` and picking room N out of the list are the same camera
+        // by construction rather than by two rules agreeing.
+        const enteredViewpoint = selectedViewpoint !== null
+          ? (viewer.enter_level_viewpoint(selectedSection, selectedViewpoint), selectedViewpoint)
+          : (viewer.enter_level_section(selectedSection) ?? null);
         let restoredCamera = false;
         try {
           const cameraState = sessionStorage.getItem(levelCameraStateKey);
@@ -872,7 +886,13 @@ const playbackSpeeds = [
         if (!restoredCamera) viewer.set_camera_mode("fly");
         renderRoomLinks(selectedSection);
         sceneStage.dataset.activeLevelSection = String(selectedSection);
-        if (selectedViewpoint !== null) sceneStage.dataset.activeLevelViewpoint = String(selectedViewpoint);
+        // Only while the camera really is the recovered one: a build switch
+        // restores the visitor's own pose, which is not a viewpoint and must
+        // not be labelled or linked as one.
+        if (Number.isInteger(enteredViewpoint) && !restoredCamera) {
+          sceneStage.dataset.activeLevelViewpoint = String(enteredViewpoint);
+          updateSectionUrl(selectedSection, enteredViewpoint);
+        }
         sceneStage.dataset.viewerReady = "true";
         if (new URL(window.location.href).searchParams.get("test") === "1") {
           window.__stalkerLevelViewer = viewer;
