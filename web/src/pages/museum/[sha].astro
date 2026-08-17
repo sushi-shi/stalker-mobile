@@ -16,10 +16,33 @@ export function getStaticPaths() {
   const exhibitsByBuild = new Map(catalog.builds.map((build) => [build.archive, exhibits.filter((exhibit) =>
     exhibit.occurrences.some((occurrence) => occurrence.archive === build.archive),
   )]));
+  // Every recovered level, in map order (`l0`..`l16` unpadded, so a plain text
+  // sort would read l1, l10, .., l2). Two byte-distinct payloads survive per
+  // level, so each entry also records which archive ships which payload.
+  const levels = exhibits.filter((exhibit) => exhibit.kind === "custom/level");
+  const levelNames = [...new Set(levels.map(displayName))]
+    .sort((left, right) => Number(left.slice(1)) - Number(right.slice(1)));
   return exhibits.map((resource, index) => ({
     params: { sha: resource.sha256 },
     props: {
       resource,
+      levelNavigation: resource.kind === "custom/level"
+        ? levelNames.map((name) => {
+          const payloads = levels.filter((level) => displayName(level) === name);
+          const archives = new Set(resourceArchives(resource));
+          // Without a build lens, follow the payload that shares a build with
+          // the level being viewed rather than an arbitrary one, so stepping
+          // through the campaign stays inside one edition of the game.
+          const preferred = payloads.find((payload) =>
+            resourceArchives(payload).some((archive) => archives.has(archive))) ?? payloads[0];
+          return {
+            name,
+            sha: preferred.sha256,
+            byArchive: Object.fromEntries(payloads.flatMap((payload) =>
+              resourceArchives(payload).map((archive) => [archive, payload.sha256]))),
+          };
+        })
+        : [],
       resourceVersions: versionsByFamily.get(resourceVersionKey(resource)) ?? [resource],
       buildNavigation: catalog.builds.flatMap((build) => {
         const buildExhibits = exhibitsByBuild.get(build.archive) ?? [];
@@ -39,8 +62,9 @@ export function getStaticPaths() {
   }));
 }
 interface BuildNavigation { archive: string; target: string; previous: string; next: string }
-interface Props { resource: ResourceRecord; resourceVersions: ResourceRecord[]; buildNavigation: BuildNavigation[]; previous: ResourceRecord; next: ResourceRecord }
-const { resource, resourceVersions, buildNavigation, previous, next } = Astro.props as Props;
+interface LevelNavigation { name: string; sha: string; byArchive: Record<string, string> }
+interface Props { resource: ResourceRecord; resourceVersions: ResourceRecord[]; buildNavigation: BuildNavigation[]; levelNavigation: LevelNavigation[]; previous: ResourceRecord; next: ResourceRecord }
+const { resource, resourceVersions, buildNavigation, levelNavigation, previous, next } = Astro.props as Props;
 const base = import.meta.env.BASE_URL;
 const name = displayName(resource);
 const versionFamily = resourceVersionKey(resource);
@@ -208,7 +232,7 @@ const playbackSpeeds = [
       {resource.kind.startsWith("image/") && preview ? (
         <TextureViewer src={preview} alt={`Texture ${name}`} naturalWidth={resource.width} naturalHeight={resource.height} spriteAnimation={resource.sprite_animation} playbackSpeeds={playbackSpeeds} />
       ) : level && placementSets.length ? (
-          <div class="level-exhibit" data-level-exhibit data-version-family={versionFamily} data-placement-sets={JSON.stringify(placementSets)} data-wasm={`${base}wasm/stalker-web/stalker_web.js`} data-base={base}>
+          <div class="level-exhibit" data-level-exhibit data-level-name={resource.occurrences[0]?.path ?? ""} data-version-family={versionFamily} data-placement-sets={JSON.stringify(placementSets)} data-wasm={`${base}wasm/stalker-web/stalker_web.js`} data-base={base}>
             <div class="rust-viewer" data-level-scene-stage>
               <canvas aria-label={`Assembled 3D level viewer for ${name}`}></canvas>
               <div class="viewer-loading" data-level-loading>selecting exact room assets…</div>
@@ -236,6 +260,14 @@ const playbackSpeeds = [
                   build
                   <select data-level-set aria-label="Build resource variant">
                     {placementSets.map((set) => <option value={set.id}>{set.archives[0]}{set.archives.length > 1 ? ` +${set.archives.length - 1}` : ""}</option>)}
+                  </select>
+                </label>
+                <label class="texture-set-control">
+                  level
+                  <select data-level-select data-level-navigation={JSON.stringify(levelNavigation)} aria-label="Level">
+                    {levelNavigation.map((entry) => (
+                      <option value={entry.name} selected={entry.name === name}>{entry.name}</option>
+                    ))}
                   </select>
                 </label>
                 <label class="texture-set-control">
@@ -643,6 +675,25 @@ const playbackSpeeds = [
   }
 
   const levelExhibit = document.querySelector("[data-level-exhibit]");
+  // The level selector is navigation, not exhibit state: each level is its own
+  // payload and its own page. It keeps the build lens and drops the coordinates
+  // of the level being left, which name rooms that do not exist in the next one.
+  {
+    const levelSelector = document.querySelector("[data-level-select]");
+    if (levelSelector) {
+      const levelNavigation = JSON.parse(levelSelector.dataset.levelNavigation || "[]");
+      levelSelector.addEventListener("change", () => {
+        const entry = levelNavigation.find((candidate) => candidate.name === levelSelector.value);
+        if (!entry) return;
+        const current = new URL(window.location.href);
+        const requestedBuild = current.searchParams.get("build");
+        const target = (requestedBuild && entry.byArchive[requestedBuild]) || entry.sha;
+        const url = new URL(`museum/${target}/`, new URL(document.documentElement.dataset.base || "/", window.location.origin));
+        if (requestedBuild) url.searchParams.set("build", requestedBuild);
+        window.location.href = url.href;
+      });
+    }
+  }
   if (levelExhibit) {
     const sceneStage = levelExhibit.querySelector("[data-level-scene-stage]");
     const canvas = sceneStage.querySelector("canvas");
@@ -685,10 +736,13 @@ const playbackSpeeds = [
         const manifestResponse = await fetchLevelAsset(selectedSet.placement_url, "placement manifest");
         const manifestBuffer = await manifestResponse.arrayBuffer();
         const manifest = JSON.parse(new TextDecoder().decode(manifestBuffer));
+        // Sections are named the way the project refers to them: level index
+        // then section index, both 0-based, as in `l0s0` and `l0s1`.
+        const levelName = levelExhibit.dataset.levelName || "";
         sectionSelector.replaceChildren(...manifest.sections.map((section) => {
           const option = document.createElement("option");
           option.value = String(section.index);
-          option.textContent = `section ${section.index + 1}`;
+          option.textContent = `${levelName}s${section.index}`;
           return option;
         }));
         const requestedSectionValue = parameters.get("section");

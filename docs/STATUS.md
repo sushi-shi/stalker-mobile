@@ -2241,30 +2241,103 @@ Last updated: 2026-08-13
   predates the naming work above - reverting the constant change leaves the
   diff byte-identical - and the recipe is not wired into any gate, so it fails
   silently unless run by hand. Worth either closing or gating deliberately.
+- Mascot lighting is defined in code, not in data. `ag.java:59-63` builds
+  `new Light(new Vector3D(), 2000, 2500)` and then calls
+  `setAmbientIntensity(4000)`, which overwrites the constructor's 2500; the
+  direction is the zero vector, so the directional term contributes nothing.
+  The result is one white ambient at 4000/4096 = 0.977, applied to everything
+  through `Effect3D.setLight` at eight call sites. Mascot reads section-header
+  fields 5, 6 and 7 but uses only 7, the background colour, where the M3G
+  builds construct their light from 5 and 6. The lineage's uniform flatness is
+  therefore faithful, and any attempt to derive a Mascot light from the level
+  data is reconstructing something the original never read.
+- Exactly one light per section animates, and the selector is a bit mask, not
+  a modulo: the recovered condition tests `simulationTimeMillis & 1000`. The
+  distinction matters because a modulo would cycle through the section's
+  lights while the mask toggles a single one.
+- Enemy skins are chosen by a tier keyed on the level path, and the same tier
+  governs type-4 interactive characters, which take their skin from the level
+  object registry. Only eight of the twenty M3G builds package all four
+  `p*.png` faction textures; the other twelve ship `pstalker.png` alone. In
+  those single-skin builds the bytecode does not tolerate the missing files,
+  it substitutes: `applyInteractiveCharacterTexture` binds the literal
+  `"pstalker.png"` and `loadInteractiveCharacterModel` no longer receives an
+  object id, the same rewrite that flattened the enemy variant table into one
+  constant. The registry itself is byte-identical across the lineage
+  (`sha256:a827b319...`), so it still names `pbandit`/`pkiller`/`psoldier` for
+  objects a single-skin build cannot draw.
+- The shipped menu music is scored for koto (GM 107 on two channels), synth
+  strings and string ensemble (51, 49), synth bass (38), two flutes (73),
+  muted and overdriven guitar (29, 30) and a drum kit, at 70 bpm across 11
+  tracks and 696 notes, with a maximum polyphony of 4. The overdriven guitar
+  alone carries 256 of those notes, which is why rendering it as a naive
+  square wave dominated the result.
+- `levels/l0` is two disjoint rooms in one coordinate space: `l0s0` spans
+  x[-20,30] with 17 placements and no enemies, `l0s1` spans x[220,270] with
+  12 placements and exactly two, both at y[0,30] and z[-10,20]. `l0s0`'s
+  viewpoint 1 connects to `l0s1`'s viewpoint 0 and back again, and the
+  arrival viewpoint clamps yaw to a 44/51-degree window. Both sections declare
+  the same background colour, `0x4A749F`.
+- No level in the corpus gives its sections different background colours,
+  which is what makes a single clear colour well defined when the museum draws
+  a whole level at once. A corpus test reads this from the archive rather than
+  asserting it from memory.
+- Sections are laid out as a disjoint map rather than stacked on one origin.
+  On the nine-section level none of the 36 section pairs overlap in the
+  ground plane, and the sections that share an x range are separated in z.
+  Sky meshes are not universal: the eleven-section level places exactly one,
+  so most of its sections are interiors that show only the background colour.
+- A JavaScript exception raised inside a wasm import traps the module where it
+  stands and unwinds **no Rust destructor**, so any `RefCell` guard the frame
+  was holding stays taken for the life of the page. That turned one missing
+  browser API into a dead session: `navigator.vibrate` is undefined on desktop
+  Firefox and Safari rather than merely ineffective, `web_sys`' shim calls it
+  bare, and the recovered `applyDamage` asks for a pulse on every hit the
+  player takes. `l0s1` holds the campaign's first enemies, so the first bandit
+  shot ended the page: the animation-frame loop was never rescheduled and every
+  later entry point panicked with `RefCell already mutably borrowed`. Chromium
+  hid it by exposing `vibrate` as a no-op, and the transliteration never goes
+  near a browser. Two rules follow: reach optional browser APIs through
+  reflection so a missing or throwing method is a refusal rather than a trap,
+  and never hold a borrow across a host call.
+- Audio can be oracle-compared for its decisions and not for its sound. The
+  menu-audio oracle drives the transliteration and the modern chrome through
+  boot, into the settings screen and back, and asserts they produce the same
+  MMAPI decisions -- same track, same starts, same stop-and-rewind pairs, same
+  volume level. Timbre is not comparable at all: the transliteration renders
+  MIDI by spawning `timidity`, whose output belongs to the installed patch set
+  rather than to the game, so a PCM comparison would fail on a different
+  soundfont and pass on a wrong melody.
 
 ## Next
 
-**The Firefox/WebGL2 golden gate has been passing vacuously and its
-baselines are stale.** `magick compare -metric AE` reports scientific
-notation for large counts, and the harness parsed it with `parseInt`, so
-`3.5848e+09` became `3` and cleared a 626-pixel budget. Every
-"goldens byte-identical" result recorded in this document before
-2026-08-16 should be read as unverified. With the comparator fixed to
-`parseFloat`, all five goldens fail — because the baselines predate the
-sRGB double-encode fix of 2026-08-13: the background pixel reads
-`srgba(22,29,22)` in the baseline against `srgba(2,3,2)` now, which is
-that defect's exact signature, and the baseline image still renders a
-pre-normalization archive name in its build dropdown. Independent
-evidence that the current render is the correct one: the CPU reference
-snapshots pass 7/7, the WebGPU tests assert byte-identical GPU-vs-CPU
-composites, and the native l0 frame was checked against the recovered
-game's own emulator output. The baselines therefore need a reviewed
-regeneration rather than a blind `--update`. A second defect remains
-even with the parse fixed: `AE` should be bounded by the pixel count
-(625,100 here) but returns roughly 5,700 times that, so the
-0.1%-of-pixels budget is being compared against a differently scaled
-quantity and means nothing until the metric or the budget is defined
-against what the tool actually returns.
+**The Firefox/WebGL2 golden gate is repaired (2026-08-16) and every
+"goldens byte-identical" claim recorded here before that date should be
+read as unverified.** It had been passing vacuously twice over.
+`magick compare -metric AE` reports scientific notation for large counts
+and the harness parsed it with `parseInt`, so `3.5848e+09` became `3` and
+cleared a 626-pixel budget. Fixing the parse exposed the deeper defect:
+`AE` does not return a pixel count at all — it returned roughly 5,700
+times the image's 625,100 pixels, so no budget expressed in pixels could
+ever have meant anything. The comparator now constructs the count itself
+from a threshold mask, the tolerance is exactly zero, and the gate has
+been shown to fail on a one-pixel perturbation before being trusted. The
+baselines were regenerated under review rather than blindly: they
+predated the 2026-08-13 sRGB double-encode fix, whose signature is
+visible in them as `srgba(22,29,22)` where the current render gives
+`srgba(2,3,2)`, and they still showed pre-normalization archive names in
+the build dropdown. Independent evidence that the current render is the
+correct one: the CPU reference snapshots pass, the WebGPU tests assert
+byte-identical GPU-versus-CPU composites, and the native l0 frame was
+checked against the recovered game's own emulator output.
+
+**A third vacuous gate turned up on 2026-08-17**, which is now the
+running count. A native test asserted that whole-level scope draws the
+neighbouring rooms a section frame culls; with the sky hidden in both
+scopes the two captures differed by 0 of 585,728 bytes, so it had been
+measuring sky visibility under a neighbouring-room name. The standing
+rule holds: perturb the input and watch a gate go red before believing
+any result it reports.
 
 **The 23 museum visual views have no committed baselines.** Only three
 `chromium-webgl2-swiftshader` PNGs are tracked under
@@ -2286,9 +2359,47 @@ path.
 **Release-phase decisions pending** (see `docs/MODERN_ENGINE_PLAN.md`):
 the menu-music volume curve (the recovered MMAPI level 80 is currently
 mapped linearly; JSR-135 leaves the curve to the device and the corpus
-carries no evidence of the N70's), the placeholder synth's timbre, glyph
-coverage for the Belarusian and Ukrainian drafts, and native review of
-those drafts' 12 flagged messages.
+carries no evidence of the N70's), glyph coverage for the Belarusian and
+Ukrainian drafts and for the Polish locale now being added, and native
+review of the drafts' 12 flagged messages.
+
+**The synth's timbre is no longer a placeholder (2026-08-17).** The
+oscillators were naive square, sawtooth and triangle at 22.05 kHz, which
+put most of their harmonics above Nyquist to fold back as inharmonic
+aliasing — audible as the "corrupted" music a playtest reported. They are
+PolyBLEP-corrected now and render at 44.1 kHz, with an envelope per GM
+family so plucked and struck families decay instead of sustaining, and a
+GM drum map. Loudness targets RMS rather than peak: the track normalizes
+to 0.160 and rounds off the one full-ensemble transient with a soft knee,
+where peak normalization had scaled the whole song down six decibels to
+fit it. Measured RMS moved from 0.1897 to 0.1503, which is the other half
+of the same playtest complaint. The timbre is still an approximation of a
+device synthesizer no build carries, and it cannot be oracle-compared:
+the transliteration plays MIDI by spawning `timidity`, whose output is a
+property of the installed patch set rather than of the game.
+
+**Every engine event needs a live consumer, and one did not have one.**
+The recovered `World.expireTimedWorldMode` has two arms, `DEATH` and
+`ENDING`, both running `unloadGameplayAndReturnToMenu()`. The modern
+engine leaves unloading and screen ownership to the host and reports
+`GameEvent::GameOver` / `CampaignCompleted` instead — and nothing
+consumed either, so a dead player sat in `PlayMode::Death` forever,
+repainting the death screen and refusing every key. This is the loot
+freeze's class mirrored: an event with no consumer rather than a command
+with no producer. `chrome_coverage.rs` now gates both directions with an
+exhaustive match, so a new variant breaks the build.
+`GameEvent::EndingTriggered` remains unconsumed: the recovered ending
+sets `playerCount = 0` at Ghost's final node (`GameState.java:2638`), so
+a finished campaign should lose its continue row and currently does not.
+
+**A freeze on entering `l0s1` in the browser `/play/` page is open.**
+It happens immediately after the loading step, before any combat. The
+transliteration walks the same connection without freezing and the
+desktop build is unchecked, which points above the engine: a
+`GameSession` plus `PlayChrome` fuzz over all 17 levels, 40 seeds and
+6,000 frames found no panic and no hang, while the browser path adds the
+render bundle, image decodes, texture uploads and the resident level
+partitions, where a Rust panic traps wasm and stops the frame loop.
 
 **Layer 2.5 is closed (2026-08-13): the canonical tree matches the
 bytecode's numeric shape.** Naming completeness and literal accounting do

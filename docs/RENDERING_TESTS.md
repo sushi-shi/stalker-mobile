@@ -724,3 +724,55 @@ Both are worth reporting upstream.
 - `Transform.invert()` computes `determinant = 1.0f / det` and then tests
   `determinant == 0`, so a singular matrix yields infinities and NaNs instead of
   the `ArithmeticException` JSR-184 requires.
+
+## Whole-level scope: one sky, one background, chosen deliberately
+
+The game never has to decide which sky to draw. `World.loadSublevelRuntime`
+builds one sublevel at a time — `instantiateSublevelRuntime(currentSublevelId)`
+creates that section's scenery, enemies, interactives and props, and
+`releaseCurrentSublevelRuntime()` tears the previous one down at a connection,
+retaining only the model resources whose object ids recur so they need not
+reload. So the loaded world holds one section, with one sky and one background.
+
+The museum's whole-level scope holds every section of a level resident at once,
+which is the archival view the project wants and is not something the game can
+do. That forces two rules it never needed.
+
+**Sky.** Level scope draws the sky of the section whose recovered bounds contain
+the camera, and no sky at all from outside every section. The section the eye is
+in is
+the recovered stand-in for "the loaded sublevel". Outside every section is a
+vantage the fixed cameras never had, and a section-enclosing sky box there would
+hide the arrangement a visitor flew out to see. Overlapping sections resolve to the
+tightest one containing the eye, ties broken by slot, so a frame is never
+dependent on iteration order (`stalker_gpu::sky_section_slot`).
+`set_sky_visible(false)` remains the explicit override.
+
+**Background.** `World.configureSublevelEnvironment` installs a `Background`
+with `setColorClearEnable(false)` and keeps `SECTION_BACKGROUND_COLOR` in
+`World.backgroundColor`, which `World.fillWorldBackground` paints across the
+viewport through LCDUI before the 3D pass. A clear to that colour *is* that
+fill, so it applies in either scope. Whole-level scope can only paint one
+colour, and what makes that well defined is a corpus fact rather than an
+assumption: no level gives its sections different background colours.
+`crates/stalker-present/tests/level_background.rs` reads that from the archive
+and fails on a one-bit perturbation.
+
+A gate here was found asserting nothing. A native test claimed level scope draws
+the neighbouring sections a section frame culls; with the sky hidden in both scopes
+the two captures differed by 0 of 585,728 bytes, because nothing beyond `l0s0`
+reached that frustum. It was a sky-visibility assertion wearing a
+neighbouring-section name, and it is replaced by both halves of what actually
+holds: inside a section the two scopes agree, and from outside them they differ.
+
+## Inspection speed is a control, not a rate change
+
+Museum exhibits expose a playback-speed control (`?speed=`, wired the same way
+for 3D exhibits and for animated sprite sheets). It scales the clock the
+exhibit feeds its animation, so a visitor can slow a cycle down to look at it.
+The recovered rates remain the default and are what every gate asserts: enemy
+stance windows ramp over `ENEMY_MOVEMENT_CYCLE_MILLIS` = 2000, fire sprites run
+200 ms per frame on a 1000 ms loop, and exactly one light per section animates,
+selected by the recovered `simulationTimeMillis & 1000` bit mask rather than a
+modulo. A speed control must never be allowed to become the place where a wrong
+rate hides; the exhibits ship at 1.0 and the tests read the recovered numbers.

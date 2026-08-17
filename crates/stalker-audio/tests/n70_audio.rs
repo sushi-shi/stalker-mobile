@@ -123,20 +123,20 @@ fn every_surviving_builds_audio_blobs_parse() {
 
 /// The menu track does not clip at the recovered playback level.
 ///
-/// A playtest reported the menu music as too loud and "corrupted". The
-/// loudness is real -- level 80 maps to 0.8 linear here and the rendered
-/// track already peaks at 0.9 -- but distortion from clipping is not the
-/// cause: the renderer peak-limits to 0.9 and the recovered gain scales it
-/// down, so nothing reaches full scale. This pins that, so a later change to
-/// the gain mapping cannot introduce clipping unnoticed.
+/// A playtest reported the menu music as too loud and "corrupted". Neither
+/// complaint was about the recovered data. Clipping was never the cause --
+/// the renderer bounds its output below full scale and the recovered gain
+/// scales it further down -- and this pins that, so a later change to the
+/// gain mapping cannot introduce clipping unnoticed.
 ///
-/// What the same measurement does *not* rule out is the placeholder timbre.
-/// The voices are naive square/sawtooth/triangle oscillators with no band
-/// limiting, and the track's top note is 1397 Hz against an 11025 Hz
-/// Nyquist -- only seven harmonics fit below it, and a square's remaining
-/// harmonics fold back into the audible range as inharmonic aliasing. That
-/// is the documented approximation of a device synthesizer no build carries,
-/// not a defect in the recovered data.
+/// The "corrupted" half was the timbre, and it was real: the voices were
+/// naive square/sawtooth/triangle oscillators with no band limiting, rendered
+/// at 22.05 kHz. The track's top note is 1397 Hz against an 11025 Hz Nyquist,
+/// so only seven harmonics fit below it and a square's remaining harmonics
+/// folded back into the audible range as inharmonic aliasing. The oscillators
+/// are PolyBLEP-corrected now and the render rate is 44.1 kHz;
+/// `the_oscillators_are_band_limited` holds that. The timbre remains an
+/// approximation of a device synthesizer no build carries.
 #[test]
 fn the_menu_track_does_not_clip_at_the_recovered_level() {
     let jar = originals_dir().join("nokia-n70_ru.jar");
@@ -203,11 +203,18 @@ fn the_menu_track_holds_its_measured_loudness() {
         .sum::<f64>()
         / pcm.len() as f64)
         .sqrt();
-    // Measured on the recovered `0.mid` through the shipped placeholder
-    // synthesizer: 0.189721. The +/-5% band absorbs float summation order
-    // across targets while still failing any real timbre or level change.
+    // Measured on the recovered `0.mid` through the shipped synthesizer:
+    // 0.150340. The +/-5% band absorbs float summation order across targets
+    // while still failing any real timbre or level change.
+    //
+    // Re-measured when the band-limited voices replaced the naive ones, which
+    // is a reviewed change: the renderer now normalizes to a target RMS of
+    // 0.16 and rounds off the one full-ensemble transient with a soft knee
+    // rather than scaling the whole song down to fit it. The previous pin was
+    // 0.189721, so the track also plays about two decibels quieter, which was
+    // the other half of the playtest complaint.
     assert!(
-        (0.1802..=0.1992).contains(&rms),
+        (0.1428..=0.1579).contains(&rms),
         "menu track RMS drifted to {rms:.6} (pinned at 0.189721 +/-5%); \
          re-measure and update this bound only with the change reviewed"
     );
