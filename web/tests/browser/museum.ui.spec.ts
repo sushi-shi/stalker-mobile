@@ -373,7 +373,9 @@ test("a geometry-free M3G palette is presented as its light table", async ({ pag
   // The recovered pairings, as room sharing rather than as assertion: the
   // animated amber light shares every room it is placed in with the fire
   // sprite, and the acid-green light with the acid pool mesh.
-  await expect(cards.nth(1)).toContainText("animated colour, intensity");
+  // `toContainText` reads concatenated text content, and a `dt` runs straight
+  // into its `dd` there; the grid supplies the visual gap.
+  await expect(cards.nth(1)).toContainText(/animated\s*colour, intensity/);
   await expect(cards.nth(1)).toContainText("sfire1.png [10] 7/7");
   await expect(cards.nth(8)).toContainText("GreenAcid1_00.z1 [98] 9/9");
   await expect(page.locator(".museum-panel")).toContainText("155 placements across 91 sections in 17 levels");
