@@ -3,7 +3,7 @@
 
 use stalker_content::{ContentDatabase, LevelId};
 use stalker_engine::{
-    GameConfig, GameSession, InputCommand, InspectionSession, PlayMode, SaveGame,
+    AimKey, GameConfig, GameSession, InputCommand, InspectionSession, PlayMode, SaveGame,
 };
 use std::{fs, path::PathBuf, sync::Arc};
 
@@ -116,4 +116,94 @@ fn l0_new_game_baseline_and_deterministic_frames() {
     assert_eq!(reloaded.gameplay, ours.gameplay);
     assert_eq!(reloaded.level, ours.level);
     assert_eq!(reloaded.random_state, ours.random_state);
+}
+
+/// Boots `/l0` into PLAYING at clock zero with one direction key already
+/// down, so the recovered hold timer starts at the same instant on every
+/// cadence the caller then steps at.
+fn holding_from_zero(content: &Arc<ContentDatabase>, key: AimKey) -> GameSession {
+    let mut game = GameSession::new(Arc::clone(content), GameConfig::default()).unwrap();
+    game.load_level(&LevelId::new("levels/l0").unwrap())
+        .unwrap();
+    game.advance(
+        0,
+        vec![
+            InputCommand::DismissNarrative,
+            InputCommand::AimKey { key, pressed: true },
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        game.gameplay().unwrap().mode,
+        PlayMode::Playing,
+        "the dismissal frame enters play"
+    );
+    game
+}
+
+/// The aim rate belongs to the recovered clock, not to the host's frame
+/// rate.
+///
+/// The original steps 2 degrees (8 past the 200 ms hold) once per *painted
+/// device frame*, so the same hold has to produce the same rotation whether
+/// the host paints at 4 frames a second or 140. A 400 ms hold covers four
+/// recovered paint frames: one before the acceleration threshold and three
+/// after, which is `2 + 8 + 8 + 8 = 26` degrees. The exact expected total is
+/// what keeps this honest — a run that silently clamped against the
+/// viewpoint's yaw window, or that dropped every step, would agree with
+/// itself across cadences and still be wrong.
+#[test]
+fn the_key_aim_rate_follows_the_recovered_clock_not_the_host_frame_rate() {
+    let Some(content) = content() else {
+        eprintln!("corpus absent; skipping the aim-rate gate");
+        return;
+    };
+    const HOLD_MILLIS: u64 = 400;
+    const EXPECTED_YAW_DEGREES: f32 = 2.0 + 8.0 + 8.0 + 8.0;
+    // 143 Hz, 60 Hz, 30 Hz, the recovered 10 Hz, and a 4 Hz crawl.
+    const CADENCES_MILLIS: [u64; 5] = [7, 16, 33, 100, 250];
+
+    let mut measured: Vec<(u64, f32)> = Vec::new();
+    for cadence in CADENCES_MILLIS {
+        let mut game = holding_from_zero(&content, AimKey::Left);
+        let mut now = 0u64;
+        while now < HOLD_MILLIS {
+            now = (now + cadence).min(HOLD_MILLIS);
+            game.advance(now, Vec::new()).unwrap();
+        }
+        measured.push((cadence, game.gameplay().unwrap().aim.yaw_degrees));
+    }
+
+    for (cadence, yaw) in &measured {
+        assert_eq!(
+            *yaw, EXPECTED_YAW_DEGREES,
+            "a {HOLD_MILLIS} ms hold stepped {yaw} degrees at a {cadence} ms host frame, \
+             not the recovered {EXPECTED_YAW_DEGREES}; measured {measured:?}"
+        );
+    }
+
+    // Releasing stops the steps, and a fresh press restarts the recovered
+    // hold timer rather than staying accelerated.
+    let mut game = holding_from_zero(&content, AimKey::Left);
+    for frame in 1..=4u64 {
+        game.advance(frame * 100, Vec::new()).unwrap();
+    }
+    game.advance(
+        HOLD_MILLIS,
+        vec![InputCommand::AimKey {
+            key: AimKey::Left,
+            pressed: false,
+        }],
+    )
+    .unwrap();
+    let released = game.gameplay().unwrap().aim.yaw_degrees;
+    assert_eq!(released, EXPECTED_YAW_DEGREES);
+    for frame in 1..=4u64 {
+        game.advance(HOLD_MILLIS + frame * 100, Vec::new()).unwrap();
+    }
+    assert_eq!(
+        game.gameplay().unwrap().aim.yaw_degrees,
+        released,
+        "a released key must not keep turning"
+    );
 }

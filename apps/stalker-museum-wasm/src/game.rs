@@ -557,8 +557,8 @@ impl ModernGame {
         let wall_now_ms = chrome.wall_now_ms;
         chrome.service_repaint(&snapshot, wall_now_ms);
         let mode = snapshot.gameplay.as_ref().map(|gameplay| gameplay.mode);
-        // In free play the directional keys belong to the page's recovered
-        // aim model; chrome takes them only on its own screens.
+        // In free play the directional keys belong to the recovered aim
+        // model the engine owns; chrome takes them only on its own screens.
         if !chrome.flow.captures_input(mode)
             && matches!(
                 input,
@@ -770,6 +770,14 @@ impl ModernGame {
             .map_err(|error| JsValue::from_str(&format!("invalid input commands: {error}")))?;
         self.pending.borrow_mut().extend(commands);
         Ok(())
+    }
+
+    /// `InputState.clearMappedKeyFlags()`: the page lost the keyboard (blur,
+    /// a hidden document, a chrome screen taking the keys), so no direction
+    /// key is held any more. The recovered hold timestamps live in the
+    /// engine, so the page cannot drop them on its own.
+    pub fn release_aim_keys(&self) {
+        self.session.borrow_mut().release_aim_keys();
     }
 
     /// Routes a pointer gesture to the autoplay-gated audio context (keys

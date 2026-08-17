@@ -217,7 +217,12 @@ const base = import.meta.env.BASE_URL;
   // dialogue selection, map screen) takes its keys first; everything it
   // does not capture flows through the recovered aim/command model.
   // ------------------------------------------------------------------
-  const held = new Map<string, number>();
+  // Which physical keys are down. The recovered hold timing, its 200 ms
+  // acceleration threshold, the 2/8/10-degree steps and the paint-frame
+  // cadence they run on all belong to the engine; the page reports edges
+  // only, and this set exists to keep a key repeat or a second binding from
+  // sending the same edge twice.
+  const held = new Set<string>();
   let queued: Array<Record<string, unknown>> = [];
   let pointerYaw = 0;
   let pointerPitch = 0;
@@ -233,19 +238,25 @@ const base = import.meta.env.BASE_URL;
   };
   const MOUSE_DEGREES_PER_PIXEL = 0.15;
 
-  const keyAimDeltas = (now: number): [number, number] => {
-    let yaw = 0;
-    let pitch = 0;
-    for (const [code, pressedAt] of held) {
-      const direction = AIM_KEYS[code];
-      if (!direction) continue;
-      const accelerated = now - pressedAt >= 200;
-      if (direction === "left") yaw += accelerated ? 8 : 2;
-      if (direction === "right") yaw -= accelerated ? 8 : 2;
-      if (direction === "up") pitch += accelerated ? 8 : 2;
-      if (direction === "down") pitch -= accelerated ? 10 : 2;
+  // Reports one aim-key edge to the engine, once per real transition.
+  const aimKeyEdge = (code: string, pressed: boolean) => {
+    const key = AIM_KEYS[code];
+    if (!key) return;
+    if (pressed === held.has(code)) return;
+    if (pressed) held.add(code);
+    else held.delete(code);
+    queued.push({ kind: "aim_key", key, pressed });
+  };
+
+  // The recovered `clearMappedKeyFlags` arm: nothing is held any more.
+  const releaseAimKeys = () => {
+    held.clear();
+    if (!game) return;
+    try {
+      game.release_aim_keys();
+    } catch (error) {
+      console.error(error);
     }
-    return [yaw, pitch];
   };
 
   const showLocale = () => {
@@ -326,7 +337,7 @@ const base = import.meta.env.BASE_URL;
         console.error(error);
       }
       if (AIM_KEYS[event.code]) {
-        held.set(event.code, performance.now());
+        aimKeyEdge(event.code, true);
         event.preventDefault();
         return;
       }
@@ -351,12 +362,13 @@ const base = import.meta.env.BASE_URL;
           break;
       }
     });
-    window.addEventListener("keyup", (event) => held.delete(event.code));
-    window.addEventListener("blur", () => held.clear());
+    window.addEventListener("keyup", (event) => aimKeyEdge(event.code, false));
+    window.addEventListener("blur", releaseAimKeys);
     // The recovered hideNotify behavior: a hidden page stops whatever is
     // sounding (the original stopped audio when the canvas lost the screen).
     document.addEventListener("visibilitychange", () => {
       if (document.hidden && game) {
+        releaseAimKeys();
         try {
           game.host_hidden();
         } catch (error) {
@@ -404,11 +416,13 @@ const base = import.meta.env.BASE_URL;
   const pump = () => {
     if (!running || !game) return;
     try {
+      // Only the pointer contributes a per-frame delta: a mouse movement is
+      // already an amount, not a rate, so it is frame-rate independent by
+      // construction. The key model is a rate, and it runs on the engine's
+      // recovered paint clock rather than on this callback.
       if (game.chrome_screen() === "playing") {
-        const now = performance.now();
-        const [keyYaw, keyPitch] = keyAimDeltas(now);
-        const yaw = keyYaw + pointerYaw;
-        const pitch = keyPitch + pointerPitch;
+        const yaw = pointerYaw;
+        const pitch = pointerPitch;
         pointerYaw = 0;
         pointerPitch = 0;
         if (yaw !== 0 || pitch !== 0) queued.push({ kind: "aim", yaw_delta: yaw, pitch_delta: pitch });
@@ -416,6 +430,7 @@ const base = import.meta.env.BASE_URL;
         pointerYaw = 0;
         pointerPitch = 0;
         queued = [];
+        if (held.size) releaseAimKeys();
       }
       if (queued.length) {
         game.queue_input_json(JSON.stringify(queued));

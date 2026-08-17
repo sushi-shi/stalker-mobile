@@ -73,6 +73,7 @@ fn command_name(command: &InputCommand) -> &'static str {
     match command {
         InputCommand::Move { .. } => "move",
         InputCommand::Aim { .. } => "aim",
+        InputCommand::AimKey { .. } => "aim-key",
         InputCommand::Fire => "fire",
         InputCommand::Activate => "activate",
         InputCommand::Reload => "reload",
@@ -101,7 +102,13 @@ const COMMAND_OWNERS: &[(&str, Option<&str>)] = &[
     // `GameplayScreen`'s own movement/aim model: the host's held-key and
     // pointer-lock mapping, never a chrome screen.
     ("move", Some("host aim/move mapping")),
-    ("aim", Some("host aim/move mapping")),
+    ("aim", Some("host pointer mapping")),
+    // The recovered held-key aim model itself lives in the engine; the host
+    // only reports which direction key went down or came up.
+    (
+        "aim-key",
+        Some("host key edges: the engine owns the recovered rate"),
+    ),
     ("fire", None),
     // The recovered fire key is the only activation route; `Activate` has
     // no recovered key of its own and is driven by the engine's own
@@ -286,7 +293,7 @@ fn every_engine_command_has_a_live_producer() {
     let named: Vec<&str> = COMMAND_OWNERS.iter().map(|(name, _)| *name).collect();
     assert_eq!(
         named.len(),
-        18,
+        19,
         "COMMAND_OWNERS must account for every InputCommand variant"
     );
     for (name, _) in COMMAND_OWNERS {

@@ -20,6 +20,17 @@
 //! the transliteration's. Every steering helper therefore sends only the
 //! recovered per-press step of two degrees.
 //!
+//! The recovered *held-key* aim model is compared separately, because a
+//! steering helper cannot reach it: [`Pair::step`] presses and releases a key
+//! inside one frame, so the reference's hold never crosses the 200 ms
+//! acceleration threshold and its 8/10-degree arms never run.
+//! [`Pair::press_aim_key`], [`Pair::hold_aim_key`] and
+//! [`Pair::release_aim_key`] hold a key down across frames instead, after
+//! [`Pair::align_paint_frames`] has put one recovered engine paint frame
+//! under each reference paint. The engine derives the steps itself from the
+//! key edge, so that comparison covers the thresholds, the step constants
+//! and both clamps.
+//!
 //! The harness lives in the crate body so that both the per-subsystem
 //! scenarios (`tests/n70_gameplay_oracle.rs`) and the campaign-length
 //! acceptance runs (`tests/n70_campaign_oracle.rs`) drive the same live
@@ -39,7 +50,8 @@ use std::sync::Arc;
 use stalker_audio::tracks::TrackId;
 use stalker_content::{ContentDatabase, LevelId};
 use stalker_engine::{
-    GameConfig, GameEvent, GameSession, HostCommand, InputCommand, PlayMode as CandidateMode,
+    AimKey, GameConfig, GameEvent, GameSession, HostCommand, InputCommand,
+    PlayMode as CandidateMode, RECOVERED_PAINT_FRAME_MILLIS,
 };
 use stalker_game_xlat::inventory as reference_inventory;
 use stalker_game_xlat::map_travel as reference_map_travel;
@@ -344,6 +356,79 @@ impl Pair {
         for _ in 0..frames {
             self.step(&[], Vec::new(), delta_millis);
         }
+    }
+
+    /// Closes the candidate's paint-frame phase so that one reference paint
+    /// and one recovered engine paint frame become the same frame.
+    ///
+    /// The reference paints whenever the harness calls `frame()`; the engine
+    /// derives its paint cadence from its own clock, and the boot's clamped
+    /// 250 ms narrative frame leaves it part-way through a period. Idling
+    /// the remainder on both sides lines them up, after which stepping at
+    /// [`stalker_engine::RECOVERED_PAINT_FRAME_MILLIS`] gives exactly one
+    /// recovered aim step per reference paint.
+    pub fn align_paint_frames(&mut self) {
+        let phase = self.candidate.paint_frame_phase_millis();
+        if phase != 0 {
+            self.idle(1, u64::from(RECOVERED_PAINT_FRAME_MILLIS - phase));
+        }
+        assert_eq!(
+            self.candidate.paint_frame_phase_millis(),
+            0,
+            "the candidate's paint-frame phase is closed"
+        );
+    }
+
+    /// One lockstep paint frame with a direction key going *down* and
+    /// staying down.
+    ///
+    /// [`Pair::step`] presses and releases inside one frame, so the
+    /// reference's hold never reaches the recovered 200 ms threshold and the
+    /// accelerated 8/10-degree arms are never compared. This delivers the
+    /// press edge once, at the same virtual instant on both sides, and
+    /// leaves it held until [`Pair::release_aim_key`].
+    pub fn press_aim_key(&mut self, key: HostKey, aim: AimKey) {
+        self.reference
+            .advance_clock(i64::from(RECOVERED_PAINT_FRAME_MILLIS));
+        self.reference.set_key(key, true);
+        self.reference.frame();
+        self.advance_candidate(vec![InputCommand::AimKey {
+            key: aim,
+            pressed: true,
+        }]);
+    }
+
+    /// One lockstep paint frame with the key still held: no edge on either
+    /// side, so both recovered hold timers keep running.
+    pub fn hold_aim_key(&mut self) {
+        self.reference
+            .advance_clock(i64::from(RECOVERED_PAINT_FRAME_MILLIS));
+        self.reference.frame();
+        self.advance_candidate(Vec::new());
+    }
+
+    /// One lockstep paint frame with the direction key coming up.
+    pub fn release_aim_key(&mut self, key: HostKey, aim: AimKey) {
+        self.reference
+            .advance_clock(i64::from(RECOVERED_PAINT_FRAME_MILLIS));
+        self.reference.set_key(key, false);
+        self.reference.frame();
+        self.advance_candidate(vec![InputCommand::AimKey {
+            key: aim,
+            pressed: false,
+        }]);
+    }
+
+    /// The candidate half of one aligned paint frame, then the full
+    /// comparison. The reference half differs per edge, so the callers above
+    /// drive it and share this tail.
+    fn advance_candidate(&mut self, commands: Vec<InputCommand>) {
+        self.now += u64::from(RECOVERED_PAINT_FRAME_MILLIS);
+        self.frame += 1;
+        let events = self.candidate.advance(self.now, commands).unwrap();
+        self.events.extend(events.game);
+        self.compare_audio(&format!("frame {}", self.frame), &events.host);
+        self.compare(&format!("frame {}", self.frame));
     }
 
     /// One lockstep frame without the state comparison, for the single frame

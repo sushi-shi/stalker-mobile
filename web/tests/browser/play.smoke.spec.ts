@@ -267,4 +267,120 @@ test("travelling to l1 puts l1s0 on the canvas, not l0s0", async ({
       ?.simulation_time_millis ?? 0;
   const before = await clockAt();
   await expect.poll(clockAt, { timeout: 15_000, message: "the world clock resumes" }).toBeGreaterThan(before);
+
+// The aim rate belongs to the recovered clock, not to the display.
+//
+// The original steps the aim once per painted device frame, so this page used
+// to add a whole 2/8-degree step per `requestAnimationFrame` — four to six
+// times the rate the handset turned at, and a rate that changed with the
+// monitor. The engine now owns the model and the page reports only key
+// edges, which is exactly the property this measures: a quarter second of a
+// held ArrowLeft may not turn further than the recovered paint frames inside
+// that quarter second allow. The pre-fix page pinned the aim against the
+// viewpoint's yaw bound in that time, so the bound below separates the two.
+test("a held turn key runs at the recovered rate, not the display's", async ({
+  page,
+  browserErrors: _browserErrors,
+}) => {
+  await openPlay(page);
+
+  // Into the recovered PLAYING mode through the real chrome flow, then a few
+  // settled frames so the section's own camera work is finished and the
+  // baseline yaw is the one a player would be turning from.
+  await page.evaluate(async () => {
+    const handle = (window as unknown as Record<string, Game>).__stalkerPlayGame;
+    const seen: string[] = [];
+    for (let step = 0; step < 60; step += 1) {
+      const screen = handle.chrome_screen();
+      seen.push(screen);
+      if (screen === "playing") {
+        for (let settle = 0; settle < 10; settle += 1) {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        }
+        return;
+      }
+      // The boot ENABLE_SOUND confirm and the narrative are soft-key
+      // screens; a fresh profile has no Continue row, so the main menu's
+      // first row is already "New game". Anything else is backed out of.
+      if (screen === "sound_confirm" || screen === "narrative") handle.chrome_key("KeyE");
+      else if (screen === "main_menu") handle.chrome_key("Enter");
+      else handle.chrome_key("Escape");
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    throw new Error(`the recovered flow never reached PLAYING: ${seen.join(",")}`);
+  });
+
+  const read = () =>
+    page.evaluate(() => {
+      const handle = (window as unknown as Record<string, Game>).__stalkerPlayGame;
+      const snapshot = JSON.parse(handle.snapshot_json());
+      return {
+        now: snapshot.now_milliseconds as number,
+        yaw: snapshot.gameplay.aim.yaw_degrees as number,
+        snapping: snapshot.gameplay.aim.snap_active as boolean,
+      };
+    });
+
+  // Count the page's own animation frames across the hold. They are what the
+  // pre-fix model stepped on, so they also decide whether this browser can
+  // tell the two models apart at all.
+  await page.evaluate(() => {
+    const window_ = window as unknown as Record<string, unknown>;
+    window_.__aimFrames = 0;
+    window_.__aimCounting = true;
+    const tick = () => {
+      (window_.__aimFrames as number) += 1;
+      if (window_.__aimCounting) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+
+  const before = await read();
+  expect(before.snapping, "the aim snap would drive the yaw itself").toBe(false);
+
+  // Long enough to cross the recovered 200 ms acceleration threshold, so the
+  // measurement covers the fast arm the complaint was about.
+  const window_millis = 400;
+  await page.keyboard.down("ArrowLeft");
+  await page.waitForFunction(
+    ([start, span]) => {
+      const handle = (window as unknown as Record<string, { snapshot_json(): string }>)
+        .__stalkerPlayGame;
+      return JSON.parse(handle.snapshot_json()).now_milliseconds - start >= span;
+    },
+    [before.now, window_millis] as [number, number],
+    { timeout: 15_000 },
+  );
+  await page.keyboard.up("ArrowLeft");
+  const after = await read();
+  const frames = await page.evaluate(() => {
+    const window_ = window as unknown as Record<string, unknown>;
+    window_.__aimCounting = false;
+    return window_.__aimFrames as number;
+  });
+
+  expect(after.snapping, "the aim snap would drive the yaw itself").toBe(false);
+
+  const elapsed = after.now - before.now;
+  const turned = after.yaw - before.yaw;
+  // The measurement is only meaningful if the browser kept up: a stalled tab
+  // would widen the allowance until it stopped separating the two models.
+  expect(elapsed, "the hold window must stay close to its nominal length").toBeLessThan(
+    window_millis + 250,
+  );
+  expect(turned, "a held key must turn").toBeGreaterThan(0);
+  // And the run has to have been able to fail: a browser painting no faster
+  // than the recovered cadence would satisfy the allowance under the pre-fix
+  // per-animation-frame model too, and would prove nothing.
+  expect(
+    frames * 100,
+    `this browser painted ${frames} frames in ${elapsed} ms, too few to separate the display rate from the recovered one`,
+  ).toBeGreaterThan(elapsed * 2);
+  // At most one 8-degree step per recovered 100 ms paint frame, plus the
+  // partial frame the hold started inside.
+  const allowance = 8 * (Math.floor(elapsed / 100) + 1);
+  expect(
+    turned,
+    `${elapsed} ms of held ArrowLeft turned ${turned} degrees over ${frames} animation frames; the recovered rate allows at most ${allowance}`,
+  ).toBeLessThanOrEqual(allowance);
 });

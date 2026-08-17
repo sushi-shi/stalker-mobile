@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use stalker_content::LevelId;
-use stalker_engine::{GameConfig, GameEvent, GameSession, InputCommand};
+use stalker_engine::{AimKey, GameConfig, GameEvent, GameSession, InputCommand};
 use stalker_game_xlat::inventory as reference_inventory;
 use stalker_game_xlat::screens::ScreenRef;
 use stalker_game_xlat::world_mode::WorldMode;
@@ -1929,4 +1929,83 @@ fn dump_speaker_locations() {
             }
         }
     }
+}
+
+/// The recovered held-key aim model, frame for frame against the
+/// transliteration.
+///
+/// The engine no longer takes degrees from its host: the host reports the
+/// press and release edges and the engine replays `handleGameplayInput`'s
+/// aim arm once per recovered paint frame — the 200 ms hold threshold, the
+/// 2/8-degree yaw steps, `rotateAimDown`'s asymmetric 10, and both clamps.
+/// Every one of those is compared here against the live transliteration,
+/// which derives them itself from a key that is genuinely held down.
+///
+/// `Pair::step` cannot reach this: it presses and releases inside one frame,
+/// so the reference's hold is always one frame delta and the accelerated
+/// arms never run on either side.
+#[test]
+fn a_held_direction_key_turns_exactly_like_the_reference() {
+    let Some((mut pair, _cleanup)) = Pair::boot("held-aim", 0x5EED_0011) else {
+        eprintln!("corpus absent; skipping the gameplay oracle");
+        return;
+    };
+    pair.align_paint_frames();
+
+    let start_yaw = pair.candidate_trace().1;
+    pair.press_aim_key(HostKey::Left, AimKey::Left);
+    let after_first = pair.candidate_trace().1;
+    assert_eq!(
+        after_first - start_yaw,
+        2.0,
+        "the press frame is inside the 200 ms threshold, so it is the slow step"
+    );
+    // Frames 2..=12: the hold crosses 200 ms on the third, and the reference
+    // starts stepping 8 degrees there of its own accord.
+    for _ in 0..11 {
+        pair.hold_aim_key();
+    }
+    let held_yaw = pair.candidate_trace().1;
+    assert!(
+        held_yaw - start_yaw >= 20.0,
+        "a held key accelerates; turned {} degrees",
+        held_yaw - start_yaw
+    );
+    pair.release_aim_key(HostKey::Left, AimKey::Left);
+    let released_yaw = pair.candidate_trace().1;
+    for _ in 0..5 {
+        pair.hold_aim_key();
+    }
+    assert_eq!(
+        pair.candidate_trace().1,
+        released_yaw,
+        "a released key stops turning on both sides"
+    );
+
+    // `rotateAimDown` is the asymmetric arm: 10 degrees accelerated, not 8.
+    let start_pitch = pair.candidate_trace().2;
+    pair.press_aim_key(HostKey::Down, AimKey::Down);
+    assert_eq!(
+        pair.candidate_trace().2 - start_pitch,
+        -2.0,
+        "the press frame is still the slow step"
+    );
+    for _ in 0..3 {
+        pair.hold_aim_key();
+    }
+    let accelerated_pitch = pair.candidate_trace().2;
+    assert!(
+        accelerated_pitch < start_pitch - 20.0,
+        "the accelerated down step is 10 degrees; pitch reached {accelerated_pitch}"
+    );
+    // Far enough to reach the recovered -50 clamp on both sides.
+    for _ in 0..8 {
+        pair.hold_aim_key();
+    }
+    assert_eq!(
+        pair.candidate_trace().2,
+        -50.0,
+        "the recovered pitch clamp holds"
+    );
+    pair.release_aim_key(HostKey::Down, AimKey::Down);
 }

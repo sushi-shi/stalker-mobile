@@ -46,6 +46,30 @@ pub enum BehaviorProfile {
     FaithfulN70,
 }
 
+/// The four recovered directional aim keys (`InputState`'s NAV_LEFT/RIGHT/
+/// UP/DOWN, which digits 4/6/2/8 alias onto the same hold timestamps).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AimKey {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+impl AimKey {
+    const ALL: [AimKey; 4] = [AimKey::Left, AimKey::Right, AimKey::Up, AimKey::Down];
+
+    fn index(self) -> usize {
+        match self {
+            AimKey::Left => 0,
+            AimKey::Right => 1,
+            AimKey::Up => 2,
+            AimKey::Down => 3,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum InputCommand {
@@ -53,9 +77,21 @@ pub enum InputCommand {
         right: f32,
         forward: f32,
     },
+    /// A host-computed aim delta in degrees, applied whole on the frame it
+    /// arrives. This is the pointer/mouse path and the oracle's explicit
+    /// steering; the recovered *key* model is [`InputCommand::AimKey`],
+    /// which the engine steps on its own clock.
     Aim {
         yaw_delta: f32,
         pitch_delta: f32,
+    },
+    /// A directional aim key went down or came up. The host reports only the
+    /// edge; the engine owns the recovered hold timestamps, the 200 ms
+    /// acceleration threshold, the 2/8/10-degree steps, and the paint-frame
+    /// cadence they run on.
+    AimKey {
+        key: AimKey,
+        pressed: bool,
     },
     Fire,
     Activate,
@@ -232,6 +268,106 @@ struct ClockState {
 #[derive(Resource, Debug, Clone, Default)]
 struct PendingInput(Vec<InputCommand>);
 
+/// The wall-clock length of one recovered paint frame, in milliseconds.
+///
+/// The original has no timer: `GameplayScreen.render` runs
+/// `GameState.update` and then asks for the next repaint, so the whole
+/// gameplay update — including the one aim step a held direction key is
+/// worth — advances once per *painted device frame* at whatever rate the
+/// handset managed. Nothing in the corpus names that rate, so a port that
+/// wants the same rotation for the same hold has to declare one instead of
+/// inheriting the display's refresh.
+///
+/// 100 ms is the declared value. It is the cadence every differential and
+/// coverage harness in this repository already steps at (the gameplay
+/// oracle, `chrome_coverage`, `native_play`, the engine's twin-session
+/// test), and it agrees with the one recovered frame-rate number in the
+/// code: `RenderQuality.MIN_FPS_FOR_WEAPON_RECOIL = 10`, the rate below
+/// which the game considers the device unable to keep up. It is a
+/// presentation constant with one owner, not a recovered constant; the
+/// evidence bounds it rather than fixing it.
+pub const RECOVERED_PAINT_FRAME_MILLIS: u32 = 100;
+
+/// `GameState.handleGameplayInput`'s `>= 200` hold test.
+const ACCELERATION_THRESHOLD_MILLIS: u64 = 200;
+
+/// The recovered held-direction aim model, moved off the host's frame loop.
+///
+/// `GameCanvas.keyPressed`/`keyReleased` only set level flags and stamp
+/// `InputState.*PressedAtMillis`; MIDP `keyRepeated` is never overridden, so
+/// a held key produces no further events. `GameState.handleGameplayInput`
+/// then recomputes `*HeldPastAccelerationThreshold` and calls
+/// `World.rotateAim*` once per painted frame. This reproduces that: the host
+/// reports press and release edges, and the engine replays one recovered
+/// step per [`RECOVERED_PAINT_FRAME_MILLIS`] of its own clock.
+#[derive(Debug, Clone, Default)]
+struct KeyAimState {
+    /// `InputState.leftPressedAtMillis` and its three siblings, in
+    /// [`AimKey::ALL`] order; `None` is the recovered `-1`.
+    pressed_at_millis: [Option<u64>; 4],
+    /// Milliseconds carried toward the next recovered paint frame. Keeping
+    /// the remainder is what makes the total rotation depend on elapsed time
+    /// alone: any partition of the same interval into host frames yields the
+    /// same steps at the same instants.
+    carry_millis: u32,
+}
+
+impl KeyAimState {
+    /// `InputState.setRawKeyPressed`: a press stamps the clock, a release
+    /// clears it.
+    fn edge(&mut self, key: AimKey, pressed: bool, now_milliseconds: u64) {
+        self.pressed_at_millis[key.index()] = pressed.then_some(now_milliseconds);
+    }
+
+    /// The recovered `hideNotify` arm the hosts share: losing the canvas
+    /// drops the held flags.
+    fn release_all(&mut self) {
+        self.pressed_at_millis = [None; 4];
+    }
+
+    /// The aim delta owed for the recovered paint frames that fell inside
+    /// this host frame, as (yaw, pitch) degrees.
+    ///
+    /// `frame_end_millis` is the engine clock after the host frame and
+    /// `elapsed_millis` is the clamped delta the clock reported, so
+    /// `frame_end - elapsed` is where this host frame began. The i-th
+    /// recovered frame inside it lands at
+    /// `start + i * PERIOD - carry_before`, which telescopes to the same
+    /// absolute instant no matter how the interval was cut up.
+    fn take_paint_frames(&mut self, frame_end_millis: u64, elapsed_millis: u32) -> (f32, f32) {
+        let period = RECOVERED_PAINT_FRAME_MILLIS;
+        let carry_before = self.carry_millis;
+        let total = carry_before + elapsed_millis;
+        let frames = total / period;
+        self.carry_millis = total % period;
+        if frames == 0 {
+            return (0.0, 0.0);
+        }
+        let frame_start = frame_end_millis.saturating_sub(u64::from(elapsed_millis));
+        let mut yaw = 0.0f32;
+        let mut pitch = 0.0f32;
+        for index in 1..=frames {
+            let at = frame_start + u64::from(index * period - carry_before);
+            for key in AimKey::ALL {
+                let Some(pressed_at) = self.pressed_at_millis[key.index()] else {
+                    continue;
+                };
+                // `System.currentTimeMillis() - leftPressedAtMillis >= 200`.
+                let accelerated = at.saturating_sub(pressed_at) >= ACCELERATION_THRESHOLD_MILLIS;
+                match key {
+                    // `rotateAimLeft` / `rotateAimRight` / `rotateAimUp`
+                    // step 8 accelerated; `rotateAimDown` alone steps 10.
+                    AimKey::Left => yaw += if accelerated { 8.0 } else { 2.0 },
+                    AimKey::Right => yaw -= if accelerated { 8.0 } else { 2.0 },
+                    AimKey::Up => pitch += if accelerated { 8.0 } else { 2.0 },
+                    AimKey::Down => pitch -= if accelerated { 10.0 } else { 2.0 },
+                }
+            }
+        }
+        (yaw, pitch)
+    }
+}
+
 #[derive(Resource, Debug, Clone, Default)]
 struct PendingEvents {
     game: Vec<GameEvent>,
@@ -310,6 +446,9 @@ pub struct GameSession {
     /// The seventeen map-marker pixel positions recovered from the `/d`
     /// composite table; the map-travel duration derives from them.
     map_positions: Option<[[i32; 2]; locations::LOCATION_COUNT]>,
+    /// `InputState`'s directional hold state, and the recovered paint-frame
+    /// cadence its steps run on. One owner, shared by every host.
+    key_aim: KeyAimState,
 }
 
 impl GameSession {
@@ -344,7 +483,26 @@ impl GameSession {
             level: None,
             gameplay: None,
             map_positions,
+            key_aim: KeyAimState::default(),
         })
+    }
+
+    /// `InputState.clearMappedKeyFlags()`: the host lost the canvas (blur,
+    /// `hideNotify`, a chrome screen taking the keys), so nothing is held.
+    pub fn release_aim_keys(&mut self) {
+        self.key_aim.release_all();
+    }
+
+    /// Milliseconds already banked toward the next recovered paint frame.
+    ///
+    /// The cadence is anchored to the engine clock, not to the host's frame
+    /// boundaries, so a host or harness that wants its own frames to *be*
+    /// the recovered frames has to close this phase first — advancing
+    /// `RECOVERED_PAINT_FRAME_MILLIS - phase` puts the next paint frame
+    /// exactly on a host frame boundary. The differential oracle uses it to
+    /// put one recovered aim step under each reference paint.
+    pub fn paint_frame_phase_millis(&self) -> u32 {
+        self.key_aim.carry_millis
     }
 
     pub fn profile(&self) -> BehaviorProfile {
@@ -887,6 +1045,10 @@ impl GameSession {
     fn advance_gameplay(&mut self, commands: Vec<InputCommand>) -> Result<(), EngineError> {
         let mut input = FrameInput::default();
         let mut pause = None;
+        let (now_milliseconds, elapsed_milliseconds) = {
+            let clock = self.world.resource::<ClockState>();
+            (clock.now_milliseconds, clock.elapsed_milliseconds)
+        };
         for command in commands {
             match command {
                 // The faithful profile has no free player movement: the
@@ -898,6 +1060,9 @@ impl GameSession {
                 } => {
                     input.aim_yaw_delta += yaw_delta;
                     input.aim_pitch_delta += pitch_delta;
+                }
+                InputCommand::AimKey { key, pressed } => {
+                    self.key_aim.edge(key, pressed, now_milliseconds)
                 }
                 InputCommand::Fire | InputCommand::Activate => input.fire = true,
                 InputCommand::Reload => input.reload = true,
@@ -924,6 +1089,19 @@ impl GameSession {
                 .push(GameEvent::Paused { paused });
         }
         let paused = self.world.resource::<CampaignState>().paused;
+
+        // The recovered paint frames this host frame covered. The carry
+        // advances either way so the cadence stays anchored to the clock
+        // rather than to whichever frames happened to be unpaused, exactly
+        // as the original keeps painting while `simulationPaused` makes
+        // `handleGameplayInput` return before the aim arm.
+        let (key_yaw, key_pitch) = self
+            .key_aim
+            .take_paint_frames(now_milliseconds, elapsed_milliseconds);
+        if !paused {
+            input.aim_yaw_delta += key_yaw;
+            input.aim_pitch_delta += key_pitch;
+        }
 
         // Dialogue-mode input is a session concern: the dialogue machine and
         // its campaign context live here.
@@ -1318,8 +1496,10 @@ impl GameSession {
                 InputCommand::Activate => activate = true,
                 // Reload, first-aid use, the map keys, and the exchange
                 // screens are gameplay-world commands; the legacy stage path
-                // has neither weapons, a world map, nor shops.
-                InputCommand::Reload
+                // has neither weapons, a world map, nor shops. The recovered
+                // key-aim model belongs to the loaded gameplay world too.
+                InputCommand::AimKey { .. }
+                | InputCommand::Reload
                 | InputCommand::UseFirstAid
                 | InputCommand::OpenMap
                 | InputCommand::MapNext

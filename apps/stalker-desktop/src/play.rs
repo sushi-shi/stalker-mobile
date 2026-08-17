@@ -3,11 +3,12 @@
 //! Everything gameplay-shaped lives in the shared crates — the engine
 //! session, the chrome (menus, narrative, HUD, dialogue), the pose presenter,
 //! and the JSR-184 renderer. This module is winit plumbing only: the same
-//! `InputCommand` key model as the browser play page (arrows/WASD aim with
-//! the recovered 2/8/10-degree acceleration, Enter/Space/5 fire, Q/Escape
-//! and E/M soft keys, R reload, H first aid, 0/B back through the standing
-//! connection, P pause, F5 save), an offscreen 176x208 logical canvas, and
-//! the letterboxed integer-scale presentation.
+//! `InputCommand` key model as the browser play page (arrows/WASD aim, whose
+//! recovered 2/8/10-degree acceleration and paint-frame rate the engine owns
+//! so neither host can tie it to a display refresh, Enter/Space/5 fire,
+//! Q/Escape and E/M soft keys, R reload, H first aid, 0/B back through the
+//! standing connection, P pause, F5 save), an offscreen 176x208 logical
+//! canvas, and the letterboxed integer-scale presentation.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -23,7 +24,7 @@ use winit::window::{CursorGrabMode, Window, WindowId};
 
 use stalker_content::ContentDatabase;
 use stalker_desktop::{assemble_live_level, load_game, NativePlay, PlayHostAction};
-use stalker_engine::{InputCommand, InspectionCamera, SaveGame};
+use stalker_engine::{AimKey, InputCommand, InspectionCamera, SaveGame};
 use stalker_gpu::{
     CameraView, DepthTexture, LevelSceneRenderer, OverlayRenderer, RgbaImage, SceneFrameParams,
 };
@@ -169,9 +170,10 @@ struct PlayGpu {
     play: NativePlay,
     camera: Camera,
     pending: Vec<InputCommand>,
-    /// Held aim keys and when they were pressed (the recovered 200 ms
-    /// acceleration threshold).
-    held_aim: std::collections::HashMap<KeyCode, Instant>,
+    /// Which physical keys are currently down. The recovered hold timing and
+    /// its 200 ms acceleration threshold belong to the engine; this only
+    /// stops a repeat or a duplicate binding from re-sending an edge.
+    held_aim: std::collections::HashSet<KeyCode>,
     pointer_yaw: f32,
     pointer_pitch: f32,
     cursor_grabbed: bool,
@@ -205,6 +207,17 @@ fn chrome_input_for(code: KeyCode) -> Option<ChromeInput> {
     })
 }
 
+/// The recovered directional key a physical key binds to, if any.
+fn aim_key_for(code: KeyCode) -> Option<AimKey> {
+    Some(match code {
+        KeyCode::ArrowLeft | KeyCode::KeyA | KeyCode::Digit4 => AimKey::Left,
+        KeyCode::ArrowRight | KeyCode::KeyD | KeyCode::Digit6 => AimKey::Right,
+        KeyCode::ArrowUp | KeyCode::KeyW | KeyCode::Digit2 => AimKey::Up,
+        KeyCode::ArrowDown | KeyCode::KeyS | KeyCode::Digit8 => AimKey::Down,
+        _ => return None,
+    })
+}
+
 fn is_direction(input: ChromeInput) -> bool {
     matches!(
         input,
@@ -217,22 +230,17 @@ impl PlayGpu {
         self.started.elapsed().as_millis() as i64
     }
 
-    /// The recovered key-aim model: 2 degrees per frame, 8 (10 looking
-    /// down) after a 200 ms hold — exactly the browser page's mapping.
-    fn key_aim_deltas(&self) -> (f32, f32) {
-        let mut yaw = 0.0;
-        let mut pitch = 0.0;
-        for (&code, &pressed_at) in &self.held_aim {
-            let accelerated = pressed_at.elapsed().as_millis() >= 200;
-            match code {
-                KeyCode::ArrowLeft | KeyCode::KeyA => yaw += if accelerated { 8.0 } else { 2.0 },
-                KeyCode::ArrowRight | KeyCode::KeyD => yaw -= if accelerated { 8.0 } else { 2.0 },
-                KeyCode::ArrowUp | KeyCode::KeyW => pitch += if accelerated { 8.0 } else { 2.0 },
-                KeyCode::ArrowDown | KeyCode::KeyS => pitch -= if accelerated { 10.0 } else { 2.0 },
-                _ => {}
+    /// Releases every held direction key, as the recovered `hideNotify`
+    /// arm does when the canvas loses the screen.
+    fn release_held_aim(&mut self) {
+        for code in std::mem::take(&mut self.held_aim) {
+            if let Some(key) = aim_key_for(code) {
+                self.pending.push(InputCommand::AimKey {
+                    key,
+                    pressed: false,
+                });
             }
         }
-        (yaw, pitch)
     }
 
     fn apply_frame(&mut self, frame: &GameFrame) {
@@ -310,10 +318,12 @@ impl PlayGpu {
 
     fn render(&mut self, window: &Window) {
         // Input -> engine commands.
+        // The pointer path stays host-side: its delta is already an amount
+        // of movement rather than a rate, so it does not belong to the
+        // recovered paint-frame cadence the key model runs on.
         if self.play.gameplay_active() && !self.play.captures_input() {
-            let (key_yaw, key_pitch) = self.key_aim_deltas();
-            let yaw = key_yaw + self.pointer_yaw;
-            let pitch = key_pitch + self.pointer_pitch;
+            let yaw = self.pointer_yaw;
+            let pitch = self.pointer_pitch;
             self.pointer_yaw = 0.0;
             self.pointer_pitch = 0.0;
             if yaw != 0.0 || pitch != 0.0 {
@@ -326,6 +336,8 @@ impl PlayGpu {
             self.pointer_yaw = 0.0;
             self.pointer_pitch = 0.0;
             self.pending.clear();
+            self.held_aim.clear();
+            self.play.session.release_aim_keys();
         }
         let wall_now = self.wall_now();
         let commands: Vec<InputCommand> = self.pending.drain(..).collect();
@@ -540,7 +552,7 @@ impl PlayApp {
             play,
             camera,
             pending: Vec::new(),
-            held_aim: std::collections::HashMap::new(),
+            held_aim: std::collections::HashSet::new(),
             pointer_yaw: 0.0,
             pointer_pitch: 0.0,
             cursor_grabbed: false,
@@ -668,7 +680,7 @@ impl ApplicationHandler for PlayApp {
             }
             WindowEvent::Focused(false) => {
                 if let Some(gpu) = self.gpu.as_mut() {
-                    gpu.held_aim.clear();
+                    gpu.release_held_aim();
                     // The recovered hideNotify behavior: losing the canvas
                     // stops whatever is sounding.
                     gpu.play.host_focus_lost();
@@ -701,7 +713,14 @@ impl ApplicationHandler for PlayApp {
                                 }
                                 return;
                             }
-                            gpu.held_aim.insert(code, Instant::now());
+                            // Only the edge: the engine stamps the hold and
+                            // owns the recovered acceleration threshold.
+                            if let Some(key) = aim_key_for(code) {
+                                if gpu.held_aim.insert(code) {
+                                    gpu.pending
+                                        .push(InputCommand::AimKey { key, pressed: true });
+                                }
+                            }
                             return;
                         }
                         match code {
@@ -734,7 +753,14 @@ impl ApplicationHandler for PlayApp {
                         }
                     }
                     ElementState::Released => {
-                        gpu.held_aim.remove(&code);
+                        if gpu.held_aim.remove(&code) {
+                            if let Some(key) = aim_key_for(code) {
+                                gpu.pending.push(InputCommand::AimKey {
+                                    key,
+                                    pressed: false,
+                                });
+                            }
+                        }
                     }
                 }
             }
