@@ -341,6 +341,36 @@ test("WebGPU level rooms carry the same playback-speed control", async ({ page, 
   await expect.poll(() => page.url()).toContain("speed=0.5");
 });
 
+// A standalone model exhibit opens in orbit, so its click-to-look affordance
+// must appear when the visitor asks to fly and go away once the browser has
+// actually handed the pointer over -- the same rule as a level, driven from
+// the toolbar rather than from the opening mode.
+test("WebGPU model exhibit asks for the click that grants the pointer lock", async ({ page, browserErrors: _browserErrors }) => {
+  const host = await openCharacter(page, "nokia-n70_ru.jar");
+  const hint = host.locator("[data-fly-hint]");
+  const captured = () => page.evaluate(() =>
+    (window as unknown as Record<string, any>).__stalkerMuseumViewer.pointer_captured());
+  await expect(hint).toBeHidden();
+  expect(await captured()).toBe(false);
+
+  await host.locator('[data-camera="fly"]').click();
+  await expect(hint).toBeVisible();
+  expect(await captured()).toBe(false);
+
+  const box = await host.locator("canvas").boundingBox();
+  if (!box) throw new Error("model canvas has no layout box");
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: "left" });
+  await expect.poll(captured).toBe(true);
+  await expect(hint).toBeHidden();
+
+  // Esc gives the pointer back and asks again, without leaving fly.
+  await page.keyboard.press("Escape");
+  await expect.poll(captured).toBe(false);
+  expect(await page.evaluate(() =>
+    (window as unknown as Record<string, any>).__stalkerMuseumViewer.camera_mode())).toBe("fly");
+  await expect(hint).toBeVisible();
+});
+
 // The composed enemy was reported as facing away from the visitor, and the
 // tempting repair -- give M3G the 180-degree presentation rotation Mascot
 // gets -- would have caused exactly that. `pers.m3g` is already in the
