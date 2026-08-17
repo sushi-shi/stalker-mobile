@@ -342,7 +342,7 @@ fn real_n70_level_renders_natively_with_room_switching_and_animation() {
     assert_diverse("viewpoint entry", width, height, &viewpoint_view);
 
     // Whole-level scope through the shared renderer, exactly the museum's
-    // semantics: every resident room at once against black with skies hidden,
+    // semantics: every resident room at once against the recovered background,
     // the far plane widened to the level, and the camera left where it was.
     let scoped_frame =
         |camera: &Camera, session: &stalker_engine::InspectionSession, far_radius: Option<f32>| {
@@ -355,8 +355,35 @@ fn real_n70_level_renders_natively_with_room_switching_and_animation() {
         .set_render_scope(stalker_gpu::RenderScope::Level)
         .expect("a level scene accepts level scope");
     assert!(
-        !renderer.sky_visible(),
-        "level scope hides skies by default"
+        renderer.sky_visible(),
+        "level scope shows the recovered sky, as the game does"
+    );
+    // The resident sky is the room holding the camera. The camera is standing
+    // at the recovered player start, so that is the start room -- one sky, as
+    // the game has, rather than every room's enclosing box at once.
+    let partitions = renderer.partitions().expect("level partitions");
+    let start_slot = partitions
+        .sections
+        .iter()
+        .position(|section| section.index == start_section)
+        .expect("the start section is a partition");
+    assert_eq!(
+        stalker_gpu::sky_section_slot(partitions, camera.position),
+        Some(start_slot),
+        "the recovered player start stands inside its own room"
+    );
+    // Far outside the level no room holds the camera, so no room-enclosing box
+    // is drawn over the arrangement.
+    let outside = renderer.scene().bounds.center;
+    let far_away = glam::Vec3::new(
+        outside[0] + renderer.scene().bounds.radius * 10.0,
+        outside[1] + renderer.scene().bounds.radius * 10.0,
+        outside[2] + renderer.scene().bounds.radius * 10.0,
+    );
+    assert_eq!(
+        stalker_gpu::sky_section_slot(partitions, far_away),
+        None,
+        "a vantage outside every room resides in none of their skies"
     );
     let level_scope_view = offscreen.capture(
         &renderer,

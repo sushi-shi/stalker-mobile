@@ -795,6 +795,11 @@ impl App {
             active_range: self
                 .active_partition()
                 .map(|partition| &partition.primitive_range),
+            partition_slots: &self.primitive_partition_slots,
+            sky_section: self
+                .level_partitions
+                .as_ref()
+                .and_then(|partitions| sky_section_slot(partitions, self.camera.position)),
         }
     }
 

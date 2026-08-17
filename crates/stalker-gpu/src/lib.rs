@@ -71,9 +71,9 @@ pub mod vertex;
 pub use frame::{
     active_lights, encode_scene_pass, frame_vertices, level_background_color,
     material_bind_groups_from_images, needs_model_stream_update, needs_vertex_stream_update,
-    primitive_visible_at, scoped_background_color, scoped_primitive_visible_at, FrameError,
-    FrameScope, LevelSceneRenderer, RenderScope, RgbaImage, SceneFrameParams, ScenePassResources,
-    SectionLightCameras, TransparencyOrder,
+    primitive_visible_at, scoped_background_color, scoped_primitive_visible_at, sky_section_slot,
+    FrameError, FrameScope, LevelSceneRenderer, RenderScope, RgbaImage, SceneFrameParams,
+    ScenePassResources, SectionLightCameras, TransparencyOrder,
 };
 pub use geometry::{scene_vertices_at, Draw, SceneGeometry};
 pub use overlay::OverlayRenderer;

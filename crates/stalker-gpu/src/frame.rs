@@ -30,9 +30,10 @@ use crate::{
 /// `Section` is the historical museum view: the active room's primitives and
 /// lights only, cleared to that room's recovered background color. `Level`
 /// draws every resident room at once in the original shared level coordinate
-/// space -- the arrangement the reference level editor shows -- against black,
-/// with each primitive lit by its *owning* room's lights. The active section
-/// stays meaningful in both scopes for camera framing, labels, and thumbnails.
+/// space -- the arrangement the reference level editor shows -- with each
+/// primitive lit by its *owning* room's lights. Both scopes clear to the
+/// recovered background color; the active section stays meaningful in both for
+/// camera framing, labels, and thumbnails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderScope {
     Section,
@@ -40,11 +41,24 @@ pub enum RenderScope {
 }
 
 impl RenderScope {
-    /// Sky meshes are room-enclosing boxes: shown inside one room they are its
-    /// recovered sky, shown across a whole level they occlude every
-    /// neighbouring room, so each scope carries its own default.
+    /// Whether recovered sky meshes draw at all. Both scopes say yes: the sky
+    /// is recovered content and the game always shows it.
+    ///
+    /// Level scope used to answer `false` here, because sky meshes are
+    /// room-enclosing boxes and drawing every room's box at once occludes
+    /// every neighbour. That was the right answer while whole-level scope was
+    /// an opt-in arrangement view and the wrong one the moment it became the
+    /// default view of a level, which is how the museum came to show a black
+    /// void where the game shows sky.
+    ///
+    /// The occlusion is instead resolved by residency rather than by blanket
+    /// suppression: level scope draws exactly the sky of the room the camera
+    /// is inside ([`sky_section_slot`]), which is the one sky the game itself
+    /// has resident, and no sky at all from outside every room -- a vantage
+    /// the game never had. `set_sky_visible(false)` remains the explicit
+    /// override for outside-in inspection.
     pub fn default_sky_visible(self) -> bool {
-        self == Self::Section
+        true
     }
 
     /// The bounds a camera frames on reset: the active room in section scope,
@@ -74,6 +88,13 @@ pub struct FrameScope<'a> {
     pub sky_visible: bool,
     /// The active partition's primitive range, when the scene is a level.
     pub active_range: Option<&'a Range<usize>>,
+    /// Partition slot owning each primitive, aligned with
+    /// [`LevelPartitions::sections`]; empty for standalone scenes.
+    pub partition_slots: &'a [Option<usize>],
+    /// The one partition slot whose sky is resident this frame -- normally
+    /// [`sky_section_slot`] of the frame's eye. `None` draws no sky at all.
+    /// Ignored in section scope, which has a single resident room already.
+    pub sky_section: Option<usize>,
 }
 
 impl<'a> FrameScope<'a> {
@@ -86,6 +107,70 @@ impl<'a> FrameScope<'a> {
             RenderScope::Level => None,
         }
     }
+
+    /// Whether the sky primitive at `primitive_index` is resident this frame.
+    ///
+    /// Section scope has exactly one resident room, so its sky is simply the
+    /// sky. Level scope holds every room at once, so it keeps the sky of the
+    /// room owning [`FrameScope::sky_section`] and drops the rest -- one
+    /// resident sky, as the game has.
+    fn sky_resident(&self, primitive_index: usize) -> bool {
+        if !self.sky_visible {
+            return false;
+        }
+        match self.scope {
+            RenderScope::Section => true,
+            RenderScope::Level => {
+                let Some(sky_section) = self.sky_section else {
+                    return false;
+                };
+                self.partition_slots
+                    .get(primitive_index)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|slot| slot == sky_section)
+            }
+        }
+    }
+}
+
+/// The partition slot whose recovered sky is resident for an eye at `eye`:
+/// the room whose recovered bounds contain it.
+///
+/// The game only ever has one sublevel loaded, so it only ever has one sky.
+/// The museum's whole-level scope holds every room at once, and the recovered
+/// stand-in for "the loaded sublevel" is the room the camera is standing in.
+/// Rooms whose axis-aligned bounds overlap are resolved by taking the
+/// tightest one containing the eye, so a large room enclosing a small one
+/// yields the small one; ties fall to the lowest slot so a frame is never
+/// order-dependent.
+///
+/// `None` when the eye is outside every room. That is a vantage the game never
+/// had -- the museum's free camera reaches it, the fixed cameras could not --
+/// and drawing a room-enclosing box from outside would hide the very
+/// arrangement the visitor flew out to see.
+pub fn sky_section_slot(partitions: &LevelPartitions, eye: glam::Vec3) -> Option<usize> {
+    partitions
+        .sections
+        .iter()
+        .enumerate()
+        .filter(|(_, section)| bounds_contain(&section.bounds, eye))
+        .min_by(|(left_slot, left), (right_slot, right)| {
+            bounds_volume(&left.bounds)
+                .total_cmp(&bounds_volume(&right.bounds))
+                .then(left_slot.cmp(right_slot))
+        })
+        .map(|(slot, _)| slot)
+}
+
+fn bounds_contain(bounds: &Bounds, point: glam::Vec3) -> bool {
+    (0..3).all(|axis| point[axis] >= bounds.minimum[axis] && point[axis] <= bounds.maximum[axis])
+}
+
+fn bounds_volume(bounds: &Bounds) -> f32 {
+    (0..3)
+        .map(|axis| (bounds.maximum[axis] - bounds.minimum[axis]).max(0.0))
+        .product()
 }
 
 /// [`primitive_visible_at`] plus the scope rules: level scope ignores the
@@ -98,11 +183,11 @@ pub fn scoped_primitive_visible_at(
     primitive_index: usize,
     animation_time_ms: f32,
 ) -> bool {
-    if !frame_scope.sky_visible
-        && primitive_is_sky
-            .get(primitive_index)
-            .copied()
-            .unwrap_or(false)
+    if primitive_is_sky
+        .get(primitive_index)
+        .copied()
+        .unwrap_or(false)
+        && !frame_scope.sky_resident(primitive_index)
     {
         return false;
     }
@@ -115,14 +200,26 @@ pub fn scoped_primitive_visible_at(
     )
 }
 
-/// The frame's clear color: the active room's recovered background in section
-/// scope, black in level scope -- the reference level editor shows the
-/// all-rooms arrangement against black.
-pub fn scoped_background_color(scope: RenderScope, background: Option<u32>) -> wgpu::Color {
-    match scope {
-        RenderScope::Section => level_background_color(background),
-        RenderScope::Level => wgpu::Color::BLACK,
-    }
+/// The frame's clear color: the active room's recovered background, in either
+/// scope.
+///
+/// This is not a clear in the recovered runtime at all.
+/// `World.configureSublevelEnvironment` installs a `Background` with
+/// `setColorClearEnable(false)` and keeps the section header's
+/// `SECTION_BACKGROUND_COLOR` in `World.backgroundColor`; `fillWorldBackground`
+/// then paints the whole viewport with it through LCDUI
+/// (`graphics.setColor(backgroundColor); graphics.fillRect(...)`) before the
+/// 3D pass runs. A flat viewport fill of the recovered color is exactly what a
+/// clear to that color does here.
+///
+/// Level scope used to answer black unconditionally, which is why the museum's
+/// default view of `l0` was a black void where the game is sky blue
+/// (`0x4A749F`). Whole-level scope has one recovered color to paint and cannot
+/// be caught between two: every level in the recovered corpus gives all of its
+/// sections the same background color, pinned by
+/// `stalker-present/tests/level_background.rs`.
+pub fn scoped_background_color(_scope: RenderScope, background: Option<u32>) -> wgpu::Color {
+    level_background_color(background)
 }
 
 /// One camera uniform per resident level section, sharing the frame's camera
@@ -1084,6 +1181,11 @@ impl LevelSceneRenderer {
             scope: self.render_scope,
             sky_visible: self.sky_visible,
             active_range: partition.map(|partition| &partition.primitive_range),
+            partition_slots: &self.partition_slots,
+            sky_section: self
+                .partitions
+                .as_ref()
+                .and_then(|partitions| sky_section_slot(partitions, frame.view.eye_position)),
         };
         let draw_order = self.transparency.frame_order(
             &self.transforms,
@@ -1399,8 +1501,9 @@ mod tests {
         let scene = scene_with(vec![primitive(), primitive()], vec![light(), light()]);
         let partitions = partitions();
         let active_range = partitions.section(1).map(|p| p.primitive_range.clone());
+        let slots = partitions.primitive_slots(2);
         let live: [Option<LivePrimitive>; 2] = [None, None];
-        let visible = |scope, sky_visible, is_sky: &[bool], index| {
+        let visible = |scope, sky_visible, is_sky: &[bool], sky_section, index| {
             scoped_primitive_visible_at(
                 &scene,
                 &live,
@@ -1408,6 +1511,8 @@ mod tests {
                     scope,
                     sky_visible,
                     active_range: active_range.as_ref(),
+                    partition_slots: &slots,
+                    sky_section,
                 },
                 is_sky,
                 index,
@@ -1415,42 +1520,163 @@ mod tests {
             )
         };
         // Section scope: only the active partition's primitive draws.
-        assert!(!visible(RenderScope::Section, true, &[false, false], 0));
-        assert!(visible(RenderScope::Section, true, &[false, false], 1));
+        assert!(!visible(
+            RenderScope::Section,
+            true,
+            &[false, false],
+            None,
+            0
+        ));
+        assert!(visible(
+            RenderScope::Section,
+            true,
+            &[false, false],
+            None,
+            1
+        ));
         // Level scope: every resident section draws.
-        assert!(visible(RenderScope::Level, true, &[false, false], 0));
-        assert!(visible(RenderScope::Level, true, &[false, false], 1));
-        // Hidden skies are filtered in both scopes; visible skies draw.
-        assert!(!visible(RenderScope::Level, false, &[true, false], 0));
-        assert!(visible(RenderScope::Level, false, &[false, false], 0));
-        assert!(!visible(RenderScope::Section, false, &[false, true], 1));
-        assert!(visible(RenderScope::Section, true, &[false, true], 1));
+        assert!(visible(RenderScope::Level, true, &[false, false], None, 0));
+        assert!(visible(RenderScope::Level, true, &[false, false], None, 1));
+        // The explicit `set_sky_visible(false)` override wins in both scopes.
+        assert!(!visible(
+            RenderScope::Level,
+            false,
+            &[true, false],
+            Some(0),
+            0
+        ));
+        assert!(!visible(
+            RenderScope::Section,
+            false,
+            &[false, true],
+            None,
+            1
+        ));
+        // Section scope has one resident room, so its sky needs no residency
+        // question asked of it.
+        assert!(visible(RenderScope::Section, true, &[false, true], None, 1));
+        // Level scope keeps exactly the sky of the room holding the camera and
+        // drops every other room's enclosing box.
+        assert!(visible(RenderScope::Level, true, &[true, true], Some(0), 0));
+        assert!(!visible(
+            RenderScope::Level,
+            true,
+            &[true, true],
+            Some(0),
+            1
+        ));
+        assert!(!visible(
+            RenderScope::Level,
+            true,
+            &[true, true],
+            Some(1),
+            0
+        ));
+        assert!(visible(RenderScope::Level, true, &[true, true], Some(1), 1));
+        // Outside every room -- a vantage the game never had -- no sky draws,
+        // but the rooms themselves still do.
+        assert!(!visible(RenderScope::Level, true, &[true, true], None, 0));
+        assert!(!visible(RenderScope::Level, true, &[true, true], None, 1));
+        assert!(visible(RenderScope::Level, true, &[false, false], None, 0));
     }
 
-    /// Level scope clears to black -- the reference level editor's all-rooms
-    /// arrangement -- while section scope keeps the recovered room background.
+    /// The resident sky follows the camera into a room and is dropped outside
+    /// every room; overlapping rooms resolve to the tightest one holding it.
     #[test]
-    fn scoped_background_follows_the_scope() {
+    fn the_resident_sky_is_the_room_holding_the_camera() {
+        let room = |index: usize, minimum: [f32; 3], maximum: [f32; 3]| LevelSectionPartition {
+            index,
+            primitive_range: index..index + 1,
+            light_range: index..index + 1,
+            bounds: Bounds {
+                minimum,
+                maximum,
+                center: [0.0; 3],
+                radius: 1.0,
+            },
+            background_color: 0,
+        };
+        let partitions = LevelPartitions {
+            sections: vec![room(0, [0.0; 3], [10.0; 3]), room(1, [20.0; 3], [30.0; 3])],
+        };
+        assert_eq!(
+            sky_section_slot(&partitions, glam::Vec3::new(5.0, 5.0, 5.0)),
+            Some(0)
+        );
+        assert_eq!(
+            sky_section_slot(&partitions, glam::Vec3::new(25.0, 25.0, 25.0)),
+            Some(1)
+        );
+        // Between the rooms, and on the far side of both.
+        assert_eq!(
+            sky_section_slot(&partitions, glam::Vec3::new(15.0, 15.0, 15.0)),
+            None
+        );
+        assert_eq!(
+            sky_section_slot(&partitions, glam::Vec3::new(-1.0, 5.0, 5.0)),
+            None
+        );
+        // Boundaries count as inside, so a camera resting exactly on a room's
+        // recovered extent keeps that room's sky rather than losing it.
+        assert_eq!(sky_section_slot(&partitions, glam::Vec3::ZERO), Some(0));
+        // A room enclosed by a larger one yields the tighter room.
+        let nested = LevelPartitions {
+            sections: vec![room(0, [0.0; 3], [100.0; 3]), room(1, [40.0; 3], [60.0; 3])],
+        };
+        assert_eq!(
+            sky_section_slot(&nested, glam::Vec3::new(50.0, 50.0, 50.0)),
+            Some(1)
+        );
+        assert_eq!(
+            sky_section_slot(&nested, glam::Vec3::new(10.0, 10.0, 10.0)),
+            Some(0)
+        );
+        // Identical rooms are resolved by slot, so a frame never depends on
+        // iteration order.
+        let twins = LevelPartitions {
+            sections: vec![room(0, [0.0; 3], [10.0; 3]), room(1, [0.0; 3], [10.0; 3])],
+        };
+        assert_eq!(sky_section_slot(&twins, glam::Vec3::splat(5.0)), Some(0));
+        assert_eq!(
+            sky_section_slot(
+                &LevelPartitions {
+                    sections: Vec::new()
+                },
+                glam::Vec3::ZERO
+            ),
+            None
+        );
+    }
+
+    /// Both scopes paint the recovered background. `fillWorldBackground` fills
+    /// the viewport with the section header's color and the M3G `Background`
+    /// never clears, so there is no recovered scope in which the game shows
+    /// anything else -- and no level in the corpus whose sections disagree
+    /// about the color (`stalker-present/tests/level_background.rs`).
+    #[test]
+    fn scoped_background_is_the_recovered_color_in_every_scope() {
         let partitions = partitions();
         let background = partitions
             .section(1)
             .map(|partition| partition.background_color);
-        assert_eq!(
-            scoped_background_color(RenderScope::Section, background),
-            level_background_color(background)
-        );
-        assert_eq!(
-            scoped_background_color(RenderScope::Level, background),
-            wgpu::Color::BLACK
-        );
+        for scope in [RenderScope::Section, RenderScope::Level] {
+            assert_eq!(
+                scoped_background_color(scope, background),
+                level_background_color(background)
+            );
+        }
+        // The l0 sky blue that whole-level scope used to paint black.
+        let sky_blue = scoped_background_color(RenderScope::Level, Some(0x004a_749f));
+        assert_ne!(sky_blue, wgpu::Color::BLACK);
+        assert!((sky_blue.b - 0.623_529_43).abs() < 1e-6);
     }
 
-    /// Scope defaults and camera helpers: skies are shown only inside one
-    /// room, level scope frames and clips to the whole resident level.
+    /// Scope defaults and camera helpers: the recovered sky draws in both
+    /// scopes, level scope frames and clips to the whole resident level.
     #[test]
     fn scope_defaults_and_camera_helpers_are_scope_dependent() {
         assert!(RenderScope::Section.default_sky_visible());
-        assert!(!RenderScope::Level.default_sky_visible());
+        assert!(RenderScope::Level.default_sky_visible());
         let section_bounds = Bounds {
             minimum: [0.0; 3],
             maximum: [1.0; 3],
