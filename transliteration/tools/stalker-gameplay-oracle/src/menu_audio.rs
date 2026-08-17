@@ -457,10 +457,13 @@ impl CandidateRun {
             .handle_input(input, None, None, &mut self.dialogue, 0);
         for action in actions {
             match action {
+                // The language rides along with the recovered two settings but
+                // is not an audio decision, so this route ignores it: the
+                // menu music is the same track in every language.
                 ChromeAction::ApplySettings { sound, vibration }
-                | ChromeAction::PersistSettings { sound, vibration } => {
-                    self.director.apply_settings(sound, vibration, &mut ops)
-                }
+                | ChromeAction::PersistSettings {
+                    sound, vibration, ..
+                } => self.director.apply_settings(sound, vibration, &mut ops),
                 other => panic!("the menu route produced {other:?}"),
             }
         }
