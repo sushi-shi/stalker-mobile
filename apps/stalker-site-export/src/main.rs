@@ -1743,10 +1743,11 @@ struct M3gNodeLevelUsage {
 /// `(model file name, node user ID)` to its recovered placements.
 type M3gNodeUsageIndex = HashMap<(String, u32), M3gNodeUsage>;
 
-/// One recovered room: the M3G palette nodes it selects, and every registry
-/// entry it places. The pair is what turns "these were placed together" into
-/// a per-node companion list.
-type M3gRoomContents = (HashSet<(String, u32)>, HashSet<u8>);
+/// One recovered room: the registry that bound it, the M3G palette nodes it
+/// selects, and every registry entry it places. Naming the registry keeps the
+/// two surviving catalogs apart, because the same index means different
+/// content in each.
+type M3gRoomContents = (String, HashSet<(String, u32)>, HashSet<u8>);
 
 /// Replays every recovered level through its own build's `/objects` registry
 /// and attributes each placed record to the M3G node the registry's `flags`
@@ -1780,7 +1781,7 @@ fn m3g_node_usage_index(
     // Which registry entries each recovered room places, so a node's usage can
     // name what the level designer put beside it.
     let mut room_contents: Vec<M3gRoomContents> = Vec::new();
-    let mut registry_names = BTreeMap::<u8, (String, i8)>::new();
+    let mut registry_names = BTreeMap::<(String, u8), (String, i8)>::new();
     for (build_id, archive, lineage, path, level_sha256, data) in rows {
         let Ok(runtime_profile) = level_runtime_profile(&lineage) else {
             continue;
@@ -1820,11 +1821,11 @@ fn m3g_node_usage_index(
         let map = stalker_scene::from_level_with_objects(&data, &registry.data)?;
         let level = normalized_resource_path(&path);
         for section in map.placement_graph(runtime_profile)?.sections {
-            let mut room = (HashSet::new(), HashSet::new());
+            let mut room = (registry.sha256.clone(), HashSet::new(), HashSet::new());
             for instance in &section.instances {
-                room.1.insert(instance.object_index);
+                room.2.insert(instance.object_index);
                 registry_names
-                    .entry(instance.object_index)
+                    .entry((registry.sha256.clone(), instance.object_index))
                     .or_insert_with(|| {
                         (
                             match m3g_node_user_id(instance.object_type, instance.flags) {
@@ -1845,7 +1846,7 @@ fn m3g_node_usage_index(
                 let Some(user_id) = m3g_node_user_id(instance.object_type, instance.flags) else {
                     continue;
                 };
-                room.0.insert((instance.model.to_lowercase(), user_id));
+                room.1.insert((instance.model.to_lowercase(), user_id));
                 let entry = index
                     .entry((instance.model.to_lowercase(), user_id))
                     .or_default();
@@ -1877,25 +1878,27 @@ fn m3g_node_usage_index(
     for (key, usage) in &mut index {
         let rooms = room_contents
             .iter()
-            .filter(|(nodes, _)| nodes.contains(key))
+            .filter(|(_, nodes, _)| nodes.contains(key))
             .collect::<Vec<_>>();
         if rooms.is_empty() {
             continue;
         }
-        let mut companions = BTreeMap::<u8, usize>::new();
-        for (_, entries) in &rooms {
+        let mut companions = BTreeMap::<(String, u8), usize>::new();
+        for (registry_sha256, _, entries) in &rooms {
             for object_index in entries.iter() {
-                *companions.entry(*object_index).or_default() += 1;
+                *companions
+                    .entry((registry_sha256.clone(), *object_index))
+                    .or_default() += 1;
             }
         }
         let mut ranked = companions
             .into_iter()
-            .filter_map(|(object_index, shared)| {
-                let (name, object_type) = registry_names.get(&object_index)?;
+            .filter_map(|(entry, shared)| {
+                let (name, object_type) = registry_names.get(&entry)?;
                 // The node's own registry entries are not companions.
                 let same_file = name.to_lowercase().starts_with(&key.0);
                 (!same_file && shared * 2 >= rooms.len()).then(|| M3gNodeCompanion {
-                    registry_index: usize::from(object_index),
+                    registry_index: usize::from(entry.1),
                     name: name.clone(),
                     object_type: *object_type,
                     sections_shared: shared,
