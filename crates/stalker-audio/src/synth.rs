@@ -230,12 +230,20 @@ fn oscillator(wave: Wave, phase: f32, step: f32, triangle_state: &mut f32) -> f3
         Wave::Sawtooth => 2.0 * phase - 1.0 - poly_blep(phase, step),
         Wave::Square => {
             let naive = if phase < 0.5 { 1.0 } else { -1.0 };
-            let half = if phase < 0.5 { phase + 0.5 } else { phase - 0.5 };
+            let half = if phase < 0.5 {
+                phase + 0.5
+            } else {
+                phase - 0.5
+            };
             naive + poly_blep(phase, step) - poly_blep(half, step)
         }
         Wave::Triangle => {
             let naive = if phase < 0.5 { 1.0 } else { -1.0 };
-            let half = if phase < 0.5 { phase + 0.5 } else { phase - 0.5 };
+            let half = if phase < 0.5 {
+                phase + 0.5
+            } else {
+                phase - 0.5
+            };
             let square = naive + poly_blep(phase, step) - poly_blep(half, step);
             *triangle_state = (1.0 - 0.002) * *triangle_state + step * square;
             *triangle_state * 4.0
@@ -552,8 +560,7 @@ mod tests {
                 .map(|&probe| {
                     let (mut real, mut imaginary) = (0.0f32, 0.0f32);
                     for (index, &sample) in signal.iter().enumerate() {
-                        let angle =
-                            std::f32::consts::TAU * probe * index as f32 / rate;
+                        let angle = std::f32::consts::TAU * probe * index as f32 / rate;
                         real += sample * angle.cos();
                         imaginary += sample * angle.sin();
                     }
