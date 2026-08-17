@@ -438,6 +438,16 @@ Last updated: 2026-08-13
   follow-up. Deferred: desktop exhibit loading, shipping public exhibit
   documents, 3D portal click-to-jump, `BoardRoom.visible` culling.
 
+  **Superseded (2026-08-17).** The exhibit editor was removed, so that
+  159 MB figure describes something no longer in the tree; the texture
+  dedup it asked for landed against what is. Measured now, through the
+  viewer's own resident-buffer report: `l0`'s seven-variant exhibit holds
+  **every** build at once for 0.54 MiB, where the same seven unshared cost
+  38.01 MiB — 1,519 material slots resolving to 17 uploads. Switching build
+  is no longer a page navigation but an index written into
+  `LevelPartitions::builds`, so no fetch, parse, upload or reload happens
+  at all, and the camera and animation clock carry across.
+
 - Implemented the modern-engine gameplay vertical slice with frame-exact
   differential verification (2026-08-13). `LevelWorld::build`
   (crates/stalker-engine/src/level.rs) is now the single executing level
