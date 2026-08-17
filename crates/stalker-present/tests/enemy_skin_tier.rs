@@ -106,13 +106,14 @@ fn the_runtime_importer_cannot_yet_reach_a_single_skin_build() {
         error.to_string().contains("text"),
         "unexpected rejection: {error}"
     );
-    // The build really is single-skin, so the case being missed is the one
-    // this file is about rather than an unrelated archive.
-    assert_eq!(
-        ContentProfile::FaithfulN70,
-        ContentProfile::FaithfulN70,
-        "the importer admits exactly one profile"
-    );
+    // The rejection is about the profile, not about the archive being
+    // unreadable: the four-faction build of the same game imports through the
+    // same call and lands on the one profile the importer admits.
+    let Some(four_faction) = jar("nokia-n70_ru.jar") else {
+        return;
+    };
+    let content = ContentDatabase::import_jar(&four_faction).unwrap();
+    assert_eq!(content.profile(), ContentProfile::FaithfulN70);
 }
 
 /// The tier rule itself, driven by the archives' real contents rather than by
