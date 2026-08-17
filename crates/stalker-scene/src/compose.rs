@@ -548,11 +548,15 @@ pub fn assemble_level_section<T: Clone>(
     // alone, on `simulationTimeMillis & 1000`. Every other light is never
     // `animate()`d. Playing all ten `Lights.m3g` placements on one linear world
     // clock is the museum's own invention, not the recovered behaviour.
-    let animated_light = scene
-        .lights
-        .iter()
-        .rposition(SceneLight::is_animated)
-        .filter(|_| matches!(manifest.runtime_profile, LevelRuntimeProfile::M3g));
+    //
+    // `animateActiveLight` is M3G's, so the search is scoped to that lineage:
+    // Mascot has no placed lights to animate and its code light carries no
+    // tracks, and leaving the rule unscoped would silently apply an M3G clock
+    // if that ever changed.
+    let animated_light = match manifest.runtime_profile {
+        LevelRuntimeProfile::M3g => scene.lights.iter().rposition(SceneLight::is_animated),
+        LevelRuntimeProfile::Mascot => None,
+    };
     for (index, light) in scene.lights.iter_mut().enumerate() {
         // Only a light with tracks needs a clock at all: without them the
         // held and world readings are the same light, and saying `Held`
