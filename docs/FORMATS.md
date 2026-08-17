@@ -512,3 +512,53 @@ the space/line-break controls are decoded; unmapped localized glyphs are kept as
 
 Generated language references live under `_reference/localization/`. Each has
 395 indexed strings plus the reconstructed bitmap fonts and glyph rectangles.
+
+## Generated font faces
+
+The game draws text from a bitmap face inside the `d` data pack: a 1-bit atlas
+plus per-cell `glyph_x`/`glyph_y`/`glyph_width`, one `height`, and a
+`fallback_width`. Two faces ship per pack (0 highlight, 1 regular) sharing one
+cell table. Which character a cell draws is a property of the *language*, not
+the device: `stalker_formats::text` carries the Russian page, the Czech page and
+their readings, and the Russian and English builds ship a byte-identical atlas
+because the Cyrillic letters reuse the Latin-shaped cells.
+
+No recovered atlas can spell Belarusian, Ukrainian or Polish. Rather than patch
+cells onto a recovered face, the project cuts a **complete face per language**
+(`crates/stalker-formats/src/font_build.rs`, driven by
+`crates/stalker-content/src/fonts.rs`), generated from `_originals` at export
+time into the play bundle and never committed — the pixels are recovered
+artwork and this repository keeps recovered assets out of Git.
+
+Two rules make the result faithful:
+
+- **Marks are lifted at their donor's offset.** Each accent is the difference
+  between a recovered glyph and its own base — the acute is `á` minus `a`, the
+  breve `й` minus `и`, the diaeresis `ё` minus `е` — and is drawn where the
+  donor draws it. Re-centring a mark on its bounding box is a documented
+  regression: the recovered acute deliberately sits right of centre (columns
+  2–3 in both the 4-wide lowercase and 5-wide uppercase cells), and centring it
+  moved it to 1–2, breaking every accent against its recovered neighbours. A
+  test pins the offsets.
+- **The basic page keeps its indices.** Cells 0–77 stay whole and in place,
+  because the drawing code indexes them raw: `drawUnsignedInteger` uses digit
+  values as cell numbers and the decimal-point run hard-codes cell 63. Above
+  77 the cut reindexes freely, and the text table is remapped through readings.
+
+A face carries exactly its own language's characters, taken from that
+language's catalog. The alphabets genuinely differ: Belarusian uses `Ў` and
+never `Є Ї Ґ`, Ukrainian uses `є Ї ї ґ` and never `Ў`, and Polish uses
+`Ą Ł Ś Ź Ż Ó` in capitals while `Ć Ę Ń` appear nowhere in its text.
+
+Nineteen letterforms are new artwork — `Ў ў` for Belarusian, `є Ї ї ґ` for
+Ukrainian, and thirteen for Polish. `І і` and `Ó ó` are not: they are recovered
+pixels reached by remap or copied from the Czech atlas, and are reported as
+recovered. The safety property is that the three recovered languages are
+untouched, and it is proven rather than asserted: for `ru`, `en` and `cz`, both
+faces, all 395 slots, the generated face's rasterized output is compared byte
+for byte against the recovered face, after first asserting the two atlases
+differ so the comparison cannot pass vacuously.
+
+`RecoveredLocale` (provenance: three languages with surviving text) and
+`FontLocale` (runtime: six faces) are deliberately separate. Generated packs
+carry an empty sprite table by design — they exist to draw text.
