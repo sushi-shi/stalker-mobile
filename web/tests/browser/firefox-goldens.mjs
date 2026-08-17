@@ -26,6 +26,26 @@ const mimeTypes = new Map([
   [".wasm", "application/wasm"],
 ]);
 
+/// A pixel counts as differing when any channel is off by more than this much
+/// of the full range. "0" means exact: one step out of 255 on one channel is a
+/// difference.
+///
+/// The previous `-fuzz 1%` masked everything up to 2.55/255, which is most of
+/// the lighting and blending changes this gate exists to notice. Nothing needs
+/// the slack: the browser, the driver, the software WebRender backend and the
+/// scene are all pinned, the animation clock is stopped before every capture,
+/// and repeated captures across separate Firefox sessions agree exactly.
+const CHANNEL_TOLERANCE = "0";
+
+/// How many pixels may differ before the gate fails.
+///
+/// Zero, for the same reason: the measured session-to-session drift is zero,
+/// so any nonzero budget is slack nobody has evidence for -- and slack is how
+/// this gate got here. If a genuinely nondeterministic pixel ever appears,
+/// raise this deliberately with the count and the cause written down, rather
+/// than widening `CHANNEL_TOLERANCE` and hiding it.
+const MAXIMUM_DIFFERING_PIXELS = 0;
+
 const delay = (milliseconds) => new Promise((resolveDelay) => setTimeout(resolveDelay, milliseconds));
 
 async function freePort() {
@@ -146,7 +166,147 @@ async function collectFiles(root) {
   return out;
 }
 
+function magick(args, what) {
+  const result = spawnSync("magick", args, { encoding: "utf8" });
+  if (result.error) throw new Error(`${what}: could not run magick: ${result.error.message}`);
+  if (result.status !== 0) {
+    throw new Error(`${what}: magick exited ${result.status}: ${(result.stderr ?? "").trim()}`);
+  }
+  return (result.stdout ?? "").trim();
+}
+
+function imageSize(path) {
+  const printed = magick(["identify", "-format", "%wx%h", path], `identify ${path}`);
+  const match = /^(\d+)x(\d+)$/.exec(printed);
+  if (!match) throw new Error(`identify ${path}: expected WxH, got ${JSON.stringify(printed)}`);
+  return { width: Number(match[1]), height: Number(match[2]) };
+}
+
+/// The number of pixels where `actual` is off `baseline` by more than
+/// `tolerance` on some channel, plus a mask showing which ones.
+///
+/// Deliberately not `magick compare -metric AE`. That metric is documented as
+/// "number of different pixels", and this harness believed it: it read the
+/// printed value and compared it against 0.1% of the canvas. It is not a pixel
+/// count on ImageMagick 7.1.2. It prints the quantum-scaled sum of the mean
+/// per-channel absolute error, so one black-to-white pixel prints as "65535"
+/// while a hundred pixels one step off in one channel print as "8566.67" --
+/// two numbers that a pixel budget cannot order correctly, at a scale a future
+/// release is free to redefine again. (The first defect was smaller and
+/// upstream of this one: the value arrived as "3.5848e+09" and `parseInt`
+/// stopped at the ".", so 54,700 wrong pixels read as "3" and cleared a
+/// 626-pixel budget for months.)
+///
+/// So the quantity is built here instead of read from a tool: threshold the
+/// per-pixel maximum channel difference to a 0/1 mask, and the mask's mean
+/// times its pixel count is exactly the number of differing pixels. It is an
+/// integer bounded by the image, it means one thing, and `verifyComparator`
+/// re-derives it from known perturbations on every run.
+function differingPixels(baselinePath, actualPath, maskPath, tolerance = CHANNEL_TOLERANCE) {
+  const printed = magick([
+    baselinePath, actualPath,
+    "-compose", "difference", "-composite",
+    "-separate", "-evaluate-sequence", "max",
+    "-threshold", tolerance,
+    ...(maskPath ? ["-write", maskPath] : []),
+    "-format", "%[fx:int(mean*w*h+0.5)]", "info:",
+  ], `compare ${baselinePath} against ${actualPath}`);
+  // Whole digits only. Scientific notation, a float, or a stray word is the
+  // tool telling us it no longer means what we think, and that must stop the
+  // gate rather than round to something plausible.
+  if (!/^\d+$/.test(printed)) {
+    throw new Error(`compare ${baselinePath}: expected a whole pixel count, got ${JSON.stringify(printed)}`);
+  }
+  return Number(printed);
+}
+
+/// Compare one capture, returning a failure line or `null`.
+function compareGolden(name, baselinePath, actualPath, maskPath) {
+  const baselineSize = imageSize(baselinePath);
+  const actualSize = imageSize(actualPath);
+  // `-compose difference -composite` takes the first image's geometry, so a
+  // capture larger than its baseline would be compared only where they
+  // overlap. Refuse instead of comparing a crop.
+  if (baselineSize.width !== actualSize.width || baselineSize.height !== actualSize.height) {
+    return `${name}: captured ${actualSize.width}x${actualSize.height}, baseline is ${baselineSize.width}x${baselineSize.height}`;
+  }
+  const total = baselineSize.width * baselineSize.height;
+  const differing = differingPixels(baselinePath, actualPath, maskPath);
+  if (differing > total) {
+    throw new Error(`${name}: ${differing} differing pixels in a ${total}-pixel image; the comparator is not returning a count`);
+  }
+  if (differing > MAXIMUM_DIFFERING_PIXELS) {
+    return `${name}: ${differing} of ${total} pixels differ (allowed ${MAXIMUM_DIFFERING_PIXELS}); mask ${maskPath}`;
+  }
+  console.log(`  ${name}: ${differing} of ${total} pixels differ`);
+  return null;
+}
+
+/// Prove the comparator can both agree and disagree, before trusting it.
+///
+/// A gate that never fails and a gate that cannot fail look identical from a
+/// green run; this one was the second kind for its whole life. So every run
+/// now re-establishes, from perturbations whose differing-pixel count is known
+/// by construction, that the number `compareGolden` reports is that count --
+/// and that the budget rejects one pixel over it and accepts one pixel under.
+async function verifyComparator(scratch) {
+  const base = join(scratch, "comparator-base.png");
+  const oneStep = join(scratch, "comparator-one-step.png");
+  const block = join(scratch, "comparator-block.png");
+  const overBudget = join(scratch, "comparator-over-budget.png");
+  const atBudget = join(scratch, "comparator-at-budget.png");
+  const span = 7;
+  // Same geometry as a golden, so the self-test exercises the sizes the real
+  // comparison uses; flat and known, so every perturbation below has a
+  // differing-pixel count that is certain rather than argued. The perturbed
+  // regions below are one row tall, so they stay inside this width.
+  const width = 950;
+  const height = 658;
+  magick(["-size", `${width}x${height}`, "xc:rgb(40,60,40)", `PNG24:${base}`], "build the self-test image");
+  // One pixel, one channel, one step out of 255: the smallest difference the
+  // gate claims to see. If a fuzz ever creeps back in, this stops being 1.
+  magick([base, "+antialias", "-fill", "rgb(41,60,40)", "-draw", "point 400,300", `PNG24:${oneStep}`], "build the one-step image");
+  magick([base, "-region", `${span}x${span}+100+100`, "-negate", `PNG24:${block}`], "build the block image");
+  const known = [
+    ["identical images", base, base, 0],
+    ["one pixel one step off", base, oneStep, 1],
+    [`a ${span}x${span} block`, base, block, span * span],
+  ];
+  for (const [label, left, right, expected] of known) {
+    const measured = differingPixels(left, right, undefined);
+    if (measured !== expected) {
+      throw new Error(`comparator self-test: ${label} counted ${measured}, expected ${expected}`);
+    }
+  }
+  // ...and that the budget is applied to that count at exactly the right
+  // place. `compareGolden` returns a failure line, so these assert on the
+  // production decision and not on a number some other code re-derives.
+  magick([base, "-region", `${MAXIMUM_DIFFERING_PIXELS + 1}x1+50+50`, "-negate", `PNG24:${overBudget}`], "build the over-budget image");
+  if (compareGolden("self-test", base, base, undefined) !== null) {
+    throw new Error("comparator self-test: an identical image did not pass");
+  }
+  const rejected = compareGolden("self-test", base, overBudget, undefined);
+  if (rejected === null || !rejected.includes(`${MAXIMUM_DIFFERING_PIXELS + 1} of ${width * height} pixels differ`)) {
+    throw new Error(`comparator self-test: ${MAXIMUM_DIFFERING_PIXELS + 1} differing pixels were not rejected (got ${rejected})`);
+  }
+  if (MAXIMUM_DIFFERING_PIXELS > 0) {
+    magick([base, "-region", `${MAXIMUM_DIFFERING_PIXELS}x1+50+50`, "-negate", `PNG24:${atBudget}`], "build the at-budget image");
+    if (compareGolden("self-test", base, atBudget, undefined) !== null) {
+      throw new Error(`comparator self-test: ${MAXIMUM_DIFFERING_PIXELS} differing pixels were rejected inside the budget`);
+    }
+  }
+  console.log(
+    `comparator self-test: counts are exact, and the budget rejects `
+    + `${MAXIMUM_DIFFERING_PIXELS + 1} differing pixel(s)`,
+  );
+}
+
 async function main() {
+  const actualRoot = await mkdtemp(join(tmpdir(), "stalker-firefox-goldens-"));
+  // Before the browser, before the bundle: if the comparator cannot tell two
+  // images apart there is no point capturing any.
+  await verifyComparator(actualRoot);
+  if (process.argv.includes("--self-test-only")) return;
   await assertBundleIsNotStale();
   await stat(join(distRoot, "museum", resource, "index.html"));
   const levelManifest = JSON.parse(await readFile(join(
@@ -168,7 +328,6 @@ async function main() {
   driver.stderr.on("data", (chunk) => { driverLog += chunk; });
   const driverBase = `http://127.0.0.1:${driverPort}`;
   let sessionId;
-  const actualRoot = await mkdtemp(join(tmpdir(), "stalker-firefox-goldens-"));
   try {
     await waitFor(async () => fetch(`${driverBase}/status`).then((response) => response.ok).catch(() => false), "geckodriver did not start");
     const created = await webdriver("POST", `${driverBase}/session`, {
@@ -202,7 +361,7 @@ async function main() {
     }, "viewer did not initialize");
     if (ready.backend !== "webgl2") throw new Error(`expected webgl2, got ${ready.backend}`);
     const baseState = await webdriver("POST", `${session}/execute/sync`, {
-      script: "document.querySelectorAll('.viewer-toolbar').forEach((toolbar)=>toolbar.style.visibility='hidden'); const viewer=window.__stalkerMuseumViewer; viewer.set_animation_playing(false); viewer.set_animation_time_ms(0); viewer.set_show_back_faces(true); return JSON.parse(viewer.camera_state_json());",
+      script: "document.querySelectorAll('.viewer-toolbar,.fly-hint').forEach((node)=>node.style.visibility='hidden'); const viewer=window.__stalkerMuseumViewer; viewer.set_animation_playing(false); viewer.set_animation_time_ms(0); viewer.set_show_back_faces(true); return JSON.parse(viewer.camera_state_json());",
       args: [],
     });
     const element = await webdriver("POST", `${session}/element`, { using: "css selector", value: "[data-rust-viewer] canvas" });
@@ -226,21 +385,13 @@ async function main() {
         failures.push(`${pose.name}: missing baseline (run with --update)`);
         continue;
       }
-      const differencePath = join(actualRoot, `${pose.name}.diff.png`);
-      const compared = spawnSync("magick", ["compare", "-metric", "AE", "-fuzz", "1%", baselinePath, actualPath, differencePath], { encoding: "utf8" });
-      // `magick compare -metric AE` switches to scientific notation for
-      // large counts ("6.74765e+09"). `Number.parseInt` stops at the ".",
-      // turning a wholly different image into "6 pixels differ" -- which
-      // silently passed a 626-pixel budget. Parse the whole number.
-      const differingPixels = Number.parseFloat((compared.stderr || compared.stdout).trim());
-      const dimensions = await webdriver("POST", `${session}/execute/sync`, {
-        script: "const canvas=document.querySelector('[data-rust-viewer] canvas'); return [canvas.clientWidth,canvas.clientHeight];",
-        args: [],
-      });
-      const allowedPixels = Math.ceil(dimensions[0] * dimensions[1] * 0.001);
-      if (!Number.isFinite(differingPixels) || differingPixels > allowedPixels) {
-        failures.push(`${pose.name}: ${differingPixels} pixels differ (allowed ${allowedPixels}); see ${differencePath}`);
-      }
+      const failure = compareGolden(
+        pose.name,
+        baselinePath,
+        actualPath,
+        join(actualRoot, `${pose.name}.diff.png`),
+      );
+      if (failure) failures.push(`${failure}; captured ${actualPath}`);
     }
     await webdriver("POST", `${session}/url`, {
       url: `http://127.0.0.1:${staticPort}/museum/${uazK750}/?test=1`,
@@ -303,11 +454,26 @@ async function main() {
       value: "[data-level-scene-stage] canvas",
     });
     const levelCanvasId = levelCanvas["element-6066-11e4-a52e-4f735466cecf"];
+    // A WebDriver element screenshot crops the viewport, so anything drawn
+    // over the canvas lands in the golden: the toolbar and, because a level
+    // opens in fly without the pointer lock, the "click the scene" hint. The
+    // old baseline captured a toolbar reading "Stalker_SEK500.jar", so this
+    // renderer gate has already once been a build-label gate wearing a
+    // renderer's name. Hide the chrome the way the room poses do and let the
+    // UI suites own the UI.
+    await webdriver("POST", `${session}/execute/sync`, {
+      script: "document.querySelectorAll('.viewer-toolbar,.fly-hint').forEach((node)=>node.style.visibility='hidden');",
+      args: [],
+    });
     await webdriver("POST", `${session}/execute/async`, {
       script: "const done=arguments[0]; requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(done)));",
       args: [],
     });
     const levelPng = await webdriver("GET", `${session}/element/${levelCanvasId}/screenshot`);
+    await webdriver("POST", `${session}/execute/sync`, {
+      script: "document.querySelectorAll('.viewer-toolbar,.fly-hint').forEach((node)=>node.style.visibility='');",
+      args: [],
+    });
     const levelName = "level-l0-player-start";
     const levelActualPath = join(actualRoot, `${levelName}.png`);
     const levelBaselinePath = join(baselineRoot, `${levelName}.png`);
@@ -318,21 +484,13 @@ async function main() {
     } else if (!(await stat(levelBaselinePath).catch(() => null))) {
       failures.push(`${levelName}: missing baseline (run with --update)`);
     } else {
-      const levelDifferencePath = join(actualRoot, `${levelName}.diff.png`);
-      const compared = spawnSync("magick", ["compare", "-metric", "AE", "-fuzz", "1%", levelBaselinePath, levelActualPath, levelDifferencePath], { encoding: "utf8" });
-      // `magick compare -metric AE` switches to scientific notation for
-      // large counts ("6.74765e+09"). `Number.parseInt` stops at the ".",
-      // turning a wholly different image into "6 pixels differ" -- which
-      // silently passed a 626-pixel budget. Parse the whole number.
-      const differingPixels = Number.parseFloat((compared.stderr || compared.stdout).trim());
-      const levelDimensions = await webdriver("POST", `${session}/execute/sync`, {
-        script: "const canvas=document.querySelector('[data-level-scene-stage] canvas'); return [canvas.clientWidth,canvas.clientHeight];",
-        args: [],
-      });
-      const allowedPixels = Math.ceil(levelDimensions[0] * levelDimensions[1] * 0.001);
-      if (!Number.isFinite(differingPixels) || differingPixels > allowedPixels) {
-        failures.push(`${levelName}: ${differingPixels} pixels differ (allowed ${allowedPixels}); see ${levelDifferencePath}`);
-      }
+      const failure = compareGolden(
+        levelName,
+        levelBaselinePath,
+        levelActualPath,
+        join(actualRoot, `${levelName}.diff.png`),
+      );
+      if (failure) failures.push(`${failure}; captured ${levelActualPath}`);
     }
     await webdriver("POST", `${session}/actions`, { actions: [{
       type: "pointer",
@@ -533,17 +691,19 @@ async function main() {
         resource,
         browser: created.capabilities.browserVersion,
         backend: ready.backend,
+        image_magick: magick(["-version"], "read the magick version").split("\n")[0],
         viewport,
         device_pixel_ratio: 1,
-        alpha_fuzz: "1%",
-        maximum_differing_pixel_ratio: 0.001,
+        chrome_hidden: [".viewer-toolbar", ".fly-hint"],
+        channel_tolerance: CHANNEL_TOLERANCE,
+        maximum_differing_pixels: MAXIMUM_DIFFERING_PIXELS,
         poses,
       }, null, 2)}\n`);
-      console.log(`updated ${poses.length} Firefox/WebGL2 goldens in ${baselineRoot}`);
+      console.log(`updated ${poses.length + 1} Firefox/WebGL2 goldens in ${baselineRoot}`);
     } else if (failures.length) {
       throw new Error(`Firefox/WebGL2 golden mismatch:\n${failures.join("\n")}\nactual images: ${actualRoot}`);
     } else {
-      console.log(`matched ${poses.length} Firefox/WebGL2 multi-angle goldens for Room1_00.z1`);
+      console.log(`matched ${poses.length} Firefox/WebGL2 multi-angle goldens for Room1_00.z1 and the l0 player start`);
     }
   } finally {
     if (sessionId) await webdriver("DELETE", `${driverBase}/session/${sessionId}`).catch(() => {});

@@ -2,13 +2,18 @@
   "resource": "4ba85caf5d17b4fec48070fc18d19073ec8bcf13f4e3f3fa9ff2c471f7e0702c",
   "browser": "153.0.1",
   "backend": "webgl2",
+  "image_magick": "Version: ImageMagick 7.1.2-27 Q16-HDRI x86_64 e4c2b403b:20260705 https://imagemagick.org",
   "viewport": {
     "width": 1280,
     "height": 800
   },
   "device_pixel_ratio": 1,
-  "alpha_fuzz": "1%",
-  "maximum_differing_pixel_ratio": 0.001,
+  "chrome_hidden": [
+    ".viewer-toolbar",
+    ".fly-hint"
+  ],
+  "channel_tolerance": "0",
+  "maximum_differing_pixels": 0,
   "poses": [
     {
       "name": "room-z1-default",
