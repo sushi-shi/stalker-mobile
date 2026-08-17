@@ -106,6 +106,19 @@ pub struct Camera {
     pub pitch: f32,
     pub distance: f32,
     pub radius: f32,
+    /// Whether the host currently holds the pointer: Pointer Lock on the
+    /// canvas in the browser, a native cursor grab on the desktop.
+    ///
+    /// Fly *intent* and pointer *capture* are deliberately separate. Hosts
+    /// used to treat `mode == Fly` as "the pointer is ours", which produced
+    /// two defects at once. Look followed a pointer that was merely hovering
+    /// the canvas, because a level opens in fly before anything is clicked.
+    /// And releasing the pointer -- which Esc does unconditionally, by
+    /// browser policy -- dropped the visitor out of fly, while the click that
+    /// would re-acquire the pointer was itself gated on still *being* in fly,
+    /// so flight could never be resumed. Leaving fly is a toolbar decision;
+    /// losing the pointer only suspends input.
+    pub pointer_captured: bool,
 }
 
 impl Camera {
@@ -121,6 +134,7 @@ impl Camera {
             pitch: 0.35,
             distance: radius * 2.7,
             radius,
+            pointer_captured: false,
         };
         camera.update_orbit_position();
         camera
@@ -196,8 +210,32 @@ impl Camera {
         self.update_orbit_position();
     }
 
+    /// Whether fly look and locomotion may consume input right now: the
+    /// visitor asked to fly *and* the host holds the pointer.
+    pub fn fly_input_active(&self) -> bool {
+        self.mode == CameraMode::Fly && self.pointer_captured
+    }
+
+    /// Records whether the host holds the pointer.
+    ///
+    /// Losing the pointer suspends look and locomotion; it never changes
+    /// [`Camera::mode`], so the next click can re-acquire it and resume the
+    /// same flight.
+    pub fn set_pointer_captured(&mut self, captured: bool) {
+        self.pointer_captured = captured;
+    }
+
     /// Fly look: turn the view in place, leaving the position alone.
+    ///
+    /// Ignored unless [`Camera::fly_input_active`]. The guard lives here, in
+    /// the one place both hosts route through, because the museum host cannot
+    /// be tested natively and had exactly this check missing: with a level
+    /// opening in fly, an unlocked pointer crossing the canvas turned the
+    /// view before the visitor had clicked anything.
     pub fn fly_look(&mut self, dx: f32, dy: f32) {
+        if !self.fly_input_active() {
+            return;
+        }
         self.apply_look_delta(dx, dy, FLY_LOOK_RADIANS_PER_PIXEL);
     }
 
@@ -256,7 +294,11 @@ impl Camera {
         *self = Self::new(bounds, self.up);
     }
 
+    /// Leaves fly *by the visitor's decision* -- the toolbar button, or the
+    /// desktop's mode key. The host releases the pointer with it, so the
+    /// capture flag drops too.
     pub fn leave_fly(&mut self) {
+        self.pointer_captured = false;
         if self.mode == CameraMode::Fly {
             self.mode = CameraMode::Orbit;
             self.target = self.position + self.forward() * self.distance;
@@ -383,6 +425,7 @@ mod tests {
                 let before = camera.view_direction();
                 let right = camera_right(&camera);
                 let pitch = camera.pitch;
+                camera.pointer_captured = true;
                 match mode {
                     CameraMode::Orbit => camera.orbit_drag(40.0, 0.0),
                     CameraMode::Fly => camera.fly_look(40.0, 0.0),
@@ -458,6 +501,70 @@ mod tests {
             assert_eq!(consolidated.pitch, historical.pitch);
             assert_eq!(consolidated.position, historical.position);
         }
+    }
+
+    /// The reported defect: a level opens in fly, so a pointer merely
+    /// crossing the canvas -- no click, no lock -- turned the view. Fly
+    /// *intent* alone must never be enough to consume look input.
+    #[test]
+    fn an_uncaptured_pointer_never_turns_the_fly_camera() {
+        for up in [Vec3::Y, Vec3::Z] {
+            let mut camera = Camera::new(bounds(), up);
+            camera.mode = CameraMode::Fly;
+            assert!(!camera.pointer_captured, "a new camera holds no pointer");
+            assert!(!camera.fly_input_active());
+            let before = (camera.yaw, camera.pitch, camera.position);
+            camera.fly_look(120.0, -80.0);
+            assert_eq!((camera.yaw, camera.pitch, camera.position), before);
+            // The very same delta *is* consumed once the host holds it.
+            camera.set_pointer_captured(true);
+            assert!(camera.fly_input_active());
+            camera.fly_look(120.0, -80.0);
+            assert_ne!((camera.yaw, camera.pitch), (before.0, before.1));
+        }
+    }
+
+    /// Esc releases the browser's pointer lock whatever the page wants, so
+    /// losing the pointer must not be read as "stop flying": the mode stays
+    /// Fly, input stays suspended until the pointer is re-acquired, and the
+    /// visitor's position and facing are untouched by the release.
+    #[test]
+    fn releasing_the_pointer_suspends_input_without_leaving_fly() {
+        let mut camera = Camera::new(bounds(), Vec3::Y);
+        camera.mode = CameraMode::Fly;
+        camera.set_pointer_captured(true);
+        camera.fly_look(30.0, 10.0);
+        let flown = (camera.yaw, camera.pitch, camera.position, camera.mode);
+
+        camera.set_pointer_captured(false);
+        assert_eq!(camera.mode, CameraMode::Fly, "Esc must not leave fly");
+        assert!(!camera.fly_input_active());
+        camera.fly_look(200.0, 200.0);
+        assert_eq!(
+            (camera.yaw, camera.pitch, camera.position, camera.mode),
+            flown,
+            "a released pointer must not move or turn the camera"
+        );
+
+        // A later click re-acquires it and flight resumes from where it was.
+        camera.set_pointer_captured(true);
+        assert!(camera.fly_input_active());
+        camera.fly_look(30.0, 0.0);
+        assert_ne!(camera.yaw, flown.0);
+    }
+
+    /// Leaving fly is the *visitor's* decision, and the host releases the
+    /// pointer with it, so the capture flag must not survive as a stale
+    /// "still ours" claim.
+    #[test]
+    fn leaving_fly_releases_the_pointer() {
+        let mut camera = Camera::new(bounds(), Vec3::Y);
+        camera.mode = CameraMode::Fly;
+        camera.set_pointer_captured(true);
+        camera.leave_fly();
+        assert_eq!(camera.mode, CameraMode::Orbit);
+        assert!(!camera.pointer_captured);
+        assert!(!camera.fly_input_active());
     }
 
     #[test]

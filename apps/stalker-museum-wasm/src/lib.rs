@@ -917,7 +917,10 @@ impl App {
             }
             self.set_animation_time_ms(animation_time_ms);
         }
-        if self.camera.mode == CameraMode::Fly && delta > 0.0 {
+        // Locomotion follows the *pointer*, not just the mode: a level opens
+        // in fly, and until the visitor has clicked to hand the browser its
+        // pointer lock the scene has no claim on their keyboard either.
+        if self.camera.fly_input_active() && delta > 0.0 {
             let forward = self.camera.forward();
             let right = forward.cross(self.camera.up).normalize_or_zero();
             let mut movement = Vec3::ZERO;
@@ -1231,8 +1234,27 @@ impl Viewer {
     pub fn reset_camera(&self) {
         let mut app = self.app.borrow_mut();
         let bounds = app.framing_bounds();
+        let flying = app.camera.mode == CameraMode::Fly;
         app.camera.reset(bounds);
         app.sync_inspection_camera();
+        // Re-framing returns to the orbit pose, so hand the pointer back with
+        // it rather than holding a lock nothing consumes.
+        if flying {
+            if let Some(document) = web_sys::window().and_then(|window| window.document()) {
+                document.exit_pointer_lock();
+            }
+        }
+    }
+
+    /// Whether the browser's pointer lock is currently held by this canvas.
+    ///
+    /// Distinct from [`Viewer::camera_mode`] on purpose: a scene opens in fly
+    /// long before any click, and Pointer Lock is only granted from a trusted
+    /// user gesture, so "the visitor wants to fly" and "the scene has the
+    /// mouse" are different facts. The page shows its click-to-look
+    /// affordance on exactly this one.
+    pub fn pointer_captured(&self) -> bool {
+        self.app.borrow().camera.pointer_captured
     }
 
     /// Selects what a level frame draws: `"section"` renders only the active
@@ -1784,24 +1806,30 @@ fn attach_events(app: &Rc<RefCell<App>>) -> Result<(), JsValue> {
         app.fly_pointer_buttons = event.buttons();
         app.last_pointer = Vec2::new(event.client_x() as f32, event.client_y() as f32);
         if app.camera.mode == CameraMode::Fly {
-            // Browsers only grant pointer lock from a trusted user gesture.
-            // Entering Fly after the asynchronous level load is therefore too
-            // early; acquire it on the first click instead so rotation is not
-            // limited by the edge of the screen.
-            app.canvas.request_pointer_lock();
-
-            // A short click can begin and end between animation frames. Give
-            // it a small deterministic step while retaining the slower held
-            // LMB/RMB locomotion in `App::update`.
-            let direction = match event.button() {
-                0 => 1.0,
-                2 => -1.0,
-                _ => 0.0,
-            };
-            let forward = app.camera.forward();
-            let distance = app.fly_speed_radius() * FLY_POINTER_CLICK_RADII * direction;
-            app.camera.position += forward * distance;
-            app.camera.target = app.camera.position + forward * app.camera.distance;
+            if !app.camera.pointer_captured {
+                // Browsers only grant pointer lock from a trusted user
+                // gesture, so a scene physically cannot take the mouse when
+                // it opens; the earliest the platform allows is this click.
+                // It therefore does exactly one thing -- acquire the lock.
+                // Nudging the visitor forward on the same click charged them
+                // a step for the act of starting to look, and made the
+                // affordance ("click the scene to look") a lie.
+                app.canvas.request_pointer_lock();
+                app.fly_pointer_buttons = 0;
+            } else {
+                // A short click can begin and end between animation frames.
+                // Give it a small deterministic step while retaining the
+                // slower held LMB/RMB locomotion in `App::update`.
+                let direction = match event.button() {
+                    0 => 1.0,
+                    2 => -1.0,
+                    _ => 0.0,
+                };
+                let forward = app.camera.forward();
+                let distance = app.fly_speed_radius() * FLY_POINTER_CLICK_RADII * direction;
+                app.camera.position += forward * distance;
+                app.camera.target = app.camera.position + forward * app.camera.distance;
+            }
         }
         let _ = app.canvas.set_pointer_capture(event.pointer_id());
     })?;
@@ -1828,6 +1856,9 @@ fn attach_events(app: &Rc<RefCell<App>>) -> Result<(), JsValue> {
         let event: PointerEvent = event.unchecked_into();
         let mut app = pointer_app.borrow_mut();
         if app.camera.mode == CameraMode::Fly {
+            // `fly_look` ignores a pointer the host does not hold, so a mouse
+            // merely hovering the canvas before the first click cannot turn
+            // the view -- and fly never falls back to the orbit drag path.
             app.camera
                 .fly_look(event.movement_x() as f32, event.movement_y() as f32);
             return;
@@ -1877,10 +1908,21 @@ fn attach_events(app: &Rc<RefCell<App>>) -> Result<(), JsValue> {
     let document_target: web_sys::EventTarget = document.clone().into();
     let pointer_lock_app = Rc::clone(app);
     add_event(&document_target, "pointerlockchange", move |_| {
-        if document.pointer_lock_element().is_none() {
-            let mut app = pointer_lock_app.borrow_mut();
-            app.camera.leave_fly();
+        let mut app = pointer_lock_app.borrow_mut();
+        // The lock counts only while *this* canvas holds it; another element
+        // owning the pointer is not this scene's pointer.
+        let held = document
+            .pointer_lock_element()
+            .is_some_and(|element| element.is_same_node(Some(&app.canvas)));
+        app.camera.set_pointer_captured(held);
+        if !held {
+            // Losing the lock suspends look and locomotion and nothing else.
+            // Leaving fly here was the second half of the reported defect:
+            // Esc releases the lock by browser policy, so it silently turned
+            // the camera back to Orbit, and the canvas click that would
+            // re-acquire the lock was itself gated on still being in Fly.
             app.fly_pointer_buttons = 0;
+            app.pressed_keys.clear();
         }
     })?;
     let window_target: web_sys::EventTarget = window.into();
@@ -1896,8 +1938,10 @@ fn attach_events(app: &Rc<RefCell<App>>) -> Result<(), JsValue> {
         let event: KeyboardEvent = event.unchecked_into();
         let mut app = key_app.borrow_mut();
         if event.code() == "Escape" {
-            app.camera.leave_fly();
-            app.fly_pointer_buttons = 0;
+            // Esc ends the pointer *lock*, never the visitor's choice to fly.
+            // `pointerlockchange` suspends look and locomotion; the next
+            // canvas click re-acquires the lock and flight resumes. Leaving
+            // fly stays a toolbar decision.
             if let Some(document) = web_sys::window().and_then(|window| window.document()) {
                 document.exit_pointer_lock();
             }
@@ -1905,7 +1949,15 @@ fn attach_events(app: &Rc<RefCell<App>>) -> Result<(), JsValue> {
         app.pressed_keys.insert(event.code());
         if event.code() == "KeyR" || event.code() == "KeyF" {
             let bounds = app.framing_bounds();
+            let flying = app.camera.mode == CameraMode::Fly;
             app.camera.reset(bounds);
+            // Re-framing returns to the orbit pose, so the lock this camera
+            // no longer consumes must go back to the page with it.
+            if flying {
+                if let Some(document) = web_sys::window().and_then(|window| window.document()) {
+                    document.exit_pointer_lock();
+                }
+            }
         }
     })?;
     let key_app = Rc::clone(app);

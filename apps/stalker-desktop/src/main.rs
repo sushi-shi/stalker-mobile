@@ -388,30 +388,60 @@ impl HostApp {
         })
     }
 
+    /// The visitor's fly *intent*. Entering fly also grabs the cursor, which
+    /// this host may do the moment a scene opens: a native window has no
+    /// trusted-gesture rule to wait for, unlike the browser museum.
     fn set_fly_mode(&mut self, fly: bool) {
-        let Some(gpu) = self.gpu.as_mut() else {
+        if self.gpu.is_none() {
+            return;
+        }
+        if fly {
+            if let Some(gpu) = self.gpu.as_mut() {
+                gpu.camera.mode = CameraMode::Fly;
+            }
+            self.capture_cursor();
+        } else {
+            if let Some(gpu) = self.gpu.as_mut() {
+                gpu.camera.leave_fly();
+            }
+            self.release_cursor();
+        }
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.sync_camera();
+        }
+        self.refresh_title();
+    }
+
+    /// Takes the mouse for fly input. Mirrors the browser's pointer lock, and
+    /// like it records only what the platform actually granted.
+    fn capture_cursor(&mut self) {
+        let Some(window) = self.window.clone() else {
             return;
         };
-        if fly {
-            gpu.camera.mode = CameraMode::Fly;
-            if let Some(window) = &self.window {
-                let grabbed = window
-                    .set_cursor_grab(CursorGrabMode::Locked)
-                    .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined));
-                if grabbed.is_ok() {
-                    window.set_cursor_visible(false);
-                }
-            }
-        } else {
-            gpu.camera.leave_fly();
-            gpu.fly_pointer_buttons = 0;
-            if let Some(window) = &self.window {
-                let _ = window.set_cursor_grab(CursorGrabMode::None);
-                window.set_cursor_visible(true);
-            }
+        let grabbed = window
+            .set_cursor_grab(CursorGrabMode::Locked)
+            .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined));
+        if grabbed.is_ok() {
+            window.set_cursor_visible(false);
         }
-        gpu.sync_camera();
-        self.refresh_title();
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.camera.set_pointer_captured(grabbed.is_ok());
+        }
+    }
+
+    /// Hands the mouse back without touching the fly intent, so Esc and a
+    /// lost focus behave exactly like the browser's pointer-lock release: the
+    /// camera stops following the mouse, and the next click resumes flight.
+    fn release_cursor(&mut self) {
+        if let Some(window) = &self.window {
+            let _ = window.set_cursor_grab(CursorGrabMode::None);
+            window.set_cursor_visible(true);
+        }
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.camera.set_pointer_captured(false);
+            gpu.fly_pointer_buttons = 0;
+            gpu.pressed.clear();
+        }
     }
 
     /// Mirrors the museum viewer's section navigation: geometry and textures
@@ -535,7 +565,10 @@ impl GpuHost {
             self.renderer
                 .set_live_phase_offset_ms(pose.primitive_index, pose.phase_offset_ms);
         }
-        if self.camera.mode == CameraMode::Fly && delta > 0.0 {
+        // Locomotion follows the cursor grab, not the mode alone: after Esc
+        // hands the mouse back the visitor is still in fly, but the scene has
+        // no claim on their keyboard until they click to take it again.
+        if self.camera.fly_input_active() && delta > 0.0 {
             let forward = self.camera.forward();
             let right = forward.cross(self.camera.up).normalize_or_zero();
             let mut movement = glam::Vec3::ZERO;
@@ -641,7 +674,11 @@ impl ApplicationHandler for HostApp {
             Ok(gpu) => {
                 self.window = Some(window);
                 self.gpu = Some(gpu);
-                self.refresh_title();
+                // A native window has no trusted-gesture rule, so this host
+                // can do what the browser museum cannot: hand the visitor the
+                // scene's controls the instant it opens, in the same fly mode
+                // a museum level exhibit opens in. Esc gives the mouse back.
+                self.set_fly_mode(true);
             }
             Err(error) => {
                 eprintln!("error: {error}");
@@ -664,10 +701,12 @@ impl ApplicationHandler for HostApp {
                 }
             }
             WindowEvent::Focused(false) => {
+                // Losing focus loses the grab; drop the capture with it so a
+                // returning visitor is not looked around by a stray motion
+                // event. The fly intent survives, as it does across Esc.
+                self.release_cursor();
                 if let Some(gpu) = self.gpu.as_mut() {
-                    gpu.pressed.clear();
                     gpu.drag_button = None;
-                    gpu.fly_pointer_buttons = 0;
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -684,7 +723,11 @@ impl ApplicationHandler for HostApp {
                             return;
                         }
                         match code {
-                            KeyCode::Escape => self.set_fly_mode(false),
+                            // Esc hands the mouse back, exactly like the
+                            // browser's pointer-lock release. It does not
+                            // leave fly: the next click resumes flight, and
+                            // Tab is the deliberate way out.
+                            KeyCode::Escape => self.release_cursor(),
                             KeyCode::Tab => {
                                 let fly = self
                                     .gpu
@@ -730,6 +773,20 @@ impl ApplicationHandler for HostApp {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
+                // The click that takes the mouse back after Esc only takes it
+                // back -- the museum's rule, so the two hosts read the same
+                // way and neither charges a step for starting to look.
+                if state == ElementState::Pressed
+                    && self.gpu.as_ref().is_some_and(|gpu| {
+                        gpu.camera.mode == CameraMode::Fly && !gpu.camera.pointer_captured
+                    })
+                {
+                    if let Some(gpu) = self.gpu.as_mut() {
+                        gpu.drag_button = Some(button);
+                    }
+                    self.capture_cursor();
+                    return;
+                }
                 let Some(gpu) = self.gpu.as_mut() else {
                     return;
                 };
@@ -742,7 +799,7 @@ impl ApplicationHandler for HostApp {
                     ElementState::Pressed => {
                         gpu.drag_button = Some(button);
                         gpu.fly_pointer_buttons |= bit;
-                        if gpu.camera.mode == CameraMode::Fly {
+                        if gpu.camera.fly_input_active() {
                             // A short click can begin and end between frames;
                             // give it the museum's small deterministic step.
                             let direction = match button {
@@ -823,9 +880,9 @@ impl ApplicationHandler for HostApp {
     ) {
         if let DeviceEvent::MouseMotion { delta } = event {
             if let Some(gpu) = self.gpu.as_mut() {
-                if gpu.camera.mode == CameraMode::Fly {
-                    gpu.camera.fly_look(delta.0 as f32, delta.1 as f32);
-                }
+                // `fly_look` ignores a mouse this host does not hold, so raw
+                // motion after Esc cannot turn the view.
+                gpu.camera.fly_look(delta.0 as f32, delta.1 as f32);
             }
         }
     }
