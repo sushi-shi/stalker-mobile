@@ -253,6 +253,12 @@ render-snapshots-check:
     just render-snapshots-verify-artifacts
     cargo test -p stalker-render --test catalog_snapshots
 
+# Re-record the checked snapshots after a reviewed visual change. Look at every
+# regenerated image first and say in the commit what moved and why; the check
+# above is what stops shading drifting unnoticed, so re-recording is deliberate.
+render-snapshots-update:
+    STALKER_RENDER_SNAPSHOTS_UPDATE=1 tools/rendering/render_snapshots.sh
+
 # Verify only that the checked artifacts are unmodified. Not a renderer gate;
 # see `render-snapshots-check`.
 #
@@ -264,6 +270,15 @@ render-snapshots-verify-artifacts:
     set -euo pipefail
     source tools/rendering/checksums.sh
     cd _reference/render-snapshots && verify_checksums
+
+# Compare the CPU reference renderer against the GPU shader on the same scenes.
+#
+# The encyclopedia's preview images and the museum's live canvas are two
+# different rasterisers; this is the only thing that renders one scene through
+# both. It needs a real adapter and prints a capitalised SKIPPED line when the
+# machine has none -- a skip is not a pass. `cargo test --workspace` runs it too.
+render-differential-check:
+    cargo test -p stalker-render --test differential_gpu -- --nocapture
 
 # Check Rust formatting, lints, the WASM target, and the Astro application.
 check:

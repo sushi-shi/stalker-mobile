@@ -14,6 +14,14 @@ stalker-formats = { path = "../stalker-formats" }
 stalker-me = { path = "../../transliteration/crates/stalker-me" }
 stalker-scene = { path = "../stalker-scene" }
 
+[dev-dependencies]
+# The GPU differential renders the same SceneV1 through the production shader.
+# A dev-dependency rather than a dependency: the reference renderer itself must
+# stay free of wgpu so it runs anywhere, adapter or not.
+pollster = "0.4"
+stalker-gpu = { path = "../stalker-gpu" }
+wgpu = "27"
+
 [[bin]]
 name = "stalker-snapshot"
 path = "src/main.rs"

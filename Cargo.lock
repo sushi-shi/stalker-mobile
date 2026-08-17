@@ -2987,10 +2987,13 @@ version = "0.1.0"
 dependencies = [
  "glam 0.30.10",
  "image",
+ "pollster",
  "rusqlite",
  "stalker-formats",
+ "stalker-gpu",
  "stalker-me",
  "stalker-scene",
+ "wgpu",
 ]
 
 [[package]]
