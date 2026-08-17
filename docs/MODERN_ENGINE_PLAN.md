@@ -326,3 +326,22 @@ part that mattered.
   legacy save compatibility is included.
 - Presentation uses a scalable faithful logical canvas, not a responsive
   redesign.
+
+## Deliberate divergences
+
+Changes the modern game makes on purpose, each reversible and each carrying
+the recovered behavior in a test beside it. Nothing lands here because it was
+easier to build; a divergence is a reviewed decision that the original's
+behavior was a device-era constraint rather than a design.
+
+**Continuous menu music.** `AudioDirector::continuous_menu_music`, on by
+default. The recovered `MainMenuContext.SHOW_WITH_MUSIC` arm calls
+`AudioManager.play`, which opens with `stop()` — `Player.stop()` plus
+`setMediaTime(0)` — so every entry into the main menu rewinds track 0, and no
+call site ever sets a loop count, so `0.mid` plays once and the menu falls
+silent after roughly 29 seconds. Stepping into the settings or help screen and
+back therefore cut the music off mid-phrase and restarted it. The modern game
+loops the menu track and leaves it sounding across a menu re-entry. The two
+halves are inseparable: without the loop, declining to replay would only
+produce silence. Clearing the flag restores the recovered policy exactly, and
+`clearing_the_modernization_restores_the_recovered_rewind` pins it.

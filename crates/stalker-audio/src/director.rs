@@ -16,6 +16,10 @@
 //! when a campaign starts loading; the modern engine does not emit that
 //! stop yet, so the director stops the channel on the edge that leaves the
 //! menu — the same audible result for every recovered flow.
+//!
+//! [`AudioDirector::continuous_menu_music`] is this crate's one **deliberate
+//! divergence** from that recovered policy, and it is a modernization rather
+//! than a recovery: see the field's own note.
 
 use std::collections::BTreeMap;
 
@@ -51,8 +55,15 @@ pub enum SinkOp {
     /// Stop and rewind whatever is sounding (the `stop()` half of the
     /// recovered `play`, and every explicit stop).
     StopActive,
-    /// Start one track from its beginning at a linear gain.
-    Start { track: TrackId, gain: f32 },
+    /// Start one track from its beginning at a linear gain, looping it
+    /// forever when `repeat` is set. Nothing recovered ever repeats: the
+    /// original calls `Player.start()` without `setLoopCount`, so every
+    /// track — the menu MIDI included — plays exactly once.
+    Start {
+        track: TrackId,
+        gain: f32,
+        repeat: bool,
+    },
     /// Vibrate for the given duration.
     Vibrate { millis: u32 },
 }
@@ -116,6 +127,19 @@ pub struct AudioDirector {
     pub sound_enabled: bool,
     /// `AudioManager.vibrationEnabled`, default enabled.
     pub vibration_enabled: bool,
+    /// **Deliberate divergence, on by default.** The recovered menu track
+    /// plays once and is rewound by every entry into the menu, because
+    /// `MainMenuContext.SHOW_WITH_MUSIC` calls `AudioManager.play`, whose
+    /// first act is `stop()` — `Player.stop()` plus `setMediaTime(0)`. So
+    /// stepping into the settings or help screen and back cuts the music
+    /// off mid-phrase and starts it again from the top, and after its ~29
+    /// seconds elapse the menu is silent until some screen edge replays it.
+    ///
+    /// With this set, the menu track instead loops and a re-entry into the
+    /// menu leaves it sounding. Both halves are needed together: without
+    /// the loop, not replaying would simply leave silence. Clear this to
+    /// restore the recovered behavior exactly.
+    pub continuous_menu_music: bool,
     active: Option<TrackId>,
     screen: Option<ScreenKind>,
     started: BTreeMap<String, u32>,
@@ -132,6 +156,7 @@ impl Default for AudioDirector {
         Self {
             sound_enabled: true,
             vibration_enabled: true,
+            continuous_menu_music: true,
             active: None,
             screen: None,
             started: BTreeMap::new(),
@@ -150,6 +175,12 @@ impl AudioDirector {
     /// `play`: refused entirely when sound is off (no stop either), and a
     /// successful start always interrupts the active track first.
     pub fn play(&mut self, asset: &str, volume: f32, ops: &mut Vec<SinkOp>) {
+        self.play_repeating(asset, volume, false, ops);
+    }
+
+    /// [`Self::play`], with the loop flag the menu edge needs. Every engine
+    /// trigger goes through the non-repeating form; nothing recovered loops.
+    fn play_repeating(&mut self, asset: &str, volume: f32, repeat: bool, ops: &mut Vec<SinkOp>) {
         if !self.sound_enabled {
             self.suppressed_plays += 1;
             return;
@@ -162,6 +193,7 @@ impl AudioDirector {
         ops.push(SinkOp::Start {
             track,
             gain: volume.clamp(0.0, 1.0),
+            repeat,
         });
         self.active = Some(track);
         *self
@@ -198,9 +230,16 @@ impl AudioDirector {
             return;
         }
         if screen == ScreenKind::MainMenu {
-            self.play(
+            // The modernized menu leaves a looping track sounding instead of
+            // rewinding it, so returning from the settings or help screen no
+            // longer restarts the music mid-phrase.
+            if self.continuous_menu_music && self.active == Some(TrackId::MenuMusic) {
+                return;
+            }
+            self.play_repeating(
                 TrackId::MenuMusic.engine_asset(),
                 gain_for_level(NORMAL_LEVEL),
+                self.continuous_menu_music,
                 ops,
             );
         } else if previous == Some(ScreenKind::MainMenu)
@@ -271,7 +310,8 @@ mod tests {
                     SinkOp::StopActive,
                     SinkOp::Start {
                         track: expected,
-                        gain: 1.0
+                        gain: 1.0,
+                        repeat: false
                     }
                 ],
                 "{asset}"
@@ -350,7 +390,8 @@ mod tests {
                 SinkOp::StopActive,
                 SinkOp::Start {
                     track: TrackId::MenuMusic,
-                    gain: 0.8
+                    gain: 0.8,
+                    repeat: true
                 }
             ]
         );
@@ -367,6 +408,70 @@ mod tests {
         director.observe_screen(ScreenKind::Playing, &mut ops);
         assert!(ops.is_empty());
         director.observe_screen(ScreenKind::MainMenu, &mut ops);
+        assert_eq!(director.stats().started.get("menu-music"), Some(&2));
+    }
+
+    /// The modernization: stepping into the settings or help screen and
+    /// back leaves the looping menu track sounding where the original
+    /// rewound it.
+    #[test]
+    fn returning_to_the_menu_leaves_the_looping_track_sounding() {
+        for detour in [ScreenKind::Settings, ScreenKind::Information] {
+            let mut director = AudioDirector::default();
+            let mut ops = Vec::new();
+            director.observe_screen(ScreenKind::MainMenu, &mut ops);
+            assert_eq!(
+                ops.last(),
+                Some(&SinkOp::Start {
+                    track: TrackId::MenuMusic,
+                    gain: 0.8,
+                    repeat: true,
+                }),
+                "the modernized menu track loops"
+            );
+            ops.clear();
+            director.observe_screen(detour, &mut ops);
+            director.observe_screen(ScreenKind::MainMenu, &mut ops);
+            assert!(ops.is_empty(), "{detour:?}: the return edge replayed it");
+            assert_eq!(director.stats().started.get("menu-music"), Some(&1));
+            assert_eq!(director.active(), Some(TrackId::MenuMusic));
+        }
+    }
+
+    /// The same route with the modernization cleared, which is what makes
+    /// the test above mean something: the recovered policy rewinds.
+    #[test]
+    fn clearing_the_modernization_restores_the_recovered_rewind() {
+        let mut director = AudioDirector {
+            continuous_menu_music: false,
+            ..Default::default()
+        };
+        let mut ops = Vec::new();
+        director.observe_screen(ScreenKind::MainMenu, &mut ops);
+        assert_eq!(
+            ops.last(),
+            Some(&SinkOp::Start {
+                track: TrackId::MenuMusic,
+                gain: 0.8,
+                repeat: false,
+            }),
+            "the recovered track plays once"
+        );
+        ops.clear();
+        director.observe_screen(ScreenKind::Settings, &mut ops);
+        director.observe_screen(ScreenKind::MainMenu, &mut ops);
+        assert_eq!(
+            ops,
+            vec![
+                SinkOp::StopActive,
+                SinkOp::Start {
+                    track: TrackId::MenuMusic,
+                    gain: 0.8,
+                    repeat: false,
+                }
+            ],
+            "the recovered return edge stops and rewinds"
+        );
         assert_eq!(director.stats().started.get("menu-music"), Some(&2));
     }
 

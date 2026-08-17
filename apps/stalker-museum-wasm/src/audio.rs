@@ -50,7 +50,7 @@ pub struct WebAudioSink {
     tracks: [TrackSource; 6],
     active: Option<AudioBufferSourceNode>,
     /// A music start retained while the context is suspended.
-    pending_music: Option<(TrackId, f32)>,
+    pending_music: Option<(TrackId, f32, bool)>,
     logged: BTreeSet<String>,
     vibrations_attempted: u32,
     vibrations_delivered: u32,
@@ -154,8 +154,8 @@ impl WebAudioSink {
                 let _ = context.resume();
             }
         }
-        if let Some((track, gain)) = self.pending_music.take() {
-            self.start(track, gain);
+        if let Some((track, gain, repeat)) = self.pending_music.take() {
+            self.start(track, gain, repeat);
         }
     }
 
@@ -169,7 +169,7 @@ impl WebAudioSink {
         }
     }
 
-    fn start(&mut self, track: TrackId, gain: f32) {
+    fn start(&mut self, track: TrackId, gain: f32, repeat: bool) {
         let Some(context) = self.context.clone() else {
             self.warn_once("audio: no AudioContext; starts are counted but silent".into());
             return;
@@ -196,7 +196,7 @@ impl WebAudioSink {
             // Autoplay policy: effects would be stale after the gesture;
             // only the music is worth parking.
             if track.is_midi() {
-                self.pending_music = Some((track, gain));
+                self.pending_music = Some((track, gain, repeat));
                 self.warn_once(
                     "audio: context is suspended until the first input; menu music is parked"
                         .into(),
@@ -235,6 +235,9 @@ impl WebAudioSink {
         let started = (|| -> Result<AudioBufferSourceNode, JsValue> {
             let source = context.create_buffer_source()?;
             source.set_buffer(Some(&buffer));
+            // A repeating track runs until something stops it, which is
+            // what keeps the modernized menu music sounding.
+            source.set_loop(repeat);
             let gain_node = context.create_gain()?;
             gain_node.gain().set_value(gain.clamp(0.0, 1.0));
             source.connect_with_audio_node(&gain_node)?;
@@ -298,7 +301,11 @@ impl AudioSink for WebAudioSink {
     fn apply(&mut self, op: &SinkOp) {
         match op {
             SinkOp::StopActive => self.stop_active(),
-            SinkOp::Start { track, gain } => self.start(*track, *gain),
+            SinkOp::Start {
+                track,
+                gain,
+                repeat,
+            } => self.start(*track, *gain, *repeat),
             SinkOp::Vibrate { millis } => self.vibrate(*millis),
         }
     }

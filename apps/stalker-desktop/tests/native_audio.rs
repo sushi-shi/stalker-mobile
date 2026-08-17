@@ -83,6 +83,7 @@ fn a_start_for_an_unprepared_track_degrades_to_silence_not_a_panic() {
     sink.apply(&SinkOp::Start {
         track: TrackId::Footstep,
         gain: 2.0, // out-of-range gain clamps
+        repeat: false,
     });
     sink.apply(&SinkOp::StopActive);
 }

@@ -151,7 +151,7 @@ impl NativeAudioSink {
         }
     }
 
-    fn start(&mut self, track: TrackId, gain: f32) {
+    fn start(&mut self, track: TrackId, gain: f32, repeat: bool) {
         self.stop_active();
         let Some(prepared) = &self.tracks[track.index()] else {
             self.warn_once(format!(
@@ -170,6 +170,8 @@ impl NativeAudioSink {
                 "-volume",
                 &volume.to_string(),
             ])
+            // ffplay's `-loop 0` is its forever loop.
+            .args(if repeat { &["-loop", "0"][..] } else { &[][..] })
             .arg(&prepared.file)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -186,7 +188,11 @@ impl AudioSink for NativeAudioSink {
     fn apply(&mut self, op: &SinkOp) {
         match op {
             SinkOp::StopActive => self.stop_active(),
-            SinkOp::Start { track, gain } => self.start(*track, *gain),
+            SinkOp::Start {
+                track,
+                gain,
+                repeat,
+            } => self.start(*track, *gain, *repeat),
             SinkOp::Vibrate { millis } => {
                 // No vibrator on desktop: drain visibly.
                 self.vibrations_drained += 1;
