@@ -409,6 +409,11 @@ test("WebGPU level fly look follows the pointer lock, not the mode, and Esc keep
   const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   const flyHint = stage.locator("[data-level-fly-hint]");
   const locked = () => page.evaluate(() => document.pointerLockElement?.tagName || null);
+  // `document.pointerLockElement` is set before `pointerlockchange` is
+  // delivered, so the viewer's own view of the lock is what the waits key on;
+  // polling the DOM instead raced the handler that suspends look input.
+  const captured = () => page.evaluate(() =>
+    (window as unknown as Record<string, any>).__stalkerLevelViewer.pointer_captured());
   const facing = (state: any) => [state.yaw, state.pitch, ...state.position];
   // A trusted `page.mouse.click` is what acquires the real pointer lock, but a
   // synthesized *move* carries no movementX/Y through CDP, so the pointer
@@ -432,8 +437,8 @@ test("WebGPU level fly look follows the pointer lock, not the mode, and Esc keep
   // The click the browser requires does exactly one thing: acquire the lock.
   // It must not also spend a step of forward locomotion.
   await page.mouse.click(center.x, center.y, { button: "left" });
-  await expect.poll(locked).toBe("CANVAS");
-  expect(await page.evaluate(() => (window as any).__stalkerLevelViewer.pointer_captured())).toBe(true);
+  await expect.poll(captured).toBe(true);
+  expect(await locked()).toBe("CANVAS");
   const acquired = await levelCameraState(page);
   expect(acquired.mode).toBe("fly");
   expect(facing(acquired)).toEqual(facing(opened));
@@ -463,8 +468,9 @@ test("WebGPU level fly look follows the pointer lock, not the mode, and Esc keep
   // Esc releases the lock and nothing else: still fly, still framed on the
   // same pose, and inert to a hovering pointer again.
   await page.keyboard.press("Escape");
-  await expect.poll(locked).toBeNull();
-  await expect.poll(async () => (await levelCameraState(page)).mode).toBe("fly");
+  await expect.poll(captured).toBe(false);
+  expect(await locked()).toBeNull();
+  expect((await levelCameraState(page)).mode).toBe("fly");
   await expect(stage.locator('[data-level-camera="fly"]')).toHaveAttribute("aria-pressed", "true");
   await expect(flyHint).toBeVisible();
   const released = await levelCameraState(page);
@@ -473,7 +479,8 @@ test("WebGPU level fly look follows the pointer lock, not the mode, and Esc keep
 
   // ...and a later click re-acquires it, so flight resumes.
   await page.mouse.click(center.x, center.y, { button: "left" });
-  await expect.poll(locked).toBe("CANVAS");
+  await expect.poll(captured).toBe(true);
+  expect(await locked()).toBe("CANVAS");
   expect(facing(await levelCameraState(page))).toEqual(facing(released));
   await movePointer(-90);
   expect((await levelCameraState(page)).yaw).not.toBe(released.yaw);
