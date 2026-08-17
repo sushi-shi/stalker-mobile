@@ -100,7 +100,55 @@ fn live_l0_game_produces_render_frames() {
         "the bandit section carries both recovered spawns"
     );
     assert!(
-        frame.enemies.iter().all(|enemy| enemy.visible),
+        game.snapshot().gameplay.unwrap().enemies.visible[..2]
+            .iter()
+            .all(|visible| *visible),
         "both bandits spawn on the arrival connection"
     );
+
+    // But `updateEnemyRuntime`'s final loop then switches off every undefeated
+    // enemy that is not the active one, so only the attacking bandit is drawn.
+    // Reading the spawn-connection gate here instead put a second bandit on
+    // screen posed off its own stale stance clock, which is what a playtester
+    // saw as the wrong animation while the other one shot.
+    let mut attacked = false;
+    for _ in 0..60 {
+        now += 100;
+        game.advance(now, []).unwrap();
+        let gameplay = game.snapshot().gameplay.unwrap();
+        let frame = Presentation::extract_game_frame(&game.snapshot()).unwrap();
+        assert_eq!(
+            frame
+                .enemies
+                .iter()
+                .map(|enemy| enemy.visible)
+                .collect::<Vec<_>>(),
+            (0..2)
+                .map(|index| index == gameplay.enemies.active)
+                .collect::<Vec<_>>(),
+            "one live bandit is drawn at a time: the active one"
+        );
+        let Ok(active) = usize::try_from(gameplay.enemies.active) else {
+            continue;
+        };
+        attacked = true;
+        // Its pose is the recovered clip frame, recorded where the original
+        // calls `Group.animate` -- inside the stance window it was rolled
+        // into, and pinned to that window's end for the 1,500 ms it fires.
+        let stance = gameplay.enemies.direction[active];
+        let (start, end) = stalker_present::stance_animation_window(stance);
+        let pose = frame.enemies[active].pose_time_ms as i32;
+        assert!(
+            (start..=end).contains(&pose),
+            "the drawn bandit is posed inside stance {stance}'s window \
+             {start}..={end}, not at {pose}"
+        );
+        if gameplay.enemies.damage_window_active {
+            assert_eq!(
+                pose, end,
+                "a firing bandit holds its stance window's end frame"
+            );
+        }
+    }
+    assert!(attacked, "a bandit took its attack turn");
 }

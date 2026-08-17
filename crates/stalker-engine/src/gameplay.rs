@@ -13,10 +13,16 @@
 //!   The campaign oracle proved the classification flips near window edges;
 //!   with the table in place, angles as well as discrete state compare
 //!   exactly against the transliteration.
-//! - Scene-graph side effects (animation frames, muzzle-flash sprite, target
-//!   marker) are presentation and are not simulated here; their *state*
-//!   consequences (damage windows, stance releases, death releases) are.
+//! - Scene-graph side effects are presentation and are not simulated here
+//!   (the muzzle-flash sprite, the target marker), and neither is any of the
+//!   drawing itself. Two of them are exceptions on purpose: which enemies the
+//!   recovered runtime *draws* and which clip frame it poses them at are
+//!   history-dependent writes -- the original pushes them at scene nodes that
+//!   then hold them, and deliberately stops pushing in places. A renderer
+//!   cannot re-derive a held value from the current state, so
+//!   `EncounterState` records both where the original writes them.
 
+use crate::enemy_pose::{ENEMY_CORPSE_POSE_MS, ENEMY_DEATH_FALL_MILLIS};
 use crate::items::{
     enemy_attack, enemy_weapon_type, first_aid_heal, item_id, item_name, item_raw_id,
     item_weight_tenths, kill_experience, magazine_rule, money_pickup_value, rifle_magazine,
@@ -37,6 +43,10 @@ pub const ENEMY_MOVEMENT_CYCLE_MILLIS: i32 = 2000;
 /// archival exhibit that shows a room without simulating combat is showing
 /// exactly this state.
 pub const ENEMY_SPAWN_STANCE: i8 = 2;
+/// `EnemyStance.NONE`: written when a movement cycle expires, meaning no
+/// stance is active. It is not a sixth animation window -- the original stops
+/// animating rather than posing anything for it.
+pub const ENEMY_STANCE_NONE: i8 = -1;
 /// `GameState.weaponSwitchDurationMillis` / `weaponReloadDurationMillis`.
 pub const WEAPON_TRANSITION_DURATION_MILLIS: i32 = 1000;
 /// `setTimedWorldMode(DEATH, 3000)`.
@@ -191,9 +201,45 @@ pub struct EncounterState {
     pub movement_cycle_millis: i32,
     pub weapon_types: Vec<i8>,
     pub variants: Vec<i8>,
+    /// Whether the recovered runtime *draws* each enemy's character group.
+    ///
+    /// This is not [`Self::visible`]. That field is
+    /// `enemyVisibleAtCurrentViewpoint`, the spawn-connection gate
+    /// `canEnemyAttack` reads. This one is the scene node's rendering flag,
+    /// which `updateEnemyVisibility` sets from the connection gate and
+    /// `updateEnemyRuntime`'s final loop then *overwrites* with an entirely
+    /// different rule: every undefeated enemy that is not the active one is
+    /// switched off. The recovered game therefore shows one live enemy at a
+    /// time plus every corpse, and a renderer that equates the two fields
+    /// draws bystanders the original hides.
+    #[serde(default)]
+    pub rendering_enabled: Vec<bool>,
+    /// The `pers.m3g` clip frame each enemy's character group is posed at.
+    ///
+    /// The original's `Group.animate(int)` is a *write* that the node then
+    /// holds until the next one, and the recovered runtime deliberately stops
+    /// writing in places -- a released stance, a finished fall, a frame whose
+    /// death branch returns early. Recording the frame where the original
+    /// calls `animate` reproduces those holds exactly; deriving it afresh
+    /// from the current stance cannot, because a held frame is history.
+    #[serde(default)]
+    pub pose_time_ms: Vec<i32>,
 }
 
 impl EncounterState {
+    /// Sizes the recovered scene-node arrays against the rest of the slot
+    /// arrays, for a save written before they existed.
+    ///
+    /// They are the character models' own state, so a save that predates them
+    /// genuinely carries no answer: the honest fill is what
+    /// `loadEnemyCharacterModel` leaves behind, nothing drawn and every group
+    /// at frame 0, which the first `updateEnemyRuntime` roll then corrects.
+    fn resize_scene_arrays(&mut self) {
+        let slots = self.direction.len();
+        self.rendering_enabled.resize(slots, false);
+        self.pose_time_ms.resize(slots, 0);
+    }
+
     fn empty() -> Self {
         Self {
             count: 0,
@@ -217,6 +263,8 @@ impl EncounterState {
             movement_cycle_millis: ENEMY_MOVEMENT_CYCLE_MILLIS,
             weapon_types: Vec::new(),
             variants: Vec::new(),
+            rendering_enabled: Vec::new(),
+            pose_time_ms: Vec::new(),
         }
     }
 }
@@ -616,6 +664,17 @@ pub fn available_map_journal(context: &DialogueContext, current_location: i32) -
 }
 
 impl GameplayState {
+    /// Brings a restored save up to the current shape of the recovered state.
+    ///
+    /// `restore` installs a saved `GameplayState` verbatim rather than
+    /// replaying a section load, so a save written before
+    /// [`EncounterState::rendering_enabled`] and
+    /// [`EncounterState::pose_time_ms`] existed would arrive with them empty
+    /// and index out of bounds on the next frame.
+    pub fn migrate_restored(&mut self) {
+        self.enemies.resize_scene_arrays();
+    }
+
     /// `resetForNewGame` + `loadLocation`'s level-scoped state, then the
     /// first `loadSublevelRuntime` for the initial section and viewpoint.
     pub fn new_game(
@@ -1576,25 +1635,42 @@ impl GameplayState {
     fn update_enemy_visibility(&mut self, map: &LevelMap, ending_cutscene_active: bool) {
         self.enemies.visible_undefeated = 0;
         if ending_cutscene_active {
+            // The ending arm draws every enemy and leaves
+            // `enemyVisibleAtCurrentViewpoint` untouched.
+            for index in 0..self.enemies.count.min(self.enemies.rendering_enabled.len()) {
+                self.enemies.rendering_enabled[index] = true;
+            }
             return;
         }
+        let section_index = self.current_section;
+        let cleared = self.cleared_by_location[self.current_location as usize][section_index];
         let section = self.section(map);
-        for (index, enemy) in section.enemies.iter().enumerate() {
+        let spawn_connections = section
+            .enemies
+            .iter()
             // Java compares `spawnConnection - 1 == currentConnectionIndex`;
             // a stored zero therefore matches the -1 dead-arrival index.
-            let spawn_connection = enemy
-                .viewpoint_index
-                .map(|index| index as i32)
-                .unwrap_or(-1);
+            .map(|enemy| {
+                enemy
+                    .viewpoint_index
+                    .map(|index| index as i32)
+                    .unwrap_or(-1)
+            })
+            .collect::<Vec<i32>>();
+        for (index, spawn_connection) in spawn_connections.into_iter().enumerate() {
             let visible = spawn_connection == i32::from(self.current_connection);
+            let defeated = self.defeated[section_index][index];
             if visible {
                 self.enemies.visible[index] = true;
-                if !self.defeated[self.current_section][index] {
+                if !defeated {
                     self.enemies.visible_undefeated += 1;
                 }
             } else {
                 self.enemies.visible[index] = false;
             }
+            // The scene flag follows the connection gate, and is then forced
+            // back on for a cleared section or an individual corpse.
+            self.enemies.rendering_enabled[index] = visible || cleared || defeated;
         }
     }
 
@@ -1624,7 +1700,11 @@ impl GameplayState {
         if enemy_count - self.enemies.defeated_count as i32 == 0 {
             self.aim.snap_active = false;
             if self.enemies.dying != -1 {
-                self.animate_enemy_death(self.enemies.dying);
+                // The fall reads the stance of the *active* enemy, not of the
+                // one dropping; the two are the same slot in every recovered
+                // path but the original spells it this way.
+                let stance = self.stance_of_active_enemy();
+                self.animate_enemy_death(self.enemies.dying, stance);
                 return;
             }
         }
@@ -1666,18 +1746,76 @@ impl GameplayState {
                 self.simulation_time_millis as i32 + self.enemies.movement_cycle_millis;
         }
 
+        let ending_cutscene_active = context.flags.contains("ending-cutscene-active");
         if self.enemies.active != -1 && !self.defeated[section_index][self.enemies.active as usize]
         {
             let active = self.enemies.active;
-            let stance = self.enemies.direction[active as usize];
+            // The ending cutscene walks the active enemy through stance 2
+            // regardless of what it rolled.
+            let stance = if ending_cutscene_active {
+                ENEMY_SPAWN_STANCE
+            } else {
+                self.enemies.direction[active as usize]
+            };
             self.animate_enemy_movement(map, active, stance);
         }
 
+        if ending_cutscene_active {
+            for index in 0..enemy_count as usize {
+                let spawn = map.sections[section_index].enemies[index].position;
+                self.set_enemy_position(index as i8, spawn[0], spawn[1], spawn[2]);
+                self.enemies.pose_time_ms[index] = 200;
+            }
+        }
+
         if self.enemies.dying != -1 && self.enemies.active != -1 {
-            self.animate_enemy_death(self.enemies.dying);
+            let stance = self.stance_of_active_enemy();
+            self.animate_enemy_death(self.enemies.dying, stance);
             return;
         }
-        let _ = (context, effects);
+        self.apply_enemy_rendering_override(ending_cutscene_active);
+        let _ = effects;
+    }
+
+    /// The stance `animateEnemyDeath` is called with: the *active* enemy's,
+    /// which is what both recovered call sites pass.
+    fn stance_of_active_enemy(&self) -> i8 {
+        self.enemies
+            .direction
+            .get(self.enemies.active.max(0) as usize)
+            .copied()
+            .unwrap_or(ENEMY_STANCE_NONE)
+    }
+
+    /// `updateEnemyRuntime`'s final rendering loop.
+    ///
+    /// This is why `updateEnemyVisibility`'s decisions barely matter: that
+    /// method spends its whole body working out which enemies belong to the
+    /// current connection, and this loop then overwrites the flag with an
+    /// entirely different rule that never mentions connections. Anything
+    /// undefeated that is not the active enemy is switched off, so the
+    /// recovered game shows exactly one live enemy at a time. A defeated
+    /// enemy is left on and posed at the corpse frame instead.
+    ///
+    /// The loop is *skipped* on the frames whose death branch returns before
+    /// it, which is why both callers of `animateEnemyDeath` return: on those
+    /// frames the flags stay as `updateEnemyVisibility` left them and every
+    /// spawned body, live or not, is drawn.
+    fn apply_enemy_rendering_override(&mut self, ending_cutscene_active: bool) {
+        let section_index = self.current_section;
+        for index in 0..self.enemies.count {
+            if ending_cutscene_active {
+                self.enemies.rendering_enabled[index] = true;
+                continue;
+            }
+            let defeated = self.defeated[section_index][index];
+            if !defeated && index as i8 != self.enemies.active {
+                self.enemies.rendering_enabled[index] = false;
+            }
+            if defeated {
+                self.enemies.pose_time_ms[index] = ENEMY_CORPSE_POSE_MS as i32;
+            }
+        }
     }
 
     /// `setEnemyPosition(byte, float, float, float)`'s data half.
@@ -1685,9 +1823,15 @@ impl GameplayState {
         self.enemies.current_positions[enemy_index as usize] = [x, y, z];
     }
 
-    /// `animateEnemyMovement(byte, byte)`'s state half: the damage window,
-    /// the walk interpolation, and the past-cycle stance release.
-    fn animate_enemy_movement(&mut self, map: &LevelMap, enemy_index: i8, _stance: i8) {
+    /// `animateEnemyMovement(byte, byte)`: the damage window, the walk
+    /// interpolation, the past-cycle stance release, and the `Group.animate`
+    /// frame each of those pushes at the character group.
+    ///
+    /// The middle 1,500 ms of the cycle is the firing hold: the enemy stands
+    /// at its stance window's *end* frame and shoots while the muzzle-flash
+    /// strobes. Only the two 250 ms edges walk, so the pose an enemy is seen
+    /// in while it fires is `animationEndMillis` and nothing else.
+    fn animate_enemy_movement(&mut self, map: &LevelMap, enemy_index: i8, stance: i8) {
         let slot = enemy_index as usize;
         let cycle = self.enemies.movement_cycle_millis;
         let elapsed =
@@ -1695,11 +1839,15 @@ impl GameplayState {
         let half = cycle / 2;
         if elapsed > half - 750 && elapsed < half + 750 {
             self.enemies.damage_window_active = true;
+            self.enemies.pose_time_ms[slot] =
+                crate::enemy_pose::stance_cycle_pose_time_ms(stance, elapsed, cycle) as i32;
             return;
         }
         self.enemies.damage_window_active = false;
         if elapsed > cycle {
-            self.enemies.direction[slot] = -1;
+            // The stance is released *without* animating, so the group keeps
+            // the frame the retreat ramp left it on.
+            self.enemies.direction[slot] = ENEMY_STANCE_NONE;
             return;
         }
         let travelled_x =
@@ -1714,6 +1862,8 @@ impl GameplayState {
             let step = self.enemies.motion_start_positions[slot][2]
                 + ((travelled_z * elapsed as f32) / span as f32);
             self.enemies.current_positions[slot] = [progress, ground_y, step];
+            self.enemies.pose_time_ms[slot] =
+                crate::enemy_pose::stance_cycle_pose_time_ms(stance, elapsed, cycle) as i32;
         }
         if elapsed >= half + 750 {
             let remaining = cycle - elapsed;
@@ -1722,16 +1872,24 @@ impl GameplayState {
             let step = self.enemies.motion_start_positions[slot][2]
                 + ((travelled_z * remaining as f32) / span as f32);
             self.enemies.current_positions[slot] = [progress, ground_y, step];
+            self.enemies.pose_time_ms[slot] =
+                crate::enemy_pose::stance_cycle_pose_time_ms(stance, elapsed, cycle) as i32;
         }
     }
 
-    /// `animateEnemyDeath(byte, byte)`'s state half: the 500 ms window and
-    /// the only per-frame release of `dyingEnemyIndex`.
-    fn animate_enemy_death(&mut self, enemy_index: i8) {
+    /// `animateEnemyDeath(byte, byte)`: the 500 ms fall over the death window
+    /// of `stance`, and the only per-frame release of `dyingEnemyIndex`.
+    ///
+    /// Past the window the original stops animating instead of clamping, so
+    /// the body simply keeps the corpse frame it reached.
+    fn animate_enemy_death(&mut self, enemy_index: i8, stance: i8) {
         let slot = enemy_index as usize;
-        let elapsed =
-            500 - (self.enemies.death_ends_at_millis[slot] - self.simulation_time_millis as i32);
-        if elapsed > 500 {
+        let elapsed = ENEMY_DEATH_FALL_MILLIS
+            - (self.enemies.death_ends_at_millis[slot] - self.simulation_time_millis as i32);
+        if elapsed <= ENEMY_DEATH_FALL_MILLIS {
+            self.enemies.pose_time_ms[slot] =
+                crate::enemy_pose::stance_death_pose_time_ms(stance, elapsed) as i32;
+        } else {
             self.enemies.dying = -1;
         }
     }
@@ -2261,6 +2419,12 @@ impl GameplayState {
             visible: vec![false; count.max(10)],
             inside_aim: vec![false; count.max(10)],
             direction: vec![ENEMY_SPAWN_STANCE; count.max(10)],
+            // A character group composed by `loadEnemyCharacterModel` has
+            // never been animated, so it sits at frame 0 until the first
+            // `updateEnemyRuntime` roll poses it, and it is switched off by
+            // `loadEnemyCharacterModel`'s own `setRenderingEnable(false)`.
+            rendering_enabled: vec![false; count.max(10)],
+            pose_time_ms: vec![0; count.max(10)],
             cycle_ends_at_millis: vec![
                 self.simulation_time_millis as i32 + movement_cycle_millis;
                 count.max(10)
@@ -3541,6 +3705,38 @@ fn section_facing_yaw(camera: [f32; 3], anchor: [f32; 3]) -> f32 {
 mod tests {
     use super::*;
     use stalker_scene::{Bounds, LevelMapSection};
+
+    /// A save written before the character-model arrays existed restores with
+    /// them empty, and `restore` installs the saved state verbatim instead of
+    /// replaying a section load -- so without the migration the next frame
+    /// indexes out of bounds.
+    #[test]
+    fn a_save_without_the_character_model_arrays_is_resized_on_restore() {
+        let mut enemies = EncounterState {
+            count: 2,
+            direction: vec![ENEMY_SPAWN_STANCE; 10],
+            ..EncounterState::empty()
+        };
+        assert!(enemies.rendering_enabled.is_empty());
+        assert!(enemies.pose_time_ms.is_empty());
+        enemies.resize_scene_arrays();
+        assert_eq!(
+            enemies.rendering_enabled,
+            vec![false; 10],
+            "a restored model is not drawn until the runtime says so"
+        );
+        assert_eq!(
+            enemies.pose_time_ms,
+            vec![0; 10],
+            "a restored model sits at the frame a freshly composed group does"
+        );
+        // Re-running it is a no-op: a current save keeps its own values.
+        enemies.pose_time_ms[0] = 1_400;
+        enemies.rendering_enabled[0] = true;
+        enemies.resize_scene_arrays();
+        assert_eq!(enemies.pose_time_ms[0], 1_400);
+        assert!(enemies.rendering_enabled[0]);
+    }
 
     fn synthetic_map() -> LevelMap {
         LevelMap {

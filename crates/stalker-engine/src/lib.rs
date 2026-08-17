@@ -5,6 +5,7 @@
 //! escapes this crate.
 
 mod dialogue;
+pub mod enemy_pose;
 mod gameplay;
 pub mod items;
 mod level;
@@ -15,6 +16,10 @@ pub mod trig;
 pub use dialogue::{
     DialogueContext, DialogueItemOperation, DialogueMachine, DialogueRuntimeError, DialogueView,
     VisibleChoice,
+};
+pub use enemy_pose::{
+    stance_animation_window, stance_cycle_pose_time_ms, stance_death_pose_time_ms,
+    stance_death_window, DEATH_STANCE_SELECTOR, ENEMY_CORPSE_POSE_MS, ENEMY_DEATH_FALL_MILLIS,
 };
 pub use gameplay::{
     available_map_journal, carried_weight_tenths, has_alternative_map_location,
@@ -1394,6 +1399,9 @@ impl GameSession {
         if let Some(level_id) = snapshot.level.clone() {
             self.level = Some(LevelWorld::build(&self.content, &level_id)?);
             self.gameplay = snapshot.gameplay.clone();
+            if let Some(gameplay) = self.gameplay.as_mut() {
+                gameplay.migrate_restored();
+            }
         }
         self.dialogue_context = DialogueContext {
             flags: snapshot.flags.clone(),

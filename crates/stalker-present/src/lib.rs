@@ -121,159 +121,32 @@ pub struct RenderSnapshot {
 
 /// One enemy of the active section as the resident level renderer must draw
 /// it this frame: the live interpolated position, whether the recovered
-/// runtime draws it at all (spawn-connection gating -- defeated enemies
-/// remain as corpses, as the original keeps them), and the recovered
-/// character-animation frame to pose `pers.m3g` at.
+/// runtime draws it at all, and the frame of `pers.m3g` to pose it at.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EnemyFrame {
     pub position: [f32; 3],
+    /// `updateEnemyRuntime`'s rendering decision, which is *not* the
+    /// spawn-connection gate: it switches off every undefeated enemy that is
+    /// not the active one, so a room shows one live enemy at a time plus
+    /// every corpse.
     pub visible: bool,
-    /// The recovered `Scene.animate` frame for this enemy's composed
+    /// The recovered `Group.animate` frame for this enemy's composed
     /// character group (`animateEnemyMovement` / `animateEnemyDeath`):
-    /// stance-window interpolation across the movement cycle, the death fall
-    /// during the 500 ms window, and the frame-2000 corpse hold after it.
+    /// the stance window ramped across the movement cycle and held at its end
+    /// while the enemy fires, the death fall during the 500 ms window, and
+    /// the frame-2000 corpse hold after it.
     pub pose_time_ms: f32,
 }
 
-/// `stanceAnimationWindow(byte)`: the recovered per-stance animation window
-/// of the shared `pers.m3g` timeline.
-///
-/// The five windows are 200 ms slices of a 2,800 ms authored clip, so the
-/// window bounds and the movement cycle they are stretched over
-/// ([`stalker_engine::ENEMY_MOVEMENT_CYCLE_MILLIS`]) are deliberately
-/// different numbers. `EnemyStance.NONE` (`-1`) and any unrecovered value
-/// collapse to `(0, 0)`, matching the original's default arm.
-pub fn stance_animation_window(stance: i8) -> (i32, i32) {
-    match stance {
-        0 => (300, 500),
-        1 => (900, 1100),
-        2 => (0, 200),
-        3 => (1200, 1400),
-        4 => (600, 800),
-        _ => (0, 0),
-    }
-}
-
-/// `animateEnemyMovement`'s pose clock for one stance: the stance window of
-/// [`stance_animation_window`] interpolated across a movement cycle.
-///
-/// `elapsed_ms` is how far into the cycle the enemy is, `cycle_millis` the
-/// cycle length the original reads from its own field
-/// ([`stalker_engine::ENEMY_MOVEMENT_CYCLE_MILLIS`] in the recovered game).
-/// The recovered shape is a ramp from the window start to its end over
-/// `cycle/2 - 750` ms, a hold at the window end across the middle 1,500 ms,
-/// and the mirrored ramp back. Both the live enemy clock and the museum's
-/// character exhibit read the cycle through this one owner.
-pub fn stance_cycle_pose_time_ms(stance: i8, elapsed_ms: i32, cycle_millis: i32) -> f32 {
-    let (start, end) = stance_animation_window(stance);
-    if stance < 0 {
-        // Between stances the original leaves the last animated frame, which
-        // the retreat interpolation ends at the window start.
-        return start as f32;
-    }
-    let half = cycle_millis / 2;
-    if elapsed_ms > half - 750 && elapsed_ms < half + 750 {
-        return end as f32;
-    }
-    let span = half - 750;
-    if span <= 0 || elapsed_ms > cycle_millis {
-        return start as f32;
-    }
-    if elapsed_ms <= span {
-        return (start + (end - start) * elapsed_ms.max(0) / span) as f32;
-    }
-    let remaining = cycle_millis - elapsed_ms;
-    (start + (end - start) * remaining.max(0) / span) as f32
-}
-
-/// The length of the recovered death fall. `animateEnemyDeath` animates only
-/// while the elapsed time is within this window and releases the dying slot
-/// afterwards.
-pub const ENEMY_DEATH_FALL_MILLIS: i32 = 500;
-
-/// The museum stance selector's value for the death fall.
-///
-/// `EnemyStance` recovers 0-4 plus `NONE` (`-1`), and the fall is a *different
-/// clock over the same clip* rather than a sixth stance -- it is entered by
-/// dying, not by choosing it, and its window is a function of the stance the
-/// enemy was already in. Exposing it one past the recovered range keeps that
-/// distinction visible. The site export and the viewer share this constant so
-/// the published option value and the viewer's reading of it cannot drift.
-pub const DEATH_STANCE_SELECTOR: i8 = 5;
-
-/// The clip frame every corpse holds once its fall is over.
-///
-/// Past the fall the original clears `dyingEnemyIndex` instead of animating
-/// further, so the body simply keeps the last frame it reached -- which is the
-/// end of every recovered death window.
-pub const ENEMY_CORPSE_POSE_MS: f32 = 2_000.0;
-
-/// `animateEnemyDeath(byte, byte)`: the frames the shared `pers.m3g` timeline
-/// interpolates between while an enemy in `stance` drops.
-///
-/// The recovered switch pairs stances 0 and 4 against 1, 2 and 3, and every
-/// arm ends on the same corpse frame. An unrecovered stance collapses to
-/// `(0, 0)`, matching the original's uninitialised locals.
-pub fn stance_death_window(stance: i8) -> (i32, i32) {
-    match stance {
-        0 | 4 => (1500, 2000),
-        1..=3 => (1700, 2000),
-        _ => (0, 0),
-    }
-}
-
-/// `animateEnemyDeath`'s pose clock: the death window of
-/// [`stance_death_window`] interpolated across the fall.
-///
-/// `elapsed_ms` is how far into the fall the enemy is. The original animates
-/// only inside the window and releases the slot past it, so values outside are
-/// clamped to the frames the body actually holds. Both the live enemy clock
-/// and the museum's character exhibit read the fall through this one owner.
-pub fn stance_death_pose_time_ms(stance: i8, elapsed_ms: i32) -> f32 {
-    let (start, end) = stance_death_window(stance);
-    let elapsed = elapsed_ms.clamp(0, ENEMY_DEATH_FALL_MILLIS);
-    (start + (end - start) * elapsed / ENEMY_DEATH_FALL_MILLIS) as f32
-}
-
-/// The recovered pose clock of one enemy, derived statelessly from the
-/// engine's public gameplay state with the original's integer arithmetic.
-fn enemy_pose_time_ms(gameplay: &stalker_engine::GameplayState, index: usize) -> f32 {
-    let now = gameplay.simulation_time_millis as i32;
-    let stance = gameplay.enemies.direction.get(index).copied().unwrap_or(-1);
-    let dying = gameplay.enemies.dying == index as i8;
-    let defeated = gameplay
-        .defeated
-        .get(gameplay.current_section)
-        .and_then(|section| section.get(index))
-        .copied()
-        .unwrap_or(false);
-    if defeated || dying {
-        // `animateEnemyDeath`: the fall interpolates to the corpse frame
-        // across its window; past it the body holds that final frame.
-        if !dying {
-            return ENEMY_CORPSE_POSE_MS;
-        }
-        let elapsed = ENEMY_DEATH_FALL_MILLIS
-            - (gameplay
-                .enemies
-                .death_ends_at_millis
-                .get(index)
-                .copied()
-                .unwrap_or(0)
-                - now);
-        return stance_death_pose_time_ms(stance, elapsed);
-    }
-    let cycle = gameplay.enemies.movement_cycle_millis;
-    let elapsed = cycle
-        - (gameplay
-            .enemies
-            .cycle_ends_at_millis
-            .get(index)
-            .copied()
-            .unwrap_or(0)
-            - now);
-    stance_cycle_pose_time_ms(stance, elapsed, cycle)
-}
+/// The recovered stance clocks live in `stalker-engine`, which calls them
+/// exactly where the original calls `Group.animate` so the frames a live
+/// enemy holds are recorded rather than re-derived. They are re-exported here
+/// because the museum's standalone character exhibit and the site export pose
+/// archival previews with no game running.
+pub use stalker_engine::{
+    stance_animation_window, stance_cycle_pose_time_ms, stance_death_pose_time_ms,
+    stance_death_window, DEATH_STANCE_SELECTOR, ENEMY_CORPSE_POSE_MS, ENEMY_DEATH_FALL_MILLIS,
+};
 
 /// `applyCameraBob()`'s pitch offset: the phase is `simulationTimeMillis &
 /// 1000` — a bitwise AND, not a modulo, exactly as the original computes it.
@@ -479,15 +352,6 @@ impl Presentation {
         let section_index = gameplay.current_section;
         let enemies = (0..gameplay.enemies.count)
             .map(|index| {
-                // Spawn-connection gating only: defeated enemies remain as
-                // corpses at the recovered death-end frame, as the original
-                // keeps them.
-                let spawned = gameplay
-                    .enemies
-                    .visible
-                    .get(index)
-                    .copied()
-                    .unwrap_or(false);
                 EnemyFrame {
                     position: gameplay
                         .enemies
@@ -495,8 +359,24 @@ impl Presentation {
                         .get(index)
                         .copied()
                         .unwrap_or([0.0; 3]),
-                    visible: spawned,
-                    pose_time_ms: enemy_pose_time_ms(gameplay, index),
+                    // `enemies.rendering_enabled`, not `enemies.visible`:
+                    // the recovered runtime hides every undefeated enemy that
+                    // is not the active one, so one live enemy is on screen at
+                    // a time plus every corpse. `visible` is the
+                    // spawn-connection gate the attack rules read, which is a
+                    // different and larger set.
+                    visible: gameplay
+                        .enemies
+                        .rendering_enabled
+                        .get(index)
+                        .copied()
+                        .unwrap_or(false),
+                    pose_time_ms: gameplay
+                        .enemies
+                        .pose_time_ms
+                        .get(index)
+                        .copied()
+                        .unwrap_or(0) as f32,
                 }
             })
             .collect();
@@ -649,7 +529,12 @@ mod tests {
                 defeated_count: 1,
                 visible_undefeated: 2,
                 single_remaining: false,
-                visible: vec![true, false, true],
+                // The spawn-connection gate says all three could be here;
+                // `updateEnemyRuntime` then draws only the active one (0) and
+                // the corpse (2). The two arrays deliberately disagree.
+                visible: vec![true, true, true],
+                rendering_enabled: vec![true, false, true],
+                pose_time_ms: vec![300, 1_200, 2_000],
                 inside_aim: vec![false; 3],
                 direction: vec![2; 3],
                 cycle_ends_at_millis: vec![0; 3],
@@ -720,7 +605,8 @@ mod tests {
     /// pitch flips into the shared camera's down-positive pitch.
     #[test]
     fn game_frame_maps_the_recovered_pose_and_enemy_state() {
-        let frame = Presentation::extract_game_frame(&slice_snapshot()).unwrap();
+        let snapshot = slice_snapshot();
+        let frame = Presentation::extract_game_frame(&snapshot).unwrap();
         assert_eq!(frame.section_index, 1);
         assert_eq!(frame.camera.position, [243.0, 1.6, 12.0]);
         assert_eq!(frame.camera.yaw_degrees, -13.0);
@@ -728,9 +614,11 @@ mod tests {
         assert!(!frame.camera.free_flight);
         assert_eq!(frame.animation_time_milliseconds, 1_250.0);
         assert_eq!(frame.mode, PlayMode::Playing);
-        // Enemy 0: spawned and alive -> drawn at its live position.
-        // Enemy 1: spawn-connection gated -> hidden.
-        // Enemy 2: defeated and dying -> drawn falling.
+        // The drawn set is `rendering_enabled`, which the recovered runtime
+        // narrows to the active enemy plus corpses -- *not* the wider
+        // spawn-connection gate in `visible`, which says all three are here.
+        // Reading the wrong one is what put a second bandit on screen
+        // animating off its own stale stance clock.
         assert_eq!(
             frame
                 .enemies
@@ -739,52 +627,28 @@ mod tests {
                 .collect::<Vec<_>>(),
             [true, false, true]
         );
-        assert_eq!(frame.enemies[0].position, [1.0, 0.0, 2.0]);
-
-        // Recovered poses: enemy 0 (stance 2, cycle expiring at t=0 with the
-        // clock at 1250 -> past the cycle) idles at its window start; enemy 2
-        // is mid-death-fall (stance 2 -> 1700..2000 over 500 ms, elapsed
-        // clamps to the full window with the deadline in the past -> 2000).
-        assert_eq!(frame.enemies[0].pose_time_ms, 0.0);
-        assert_eq!(frame.enemies[2].pose_time_ms, 2_000.0);
-
-        let mut fallen = slice_snapshot();
-        fallen.gameplay.as_mut().unwrap().enemies.dying = -1;
-        let frame = Presentation::extract_game_frame(&fallen).unwrap();
-        assert_eq!(
+        assert_ne!(
             frame
                 .enemies
                 .iter()
                 .map(|enemy| enemy.visible)
                 .collect::<Vec<_>>(),
-            [true, false, true],
-            "a defeated enemy past its death window remains as a corpse"
+            snapshot.gameplay.as_ref().unwrap().enemies.visible,
+            "the drawn set is not the spawn-connection gate"
         );
-        assert_eq!(
-            frame.enemies[2].pose_time_ms, 2_000.0,
-            "the corpse holds the recovered death-end frame"
-        );
+        assert_eq!(frame.enemies[0].position, [1.0, 0.0, 2.0]);
 
-        // Mid-cycle movement poses: a live enemy inside the damage window
-        // holds the stance window's end frame; on the approach it
-        // interpolates with the original integer arithmetic.
-        let mut moving = slice_snapshot();
-        {
-            let gameplay = moving.gameplay.as_mut().unwrap();
-            // stance 3 -> window (1200, 1400); cycle 2000, half 1000.
-            gameplay.enemies.direction[0] = 3;
-            // elapsed = 2000 - (ends_at - now) = 1000 -> damage window.
-            gameplay.enemies.cycle_ends_at_millis[0] = 2_250;
-        }
-        let frame = Presentation::extract_game_frame(&moving).unwrap();
-        assert_eq!(frame.enemies[0].pose_time_ms, 1_400.0);
-        {
-            let gameplay = moving.gameplay.as_mut().unwrap();
-            // elapsed = 125 of the 250 approach span -> halfway through.
-            gameplay.enemies.cycle_ends_at_millis[0] = 3_125;
-        }
-        let frame = Presentation::extract_game_frame(&moving).unwrap();
-        assert_eq!(frame.enemies[0].pose_time_ms, 1_300.0);
+        // The pose is the frame the runtime recorded where the original calls
+        // `Group.animate`, passed straight through rather than re-derived: a
+        // held frame is history and cannot be recomputed from the live stance.
+        assert_eq!(
+            frame
+                .enemies
+                .iter()
+                .map(|enemy| enemy.pose_time_ms)
+                .collect::<Vec<_>>(),
+            [300.0, 1_200.0, 2_000.0]
+        );
     }
 
     /// `animateSublevelConnection`'s camera path, phase by phase: the 500 ms
