@@ -239,6 +239,246 @@ test("WebGPU character exhibit follows the build's enemy-skin tier", async ({ pa
   await expect(unlensed.locator("[data-character-faction] option")).toHaveCount(4);
 });
 
+// `Viewer::set_playback_speed` existed with no UI at all. It is a viewing
+// aid: it scales how much exhibit time a second of wall clock buys and
+// nothing else, so the recovered rate stays the default and every reported
+// pose time stays in recovered milliseconds at any setting.
+test("WebGPU exhibits offer slower playback without moving the recovered clock", async ({ page, browserErrors: _browserErrors }) => {
+  const host = await openCharacter(page, "nokia-n70_ru.jar");
+  const speed = host.locator("[data-animation-speed]");
+  await expect(speed).toBeVisible();
+  // The recovered rate leads the list and says so, so a slowed exhibit can
+  // never be mistaken for the game's own timing.
+  await expect(speed.locator("option").first()).toHaveText(/recovered rate/);
+  await expect(speed).toHaveValue("1");
+  const playbackSpeed = () => page.evaluate(() =>
+    (window as unknown as Record<string, any>).__stalkerMuseumViewer.playback_speed());
+  const timeline = () => page.evaluate(() => {
+    const viewer = (window as unknown as Record<string, any>).__stalkerMuseumViewer;
+    return {
+      duration: viewer.animation_duration_ms(),
+      scrubberMax: Number(document.querySelector("[data-animation-time]")!.getAttribute("max")),
+    };
+  });
+  expect(await playbackSpeed()).toBe(1);
+  const recoveredTimeline = await timeline();
+  expect(recoveredTimeline.duration).toBe(2_000);
+  expect(recoveredTimeline.scrubberMax).toBe(2_000);
+  const recoveredPose = await characterFrame(page, 3, 1_000);
+  expect(recoveredPose.pose).toBe(1_400);
+
+  await speed.selectOption("0.25");
+  expect(await playbackSpeed()).toBe(0.25);
+  // The exhibit's own timeline is untouched: the cycle is still the recovered
+  // 2,000 ms, and the same clock position still samples the same clip time.
+  expect(await timeline()).toEqual(recoveredTimeline);
+  const slowedPose = await characterFrame(page, 3, 1_000);
+  expect(slowedPose.pose).toBe(recoveredPose.pose);
+  expect(slowedPose.clock).toBe(recoveredPose.clock);
+  expect(slowedPose.png).toBe(recoveredPose.png);
+
+  // ...and it really is slower: the same wall-clock window buys a quarter of
+  // the exhibit time. Measured with wide margins, because a headless frame
+  // rate is not a contract.
+  const advance = (requested: number) => page.evaluate(async (waitMs) => {
+    const viewer = (window as unknown as Record<string, any>).__stalkerMuseumViewer;
+    viewer.set_animation_time_ms(0);
+    viewer.set_animation_playing(true);
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+    const advanced = viewer.animation_time_ms();
+    viewer.set_animation_playing(false);
+    return advanced;
+  }, requested);
+  const slowed = await advance(700);
+  await speed.selectOption("1");
+  expect(await playbackSpeed()).toBe(1);
+  const recovered = await advance(700);
+  console.log("playback speed evidence", { recovered, slowed });
+  expect(slowed).toBeGreaterThan(0);
+  expect(slowed).toBeLessThan(recovered / 2);
+
+  // The choice persists across the page's own navigations, exactly like the
+  // node, archetype and stance selections: it rides in the URL.
+  await speed.selectOption("0.5");
+  await expect.poll(() => page.url()).toContain("speed=0.5");
+  const textureSets = host.locator("[data-texture-set] option");
+  const selected = await page.inputValue("[data-texture-set]");
+  const other = (await textureSets.all().then((options) =>
+    Promise.all(options.map((option) => option.getAttribute("value"))))).find((value) => value !== selected);
+  if (!other) throw new Error("the exhibit offers no second texture set");
+  await page.selectOption("[data-texture-set]", other);
+  await page.waitForURL(new RegExp(`textures=${other}`));
+  await settleCharacter(page);
+  await expect(page.locator("[data-animation-speed]")).toHaveValue("0.5");
+  expect(await playbackSpeed()).toBe(0.5);
+
+  // Returning to the recovered rate clears the parameter, so a plain exhibit
+  // URL is never a slowed one.
+  await page.selectOption("[data-animation-speed]", "1");
+  await expect.poll(() => page.url()).not.toContain("speed=");
+  expect(await playbackSpeed()).toBe(1);
+});
+
+// A level room animates too -- sprite sheets, pattern cycles and the archival
+// enemy poses -- so its toolbar carries the same control on the same terms.
+test("WebGPU level rooms carry the same playback-speed control", async ({ page, browserErrors: _browserErrors }) => {
+  const { stage } = await openLevel(page, twoRoomLevel);
+  const speed = stage.locator("[data-level-animation-speed]");
+  await expect(speed).toBeVisible();
+  await expect(speed).toHaveValue("1");
+  const levelPlaybackSpeed = () => page.evaluate(() =>
+    (window as unknown as Record<string, any>).__stalkerLevelViewer.playback_speed());
+  const levelDuration = () => page.evaluate(() =>
+    (window as unknown as Record<string, any>).__stalkerLevelViewer.animation_duration_ms());
+  expect(await levelPlaybackSpeed()).toBe(1);
+  const recoveredDuration = await levelDuration();
+  expect(recoveredDuration).toBe(2_000);
+
+  await speed.selectOption("0.5");
+  expect(await levelPlaybackSpeed()).toBe(0.5);
+  // The room's recovered cycle is not a rate, so it does not move with it.
+  expect(await levelDuration()).toBe(recoveredDuration);
+  await expect.poll(() => page.url()).toContain("speed=0.5");
+});
+
+// The composed enemy was reported as facing away from the visitor, and the
+// tempting repair -- give M3G the 180-degree presentation rotation Mascot
+// gets -- would have caused exactly that. `pers.m3g` is already in the
+// runtime convention: the rig is authored facing +Z (pinned natively by
+// `the_composed_m3g_character_rig_is_authored_facing_forward`), nothing in
+// `CharacterModelFactory` rotates a node, and `World` only yaws the finished
+// group about +Y at spawn. The museum's shared default camera stands on the
+// +Z side, so the exhibit opens on the enemy's front. This is the pixel half
+// of that claim: the opening frame must be the lit side, and turning the
+// camera through 180 degrees must reach the dark one.
+test("WebGPU opens the composed enemy exhibit on the enemy's front", async ({ page, browserErrors: _browserErrors }, testInfo) => {
+  await openCharacter(page, "nokia-n70_ru.jar");
+  await page.evaluate(() => {
+    const viewer = (window as unknown as Record<string, any>).__stalkerMuseumViewer;
+    viewer.set_animation_playing(false);
+    viewer.set_animation_time_ms(1_000);
+  });
+  const litness = async (yawOffset: number) => {
+    await page.evaluate((offset) => {
+      const viewer = (window as unknown as Record<string, any>).__stalkerMuseumViewer;
+      const state = JSON.parse(viewer.camera_state_json());
+      state.mode = "orbit";
+      state.yaw += offset;
+      viewer.set_camera_state_json(JSON.stringify(state));
+    }, yawOffset);
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    }));
+    const capture = await captureViewer(page, "__stalkerMuseumViewer", 160, 200);
+    // The exhibit's background is black, so "how much of the enemy is lit"
+    // is the count of clearly non-background pixels. A rig turned away from
+    // the one scene light collapses this number.
+    const lit = await page.evaluate(async () => {
+      const viewer = (window as unknown as Record<string, any>).__stalkerMuseumViewer;
+      const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(160, 200);
+      let count = 0;
+      for (let index = 0; index < rgba.length; index += 4) {
+        if (rgba[index] + rgba[index + 1] + rgba[index + 2] > 90) count += 1;
+      }
+      return count;
+    });
+    return { lit, foreground: capture.foregroundPixels, png: capture.png };
+  };
+
+  const front = await litness(0);
+  const back = await litness(Math.PI);
+  savePng(testInfo.outputPath("character-front.png"), front.png);
+  savePng(testInfo.outputPath("character-back.png"), back.png);
+  console.log("composed enemy facing evidence", { front: front.lit, back: back.lit });
+  // Both views draw the same body -- this is not a visibility difference.
+  expect(front.foreground).toBeGreaterThan(200);
+  expect(back.foreground).toBeGreaterThan(200);
+  // ...but the opening frame is the lit side by a wide margin.
+  expect(front.lit).toBeGreaterThan(back.lit * 3);
+});
+
+// The reported defect, in one pass. A level opens in fly, so before this the
+// camera followed a pointer merely crossing the canvas -- no click, no lock --
+// and Esc, which the browser reserves for releasing the lock, flipped the mode
+// to orbit and stranded the visitor there, because the click that re-acquires
+// the lock was itself gated on still being in fly.
+test("WebGPU level fly look follows the pointer lock, not the mode, and Esc keeps fly", async ({ page, browserErrors: _browserErrors }) => {
+  const { stage, canvas } = await openLevel(page, twoRoomLevel);
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error("level canvas has no layout box");
+  const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const flyHint = stage.locator("[data-level-fly-hint]");
+  const locked = () => page.evaluate(() => document.pointerLockElement?.tagName || null);
+  const facing = (state: any) => [state.yaw, state.pitch, ...state.position];
+  // A trusted `page.mouse.click` is what acquires the real pointer lock, but a
+  // synthesized *move* carries no movementX/Y through CDP, so the pointer
+  // delta is dispatched explicitly. It reaches the production `pointermove`
+  // listener unchanged -- which is the handler on trial here.
+  const movePointer = (movementX: number) => page.evaluate((movement) => {
+    document.querySelector("[data-level-scene-stage] canvas")!.dispatchEvent(
+      new PointerEvent("pointermove", { movementX: movement, movementY: 7, bubbles: true }),
+    );
+  }, movementX);
+
+  // Opened in fly, with no lock: the affordance asks for the click, and a
+  // pointer crossing the canvas must not turn the view by one radian.
+  const opened = await levelCameraState(page);
+  expect(opened.mode).toBe("fly");
+  expect(await locked()).toBeNull();
+  await expect(flyHint).toBeVisible();
+  await movePointer(90);
+  expect(facing(await levelCameraState(page))).toEqual(facing(opened));
+
+  // The click the browser requires does exactly one thing: acquire the lock.
+  // It must not also spend a step of forward locomotion.
+  await page.mouse.click(center.x, center.y, { button: "left" });
+  await expect.poll(locked).toBe("CANVAS");
+  expect(await page.evaluate(() => (window as any).__stalkerLevelViewer.pointer_captured())).toBe(true);
+  const acquired = await levelCameraState(page);
+  expect(acquired.mode).toBe("fly");
+  expect(facing(acquired)).toEqual(facing(opened));
+  await expect(flyHint).toBeHidden();
+
+  // Now the pointer is the scene's: the same delta that was ignored a moment
+  // ago turns the view, and a click steps along it.
+  await movePointer(90);
+  const turned = await levelCameraState(page);
+  expect(turned.yaw).not.toBe(opened.yaw);
+  const cosine = Math.cos(turned.pitch);
+  const forward = [
+    -Math.sin(turned.yaw) * cosine,
+    -Math.cos(turned.yaw) * cosine,
+    -Math.sin(turned.pitch),
+  ];
+  const signedMovement = (left: number[], right: number[]) => right
+    .map((value, index) => (value - left[index]) * forward[index])
+    .reduce((sum, value) => sum + value, 0);
+  await page.mouse.click(center.x, center.y, { button: "left" });
+  const afterForward = await levelCameraState(page);
+  expect(signedMovement(turned.position, afterForward.position)).toBeGreaterThan(0);
+  await page.mouse.click(center.x, center.y, { button: "right" });
+  const afterBackward = await levelCameraState(page);
+  expect(signedMovement(afterForward.position, afterBackward.position)).toBeLessThan(0);
+
+  // Esc releases the lock and nothing else: still fly, still framed on the
+  // same pose, and inert to a hovering pointer again.
+  await page.keyboard.press("Escape");
+  await expect.poll(locked).toBeNull();
+  await expect.poll(async () => (await levelCameraState(page)).mode).toBe("fly");
+  await expect(stage.locator('[data-level-camera="fly"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(flyHint).toBeVisible();
+  const released = await levelCameraState(page);
+  await movePointer(-90);
+  expect(facing(await levelCameraState(page))).toEqual(facing(released));
+
+  // ...and a later click re-acquires it, so flight resumes.
+  await page.mouse.click(center.x, center.y, { button: "left" });
+  await expect.poll(locked).toBe("CANVAS");
+  expect(facing(await levelCameraState(page))).toEqual(facing(released));
+  await movePointer(-90);
+  expect((await levelCameraState(page)).yaw).not.toBe(released.yaw);
+});
+
 // The play page's engine-state hook: the same public GameSnapshot the
 // engine's native tests consume, read through the ModernGame handle.
 const playGameplay = (page: Page) =>

@@ -190,6 +190,17 @@ const nodeLabel = (node: (typeof modelNodes)[number]) => {
 };
 const rgbCss = (color: [number, number, number]) =>
   `rgb(${color.map((channel) => Math.round(channel * 255)).join(" ")})`;
+// `Viewer::set_playback_speed` is an inspection aid, not a timing change: it
+// scales how much exhibit time one second of wall clock buys and nothing
+// else, so `1` is the recovered rate and every reported pose time stays in
+// recovered milliseconds at any setting. The recovered rate leads the list
+// and says so, so a slowed exhibit can never be mistaken for the game's.
+const RECOVERED_PLAYBACK_SPEED = "1";
+const playbackSpeeds = [
+  { value: RECOVERED_PLAYBACK_SPEED, label: "1× recovered rate" },
+  { value: "0.5", label: "0.5× slowed" },
+  { value: "0.25", label: "0.25× slowed" },
+];
 ---
 <Layout title={`${name} · Museum`} immersive>
   <div class="museum-shell">
@@ -201,6 +212,7 @@ const rgbCss = (color: [number, number, number]) =>
             <div class="rust-viewer" data-level-scene-stage>
               <canvas aria-label={`Assembled 3D level viewer for ${name}`}></canvas>
               <div class="viewer-loading" data-level-loading>selecting exact room assets…</div>
+              <p class="fly-hint" data-level-fly-hint hidden>click the scene to look around · <kbd>Esc</kbd> gives the mouse back</p>
               <div class="viewer-toolbar" aria-label="Assembled room controls">
                 <button type="button" data-level-camera="orbit" aria-pressed="false">orbit</button>
                 <button type="button" data-level-camera="fly" aria-pressed="true">fly</button>
@@ -212,6 +224,12 @@ const rgbCss = (color: [number, number, number]) =>
                   <label>
                     animation
                     <input data-level-animation-time type="range" min="0" step="10" value="0" aria-label="Room animation time" />
+                  </label>
+                  <label class="texture-set-control">
+                    speed
+                    <select data-level-animation-speed aria-label="Playback speed">
+                      {playbackSpeeds.map((option) => <option value={option.value}>{option.label}</option>)}
+                    </select>
                   </label>
                 </div>
                 <label class="texture-set-control">
@@ -289,6 +307,7 @@ const rgbCss = (color: [number, number, number]) =>
           {snapshot && <img class="viewer-fallback" src={assetUrl(snapshot.url, base)!} alt={`Native reference snapshot for ${name}`} />}
           <canvas aria-label={`3D viewer for ${name}`}></canvas>
           <div class="viewer-loading" data-viewer-loading>loading Rust/WASM renderer…</div>
+          <p class="fly-hint" data-fly-hint hidden>click the model to look around · <kbd>Esc</kbd> gives the mouse back</p>
           <div class="viewer-toolbar" aria-label="3D camera controls">
             <button type="button" data-camera="orbit" aria-pressed="true">orbit</button>
             <button type="button" data-camera="fly" aria-pressed="false">fly</button>
@@ -349,6 +368,12 @@ const rgbCss = (color: [number, number, number]) =>
                 <label>
                   {characterExhibit ? "movement cycle" : "animation"}
                   <input data-animation-time type="range" min="0" step="10" value="0" aria-label={characterExhibit ? "Enemy movement cycle time" : "Animation time"} />
+                </label>
+                <label class="texture-set-control">
+                  speed
+                  <select data-animation-speed aria-label="Playback speed">
+                    {playbackSpeeds.map((option) => <option value={option.value}>{option.label}</option>)}
+                  </select>
                 </label>
               </div>
             )}
@@ -486,6 +511,43 @@ const rgbCss = (color: [number, number, number]) =>
 </Layout>
 
 <script is:inline>
+  // The recovered rate. `Viewer::set_playback_speed` scales only the
+  // wall-clock to exhibit-clock conversion, so the timeline this page reads
+  // back and asserts on stays in recovered milliseconds at every setting.
+  const RECOVERED_PLAYBACK_SPEED = 1;
+  // Every other selection on this page persists by riding in the URL, because
+  // the build lens, texture set and payload version all navigate rather than
+  // mutate. The viewing speed persists the same way, and the recovered rate
+  // is the absent-parameter default so a plain exhibit URL is never slowed.
+  const wirePlaybackSpeed = (selector, viewer) => {
+    if (!selector) return;
+    const requested = new URL(window.location.href).searchParams.get("speed");
+    if ([...selector.options].some((option) => option.value === requested)) selector.value = requested;
+    else selector.value = String(RECOVERED_PLAYBACK_SPEED);
+    const apply = () => {
+      const speed = Number(selector.value);
+      viewer.set_playback_speed(speed);
+      const url = new URL(window.location.href);
+      if (speed === RECOVERED_PLAYBACK_SPEED) url.searchParams.delete("speed");
+      else url.searchParams.set("speed", selector.value);
+      history.replaceState(null, "", url);
+    };
+    apply();
+    selector.addEventListener("change", apply);
+  };
+  // Pointer Lock is only ever granted from a trusted user gesture, so a scene
+  // that opens in fly cannot be handed the mouse until the visitor clicks it.
+  // That is a browser rule the page must explain rather than fight; the hint
+  // is shown for exactly as long as it is true.
+  const wireFlyHint = (hint, viewer) => {
+    const update = () => {
+      if (hint) hint.hidden = viewer.camera_mode() !== "fly" || viewer.pointer_captured();
+    };
+    document.addEventListener("pointerlockchange", update);
+    update();
+    return update;
+  };
+
   const museumBuildSelector = document.querySelector("[data-museum-build]");
   if (museumBuildSelector) {
     const buildNavigation = JSON.parse(museumBuildSelector.dataset.buildNavigation || "[]");
@@ -816,9 +878,13 @@ const rgbCss = (color: [number, number, number]) =>
           window.__stalkerLevelViewer = viewer;
         }
         loading.remove();
-        const updateCameraButtons = () => sceneStage.querySelectorAll("[data-level-camera]:not([data-level-camera=reset])").forEach((item) =>
-          item.setAttribute("aria-pressed", String(item.dataset.levelCamera === viewer.camera_mode())),
-        );
+        const updateFlyHint = wireFlyHint(sceneStage.querySelector("[data-level-fly-hint]"), viewer);
+        const updateCameraButtons = () => {
+          sceneStage.querySelectorAll("[data-level-camera]:not([data-level-camera=reset])").forEach((item) =>
+            item.setAttribute("aria-pressed", String(item.dataset.levelCamera === viewer.camera_mode())),
+          );
+          updateFlyHint();
+        };
         updateCameraButtons();
         sceneStage.querySelectorAll("[data-level-camera]").forEach((button) => {
           button.addEventListener("click", () => {
@@ -833,12 +899,12 @@ const rgbCss = (color: [number, number, number]) =>
             }
           });
         });
-        window.addEventListener("keydown", (event) => {
-          if (event.code === "Escape" && viewer.camera_mode() === "fly") {
-            viewer.set_camera_mode("orbit");
-            updateCameraButtons();
-          }
-        });
+        // Esc is deliberately *not* handled here. The browser releases the
+        // pointer lock on it whatever the page does, and turning that release
+        // into "leave fly" was the reported defect: the toolbar flipped to
+        // orbit, and the canvas click that re-acquires the lock is gated on
+        // still being in fly, so flight could never be resumed. Releasing the
+        // lock now only suspends look and locomotion; the next click resumes.
         const backFaces = sceneStage.querySelector("[data-level-back-faces]");
         viewer.set_show_back_faces(true);
         backFaces?.setAttribute("aria-pressed", "true");
@@ -872,7 +938,11 @@ const rgbCss = (color: [number, number, number]) =>
         const animationDuration = viewer.animation_duration_ms();
         if (animationControls && animationToggle && animationTime && animationDuration > 0) {
           animationControls.hidden = false;
+          // The scrubber's range is the recovered cycle whatever the viewing
+          // speed is: a slowed clock buys fewer recovered milliseconds per
+          // second, it does not lengthen the cycle.
           animationTime.max = String(animationDuration);
+          wirePlaybackSpeed(sceneStage.querySelector("[data-level-animation-speed]"), viewer);
           let playing = true;
           animationToggle.addEventListener("click", () => {
             playing = !playing;
@@ -1100,6 +1170,7 @@ const rgbCss = (color: [number, number, number]) =>
             navigateToVersion(link.href, (parameters) => parameters.delete("build"));
           });
         });
+        const updateFlyHint = wireFlyHint(viewerHost.querySelector("[data-fly-hint]"), viewer);
         viewerHost.querySelectorAll("[data-camera]").forEach((button) => {
           button.addEventListener("click", () => {
             const action = button.dataset.camera;
@@ -1110,6 +1181,7 @@ const rgbCss = (color: [number, number, number]) =>
                 item.setAttribute("aria-pressed", String(item === button)),
               );
             }
+            updateFlyHint();
           });
         });
         const backFaces = viewerHost.querySelector("[data-back-faces]");
@@ -1127,7 +1199,11 @@ const rgbCss = (color: [number, number, number]) =>
         const animationDuration = viewer.animation_duration_ms();
         if (animationControls && animationToggle && animationTime && animationDuration > 0) {
           animationControls.hidden = false;
+          // Recovered milliseconds, at every viewing speed: this is the
+          // enemy movement cycle for a character exhibit and the authored
+          // clip for a Mascot MTRA one, and the speed control scales neither.
           animationTime.max = String(animationDuration);
+          wirePlaybackSpeed(viewerHost.querySelector("[data-animation-speed]"), viewer);
           let playing = true;
           animationToggle.addEventListener("click", () => {
             playing = !playing;

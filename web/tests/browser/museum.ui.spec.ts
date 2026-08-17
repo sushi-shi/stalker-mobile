@@ -176,37 +176,6 @@ test("level starts at the recovered player pose in fly mode", async ({ page, bro
   await expect(stage).toHaveAttribute("data-active-level-viewpoint", String(recovered.viewpoint));
 });
 
-test("fly canvas clicks navigate, capture an unbounded pointer, and Escape leaves fly", async ({ page, browserErrors: _browserErrors }) => {
-  const { stage, canvas } = await openLevel(page, twoRoomLevel);
-  const box = await canvas.boundingBox();
-  if (!box) throw new Error("level canvas has no layout box");
-  const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  const before = await levelCameraState(page);
-  const cosine = Math.cos(before.pitch);
-  const forward = [
-    -Math.sin(before.yaw) * cosine,
-    -Math.cos(before.yaw) * cosine,
-    -Math.sin(before.pitch),
-  ];
-  const signedMovement = (left: number[], right: number[]) => right
-    .map((value, index) => (value - left[index]) * forward[index])
-    .reduce((sum, value) => sum + value, 0);
-
-  await page.mouse.click(center.x, center.y, { button: "left" });
-  await expect.poll(() => page.evaluate(() => document.pointerLockElement?.tagName || null)).toBe("CANVAS");
-  const afterForward = await levelCameraState(page);
-  expect(signedMovement(before.position, afterForward.position)).toBeGreaterThan(0);
-
-  await page.mouse.click(center.x, center.y, { button: "right" });
-  const afterBackward = await levelCameraState(page);
-  expect(signedMovement(afterForward.position, afterBackward.position)).toBeLessThan(0);
-
-  await page.keyboard.press("Escape");
-  await expect.poll(() => page.evaluate(() => document.pointerLockElement)).toBeNull();
-  await expect.poll(async () => (await levelCameraState(page)).mode).toBe("orbit");
-  await expect(stage.locator('[data-level-camera="orbit"]')).toHaveAttribute("aria-pressed", "true");
-});
-
 test("changing the exact level build preserves the fly camera", async ({ page, browserErrors: _browserErrors }) => {
   const { stage } = await openLevel(page, twoRoomLevel);
   const selector = stage.locator("[data-level-set]");

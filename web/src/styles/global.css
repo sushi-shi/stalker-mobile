@@ -242,6 +242,11 @@ body.museum {
 .level-exhibit > .rust-viewer { position: absolute; inset: 0; }
 .viewer-fallback { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; image-rendering: auto; }
 .viewer-loading { position: absolute; z-index: 2; inset: 0; display: grid; place-items: center; color: var(--muted); background: #090a09; font: .72rem ui-monospace,monospace; }
+/* Pointer Lock needs a trusted gesture, so a scene that opens in fly must ask
+   for the click that hands it the mouse. Shown only while that is true. */
+.fly-hint { position: absolute; z-index: 3; top: .65rem; left: 50%; transform: translateX(-50%); margin: 0; padding: .3rem .6rem; border: 1px solid var(--line); background: #101210cc; color: var(--muted); font: .62rem ui-monospace,monospace; pointer-events: none; }
+.fly-hint[hidden] { display: none; }
+.fly-hint kbd { color: var(--accent); font: inherit; }
 .viewer-toolbar { position: absolute; z-index: 3; left: .65rem; bottom: .65rem; display: flex; align-items: end; gap: .25rem; padding: .25rem; border: 1px solid var(--line); background: #101210; }
 .viewer-toolbar button { padding: .32rem .55rem; font: .66rem ui-monospace,monospace; }
 .viewer-toolbar button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
