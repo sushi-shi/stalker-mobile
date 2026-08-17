@@ -879,15 +879,28 @@ fn draw_to_be_continued(surface: &mut Surface, pack: &ChromePack) {
 
 /// `Hud.mapLocationPositions`: marker part bounds 4..=19 (location 16 shares
 /// part 19 with location 15, a preserved duplicate).
-fn map_location_position(pack: &ChromePack, location: i32) -> (i32, i32) {
+pub fn map_location_position(pack: &ChromePack, location: i32) -> (i32, i32) {
     let part = (location + 4).min(19);
     let bounds = composite_part_bounds(pack, composite_id::MAP_LOCATION_MARKERS, part, 0);
     (bounds[0], bounds[1])
 }
 
 fn location_available(snapshot: &GameSnapshot, location: i32) -> bool {
+    // `GameState.isMapLocationAvailable`:
+    //
+    //     (!locationClosed[id] && (locationRepeatable[id] || locationUnlocked[id]))
+    //
+    // A *repeatable* location is available whether or not it was ever
+    // unlocked, and the camps are precisely the repeatable ones -
+    // `commitMapTravelSelection` sets `locationRepeatable[current]` for
+    // locations 1, 6 and 12 and closes every other location behind the
+    // player. Reading only the unlocked set therefore dropped the camp
+    // markers off the world map, which is the one class of location the
+    // player can always return to.
     let name = location_name(location);
-    snapshot.unlocked_locations.contains(&name) && !snapshot.closed_locations.contains(&name)
+    !snapshot.closed_locations.contains(&name)
+        && (snapshot.repeatable_locations.contains(&name)
+            || snapshot.unlocked_locations.contains(&name))
 }
 
 /// `GameState.mapLocationTextIndex`.

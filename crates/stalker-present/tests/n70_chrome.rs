@@ -675,3 +675,97 @@ fn real_jar_information_screen_draws_help_and_the_credits() {
         "the credits arm returns before renderScrollbar"
     );
 }
+
+/// A camp keeps its marker on the world map.
+///
+/// `GameState.isMapLocationAvailable` reads
+/// `!closed && (repeatable || unlocked)`, and `commitMapTravelSelection`
+/// makes exactly locations 1, 6 and 12 repeatable while closing every other
+/// location behind the player. A rule that reads only the unlocked set is
+/// therefore wrong precisely for the camps -- the places the player can
+/// always go back to -- and the map loses their dots.
+///
+/// The marker is a sprite at a recovered position, so this counts ink in a
+/// small box around that position rather than trusting a flag.
+#[test]
+fn real_jar_world_map_draws_a_repeatable_camp() {
+    let Some(jar) = jar_bytes() else {
+        return;
+    };
+    let content = Arc::new(ContentDatabase::import_jar(&jar).unwrap());
+    let pack = ChromePack::from_content(&content).unwrap();
+    let mut session = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
+    session
+        .load_level(&LevelId::new("levels/l0").unwrap())
+        .unwrap();
+    session
+        .advance(16, vec![stalker_engine::InputCommand::DismissNarrative])
+        .unwrap();
+    let mut snapshot = session.snapshot();
+
+    // The recovered camp: repeatable, never unlocked, not closed, and not
+    // where the player is standing -- so only the repeatable arm can draw it.
+    let camp = stalker_engine::locations::location_name(1);
+    snapshot.unlocked_locations.remove(&camp);
+    snapshot.closed_locations.remove(&camp);
+    snapshot.repeatable_locations.insert(camp.clone());
+    let gameplay = snapshot.gameplay.as_mut().unwrap();
+    gameplay.mode = stalker_engine::PlayMode::WorldMap;
+    gameplay.current_location = 0;
+
+    let mut state = HudState::default();
+    let mut with_camp = surface();
+    render_hud(
+        &mut with_camp,
+        &pack,
+        &ChromeFrame {
+            snapshot: &snapshot,
+            level_map: None,
+            wall_now: 0,
+        },
+        &mut state,
+    );
+
+    // The same frame with the camp neither repeatable nor unlocked: the
+    // marker must disappear, which is what proves the count above is the
+    // marker and not the map behind it.
+    snapshot.repeatable_locations.remove(&camp);
+    let mut without_camp = surface();
+    let mut state = HudState::default();
+    render_hud(
+        &mut without_camp,
+        &pack,
+        &ChromeFrame {
+            snapshot: &snapshot,
+            level_map: None,
+            wall_now: 0,
+        },
+        &mut state,
+    );
+
+    // The map image already fills that box, so counting lit pixels measures
+    // the map rather than the marker. What separates the two frames is the
+    // marker itself, so compare them.
+    let differing_near_camp = {
+        let (x, y) = stalker_present::hud::map_location_position(&pack, 1);
+        let width = FAITHFUL_LOGICAL_WIDTH as i32;
+        let height = FAITHFUL_LOGICAL_HEIGHT as i32;
+        let with = with_camp.rgba();
+        let without = without_camp.rgba();
+        let mut differing = 0;
+        for row in (y - 6).max(0)..(y + 6).min(height) {
+            for column in (x - 6).max(0)..(x + 6).min(width) {
+                let index = ((row * width) + column) as usize * 4;
+                if with[index..index + 4] != without[index..index + 4] {
+                    differing += 1;
+                }
+            }
+        }
+        differing
+    };
+    assert!(
+        differing_near_camp > 0,
+        "the repeatable camp draws no marker: the frame with it repeatable is \
+         identical to the frame without, around its recovered position"
+    );
+}
