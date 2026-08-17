@@ -274,8 +274,16 @@ pub enum PlayHostAction {
     Exit,
     /// Restore the host-persisted save, if one exists.
     RestoreSave,
-    /// Persist the recovered sound/vibration settings record.
-    PersistSettings { sound: bool, vibration: bool },
+    /// Erase the host-persisted save: the recovered ending clears the player
+    /// profile, which is what the main menu's Continue row is read from.
+    DiscardSave,
+    /// Persist the profile record: the recovered sound/vibration settings
+    /// plus the chosen recovered language.
+    PersistSettings {
+        sound: bool,
+        vibration: bool,
+        locale: &'static str,
+    },
 }
 
 /// One live native game: the engine session, the shared pose presenter, and
@@ -301,6 +309,10 @@ pub struct NativePlay {
     /// Non-audio host commands drained from the engine, kept visible for
     /// the host instead of silently dropped.
     pub host_commands: Vec<HostCommand>,
+    /// Host actions the flow produced while observing engine events rather
+    /// than while routing a key: the ending's profile erase. Drained with
+    /// [`Self::take_host_actions`].
+    pending_host_actions: Vec<PlayHostAction>,
 }
 
 impl NativePlay {
@@ -346,6 +358,7 @@ impl NativePlay {
             audio: AudioDirector::default(),
             audio_sink: Box::new(CountingSink::default()),
             host_commands: Vec::new(),
+            pending_host_actions: Vec::new(),
         })
     }
 
@@ -405,6 +418,21 @@ impl NativePlay {
         self.apply_audio_ops(&ops);
     }
 
+    /// Loads one recovered language into the presentation pack and records
+    /// the choice on the flow, so the settings row and the pixels agree.
+    pub fn set_locale(&mut self, tag: &str) -> Result<(), DesktopError> {
+        self.pack
+            .set_locale_from_content(&self.content, tag)
+            .map_err(|error| DesktopError(error.to_string()))?;
+        self.flow.set_locale(tag);
+        Ok(())
+    }
+
+    /// The recovered language currently drawn.
+    pub fn locale(&self) -> &'static str {
+        self.flow.locale()
+    }
+
     /// Routes one chrome input; engine commands queue into `pending`, and
     /// host-level actions come back. A `StartNewGame` resets the campaign in
     /// place through the recovered new-game path.
@@ -439,11 +467,31 @@ impl NativePlay {
                     self.audio.apply_settings(sound, vibration, &mut ops);
                     self.apply_audio_ops(&ops);
                 }
-                ChromeAction::PersistSettings { sound, vibration } => {
+                ChromeAction::PersistSettings {
+                    sound,
+                    vibration,
+                    locale,
+                } => {
                     let mut ops = Vec::new();
                     self.audio.apply_settings(sound, vibration, &mut ops);
                     self.apply_audio_ops(&ops);
-                    host_actions.push(PlayHostAction::PersistSettings { sound, vibration });
+                    host_actions.push(PlayHostAction::PersistSettings {
+                        sound,
+                        vibration,
+                        locale,
+                    });
+                }
+                // The host owns the archive, so it performs the swap the
+                // flow asked for. A plain `--jar` run carries only its own
+                // build's language, so the load can fail; the row is then
+                // put back where the pack actually is, because a settings
+                // row that disagrees with the screen is worse than one that
+                // refuses to move.
+                ChromeAction::SelectLocale { tag } => {
+                    if let Err(error) = self.set_locale(tag) {
+                        eprintln!("warning: {error}");
+                        self.flow.set_locale(self.pack.locale().tag);
+                    }
                 }
                 // The recovered equipment toggle and attribute upgrade,
                 // applied synchronously to the engine session exactly as the
@@ -460,6 +508,9 @@ impl NativePlay {
                     .session
                     .upgrade_attribute(attribute_index)
                     .map_err(|error| DesktopError(error.to_string()))?,
+                // The recovered ending erased the player profile; the store
+                // half of that is the host's save file.
+                ChromeAction::DiscardSave => host_actions.push(PlayHostAction::DiscardSave),
                 ChromeAction::Exit => host_actions.push(PlayHostAction::Exit),
             }
         }
@@ -546,8 +597,14 @@ impl NativePlay {
             let snapshot = self.session.snapshot();
             self.hud.observe(&events.game, &snapshot, wall_now);
             // The recovered DEATH/ENDING expiries: the world reports them
-            // and the flow performs `unloadGameplayAndReturnToMenu`.
-            self.flow.observe_events(&events.game);
+            // and the flow performs `unloadGameplayAndReturnToMenu`. The
+            // ending also erases the profile, which comes back as a host
+            // action because the save store is the host's.
+            for action in self.flow.observe_events(&events.game) {
+                if action == ChromeAction::DiscardSave {
+                    self.pending_host_actions.push(PlayHostAction::DiscardSave);
+                }
+            }
             for command in events.host {
                 match command {
                     HostCommand::PlayAudio { asset, volume } => {
@@ -569,6 +626,12 @@ impl NativePlay {
             return Ok(None);
         }
         Ok(Presentation::extract_game_frame(&snapshot))
+    }
+
+    /// Host actions produced outside key routing (the ending's profile
+    /// erase). Call once per frame beside [`Self::advance`].
+    pub fn take_host_actions(&mut self) -> Vec<PlayHostAction> {
+        std::mem::take(&mut self.pending_host_actions)
     }
 
     /// The per-primitive poses of one extracted frame.

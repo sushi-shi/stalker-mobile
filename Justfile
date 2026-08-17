@@ -290,6 +290,11 @@ site-data-full:
 site-data-safe:
     cd web && pnpm data:safe
 
+# Build the deployable play-content bundle: exactly the archive members the
+# engine reads to run the game, plus the recovered locale packs.
+site-data-play:
+    cd web && pnpm data:play
+
 # Build the complete local research museum.
 site-build:
     cd web && pnpm build:full
@@ -333,6 +338,10 @@ package-desktop:
         '    ./stalker-desktop --jar <path-to-original-archive> --play' \
         '' \
         'The original game archive is not included; supply your own copy.' \
+        'An archive carries one language, so the settings screen can only' \
+        'offer the one it was built with. The web build ships all three' \
+        'recovered languages because its content bundle carries all three' \
+        'text packs.' \
         > target/package/stalker-desktop/README.txt
     tar -C target/package -czf target/package/stalker-desktop-linux-x86_64.tar.gz stalker-desktop
     @echo "packaged target/package/stalker-desktop-linux-x86_64.tar.gz"

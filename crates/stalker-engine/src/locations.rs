@@ -16,6 +16,15 @@ use stalker_content::ContentDatabase;
 /// `World.MAX_LOCATIONS`.
 pub const LOCATION_COUNT: usize = 17;
 
+/// The location a fresh campaign opens in.
+///
+/// `resetForNewGame` leaves the world uninitialized and the LOAD_LOCATION
+/// tail routes the first load to location 0 with the opening narrative
+/// pending, which is why the campaign gate's first checkpoint reads
+/// "fresh game -> l0s0". Every host that offers a new game starts here, so
+/// the value has one owner rather than a literal per frontend.
+pub const NEW_GAME_LOCATION: i32 = 0;
+
 /// `MapLocation.MISSION_TEXT_BASE`.
 pub const MISSION_TEXT_BASE: i32 = 354;
 
@@ -144,6 +153,11 @@ pub fn location_of_level(level_id: &stalker_content::LevelId) -> i32 {
         .strip_prefix("levels/l")
         .and_then(|digits| digits.parse::<i32>().ok())
         .unwrap_or(0)
+}
+
+/// The level ID a fresh campaign opens ([`NEW_GAME_LOCATION`]).
+pub fn new_game_level() -> stalker_content::LevelId {
+    level_of_location(NEW_GAME_LOCATION).expect("location 0 is a stable level ID")
 }
 
 /// The `levels/l<n>` level ID of a numeric location.

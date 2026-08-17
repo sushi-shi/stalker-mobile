@@ -533,7 +533,8 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
         actions,
         vec![stalker_present::screens::ChromeAction::PersistSettings {
             sound: true,
-            vibration: true
+            vibration: true,
+            locale: "ru"
         }]
     );
     assert!(matches!(chrome.screen, ChromeScreen::MainMenu(_)));

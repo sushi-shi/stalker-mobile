@@ -34,6 +34,10 @@ impl std::error::Error for ChromeError {}
 /// Every decoded asset the recovered presentation draws from.
 pub struct ChromePack {
     /// The parsed `d` pack: text table and sprite/composite tables.
+    ///
+    /// The sprite and composite tables always stay the running build's. Only
+    /// [`Self::data`]`.text` and [`Self::fonts`] move when the player picks
+    /// another language; see [`Self::set_locale`].
     pub data: DataPack,
     /// Decoded font faces in pack order (0 = highlight face, 1 = regular).
     pub fonts: Vec<FontFace>,
@@ -54,10 +58,32 @@ pub struct ChromePack {
     pub muzzle_flash: ChromeImage,
     /// `antirad.png`.
     pub radiation_icon: ChromeImage,
+    /// The recovered language currently loaded into [`Self::data`]`.text`
+    /// and [`Self::fonts`].
+    locale: &'static stalker_content::RecoveredLocale,
 }
 
 fn decode(name: &str, bytes: &[u8]) -> Result<ChromeImage, ChromeError> {
     ChromeImage::decode_png(bytes).map_err(|error| ChromeError(format!("{name}: {error}")))
+}
+
+/// Decodes one pack's font faces into drawable atlases plus metrics.
+fn font_faces(data: &DataPack) -> Result<Vec<FontFace>, ChromeError> {
+    data.fonts
+        .iter()
+        .enumerate()
+        .map(|(index, font)| {
+            Ok(FontFace {
+                atlas: decode(&format!("font atlas {index}"), &font.atlas.to_png())?,
+                glyph_x: font.glyph_x.clone(),
+                glyph_y: font.glyph_y.clone(),
+                glyph_width: font.glyph_width.clone(),
+                height: font.height,
+                fallback_width: font.fallback_width,
+                spacing: font.spacing,
+            })
+        })
+        .collect()
 }
 
 impl ChromePack {
@@ -69,22 +95,7 @@ impl ChromePack {
         };
         let data = data_pack::parse(&required("d")?)
             .map_err(|error| ChromeError(format!("data pack d: {error}")))?;
-        let fonts = data
-            .fonts
-            .iter()
-            .enumerate()
-            .map(|(index, font)| {
-                Ok(FontFace {
-                    atlas: decode(&format!("font atlas {index}"), &font.atlas.to_png())?,
-                    glyph_x: font.glyph_x.clone(),
-                    glyph_y: font.glyph_y.clone(),
-                    glyph_width: font.glyph_width.clone(),
-                    height: font.height,
-                    fallback_width: font.fallback_width,
-                    spacing: font.spacing,
-                })
-            })
-            .collect::<Result<Vec<_>, ChromeError>>()?;
+        let fonts = font_faces(&data)?;
         let g2d = g2d::parse(&required("g2d")?)
             .map_err(|error| ChromeError(format!("g2d pack: {error}")))?;
         if g2d.images.len() < WEAPON_SLOT_COUNT + AIM_RETICLE_FRAME_COUNT {
@@ -127,12 +138,91 @@ impl ChromePack {
             damage_overlay: decode("dmgL.png", &required("dmgL.png")?)?,
             muzzle_flash: decode("wm.png", &required("wm.png")?)?,
             radiation_icon: decode("antirad.png", &required("antirad.png")?)?,
+            // The pack the archive ships under `d` is the build's own
+            // language, which for the play bundle is the Russian baseline.
+            locale: stalker_content::recovered_locale("ru").expect("ru is a recovered locale"),
         })
     }
 
     /// Loads from an imported content database (the shared archive owner).
     pub fn from_content(content: &stalker_content::ContentDatabase) -> Result<Self, ChromeError> {
         Self::load(&|name| content.asset(name).map(|asset| asset.bytes().to_vec()))
+    }
+
+    /// The recovered language currently drawn.
+    pub fn locale(&self) -> &'static stalker_content::RecoveredLocale {
+        self.locale
+    }
+
+    /// Loads another recovered language's text table and font faces.
+    ///
+    /// The original had no such switch: a build was one language, because a
+    /// text slot is a run of glyph indices into that build's own atlas and the
+    /// pages disagree cell for cell. Restoring the choice therefore means
+    /// moving text *and* font together and leaving everything else alone - the
+    /// sprite and composite tables, the HUD images and the packed `g2d` stream
+    /// stay the running build's, because they are layout rather than language.
+    ///
+    /// `asset` resolves an exact archive member name, the same way
+    /// [`Self::load`] does. Russian resolves to the archive's own `d`, so the
+    /// default language reaches the screen through this path too rather than
+    /// round the side of it.
+    pub fn set_locale(
+        &mut self,
+        tag: &str,
+        asset: &dyn Fn(&str) -> Option<Vec<u8>>,
+    ) -> Result<(), ChromeError> {
+        let locale = stalker_content::recovered_locale(tag)
+            .ok_or_else(|| ChromeError(format!("{tag} is not a recovered language")))?;
+        let bytes = asset(locale.data_pack).ok_or_else(|| {
+            ChromeError(format!(
+                "archive member {} is absent; the play bundle carries the recovered locale packs",
+                locale.data_pack
+            ))
+        })?;
+        let pack = data_pack::parse(&bytes)
+            .map_err(|error| ChromeError(format!("data pack {}: {error}", locale.data_pack)))?;
+        if pack.text.entry_count() != self.data.text.entry_count() {
+            return Err(ChromeError(format!(
+                "{tag} has {} text slots, not the {} this build draws",
+                pack.text.entry_count(),
+                self.data.text.entry_count()
+            )));
+        }
+        // Both views of the same fonts move together. `data.fonts` is the
+        // parsed pack the metric/atlas accessors read and `fonts` is the
+        // decoded drawing form; leaving either behind gives a build whose
+        // text is in one language and whose glyph table is in another.
+        self.fonts = font_faces(&pack)?;
+        self.data.fonts = pack.fonts;
+        self.data.text = pack.text;
+        self.locale = locale;
+        Ok(())
+    }
+
+    /// Loads another recovered language from an imported content database.
+    pub fn set_locale_from_content(
+        &mut self,
+        content: &stalker_content::ContentDatabase,
+        tag: &str,
+    ) -> Result<(), ChromeError> {
+        self.set_locale(tag, &|name| {
+            content.asset(name).map(|asset| asset.bytes().to_vec())
+        })
+    }
+
+    /// Encodes `text` into glyph indices through the active language's code
+    /// page, for the few labels the modern game draws that the recovered text
+    /// table has no slot for.
+    ///
+    /// It refuses rather than approximating: a caller that hands it a
+    /// character the loaded atlas cannot draw gets that character back, not a
+    /// stripped-down lookalike.
+    pub fn encode(&self, text: &str) -> Result<Vec<i8>, char> {
+        self.locale
+            .page
+            .encode(text)
+            .map(|glyphs| glyphs.into_iter().map(|glyph| glyph as i8).collect())
     }
 
     pub fn font(&self, index: usize) -> &FontFace {

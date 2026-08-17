@@ -4,41 +4,40 @@ const base = import.meta.env.BASE_URL;
 ---
 
 <Layout title="Play · S.T.A.L.K.E.R. Mobile Archive" museum>
-  <div class="page play-page" data-play data-wasm={`${base}wasm/stalker-web/stalker_web.js`}>
+  <div
+    class="page play-page"
+    data-play
+    data-wasm={`${base}wasm/stalker-web/stalker_web.js`}
+    data-manifest={`${base}play/manifest.json`}
+  >
     <header class="page-heading">
-      <div><div class="eyebrow">live gameplay slice</div><h1>Play</h1></div>
+      <div><div class="eyebrow">the recovered game</div><h1>Play</h1></div>
       <p>
-        Run the recovered game in your browser. The archive is parsed locally by the shared Rust
-        engine; rendering uses the same resident level renderer as the museum on the faithful
+        The game runs here. Its content ships with this page and is decoded locally by the shared
+        Rust engine; rendering uses the same resident level renderer as the museum on the faithful
         176×208 logical canvas, with the recovered HUD, menus, and dialogue screens drawn by the
-        shared presentation chrome.
+        shared presentation chrome. A new campaign opens where the recovered new-game flow opens
+        it, in l0s0.
       </p>
     </header>
 
-    <section class="play-import" aria-labelledby="play-import-title">
-      <div>
-        <h2 id="play-import-title">1. Load your archive</h2>
-        <p>Select a compatible N70 JAR. Original game data never leaves this browser.</p>
-      </div>
-      <label>game JAR <input data-play-jar type="file" accept=".jar,application/java-archive,application/zip" /></label>
-      <output data-play-status>Waiting for a JAR.</output>
-    </section>
-
-    <section class="play-menu" hidden data-play-menu aria-labelledby="play-menu-title">
-      <h2 id="play-menu-title">2. Start</h2>
-      <label>location
-        <select data-play-level>
-          {Array.from({ length: 17 }, (_, index) => <option value={`levels/l${index}`}>l{index}</option>)}
-        </select>
-      </label>
-      <button type="button" data-play-new>Open the game</button>
+    <section class="play-start" aria-labelledby="play-start-title">
+      <h2 id="play-start-title" class="visually-hidden">Start</h2>
+      <button type="button" data-play-start>Play</button>
       <label class="button-file">Load save<input data-play-load type="file" accept="application/json,.json" /></label>
+      <output data-play-status>Ready.</output>
       <p class="play-note">
-        The recovered main menu opens on the canvas: ←/→ choose, Enter/Space/5 confirm. In game:
-        aim with the mouse (click the view to lock the pointer) or the recovered key model
+        The recovered main menu opens on the canvas: ←/→ choose, Enter/Space/5 confirm. Language
+        lives in the game's own <strong>Settings</strong> screen, on the <strong>LANGUAGE</strong>
+        row — Russian, English, and Czech, each the text of the build it was recovered from.
+      </p>
+      <p class="play-note">
+        In game: aim with the mouse (click the view to lock the pointer) or the recovered key model
         (arrows / WASD step 2°, accelerating to 8° — 10° looking down — after a 200 ms hold).
         Fire/interact with click or Enter/Space/5. Q/Escape is the left soft key (pause menu),
-        E/M the right (radio/map/weapon). In dialogue: ↑/↓ select, Enter confirms. R reloads,
+        E/M the right (radio/map/weapon). <strong>0 or B</strong> steps back through the connection
+        you are standing on, and in a dead end like l0s1 — whose only viewpoint is the arrival
+        connection — it is the one way out. In dialogue: ↑/↓ select, Enter confirms. R reloads,
         H uses a first-aid kit, P pauses.
       </p>
     </section>
@@ -51,6 +50,7 @@ const base = import.meta.env.BASE_URL;
       <div class="play-side">
         <dl class="metadata">
           <dt>renderer</dt><dd data-play-renderer></dd>
+          <dt>language</dt><dd data-play-locale></dd>
           <dt>events</dt><dd data-play-events></dd>
           <dt>audio</dt><dd data-play-audio></dd>
         </dl>
@@ -66,8 +66,7 @@ const base = import.meta.env.BASE_URL;
 </Layout>
 
 <style>
-  .play-import,
-  .play-menu {
+  .play-start {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -78,6 +77,15 @@ const base = import.meta.env.BASE_URL;
     flex-basis: 100%;
     opacity: 0.8;
     max-width: 60ch;
+    margin: 0;
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
   .play-stage {
     display: flex;
@@ -127,17 +135,22 @@ const base = import.meta.env.BASE_URL;
     paused: boolean;
   } | null;
 
+  type Manifest = {
+    bundle: string;
+    bundle_bytes: number;
+    new_game_level: string;
+    locales: Array<{ tag: string; source_archive: string }>;
+  };
+
   const host = document.querySelector<HTMLElement>("[data-play]")!;
-  const jarInput = host.querySelector<HTMLInputElement>("[data-play-jar]")!;
+  const startButton = host.querySelector<HTMLButtonElement>("[data-play-start]")!;
   const status = host.querySelector<HTMLOutputElement>("[data-play-status]")!;
-  const menu = host.querySelector<HTMLElement>("[data-play-menu]")!;
-  const levelSelect = host.querySelector<HTMLSelectElement>("[data-play-level]")!;
-  const newGameButton = host.querySelector<HTMLButtonElement>("[data-play-new]")!;
   const loadInput = host.querySelector<HTMLInputElement>("[data-play-load]")!;
   const stage = host.querySelector<HTMLElement>("[data-play-stage]")!;
   let canvas = host.querySelector<HTMLCanvasElement>("[data-play-canvas]")!;
   const hudOutput = host.querySelector<HTMLElement>("[data-play-hud]")!;
   const rendererOutput = host.querySelector<HTMLElement>("[data-play-renderer]")!;
+  const localeOutput = host.querySelector<HTMLElement>("[data-play-locale]")!;
   const eventsOutput = host.querySelector<HTMLElement>("[data-play-events]")!;
   const audioOutput = host.querySelector<HTMLElement>("[data-play-audio]")!;
   const saveButton = host.querySelector<HTMLButtonElement>("[data-play-save]")!;
@@ -147,7 +160,7 @@ const base = import.meta.env.BASE_URL;
 
   const testHooks = new URL(window.location.href).searchParams.get("test") === "1";
   let wasm: any;
-  let jarBytes: Uint8Array | null = null;
+  let bundleBytes: Uint8Array | null = null;
   let game: any = null;
   let viewer: any = null;
   let lastSave: Uint8Array | null = null;
@@ -161,9 +174,11 @@ const base = import.meta.env.BASE_URL;
   };
 
   // ------------------------------------------------------------------
-  // Save persistence: engine SaveGame bytes in IndexedDB, keyed by level.
-  // No schema machinery — one object store of byte arrays.
+  // Save persistence: engine SaveGame bytes in IndexedDB. There is one
+  // campaign, so there is one entry; the engine's own content fingerprint
+  // decides whether a save still fits the shipped content.
   // ------------------------------------------------------------------
+  const SAVE_KEY = "campaign";
   const openSaveDb = () =>
     new Promise<IDBDatabase | null>((resolve) => {
       const request = indexedDB.open("stalker-play", 1);
@@ -171,20 +186,31 @@ const base = import.meta.env.BASE_URL;
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => resolve(null);
     });
-  const persistSave = async (level: string, bytes: Uint8Array) => {
+  const persistSave = async (bytes: Uint8Array) => {
     const db = await openSaveDb();
     if (!db) return;
-    db.transaction("saves", "readwrite").objectStore("saves").put(bytes, level);
+    db.transaction("saves", "readwrite").objectStore("saves").put(bytes, SAVE_KEY);
   };
-  const loadPersistedSave = async (level: string) =>
+  const loadPersistedSave = async () =>
     new Promise<Uint8Array | null>((resolve) => {
       openSaveDb().then((db) => {
         if (!db) return resolve(null);
-        const request = db.transaction("saves", "readonly").objectStore("saves").get(level);
+        const request = db.transaction("saves", "readonly").objectStore("saves").get(SAVE_KEY);
         request.onsuccess = () => resolve(request.result instanceof Uint8Array ? request.result : null);
         request.onerror = () => resolve(null);
       });
     });
+  // The recovered ending runs `playerCount = 0`, and `selectMenuVariant`
+  // reads that for the Continue row. The stored save has to go with it, or
+  // the row returns on the next reload.
+  const discardSave = async () => {
+    lastSave = null;
+    restoreButton.disabled = true;
+    downloadButton.disabled = true;
+    const db = await openSaveDb();
+    if (!db) return;
+    db.transaction("saves", "readwrite").objectStore("saves").delete(SAVE_KEY);
+  };
 
   // ------------------------------------------------------------------
   // Input. The recovered chrome flow (main menu, narrative, pause menu,
@@ -222,6 +248,16 @@ const base = import.meta.env.BASE_URL;
     return [yaw, pitch];
   };
 
+  const showLocale = () => {
+    if (!game) return;
+    try {
+      localeOutput.textContent = game.locale();
+      hudOutput.dataset.locale = game.locale();
+    } catch (error) {
+      console.error(error);
+    }
+  };
+
   const applyChromeAction = async (action: string) => {
     switch (action) {
       case "new_game":
@@ -229,7 +265,7 @@ const base = import.meta.env.BASE_URL;
         eventsOutput.textContent = "";
         break;
       case "restore_save": {
-        const persisted = lastSave ?? (await loadPersistedSave(levelSelect.value));
+        const persisted = lastSave ?? (await loadPersistedSave());
         if (persisted && game) {
           try {
             game.restore_save_bytes(persisted);
@@ -240,28 +276,35 @@ const base = import.meta.env.BASE_URL;
         }
         break;
       }
+      case "discard_save":
+        await discardSave();
+        saveStatus.value = "The campaign ended; the saved profile was erased.";
+        break;
       case "exit":
         if (viewer) viewer.stop();
         running = false;
         stage.hidden = true;
-        setStatus("Left the game. Open it again from the menu above.");
+        setStatus("Left the game. Press Play to open it again.");
         break;
       default:
-        // The recovered settings record: "persist_settings:SV" carries the
-        // two 0/1 digits (sound, vibration) the RMS record stored.
+        // The persisted profile record: "persist_settings:SV<tag>" carries
+        // the two recovered 0/1 digits (sound, vibration) the RMS record
+        // stored, followed by the chosen recovered language.
         if (action.startsWith("persist_settings:")) {
           localStorage.setItem("stalker-play-settings", action.slice("persist_settings:".length));
+          showLocale();
         }
         break;
     }
   };
 
-  // The persisted sound/vibration record (two 0/1 digits; absent means the
-  // recovered defaults, which route the boot through the ENABLE_SOUND
-  // confirmation exactly as the original asks).
-  const loadSettings = (): [boolean, boolean] => {
+  // The persisted profile record: two 0/1 digits then a language tag. An
+  // absent record means the recovered defaults, which route the boot through
+  // the ENABLE_SOUND confirmation exactly as the original asks, in the
+  // baseline language.
+  const loadSettings = (): [boolean, boolean, string] => {
     const record = localStorage.getItem("stalker-play-settings") ?? "11";
-    return [record[0] !== "0", record[1] !== "0"];
+    return [record[0] !== "0", record[1] !== "0", record.slice(2) || "ru"];
   };
 
   // Window listeners attach once; canvas listeners re-attach when a restart
@@ -276,6 +319,7 @@ const base = import.meta.env.BASE_URL;
         if (routed.handled) {
           event.preventDefault();
           if (routed.action !== "none") void applyChromeAction(routed.action);
+          showLocale();
           return;
         }
       } catch (error) {
@@ -297,7 +341,8 @@ const base = import.meta.env.BASE_URL;
         case "KeyB":
           // The recovered digit-0 arm: back through the connection the
           // player stands on (its own aim window is degenerate, so FIRE
-          // can never re-enter it).
+          // can never re-enter it). In a dead end like l0s1 this is the
+          // only exit.
           queued.push({ kind: "enter_current_connection" });
           break;
         case "KeyP":
@@ -337,6 +382,7 @@ const base = import.meta.env.BASE_URL;
         }
         const routed = JSON.parse(game.chrome_key("Enter")) as { handled: boolean; action: string };
         if (routed.handled && routed.action !== "none") void applyChromeAction(routed.action);
+        showLocale();
       } catch (error) {
         console.error(error);
       }
@@ -375,6 +421,11 @@ const base = import.meta.env.BASE_URL;
         game.queue_input_json(JSON.stringify(queued));
         queued = [];
       }
+      // The recovered ending erased the player profile this frame.
+      if (game.take_discard_save()) {
+        void discardSave();
+        saveStatus.value = "The campaign ended; the saved profile was erased.";
+      }
       const hud: Hud = JSON.parse(game.hud_json());
       if (hud) {
         hudOutput.dataset.ammo = String(hud.ammo);
@@ -408,16 +459,37 @@ const base = import.meta.env.BASE_URL;
   };
 
   // ------------------------------------------------------------------
-  // Boot: JAR -> ModernGame -> decoded assets -> shared resident viewer.
-  // The recovered main menu then runs on the canvas.
+  // Boot: bundled content -> ModernGame -> decoded assets -> shared
+  // resident viewer. The recovered main menu then runs on the canvas.
   // ------------------------------------------------------------------
   const decodeArchiveImage = (name: string): Promise<ImageBitmap> =>
     createImageBitmap(new Blob([game.asset_bytes(name)], { type: "image/png" }));
 
+  /// Fetches the shipped play bundle once and starts the WASM engine.
+  const loadContent = async () => {
+    if (bundleBytes) return;
+    setStatus("Loading the recovered game…");
+    wasm ??= await import(/* @vite-ignore */ host.dataset.wasm!);
+    await wasm.default();
+    const manifestResponse = await fetch(host.dataset.manifest!);
+    if (!manifestResponse.ok) {
+      throw new Error(
+        `the play bundle manifest is missing (${manifestResponse.status}); run \`pnpm data:play\``,
+      );
+    }
+    const manifest = (await manifestResponse.json()) as Manifest;
+    const bundleUrl = new URL(manifest.bundle, new URL(host.dataset.manifest!, window.location.href));
+    const bundleResponse = await fetch(bundleUrl);
+    if (!bundleResponse.ok) {
+      throw new Error(`the play bundle is missing (${bundleResponse.status})`);
+    }
+    bundleBytes = new Uint8Array(await bundleResponse.arrayBuffer());
+  };
+
   const startGame = async () => {
-    if (!jarBytes) return;
     try {
-      setStatus(`Opening the recovered game on ${levelSelect.value}…`);
+      startButton.disabled = true;
+      await loadContent();
       if (viewer) {
         viewer.stop();
         viewer = null;
@@ -429,12 +501,18 @@ const base = import.meta.env.BASE_URL;
       running = false;
       recentEvents = [];
       eventsOutput.textContent = "";
-      game = new wasm.ModernGame(jarBytes, levelSelect.value);
-      game.set_save_available(Boolean(lastSave ?? (await loadPersistedSave(levelSelect.value))));
+      game = new wasm.ModernGame(bundleBytes);
+      game.set_save_available(Boolean(lastSave ?? (await loadPersistedSave())));
       {
-        const [sound, vibration] = loadSettings();
+        const [sound, vibration, locale] = loadSettings();
         game.configure_settings(sound, vibration);
+        try {
+          game.set_locale(locale);
+        } catch (error) {
+          console.error(error);
+        }
       }
+      showLocale();
       const bundle = JSON.parse(game.render_bundle_json()) as {
         assets: Array<{ model: string; texture: string | null; format: string; material_textures: Array<string | null> }>;
         sprite_textures: string[];
@@ -486,27 +564,15 @@ const base = import.meta.env.BASE_URL;
         (window as typeof window & { __stalkerPlayGame?: unknown }).__stalkerPlayGame = game;
       }
       requestAnimationFrame(pump);
-      setStatus(`The recovered menu is on the canvas. ←/→ choose, Enter starts ${levelSelect.value}.`);
+      setStatus("The recovered menu is on the canvas. ←/→ choose, Enter starts a new campaign.");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      startButton.disabled = false;
     }
   };
 
-  jarInput.addEventListener("change", async () => {
-    const file = jarInput.files?.[0];
-    if (!file) return;
-    try {
-      setStatus("Starting Rust/WASM importer…");
-      wasm ??= await import(/* @vite-ignore */ host.dataset.wasm!);
-      await wasm.default();
-      jarBytes = new Uint8Array(await file.arrayBuffer());
-      menu.hidden = false;
-      setStatus("Archive ready. Open the game or load a save.");
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error), true);
-    }
-  });
-  newGameButton.addEventListener("click", startGame);
+  startButton.addEventListener("click", startGame);
 
   saveButton.addEventListener("click", () => {
     if (!game) return;
@@ -514,7 +580,7 @@ const base = import.meta.env.BASE_URL;
       lastSave = new Uint8Array(game.save_bytes());
       restoreButton.disabled = false;
       downloadButton.disabled = false;
-      void persistSave(levelSelect.value, lastSave);
+      void persistSave(lastSave);
       saveStatus.value = `Saved ${lastSave.length} bytes (engine SaveGame, persisted).`;
     } catch (error) {
       saveStatus.value = error instanceof Error ? error.message : String(error);
@@ -543,13 +609,9 @@ const base = import.meta.env.BASE_URL;
     if (!file) return;
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      if (!game || !viewer) {
-        // A save can only be restored into a running session on its level;
-        // read the level from the save and boot there first.
-        const parsed = JSON.parse(new TextDecoder().decode(bytes)) as { snapshot?: { level?: string } };
-        if (parsed.snapshot?.level) levelSelect.value = parsed.snapshot.level;
-        await startGame();
-      }
+      // A save restores into a running session, so boot one first. The
+      // campaign it belongs to is the only campaign there is.
+      if (!game || !viewer) await startGame();
       game.restore_save_bytes(bytes);
       game.chrome_skip_to_play();
       lastSave = bytes;

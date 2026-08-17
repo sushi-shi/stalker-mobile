@@ -7,11 +7,12 @@
   "scripts": {
     "data:full": "cargo run --quiet --manifest-path ../Cargo.toml -p stalker-site-export -- --database ../_reference/resources.sqlite3 --output _public/generated --profile full",
     "data:safe": "cargo run --quiet --manifest-path ../Cargo.toml -p stalker-site-export -- --database ../_reference/resources.sqlite3 --output _public/generated --profile safe",
+    "data:play": "cargo run --quiet --manifest-path ../Cargo.toml -p stalker-play-export -- --originals ../_originals --output _public/play",
     "wasm": "wasm-pack build ../apps/stalker-museum-wasm --target web --out-dir ../../web/_public/wasm/stalker-web --release",
     "dev": "astro dev",
     "build": "astro build",
-    "build:full": "pnpm wasm && pnpm data:full && astro build",
-    "build:safe": "pnpm wasm && pnpm data:safe && astro build",
+    "build:full": "pnpm wasm && pnpm data:full && pnpm data:play && astro build",
+    "build:safe": "pnpm wasm && pnpm data:safe && pnpm data:play && astro build",
     "check": "astro check",
     "test:browser": "playwright test",
     "test:browser:update": "playwright test --update-snapshots"

@@ -67,7 +67,10 @@ export default defineConfig({
     },
     {
       name: "chromium-webgpu-swiftshader-smoke",
-      testMatch: /(webgpu\.smoke|play\.vibration)\.spec\.ts/,
+      // The `/play/` specs join this project rather than the WebGL2 one: the
+      // game's resident renderer needs a working adapter, and the local
+      // Chromium WebGL2 SwiftShader build reports none environment-wide.
+      testMatch: /(webgpu\.smoke|play\.(smoke|vibration))\.spec\.ts/,
       use: {
         launchOptions: {
           executablePath: chromium,

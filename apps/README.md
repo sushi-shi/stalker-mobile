@@ -7,6 +7,12 @@ and museum code:
   `stalker-web`).
 - `stalker-site-export`: deterministic export of catalog data and derivatives
   for the Astro site.
+- `stalker-play-export`: the deployable play-content bundle. It is the third
+  packaging profile beside the site exporter's `full` and `safe`, and its rule
+  is narrower than either: exactly the archive members the engine reads to run
+  the game, plus the recovered locale packs, and nothing else. The 2007 Java
+  classes do not ship — the runtime is the Rust engine, and the original
+  program stays research material.
 
 The strict native game runner is intentionally not here; it lives under
 `transliteration/apps/` because it executes the behavioral specification.

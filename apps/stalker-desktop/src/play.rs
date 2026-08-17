@@ -41,15 +41,26 @@ fn settings_file(save_file: &Path) -> std::path::PathBuf {
     save_file.with_extension("settings")
 }
 
-fn read_settings(path: &Path) -> (bool, bool) {
+/// The persisted profile record: the two recovered 0/1 digits (sound,
+/// vibration) followed by the chosen recovered language tag. An older
+/// two-digit record still reads, and lands on the baseline language.
+fn read_settings(path: &Path) -> (bool, bool, String) {
+    let baseline = || stalker_content::RECOVERED_LOCALES[0].tag.to_owned();
     match std::fs::read_to_string(path) {
         Ok(text) => {
-            let mut digits = text.trim().chars();
+            let text = text.trim();
+            let mut digits = text.chars();
             let sound = digits.next() != Some('0');
             let vibration = digits.next() != Some('0');
-            (sound, vibration)
+            let tag = digits.as_str();
+            let tag = if stalker_content::recovered_locale(tag).is_some() {
+                tag.to_owned()
+            } else {
+                baseline()
+            };
+            (sound, vibration, tag)
         }
-        Err(_) => (true, true),
+        Err(_) => (true, true, baseline()),
     }
 }
 
@@ -92,8 +103,11 @@ pub fn run(
     // two ASCII digits beside the save file. Absent means the recovered
     // defaults (both on), which routes the boot through the ENABLE_SOUND
     // confirmation exactly as the original asks.
-    let (sound, vibration) = read_settings(&settings_file(save_file));
+    let (sound, vibration, locale) = read_settings(&settings_file(save_file));
     play.set_settings(sound, vibration);
+    if let Err(error) = play.set_locale(&locale) {
+        eprintln!("warning: {error}; staying on the baseline language");
+    }
     // The audible endpoint: the five AMR effects byte-exact through ffplay's
     // proven AMR-NB decoder, the menu music through the shared placeholder
     // synthesizer (exact notes/timing, documented approximate timbre). A
@@ -504,9 +518,21 @@ impl PlayApp {
                         Err(error) => eprintln!("warning: restore failed: {error}"),
                     }
                 }
-                PlayHostAction::PersistSettings { sound, vibration } => {
+                // The recovered ending clears the player profile, so the
+                // stored save goes with it and the menu stops offering
+                // Continue on the next boot too.
+                PlayHostAction::DiscardSave => match std::fs::remove_file(&self.save_file) {
+                    Ok(()) => println!("erased {}", self.save_file.display()),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => eprintln!("warning: save erase failed: {error}"),
+                },
+                PlayHostAction::PersistSettings {
+                    sound,
+                    vibration,
+                    locale,
+                } => {
                     let path = settings_file(&self.save_file);
-                    let record = format!("{}{}", i8::from(sound), i8::from(vibration));
+                    let record = format!("{}{}{locale}", i8::from(sound), i8::from(vibration));
                     match std::fs::write(&path, record) {
                         Ok(()) => println!("saved settings {}", path.display()),
                         Err(error) => eprintln!("warning: settings save failed: {error}"),
@@ -686,6 +712,16 @@ impl ApplicationHandler for PlayApp {
                 let window = self.window.clone();
                 if let (Some(gpu), Some(window)) = (self.gpu.as_mut(), window) {
                     gpu.render(&window);
+                }
+                // Host actions the frame produced rather than a key: the
+                // recovered ending's profile erase.
+                let actions = self
+                    .gpu
+                    .as_mut()
+                    .map(|gpu| gpu.play.take_host_actions())
+                    .unwrap_or_default();
+                if !actions.is_empty() {
+                    self.handle_host_actions(actions, event_loop);
                 }
             }
             _ => {}

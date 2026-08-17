@@ -1,0 +1,22 @@
+[package]
+name = "stalker-play-export"
+version = "0.1.0"
+edition = "2021"
+description = "Builds the deployable play-content bundle from the recovered archives"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "stalker-play-export"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+stalker-content = { path = "../../crates/stalker-content" }
+stalker-engine = { path = "../../crates/stalker-engine" }
+stalker-formats = { path = "../../crates/stalker-formats" }
+stalker-present = { path = "../../crates/stalker-present" }
+zip = { version = "2", default-features = false, features = ["deflate"] }

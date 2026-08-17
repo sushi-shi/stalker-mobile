@@ -2952,6 +2952,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "stalker-play-export"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "stalker-content",
+ "stalker-engine",
+ "stalker-formats",
+ "stalker-present",
+ "zip",
+]
+
+[[package]]
 name = "stalker-present"
 version = "0.1.0"
 dependencies = [

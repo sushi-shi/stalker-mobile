@@ -113,6 +113,9 @@ pub(crate) struct GameDriver {
     frame: Option<GameFrame>,
     /// The shared playback policy and its WebAudio endpoint.
     audio: Rc<RefCell<crate::audio::PlayAudio>>,
+    /// Raised when the recovered ending erases the player profile, so the
+    /// page drops its persisted save with it. Shared with the handle.
+    discard_save: Rc<std::cell::Cell<bool>>,
 }
 
 impl GameDriver {
@@ -197,8 +200,16 @@ impl crate::App {
                         chrome.hud.observe(&events.game, &snapshot, wall_now);
                         // The recovered DEATH/ENDING expiries: the world
                         // reports them and the flow performs
-                        // `unloadGameplayAndReturnToMenu`.
-                        chrome.flow.observe_events(&events.game);
+                        // `unloadGameplayAndReturnToMenu`. The ending also
+                        // erases the player profile, whose store half is the
+                        // page's IndexedDB entry.
+                        if chrome
+                            .flow
+                            .observe_events(&events.game)
+                            .contains(&stalker_present::screens::ChromeAction::DiscardSave)
+                        {
+                            game.discard_save.set(true);
+                        }
                         // Audio and vibration host commands feed the shared
                         // director; the save/url commands stay with the
                         // page's explicit flows.
@@ -336,30 +347,24 @@ pub struct ModernGame {
     level: LevelId,
     pending: Rc<RefCell<Vec<InputCommand>>>,
     events: Rc<RefCell<Vec<GameEvent>>>,
-    data_pack: DataPack,
     chrome: Rc<RefCell<ChromeContext>>,
     audio: Rc<RefCell<crate::audio::PlayAudio>>,
+    /// See [`GameDriver::discard_save`].
+    discard_save: Rc<std::cell::Cell<bool>>,
 }
 
 #[wasm_bindgen]
 impl ModernGame {
-    /// Imports the archive and starts a fresh campaign on `level_id` through
-    /// the recovered new-game path (`resetForNewGame` + `loadLocation`).
+    /// Imports the play bundle and starts a fresh campaign through the
+    /// recovered new-game path (`resetForNewGame` + `loadLocation`), which
+    /// opens in l0s0 — the page has no say in where a campaign begins.
     #[wasm_bindgen(constructor)]
-    pub fn new(jar_bytes: Vec<u8>, level_id: String) -> Result<ModernGame, JsValue> {
+    pub fn new(bundle_bytes: Vec<u8>) -> Result<ModernGame, JsValue> {
         let content = Arc::new(
-            ContentDatabase::import_jar(&jar_bytes)
+            ContentDatabase::import_jar(&bundle_bytes)
                 .map_err(|error| JsValue::from_str(&error.to_string()))?,
         );
-        let level =
-            LevelId::new(level_id).map_err(|error| JsValue::from_str(&error.to_string()))?;
-        let data_pack = stalker_formats::data_pack::parse(
-            content
-                .asset("d")
-                .ok_or_else(|| JsValue::from_str("archive data pack `d` is absent"))?
-                .bytes(),
-        )
-        .map_err(|error| JsValue::from_str(&format!("archive data pack: {error}")))?;
+        let level = stalker_engine::locations::new_game_level();
         let mut session = GameSession::new(Arc::clone(&content), GameConfig::default())
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
         session
@@ -387,10 +392,50 @@ impl ModernGame {
             level,
             pending: Rc::new(RefCell::new(Vec::new())),
             events: Rc::new(RefCell::new(Vec::new())),
-            data_pack,
             chrome,
             audio,
+            discard_save: Rc::new(std::cell::Cell::new(false)),
         })
+    }
+
+    /// Every recovered language the bundle carries, as
+    /// `[{"tag","code"},…]` in the order the settings row cycles them.
+    pub fn locales_json(&self) -> String {
+        let entries: Vec<String> = stalker_content::RECOVERED_LOCALES
+            .iter()
+            .map(|locale| {
+                format!(
+                    r#"{{"tag":"{}","code":"{}","source_archive":"{}"}}"#,
+                    locale.tag, locale.code, locale.source_archive
+                )
+            })
+            .collect();
+        format!("[{}]", entries.join(","))
+    }
+
+    /// The recovered language currently drawn.
+    pub fn locale(&self) -> String {
+        self.chrome.borrow().flow.locale().to_owned()
+    }
+
+    /// Loads one recovered language into the running pack and records the
+    /// choice on the flow, so the settings row and the pixels agree. Call
+    /// right after construction to restore a persisted choice.
+    pub fn set_locale(&self, tag: String) -> Result<(), JsValue> {
+        let mut chrome = self.chrome.borrow_mut();
+        let ChromeContext { pack, flow, .. } = &mut *chrome;
+        pack.set_locale_from_content(&self.content, &tag)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        flow.set_locale(&tag);
+        chrome.overlay_dirty = true;
+        Ok(())
+    }
+
+    /// Whether the recovered ending erased the player profile since the last
+    /// call. The page drops its persisted save when this is true, so the
+    /// main menu does not offer Continue again after a reload.
+    pub fn take_discard_save(&self) -> bool {
+        self.discard_save.replace(false)
     }
 
     /// Marks whether a persisted save exists, which adds the recovered
@@ -475,14 +520,35 @@ impl ModernGame {
                 ChromeAction::ApplySettings { sound, vibration } => {
                     settings_change = Some((sound, vibration, false));
                 }
-                ChromeAction::PersistSettings { sound, vibration } => {
+                ChromeAction::PersistSettings {
+                    sound,
+                    vibration,
+                    locale,
+                } => {
                     settings_change = Some((sound, vibration, true));
                     page_action = format!(
-                        r#"persist_settings:{}{}"#,
+                        r#"persist_settings:{}{}{locale}"#,
                         i8::from(sound),
                         i8::from(vibration)
                     );
                 }
+                // The language row: reload the text table and font faces of
+                // the running pack, which the host owns because it owns the
+                // archive.
+                ChromeAction::SelectLocale { tag } => {
+                    let ChromeContext { pack, flow, .. } = &mut *chrome;
+                    match pack.set_locale_from_content(&self.content, tag) {
+                        Ok(()) => chrome.overlay_dirty = true,
+                        Err(error) => {
+                            web_sys::console::error_1(&JsValue::from_str(&format!(
+                                "language change failed: {error}"
+                            )));
+                            // Put the row back where the pack actually is.
+                            flow.set_locale(pack.locale().tag);
+                        }
+                    }
+                }
+                ChromeAction::DiscardSave => page_action = "discard_save".to_owned(),
                 // The recovered equipment toggle and attribute upgrade,
                 // applied synchronously to the engine session exactly as
                 // the original key handler calls into GameState.
@@ -695,6 +761,9 @@ impl ModernGame {
     /// `drawDialogueOptions`).
     pub fn dialogue_json(&self) -> Result<String, JsValue> {
         let session = self.session.borrow();
+        // The pack the chrome draws from, so the overlay follows the chosen
+        // language like every other screen.
+        let chrome = self.chrome.borrow();
         let view = session
             .dialogue_view()
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
@@ -715,7 +784,7 @@ impl ModernGame {
                     .iter()
                     .map(|speech| {
                         dialogue_line(
-                            &self.data_pack,
+                            &chrome.pack.data,
                             0,
                             speech.speaker.as_str(),
                             speech.text.as_str(),
@@ -725,7 +794,7 @@ impl ModernGame {
                 choices: view
                     .choices
                     .iter()
-                    .map(|choice| dialogue_line(&self.data_pack, 1, "", choice.text.as_str()))
+                    .map(|choice| dialogue_line(&chrome.pack.data, 1, "", choice.text.as_str()))
                     .collect(),
             },
         };
@@ -734,8 +803,17 @@ impl ModernGame {
 
     /// The original bitmap-font atlas as PNG bytes (font 0 is the highlight
     /// face, font 1 the regular face).
+    /// The bitmap-font atlas of the **chosen** language as PNG bytes (font 0
+    /// is the highlight face, font 1 the regular face).
+    ///
+    /// This reads the pack the chrome draws from rather than a copy of the
+    /// archive's own `d`, so it follows a language change. A second parsed
+    /// copy here would go stale the moment the settings row moved.
     pub fn font_atlas_png(&self, font_index: usize) -> Result<Vec<u8>, JsValue> {
-        self.data_pack
+        self.chrome
+            .borrow()
+            .pack
+            .data
             .fonts
             .get(font_index)
             .map(|font| font.atlas.to_png())
@@ -743,12 +821,13 @@ impl ModernGame {
     }
 
     pub fn font_metrics_json(&self, font_index: usize) -> Result<String, JsValue> {
+        let chrome = self.chrome.borrow();
         let font =
-            self.data_pack.fonts.get(font_index).ok_or_else(|| {
+            chrome.pack.data.fonts.get(font_index).ok_or_else(|| {
                 JsValue::from_str(&format!("archive font {font_index} is absent"))
             })?;
         serde_json::to_string(&stalker_present::text::font_metrics(
-            &self.data_pack.text,
+            &chrome.pack.data.text,
             font,
         ))
         .map_err(|error| JsValue::from_str(&error.to_string()))
@@ -892,6 +971,7 @@ impl ModernGame {
             hidden_primitives: vec![false; primitive_count],
             frame: None,
             audio: Rc::clone(&self.audio),
+            discard_save: Rc::clone(&self.discard_save),
         };
         start_scene_viewer(
             canvas,

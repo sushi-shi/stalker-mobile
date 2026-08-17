@@ -571,6 +571,10 @@ enum EventOwner {
     /// The shared play flow: `PlayChrome::observe_events` must change the
     /// active screen when it sees this event. Proved by driving it.
     Flow,
+    /// The shared play flow's profile half: `PlayChrome::observe_events` must
+    /// drop the main menu's Continue row and ask the host to erase its stored
+    /// save. Proved by driving it, in both halves.
+    FlowProfile,
     /// The recovered HUD latches: `HudState::observe` must change its state
     /// when it sees this event. Proved by driving it.
     Hud,
@@ -630,12 +634,10 @@ const EVENT_OWNERS: &[(&str, EventOwner)] = &[
         "location-loaded",
         EventOwner::Elsewhere("host renderer residency; see docs/STATUS.md"),
     ),
-    // `trigger_ending` erases the continue profile (`playerCount = 0`),
-    // which lives in the host's save store (IndexedDB / the save file).
-    (
-        "ending-triggered",
-        EventOwner::Elsewhere("the host save store owns the continue profile"),
-    ),
+    // `trigger_ending` erases the continue profile (`playerCount = 0`), which
+    // is what `selectMenuVariant` reads for the Continue row. The flow drops
+    // the row; the returned `DiscardSave` carries the store half to the host.
+    ("ending-triggered", EventOwner::FlowProfile),
     // `expireTimedWorldMode`'s ENDING arm: the same menu return.
     ("campaign-completed", EventOwner::Flow),
     // The exchange screens are followed off `GameplayState::shop` by
@@ -694,8 +696,8 @@ fn every_engine_event_has_a_live_consumer() {
                 observed.skip_to_play();
                 let mut ignored = PlayChrome::new(true);
                 ignored.skip_to_play();
-                observed.observe_events(std::slice::from_ref(event));
-                ignored.observe_events(&[]);
+                let _ = observed.observe_events(std::slice::from_ref(event));
+                let _ = ignored.observe_events(&[]);
                 assert_ne!(
                     screen_name(&observed.screen),
                     screen_name(&ignored.screen),
@@ -711,6 +713,37 @@ fn every_engine_event_has_a_live_consumer() {
                 assert!(
                     !observed.gameplay_active(),
                     "{name} must stop the host advancing the dead session"
+                );
+            }
+            EventOwner::FlowProfile => {
+                // A flow that has a save: the menu offers Continue until the
+                // campaign ends, and then must not, on this boot or the next.
+                let mut observed = PlayChrome::new(true);
+                observed.skip_to_play();
+                let mut ignored = PlayChrome::new(true);
+                ignored.skip_to_play();
+                let actions = observed.observe_events(std::slice::from_ref(event));
+                assert!(
+                    ignored.observe_events(&[]).is_empty(),
+                    "{name}: the empty frame must ask the host for nothing"
+                );
+                assert!(
+                    actions.contains(&ChromeAction::DiscardSave),
+                    "{name} is listed as profile-owned but the flow never asks \
+                     the host to erase the stored save, so the Continue row \
+                     returns on reload"
+                );
+                observed.show_main_menu();
+                ignored.show_main_menu();
+                let row = |flow: &PlayChrome| match &flow.screen {
+                    ChromeScreen::MainMenu(menu) => menu.with_load,
+                    other => panic!("{name}: expected the main menu, got {other:?}"),
+                };
+                assert!(row(&ignored), "the untouched flow still offers Continue");
+                assert!(
+                    !row(&observed),
+                    "{name} must clear the recovered player profile, so the \
+                     main menu drops its Continue row"
                 );
             }
             EventOwner::Hud => {

@@ -43,7 +43,9 @@ use crate::sprites::{
     composite_id, composite_part_bounds, composite_part_x, draw_composite, draw_sprite, sprite_id,
 };
 use crate::surface::Surface;
-use crate::text::{draw_text, draw_wrapped_text, measure_text_with_cell_spacing, wrap_text};
+use crate::text::{
+    draw_glyph_run, draw_text, draw_wrapped_text, measure_text_with_cell_spacing, wrap_text,
+};
 use crate::{FAITHFUL_LOGICAL_HEIGHT as HEIGHT_U32, FAITHFUL_LOGICAL_WIDTH as WIDTH_U32};
 
 const WIDTH: i32 = WIDTH_U32 as i32;
@@ -603,8 +605,29 @@ pub struct SettingsChrome {
     entered_at: i64,
 }
 
-/// `SettingsScreen.settingValues` row labels.
+/// `SettingsScreen.settingValues` row labels: text slots 42 and 43.
 const SETTINGS_ITEMS: [usize; 2] = [42, 43];
+
+/// The language row's label.
+///
+/// A deliberate divergence, and the one screen addition the modern game
+/// makes: the recovered settings screen has two rows because a build was one
+/// language, its text baked into that build's own font atlas as glyph
+/// indices. The play bundle carries all three recovered languages, so the
+/// choice a player would look for in settings exists again.
+///
+/// The label and the values are ASCII on purpose. The row is painted in
+/// whichever atlas is currently loaded and the three code pages agree on
+/// nothing but the basic Latin letters and digits, so an endonym would be
+/// undrawable in two languages out of three and a translated label would need
+/// a text slot the original never had. `LANGUAGE` / `RU EN CZ` is the widest
+/// set every recovered font can spell.
+const LANGUAGE_ROW_LABEL: &str = "LANGUAGE";
+
+/// The settings rows, in the order the cursor walks them.
+pub const SETTINGS_ROW_COUNT: usize = SETTINGS_ITEMS.len() + 1;
+/// The index of the language row.
+pub const LANGUAGE_ROW: usize = SETTINGS_ITEMS.len();
 
 impl SettingsChrome {
     pub fn open(wall_now: i64) -> Self {
@@ -683,6 +706,22 @@ impl SettingsChrome {
                     2,
                 );
             }
+        }
+        // The language row, drawn the same way but from encoded glyphs: it
+        // has no recovered text slot because the original had no such row.
+        let language_y = CONTENT_Y + (LIST_ROW_HEIGHT * LANGUAGE_ROW as i32) + 3;
+        if let Ok(label) = pack.encode(LANGUAGE_ROW_LABEL) {
+            draw_glyph_run(surface, font0, &label, list_text_x + 2, language_y, 0);
+        }
+        if let Ok(code) = pack.encode(pack.locale().code) {
+            draw_glyph_run(
+                surface,
+                pack.font(1),
+                &code,
+                CONTENT_X + CONTENT_WIDTH,
+                language_y,
+                2,
+            );
         }
         // `renderSelectionCursor`: sprite frames 131..=137 on a 100 ms clock.
         let frames = sprite_id::LIST_CURSOR_LAST - sprite_id::LIST_CURSOR_FIRST + 1;
@@ -1021,8 +1060,25 @@ pub enum ChromeAction {
     ApplySettings { sound: bool, vibration: bool },
     /// Persist the recovered settings record (the settings screen's Back
     /// key and the boot confirm's DISABLE_SOUND arm both save), applying
-    /// them too.
-    PersistSettings { sound: bool, vibration: bool },
+    /// them too. The language rides along: it is a modern setting, but it
+    /// belongs to the same profile record a player expects to survive a
+    /// reload.
+    PersistSettings {
+        sound: bool,
+        vibration: bool,
+        locale: &'static str,
+    },
+    /// Erase the host's stored save.
+    ///
+    /// The recovered ending clears the player profile, and the profile is
+    /// what puts the Continue row on the main menu. Only the host knows where
+    /// the save lives (IndexedDB in the browser, a file natively), so the
+    /// flow asks rather than deletes.
+    DiscardSave,
+    /// Load another recovered language into the running `ChromePack`
+    /// (`ChromePack::set_locale`). The host owns the archive, so it performs
+    /// the swap; the flow only decides which language is next.
+    SelectLocale { tag: &'static str },
     /// The equipment toggle's equip half: apply the recovered
     /// `activateInventoryItem` to the engine session.
     ActivateItem { raw_item_id: i16 },
@@ -1040,6 +1096,10 @@ pub struct PlayChrome {
     /// The flow-owned `settingValues`: `[sound, vibration]`, 0/1, seeded
     /// from the host's persisted record via [`Self::set_settings`].
     pub settings: [i8; 2],
+    /// The chosen recovered language, seeded from the host's persisted
+    /// record via [`Self::set_locale`]. The flow owns the choice; the host
+    /// owns the archive it is loaded from.
+    locale: &'static str,
     /// Whether the host has a persisted save (the "Loading" row gate).
     save_available: bool,
     /// The character screen's cursor: Java constructs the screen once and
@@ -1082,6 +1142,7 @@ impl PlayChrome {
         let mut flow = Self {
             screen: ChromeScreen::SoundConfirm,
             settings: [1, 1],
+            locale: stalker_content::RECOVERED_LOCALES[0].tag,
             save_available: with_load,
             character: CharacterChrome::default(),
             carousel_context: 0,
@@ -1114,6 +1175,14 @@ impl PlayChrome {
         self.show_screen(ChromeScreen::Playing);
     }
 
+    /// Open the recovered main menu, in whichever variant the current player
+    /// profile calls for (`MainMenuScreen.selectMenuVariant`).
+    pub fn show_main_menu(&mut self) {
+        self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new(
+            self.save_available,
+        )));
+    }
+
     /// The recovered `FinishStartupTransition` split: `sound_setting != 1`
     /// goes straight to the menu (nominally WITH_MUSIC; the disabled gate
     /// keeps it silent), 1 asks the ENABLE_SOUND confirmation.
@@ -1123,6 +1192,20 @@ impl PlayChrome {
         } else {
             ChromeScreen::MainMenu(MainMenuChrome::new(self.save_available))
         });
+    }
+
+    /// The chosen recovered language.
+    pub fn locale(&self) -> &'static str {
+        self.locale
+    }
+
+    /// Seeds the persisted language. Call right after construction, beside
+    /// [`Self::set_settings`]; the host must load the same language into its
+    /// `ChromePack`, which is what actually changes the pixels.
+    pub fn set_locale(&mut self, tag: &str) {
+        if let Some(locale) = stalker_content::recovered_locale(tag) {
+            self.locale = locale.tag;
+        }
     }
 
     /// Seeds the persisted settings record. Call right after construction,
@@ -1169,11 +1252,30 @@ impl PlayChrome {
     /// the DEATH route never touches the player profile — only the ending's
     /// `trigger_ending` does, which the host's save store owns.
     ///
+    /// [`GameEvent::EndingTriggered`] is the third arm, and the one the DEATH
+    /// route deliberately does not share. Ghost's final node runs
+    /// `Application.instance.playerCount = 0` before it arms the timed ENDING
+    /// mode (`GameState.java:2638`), and `playerCount` is what
+    /// `MainMenuScreen.selectMenuVariant` reads to decide whether the menu
+    /// offers Continue at all. So finishing the campaign erases the profile:
+    /// the flow drops its "Loading" row here, and the returned
+    /// [`ChromeAction::DiscardSave`] tells the host to drop the stored save
+    /// with it. Without the second half the row simply comes back on reload,
+    /// because the store still has the entry.
+    ///
     /// Hosts call this once per advanced frame, beside
-    /// [`hud::HudState::observe`]. Landing on the main menu makes
-    /// [`Self::gameplay_active`] false, so the session stops advancing and
-    /// the repeated expiry report stops with it.
-    pub fn observe_events(&mut self, events: &[GameEvent]) {
+    /// [`hud::HudState::observe`], and act on what comes back. Landing on the
+    /// main menu makes [`Self::gameplay_active`] false, so the session stops
+    /// advancing and the repeated expiry report stops with it.
+    pub fn observe_events(&mut self, events: &[GameEvent]) -> Vec<ChromeAction> {
+        let mut actions = Vec::new();
+        if events
+            .iter()
+            .any(|event| matches!(event, GameEvent::EndingTriggered))
+        {
+            self.set_save_available(false);
+            actions.push(ChromeAction::DiscardSave);
+        }
         let terminal = events
             .iter()
             .any(|event| matches!(event, GameEvent::GameOver | GameEvent::CampaignCompleted));
@@ -1182,6 +1284,7 @@ impl PlayChrome {
                 self.save_available,
             )));
         }
+        actions
     }
 
     /// Whether the host should advance the engine session this frame. The
@@ -1412,25 +1515,37 @@ impl PlayChrome {
                     vec![ChromeAction::PersistSettings {
                         sound: false,
                         vibration: self.settings[1] == 1,
+                        locale: self.locale,
                     }]
                 }
                 _ => Vec::new(),
             },
             ChromeScreen::Settings(settings) => match input {
-                ChromeInput::Up | ChromeInput::Down => {
-                    // Two rows: either direction lands on the other one.
-                    settings.selected = 1 - settings.selected;
+                ChromeInput::Up => {
+                    settings.selected =
+                        (settings.selected + SETTINGS_ROW_COUNT - 1) % SETTINGS_ROW_COUNT;
+                    Vec::new()
+                }
+                ChromeInput::Down => {
+                    settings.selected = (settings.selected + 1) % SETTINGS_ROW_COUNT;
                     Vec::new()
                 }
                 // `SettingsScreen.keyPressed`: FIRE or the right soft key
-                // toggles the selected value and applies it live.
+                // toggles the selected value and applies it live. The added
+                // language row cycles instead of toggling, and the host
+                // reloads the text table and font faces under it.
                 ChromeInput::Fire | ChromeInput::SoftRight => {
                     let row = settings.selected;
-                    self.settings[row] = if self.settings[row] == 0 { 1 } else { 0 };
-                    vec![ChromeAction::ApplySettings {
-                        sound: self.settings[0] == 1,
-                        vibration: self.settings[1] == 1,
-                    }]
+                    if row == LANGUAGE_ROW {
+                        self.locale = stalker_content::next_recovered_locale(self.locale).tag;
+                        vec![ChromeAction::SelectLocale { tag: self.locale }]
+                    } else {
+                        self.settings[row] = if self.settings[row] == 0 { 1 } else { 0 };
+                        vec![ChromeAction::ApplySettings {
+                            sound: self.settings[0] == 1,
+                            vibration: self.settings[1] == 1,
+                        }]
+                    }
                 }
                 // The left soft key: the recovered SAVE_SETTINGS route back
                 // to the menu (which replays the music — MainMenuWithMusic).
@@ -1441,6 +1556,7 @@ impl PlayChrome {
                     vec![ChromeAction::PersistSettings {
                         sound: self.settings[0] == 1,
                         vibration: self.settings[1] == 1,
+                        locale: self.locale,
                     }]
                 }
                 _ => Vec::new(),
@@ -1814,7 +1930,8 @@ mod tests {
             actions,
             vec![ChromeAction::PersistSettings {
                 sound: false,
-                vibration: true
+                vibration: true,
+                locale: "ru"
             }]
         );
         assert!(matches!(flow.screen, ChromeScreen::MainMenu(_)));
@@ -1879,7 +1996,8 @@ mod tests {
             actions,
             vec![ChromeAction::PersistSettings {
                 sound: false,
-                vibration: false
+                vibration: false,
+                locale: "ru"
             }]
         );
         assert!(matches!(flow.screen, ChromeScreen::MainMenu(_)));
