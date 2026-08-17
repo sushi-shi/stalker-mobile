@@ -121,8 +121,11 @@ impl CameraUniform {
 
 /// Group 1 binding 2, matching WGSL `Material`.
 ///
-/// `parameters` is `[alpha_threshold, has_texture, two_sided_lighting, unlit]`
+/// `parameters` is `[alpha_cutoff, has_texture, two_sided_lighting, unlit]`
 /// and `emissive.w` is `use_texture_alpha`; the shader reads them positionally.
+/// `alpha_cutoff` is [`stalker_scene::Material::effective_alpha_threshold`],
+/// not the raw recovered threshold: a cutout material writes depth, so it must
+/// discard the texels it does not paint.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct MaterialUniform {
@@ -141,7 +144,7 @@ impl MaterialUniform {
         Self {
             color: material.diffuse_color,
             parameters: [
-                material.alpha_threshold.clamp(0.0, 1.0),
+                material.effective_alpha_threshold(),
                 if material.texture.is_some() { 1.0 } else { 0.0 },
                 if material
                     .two_sided_lighting
@@ -318,5 +321,24 @@ mod tests {
         material.alpha_threshold = 1.5;
         assert_eq!(MaterialUniform::new(&material, false).parameters[0], 1.0);
         assert_eq!(material.alpha_threshold, 1.5);
+    }
+
+    /// The shader's cutoff is the *effective* one. A cutout writes depth, so
+    /// the transparent texels it declines to blend must be discarded instead --
+    /// `ForestDecors.m3g` ships alpha threshold zero, which discards nothing.
+    #[test]
+    fn a_cutout_material_reaches_the_shader_with_a_cutoff_that_discards() {
+        let mut material = material();
+        material.blending_mode = stalker_scene::JSR184_ALPHA_BLENDING_MODE;
+        material.alpha_threshold = 0.0;
+        let cutoff = MaterialUniform::new(&material, false).parameters[0];
+        assert_eq!(cutoff, stalker_scene::CUTOUT_ALPHA_CUTOFF);
+        // Strictly above zero, so alpha 0 is discarded, and no higher than one
+        // 8-bit step, so alpha 1/255 and everything above it survives -- with
+        // the shader's half-step sampling tolerance clear of both ends.
+        assert!(cutoff > crate::ALPHA_UNORM_TOLERANCE);
+        assert!(cutoff <= 1.0 / 255.0);
+        // The SceneV1 record itself is unchanged.
+        assert_eq!(material.alpha_threshold, 0.0);
     }
 }

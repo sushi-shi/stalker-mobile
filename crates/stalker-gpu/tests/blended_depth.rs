@@ -1,17 +1,24 @@
-//! Alpha-blended geometry must not occlude what is behind it.
+//! What a `CompositingMode.ALPHA` surface may and may not occlude.
 //!
-//! A transparent texel of a blended surface is not an occluder. When every
-//! pipeline wrote depth unconditionally, the empty space between
-//! `ForestDecors.m3g`'s `texforest1.png` branches stamped a near depth value
-//! and rejected the ground meshes that follow it in file order, so the museum
-//! showed the background through the trees -- and only from the side that made
-//! the blended surface reach the depth buffer first, which is the view
-//! dependence the report described.
+//! Two opposite defects were reported against this one material class, and the
+//! tests here hold both ends at once so neither can be traded for the other.
 //!
-//! Two blended quads at different depths reproduce that exactly. Each is opaque
-//! on one half and fully transparent on the other, and the opaque halves are on
-//! opposite sides, so from either viewing direction the far quad's colored half
-//! sits behind the near quad's transparent half. Both directions must show it.
+//! **A transparent texel must not occlude.** When every pipeline wrote depth
+//! unconditionally, the empty space between `ForestDecors.m3g`'s
+//! `texforest1.png` branches stamped a near depth value and rejected the ground
+//! meshes that follow it in file order, so the museum showed the background
+//! through the trees -- and only from the side that made the surface reach the
+//! depth buffer first, which is the view dependence the first report described.
+//!
+//! **An opaque texel must occlude.** Turning the depth write off instead left
+//! the branches unable to hide each other. One draw call is one whole tree
+//! curtain, and nothing sorts within a draw, so the quads painted in authoring
+//! order and the furthest trees drew over the nearest -- the second report,
+//! whose author correctly named the draw order as the cause.
+//!
+//! [`stalker_scene::DrawClass::Cutout`] answers both by discarding the
+//! transparent texels and keeping the depth write. The three tests below are
+//! that pair of requirements plus the ordinary blend it must not break.
 //!
 //! Rendered through the real shared pipeline against a real native adapter;
 //! skips only when the machine has no GPU/llvmpipe adapter at all.
@@ -359,6 +366,92 @@ fn a_blended_primitive_does_not_occlude_its_own_far_faces() {
             pixel(&rows, from_left),
             [0, 255, 255],
             "a transparent near face inside one draw must not reject its own far face"
+        );
+    }
+}
+
+/// The reported defect: inside one draw, the *nearest* opaque face must win.
+///
+/// This is the other half of the test above and its mirror image. Both faces
+/// sample an opaque texel, the nearer one is emitted first, and the farther one
+/// is emitted second -- so whichever face the depth buffer does not arbitrate
+/// is the one that ends up on screen. Only a depth write can decide it: nothing
+/// sorts triangles inside a single draw call, and a `ForestDecors` node is one
+/// draw holding a whole cluster of tree billboards. That is exactly why the
+/// player saw the furthest trees painted over the nearest ones, and why they
+/// were right to say it depended on the order the trees were drawn.
+#[test]
+fn a_cutout_primitive_lets_its_nearest_opaque_face_win() {
+    let Some(headless) = Headless::new() else {
+        eprintln!("no native wgpu adapter; skipping the cutout self-ordering render test");
+        return;
+    };
+    let vertex = |x: f32, y: f32, z: f32, u: f32| Vertex {
+        position: [x, y, z],
+        normal: [0.0, 0.0, 1.0],
+        texcoord: [u, 0.5],
+        color: [1.0; 4],
+        bone_index: None,
+    };
+    // The near face (z = +1) samples the magenta texel and is emitted first;
+    // the far face (z = -1) samples the cyan texel and is emitted second.
+    // Both are fully opaque, so nothing is discarded and the depth test is the
+    // only thing that can keep the far face from painting over the near one.
+    let vertices = [(1.0, 0.75), (-1.0, 0.25)]
+        .into_iter()
+        .flat_map(|(z, u)| {
+            [
+                vertex(-1.5, -1.5, z, u),
+                vertex(1.5, -1.5, z, u),
+                vertex(1.5, 1.5, z, u),
+                vertex(-1.5, 1.5, z, u),
+            ]
+        })
+        .collect::<Vec<_>>();
+    let scene = Scene {
+        source_format: "cutout-self-ordering-test".into(),
+        up_axis: UpAxis::Y,
+        primitives: vec![Primitive {
+            source_user_id: None,
+            material_index: 0,
+            vertices,
+            indices: vec![0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7],
+            transform: NodeTransform::default(),
+            pattern_index: None,
+            sprite: None,
+        }],
+        materials: vec![blended_material("curtain")],
+        lights: Vec::new(),
+        cull_back_faces: false,
+        two_sided_lighting: false,
+        animation_duration_ms: None,
+        skeleton: None,
+        bounds: Bounds {
+            minimum: [-1.5, -1.5, -1.0],
+            maximum: [1.5, 1.5, 1.0],
+            center: [0.0; 3],
+            radius: 2.0,
+        },
+    };
+    let image = two_texel_image(CYAN, MAGENTA);
+    let renderer = LevelSceneRenderer::new(
+        &headless.device,
+        &headless.queue,
+        FORMAT,
+        scene,
+        Vec::new(),
+        Vec::new(),
+        None,
+        &[Some(&image)],
+        "cutout self ordering",
+    )
+    .expect("renderer");
+    let rows = headless.capture(&renderer, &frame_for(5.0));
+    for from_left in [true, false] {
+        assert_eq!(
+            pixel(&rows, from_left),
+            [255, 0, 255],
+            "the far face of one draw painted over its own nearer face"
         );
     }
 }

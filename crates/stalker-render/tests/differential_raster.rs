@@ -573,3 +573,73 @@ fn coverage_matches_even_when_shading_cannot() {
         "{mismatched} pixels are covered by one rasteriser but not the other"
     );
 }
+
+/// The one place these two rasterisers are *meant* to disagree, pinned so the
+/// disagreement can never become silent.
+///
+/// `stalker-me`'s `fill_triangle` is the recovered handset path. JSR-184 gives
+/// it `CompositingMode.ALPHA` with `depth_write_enabled` true and an alpha
+/// threshold of zero, so a fully transparent `ForestDecors.m3g` texel is
+/// *composited* -- which changes no colour -- and then stamps depth, hiding
+/// whatever is drawn behind it afterwards. That is what the original runtime
+/// did, and the transliteration must keep doing it.
+///
+/// `stalker-render` is the museum reference renderer, and it *discards* that
+/// fragment instead ([`stalker_scene::DrawClass::Cutout`]). Over a corpus with
+/// no partial alpha on any `ALPHA` material the two are colour-identical
+/// wherever anything is actually painted -- the difference is only which
+/// surface survives behind the hole, which is exactly what a free museum camera
+/// flying behind the trees is looking at.
+///
+/// The scene below makes that difference visible: a transparent near triangle
+/// emitted first, an opaque far triangle emitted second. The museum shows the
+/// far triangle; the handset path hides it. Both answers are correct for their
+/// own renderer, and neither may drift into the other by accident.
+#[test]
+fn the_museum_reference_cuts_out_where_the_recovered_device_composites() {
+    let scene = Scene {
+        materials: vec![
+            flat_material(0.0, 64, None), // 0: the recovered ALPHA curtain
+            flat_material(0.0, 0, None),  // 1: ordinary opaque ground
+        ],
+        primitives: vec![
+            primitive(0, facing([0.0, 0.0], 0.30, 0.5), [TRANSPARENT; 3]),
+            primitive(1, facing([0.0, 0.0], -0.30, 0.5), [RED; 3]),
+        ],
+        ..shared_scene()
+    };
+
+    let (background_rgba, background_argb) = background();
+    let reference = render(&scene, &[None::<Texture>, None], options()).expect("the scene renders");
+    let device = device_surface(&scene, options(), background_argb);
+
+    let centre = (HEIGHT as usize / 2) * WIDTH as usize + WIDTH as usize / 2;
+    let museum: [u8; 4] = reference.rgba[centre * 4..centre * 4 + 4]
+        .try_into()
+        .expect("four-byte pixel");
+    let handset = device_rgba(device.pixels[centre]);
+
+    assert_eq!(
+        museum,
+        [255, 0, 0, 255],
+        "the museum must show the surface behind a transparent cutout texel"
+    );
+    assert_eq!(
+        handset, background_rgba,
+        "the recovered device path must keep stamping depth from that texel"
+    );
+
+    // And the disagreement is confined to the region the cutout covers: this
+    // is one named exception, not a general drift between the two renderers.
+    let differences = disagreements(&reference.rgba, &device);
+    assert!(
+        !differences.is_empty(),
+        "the exception is vacuous -- the two rasterisers already agree here"
+    );
+    assert!(
+        differences
+            .iter()
+            .all(|(_, museum, handset)| *museum == [255, 0, 0, 255] && *handset == background_rgba),
+        "the two rasterisers disagree somewhere other than behind the cutout"
+    );
+}

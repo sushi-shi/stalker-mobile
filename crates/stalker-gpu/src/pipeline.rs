@@ -17,19 +17,32 @@
 //! way the SceneV1 material keeps its source flags -- nothing in this module
 //! rewrites them.
 //!
-//! # Blended geometry tests depth but does not write it
+//! # Which draws stamp the depth buffer
 //!
 //! A blended fragment is not an occluder: its *transparent* texels must leave
 //! the depth buffer alone, or they stamp a near depth value and reject whatever
-//! is drawn behind them afterwards. `ForestDecors.m3g` is the corpus case --
-//! its `texforest1.png` tree curtains declare `CompositingMode.ALPHA` with
-//! alpha threshold **zero**, so nothing discards a transparent texel and the
-//! blend is the only thing making a tree a tree. With depth writes on, the
-//! empty space between the branches erased the ground meshes that follow it in
-//! file order, and the defect flipped with the viewing direction because the
-//! rejection depends on which surface reaches the depth buffer first.
+//! is drawn behind them afterwards. With depth writes on for every pipeline,
+//! the empty space between `ForestDecors.m3g`'s branches erased the ground
+//! meshes that follow it in file order, and the defect flipped with the viewing
+//! direction because the rejection depends on which surface reaches the depth
+//! buffer first.
 //!
-//! There is no recovered per-material value that says otherwise.
+//! Turning the writes off for every blended pipeline traded that for a second
+//! artifact. One draw call is one whole tree curtain -- node 0 of
+//! `ForestDecors.m3g` is 312 vertices and 504 indices of overlapping billboards
+//! in a *single* primitive -- and [`crate::frame::TransparencyOrder`] can only
+//! sort whole draws against each other, never the quads inside one. Without a
+//! depth write those quads paint in authoring order, so from behind the trees
+//! the furthest ones drew over the nearest.
+//!
+//! [`stalker_scene::DrawClass`] resolves both: `CompositingMode.ALPHA` is a
+//! *cutout*, which discards its transparent texels and therefore keeps its
+//! depth write, while the genuinely order-dependent modes keep testing depth
+//! without writing it. That module carries the corpus evidence licensing the
+//! substitution; this one only obeys it, so a pipeline's depth write and a
+//! draw's sort position cannot drift apart.
+//!
+//! There is no recovered per-material value to consult instead.
 //! `CompositingMode.depth_write_enabled` is the JSR-184 bit for this and the
 //! M3G parser preserves it, but every compositing mode in the three shipped
 //! M3G files sets it `true`, and the game's own Java never calls
@@ -38,14 +51,11 @@
 //! is the raw material flag word. Ordering is not in the content either:
 //! `Appearance.layer` is the only draw-order control the retained
 //! `Graphics3D.render(World)` call exposes, and every shipped appearance is
-//! layer 0. Both facts are asserted by `stalker-formats`' M3G corpus test. The
-//! museum therefore supplies the standard transparency rule -- opaque first,
-//! blended after and back to front (see [`crate::frame::TransparencyOrder`]),
-//! with depth writes off for the blended half -- rather than inventing a
-//! per-material flag the corpus does not have.
+//! layer 0. Both facts are asserted by `stalker-formats`' M3G corpus test.
 
 use crate::uniform::{CameraUniform, MaterialUniform};
 use crate::vertex::{GpuModel, GpuVertex};
+use stalker_scene::DrawClass;
 
 /// The depth format both culling variants share.
 ///
@@ -66,20 +76,16 @@ pub const HALF_BLEND_CONSTANT: wgpu::Color = wgpu::Color {
     a: 1.0,
 };
 
-/// Whether a recovered SceneV1 blending mode composites with what is already
-/// in the frame buffer.
+/// Whether a recovered SceneV1 blending mode must be composited in back-to-front
+/// order because it neither replaces nor discards what it does not cover.
 ///
-/// Mode 0 is JSR-184 `REPLACE` -- the loader default the Java never overrides,
-/// and the normalised form of the raw constant 68. Every other recovered value
-/// blends: the Mascot vendor codes 2/4/6, and the raw JSR-184 constants 64
-/// (`ALPHA`) and 65 (`ALPHA_ADD`).
-///
-/// This is the single owner of that split. [`BlendPipelines::new`] asks it
-/// which pipelines may write depth and [`crate::frame::TransparencyOrder`] asks
-/// it which draws are sorted back to front; deriving them separately would let
-/// the depth rule and the order rule disagree about one material.
+/// A thin reading of [`stalker_scene::DrawClass`], kept here so the call sites
+/// that only hold a raw mode do not each re-derive it.
+/// [`crate::frame::TransparencyOrder`] asks it which draws are sorted;
+/// [`BlendPipelines::new`] asks the same classifier which pipelines write
+/// depth.
 pub fn is_blended(blending_mode: i8) -> bool {
-    blending_mode != 0
+    stalker_scene::DrawClass::from_blending_mode(blending_mode).sorts_back_to_front()
 }
 
 /// The two bind group layouts the shader declares, plus the pipeline layout
@@ -197,10 +203,19 @@ impl Jsr184Layouts {
 
 /// One pipeline per JSR-184 blending mode, all sharing a `cull_mode`.
 ///
-/// `opaque` is the only member that writes depth; see the module docs for why
-/// the blended members test depth without writing it.
+/// `opaque` and `alpha_cutout` write depth; the rest test depth without
+/// writing it. See the module docs, and [`stalker_scene::DrawClass`] for the
+/// evidence that makes `alpha_cutout` a faithful reading of
+/// `CompositingMode.ALPHA` rather than a convenience.
 pub struct BlendPipelines {
     pub opaque: wgpu::RenderPipeline,
+    /// `CompositingMode.ALPHA` over the recovered binary-alpha textures: the
+    /// blend equation is retained -- at the alpha 1 every surviving fragment
+    /// carries it evaluates to the source exactly -- while the depth write
+    /// makes the draw order irrelevant.
+    pub alpha_cutout: wgpu::RenderPipeline,
+    /// The same equation without the depth write, for an unrecovered mode that
+    /// falls back to alpha compositing.
     pub alpha: wgpu::RenderPipeline,
     pub additive: wgpu::RenderPipeline,
     pub alpha_additive: wgpu::RenderPipeline,
@@ -257,19 +272,21 @@ impl BlendPipelines {
             },
             alpha: wgpu::BlendComponent::OVER,
         };
-        let blended = |blend: wgpu::BlendState| {
+        let build = |blend: Option<wgpu::BlendState>, class: DrawClass| {
             create_pipeline(
                 device,
                 layout,
                 shader,
                 format,
                 cull_mode,
-                Some(blend),
+                Composite { blend, class },
                 label,
             )
         };
+        let blended = |blend: wgpu::BlendState| build(Some(blend), DrawClass::Blended);
         Self {
-            opaque: create_pipeline(device, layout, shader, format, cull_mode, None, label),
+            opaque: build(None, DrawClass::Opaque),
+            alpha_cutout: build(Some(wgpu::BlendState::ALPHA_BLENDING), DrawClass::Cutout),
             alpha: blended(wgpu::BlendState::ALPHA_BLENDING),
             additive: blended(additive),
             alpha_additive: blended(alpha_additive),
@@ -280,16 +297,23 @@ impl BlendPipelines {
 
     /// Selects the pipeline for a recovered SceneV1 blending mode.
     ///
-    /// The raw values are the ones the corpus actually contains; anything else
-    /// falls back to alpha, matching the museum's shipped behavior.
+    /// The class decides the depth write and the inner arm only picks the blend
+    /// equation, so a pipeline's depth write cannot drift from the sort
+    /// position [`crate::frame::TransparencyOrder`] derives from the same
+    /// classifier. The inner values are the ones the corpus actually contains;
+    /// an unrecovered mode falls back to alpha compositing, which is the
+    /// conservative reading its `Blended` class already asked for.
     pub fn for_mode(&self, mode: i8) -> &wgpu::RenderPipeline {
-        match mode {
-            0 => &self.opaque,
-            2 => &self.half,
-            4 => &self.additive,
-            6 => &self.subtract,
-            65 => &self.alpha_additive,
-            _ => &self.alpha,
+        match DrawClass::from_blending_mode(mode) {
+            DrawClass::Opaque => &self.opaque,
+            DrawClass::Cutout => &self.alpha_cutout,
+            DrawClass::Blended => match mode {
+                2 => &self.half,
+                4 => &self.additive,
+                6 => &self.subtract,
+                65 => &self.alpha_additive,
+                _ => &self.alpha,
+            },
         }
     }
 }
@@ -355,17 +379,28 @@ impl Jsr184Pipelines {
     }
 }
 
+/// How one pipeline composites, and whether that composition occludes.
+///
+/// The two travel together because they are no longer the same question and
+/// must not be answered separately: [`DrawClass::Cutout`] keeps a blend
+/// equation *and* writes depth, having discarded every fragment that would have
+/// made the write wrong. `BlendPipelines::new` is the only place either is
+/// chosen.
+#[derive(Clone, Copy)]
+struct Composite {
+    blend: Option<wgpu::BlendState>,
+    class: DrawClass,
+}
+
 /// Builds one pipeline. Every field here is shared by both culling variants
-/// except `cull_mode` and `blend` -- and the depth-write rule, which is derived
-/// from `blend` rather than passed in so no pipeline can be handed a blend
-/// equation and a depth write at the same time.
+/// except `cull_mode` and the [`Composite`] pair.
 fn create_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
     format: wgpu::TextureFormat,
     cull_mode: Option<wgpu::Face>,
-    blend: Option<wgpu::BlendState>,
+    composite: Composite,
     label: &str,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -382,7 +417,7 @@ fn create_pipeline(
             entry_point: Some("fragment_main"),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
-                blend,
+                blend: composite.blend,
                 write_mask: wgpu::ColorWrites::ALL,
             })],
             compilation_options: Default::default(),
@@ -394,10 +429,9 @@ fn create_pipeline(
         },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
-            // Only the unblended pipeline writes depth. Depth *testing* stays
-            // on for every pipeline: a blended surface still hides behind
-            // opaque geometry, it just stops occluding.
-            depth_write_enabled: blend.is_none(),
+            // Depth *testing* stays on for every pipeline: a blended surface
+            // still hides behind opaque geometry, it just stops occluding.
+            depth_write_enabled: composite.class.writes_depth(),
             depth_compare: wgpu::CompareFunction::Less,
             stencil: wgpu::StencilState::default(),
             bias: Default::default(),
@@ -519,18 +553,40 @@ mod tests {
         assert_eq!(HALF_BLEND_CONSTANT.a, 1.0);
     }
 
-    /// Mode 0 replaces; everything else the corpus ships composites. Getting
-    /// this wrong in either direction is a visible defect: a blended mode
-    /// misread as opaque writes depth and erases what is behind it, and an
-    /// opaque mode misread as blended stops occluding anything.
+    /// Mode 0 replaces and mode 64 cuts out; the rest composite in an
+    /// order-dependent way and must be sorted. Getting this wrong in either
+    /// direction is a visible defect: a compositing mode misread as an
+    /// occluder writes depth and erases what is behind it, and an occluder
+    /// misread as compositing stops occluding anything.
     #[test]
-    fn only_the_replace_mode_counts_as_unblended() {
+    fn only_the_order_dependent_modes_are_sorted() {
         assert!(!is_blended(0));
-        // Mascot vendor codes, then the raw JSR-184 constants. 68 (`REPLACE`)
-        // is normalised to 0 by the converters and never reaches this far, so
-        // it is deliberately absent.
-        for mode in [2i8, 4, 6, 64, 65] {
+        assert!(
+            !is_blended(stalker_scene::JSR184_ALPHA_BLENDING_MODE),
+            "an alpha cutout writes depth, so its order stops mattering"
+        );
+        // Mascot vendor codes, then the raw JSR-184 constant 65. 68
+        // (`REPLACE`) is normalised to 0 by the converters and never reaches
+        // this far, so it is deliberately absent.
+        for mode in [2i8, 4, 6, 65] {
             assert!(is_blended(mode), "mode {mode} composites");
+        }
+    }
+
+    /// Every `i8` selects a pipeline whose depth write matches the class the
+    /// sort order is derived from. `for_mode` matches on the class first so
+    /// this holds structurally, and this pins it against a future edit that
+    /// flattens the match back into one level.
+    #[test]
+    fn no_mode_is_both_sorted_and_a_depth_writer() {
+        for mode in i8::MIN..=i8::MAX {
+            let class = DrawClass::from_blending_mode(mode);
+            assert_eq!(
+                class.writes_depth(),
+                !class.sorts_back_to_front(),
+                "mode {mode} cannot both stamp depth and need sorting"
+            );
+            assert_eq!(is_blended(mode), class.sorts_back_to_front());
         }
     }
 

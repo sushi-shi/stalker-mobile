@@ -13,6 +13,11 @@ const resource = "4ba85caf5d17b4fec48070fc18d19073ec8bcf13f4e3f3fa9ff2c471f7e070
 const uazK750 = "0584ffd3b272773097d240d20c86ee32de1ed3be4e3aa441105e8998690ad62d";
 const uazK500 = "9d5e3311a633848651199ee77671d64e2a09505522545d1243a6acc86471be7b";
 const twoRoomLevel = "b0ad2a3f56dc9c62d8491716822784e10b1f80181473b3b7e3a5100915fdf7b3";
+// The M3G `l0` under the N70 object set: the lineage whose
+// `ForestDecors.m3g` foliage declares `CompositingMode.ALPHA`. The Mascot
+// `l0` above has none, so it cannot see that failure class at all.
+const m3gLevel = "dfd5a5dc87b5e89e6e6edf95cfc63928e34d066bb78a9d9f1a2ca1a92e5b44c9";
+const m3gLevelSet = "set-6";
 const viewport = { width: 1280, height: 800 };
 const poses = [
   { name: "room-z1-default", yawOffset: 0, pitch: 0.25 },
@@ -492,6 +497,7 @@ async function main() {
       );
       if (failure) failures.push(`${failure}; captured ${levelActualPath}`);
     }
+
     await webdriver("POST", `${session}/actions`, { actions: [{
       type: "pointer",
       id: "fly-mouse",
@@ -710,6 +716,67 @@ async function main() {
       || !deepLinkPositionMatches
       || !deepLinkYawMatches
     ) throw new Error(`deep-linked portal camera is incorrect: ${JSON.stringify(deepLinkedRoom)}`);
+
+    // The museum-only vantage a visitor reported the foliage depth defect
+    // from: outside the `l0s0` tree ring, at canopy height, looking back
+    // across it towards the recovered player start.
+    //
+    // It is a *different level payload* from every pose above, and
+    // deliberately so. `twoRoomLevel` is the Mascot `l0`, whose foliage is
+    // vendor-coded and never declares `CompositingMode.ALPHA`; the
+    // `ForestDecors.m3g` curtains the report is about live in the M3G `l0`,
+    // under the N70 object set. That is exactly why none of the existing
+    // goldens moved by a single pixel when the cutout rule landed, and why
+    // this one had to be added rather than assumed covered.
+    //
+    // The pose is the recovered cluster's own geometry -- centre
+    // (0.005, 13.07, 0), radius 94.7 -- with the eye 1.2 radii beyond it on
+    // the far side from the player start, so it is reproducible from the
+    // content rather than hand-flown.
+    await webdriver("POST", `${session}/url`, {
+      url: `http://127.0.0.1:${staticPort}/museum/${m3gLevel}/?objects=${m3gLevelSet}&scope=section&test=1`,
+    });
+    await waitFor(async () => webdriver("POST", `${session}/execute/sync`, {
+      script: "const stage=document.querySelector('[data-level-scene-stage]'),loading=document.querySelector('[data-level-loading]'); if(loading?.textContent?.startsWith('viewer error:'))throw new Error(loading.textContent); return stage?.dataset.viewerReady==='true'&&!!window.__stalkerLevelViewer;",
+      args: [],
+    }), "M3G l0 viewer did not initialize", 60_000);
+    const behindTreesCanvas = await webdriver("POST", `${session}/element`, {
+      using: "css selector",
+      value: "[data-level-scene-stage] canvas",
+    });
+    const behindTreesCanvasId = behindTreesCanvas["element-6066-11e4-a52e-4f735466cecf"];
+    const behindTreesState = await webdriver("POST", `${session}/execute/sync`, {
+      script: "const viewer=window.__stalkerLevelViewer; viewer.set_animation_playing(false); viewer.set_animation_time_ms(0); viewer.set_show_back_faces(true); const state=JSON.parse(viewer.camera_state_json()); state.mode='fly'; state.position=[66.10925,13.074249,-92.456894]; state.yaw=2.5208864; state.pitch=0; viewer.set_camera_state_json(JSON.stringify(state)); document.querySelectorAll('.viewer-toolbar,.fly-hint').forEach((node)=>node.style.visibility='hidden'); return JSON.parse(viewer.camera_state_json());",
+      args: [],
+    });
+    if (
+      Math.abs(behindTreesState.position[0] - 66.10925) >= 1e-3
+      || Math.abs(behindTreesState.yaw - 2.5208864) >= 1e-5
+    ) throw new Error(`the behind-the-trees pose was not accepted: ${JSON.stringify(behindTreesState)}`);
+    await webdriver("POST", `${session}/execute/async`, {
+      script: "const done=arguments[0]; requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(done)));",
+      args: [],
+    });
+    const behindTreesPng = await webdriver("GET", `${session}/element/${behindTreesCanvasId}/screenshot`);
+    const behindTreesName = "level-l0-behind-the-trees";
+    const behindTreesActualPath = join(actualRoot, `${behindTreesName}.png`);
+    const behindTreesBaselinePath = join(baselineRoot, `${behindTreesName}.png`);
+    await writeFile(behindTreesActualPath, Buffer.from(behindTreesPng, "base64"));
+    if (update) {
+      await mkdir(dirname(behindTreesBaselinePath), { recursive: true });
+      await writeFile(behindTreesBaselinePath, Buffer.from(behindTreesPng, "base64"));
+    } else if (!(await stat(behindTreesBaselinePath).catch(() => null))) {
+      failures.push(`${behindTreesName}: missing baseline (run with --update)`);
+    } else {
+      const failure = compareGolden(
+        behindTreesName,
+        behindTreesBaselinePath,
+        behindTreesActualPath,
+        join(actualRoot, `${behindTreesName}.diff.png`),
+      );
+      if (failure) failures.push(`${failure}; captured ${behindTreesActualPath}`);
+    }
+
     if (update) {
       await writeFile(join(baselineRoot, "manifest.json"), `${JSON.stringify({
         resource,
@@ -723,11 +790,11 @@ async function main() {
         maximum_differing_pixels: MAXIMUM_DIFFERING_PIXELS,
         poses,
       }, null, 2)}\n`);
-      console.log(`updated ${poses.length + 1} Firefox/WebGL2 goldens in ${baselineRoot}`);
+      console.log(`updated ${poses.length + 2} Firefox/WebGL2 goldens in ${baselineRoot}`);
     } else if (failures.length) {
       throw new Error(`Firefox/WebGL2 golden mismatch:\n${failures.join("\n")}\nactual images: ${actualRoot}`);
     } else {
-      console.log(`matched ${poses.length} Firefox/WebGL2 multi-angle goldens for Room1_00.z1 and the l0 player start`);
+      console.log(`matched ${poses.length} Firefox/WebGL2 multi-angle goldens for Room1_00.z1, the l0 player start, and the l0s0 view from behind the trees`);
     }
   } finally {
     if (sessionId) await webdriver("DELETE", `${driverBase}/session/${sessionId}`).catch(() => {});

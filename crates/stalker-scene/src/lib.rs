@@ -300,6 +300,134 @@ impl Material {
     pub fn is_sky(&self) -> bool {
         self.alpha_threshold == 0.0 && self.emissive_color == [1.0; 3]
     }
+
+    /// How this material takes part in the depth buffer and the draw order.
+    ///
+    /// Derived from the recovered blending mode alone; see [`DrawClass`].
+    pub fn draw_class(&self) -> DrawClass {
+        DrawClass::from_blending_mode(self.blending_mode)
+    }
+
+    /// The alpha cutoff a renderer must actually apply.
+    ///
+    /// This is the recovered [`Material::alpha_threshold`] everywhere except
+    /// the [`DrawClass::Cutout`] class, where it is raised to
+    /// [`CUTOUT_ALPHA_CUTOFF`] so a fully transparent texel is *discarded*
+    /// rather than blended. A cutout writes depth, so a texel that is not
+    /// discarded stamps depth; the raise is what makes the depth write and the
+    /// colour agree. `ForestDecors.m3g` declares alpha threshold zero, so
+    /// without this its transparent texels would keep the very depth values
+    /// that turning depth writes off was meant to avoid.
+    ///
+    /// SceneV1's own material record is untouched: this is a derived render
+    /// state, like [`Material::is_sky`], and both rasterisers read it from
+    /// here so they cannot disagree about which texels survive.
+    pub fn effective_alpha_threshold(&self) -> f32 {
+        let recovered = self.alpha_threshold.clamp(0.0, 1.0);
+        match self.draw_class() {
+            DrawClass::Cutout => recovered.max(CUTOUT_ALPHA_CUTOFF),
+            DrawClass::Opaque | DrawClass::Blended => recovered,
+        }
+    }
+}
+
+/// The raw JSR-184 `CompositingMode.ALPHA` constant, as SceneV1 stores it.
+///
+/// SceneV1's `blending_mode` is two overlapping vocabularies: small values are
+/// Mascot vendor codes (0 replace, 2 average, 4 add, 6 subtract) and 64..=67
+/// are raw JSR-184 constants, of which 68 (`REPLACE`) is normalised to 0.
+pub const JSR184_ALPHA_BLENDING_MODE: i8 = 64;
+
+/// The smallest alpha a [`DrawClass::Cutout`] fragment may keep: one 8-bit
+/// UNORM step.
+///
+/// Any cutoff in `(0, 1/255]` discards exactly the fully transparent texels of
+/// an 8-bit texture and keeps every other one. One step is the largest such
+/// value, which keeps it clear of the half-step sampling tolerance both
+/// rasterisers apply.
+pub const CUTOUT_ALPHA_CUTOFF: f32 = 1.0 / 255.0;
+
+/// How a recovered material takes part in the depth buffer and the frame's
+/// draw order.
+///
+/// # Why `ALPHA` is a cutout rather than a blend
+///
+/// A blended surface must not write depth: its *transparent* texels would
+/// stamp a near depth value and reject whatever is drawn behind them. But a
+/// surface that does not write depth is left to a draw order, and no order can
+/// be right for `ForestDecors.m3g`. One draw call is a whole tree curtain, and
+/// a curtain is not at one distance: seen from behind the foliage of `l0`
+/// section 0, its vertices run from 56 to 181 units from the eye while the
+/// tree billboards it surrounds sit between 100 and 122. A per-draw sort has
+/// one number for that curtain, its 108-unit centroid, so it puts the whole
+/// sheet either in front of those billboards or behind them -- and inside a
+/// draw nothing is sorted at all. That is why the furthest trees drew over the
+/// nearest ones.
+///
+/// Both artifacts disappear if the transparent texels are *discarded* instead
+/// of blended, because then the draw is an ordinary opaque draw with a hole in
+/// it and per-pixel depth decides everything. That substitution is exact only
+/// when the surviving fragments are all fully opaque, since `ALPHA` composites
+/// `src*a + dst*(1-a)`, which equals `src` exactly at `a = 1` and contributes
+/// nothing at all at `a = 0`.
+///
+/// The corpus makes that condition a measured fact rather than an assumption.
+/// Two sources produce `ALPHA` materials: `ForestDecors.m3g`'s four foliage
+/// materials, which bind `texforest1.png`, and the `Sprite3D` materials
+/// `Scene::push_m3g_scaled_sprite` builds for placements whose recovered
+/// `render_mode` is 64, which bind `textree1.png`..`textree3.png`. Every one of
+/// those textures, in every build that ships it, has an alpha channel taking
+/// exactly the two values 0 and 255 with no partial texel anywhere, diffuse
+/// alpha 1, and vertex alpha 1.
+/// `crates/stalker-render/tests/cutout_alpha.rs` re-measures all of that from
+/// the archive and fails if any build ever ships a partial-alpha texture on an
+/// `ALPHA` material, so the assumption is re-examined rather than silently
+/// mis-rendered.
+///
+/// The other blended modes stay blends. `ALPHA_ADD` (65) and the Mascot vendor
+/// add (4) are additive, and an additive glow must not occlude -- `dst + src`
+/// is order-independent anyway, so it needs no depth write. The Mascot average
+/// (2) and subtract (6) never reduce to the source at any alpha. Mascot's own
+/// alpha-tested cutouts are already mode 0 and already write depth; this rule
+/// does not touch that lineage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DrawClass {
+    /// Replaces what is behind it. Writes depth, drawn in recovered order.
+    Opaque,
+    /// Keeps only fully opaque fragments and discards the rest. Writes depth,
+    /// drawn in recovered order.
+    Cutout,
+    /// Composites with what is behind it. Tests depth without writing it, and
+    /// draws back to front after every occluder.
+    Blended,
+}
+
+impl DrawClass {
+    /// Classifies a recovered SceneV1 blending mode.
+    ///
+    /// This is the single owner of the split. The depth-write rule, the draw
+    /// order, and the alpha cutoff are all derived from it, so no two of them
+    /// can disagree about one material. An unrecovered mode stays `Blended`,
+    /// the conservative answer: it composites and never occludes.
+    pub fn from_blending_mode(blending_mode: i8) -> Self {
+        match blending_mode {
+            0 => Self::Opaque,
+            JSR184_ALPHA_BLENDING_MODE => Self::Cutout,
+            _ => Self::Blended,
+        }
+    }
+
+    /// Whether a draw of this class stamps the depth buffer, and therefore
+    /// occludes what is drawn after it.
+    pub fn writes_depth(self) -> bool {
+        !matches!(self, Self::Blended)
+    }
+
+    /// Whether a draw of this class must be sorted back to front against the
+    /// other draws of its class. Only order-dependent compositing needs it.
+    pub fn sorts_back_to_front(self) -> bool {
+        matches!(self, Self::Blended)
+    }
 }
 
 /// Identifies a placed sky model by its recovered registry/archive name.
@@ -3366,6 +3494,101 @@ pub fn from_m3g(data: &[u8]) -> Result<Scene, SceneError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn material(blending_mode: i8, alpha_threshold: f32) -> Material {
+        Material {
+            name: "test".into(),
+            texture: Some("texforest1.png".into()),
+            diffuse_color: [1.0; 4],
+            ambient_color: [1.0; 3],
+            emissive_color: [0.0; 3],
+            unlit: false,
+            linear_filtering: false,
+            alpha_threshold,
+            blending_mode,
+            render_flag: 160,
+            cull_back_faces: None,
+            two_sided_lighting: None,
+            use_texture_alpha: true,
+        }
+    }
+
+    /// `REPLACE` occludes, `ALPHA` becomes a cutout that also occludes, and
+    /// every other recovered mode composites. An unrecovered mode composites
+    /// too, which is the conservative answer: it never stamps depth.
+    #[test]
+    fn the_draw_class_splits_the_recovered_blending_modes() {
+        assert_eq!(DrawClass::from_blending_mode(0), DrawClass::Opaque);
+        assert_eq!(
+            DrawClass::from_blending_mode(JSR184_ALPHA_BLENDING_MODE),
+            DrawClass::Cutout
+        );
+        // Mascot average/add/subtract and JSR-184 `ALPHA_ADD`.
+        for mode in [2i8, 4, 6, 65] {
+            assert_eq!(
+                DrawClass::from_blending_mode(mode),
+                DrawClass::Blended,
+                "mode {mode}"
+            );
+        }
+        for mode in [1i8, 3, 66, 67, -1, i8::MIN, i8::MAX] {
+            assert_eq!(
+                DrawClass::from_blending_mode(mode),
+                DrawClass::Blended,
+                "unrecovered mode {mode} must not become an occluder"
+            );
+        }
+    }
+
+    /// Depth writing and back-to-front sorting are the two halves of one
+    /// choice: exactly the draws that do not stamp depth need an order.
+    #[test]
+    fn depth_writing_and_sorting_are_complementary() {
+        for class in [DrawClass::Opaque, DrawClass::Cutout, DrawClass::Blended] {
+            assert_eq!(class.writes_depth(), !class.sorts_back_to_front());
+        }
+    }
+
+    /// The cutout's cutoff has to *discard* something. `ForestDecors.m3g`
+    /// declares alpha threshold zero, which discards nothing, so a depth write
+    /// on the recovered threshold would stamp depth from a transparent texel --
+    /// exactly the defect the depth write was originally turned off to avoid.
+    #[test]
+    fn the_cutout_cutoff_discards_fully_transparent_texels_and_nothing_else() {
+        let cutout = material(JSR184_ALPHA_BLENDING_MODE, 0.0);
+        assert_eq!(cutout.draw_class(), DrawClass::Cutout);
+        assert_eq!(cutout.effective_alpha_threshold(), CUTOUT_ALPHA_CUTOFF);
+        // Strictly above the recovered zero, which is what makes the discard
+        // happen at all.
+        assert!(cutout.effective_alpha_threshold() > cutout.alpha_threshold);
+        // One 8-bit step: alpha 1/255 is the smallest value a decoded texture
+        // can carry above zero, and it survives.
+        assert_eq!(CUTOUT_ALPHA_CUTOFF, 1.0 / 255.0);
+        // The recovered SceneV1 record is not rewritten.
+        assert_eq!(cutout.alpha_threshold, 0.0);
+    }
+
+    /// A cutout that already discards more keeps its own threshold, and no
+    /// other class is touched at all.
+    #[test]
+    fn the_effective_cutoff_only_ever_rises_and_only_for_cutouts() {
+        assert_eq!(
+            material(JSR184_ALPHA_BLENDING_MODE, 0.5).effective_alpha_threshold(),
+            0.5
+        );
+        for mode in [0i8, 2, 4, 6, 65] {
+            for threshold in [0.0, 0.5, 1.0] {
+                assert_eq!(
+                    material(mode, threshold).effective_alpha_threshold(),
+                    threshold,
+                    "mode {mode} threshold {threshold}"
+                );
+            }
+        }
+        // Out-of-range thresholds still clamp into the shader's domain.
+        assert_eq!(material(0, 1.5).effective_alpha_threshold(), 1.0);
+        assert_eq!(material(0, -1.0).effective_alpha_threshold(), 0.0);
+    }
 
     /// Pins the recovered Mascot lighting constants and, with them, the two
     /// facts that make the whole model: the constructor's ambient is dead, and

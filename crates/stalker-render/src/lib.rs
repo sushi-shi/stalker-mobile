@@ -705,7 +705,14 @@ pub fn render(
                         1.0
                     };
                     let alpha = texture_alpha * vertex_color.w * material.diffuse_color[3];
-                    if !coverage::alpha_passes(alpha, material.alpha_threshold.clamp(0.0, 1.0)) {
+                    // The *effective* cutoff, shared with `stalker-gpu`'s
+                    // material uniform: this rasteriser writes depth for every
+                    // fragment it keeps, so a `CompositingMode.ALPHA` cutout's
+                    // transparent texels have to be discarded rather than
+                    // composited -- blending them was already a no-op on the
+                    // colour, but the depth they stamped hid whatever was
+                    // behind the branches.
+                    if !coverage::alpha_passes(alpha, material.effective_alpha_threshold()) {
                         continue;
                     }
                     let source = [
