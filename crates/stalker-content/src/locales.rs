@@ -27,13 +27,18 @@ pub struct LocaleSource {
 /// Every catalog compiled into the crate, in language-tag order.
 ///
 /// `ru` is the recovered Russian text of the Nokia N70 build and is therefore
-/// the reference the other catalogs translate; `be` and `uk` are machine
+/// the reference the other catalogs translate; `be`, `pl` and `uk` are machine
 /// translations of it awaiting review.
-pub const LOCALE_SOURCES: [LocaleSource; 3] = [
+pub const LOCALE_SOURCES: [LocaleSource; 4] = [
     LocaleSource {
         locale: "be",
         state: CatalogState::Draft,
         source: include_str!("../locales/be.ftl"),
+    },
+    LocaleSource {
+        locale: "pl",
+        state: CatalogState::Draft,
+        source: include_str!("../locales/pl.ftl"),
     },
     LocaleSource {
         locale: "ru",
@@ -59,6 +64,85 @@ pub fn n70_locale_catalogs() -> Result<LocalizationSet, LocalizationError> {
         catalogs.insert(locale_catalog(source)?)?;
     }
     Ok(catalogs)
+}
+
+// ---------------------------------------------------------------------------
+// The languages that survive as recovered text.
+// ---------------------------------------------------------------------------
+
+/// One language the original actually shipped, and where the play bundle
+/// keeps its recovered text.
+///
+/// The original had no runtime language switch: a build was one language,
+/// because text lives in the `d` pack as glyph indices into that build's own
+/// bitmap font. Three languages survive with a complete 395-slot table, and
+/// `java/reconstruction/content/localization.toml` records which build each
+/// was read from. The modern runtime restores the choice by swapping the
+/// text table and font faces of the running `ChromePack` for another
+/// recovered pack's, which is why a locale carries its [`GlyphPage`]: the
+/// pages disagree cell for cell, so text and font must move together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecoveredLocale {
+    /// BCP-47 language tag, matching the catalog in `locales/`.
+    pub tag: &'static str,
+    /// Archive member holding this locale's `d` pack in the play bundle.
+    ///
+    /// The bundle is built from the Russian N70 archive, so Russian is the
+    /// root `d` the sprite and composite tables also come from; the other two
+    /// ride alongside under `locales/`. `stalker-play-export` asserts this.
+    pub data_pack: &'static str,
+    /// The code page of that pack's font atlas.
+    pub page: stalker_formats::text::GlyphPage,
+    /// The two-letter code the settings row draws. It is deliberately ASCII:
+    /// the row is painted in whichever font is currently loaded, and no
+    /// recovered atlas can spell every endonym.
+    pub code: &'static str,
+    /// The archive the pack was read from, for provenance in exporters and
+    /// diagnostics.
+    pub source_archive: &'static str,
+}
+
+/// Every recovered language, in the order the settings row cycles them.
+///
+/// Russian first: it is the canonical baseline the bundle is built from, so
+/// it is also what a fresh profile starts in.
+pub const RECOVERED_LOCALES: [RecoveredLocale; 3] = [
+    RecoveredLocale {
+        tag: "ru",
+        data_pack: "d",
+        page: stalker_formats::text::GlyphPage::Russian,
+        code: "RU",
+        source_archive: "nokia-n70_ru.jar",
+    },
+    RecoveredLocale {
+        tag: "en",
+        data_pack: "locales/en/d",
+        page: stalker_formats::text::GlyphPage::English,
+        code: "EN",
+        source_archive: "nokia-6630_en.jar",
+    },
+    RecoveredLocale {
+        tag: "cz",
+        data_pack: "locales/cz/d",
+        page: stalker_formats::text::GlyphPage::Czech,
+        code: "CZ",
+        source_archive: "nokia-n70_cz.jar",
+    },
+];
+
+/// The recovered locale with this tag.
+pub fn recovered_locale(tag: &str) -> Option<&'static RecoveredLocale> {
+    RECOVERED_LOCALES.iter().find(|locale| locale.tag == tag)
+}
+
+/// The recovered locale after `tag`, wrapping round. Used by the settings
+/// row, which cycles rather than opening a list.
+pub fn next_recovered_locale(tag: &str) -> &'static RecoveredLocale {
+    let index = RECOVERED_LOCALES
+        .iter()
+        .position(|locale| locale.tag == tag)
+        .unwrap_or(0);
+    &RECOVERED_LOCALES[(index + 1) % RECOVERED_LOCALES.len()]
 }
 
 #[cfg(test)]
@@ -152,32 +236,13 @@ mod tests {
         }
     }
 
-    /// Glyphs 78-117 of the recovered N70 atlas, in index order: the Cyrillic
-    /// letters with no Latin-shaped homoglyph in the shared basic page. The
-    /// asymmetry is real - uppercase `П` needs its own glyph while lowercase
-    /// `п` reuses Latin `n`, and lowercase `т` needs its own while uppercase
-    /// `Т` reuses Latin `T`.
-    const N70_CYRILLIC_PAGE: &str = "БГДЁЖЗИЙЛПФЦЧЩЪЫЬЭЮЯбгдёжзийлтфцчщъыьэюя";
-
-    /// The Cyrillic readings of the Latin-shaped glyphs in the basic page: the
-    /// Russian build spells these letters with the very same atlas cells the
-    /// English build uses for Latin, which is why the two builds ship a
-    /// byte-identical font.
-    const N70_CYRILLIC_HOMOGLYPHS: &str = "АВЕКМНОРСТУХШавекмнопрсухш";
-
-    /// Every character the recovered Russian atlas can draw.
-    ///
-    /// Glyphs 0-77 come from the shared basic page owned by `stalker-formats`;
-    /// digits `0` and `5` have no cells of their own and borrow the `o` and `s`
-    /// shapes, which is why they are added here rather than living in that
-    /// table.
-    fn n70_font_characters() -> BTreeSet<char> {
-        stalker_formats::text::BASIC_GLYPHS
-            .iter()
-            .map(|byte| char::from(*byte))
-            .chain(N70_CYRILLIC_PAGE.chars())
-            .chain(N70_CYRILLIC_HOMOGLYPHS.chars())
-            .chain(['0', '5', ' ', '\n'])
+    /// Every character a recovered atlas can draw, straight off the code page
+    /// `stalker-formats` owns. Space and newline are the two text-table
+    /// sentinels rather than atlas cells.
+    fn font_characters(page: stalker_formats::text::GlyphPage) -> BTreeSet<char> {
+        page.readings()
+            .map(|(_, character)| character)
+            .chain([' ', '\n'])
             .collect()
     }
 
@@ -210,17 +275,28 @@ mod tests {
     ///     both are composites the format cannot express - the atlas stores flat
     ///     rectangles. `Є`/`є` and `Ґ`/`ґ` are new shapes outright.
     ///
-    /// Neither draft renders today with the original font. Counts as of this
+    /// Polish is the widest gap and the only one a second recovered atlas
+    /// narrows. The Czech build's page draws `ó`/`Ó` - the one accent the two
+    /// alphabets share - and nothing else Polish needs: `ą ę` are ogonek
+    /// letters, `ł` is a stroked `l`, and `ć ń ś ź` are acute-accented
+    /// consonants no recovered atlas carries, while `ż` is a dot above rather
+    /// than the Czech caron of `ž`. Eight letters therefore need artwork under
+    /// either page.
+    ///
+    /// No draft renders today with the original font. Counts as of this
     /// commit: Belarusian needs `і` 767 times, `ў` 330, `І` 42, `Ў` 2;
-    /// Ukrainian needs `і` 1045, `є` 129, `ї` 70, `І` 41, `ґ` 2, `Ї` 1.
-    /// The Czech atlas is Latin-only and adds nothing usable here; it carries
-    /// the same `i`/`I` bars the Russian one already has.
+    /// Ukrainian needs `і` 1045, `є` 129, `ї` 70, `І` 41, `ґ` 2, `Ї` 1;
+    /// Polish needs 1,556 accented letters over the 395 slots - `ł` 347,
+    /// `ę` 304, `ż` 187, `ó` 182, `ś` 176, `ą` 157, `ć` 139, `ź` 33, `ń` 13,
+    /// `Ż` 7, and `Ą Ł Ś` 3 each, `Ó Ź` once each - of which the Czech page
+    /// covers the 183 `ó`/`Ó`.
     #[test]
     fn draft_locales_report_the_characters_the_n70_font_cannot_draw() {
+        use stalker_formats::text::GlyphPage;
         let registry = n70_localization_registry();
-        let font = n70_font_characters();
         let catalogs = catalogs();
-        let uncovered = |locale: &str| -> Vec<char> {
+        let uncovered = |locale: &str, page: GlyphPage| -> Vec<char> {
+            let font = font_characters(page);
             let catalog = &catalogs
                 .iter()
                 .find(|(source, _)| source.locale == locale)
@@ -232,10 +308,83 @@ mod tests {
                 .collect()
         };
         assert!(
-            uncovered("ru").is_empty(),
+            uncovered("ru", GlyphPage::Russian).is_empty(),
             "the baseline is what the font draws"
         );
-        assert_eq!(uncovered("be"), ['І', 'Ў', 'і', 'ў']);
-        assert_eq!(uncovered("uk"), ['І', 'Ї', 'є', 'і', 'ї', 'ґ']);
+        assert_eq!(uncovered("be", GlyphPage::Russian), ['І', 'Ў', 'і', 'ў']);
+        assert_eq!(
+            uncovered("uk", GlyphPage::Russian),
+            ['І', 'Ї', 'є', 'і', 'ї', 'ґ']
+        );
+        // Polish is the one draft whose gap a second recovered atlas narrows,
+        // and only by one letter in each case: `ó`/`Ó` are the sole accents
+        // the Polish and Czech alphabets share.
+        assert_eq!(
+            uncovered("pl", GlyphPage::Russian),
+            [
+                'Ó', 'ó', 'Ą', 'ą', 'ć', 'ę', 'Ł', 'ł', 'ń', 'Ś', 'ś', 'Ź', 'ź', 'Ż', 'ż'
+            ]
+        );
+        assert_eq!(
+            uncovered("pl", GlyphPage::Czech),
+            ['Ą', 'ą', 'ć', 'ę', 'Ł', 'ł', 'ń', 'Ś', 'ś', 'Ź', 'ź', 'Ż', 'ż']
+        );
+        // English is the one release-shaped language a recovered atlas draws
+        // outright, which is why the selector can offer it without artwork.
+        assert!(GlyphPage::English.uncovered("Save the game").is_empty());
+    }
+
+    /// The reviewed Russian catalog, re-encoded into the shipped glyph runs.
+    ///
+    /// `ru.ftl` is the decoded reading of the N70 text table, so encoding it
+    /// back through `GlyphPage::Russian` has to reproduce the archive's bytes
+    /// slot for slot. This is the gate on the *Cyrillic* half of the page:
+    /// decoding reports the Latin primary of a shared cell, so nothing else
+    /// notices if two homoglyph readings swap places, while this fails the
+    /// moment `К` and `М` (or any other pair) address the wrong cell.
+    #[test]
+    fn the_reviewed_russian_catalog_re_encodes_to_the_shipped_glyphs() {
+        use stalker_formats::text::GlyphPage;
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../_originals/nokia-n70_ru.jar");
+        let Ok(bytes) = std::fs::read(&path) else {
+            return; // original archives are intentionally not distributed
+        };
+        let content = crate::ContentDatabase::import_jar(&bytes).expect("the N70 archive imports");
+        let pack = stalker_formats::data_pack::parse(
+            content.asset("d").expect("the archive ships `d`").bytes(),
+        )
+        .expect("the data pack parses");
+
+        let registry = n70_localization_registry();
+        let catalog = locale_catalog(
+            LOCALE_SOURCES
+                .iter()
+                .find(|source| source.locale == "ru")
+                .expect("the Russian catalog"),
+        )
+        .expect("the Russian catalog parses");
+
+        let mut checked = 0;
+        for (key, _) in registry.iter() {
+            let slot = crate::localization::legacy_slot(key).expect("ledger keys carry a slot");
+            // `format` is the Fluent path, not the raw source: it resolves the
+            // catalog's string literals and applies Fluent's own block-value
+            // rules (the leading newline and the common indent of a multi-line
+            // message are structure, not text).
+            let text = catalog
+                .format(key, &std::collections::BTreeMap::new())
+                .unwrap_or_else(|error| panic!("slot {slot}: {error}"));
+            let encoded = GlyphPage::Russian
+                .encode(&text)
+                .unwrap_or_else(|character| panic!("slot {slot}: {character:?} has no cell"));
+            assert_eq!(
+                encoded,
+                pack.text.entry(slot).expect("slot present"),
+                "slot {slot} ({text:?}) does not re-encode to the shipped run"
+            );
+            checked += 1;
+        }
+        assert_eq!(checked, registry.len());
     }
 }

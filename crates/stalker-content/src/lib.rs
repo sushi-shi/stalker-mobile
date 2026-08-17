@@ -25,11 +25,14 @@ pub use import::{
     AssetKind, AssetRecord, ContentDatabase, ContentError, ContentFingerprint, ContentProfile,
     ImportError, ImportedLevel,
 };
-pub use locales::{locale_catalog, n70_locale_catalogs, LocaleSource, LOCALE_SOURCES};
+pub use locales::{
+    locale_catalog, n70_locale_catalogs, next_recovered_locale, recovered_locale, LocaleSource,
+    RecoveredLocale, LOCALE_SOURCES, RECOVERED_LOCALES,
+};
 pub use localization::{
-    n70_legacy_text_map, pseudo_localize, CatalogState, LegacyTextClass, LegacyTextEntry,
-    LegacyTextMap, LocaleCatalog, LocalizationError, LocalizationRegistry, LocalizationReport,
-    LocalizationSet, MessageSpec, N70_TEXT_SLOT_COUNT,
+    legacy_slot, n70_legacy_text_map, pseudo_localize, CatalogState, LegacyTextClass,
+    LegacyTextEntry, LegacyTextMap, LocaleCatalog, LocalizationError, LocalizationRegistry,
+    LocalizationReport, LocalizationSet, MessageSpec, N70_TEXT_SLOT_COUNT,
 };
 pub use n70::{
     install_n70_dialogues, n70_dialogue_bindings, n70_localization_registry, N70DialogueBinding,

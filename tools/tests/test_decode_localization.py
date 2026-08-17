@@ -142,3 +142,71 @@ class CatalogTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RustPageMirrorTest(unittest.TestCase):
+    """The Russian page exists twice; this is the seam that keeps it one page.
+
+    `stalker_formats::text::GlyphPage` owns the readings the *encoder* uses
+    (the settings row, any generated locale) and this module owns the ones the
+    readable catalog is decoded with. They are the same recovered fact, so a
+    change to either must be a change to both, and a mismatch here is the only
+    thing that would say so.
+    """
+
+    RUST = ROOT / "crates/stalker-formats/src/text.rs"
+
+    def rust_constant(self, name: str) -> str:
+        """The string literal of a `pub const <name>: &str = "…";`."""
+        import re
+
+        source = self.RUST.read_text(encoding="utf-8")
+        match = re.search(
+            rf'pub const {name}: &str =\s*"((?:[^"\\]|\\.)*)"', source
+        )
+        self.assertIsNotNone(match, f"{name} is not a plain string constant")
+        # Only Rust's two source escapes; a `unicode_escape` decode would
+        # mangle the Cyrillic the constant is mostly made of.
+        return match.group(1).replace('\\\\', '\\').replace('\\"', '"')
+
+    def rust_pairs(self, name: str) -> dict[int, str]:
+        """The `(glyph, 'char')` pairs of a `pub const <name>: &[(u8, char)]`."""
+        import re
+
+        source = self.RUST.read_text(encoding="utf-8")
+        start = source.index(f"const {name}: &[(u8, char)] = &[")
+        end = source.index("];", start)
+        body = source[start:end]
+        return {
+            int(glyph): character
+            for glyph, character in re.findall(r"\((\d+), '(.)'\)", body)
+        }
+
+    def test_the_basic_page_matches(self):
+        self.assertEqual(self.rust_constant("BASIC_GLYPHS_TEXT"), decoder.BASIC_GLYPHS)
+
+    def test_the_cyrillic_page_matches(self):
+        self.assertEqual(
+            self.rust_constant("RUSSIAN_EXTRA_GLYPHS"), decoder.CYRILLIC_PAGE
+        )
+
+    def test_the_homoglyph_readings_match(self):
+        self.assertEqual(
+            self.rust_pairs("RUSSIAN_HOMOGLYPHS"), decoder.CYRILLIC_HOMOGLYPHS
+        )
+
+    def test_the_percent_reading_matches(self):
+        """Glyph 77 draws a percent sign; both sides carry that as an override.
+
+        `BASIC_GLYPHS` still labels it `&`, because `_reference/localization/`
+        is hash-locked to `decode_lossy`'s output, so each side records the
+        reviewed reading beside the historical label instead.
+        """
+        overrides = self.rust_pairs("BASIC_PAGE_OVERRIDES")
+        self.assertEqual(overrides[77], "%")
+        self.assertEqual(decoder.LATIN_PAGE[77], "%")
+        self.assertEqual(decoder.RUSSIAN_PAGE[77], "%")
+        # Glyph 76 gives up the `%` label the corrected cell takes. No text
+        # slot of any surviving build references it, so it constrains nothing
+        # beyond staying distinct.
+        self.assertEqual(overrides[76], "&")

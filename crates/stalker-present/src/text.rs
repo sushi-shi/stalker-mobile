@@ -441,13 +441,13 @@ pub struct FontMetrics {
 }
 
 /// The `dialogue-line-<slot>` / `legacy-text-<slot>` key convention of the
-/// 395-slot N70 ledger.
+/// 395-slot N70 ledger. The convention is minted by `stalker-content`, which
+/// also owns its inverse; this only adapts the borrowed-string call site.
 pub fn key_slot(key: &str) -> Option<usize> {
-    key.rsplit_once('-')
-        .and_then(|(prefix, digits)| {
-            matches!(prefix, "dialogue-line" | "legacy-text").then(|| digits.parse().ok())
-        })
-        .flatten()
+    stalker_content::TextKey::new(key.to_owned())
+        .ok()
+        .as_ref()
+        .and_then(stalker_content::legacy_slot)
 }
 
 /// Projects one ledger slot into atlas rectangles and advances through the

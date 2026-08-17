@@ -471,6 +471,20 @@ impl LegacyTextMap {
     }
 }
 
+/// The text-table slot a generated N70 ledger key names, if it names one.
+///
+/// The `dialogue-line-<slot>` / `legacy-text-<slot>` convention is minted by
+/// [`n70_legacy_text_map`], so its inverse belongs beside it rather than being
+/// re-derived by every consumer that has a key and wants the shipped glyphs.
+pub fn legacy_slot(key: &TextKey) -> Option<usize> {
+    key.as_str()
+        .rsplit_once('-')
+        .and_then(|(prefix, digits)| {
+            matches!(prefix, "dialogue-line" | "legacy-text").then(|| digits.parse().ok())
+        })
+        .flatten()
+}
+
 /// Complete slot classification for the 395-entry N70 text table.
 ///
 /// Dialogue slots retain numeric identity until their DSL conversion assigns

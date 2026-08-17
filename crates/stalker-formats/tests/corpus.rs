@@ -1014,3 +1014,243 @@ fn every_m3g_palette_node_has_a_recovered_usage() {
         ]
     );
 }
+
+/// The `d` pack of each recovered language, from
+/// `java/reconstruction/content/localization.toml`.
+const LANGUAGE_DATA_PACKS: &[(&str, stalker_formats::text::GlyphPage, &str)] = &[
+    (
+        "en",
+        stalker_formats::text::GlyphPage::English,
+        "fa7675ea072c163f7187c59a7ac5da712da9c56078b06bf7570ba54d555e1a54",
+    ),
+    (
+        "ru",
+        stalker_formats::text::GlyphPage::Russian,
+        "1aa9c0f94dd5681640ab77e2ad113f72dc396cd8592f6bbc512ff9a1db21de7c",
+    ),
+    (
+        "cz",
+        stalker_formats::text::GlyphPage::Czech,
+        "25d532291b19ae62c479fbc2636f0562d5f46c033b68021190f0bf8ff8ba9791",
+    ),
+];
+
+fn language_packs() -> Vec<(
+    &'static str,
+    stalker_formats::text::GlyphPage,
+    stalker_formats::data_pack::DataPack,
+)> {
+    let database = rusqlite::Connection::open("../../_reference/resources.sqlite3").unwrap();
+    LANGUAGE_DATA_PACKS
+        .iter()
+        .map(|&(language, page, digest)| {
+            let blob: Vec<u8> = database
+                .query_row(
+                    "SELECT data FROM resources WHERE sha256=?",
+                    [digest],
+                    |row| row.get(0),
+                )
+                .unwrap_or_else(|error| panic!("{language} data pack {digest}: {error}"));
+            let pack = stalker_formats::data_pack::parse(&blob).unwrap();
+            assert_eq!(pack.text.entry_count(), 395, "{language} slot count");
+            (language, page, pack)
+        })
+        .collect()
+}
+
+fn decode_slot(page: stalker_formats::text::GlyphPage, glyphs: &[u8]) -> String {
+    glyphs
+        .iter()
+        .map(|&glyph| match glyph {
+            stalker_formats::text::NEWLINE_GLYPH => '\n',
+            stalker_formats::text::SPACE_GLYPH => ' ',
+            index => page
+                .character(index)
+                .unwrap_or_else(|| panic!("glyph {index} has no reading in {page:?}")),
+        })
+        .collect()
+}
+
+/// Each recovered page reads every cell its own build actually references,
+/// and re-encoding the decoded slot reproduces the shipped bytes.
+///
+/// This proves the page is a *consistent bijection* over the shipped text -
+/// no missing cell, no two characters sharing an index by accident. It
+/// deliberately cannot prove the readings are the right ones: permuting two
+/// entries survives it, which is why the cross-build gate below exists.
+#[test]
+fn every_recovered_code_page_covers_its_own_text_table() {
+    for (language, page, pack) in language_packs() {
+        // A page may never claim a cell the shipped atlas does not have. It
+        // may claim fewer: English and Russian ship a byte-identical
+        // 118-cell atlas and English simply never spells the Cyrillic 40,
+        // while the Czech atlas ships a 109th cell no slot references.
+        let atlas_cells = pack.fonts[0].glyph_width.len();
+        assert_eq!(
+            atlas_cells,
+            match page {
+                stalker_formats::text::GlyphPage::English
+                | stalker_formats::text::GlyphPage::Russian => 118,
+                stalker_formats::text::GlyphPage::Czech => 109,
+            },
+            "{language} atlas size"
+        );
+        assert!(
+            page.glyph_count() <= atlas_cells,
+            "{language} page claims {} of {atlas_cells} atlas cells",
+            page.glyph_count()
+        );
+        for slot in 0..pack.text.entry_count() {
+            let glyphs = pack.text.entry(slot).unwrap();
+            let decoded = decode_slot(page, glyphs);
+            assert_eq!(
+                page.encode(&decoded).as_deref(),
+                Ok(glyphs),
+                "{language} slot {slot} ({decoded:?}) does not re-encode"
+            );
+        }
+    }
+}
+
+/// The reading of each cell, checked against a build that did not supply it.
+///
+/// Eighteen slots were never translated out of Latin in any language, so the
+/// three builds spell the same string with three different index runs. Their
+/// agreement is external evidence: it is the English page, read from the 6630
+/// build, that says what the Czech and Russian cells must draw. A permuted
+/// page fails here even though it round-trips its own table.
+#[test]
+fn the_untranslated_slots_agree_across_every_recovered_page() {
+    /// The recovered strings, reviewed once and pinned. `61 63` and `314-316`
+    /// are the blank/space sentinels the ledger already classifies.
+    const SHARED: &[(usize, &str)] = &[
+        (2, "ok"),
+        (31, "here we are"),
+        (63, " "),
+        (66, "$"),
+        (67, "+"),
+        (71, "bullet faka:"),
+        (72, "radiation faka:"),
+        (73, "anomaly faka:"),
+        (76, "%"),
+        (314, " "),
+        (315, " "),
+        (316, " "),
+        (377, "/"),
+        (380, "Qplaze"),
+        (381, "www.qplaze.com"),
+        (383, "Nomoc"),
+        (384, "www.nomoc.com"),
+        (392, "S.T.A.L.K.E.R."),
+    ];
+
+    let packs = language_packs();
+    let mut pinned = std::collections::BTreeSet::new();
+    for &(slot, expected) in SHARED {
+        for (language, page, pack) in &packs {
+            let decoded = decode_slot(*page, pack.text.entry(slot).unwrap());
+            assert_eq!(
+                decoded, expected,
+                "{language} slot {slot} disagrees with the shared reading"
+            );
+        }
+        pinned.extend(expected.chars());
+    }
+    // The agreement is only worth as much as the alphabet it covers.
+    assert_eq!(pinned.len(), 37, "shared slots pin {pinned:?}");
+}
+
+/// Czech slot 60 is the Latin alphabet, in order.
+///
+/// The build ships `abcdefghijklmnopqrstuvwxyz` as one slot, which pins
+/// twenty-six Czech cells against nothing but their own ordering: any
+/// permutation of the Latin letters in the page stops the slot from reading
+/// as the alphabet. Russian ships its own alphabet in the same slot.
+#[test]
+fn the_alphabet_slots_pin_their_pages_letter_by_letter() {
+    let packs = language_packs();
+    let read = |language: &str| {
+        let (_, page, pack) = packs
+            .iter()
+            .find(|(name, _, _)| *name == language)
+            .expect("language present");
+        decode_slot(*page, pack.text.entry(60).unwrap())
+    };
+    assert_eq!(read("cz"), "abcdefghijklmnopqrstuvwxyz");
+    // The Russian slot is the Cyrillic alphabet, and reading it through the
+    // primary readings shows the page's whole structure at once: every letter
+    // that has a Latin-shaped cell comes back Latin (`a b e k m h o n p c y
+    // x w` for `а в е к м н о п р с у х ш`) and only the Cyrillic-only cells
+    // come back Cyrillic. `GlyphPage` deliberately does not guess which
+    // reading a slot meant - that heuristic belongs to
+    // `tools/corpus/decode_localization.py`, which owns the readable
+    // catalog.
+    assert_eq!(read("ru"), "aбbгдeжзийkлmhonpcтyфxцчwщъыьэюя ");
+}
+
+/// The accented Czech cells, against reviewed readings of the shipped text.
+///
+/// The cross-build gate cannot reach these: no other language spells them.
+/// Their evidence is the atlas bitmap plus the fact that the whole 395-slot
+/// table decodes into fluent Czech, and these slots are the reviewed record
+/// of that reading. Between them they exercise every accented cell the Czech
+/// text table actually uses; the uppercase accents `Ď É Ň Ó Ť Ů Ý` are drawn
+/// by the atlas but referenced by no slot, so only the bitmap speaks for
+/// them and no test can say more.
+#[test]
+fn the_reviewed_czech_readings_hold() {
+    const REVIEWED: &[(usize, &str)] = &[
+        (6, "zpět"),
+        (8, "uložit"),
+        (14, "nové nastavení?"),
+        (16, "přepsat?"),
+        (24, "nápověda"),
+        (39, "úroveň:"),
+        (50, "inventář"),
+        (91, "-Ano, zelenáči?"),
+        (132, "-Můžeš mi říct něco o Zóně?"),
+        (259, "-Vezmi si ho. A teď ty dva tisíce."),
+        (292, "-Cože? Jsem mrtvý?"),
+        (368, "POKRAČOVÁNÍ"),
+        (369, "PŘÍŠTĚ..."),
+    ];
+    /// `Ú`, `ť` and `Ž` appear only inside long item and dialogue slots;
+    /// pinning a fragment keeps the reviewed evidence readable.
+    const REVIEWED_FRAGMENTS: &[(usize, &str)] = &[
+        (266, "Ano? Cože? Útok? Hej! Hej!"),
+        (289, "Vezmi si tuhle paměťovou kartu"),
+        (322, "Žoldácká vesta"),
+    ];
+    let packs = language_packs();
+    let (_, page, pack) = packs
+        .iter()
+        .find(|(name, _, _)| *name == "cz")
+        .expect("the Czech build");
+    let mut seen = std::collections::BTreeSet::new();
+    for &(slot, expected) in REVIEWED {
+        assert_eq!(
+            decode_slot(*page, pack.text.entry(slot).unwrap()),
+            expected,
+            "Czech slot {slot}"
+        );
+        seen.extend(expected.chars().filter(|character| !character.is_ascii()));
+    }
+    for &(slot, fragment) in REVIEWED_FRAGMENTS {
+        let decoded = decode_slot(*page, pack.text.entry(slot).unwrap());
+        assert!(
+            decoded.contains(fragment),
+            "Czech slot {slot} does not contain {fragment:?}: {decoded:?}"
+        );
+        seen.extend(fragment.chars().filter(|character| !character.is_ascii()));
+    }
+    // Every accented cell the Czech table references, exercised at least once.
+    let referenced: std::collections::BTreeSet<char> = (0..pack.text.entry_count())
+        .flat_map(|slot| {
+            decode_slot(*page, pack.text.entry(slot).unwrap())
+                .chars()
+                .collect::<Vec<_>>()
+        })
+        .filter(|character| !character.is_ascii())
+        .collect();
+    assert_eq!(seen, referenced, "reviewed slots miss an accented cell");
+}
