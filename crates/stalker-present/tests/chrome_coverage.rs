@@ -18,14 +18,28 @@
 //! It also checks the other half of "reachable": every [`ChromeScreen`]
 //! variant must actually paint something, so a screen can never be reachable
 //! with no renderer behind it.
+//!
+//! A second playtest froze the same way from the opposite direction. The
+//! recovered `World.expireTimedWorldMode` ends DEATH and ENDING by running
+//! `GameplayScreen.unloadGameplayAndReturnToMenu()`; our engine reports that
+//! expiry as [`stalker_engine::GameEvent::GameOver`] /
+//! `CampaignCompleted` because unloading and screen ownership are host
+//! concerns -- and *nothing in the product consumed either event*. Both modes
+//! refuse every gameplay key in `handleGameplayInput` and have no
+//! `advanceWorldMode` arm, so a player killed in `levels/l0`'s two-bandit
+//! section sat on a frozen death screen forever while the engine re-reported
+//! the expiry every frame. So this file also accounts for the event
+//! direction: every [`stalker_engine::GameEvent`] must have a live consumer
+//! or a reviewed owner, and the death route itself is driven end to end
+//! through the real session/flow pair.
 
 use std::sync::Arc;
 
-use stalker_content::{ContentDatabase, LevelId};
+use stalker_content::{ContentDatabase, DialogueId, EntityId, LevelId};
 use stalker_engine::{
-    GameConfig, GameSession, GameSnapshot, InputCommand, PlayMode, ShopScreen, ShopState,
+    GameConfig, GameEvent, GameSession, GameSnapshot, InputCommand, PlayMode, ShopScreen, ShopState,
 };
-use stalker_present::hud::DialogueChromeState;
+use stalker_present::hud::{DialogueChromeState, HudState};
 use stalker_present::pack::ChromePack;
 use stalker_present::screens::{
     ChromeAction, ChromeInput, ChromeScreen, InformationChrome, ListChrome, MainMenuChrome,
@@ -487,5 +501,367 @@ fn the_settings_toggle_repaints_over_its_own_previous_frame() {
         surface.rgba(),
         fresh.rgba(),
         "the toggled settings frame is not a fresh composite of that state"
+    );
+}
+
+// ----------------------------------------------------------------------
+// The event direction: every engine event has a live consumer.
+// ----------------------------------------------------------------------
+
+/// One stable name per engine event.
+///
+/// Exhaustive on purpose, exactly like [`command_name`]: adding a
+/// `GameEvent` variant breaks this build, which is what forces the new event
+/// to be accounted for below instead of silently shipping with nothing
+/// listening to it.
+fn event_name(event: &GameEvent) -> &'static str {
+    match event {
+        GameEvent::Activated { .. } => "activated",
+        GameEvent::Fired => "fired",
+        GameEvent::Paused { .. } => "paused",
+        GameEvent::DialogueAdvanced { .. } => "dialogue-advanced",
+        GameEvent::DialogueStarted { .. } => "dialogue-started",
+        GameEvent::EnemyDefeated { .. } => "enemy-defeated",
+        GameEvent::PlayerDamaged { .. } => "player-damaged",
+        GameEvent::PlayerDied => "player-died",
+        GameEvent::GameOver => "game-over",
+        GameEvent::SectionEntered { .. } => "section-entered",
+        GameEvent::LocationLoaded { .. } => "location-loaded",
+        GameEvent::EndingTriggered => "ending-triggered",
+        GameEvent::CampaignCompleted => "campaign-completed",
+        GameEvent::MerchantOpened { .. } => "merchant-opened",
+        GameEvent::TransferOpened { .. } => "transfer-opened",
+        GameEvent::ShopClosed => "shop-closed",
+        GameEvent::ContinueOpened { .. } => "continue-opened",
+        GameEvent::MoneyNotification { .. } => "money-notification",
+    }
+}
+
+/// One sample of every engine event, for driving the consumers for real.
+fn all_events() -> Vec<GameEvent> {
+    vec![
+        GameEvent::Activated {
+            entity: EntityId::new("player").unwrap(),
+        },
+        GameEvent::Fired,
+        GameEvent::Paused { paused: true },
+        GameEvent::DialogueAdvanced { choice: 0 },
+        GameEvent::DialogueStarted {
+            dialogue: DialogueId::new("wonk").unwrap(),
+        },
+        GameEvent::EnemyDefeated { enemy: 0 },
+        GameEvent::PlayerDamaged { amount: 5 },
+        GameEvent::PlayerDied,
+        GameEvent::GameOver,
+        GameEvent::SectionEntered { section: 1 },
+        GameEvent::LocationLoaded { location: 1 },
+        GameEvent::EndingTriggered,
+        GameEvent::CampaignCompleted,
+        GameEvent::MerchantOpened { stock: vec![101] },
+        GameEvent::TransferOpened { items: vec![101] },
+        GameEvent::ShopClosed,
+        GameEvent::ContinueOpened { location: 1 },
+        GameEvent::MoneyNotification { amount: 100 },
+    ]
+}
+
+/// What must consume an engine event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EventOwner {
+    /// The shared play flow: `PlayChrome::observe_events` must change the
+    /// active screen when it sees this event. Proved by driving it.
+    Flow,
+    /// The recovered HUD latches: `HudState::observe` must change its state
+    /// when it sees this event. Proved by driving it.
+    Hud,
+    /// A reviewed owner outside the shared chrome, with the reason.
+    Elsewhere(&'static str),
+}
+
+/// Every engine event, with the account of what consumes it.
+///
+/// Keep in step with [`event_name`] and [`all_events`] -- the test asserts
+/// all three agree.
+const EVENT_OWNERS: &[(&str, EventOwner)] = &[
+    // The levelless legacy stage path's own notifications: `GameSession`
+    // only runs `input_stage` when no gameplay world is loaded, so neither
+    // reaches a playing chrome at all.
+    (
+        "activated",
+        EventOwner::Elsewhere("the levelless stage path's interaction notice"),
+    ),
+    ("fired", EventOwner::Hud),
+    // `CampaignState.paused` is the engine's own record and each host keeps
+    // its own toggle; the flow reads pause off the snapshot, not the event.
+    (
+        "paused",
+        EventOwner::Elsewhere("engine + host pause state, not a chrome edge"),
+    ),
+    // The dialogue overlay follows `snapshot.active_dialogue` (node key), so
+    // it re-reads the conversation rather than counting presses.
+    (
+        "dialogue-advanced",
+        EventOwner::Elsewhere("the overlay follows snapshot.active_dialogue"),
+    ),
+    (
+        "dialogue-started",
+        EventOwner::Elsewhere("the overlay follows snapshot.active_dialogue"),
+    ),
+    (
+        "enemy-defeated",
+        EventOwner::Elsewhere("no recovered chrome reacts to a kill"),
+    ),
+    ("player-damaged", EventOwner::Hud),
+    // The death *screen* follows `PlayMode::Death` off the snapshot; the
+    // terminal transition is the expiry below, not this notice.
+    (
+        "player-died",
+        EventOwner::Elsewhere("Hud.render follows PlayMode::Death"),
+    ),
+    // `expireTimedWorldMode`'s DEATH arm: unloadGameplayAndReturnToMenu.
+    ("game-over", EventOwner::Flow),
+    // The session rebuilds its own derived entity views on a section change;
+    // the resident renderer scopes by `frame.section_index`.
+    (
+        "section-entered",
+        EventOwner::Elsewhere("the session and the renderer read the section index"),
+    ),
+    (
+        "location-loaded",
+        EventOwner::Elsewhere("host renderer residency; see docs/STATUS.md"),
+    ),
+    // `trigger_ending` erases the continue profile (`playerCount = 0`),
+    // which lives in the host's save store (IndexedDB / the save file).
+    (
+        "ending-triggered",
+        EventOwner::Elsewhere("the host save store owns the continue profile"),
+    ),
+    // `expireTimedWorldMode`'s ENDING arm: the same menu return.
+    ("campaign-completed", EventOwner::Flow),
+    // The exchange screens are followed off `GameplayState::shop` by
+    // `PlayChrome::sync_exchange_screen`, precisely so a screen the world
+    // opens mid-update cannot depend on an event arriving; these three stay
+    // informational.
+    (
+        "merchant-opened",
+        EventOwner::Elsewhere("the flow follows GameplayState::shop"),
+    ),
+    (
+        "transfer-opened",
+        EventOwner::Elsewhere("the flow follows GameplayState::shop"),
+    ),
+    (
+        "shop-closed",
+        EventOwner::Elsewhere("the flow follows GameplayState::shop"),
+    ),
+    (
+        "continue-opened",
+        EventOwner::Elsewhere("the host's restore flow already knows"),
+    ),
+    ("money-notification", EventOwner::Hud),
+];
+
+/// Every engine event either drives a live consumer or is accounted for.
+///
+/// The `Flow` and `Hud` entries are not taken on trust: each is fed to a real
+/// `PlayChrome` / `HudState` and must actually change it, against the same
+/// object observed without the event. That is what makes the account harder
+/// to satisfy by writing a comment.
+#[test]
+fn every_engine_event_has_a_live_consumer() {
+    let events = all_events();
+    let names: Vec<&str> = events.iter().map(event_name).collect();
+    let accounted: Vec<&str> = EVENT_OWNERS.iter().map(|(name, _)| *name).collect();
+    assert_eq!(
+        names, accounted,
+        "EVENT_OWNERS must list every GameEvent variant, in all_events order"
+    );
+    for name in &names {
+        assert_eq!(
+            names.iter().filter(|other| *other == name).count(),
+            1,
+            "{name} is listed twice"
+        );
+    }
+
+    let Some(world) = open_world() else {
+        return; // original archives are intentionally not distributed
+    };
+    for (event, (name, owner)) in events.iter().zip(EVENT_OWNERS) {
+        match owner {
+            EventOwner::Flow => {
+                let mut observed = PlayChrome::new(true);
+                observed.skip_to_play();
+                let mut ignored = PlayChrome::new(true);
+                ignored.skip_to_play();
+                observed.observe_events(std::slice::from_ref(event));
+                ignored.observe_events(&[]);
+                assert_ne!(
+                    screen_name(&observed.screen),
+                    screen_name(&ignored.screen),
+                    "{name} is listed as flow-owned but PlayChrome::observe_events \
+                     leaves the play screen untouched"
+                );
+                assert_eq!(
+                    screen_name(&observed.screen),
+                    "main_menu",
+                    "{name} must run the recovered \
+                     unloadGameplayAndReturnToMenu route"
+                );
+                assert!(
+                    !observed.gameplay_active(),
+                    "{name} must stop the host advancing the dead session"
+                );
+            }
+            EventOwner::Hud => {
+                let mut observed = HudState::default();
+                let mut ignored = HudState::default();
+                observed.observe(std::slice::from_ref(event), &world.playing, 1_000);
+                ignored.observe(&[], &world.playing, 1_000);
+                assert_ne!(
+                    format!("{observed:?}"),
+                    format!("{ignored:?}"),
+                    "{name} is listed as HUD-owned but HudState::observe \
+                     ignores it"
+                );
+            }
+            EventOwner::Elsewhere(reason) => {
+                assert!(!reason.is_empty(), "{name} needs its owner's reason");
+            }
+        }
+    }
+}
+
+/// The recovered DEATH deadline returns the play flow to the main menu.
+///
+/// This is the playtest route, driven end to end through the live pair: a
+/// fresh `levels/l0` campaign walks the recovered connection into the
+/// two-bandit section, stands in the crossfire until the bandits kill the
+/// player, and must then be handed back to the menu exactly
+/// `DEATH_MODE_MILLIS` of simulated time later. The loop is bounded by an
+/// explicit step budget rather than a wall clock, because the defect it
+/// guards is a mode that never ends.
+#[test]
+fn the_death_deadline_returns_the_play_flow_to_the_menu() {
+    /// Simulated milliseconds per host frame.
+    const STEP_MILLIS: u64 = 100;
+    /// Enough frames to walk in, be shot down, and expire the deadline; the
+    /// recovered route needs roughly 800.
+    const STEP_BUDGET: u64 = 2_000;
+
+    let Some(jar) = jar_bytes() else {
+        return; // original archives are intentionally not distributed
+    };
+    let content = Arc::new(ContentDatabase::import_jar(&jar).unwrap());
+    let pack = ChromePack::from_content(&content).unwrap();
+    let mut session = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
+    session
+        .load_level(&LevelId::new("levels/l0").unwrap())
+        .unwrap();
+    let level_map = session.level_world().map(|world| Arc::clone(world.map()));
+    let mut flow = PlayChrome::new(false);
+    flow.skip_to_play();
+    let mut surface = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
+    let mut hud = HudState::default();
+
+    let mut now = 0u64;
+    let mut pending = vec![InputCommand::DismissNarrative];
+    let mut aimed = false;
+    let mut fired = false;
+    let mut died_at_sim: Option<i64> = None;
+    let mut menu_at_sim: Option<i64> = None;
+    let mut game_over_reports = 0usize;
+    let mut reached_bandits = false;
+
+    for _ in 0..STEP_BUDGET {
+        now += STEP_MILLIS;
+        {
+            let snapshot = session.snapshot();
+            let gameplay = snapshot.gameplay.as_ref().unwrap();
+            reached_bandits |= gameplay.current_section == 1;
+            // The recovered route out of the camp: aim at connection 1's
+            // window and fire to walk it. Nothing after that -- the point is
+            // to be killed.
+            if gameplay.mode == PlayMode::Playing && gameplay.current_section == 0 {
+                if !aimed {
+                    pending.push(InputCommand::Aim {
+                        yaw_delta: gameplay.connections.yaw_degrees[1],
+                        pitch_delta: 0.0,
+                    });
+                    aimed = true;
+                } else if !fired {
+                    pending.push(InputCommand::Fire);
+                    fired = true;
+                }
+            }
+        }
+        let commands: Vec<InputCommand> = std::mem::take(&mut pending);
+        // The host frame, in both hosts' order.
+        let snapshot = if flow.gameplay_active() {
+            let events = session.advance(now, commands).unwrap();
+            let snapshot = session.snapshot();
+            hud.observe(&events.game, &snapshot, now as i64);
+            flow.observe_events(&events.game);
+            let sim = snapshot
+                .gameplay
+                .as_ref()
+                .map(|gameplay| gameplay.simulation_time_millis)
+                .unwrap_or(0);
+            for event in &events.game {
+                match event {
+                    GameEvent::PlayerDied => died_at_sim.get_or_insert(sim),
+                    GameEvent::GameOver => {
+                        game_over_reports += 1;
+                        menu_at_sim.get_or_insert(sim)
+                    }
+                    _ => continue,
+                };
+            }
+            snapshot
+        } else {
+            session.snapshot()
+        };
+        stalker_present::screens::paint_chrome(
+            &mut flow,
+            &mut surface,
+            &pack,
+            &mut hud,
+            &snapshot,
+            level_map.as_deref(),
+            now as i64,
+        );
+        pending.extend(flow.take_engine_commands());
+        if screen_name(&flow.screen) == "main_menu" {
+            break;
+        }
+    }
+
+    assert!(
+        reached_bandits,
+        "the recovered fire-on-connection route must reach l0's bandit section"
+    );
+    let died_at_sim = died_at_sim.expect("the two bandits must kill a player who never shoots");
+    let menu_at_sim = menu_at_sim.expect(
+        "the DEATH deadline must expire inside the step budget \
+         (the world reports it as GameOver)",
+    );
+    assert_eq!(
+        screen_name(&flow.screen),
+        "main_menu",
+        "the recovered DEATH expiry runs unloadGameplayAndReturnToMenu"
+    );
+    assert_eq!(
+        menu_at_sim - died_at_sim,
+        i64::from(stalker_engine::DEATH_MODE_MILLIS),
+        "the menu return must land on the recovered 3,000 ms deadline"
+    );
+    assert_eq!(
+        game_over_reports, 1,
+        "a consumed expiry is reported once; an unconsumed one repeats every \
+         frame forever, which is the freeze this gate exists for"
+    );
+    assert!(
+        !flow.gameplay_active(),
+        "the menu must stop the host advancing the dead session"
     );
 }

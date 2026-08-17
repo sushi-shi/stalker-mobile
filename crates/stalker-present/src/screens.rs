@@ -30,7 +30,7 @@
 //! advances the session.
 
 use stalker_engine::locations::MAP_LOCATION_ORDER;
-use stalker_engine::{GameplayState, InputCommand, PlayMode};
+use stalker_engine::{GameEvent, GameplayState, InputCommand, PlayMode};
 
 use crate::hud::{self, text_id};
 use crate::inventory::{
@@ -1115,6 +1115,42 @@ impl PlayChrome {
             if menu.with_load != available {
                 *menu = MainMenuChrome::new(available);
             }
+        }
+    }
+
+    /// Consumes one frame's engine events: the terminal expiries the world
+    /// reports instead of performing.
+    ///
+    /// `World.expireTimedWorldMode` has exactly two arms, DEATH and ENDING,
+    /// and both run `GameplayScreen.unloadGameplayAndReturnToMenu()` —
+    /// `World.unloadWorld()`, `ResourceManager.loadInitialUiImages()`, then
+    /// `showScreen(mainMenuScreen, MainMenuContext.SHOW_WITH_MUSIC)`.
+    /// Unloading and screen ownership are host concerns, so the engine
+    /// reports the expiry as [`GameEvent::GameOver`] /
+    /// [`GameEvent::CampaignCompleted`] and leaves the mode where it is.
+    /// This is that report's consumer, and the reason it must exist is that
+    /// both modes are inert on the engine side: `handleGameplayInput`
+    /// returns immediately for DEATH and ENDING and `advanceWorldMode` has
+    /// no arm for either, so a world that reaches one and is never taken off
+    /// the play screen paints the same frame and refuses every gameplay key
+    /// for the rest of the run.
+    ///
+    /// The menu comes back with the recovered "Loading" row gate unchanged:
+    /// the DEATH route never touches the player profile — only the ending's
+    /// `trigger_ending` does, which the host's save store owns.
+    ///
+    /// Hosts call this once per advanced frame, beside
+    /// [`hud::HudState::observe`]. Landing on the main menu makes
+    /// [`Self::gameplay_active`] false, so the session stops advancing and
+    /// the repeated expiry report stops with it.
+    pub fn observe_events(&mut self, events: &[GameEvent]) {
+        let terminal = events
+            .iter()
+            .any(|event| matches!(event, GameEvent::GameOver | GameEvent::CampaignCompleted));
+        if terminal && !matches!(self.screen, ChromeScreen::MainMenu(_)) {
+            self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new(
+                self.save_available,
+            )));
         }
     }
 

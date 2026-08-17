@@ -211,6 +211,10 @@ impl crate::App {
                     Ok(events) => {
                         let snapshot = session.snapshot();
                         chrome.hud.observe(&events.game, &snapshot, wall_now);
+                        // The recovered DEATH/ENDING expiries: the world
+                        // reports them and the flow performs
+                        // `unloadGameplayAndReturnToMenu`.
+                        chrome.flow.observe_events(&events.game);
                         // Audio and vibration host commands feed the shared
                         // director; the save/url commands stay with the
                         // page's explicit flows.

@@ -561,6 +561,9 @@ impl NativePlay {
                 .map_err(|error| DesktopError(error.to_string()))?;
             let snapshot = self.session.snapshot();
             self.hud.observe(&events.game, &snapshot, wall_now);
+            // The recovered DEATH/ENDING expiries: the world reports them
+            // and the flow performs `unloadGameplayAndReturnToMenu`.
+            self.flow.observe_events(&events.game);
             for command in events.host {
                 match command {
                     HostCommand::PlayAudio { asset, volume } => {
