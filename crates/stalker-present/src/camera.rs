@@ -405,6 +405,27 @@ mod tests {
         );
     }
 
+    /// The other half of the composed-character orientation contract.
+    ///
+    /// `pers.m3g`'s rig is authored facing +Z -- pinned by
+    /// `stalker_scene`'s `the_composed_m3g_character_rig_is_authored_facing
+    /// _forward` -- and the runtime adds no rotation of its own beyond the
+    /// recovered spawn yaw about +Y. So an exhibit that frames a Y-up M3G
+    /// model from the shared default pose opens on its *front*, which is why
+    /// M3G must never be given Mascot's 180-degree presentation rotation: it
+    /// would turn every composed enemy's back to the visitor.
+    #[test]
+    fn the_default_camera_stands_in_front_of_a_y_up_rig() {
+        let camera = Camera::new(bounds(), Vec3::Y);
+        let offset = camera.position - Vec3::from_array(bounds().center);
+        assert!(
+            offset.z > 0.0,
+            "the default camera must stand on the +Z side: {offset:?}"
+        );
+        // And it looks back along -Z at the model, rather than past it.
+        assert!(camera.view_direction().z < 0.0);
+    }
+
     /// The screen-space right vector of the current view, used to state
     /// "turned right" without depending on any yaw sign convention.
     fn camera_right(camera: &Camera) -> Vec3 {

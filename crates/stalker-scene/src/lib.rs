@@ -4315,6 +4315,94 @@ mod tests {
         }
     }
 
+    /// The composed character's recovered orientation, pinned after the
+    /// museum exhibit was reported as drawing enemies back to front. The
+    /// tempting repair would have been to give M3G the 180-degree
+    /// presentation rotation Mascot gets, and that would have been the actual
+    /// defect: `pers.m3g` is already in the runtime convention.
+    ///
+    /// The evidence that it needs none:
+    ///
+    /// - the file contains no `Group` at all, so this flat mesh walk drops no
+    ///   parent transform -- and the runtime re-parents the duplicated meshes
+    ///   under a fresh identity `Group` anyway
+    ///   (`CharacterModelFactory.loadEnemyCharacterModel`);
+    /// - nothing in `CharacterModelFactory` rotates a node, and `World` only
+    ///   ever yaws the finished group about +Y by the recovered spawn angle.
+    ///   The two `+180` constants in `World` orient the third-person *player*
+    ///   group, never an enemy;
+    /// - so the rig's forward is authored into the file, and it is +Z. The
+    ///   muzzle-flash light -- duplicated with rendering disabled and read
+    ///   only for its world transform, so it marks the barrel's tip -- stands
+    ///   well ahead of every body mesh along +Z, and the target-marker
+    ///   anchors climb straight up the body's own axis.
+    ///
+    /// Paired with `camera::tests::the_default_camera_stands_in_front_of_a
+    /// _y_up_rig`, this is the whole contract: the exhibit opens on the
+    /// enemy's front. Mascot reaches the same convention through its own
+    /// recovered rotation, which `mascot_scene_winding_agrees_with_decoded
+    /// _surface_normals` pins separately.
+    #[test]
+    fn the_composed_m3g_character_rig_is_authored_facing_forward() {
+        let database = rusqlite::Connection::open("../../_reference/resources.sqlite3").unwrap();
+        let data: Vec<u8> = database
+            .query_row(
+                "SELECT data FROM resources WHERE sha256=?1",
+                ["642315ad490375c0db7cce99069e75b66cc2b016185296eed14f15cac3940c06"],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let scene = from_m3g(&data).unwrap();
+
+        // No injected presentation rotation anywhere: every decoded
+        // orientation is the file's own component transform, and Mascot's
+        // 180-degree Z marker never appears on an M3G node.
+        assert!(scene
+            .primitives
+            .iter()
+            .map(|primitive| primitive.transform.orientation)
+            .chain(scene.lights.iter().map(|light| light.transform.orientation))
+            .all(|orientation| orientation != [0.0, 0.0, 1.0, 0.0]));
+
+        // The rig's forward. The frontmost body mesh reaches +0.124; the
+        // muzzle flash sits at +0.717, nearly six times further along the
+        // same axis, which is only true of a rig whose weapon points +Z.
+        let body_front = scene
+            .primitives
+            .iter()
+            .filter(|primitive| (1..=12).contains(&primitive.source_user_id.unwrap_or_default()))
+            .map(|primitive| primitive.transform.translation[2])
+            .fold(f32::MIN, f32::max);
+        let flash = scene
+            .lights
+            .iter()
+            .find(|light| light.user_id == 50)
+            .expect("pers.m3g carries the muzzle-flash light");
+        assert!(
+            flash.transform.translation[2] > body_front + 0.5,
+            "muzzle flash {} is not ahead of the body front {body_front}",
+            flash.transform.translation[2]
+        );
+
+        // The three enemy weapon meshes are alternatives for one hand slot,
+        // so they share a transform exactly. A weapon "oriented for a
+        // different attachment point" is therefore not a thing this file can
+        // express -- swapping the archetype cannot move or turn the weapon.
+        let weapons = scene
+            .primitives
+            .iter()
+            .filter(|primitive| (22..=24).contains(&primitive.source_user_id.unwrap_or_default()))
+            .map(|primitive| {
+                (
+                    primitive.transform.translation,
+                    primitive.transform.orientation,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(weapons.len(), 3);
+        assert!(weapons.windows(2).all(|pair| pair[0] == pair[1]));
+    }
+
     #[test]
     fn converts_both_geometry_m3g_files_from_the_catalog() {
         let database = rusqlite::Connection::open("../../_reference/resources.sqlite3").unwrap();
