@@ -184,6 +184,92 @@ pub fn enemy_body_texture_name(archetype: i8) -> Option<&'static str> {
     }
 }
 
+/// The four faction body textures in recovered `EnemyVariant` order, which is
+/// the order [`enemy_body_texture_name`] walks.
+pub const FACTION_BODY_TEXTURES: [&str; 4] =
+    ["pbandit.png", "pkiller.png", "pstalker.png", "psoldier.png"];
+
+/// One build's enemy-skin content tier: which of [`FACTION_BODY_TEXTURES`] it
+/// actually packages.
+///
+/// `java/reconstruction/content/enemy-skins.toml` records the policy -- eight
+/// M3G builds package all four skins, twelve package `pstalker.png` alone --
+/// but the tier here is *derived from the payload*, exactly as the museum's
+/// character exhibit derives it, so a build cannot be classified by a list that
+/// has drifted from what it contains.
+///
+/// The single owner of the rule. Every consumer that binds an enemy skin --
+/// the site exporter's level object sets and its character exhibit, and the
+/// runtime's level bundle -- must resolve the name through
+/// [`EnemySkinTier::body_texture_name`] rather than calling
+/// [`enemy_body_texture_name`] directly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnemySkinTier {
+    /// Packaged flags aligned with [`FACTION_BODY_TEXTURES`].
+    packaged: [bool; 4],
+}
+
+impl EnemySkinTier {
+    /// Classifies a build from a packaged-asset predicate. The predicate must
+    /// answer whether the build ships that exact image, not whether the name
+    /// appears in its bytecode: both tiers *reference* all four names in some
+    /// form, and only the packaged set separates them.
+    pub fn of_build(packaged: impl Fn(&str) -> bool) -> Self {
+        Self {
+            packaged: FACTION_BODY_TEXTURES.map(&packaged),
+        }
+    }
+
+    /// Whether this build packages a given faction skin.
+    pub fn packages(&self, texture: &str) -> bool {
+        FACTION_BODY_TEXTURES
+            .iter()
+            .zip(self.packaged)
+            .any(|(name, packaged)| packaged && *name == texture)
+    }
+
+    /// The faction skins this build packages, in recovered order.
+    pub fn packaged_textures(&self) -> impl Iterator<Item = &'static str> + '_ {
+        FACTION_BODY_TEXTURES
+            .iter()
+            .zip(self.packaged)
+            .filter_map(|(name, packaged)| packaged.then_some(*name))
+    }
+
+    /// The one skin every enemy wears, when the build packages exactly one.
+    ///
+    /// The corpus holds only the 4-skin and 1-skin tiers. A hypothetical 2- or
+    /// 3-skin build is classified four-faction, matching the museum character
+    /// exhibit's existing rule, because there is no recovered evidence for a
+    /// substitution policy at those counts.
+    pub fn single_skin(&self) -> Option<&'static str> {
+        let mut packaged = self.packaged_textures();
+        let first = packaged.next()?;
+        packaged.next().is_none().then_some(first)
+    }
+
+    /// `"single"` or `"four-faction"`, the labels the museum publishes.
+    pub fn label(&self) -> &'static str {
+        if self.single_skin().is_some() {
+            "single"
+        } else {
+            "four-faction"
+        }
+    }
+
+    /// The body texture this *build* draws an enemy variant with.
+    ///
+    /// A single-skin build has no `pbandit.png` to bind, and the original draws
+    /// every enemy with the one skin it ships, so a bandit there wears
+    /// `pstalker.png`. The archetype range is still validated through
+    /// [`enemy_body_texture_name`], so an out-of-range variant stays `None` in
+    /// both tiers.
+    pub fn body_texture_name(&self, archetype: i8) -> Option<&'static str> {
+        let recovered = enemy_body_texture_name(archetype)?;
+        Some(self.single_skin().unwrap_or(recovered))
+    }
+}
+
 /// `attachEnemyWeaponModel`: the single weapon mesh user ID an enemy variant
 /// adds to its character group. The three recovered weapon meshes are 22-24;
 /// every other mesh in `pers.m3g` stays out of an enemy group or is duplicated
@@ -227,11 +313,17 @@ pub fn weapon_slot_name(slot: i8) -> Option<&'static str> {
 }
 
 /// The recovered enemy archetype table: body texture plus accessory user ID.
+///
+/// `tier` is the build's own enemy-skin tier, so a single-skin build binds the
+/// skin it actually packages instead of a `pbandit.png` that is not in the
+/// archive and would render the model black.
 fn enemy_components(
     archetype: i8,
+    tier: EnemySkinTier,
     asset_keys: &mut AssetKeys,
 ) -> Result<Vec<LevelCharacterComponent>, LevelBundleError> {
-    let texture = enemy_body_texture_name(archetype)
+    let texture = tier
+        .body_texture_name(archetype)
         .ok_or_else(|| LevelBundleError("unsupported M3G enemy archetype".into()))?;
     let accessory = enemy_weapon_user_id(archetype)
         .ok_or_else(|| LevelBundleError("unsupported M3G enemy archetype".into()))?;
@@ -284,6 +376,14 @@ pub fn world_render_bundle(
         .placement_graph(profile)
         .map_err(|error| LevelBundleError(error.to_string()))?;
     let mut asset_keys = AssetKeys::new();
+    // Derived from this build's own payload, exactly as the museum's character
+    // exhibit derives it, so a single-skin build's enemies bind the skin it
+    // ships instead of an absent `pbandit.png`.
+    let skin_tier = EnemySkinTier::of_build(|texture| {
+        content
+            .asset(texture)
+            .is_some_and(|asset| asset.kind == stalker_content::AssetKind::TexturePng)
+    });
     let mut sprite_textures = BTreeMap::<String, ()>::new();
     let sections = graph
         .sections
@@ -347,7 +447,7 @@ pub fn world_render_bundle(
                 .enemies
                 .iter()
                 .map(|enemy| {
-                    let components = enemy_components(enemy.archetype, &mut asset_keys)?;
+                    let components = enemy_components(enemy.archetype, skin_tier, &mut asset_keys)?;
                     Ok(LevelPlacementEnemy {
                         transform: enemy.placement_transform(profile),
                         components,

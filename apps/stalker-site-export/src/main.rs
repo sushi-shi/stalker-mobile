@@ -1681,20 +1681,19 @@ fn character_skin_sets(
         let build_resources = resources_by_build
             .get(&occurrence.build_id)
             .expect("occurrence build index");
-        let packaged = |name: &str| {
-            build_resources
-                .get(&normalized_resource_path(name))
-                .filter(|resource| resource.kind.starts_with("image/"))
-        };
-        let shipped = FACTION_SKINS
+        // One classifier for the whole project: the same `EnemySkinTier` the
+        // level object sets and the native level bundle bind their enemies
+        // through, so the exhibit's selector and a level's actual textures
+        // cannot disagree about which tier a build is.
+        let skin_tier = build_skin_tier(build_resources);
+        let factions = FACTION_SKINS
             .iter()
-            .filter(|(_, texture, _)| packaged(texture).is_some())
+            .filter(|(_, texture, _)| skin_tier.packages(texture))
             .collect::<Vec<_>>();
-        let (tier, factions) = match shipped.len() {
-            0 => continue,
-            1 => ("single", shipped),
-            _ => ("four-faction", shipped),
-        };
+        if factions.is_empty() {
+            continue;
+        }
+        let tier = skin_tier.label();
         let body_materials = &body_materials;
         let archetypes = factions
             .iter()
@@ -1897,9 +1896,25 @@ fn character_component(
 /// `applyEnemyBodyTexture` and `attachEnemyWeaponModel` have one owner in
 /// `stalker-present`, shared with the museum viewer and the native host; these
 /// only add the exporter's error type.
-fn m3g_character_skin(archetype: i8) -> Result<&'static str> {
-    stalker_present::enemy_body_texture_name(archetype)
+///
+/// The skin is resolved through the *build's* tier, because twelve of the
+/// twenty M3G builds package `pstalker.png` alone and draw every enemy with it.
+fn m3g_character_skin(tier: stalker_present::EnemySkinTier, archetype: i8) -> Result<&'static str> {
+    tier.body_texture_name(archetype)
         .ok_or_else(|| format!("unsupported M3G enemy archetype {archetype}").into())
+}
+
+/// One build's enemy-skin tier, read from the images the payload actually
+/// contains. The single classifier lives in `stalker-present`; this only
+/// adapts the exporter's resource index to its predicate.
+fn build_skin_tier(
+    build_resources: &HashMap<String, BuildResource>,
+) -> stalker_present::EnemySkinTier {
+    stalker_present::EnemySkinTier::of_build(|texture| {
+        build_resources
+            .get(&normalized_resource_path(texture))
+            .is_some_and(|resource| resource.kind.starts_with("image/"))
+    })
 }
 
 fn m3g_character_accessory_user_id(archetype: i8) -> Result<u32> {
@@ -1936,12 +1951,13 @@ fn enemy_archetype_resources(
     let components = match runtime_profile {
         stalker_scene::LevelRuntimeProfile::M3g => {
             let body_user_ids = stalker_present::CHARACTER_BODY_USER_IDS.to_vec();
+            let tier = build_skin_tier(build_resources);
             vec![
                 character_component(
                     CharacterComponentDefinition {
                         role: CharacterComponentRole::Body,
                         model_name: "pers.m3g",
-                        texture_override_name: Some(m3g_character_skin(archetype)?),
+                        texture_override_name: Some(m3g_character_skin(tier, archetype)?),
                         source_user_ids: body_user_ids.clone(),
                         texture_override_user_ids: body_user_ids,
                         animation_time_ms: 0.0,
@@ -3445,8 +3461,11 @@ mod tests {
                 24,
             ),
         ];
+        // The reviewed table is the four-faction tier; the single-skin tier
+        // has its own gate in `stalker-present`.
+        let four_faction = stalker_present::EnemySkinTier::of_build(|_| true);
         for (archetype, (skin, mascot, weapon, accessory)) in (0_i8..=12).zip(expected) {
-            assert_eq!(m3g_character_skin(archetype).unwrap(), skin);
+            assert_eq!(m3g_character_skin(four_faction, archetype).unwrap(), skin);
             assert_eq!(
                 m3g_character_accessory_user_id(archetype).unwrap(),
                 accessory
@@ -3572,6 +3591,129 @@ mod tests {
             safe[0].objects[0].model.sha256.as_deref(),
             Some("low-model")
         );
+    }
+
+    /// A level's enemies are skinned by the build's own enemy-skin tier.
+    ///
+    /// The twelve builds in `enemy-skins.toml`'s `enemy-skins-single` tier
+    /// package `pstalker.png` alone, and the original draws every enemy with
+    /// it. Binding the four-faction table there names `pbandit.png`, which is
+    /// not in the archive, and the model renders black. The standalone
+    /// character exhibit already derived the tier from the payload; the level
+    /// path did not, and now reads the same `EnemySkinTier` owner.
+    #[test]
+    fn a_single_skin_build_binds_its_own_skin_for_every_level_enemy() {
+        let occurrences = vec![
+            OccurrenceRecord {
+                build_id: 1,
+                archive: "nokia-6111_ru.jar".to_owned(),
+                lineage: "m3g".to_owned(),
+                path: "l0".to_owned(),
+                compressed_size: 0,
+                crc32: 0,
+            },
+            OccurrenceRecord {
+                build_id: 2,
+                archive: "nokia-n70_ru.jar".to_owned(),
+                lineage: "m3g".to_owned(),
+                path: "l0".to_owned(),
+                compressed_size: 0,
+                crc32: 0,
+            },
+        ];
+        let image = |sha256: &str| BuildResource {
+            sha256: sha256.to_owned(),
+            kind: "image/png".to_owned(),
+            width: None,
+            height: None,
+            material_texture_names: Vec::new(),
+        };
+        let model = BuildResource {
+            sha256: "room".to_owned(),
+            kind: "custom/z1".to_owned(),
+            width: None,
+            height: None,
+            material_texture_names: Vec::new(),
+        };
+        let mut single = HashMap::from([
+            ("room1_00.z1".to_owned(), model.clone()),
+            ("pstalker.png".to_owned(), image("stalker-skin")),
+        ]);
+        let mut four_faction = single.clone();
+        for (name, sha256) in [
+            ("pbandit.png", "bandit-skin"),
+            ("pkiller.png", "killer-skin"),
+            ("psoldier.png", "soldier-skin"),
+        ] {
+            four_faction.insert(name.to_owned(), image(sha256));
+        }
+        single.insert("pers.m3g".to_owned(), model.clone());
+        four_faction.insert("pers.m3g".to_owned(), model);
+        let resources_by_build = HashMap::from([(1, single), (2, four_faction)]);
+        let registry = BuildObjectRegistry {
+            path: "objects".to_owned(),
+            sha256: "registry".to_owned(),
+            data: include_bytes!("../../../crates/stalker-formats/tests/fixtures/objects").to_vec(),
+        };
+        let registries_by_build = HashMap::from([(1, registry.clone()), (2, registry)]);
+        let (sets, _) = level_object_sets(
+            &occurrences,
+            &resources_by_build,
+            &registries_by_build,
+            ExportProfile::Full,
+        )
+        .unwrap();
+        // The tier now separates the two builds; a tier-blind exporter would
+        // have collapsed them into one set with identical archetypes.
+        assert_eq!(sets.len(), 2);
+
+        let skins = |set: &LevelObjectSet| {
+            set.enemy_archetypes
+                .iter()
+                .map(|archetype| {
+                    archetype
+                        .components
+                        .iter()
+                        .find(|component| component.role == CharacterComponentRole::Body)
+                        .and_then(|component| component.texture_override.as_ref())
+                        .map(|texture| texture.name.clone())
+                        .expect("every M3G enemy binds a body skin")
+                })
+                .collect::<Vec<_>>()
+        };
+        let single_skins = skins(&sets[0]);
+        assert_eq!(
+            single_skins.len(),
+            stalker_present::ENEMY_ARCHETYPE_COUNT as usize
+        );
+        assert!(
+            single_skins.iter().all(|name| name == "pstalker.png"),
+            "a single-skin build must dress every variant in what it packages: {single_skins:?}"
+        );
+        // Every bound skin is actually in that build's archive, which is the
+        // property whose absence turned the bandit black.
+        assert!(sets[0].enemy_archetypes.iter().all(|archetype| {
+            archetype.components.iter().all(|component| {
+                component
+                    .texture_override
+                    .as_ref()
+                    .is_none_or(|texture| texture.sha256.is_some())
+            })
+        }));
+
+        // The four-faction build is unchanged: still the recovered table.
+        let four_faction_skins = skins(&sets[1]);
+        assert_eq!(
+            four_faction_skins,
+            (0..stalker_present::ENEMY_ARCHETYPE_COUNT)
+                .map(
+                    |archetype| stalker_present::enemy_body_texture_name(archetype)
+                        .unwrap()
+                        .to_owned()
+                )
+                .collect::<Vec<_>>()
+        );
+        assert!(four_faction_skins.iter().any(|name| name == "pbandit.png"));
     }
 
     /// A `.z1` model must publish the texture *its own materials* name, not an

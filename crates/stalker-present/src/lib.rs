@@ -22,8 +22,8 @@ pub use camera::{
 pub use level::{
     enemy_body_texture_name, enemy_weapon_slot, enemy_weapon_user_id, level_inspection_runtime,
     level_inspection_sections, level_render_bundle, weapon_slot_name, world_render_bundle,
-    LevelBundleError, LevelRenderAsset, LevelRenderBundle, CHARACTER_BODY_USER_IDS,
-    ENEMY_ARCHETYPE_COUNT,
+    EnemySkinTier, LevelBundleError, LevelRenderAsset, LevelRenderBundle, CHARACTER_BODY_USER_IDS,
+    ENEMY_ARCHETYPE_COUNT, FACTION_BODY_TEXTURES,
 };
 
 use serde::{Deserialize, Serialize};
@@ -1008,5 +1008,61 @@ mod tests {
             assert_eq!(enemy_weapon_user_id(outside), None);
             assert_eq!(enemy_weapon_slot(outside), None);
         }
+    }
+
+    /// The content policy in `java/reconstruction/content/enemy-skins.toml`,
+    /// derived from the payload rather than assumed.
+    ///
+    /// Twelve of the twenty M3G builds package `pstalker.png` alone and the
+    /// original draws every enemy with it, so a bandit in one of those builds
+    /// wears the stalker skin. Binding `pbandit.png` there names a file the
+    /// archive does not contain and the model renders black.
+    #[test]
+    fn a_single_skin_build_dresses_every_enemy_in_the_skin_it_packages() {
+        let four_faction = EnemySkinTier::of_build(|_| true);
+        let single = EnemySkinTier::of_build(|texture| texture == "pstalker.png");
+
+        assert_eq!(four_faction.label(), "four-faction");
+        assert_eq!(single.label(), "single");
+        assert_eq!(single.single_skin(), Some("pstalker.png"));
+        assert_eq!(four_faction.single_skin(), None);
+        assert_eq!(
+            four_faction.packaged_textures().collect::<Vec<_>>(),
+            FACTION_BODY_TEXTURES
+        );
+        assert_eq!(
+            single.packaged_textures().collect::<Vec<_>>(),
+            ["pstalker.png"]
+        );
+        assert!(single.packages("pstalker.png") && !single.packages("pbandit.png"));
+
+        for archetype in 0..ENEMY_ARCHETYPE_COUNT {
+            // The four-faction tier is exactly the recovered table.
+            assert_eq!(
+                four_faction.body_texture_name(archetype),
+                enemy_body_texture_name(archetype)
+            );
+            // The single-skin tier binds only what the build ships.
+            assert_eq!(single.body_texture_name(archetype), Some("pstalker.png"));
+        }
+        // Non-vacuity: the two tiers must actually disagree, or a tier-blind
+        // implementation would satisfy this test.
+        let bandit = 1;
+        assert_eq!(four_faction.body_texture_name(bandit), Some("pbandit.png"));
+        assert_ne!(
+            single.body_texture_name(bandit),
+            four_faction.body_texture_name(bandit)
+        );
+
+        // The archetype range stays validated in both tiers.
+        for outside in [-1_i8, ENEMY_ARCHETYPE_COUNT] {
+            assert_eq!(four_faction.body_texture_name(outside), None);
+            assert_eq!(single.body_texture_name(outside), None);
+        }
+
+        // A build packaging none of the four cannot be classified as either.
+        let none = EnemySkinTier::of_build(|_| false);
+        assert_eq!(none.packaged_textures().count(), 0);
+        assert_eq!(none.single_skin(), None);
     }
 }
