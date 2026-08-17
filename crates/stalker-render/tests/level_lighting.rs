@@ -284,3 +284,65 @@ fn mascot_rooms_are_lit_by_the_code_light_and_never_by_the_header() {
     assert!((recovered - 0.976_562_5).abs() < 1e-5, "{recovered}");
     assert!(recovered / previous > 2.7);
 }
+
+/// How far the one-animated-light-per-section rule actually reaches, pinned
+/// against the whole N70 map so its scope is a measured number rather than an
+/// assumption.
+///
+/// `positionAnimatedLights` keeps only the last light with tracks, so the rule
+/// can only change what is drawn where a section places *two* animated lights.
+/// That happens once in the entire game. The `& 1000` clock, by contrast,
+/// applies to every animated placement.
+#[test]
+fn the_animated_light_rule_bites_in_exactly_one_section_of_the_corpus() {
+    let resources = build_resources("nokia-n70_ru.jar");
+    let lookup = |name: &str| resources.get(&name.trim_start_matches('/').to_lowercase());
+    let Some((registry, _)) = lookup("objects") else {
+        eprintln!("corpus absent; skipping the animated-light scope check");
+        return;
+    };
+    let registry = blob(registry);
+    let palette =
+        stalker_scene::from_m3g(&blob(&lookup("lights.m3g").expect("Lights.m3g").0)).unwrap();
+    assert_eq!(
+        palette.lights.len(),
+        10,
+        "Lights.m3g is a ten-entry palette"
+    );
+
+    let mut placed = 0usize;
+    let mut animated = 0usize;
+    let mut sections_with_two = 0usize;
+    for index in 0..=16 {
+        let Some((level, _)) = lookup(&format!("l{index}")) else {
+            continue;
+        };
+        let map = stalker_scene::from_level_with_objects(&blob(level), &registry).unwrap();
+        let graph = map.placement_graph(LevelRuntimeProfile::M3g).unwrap();
+        for section in &graph.sections {
+            let section_animated = section
+                .instances
+                .iter()
+                .filter(|instance| instance.object_type == 2 && instance.transform.is_some())
+                .inspect(|_| placed += 1)
+                .filter(|instance| {
+                    palette
+                        .lights
+                        .iter()
+                        .find(|light| light.user_id == instance.flags as u32)
+                        .is_some_and(SceneLight::is_animated)
+                })
+                .count();
+            animated += section_animated;
+            if section_animated > 1 {
+                sections_with_two += 1;
+            }
+        }
+    }
+    assert_eq!(placed, 155, "placed light instances across the map");
+    assert_eq!(animated, 23, "placed lights carrying animation tracks");
+    assert_eq!(
+        sections_with_two, 1,
+        "exactly one section places two animated lights"
+    );
+}
