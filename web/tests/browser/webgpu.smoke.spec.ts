@@ -792,3 +792,53 @@ test("WebGPU whole-level scope on the public level page keeps flight seamless", 
   });
   expect(wholeLevel.foregroundPixels).toBeGreaterThan(sectionVantage.foregroundPixels * 1.3);
 });
+
+// `ForestDecors.m3g`: seven meshes in one palette file, five of them reachable.
+const forestDecors = "69e03807ddb703512aa188a12ec2aadadcb9e577b6cbdfac4cd23f9937c1a901";
+
+test("WebGPU M3G palette exhibit draws one node at a time", async ({ page, browserErrors: _browserErrors }, testInfo) => {
+  await openViewer(page, forestDecors, "set-0", "webgpu");
+  const selector = page.locator("[data-model-node]");
+  // Seven addressable meshes plus the explicit whole-file option.
+  await expect(selector.locator("option")).toHaveCount(8);
+  // The two unreachable twins are labelled as such rather than silently drawn.
+  await expect(selector.locator('option[value="6"]')).toHaveText(/unused/);
+  await expect(selector.locator('option[value="7"]')).toHaveText(/unused/);
+  await expect(page.locator(".museum-panel")).toContainText("25 placements across 9 sections in 8 levels");
+
+  const selection = () =>
+    page.evaluate(() => [...(window as unknown as Record<string, any>).__stalkerMuseumViewer.node_selection()]);
+  const settle = () => page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  }));
+  // The exhibit opens on a single placed node, and says so in the URL.
+  expect(await selection()).toEqual([1]);
+  expect(new URL(page.url()).searchParams.get("node")).toBe("1");
+
+  await settle();
+  const single = await captureViewer(page, "__stalkerMuseumViewer", 200, 160);
+  const pose = await page.evaluate(() =>
+    (window as unknown as Record<string, any>).__stalkerMuseumViewer.camera_state_json());
+
+  // A different palette entry is a different exhibit, not a different corner
+  // of the same one.
+  await selector.selectOption("6");
+  expect(await selection()).toEqual([6]);
+  await settle();
+  const twin = await captureViewer(page, "__stalkerMuseumViewer", 200, 160);
+  expect(twin.png).not.toBe(single.png);
+  expect(twin.foregroundPixels).toBeGreaterThan(0);
+  savePng(testInfo.outputPath("forest-decors-node-6.png"), twin.png);
+
+  // The whole file is reachable, and from the same camera it is visibly more
+  // than any one entry -- which is exactly the arrangement the game never had.
+  await selector.selectOption("all");
+  expect(await selection()).toEqual([]);
+  await page.evaluate((state) => {
+    (window as unknown as Record<string, any>).__stalkerMuseumViewer.set_camera_state_json(state);
+  }, pose);
+  await settle();
+  const whole = await captureViewer(page, "__stalkerMuseumViewer", 200, 160);
+  expect(whole.foregroundPixels).toBeGreaterThan(single.foregroundPixels);
+  savePng(testInfo.outputPath("forest-decors-whole-palette.png"), whole.png);
+});

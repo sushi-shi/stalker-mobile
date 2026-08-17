@@ -150,7 +150,10 @@ const lightPalette = modelNodes.length > 0 && meshNodes.length === 0;
 // would fight it. Every other M3G container gets one.
 const selectableNodes = characterExhibit ? [] : meshNodes.filter((node) => node.drawn);
 const placedNodes = modelNodes.filter((node) => node.usage.instance_count > 0);
-const unusedNodes = modelNodes.filter((node) => node.usage.instance_count === 0 && node.drawn);
+// Unreachable content: a node no `/objects` definition in any surviving build
+// addresses. `World.find` is the only way into one of these files, so an
+// undeclared node is discarded with the loaded world every time.
+const unusedNodes = modelNodes.filter((node) => node.usage.object_type === null);
 const nodeInstanceTotal = modelNodes.reduce((total, node) => total + node.usage.instance_count, 0);
 const nodeSectionTotal = new Set(modelNodes.flatMap((node) =>
   node.usage.levels.flatMap((level) => level.sections.map((section) => `${level.level}#${section}`)))).size;
@@ -163,9 +166,10 @@ const usageLabel = (node: (typeof modelNodes)[number]) => {
   // nodes an enemy group duplicates. Reading its registry usage would report
   // every node as unplaced, which is false.
   if (characterExhibit) {
-    return node.drawn
-      ? "duplicated into every enemy group by CharacterModelFactory"
-      : "duplicated with rendering disabled and read only for its world transform";
+    if (!node.drawn) return "duplicated with rendering disabled and read only for its world transform";
+    if (node.role === "enemy weapon") return "attached by attachEnemyWeaponModel; a group carries exactly one of the three";
+    if (node.role === "third-person player attachment") return "appended to the third-person player group only, keeping its own appearance";
+    return "duplicated into every enemy group and re-skinned with the build's faction texture";
   }
   if (node.usage.instance_count > 0) {
     const levels = node.usage.levels.map((level) => level.level).join(", ");
@@ -399,7 +403,7 @@ const rgbCss = (color: [number, number, number]) =>
             ? `${nodeInstanceTotal} placement${nodeInstanceTotal === 1 ? "" : "s"} across ${nodeSectionTotal} section${nodeSectionTotal === 1 ? "" : "s"} in ${nodeLevelTotal} level${nodeLevelTotal === 1 ? "" : "s"}. Every M3G level carries the whole registry, so a declaration is not a placement; this counts placed records.`
             : "no level record in any surviving build places a node of this file."}</dd>
           {unusedNodes.length > 0 && <><dt>unused nodes</dt>
-          <dd>{unusedNodes.map((node) => node.user_id).join(", ")} — authored, shipped in all {resource.occurrences.length} occurrences, and never named by a registry definition in any build.</dd></>}
+          <dd>{unusedNodes.map((node) => `${node.kind} ${node.user_id}`).join(", ")} — authored, shipped in all {resource.occurrences.length} occurrences, and never named by a registry definition in any build. <code>World.find</code> is the only way into this file, so they are discarded with the loaded world every time.</dd></>}
         </>}
         {m3g && <><dt>M3G version</dt><dd>{m3g.major_version}.{m3g.minor_version}</dd><dt>objects</dt><dd>{m3g.object_count} across {m3g.sections.length} sections</dd><dt>animation</dt><dd>{m3g.animation_track_count ? `${m3g.animation_track_count} tracks · ${m3g.animation_duration_ms} ms · ${m3g.animated_mesh_count} animated meshes` : "none"}</dd><dt>skinned meshes</dt><dd>{m3g.skinned_mesh_count}</dd><dt>references</dt><dd>{m3g.external_references.length ? m3g.external_references.join(", ") : "none"}</dd></>}
         {mascot && <><dt>Mascot version</dt><dd>{mascot.version}</dd><dt>geometry</dt><dd>{mascot.vertex_count} vertices · {mascot.textured_polygon_count + mascot.colored_polygon_count} polygons</dd><dt>skeleton</dt><dd>{mascot.bone_count} bone{mascot.bone_count === 1 ? "" : "s"}</dd><dt>patterns</dt><dd>{mascot.pattern_count}</dd></>}
@@ -432,7 +436,6 @@ const rgbCss = (color: [number, number, number]) =>
                   {node.role ?? (node.kind === "light" ? `${node.light?.mode_name} light` : "mesh")}
                   {node.kind === "mesh" && ` · ${node.vertex_count} verts · ${node.triangle_count} tri`}
                   {node.texture && ` · ${node.texture}`}
-                  {!node.drawn && " · never drawn: duplicated for its world transform only"}
                   <br />{usageLabel(node)}
                   {node.usage.companions.length > 0 && (
                     <><br />in rooms with {node.usage.companions.map((companion) => `${companion.name} [${companion.registry_index}] ${companion.sections_shared}/${companion.sections_total}`).join(", ")}</>

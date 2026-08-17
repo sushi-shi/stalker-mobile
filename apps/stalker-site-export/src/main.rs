@@ -1743,6 +1743,11 @@ struct M3gNodeLevelUsage {
 /// `(model file name, node user ID)` to its recovered placements.
 type M3gNodeUsageIndex = HashMap<(String, u32), M3gNodeUsage>;
 
+/// One recovered room: the M3G palette nodes it selects, and every registry
+/// entry it places. The pair is what turns "these were placed together" into
+/// a per-node companion list.
+type M3gRoomContents = (HashSet<(String, u32)>, HashSet<u8>);
+
 /// Replays every recovered level through its own build's `/objects` registry
 /// and attributes each placed record to the M3G node the registry's `flags`
 /// byte selects, which is the value `World.find` receives.
@@ -1774,7 +1779,7 @@ fn m3g_node_usage_index(
     let mut declared = HashSet::new();
     // Which registry entries each recovered room places, so a node's usage can
     // name what the level designer put beside it.
-    let mut room_contents: Vec<(HashSet<(String, u32)>, HashSet<u8>)> = Vec::new();
+    let mut room_contents: Vec<M3gRoomContents> = Vec::new();
     let mut registry_names = BTreeMap::<u8, (String, i8)>::new();
     for (build_id, archive, lineage, path, level_sha256, data) in rows {
         let Ok(runtime_profile) = level_runtime_profile(&lineage) else {

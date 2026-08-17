@@ -350,3 +350,31 @@ test("oversized CSS canvas is aspect-clamped to the adapter limit", async ({ pag
   expect(clientHeight).toBe(1_290);
   expect(width / height).toBeCloseTo(clientWidth / clientHeight, 2);
 });
+
+// `Lights.m3g`: ten JSR-184 lights and no geometry at all.
+const lightPalette = "dbdd8302b00dcf6c08ef0f656c4933c82eeb85d2e2aeda983aeb5a95e31232e2";
+
+test("a geometry-free M3G palette is presented as its light table", async ({ page, browserErrors: _browserErrors }) => {
+  await page.goto(`/museum/${lightPalette}/`, { waitUntil: "networkidle" });
+  // There is nothing to rasterize, so the exhibit is the recovered table
+  // rather than an empty 3D canvas.
+  await expect(page.locator("[data-rust-viewer]")).toHaveCount(0);
+  const cards = page.locator(".light-card");
+  await expect(cards).toHaveCount(10);
+
+  // Attenuation is per light, not one value for the file.
+  await expect(cards.nth(0)).toContainText("0, 0.7, 0");
+  await expect(cards.nth(3)).toContainText("1, 0, 0");
+  // The one spot light states its cone; the omni lights do not.
+  await expect(cards.nth(5)).toContainText("spot");
+  await expect(cards.nth(5)).toContainText("60° · exponent 0.5");
+  await expect(cards.nth(0)).not.toContainText("cone");
+
+  // The recovered pairings, as room sharing rather than as assertion: the
+  // animated amber light shares every room it is placed in with the fire
+  // sprite, and the acid-green light with the acid pool mesh.
+  await expect(cards.nth(1)).toContainText("animated colour, intensity");
+  await expect(cards.nth(1)).toContainText("sfire1.png [10] 7/7");
+  await expect(cards.nth(8)).toContainText("GreenAcid1_00.z1 [98] 9/9");
+  await expect(page.locator(".museum-panel")).toContainText("155 placements across 91 sections in 17 levels");
+});
