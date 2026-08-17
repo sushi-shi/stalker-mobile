@@ -137,6 +137,13 @@ pub fn recovered_locale(tag: &str) -> Option<&'static RecoveredLocale> {
 
 /// The recovered locale after `tag`, wrapping round. Used by the settings
 /// row, which cycles rather than opening a list.
+///
+/// The row cycles the *recovered* three, not every language the bundle
+/// carries a pack for. Belarusian, Polish and Ukrainian are unreviewed machine
+/// translations, and [`LocalizationSet::player_locales`] keeps drafts out of
+/// player-facing selectors on purpose; a host may still load one directly
+/// through `ChromePack::set_locale`. A tag outside the recovered three lands
+/// on the first, which is the baseline.
 pub fn next_recovered_locale(tag: &str) -> &'static RecoveredLocale {
     let index = RECOVERED_LOCALES
         .iter()
@@ -262,18 +269,25 @@ mod tests {
 
     /// The glyph-coverage audit for the draft locales.
     ///
-    /// The recovered bitmap font was drawn for Russian, so both drafts contain
-    /// characters it has no cell for. They fall into two classes:
+    /// This measures the *recovered* pages, which is the problem statement
+    /// rather than the answer: the recovered bitmap font was drawn for
+    /// Russian, so every draft contains characters it has no cell for. The
+    /// answer is [`crate::generate_font_pack`], which cuts a whole new face
+    /// per language rather than patching an atlas, and the counts below are
+    /// what it has to cover.
+    ///
+    /// The gaps fall into two classes:
     ///
     ///   * `І` and `і` are missing only as *codepoints*. The atlas already
     ///     carries Latin `I` (glyph 18) and `i` (glyph 44), which are the same
     ///     one-pixel bars at capital and x-height, so a code-page remap covers
     ///     them with no new artwork.
-    ///   * `Ў ў Є є Ї ї ґ` have no reusable shape. `Ў`/`ў` would be `У`/`у`
-    ///     plus the breve the atlas already draws on `Й`/`й`, and `Ї`/`ї` would
-    ///     be the `i` bar plus the diaeresis it already draws on `Ё`/`ё`, but
-    ///     both are composites the format cannot express - the atlas stores flat
-    ///     rectangles. `Є`/`є` and `Ґ`/`ґ` are new shapes outright.
+    ///   * `Ў ў Є є Ї ї ґ` have no cell of their own. `Ў`/`ў` are `У`/`у` plus
+    ///     the breve the atlas already draws on `Й`/`й`, and `Є`/`є` are `Э`/`э`
+    ///     mirrored, so their pixels are recovered even though their cells are
+    ///     new. `Ї`/`ї` are the one pair drawn from rules: the recovered `I`
+    ///     and `i` are single-pixel bars with nowhere to put two dots, so a
+    ///     wider cell is cut with the dots on the recovered diaeresis row.
     ///
     /// Polish is the widest gap and the only one a second recovered atlas
     /// narrows. The Czech build's page draws `ó`/`Ó` - the one accent the two
@@ -281,15 +295,15 @@ mod tests {
     /// letters, `ł` is a stroked `l`, and `ć ń ś ź` are acute-accented
     /// consonants no recovered atlas carries, while `ż` is a dot above rather
     /// than the Czech caron of `ž`. Eight letters therefore need artwork under
-    /// either page.
+    /// either page, and the Czech page is where the acute and the caron that
+    /// place them are recovered from.
     ///
-    /// No draft renders today with the original font. Counts as of this
-    /// commit: Belarusian needs `і` 767 times, `ў` 330, `І` 42, `Ў` 2;
-    /// Ukrainian needs `і` 1045, `є` 129, `ї` 70, `І` 41, `ґ` 2, `Ї` 1;
-    /// Polish needs 1,556 accented letters over the 395 slots - `ł` 347,
-    /// `ę` 304, `ż` 187, `ó` 182, `ś` 176, `ą` 157, `ć` 139, `ź` 33, `ń` 13,
-    /// `Ż` 7, and `Ą Ł Ś` 3 each, `Ó Ź` once each - of which the Czech page
-    /// covers the 183 `ó`/`Ó`.
+    /// Counts as of this commit: Belarusian needs `і` 767 times, `ў` 330,
+    /// `І` 42, `Ў` 2; Ukrainian needs `і` 1045, `є` 129, `ї` 70, `І` 41,
+    /// `ґ` 2, `Ї` 1; Polish needs 1,556 accented letters over the 395 slots -
+    /// `ł` 347, `ę` 304, `ż` 187, `ó` 182, `ś` 176, `ą` 157, `ć` 139, `ź` 33,
+    /// `ń` 13, `Ż` 7, and `Ą Ł Ś` 3 each, `Ó Ź` once each - of which the Czech
+    /// page covers the 183 `ó`/`Ó`.
     #[test]
     fn draft_locales_report_the_characters_the_n70_font_cannot_draw() {
         use stalker_formats::text::GlyphPage;

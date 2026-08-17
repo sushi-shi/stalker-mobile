@@ -6,6 +6,7 @@
 
 mod definitions;
 mod dialogue;
+mod fonts;
 mod id;
 mod import;
 mod locales;
@@ -19,6 +20,10 @@ pub use definitions::{
 pub use dialogue::{
     compile_dialogue, Action, Comparison, Condition, DialogueChoice, DialogueCompileError,
     DialogueGraph, DialogueNode, DialoguePhase, Speech, Transition,
+};
+pub use fonts::{
+    font_locale, generate_font_pack, generate_font_packs, FontDonors, FontLocale, FontPackError,
+    GeneratedFontPack, SlotText, ACCENT_DONOR_ARCHIVE, FONT_DONOR_ARCHIVES, FONT_LOCALES,
 };
 pub use id::{DialogueId, EntityId, ItemId, LevelId, StableIdError, TextKey};
 pub use import::{

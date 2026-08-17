@@ -58,9 +58,9 @@ pub struct ChromePack {
     pub muzzle_flash: ChromeImage,
     /// `antirad.png`.
     pub radiation_icon: ChromeImage,
-    /// The recovered language currently loaded into [`Self::data`]`.text`
-    /// and [`Self::fonts`].
-    locale: &'static stalker_content::RecoveredLocale,
+    /// The language currently loaded into [`Self::data`]`.text` and
+    /// [`Self::fonts`].
+    locale: &'static stalker_content::FontLocale,
 }
 
 fn decode(name: &str, bytes: &[u8]) -> Result<ChromeImage, ChromeError> {
@@ -140,7 +140,7 @@ impl ChromePack {
             radiation_icon: decode("antirad.png", &required("antirad.png")?)?,
             // The pack the archive ships under `d` is the build's own
             // language, which for the play bundle is the Russian baseline.
-            locale: stalker_content::recovered_locale("ru").expect("ru is a recovered locale"),
+            locale: stalker_content::font_locale("ru").expect("ru is a shipped language"),
         })
     }
 
@@ -149,12 +149,12 @@ impl ChromePack {
         Self::load(&|name| content.asset(name).map(|asset| asset.bytes().to_vec()))
     }
 
-    /// The recovered language currently drawn.
-    pub fn locale(&self) -> &'static stalker_content::RecoveredLocale {
+    /// The language currently drawn.
+    pub fn locale(&self) -> &'static stalker_content::FontLocale {
         self.locale
     }
 
-    /// Loads another recovered language's text table and font faces.
+    /// Loads another language's text table and font faces.
     ///
     /// The original had no such switch: a build was one language, because a
     /// text slot is a run of glyph indices into that build's own atlas and the
@@ -166,17 +166,19 @@ impl ChromePack {
     /// `asset` resolves an exact archive member name, the same way
     /// [`Self::load`] does. Russian resolves to the archive's own `d`, so the
     /// default language reaches the screen through this path too rather than
-    /// round the side of it.
+    /// round the side of it. The languages the original never shipped resolve
+    /// to a generated pack the bundle carries, and load through this very same
+    /// path: a `d` pack is a `d` pack whether its atlas was recovered or cut.
     pub fn set_locale(
         &mut self,
         tag: &str,
         asset: &dyn Fn(&str) -> Option<Vec<u8>>,
     ) -> Result<(), ChromeError> {
-        let locale = stalker_content::recovered_locale(tag)
-            .ok_or_else(|| ChromeError(format!("{tag} is not a recovered language")))?;
+        let locale = stalker_content::font_locale(tag)
+            .ok_or_else(|| ChromeError(format!("{tag} is not a shipped language")))?;
         let bytes = asset(locale.data_pack).ok_or_else(|| {
             ChromeError(format!(
-                "archive member {} is absent; the play bundle carries the recovered locale packs",
+                "archive member {} is absent; the play bundle carries every language's pack",
                 locale.data_pack
             ))
         })?;

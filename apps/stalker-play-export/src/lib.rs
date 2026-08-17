@@ -26,13 +26,21 @@
 //! (`java/reconstruction/content/localization.toml` is the provenance record).
 //! Russian needs no copy: it is the archive the bundle is built from, so the
 //! root `d` is already its pack.
+//!
+//! It also carries a `d` pack for each language the original never shipped.
+//! Those are *generated here, at build time*, out of `_originals`: the
+//! recovered atlas has no cell for the letters Belarusian, Ukrainian and
+//! Polish need, so `stalker_content::generate_font_pack` cuts a whole new font
+//! resource per language from recovered pixels and encodes that language's
+//! catalog against it. The faces contain recovered pixels, which is exactly
+//! why they are built rather than committed.
 
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
-use stalker_content::{ContentDatabase, RECOVERED_LOCALES};
+use stalker_content::{ContentDatabase, FontDonors, FONT_LOCALES, RECOVERED_LOCALES};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -102,6 +110,8 @@ pub struct BundleManifest {
     pub new_game_level: String,
     pub members: usize,
     pub locales: Vec<ManifestLocale>,
+    /// The languages whose font resource is generated rather than recovered.
+    pub fonts: Vec<ManifestFont>,
 }
 
 #[derive(serde::Serialize)]
@@ -111,6 +121,21 @@ pub struct ManifestLocale {
     pub source_archive: String,
     pub bytes: usize,
     pub sha256: String,
+}
+
+/// One generated font resource, with the shape that makes it reviewable: how
+/// many cells the face has and how many of them are new artwork rather than
+/// recovered pixels.
+#[derive(serde::Serialize)]
+pub struct ManifestFont {
+    pub tag: String,
+    pub data_pack: String,
+    /// The recovered archive the face's cells were cut from.
+    pub source_archive: String,
+    pub bytes: usize,
+    pub sha256: String,
+    pub glyphs: usize,
+    pub new_artwork: usize,
 }
 
 fn read_archive(originals: &Path, archive: &str) -> Result<BTreeMap<String, Vec<u8>>> {
@@ -166,6 +191,7 @@ pub fn build_bundle(originals: &Path) -> Result<PlayBundle> {
     // bundle is the Russian archive, and the sprite tables the chrome draws
     // come from that same pack.
     let mut manifest_locales = Vec::new();
+    let mut donor_data_packs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for locale in RECOVERED_LOCALES {
         let pack = if locale.data_pack == "d" {
             if locale.source_archive != BASELINE_ARCHIVE {
@@ -225,6 +251,30 @@ pub fn build_bundle(originals: &Path) -> Result<PlayBundle> {
             bytes: pack.len(),
             sha256: digest(&pack),
         });
+        donor_data_packs.insert(locale.source_archive.to_owned(), pack);
+    }
+
+    // The generated font resources. The recovered atlas has no cell for the
+    // letters Belarusian, Ukrainian and Polish need, so each of those gets a
+    // whole new face cut from recovered pixels and its catalog encoded against
+    // it. Russian, English and Czech get a generated face too, but the bundle
+    // keeps carrying their recovered packs: their faces are the control that
+    // proves the cutter faithful, and `stalker-present` renders every
+    // recovered slot through both to hold it to that.
+    let donors = FontDonors::read(&|archive| donor_data_packs.get(archive).cloned())?;
+    let mut manifest_fonts = Vec::new();
+    for locale in FONT_LOCALES.iter().filter(|locale| locale.generated) {
+        let generated = stalker_content::generate_font_pack(locale, &donors)?;
+        manifest_fonts.push(ManifestFont {
+            tag: locale.tag.to_owned(),
+            data_pack: locale.data_pack.to_owned(),
+            source_archive: locale.source_archive.to_owned(),
+            bytes: generated.bytes.len(),
+            sha256: digest(&generated.bytes),
+            glyphs: generated.font.glyph_count(),
+            new_artwork: generated.font.new_artwork(),
+        });
+        bundle_members.insert(locale.data_pack.to_owned(), generated.bytes);
     }
 
     // Write the bundle as a zip so the existing importer reads it unchanged.
@@ -245,12 +295,18 @@ pub fn build_bundle(originals: &Path) -> Result<PlayBundle> {
     // allowlist that drops something the engine needs fails here.
     let content = ContentDatabase::import_jar(&bundle)
         .map_err(|error| format!("the bundle does not import: {error}"))?;
-    stalker_present::pack::ChromePack::from_content(&content)
+    let mut chrome = stalker_present::pack::ChromePack::from_content(&content)
         .map_err(|error| format!("the bundle has no complete chrome pack: {error}"))?;
-    for locale in RECOVERED_LOCALES {
+    // Every language the runtime can ask for has to load out of the finished
+    // bundle, generated ones included. A pack that ships but does not load is
+    // exactly the failure a member list cannot see.
+    for locale in FONT_LOCALES {
         if content.asset(locale.data_pack).is_none() {
             return Err(format!("the bundle lost {}", locale.data_pack).into());
         }
+        chrome
+            .set_locale_from_content(&content, locale.tag)
+            .map_err(|error| format!("the bundle's {} pack does not load: {error}", locale.tag))?;
     }
 
     let dropped = source
@@ -270,6 +326,7 @@ pub fn build_bundle(originals: &Path) -> Result<PlayBundle> {
                 .to_owned(),
             members: bundle_members.len(),
             locales: manifest_locales,
+            fonts: manifest_fonts,
         },
         dropped,
     })

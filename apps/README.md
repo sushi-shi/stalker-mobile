@@ -10,9 +10,12 @@ and museum code:
 - `stalker-play-export`: the deployable play-content bundle. It is the third
   packaging profile beside the site exporter's `full` and `safe`, and its rule
   is narrower than either: exactly the archive members the engine reads to run
-  the game, plus the recovered locale packs, and nothing else. The 2007 Java
+  the game, plus one `d` pack per language, and nothing else. The 2007 Java
   classes do not ship — the runtime is the Rust engine, and the original
-  program stays research material.
+  program stays research material. The languages the original shipped ride
+  along as their build's recovered pack; the ones it never shipped are cut
+  here at export time, because the recovered atlas has no cell for the letters
+  Belarusian, Ukrainian and Polish need.
 
 The strict native game runner is intentionally not here; it lives under
 `transliteration/apps/` because it executes the behavioral specification.

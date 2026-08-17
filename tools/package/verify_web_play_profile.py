@@ -78,6 +78,34 @@ def main() -> None:
     # no MIDlet manifest may ride along inside it.
     with zipfile.ZipFile(bundle) as archive:
         members = archive.namelist()
+        # The languages the original never shipped ride along as generated
+        # font resources, built from `_originals` at export time. They are the
+        # one part of the bundle with no recovered counterpart to compare
+        # against, so check that what the manifest claims is what shipped.
+        fonts = manifest.get("fonts", [])
+        if sorted(entry.get("tag") for entry in fonts) != ["be", "pl", "uk"]:
+            fail(
+                "the play bundle must carry a generated font for each language "
+                f"the original lacked, not {[entry.get('tag') for entry in fonts]}"
+            )
+        for entry in fonts:
+            member = entry.get("data_pack", "")
+            if member not in members:
+                fail(f"the manifest names {member} but the bundle has no such member")
+            payload = archive.read(member)
+            if len(payload) != entry.get("bytes"):
+                fail(
+                    f"{member} is {len(payload)} bytes, "
+                    f"manifest says {entry.get('bytes')}"
+                )
+            font_digest = hashlib.sha256(payload).hexdigest()
+            if font_digest != entry.get("sha256"):
+                fail(f"{member} hashes to {font_digest}, manifest says {entry.get('sha256')}")
+            if not 0 < entry.get("new_artwork", 0) < entry.get("glyphs", 0):
+                fail(
+                    f"{member} claims {entry.get('new_artwork')} new cells of "
+                    f"{entry.get('glyphs')}, which cannot be a cut face"
+                )
     program = [
         name
         for name in members
@@ -108,10 +136,12 @@ def main() -> None:
     if placements:
         fail(f"safe output must not ship placement manifests (found {placements[0]})")
 
+    generated = sorted(entry.get("tag") for entry in manifest.get("fonts", []))
     print(
         f"ok: {dist} is a safe-profile play bundle "
         f"({len(wasm)} wasm module(s), {len(members)} content members, "
-        f"{bundle.stat().st_size} bytes, languages {'/'.join(sorted(locales))})"
+        f"{bundle.stat().st_size} bytes, recovered languages "
+        f"{'/'.join(sorted(locales))}, generated faces {'/'.join(generated)})"
     )
 
 

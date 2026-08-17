@@ -97,8 +97,10 @@ fn the_bundle_leaves_the_original_program_behind() {
         );
     }
     // And every member that shipped is one the allowlist admits, or one of
-    // the recovered locale packs the profile adds on purpose.
-    let locale_packs: Vec<&str> = stalker_content::RECOVERED_LOCALES
+    // the language packs the profile adds on purpose: the two extra recovered
+    // languages, and the generated font resource of each language the original
+    // never shipped.
+    let locale_packs: Vec<&str> = stalker_content::FONT_LOCALES
         .iter()
         .map(|locale| locale.data_pack)
         .collect();
@@ -157,16 +159,84 @@ fn the_bundle_carries_every_recovered_language_verbatim() {
     }
 }
 
+/// Every language the original never shipped rides along as a generated font
+/// resource, and every one of them loads out of the finished bundle.
+///
+/// The recovered atlas has no cell for the letters these three need, so the
+/// pack is cut at build time rather than copied. What this holds is the part a
+/// member list cannot see: the bytes that shipped are the bytes the cutter
+/// produced, they parse, and `ChromePack` loads them through the same path a
+/// recovered pack goes through.
+#[test]
+fn the_bundle_carries_a_generated_font_for_every_language_the_original_lacked() {
+    let Some(originals) = originals() else {
+        return; // original archives are intentionally not distributed
+    };
+    let built = build_bundle(&originals).expect("the bundle builds");
+    let tags: Vec<&str> = built
+        .manifest
+        .fonts
+        .iter()
+        .map(|font| font.tag.as_str())
+        .collect();
+    assert_eq!(tags, ["be", "pl", "uk"]);
+
+    let content =
+        stalker_content::ContentDatabase::import_jar(&built.bytes).expect("the bundle imports");
+    let mut chrome =
+        stalker_present::pack::ChromePack::from_content(&content).expect("the chrome pack loads");
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(built.bytes.clone())).unwrap();
+    for font in &built.manifest.fonts {
+        let mut entry = zip
+            .by_name(&font.data_pack)
+            .unwrap_or_else(|_| panic!("the bundle carries {}", font.data_pack));
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes.len(), font.bytes, "{} size", font.tag);
+        assert_eq!(
+            stalker_play_export::digest(&bytes),
+            font.sha256,
+            "{} digest",
+            font.tag
+        );
+        // A generated face is new artwork over recovered pixels, so both
+        // counts have to be real: cells that draw something, and among them
+        // the letters no recovered atlas has.
+        assert!(
+            font.glyphs > 78,
+            "{} has only {} cells",
+            font.tag,
+            font.glyphs
+        );
+        assert!(
+            font.new_artwork > 0 && font.new_artwork < font.glyphs,
+            "{}: {} of {} cells are new artwork",
+            font.tag,
+            font.new_artwork,
+            font.glyphs
+        );
+        chrome
+            .set_locale_from_content(&content, &font.tag)
+            .unwrap_or_else(|error| panic!("{} does not load: {error}", font.tag));
+        assert_eq!(chrome.locale().tag, font.tag);
+        assert_eq!(
+            chrome.data.text.entry_count(),
+            stalker_content::N70_TEXT_SLOT_COUNT
+        );
+    }
+}
+
 /// The payload stays honest about its size.
 ///
 /// A ceiling rather than a golden number: the point is that the profile does
 /// not quietly grow into a second copy of the research corpus. As of this
-/// commit the bundle is 301,484 bytes - 129 members, of which three are the
-/// recovered locale packs.
+/// commit the bundle is 339,866 bytes - 132 members, of which three are the
+/// recovered locale packs and three the generated font resources.
 #[test]
 fn the_bundle_stays_within_its_size_budget() {
     /// Half a megabyte. The baseline archive alone is 345,588 bytes, and the
-    /// bundle is smaller than that even carrying two extra languages.
+    /// bundle is smaller than that while carrying six languages rather than
+    /// one: leaving the 2007 program behind pays for the other five.
     const CEILING: usize = 512 * 1024;
 
     let Some(originals) = originals() else {
@@ -183,8 +253,10 @@ fn the_bundle_stays_within_its_size_budget() {
         .len() as usize;
     assert!(
         built.bytes.len() < baseline,
-        "the bundle ({} bytes) must be smaller than the archive it is built \
-         from ({baseline} bytes) even carrying two extra languages",
+        "the bundle ({} bytes) must be smaller than the single-language \
+         archive it is built from ({baseline} bytes) even carrying six \
+         languages. If a new language pushes it over, the honest fix is to \
+         drop what the engine does not read - not to raise this bound",
         built.bytes.len()
     );
 }

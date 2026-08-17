@@ -42,8 +42,9 @@ fn settings_file(save_file: &Path) -> std::path::PathBuf {
 }
 
 /// The persisted profile record: the two recovered 0/1 digits (sound,
-/// vibration) followed by the chosen recovered language tag. An older
-/// two-digit record still reads, and lands on the baseline language.
+/// vibration) followed by the chosen language tag. An older two-digit record
+/// still reads, and lands on the baseline language, as does a tag the project
+/// cuts no face for.
 fn read_settings(path: &Path) -> (bool, bool, String) {
     let baseline = || stalker_content::RECOVERED_LOCALES[0].tag.to_owned();
     match std::fs::read_to_string(path) {
@@ -53,7 +54,7 @@ fn read_settings(path: &Path) -> (bool, bool, String) {
             let sound = digits.next() != Some('0');
             let vibration = digits.next() != Some('0');
             let tag = digits.as_str();
-            let tag = if stalker_content::recovered_locale(tag).is_some() {
+            let tag = if stalker_content::font_locale(tag).is_some() {
                 tag.to_owned()
             } else {
                 baseline()

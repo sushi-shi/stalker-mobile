@@ -298,7 +298,8 @@ site-data-safe:
     cd web && pnpm data:safe
 
 # Build the deployable play-content bundle: exactly the archive members the
-# engine reads to run the game, plus the recovered locale packs.
+# engine reads to run the game, plus one `d` pack per language - recovered
+# where the original shipped one, cut from recovered pixels where it did not.
 site-data-play:
     cd web && pnpm data:play
 

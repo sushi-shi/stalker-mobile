@@ -1202,8 +1202,13 @@ impl PlayChrome {
     /// Seeds the persisted language. Call right after construction, beside
     /// [`Self::set_settings`]; the host must load the same language into its
     /// `ChromePack`, which is what actually changes the pixels.
+    ///
+    /// Any language the bundle carries a pack for is accepted, not only the
+    /// three the row cycles: a host that loaded one into its `ChromePack` has
+    /// to be able to say so, or the row would show one language over another
+    /// language's pixels.
     pub fn set_locale(&mut self, tag: &str) {
-        if let Some(locale) = stalker_content::recovered_locale(tag) {
+        if let Some(locale) = stalker_content::font_locale(tag) {
             self.locale = locale.tag;
         }
     }

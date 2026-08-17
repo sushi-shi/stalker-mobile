@@ -9,6 +9,7 @@ mod packed_png;
 mod writer;
 
 pub mod data_pack;
+pub mod font_build;
 pub mod g2d;
 pub mod level;
 pub mod m3g;

@@ -453,9 +453,18 @@ fn a_missing_locale_pack_is_an_error_not_a_silent_fallback() {
         "the error must name the absent member: {error}"
     );
     assert_eq!(pack.locale().tag, "ru", "a failed swap changes nothing");
+    // Polish is a shipped language now - the bundle carries a generated font
+    // resource for it - but these recovered archives are not the bundle, so
+    // the member is simply absent and the error has to say which one.
     let error = pack.set_locale("pl", &bundle_asset).unwrap_err();
     assert!(
-        error.to_string().contains("not a recovered language"),
-        "a draft locale is not a recovered one: {error}"
+        error.to_string().contains("locales/pl/d"),
+        "the error must name the absent member: {error}"
+    );
+    assert_eq!(pack.locale().tag, "ru", "a failed swap changes nothing");
+    let error = pack.set_locale("de", &bundle_asset).unwrap_err();
+    assert!(
+        error.to_string().contains("not a shipped language"),
+        "a language the project cuts no face for is refused by name: {error}"
     );
 }
