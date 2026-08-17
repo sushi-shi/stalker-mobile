@@ -1589,8 +1589,6 @@ impl Viewer {
         Ok(())
     }
 
-    /// Controls the museum-only inspection override. Disabling it restores
-    /// the material's recovered game culling and lighting behavior.
     /// Shows only the listed `World.find` node user IDs and reframes on them.
     /// An empty list restores the whole container.
     ///
@@ -1627,6 +1625,8 @@ impl Viewer {
         self.app.borrow().node_selection.clone()
     }
 
+    /// Controls the museum-only inspection override. Disabling it restores
+    /// the material's recovered game culling and lighting behavior.
     pub fn set_show_back_faces(&self, show: bool) {
         self.app.borrow_mut().show_back_faces = show;
     }
