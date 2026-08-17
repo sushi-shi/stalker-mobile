@@ -1,18 +1,26 @@
 //! Deterministic CPU snapshots for regression testing the shared scene model.
 //!
 //! This is a reference path, not the eventual Linux real-time renderer. It
-//! deliberately mirrors the museum shader's default camera, lighting, repeat
-//! sampler, alpha threshold, blend selection, depth writes, and mesh-wide
-//! culling without depending on a particular GPU or browser.
+//! produces the encyclopedia's preview and thumbnail images, so what it draws
+//! is what a visitor sees *beside* the live museum canvas -- and it must
+//! therefore reproduce `jsr184.wgsl`'s pixels without depending on a GPU or a
+//! browser. `tests/differential_gpu.rs` renders both and holds them to a stated
+//! tolerance; that gate is the only thing standing between the two, because a
+//! WGSL fragment stage cannot be called from a CPU rasteriser.
 //!
 //! Coverage is **not** decided here. The viewport map, edge function,
 //! degenerate and back-face tests, barycentric weights, interpolated depth,
 //! depth comparison and alpha cutoff all come from
 //! [`stalker_me::m3g::coverage`], which the device rasteriser calls too, so the
 //! two cannot drift apart on the recovered JSR-184 rules without a test
-//! failing. What this file owns is everything above that line: the camera, the
-//! museum lighting model, texture sampling, perspective-correct attribute
-//! interpolation, and the Mascot blend-mode table.
+//! failing.
+//!
+//! Frame *policy* is not decided here either. Which materials blend, the order
+//! blended geometry draws in, how a camera-aligned sprite is placed, and which
+//! room's sky is resident all come from [`stalker_scene`], which the GPU layer
+//! calls too. What this file owns is the camera, the JSR-184 fixed-function
+//! lighting model, texture sampling, perspective-correct attribute
+//! interpolation, and the blend-mode table.
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use rusqlite::{params, Connection};
@@ -121,6 +129,23 @@ impl Texture {
             height,
             rgba,
         })
+    }
+
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// The decoded RGBA bytes, in the texture's own (display-encoded) space.
+    ///
+    /// Exposed so the GPU differential can upload the *same* decoded bytes this
+    /// renderer samples rather than decoding a second time; a second decode is
+    /// exactly where the Mascot colour-key defect hid once already.
+    pub fn rgba(&self) -> &[u8] {
+        &self.rgba
     }
 
     fn texel(&self, x: i32, y: i32) -> [f32; 4] {
@@ -428,33 +453,42 @@ struct ProjectedVertex {
     screen: [f32; 3],
     texcoord_over_w: Vec2,
     normal_over_w: Vec3,
+    /// World position over `w`. The recovered omni and spot lights attenuate by
+    /// distance from the *fragment*, so this has to be interpolated like every
+    /// other varying rather than taken per primitive.
+    world_over_w: Vec3,
     color_over_w: Vec4,
     reciprocal_w: f32,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn project(
+    scene: &stalker_scene::Scene,
+    primitive: &stalker_scene::Primitive,
     vertex: &stalker_scene::Vertex,
+    model: Mat4,
     matrix: Mat4,
     normal_matrix: Mat4,
-    width: u32,
-    height: u32,
+    options: SnapshotOptions,
 ) -> Option<ProjectedVertex> {
-    let clip = matrix
-        * Vec4::new(
-            vertex.position[0],
-            vertex.position[1],
-            vertex.position[2],
-            1.0,
-        );
-    let projected = coverage::project(clip.to_array(), width as f32, height as f32)?;
+    let position = Vec3::from_array(vertex.position);
+    let clip = matrix * position.extend(1.0);
+    let projected =
+        coverage::project(clip.to_array(), options.width as f32, options.height as f32)?;
     let reciprocal_w = projected.reciprocal_w;
+    // Mascot sprite-sheet primitives walk their atlas by frame; the shared
+    // scene owns which cell this clock is on, so the still cannot show a
+    // different frame from the live view.
+    let texcoord =
+        scene.primitive_texcoord_at(primitive, vertex.texcoord, options.animation_time_ms);
     Some(ProjectedVertex {
         screen: projected.screen,
-        texcoord_over_w: Vec2::from_array(vertex.texcoord) * reciprocal_w,
+        texcoord_over_w: Vec2::from_array(texcoord) * reciprocal_w,
         normal_over_w: normal_matrix
             .transform_vector3(Vec3::from_array(vertex.normal))
             .normalize_or_zero()
             * reciprocal_w,
+        world_over_w: model.transform_point3(position) * reciprocal_w,
         color_over_w: Vec4::from_array(vertex.color) * reciprocal_w,
         reciprocal_w,
     })
@@ -514,6 +548,22 @@ fn up_vector(up_axis: stalker_scene::UpAxis) -> Vec3 {
     }
 }
 
+/// Where this renderer puts the eye, and the matrix that follows from it.
+///
+/// The GPU shader needs more of the camera than the matrix: omni and spot
+/// lights attenuate by distance from `position`, and the transparency sort
+/// orders blended draws by distance from it too. Deriving the eye a second time
+/// in a caller is exactly the split-owner mistake the project forbids, so both
+/// facts come out of one function and [`camera_matrix`] is a view of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CameraPose {
+    pub position: Vec3,
+    pub target: Vec3,
+    /// The scene's own declared vertical axis in world space, never inferred.
+    pub up: Vec3,
+    pub view_projection: Mat4,
+}
+
 /// The model-view-projection matrix this renderer frames a scene with.
 ///
 /// Public so a differential test can push the *same* clip-space triangles
@@ -521,6 +571,11 @@ fn up_vector(up_axis: stalker_scene::UpAxis) -> Vec3 {
 /// Without it a test would have to reimplement the camera, which is exactly the
 /// kind of second copy that drifts.
 pub fn camera_matrix(scene: &stalker_scene::Scene, options: SnapshotOptions) -> Mat4 {
+    camera_pose(scene, options).view_projection
+}
+
+/// The complete camera this renderer frames a scene with.
+pub fn camera_pose(scene: &stalker_scene::Scene, options: SnapshotOptions) -> CameraPose {
     let radius = scene.bounds.radius.max(0.0001);
     let target = Vec3::from_array(scene.bounds.center);
     let up = up_vector(scene.up_axis);
@@ -546,7 +601,12 @@ pub fn camera_matrix(scene: &stalker_scene::Scene, options: SnapshotOptions) -> 
         near,
         far,
     );
-    projection * Mat4::look_at_rh(position, target, up)
+    CameraPose {
+        position,
+        target,
+        up,
+        view_projection: projection * Mat4::look_at_rh(position, target, up),
+    }
 }
 
 fn lighting_normal(normal: Vec3, two_sided_lighting: bool, back_facing: bool) -> Vec3 {
@@ -557,12 +617,136 @@ fn lighting_normal(normal: Vec3, two_sided_lighting: bool, back_facing: bool) ->
     }
 }
 
+/// The shader's light-array bound. A scene with more resident lights than this
+/// uploads a prefix, so the reference renderer must drop the same tail.
+const MAX_SCENE_LIGHTS: usize = 40;
+
+/// The accumulated fixed-function lit colour for one fragment, before the
+/// clamp and before texture modulation.
+///
+/// This is a **second implementation** of `jsr184.wgsl`'s fragment lighting,
+/// deliberately: one is WGSL and cannot be called from a CPU rasteriser, and
+/// the CPU/GPU differential exists to hold the two together. Every branch here
+/// mirrors a branch there --
+///
+/// * an `unlit` material takes its own diffuse colour whole;
+/// * a scene with **no** resident lights takes the museum's neutral inspection
+///   rig, which is a viewer aid for standalone catalog assets and not recovered
+///   content;
+/// * otherwise the recovered JSR-184 lights are accumulated: mode 128 scales
+///   the material's ambient reflectance, modes 130/131 attenuate by distance
+///   from the fragment with the recovered constant/linear/quadratic terms, and
+///   131 additionally gates and shapes by the spot cone.
+///
+/// Mode 129 (`DIRECTIONAL`) is not branched on because no corpus M3G file has
+/// one; it falls through to the un-attenuated directional term exactly as the
+/// shader's untested path does.
+fn accumulated_light(
+    material: &stalker_scene::Material,
+    lights: &[stalker_scene::SceneLightState],
+    normal: Vec3,
+    world_position: Vec3,
+    fallback_light: Vec3,
+) -> Vec3 {
+    let diffuse_color = Vec3::new(
+        material.diffuse_color[0],
+        material.diffuse_color[1],
+        material.diffuse_color[2],
+    );
+    let mut lit = Vec3::from_array(material.emissive_color);
+    if material.unlit {
+        return lit + diffuse_color;
+    }
+    if lights.is_empty() {
+        let diffuse = normal.dot(fallback_light).max(0.0);
+        let rim = (1.0 - normal.z.abs()).powi(2) * 0.16;
+        return lit + diffuse_color * (0.2 + diffuse * 0.72 + rim);
+    }
+    let ambient_color = Vec3::from_array(material.ambient_color);
+    for light in lights.iter().take(MAX_SCENE_LIGHTS) {
+        let color = Vec3::from_array(light.color);
+        if light.mode == 128 {
+            lit += ambient_color * color * light.intensity;
+            continue;
+        }
+        let mut to_light = -Vec3::from_array(light.direction);
+        let mut attenuation = 1.0;
+        let mut inside_spot = true;
+        if light.mode == 130 || light.mode == 131 {
+            let light_delta = Vec3::from_array(light.position) - world_position;
+            let distance_to_light = light_delta.length();
+            if distance_to_light > 0.000001 {
+                to_light = light_delta / distance_to_light;
+            }
+            let terms = light.attenuation;
+            attenuation = 1.0
+                / (terms[0]
+                    + terms[1] * distance_to_light
+                    + terms[2] * distance_to_light * distance_to_light)
+                    .max(0.000001);
+            if light.mode == 131 {
+                let spot_alignment =
+                    (-to_light).dot(Vec3::from_array(light.direction).normalize_or_zero());
+                inside_spot = spot_alignment >= light.spot_angle_degrees.to_radians().cos();
+                if inside_spot {
+                    attenuation *= spot_alignment.max(0.0).powf(light.spot_exponent);
+                }
+            }
+        }
+        if inside_spot {
+            let diffuse = normal.dot(to_light.normalize_or_zero()).max(0.0);
+            lit += diffuse_color * color * light.intensity * attenuation * diffuse;
+        }
+    }
+    lit
+}
+
 /// Renders the scene with the museum's default material and camera semantics.
 pub fn render(
     scene: &stalker_scene::Scene,
     textures: &[Option<Texture>],
     options: SnapshotOptions,
 ) -> Result<Snapshot, RenderError> {
+    render_level(scene, textures, options, None)
+}
+
+/// What a whole-level frame needs beyond the flattened scene.
+///
+/// Level scope is not "the scene, drawn": every room is resident at once, each
+/// lit by its own recovered lights, and exactly one room's sky is drawn -- the
+/// room the eye is standing in. Those are the rules `stalker-gpu`'s
+/// `FrameScope` applies to the live view, and a still that skipped them would
+/// be a different picture of the same level.
+#[derive(Clone, Copy)]
+pub struct LevelFrame<'a> {
+    pub partitions: &'a stalker_scene::compose::LevelPartitions,
+    /// Per-primitive sky identity, from `AssembledLevelScene::sky_primitives`.
+    pub sky_primitives: &'a [bool],
+    /// The explicit override for outside-in inspection. `true` keeps the
+    /// recovered residency rule, which already draws no sky from a vantage
+    /// outside every room.
+    pub sky_visible: bool,
+    /// Which resident build of the level is being drawn. Every build repeats
+    /// the same rooms at the same coordinates, so the sky must be resolved
+    /// against the one the frame is actually drawing.
+    pub build_slot: usize,
+}
+
+/// Renders an assembled level with each room lit by its **own** recovered
+/// lights and one resident sky.
+///
+/// A level scene concatenates every section's lights into one list and records
+/// the per-section range; the GPU binds one camera uniform per room for exactly
+/// this reason. Passing the level frame here is what keeps a whole-level still
+/// lit and skied the same way as the live whole-level view. `None` is a
+/// standalone model, whose lights (usually none at all) apply to everything.
+pub fn render_level(
+    scene: &stalker_scene::Scene,
+    textures: &[Option<Texture>],
+    options: SnapshotOptions,
+    level: Option<LevelFrame<'_>>,
+) -> Result<Snapshot, RenderError> {
+    let partitions = level.map(|level| level.partitions);
     if options.width == 0 || options.height == 0 {
         return Err(RenderError::new("snapshot dimensions must be non-zero"));
     }
@@ -584,21 +768,76 @@ pub fn render(
     let mut rgba = BACKGROUND.repeat(pixel_count);
     let mut depth_buffer = vec![f32::INFINITY; pixel_count];
 
-    let up = up_vector(scene.up_axis);
-    let matrix = camera_matrix(scene, options);
-    let light = if up.z > 0.5 {
+    let pose = camera_pose(scene, options);
+    let matrix = pose.view_projection;
+    let fallback_light = if pose.up.z > 0.5 {
         Vec3::new(0.35, 0.5, 0.8)
     } else {
         Vec3::new(0.35, 0.8, 0.5)
     }
     .normalize();
     let skeleton_matrices = scene.skeleton_matrices_at(options.animation_time_ms);
+    // Every light is evaluated once at this frame's clock, then sliced per
+    // room -- the same order the GPU's per-section camera uniforms use.
+    let light_states = scene
+        .lights
+        .iter()
+        .map(|light| light.state_at(options.animation_time_ms))
+        .collect::<Vec<_>>();
+    let partition_slots =
+        partitions.map(|partitions| partitions.primitive_slots(scene.primitives.len()));
+    // One resident sky: the room the eye is standing in, or none at all from
+    // outside every room.
+    let sky_section = level.filter(|level| level.sky_visible).and_then(|level| {
+        level
+            .partitions
+            .sky_section_slot(level.build_slot, pose.position)
+    });
 
-    for primitive in &scene.primitives {
+    // Opaque geometry in recovered file order, then blended geometry back to
+    // front, with the blended half testing depth without writing it. Both
+    // rules come from `stalker-scene` so they cannot differ from the live view.
+    let transforms = scene
+        .primitives
+        .iter()
+        .map(|primitive| primitive.transform.clone())
+        .collect::<Vec<_>>();
+    let camera_aligned = scene
+        .primitives
+        .iter()
+        .map(|primitive| primitive.sprite.is_some())
+        .collect::<Vec<_>>();
+    let screen_axes = stalker_scene::ScreenAxes::from_view(pose.target - pose.position, pose.up);
+    let draw_order = stalker_scene::TransparencyOrder::new(scene).frame_order(
+        &transforms,
+        &camera_aligned,
+        pose.position,
+        options.animation_time_ms,
+    );
+
+    for primitive_index in draw_order {
+        let primitive = &scene.primitives[primitive_index];
         if !scene.primitive_visible_at(primitive, options.animation_time_ms) {
             continue;
         }
-        let model = primitive.transform.matrix_at(options.animation_time_ms);
+        let owning_slot = partition_slots
+            .as_ref()
+            .and_then(|slots| slots[primitive_index]);
+        if level.is_some_and(|level| {
+            level
+                .sky_primitives
+                .get(primitive_index)
+                .copied()
+                .unwrap_or(false)
+        }) && sky_section.is_none_or(|resident| owning_slot != Some(resident))
+        {
+            continue;
+        }
+        let model = stalker_scene::model_matrix(
+            &primitive.transform,
+            options.animation_time_ms,
+            camera_aligned[primitive_index].then_some(screen_axes),
+        );
         let model_view_projection = matrix * model;
         let normal_matrix = model.inverse().transpose();
         let material = scene
@@ -610,6 +849,13 @@ pub fn render(
                     primitive.material_index
                 ))
             })?;
+        let writes_depth = material.draw_class().writes_depth();
+        let lights = match owning_slot
+            .and_then(|slot| partitions.and_then(|partitions| partitions.sections.get(slot)))
+        {
+            Some(partition) => &light_states[partition.light_range.clone()],
+            None => light_states.as_slice(),
+        };
         for indices in primitive.indices.chunks_exact(3) {
             let vertices = indices
                 .iter()
@@ -617,11 +863,13 @@ pub fn render(
                     let vertex = primitive.vertices.get(*index as usize)?;
                     let vertex = scene.deform_vertex(vertex, skeleton_matrices.as_deref());
                     project(
+                        scene,
+                        primitive,
                         &vertex,
+                        model,
                         model_view_projection,
                         normal_matrix,
-                        options.width,
-                        options.height,
+                        options,
                     )
                 })
                 .collect::<Option<Vec<_>>>();
@@ -664,25 +912,39 @@ pub fn render(
                         .map(|(index, weight)| vertices[index].texcoord_over_w * *weight)
                         .sum::<Vec2>()
                         / reciprocal_w;
-                    let normal = (barycentric
+                    // Deliberately **not** re-normalised. The shader normalises
+                    // once per vertex and lets the rasteriser interpolate the
+                    // result, and `dot` is linear, so an un-normalised
+                    // interpolated normal reproduces JSR-184's per-vertex
+                    // Gouraud diffuse term. Re-normalising here would be Phong
+                    // shading the handset never had -- and it measurably
+                    // brightened this renderer against the live view by up to
+                    // 25/255 on curved Z1 surfaces.
+                    let normal = barycentric
                         .iter()
                         .enumerate()
                         .map(|(index, weight)| vertices[index].normal_over_w * *weight)
                         .sum::<Vec3>()
-                        / reciprocal_w)
-                        .normalize_or_zero();
+                        / reciprocal_w;
+                    let world_position = barycentric
+                        .iter()
+                        .enumerate()
+                        .map(|(index, weight)| vertices[index].world_over_w * *weight)
+                        .sum::<Vec3>()
+                        / reciprocal_w;
                     let two_sided_lighting = options.show_back_faces
                         || material
                             .two_sided_lighting
                             .unwrap_or(scene.two_sided_lighting);
                     let normal = lighting_normal(normal, two_sided_lighting, back_facing);
-                    let diffuse = normal.dot(light).max(0.0);
-                    let rim = (1.0 - normal.z.abs()).powi(2) * 0.16;
-                    let brightness = if material.unlit {
-                        1.0
-                    } else {
-                        0.2 + diffuse * 0.72 + rim
-                    };
+                    // JSR-184 lighting is fixed-function OpenGL 1.3: the
+                    // accumulated colour is clamped to [0, 1] *before* texture
+                    // modulation, matching the transliteration's `pack_argb`.
+                    // Without the clamp a room whose recovered lights sum past
+                    // one multiplies every texel above its own value.
+                    let lit =
+                        accumulated_light(material, lights, normal, world_position, fallback_light)
+                            .clamp(Vec3::ZERO, Vec3::ONE);
                     let vertex_color = barycentric
                         .iter()
                         .enumerate()
@@ -716,15 +978,9 @@ pub fn render(
                         continue;
                     }
                     let source = [
-                        sampled[0]
-                            * vertex_color.x
-                            * (material.diffuse_color[0] * brightness + material.emissive_color[0]),
-                        sampled[1]
-                            * vertex_color.y
-                            * (material.diffuse_color[1] * brightness + material.emissive_color[1]),
-                        sampled[2]
-                            * vertex_color.z
-                            * (material.diffuse_color[2] * brightness + material.emissive_color[2]),
+                        sampled[0] * vertex_color.x * lit.x,
+                        sampled[1] * vertex_color.y * lit.y,
+                        sampled[2] * vertex_color.z * lit.z,
                         alpha,
                     ];
                     let offset = pixel_index * 4;
@@ -736,7 +992,15 @@ pub fn render(
                         destination,
                         material.blending_mode,
                     ));
-                    depth_buffer[pixel_index] = depth;
+                    // Only a `DrawClass::Blended` fragment declines to stamp
+                    // depth, because it is the one class that composites with
+                    // what is behind it and would erase it view-dependently.
+                    // A cutout has already discarded its transparent texels
+                    // above, so what is left is opaque and occludes. Depth
+                    // *testing* stays on for every class.
+                    if writes_depth {
+                        depth_buffer[pixel_index] = depth;
+                    }
                 }
             }
         }
@@ -751,6 +1015,241 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use stalker_scene::compose::{LevelPartitions, LevelSectionPartition};
+    use stalker_scene::{Bounds, Material, Primitive, Scene, UpAxis, Vertex};
+
+    fn quad(z: f32, material_index: usize, color: [f32; 4]) -> Primitive {
+        let vertex = |x: f32, y: f32| Vertex {
+            position: [x, y, z],
+            normal: [0.0, 0.0, 1.0],
+            texcoord: [0.0, 0.0],
+            color,
+            bone_index: None,
+        };
+        Primitive {
+            source_user_id: None,
+            material_index,
+            vertices: vec![
+                vertex(-1.0, -1.0),
+                vertex(1.0, -1.0),
+                vertex(1.0, 1.0),
+                vertex(-1.0, 1.0),
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            transform: Default::default(),
+            pattern_index: None,
+            sprite: None,
+        }
+    }
+
+    fn flat_material(blending_mode: i8) -> Material {
+        Material {
+            name: "flat".into(),
+            texture: None,
+            diffuse_color: [1.0; 4],
+            ambient_color: [1.0; 3],
+            emissive_color: [0.0; 3],
+            unlit: true,
+            linear_filtering: false,
+            alpha_threshold: 0.0,
+            blending_mode,
+            render_flag: 0,
+            cull_back_faces: Some(false),
+            two_sided_lighting: Some(false),
+            use_texture_alpha: false,
+        }
+    }
+
+    fn two_quads(near_mode: i8) -> Scene {
+        Scene {
+            source_format: "depth-policy-test".into(),
+            up_axis: UpAxis::Y,
+            // The near quad is primitive 0, so recovered file order draws it
+            // first -- the interleaving that made the defect appear.
+            primitives: vec![
+                quad(1.0, 0, [1.0, 0.0, 0.0, 0.25]),
+                quad(-1.0, 1, [0.0, 1.0, 0.0, 1.0]),
+            ],
+            materials: vec![flat_material(near_mode), flat_material(0)],
+            lights: Vec::new(),
+            cull_back_faces: false,
+            two_sided_lighting: false,
+            animation_duration_ms: None,
+            skeleton: None,
+            bounds: Bounds {
+                minimum: [-1.0, -1.0, -1.0],
+                maximum: [1.0, 1.0, 1.0],
+                center: [0.0; 3],
+                radius: 2.0,
+            },
+        }
+    }
+
+    fn centre_pixel(snapshot: &Snapshot) -> [u8; 4] {
+        let index =
+            (snapshot.height as usize / 2) * snapshot.width as usize + snapshot.width as usize / 2;
+        snapshot.rgba[index * 4..index * 4 + 4]
+            .try_into()
+            .expect("four-byte pixel")
+    }
+
+    /// One primitive whose own near face sits over its own far face, drawn
+    /// once per [`stalker_scene::DrawClass`].
+    ///
+    /// This is the fixture the depth-write rule is actually visible in.
+    /// *Between* primitives the sorted tail already draws every depth-writing
+    /// draw first, so a `Blended` surface that wrongly wrote depth would still
+    /// look right -- which is exactly how a version of this test built from two
+    /// separate quads passed with the rule deleted. Inside one draw nothing
+    /// sorts, so only the depth-write rule keeps the far face alive. That is
+    /// the corpus shape too: `ForestDecors.m3g`'s tree curtain is one mesh
+    /// holding many overlapping billboards.
+    ///
+    /// All three classes are asserted because each half holds the others
+    /// honest: without the `Blended` case the rule could become a blanket
+    /// "always write depth", and without the `Cutout` and `Opaque` cases it
+    /// could become a blanket "never write depth".
+    #[test]
+    fn only_a_blended_primitive_declines_to_occlude_its_own_far_faces() {
+        let options = SnapshotOptions {
+            width: 32,
+            height: 32,
+            yaw_radians: 0.0,
+            pitch_radians: 0.0,
+            ..SnapshotOptions::default()
+        };
+        // The near face is emitted first and is 25% red; the far face behind it
+        // is opaque green, so the far face's survival is legible as green.
+        let scene = |blending_mode: i8| {
+            let mut scene = two_quads(blending_mode);
+            let near = quad(1.0, 0, [1.0, 0.0, 0.0, 0.25]);
+            let far = quad(-1.0, 0, [0.0, 1.0, 0.0, 1.0]);
+            let mut vertices = near.vertices;
+            vertices.extend(far.vertices);
+            scene.primitives = vec![Primitive {
+                source_user_id: None,
+                material_index: 0,
+                vertices,
+                indices: vec![0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7],
+                transform: Default::default(),
+                pattern_index: None,
+                sprite: None,
+            }];
+            scene
+        };
+        let textures = [None, None];
+        let centre =
+            |mode| centre_pixel(&render(&scene(mode), &textures, options).expect("renders"));
+
+        // `ALPHA_ADD` (65) is genuinely order-dependent compositing, so it does
+        // not stamp depth and its own far face survives.
+        let blended = centre(65);
+        assert!(
+            blended[1] > 100,
+            "a Blended near face inside one draw rejected its own far face: {blended:?}"
+        );
+
+        // `ALPHA` (64) is the cutout class: its transparent texels are
+        // discarded, so what is left occludes and the far face is gone. The
+        // near face is 25% alpha and above the cutout's 1/255 cutoff, so it
+        // survives the discard and is the occluder.
+        let cutout = centre(64);
+        assert!(
+            cutout[1] < 10,
+            "a Cutout near face must occlude its own far face: {cutout:?}"
+        );
+
+        // And plain `REPLACE` occludes too.
+        let opaque = centre(0);
+        assert!(
+            opaque[1] < 10 && opaque[0] > 200,
+            "an Opaque near face must occlude its own far face: {opaque:?}"
+        );
+    }
+
+    /// Level scope draws the sky of the room the eye is standing in, and no
+    /// other room's -- the rule `stalker-gpu`'s `FrameScope` applies to the
+    /// live view.
+    #[test]
+    fn level_scope_draws_only_the_sky_of_the_room_holding_the_eye() {
+        let mut scene = two_quads(0);
+        // Both primitives are skies, one per room. Room 1's sky is the
+        // *nearer* of the two, so if residency stopped filtering it, it would
+        // cover room 0's rather than hide behind it -- a suppression test whose
+        // subject is occluded anyway proves nothing.
+        let sky_primitives = [true, true];
+        scene.primitives[0] = quad(-1.0, 0, [1.0, 0.0, 0.0, 1.0]);
+        scene.primitives[1] = quad(0.0, 1, [0.0, 1.0, 0.0, 1.0]);
+        let partitions = LevelPartitions::single_build(
+            "set-0",
+            vec![
+                LevelSectionPartition {
+                    index: 0,
+                    primitive_range: 0..1,
+                    light_range: 0..0,
+                    bounds: Bounds {
+                        minimum: [-1.0, -1.0, -1.0],
+                        maximum: [1.0, 1.0, 1.0],
+                        center: [0.0; 3],
+                        radius: 2.0,
+                    },
+                    background_color: 0,
+                },
+                LevelSectionPartition {
+                    index: 1,
+                    primitive_range: 1..2,
+                    light_range: 0..0,
+                    bounds: Bounds {
+                        minimum: [100.0, 100.0, 100.0],
+                        maximum: [101.0, 101.0, 101.0],
+                        center: [100.5; 3],
+                        radius: 1.0,
+                    },
+                    background_color: 0,
+                },
+            ],
+        );
+        let frame = LevelFrame {
+            partitions: &partitions,
+            sky_primitives: &sky_primitives,
+            sky_visible: true,
+            build_slot: 0,
+        };
+        let options = SnapshotOptions {
+            width: 32,
+            height: 32,
+            yaw_radians: 0.0,
+            pitch_radians: 0.0,
+            ..SnapshotOptions::default()
+        };
+        let textures = [None, None];
+
+        // A camera at 2.7 radii sits well outside both rooms: no sky at all,
+        // which is the vantage the recovered fixed cameras never had.
+        let outside = render_level(&scene, &textures, options, Some(frame)).expect("renders");
+        assert_eq!(outside.foreground_pixels(), 0, "a sky drew from outside");
+
+        // Standing in room 0 -- its own sky draws and room 1's does not, which
+        // the colours separate: room 0's quad is red, room 1's is green. A
+        // quarter of the two-unit radius puts the eye at z = 0.5, inside room
+        // 0's recovered bounds and in front of both quads.
+        let inside = SnapshotOptions {
+            distance_in_radii: 0.25,
+            ..options
+        };
+        let inside = render_level(&scene, &textures, inside, Some(frame)).expect("renders");
+        assert!(
+            inside.foreground_pixels() > 0,
+            "the resident sky is missing"
+        );
+        assert!(
+            inside
+                .rgba
+                .chunks_exact(4)
+                .all(|pixel| pixel[1] < 10 || pixel == BACKGROUND),
+            "a room the eye is not standing in contributed its sky"
+        );
+    }
 
     #[test]
     fn repeat_sampler_wraps_and_interpolates() {

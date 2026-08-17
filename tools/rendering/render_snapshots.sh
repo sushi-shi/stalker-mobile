@@ -46,4 +46,11 @@ cd "$project_root"
   --output "$output/barrel-culling.png"
 
 cd "$output"
+if [ "${STALKER_RENDER_SNAPSHOTS_UPDATE:-}" = 1 ]; then
+  # Re-recording is deliberate and reviewed: look at every regenerated image
+  # first and say in the commit what moved and why. The verification below then
+  # runs over the file just written, so a re-record that produced the wrong
+  # number of snapshots still fails.
+  sha256sum -- *.png > checksums.sha256
+fi
 verify_checksums

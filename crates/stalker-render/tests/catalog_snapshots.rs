@@ -53,7 +53,7 @@ const CASES: &[ReferenceCase] = &[
             "6bba23272b7a8f8033279258e1a1fff351e050360cdb528c1e8e6d76e564c990",
             "3b1bc65d57c04d2d492b9f5116fe1f067675bb1665a543bb14bba95218c14b3e",
         ],
-        pixel_fnv1a64: 0xbc9ac4f6cc25aef0,
+        pixel_fnv1a64: 0x8929_926f_35aa_e00f,
         foreground_pixels: 11_134,
     },
     ReferenceCase {
@@ -65,7 +65,7 @@ const CASES: &[ReferenceCase] = &[
             "6bba23272b7a8f8033279258e1a1fff351e050360cdb528c1e8e6d76e564c990",
             "2e29d2c4307cc70d21b86892864581ab72315987cacee0d60ea1370fabf891cd",
         ],
-        pixel_fnv1a64: 0x31bb63def8ab5439,
+        pixel_fnv1a64: 0xf932_991c_429e_65e0,
         foreground_pixels: 11_134,
     },
     ReferenceCase {
@@ -77,7 +77,7 @@ const CASES: &[ReferenceCase] = &[
             "cdf28210d9f21a7f5cf2d5a806faaec58af2a30b39f2933dbecb2b74155edd1b",
             "cceb2d30c8355cca7093488918bb51425f36de5085f6d564dd3a549b1f076ae3",
         ],
-        pixel_fnv1a64: 0x6e03ccfb5bb884fc,
+        pixel_fnv1a64: 0xd054_140f_8011_a024,
         foreground_pixels: 11_134,
     },
     ReferenceCase {
@@ -85,7 +85,7 @@ const CASES: &[ReferenceCase] = &[
         model_sha256: "f7fd1669aa982b7df07cb49e69dfc08ede014edd1d2ef8b83f914b33aaad0dda",
         archive: "nokia-6630_en.jar",
         texture_sha256: &["a3ced8a96d2c3ca18f989721b9a7d60a338abc816f7272fd478ffcf5c739a8ca"],
-        pixel_fnv1a64: 0x2a6bb0102f0d4a35,
+        pixel_fnv1a64: 0x5e09_2f8b_719c_02cf,
         foreground_pixels: 6_789,
     },
     ReferenceCase {
@@ -93,7 +93,7 @@ const CASES: &[ReferenceCase] = &[
         model_sha256: "e5298305bf96301e845b64f63f626acced3f3d546e600215f983ddef950f81d4",
         archive: "nokia-6630_en.jar",
         texture_sha256: &["6bba23272b7a8f8033279258e1a1fff351e050360cdb528c1e8e6d76e564c990"],
-        pixel_fnv1a64: 0x3c36b6950437b784,
+        pixel_fnv1a64: 0x2614_7220_dfa3_7c64,
         foreground_pixels: 19_847,
     },
 ];
@@ -282,7 +282,7 @@ fn every_geometry_m3g_rasterizes_with_original_external_textures() {
             "{model_sha256} produced an empty M3G snapshot"
         );
         if model_sha256.starts_with("642315") {
-            assert_eq!(snapshot.fnv1a64(), 0x078e_72f0_cb83_9480);
+            assert_eq!(snapshot.fnv1a64(), 0x5738_5732_05fb_3283);
             assert_eq!(snapshot.foreground_pixels(), 538);
             let animated = render(
                 &loaded.scene,
@@ -295,7 +295,7 @@ fn every_geometry_m3g_rasterizes_with_original_external_textures() {
                 },
             )
             .unwrap();
-            assert_eq!(animated.fnv1a64(), 0x15f8_6e15_7754_6bf4);
+            assert_eq!(animated.fnv1a64(), 0x6e4e_c0e3_8864_0caa);
             assert_eq!(animated.foreground_pixels(), 533);
         }
     }
