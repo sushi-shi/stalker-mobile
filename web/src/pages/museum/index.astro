@@ -50,6 +50,12 @@ const buildProfiles = Object.fromEntries(catalog.builds.map((build) => {
     packs: count((kind) => kind === "custom/data" || kind === "custom/g2d"),
   }];
 }));
+// The museum opens on the quality baseline rather than on the union of all 46
+// builds: the corpus-wide listing shows one game as 46 overlapping inventories,
+// which is a research view, not an entrance. `?build=all` is the explicit way
+// back to the complete dump.
+const BASELINE_BUILD = "nokia-n70_ru.jar";
+const defaultBuild = catalog.builds.some((build) => build.archive === BASELINE_BUILD) ? BASELINE_BUILD : "";
 ---
 <Layout title="Museum · S.T.A.L.K.E.R. Mobile Archive" museum>
   <div class="page museum-index">
@@ -62,7 +68,12 @@ const buildProfiles = Object.fromEntries(catalog.builds.map((build) => {
     <p class="museum-build-lede" data-museum-build-lede hidden></p>
     <label class="museum-index-build-control">
       museum build
-      <select data-museum-index-build data-build-profiles={JSON.stringify(buildProfiles)} aria-label="Museum game build">
+      <select
+        data-museum-index-build
+        data-build-profiles={JSON.stringify(buildProfiles)}
+        data-default-build={defaultBuild}
+        aria-label="Museum game build"
+      >
         <option value="">all builds · complete dump</option>
         {catalog.builds.map((build) => <option value={build.archive}>{build.archive}</option>)}
       </select>
@@ -174,13 +185,18 @@ const buildProfiles = Object.fromEntries(catalog.builds.map((build) => {
     }
     if (replaceHistory) {
       const url = new URL(window.location.href);
-      if (archive) url.searchParams.set("build", archive);
-      else url.searchParams.delete("build");
+      // A missing parameter means the default build, so the corpus-wide lens
+      // has to name itself for a reload or a shared link to keep it.
+      url.searchParams.set("build", archive || "all");
       window.history.replaceState(null, "", url);
     }
   };
-  const requestedBuild = new URL(window.location.href).searchParams.get("build") || "";
-  if ([...selector.options].some((option) => option.value === requestedBuild)) selector.value = requestedBuild;
+  const defaultBuild = selector.dataset.defaultBuild || "";
+  const parameter = new URL(window.location.href).searchParams.get("build");
+  const requestedBuild = parameter === null ? defaultBuild : parameter === "all" ? "" : parameter;
+  selector.value = [...selector.options].some((option) => option.value === requestedBuild)
+    ? requestedBuild
+    : defaultBuild;
   applyBuild(selector.value, false);
   if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   const restoreScroll = () => {

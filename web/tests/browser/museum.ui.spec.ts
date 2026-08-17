@@ -23,8 +23,33 @@ const lowEndCharacterSheet = "56e812cf588e3425d4055ef008c804c6ca58bc9789c558470a
 const woodTableK750 = "26fc4d5e072553ca432a8a98e6edefd715888018e8283f8bbbb965aad65a6007";
 const woodTableK500 = "b1dd5fce16c659bac46645151ebe87da62b82ded7b7184023390e973c46845e3";
 
-test("each model is listed once and a build lens picks that build's payload", async ({ page, browserErrors: _browserErrors }) => {
+test("the museum opens on the baseline build and `all` asks for the corpus", async ({ page, browserErrors: _browserErrors }) => {
+  // Entering the museum shows one game, not 46 overlapping inventories. The
+  // N70 Russian build is the quality baseline, so it is what the door opens on.
   await page.goto("/museum/", { waitUntil: "networkidle" });
+  const selector = page.locator("[data-museum-index-build]");
+  await expect(selector).toHaveValue("nokia-n70_ru.jar");
+  await expect(page.locator("[data-museum-build-lede]")).toContainText("m3g lineage");
+  // Mascot models belong to builds this lens excludes.
+  await expect(page.locator("#type-model-mascot-mbac")).toBeHidden();
+
+  // The corpus view is still one selection away, and it names itself in the
+  // URL so a reload or a shared link keeps it.
+  await selector.selectOption("");
+  await expect(page.locator("#type-model-mascot-mbac")).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.get("build")).toBe("all");
+  await page.reload({ waitUntil: "networkidle" });
+  await expect(selector).toHaveValue("");
+  await expect(page.locator("#type-model-mascot-mbac")).toBeVisible();
+
+  // An archive that no longer exists falls back to the baseline instead of
+  // showing an empty museum.
+  await page.goto("/museum/?build=stalker_ru_nokn70.jar", { waitUntil: "networkidle" });
+  await expect(selector).toHaveValue("nokia-n70_ru.jar");
+});
+
+test("each model is listed once and a build lens picks that build's payload", async ({ page, browserErrors: _browserErrors }) => {
+  await page.goto("/museum/?build=all", { waitUntil: "networkidle" });
   // Both WoodTable payloads keep their own page; the listing shows one card,
   // opening on the larger atlas.
   const grouped = page.locator(`[data-resource-sha="${woodTableK750}"]`);
@@ -49,7 +74,7 @@ test("each model is listed once and a build lens picks that build's payload", as
 });
 
 test("resource-kind tallies count what the build lens is showing", async ({ page, browserErrors: _browserErrors }) => {
-  await page.goto("/museum/", { waitUntil: "networkidle" });
+  await page.goto("/museum/?build=all", { waitUntil: "networkidle" });
   const heading = (kind: string) => page.locator(`[data-museum-resource-group="${kind}"] h2 [data-museum-kind-count]`);
   const indexEntry = (kind: string) => page.locator(`[data-museum-kind-link="${kind}"]`);
   const visibleCards = (kind: string) =>
@@ -79,7 +104,7 @@ test("resource-kind tallies count what the build lens is showing", async ({ page
 });
 
 test("a build with no 3D payload is presented as the 2D sprite edition", async ({ page, browserErrors: _browserErrors }) => {
-  await page.goto("/museum/", { waitUntil: "networkidle" });
+  await page.goto("/museum/?build=all", { waitUntil: "networkidle" });
   const lede = page.locator("[data-museum-build-lede]");
   await expect(lede).toBeHidden();
 
@@ -128,7 +153,7 @@ test("the build's sprite table identifies an anonymous image", async ({ page, br
 });
 
 test("museum lists every recovered map and restores its browsing position", async ({ page, browserErrors: _browserErrors }) => {
-  await page.goto("/museum/", { waitUntil: "networkidle" });
+  await page.goto("/museum/?build=all", { waitUntil: "networkidle" });
   const maps = page.locator("#built-maps [data-resource-card]");
   await expect(maps).toHaveCount(34);
   await expect(maps.locator(".resource-preview img")).toHaveCount(34);
