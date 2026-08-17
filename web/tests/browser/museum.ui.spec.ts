@@ -384,7 +384,7 @@ test("a recovered animated sprite cycles its own frames in the standalone exhibi
   // `setCrop(frameWidth * frame, 0, frameWidth, height)` with
   // `frameWidth = width / 8` every 200 ms on a 1,000 ms loop -- so the
   // standalone exhibit cycles exactly those, and nothing here invents timing.
-  await page.goto(`/museum/${fireSheet}/`, { waitUntil: "networkidle" });
+  await page.goto(`/museum/${fireSheet}/?test=1`, { waitUntil: "networkidle" });
   const recovered = await page.evaluate(() =>
     JSON.parse(document.querySelector<HTMLElement>("[data-texture-viewer]")!.dataset.spriteAnimation!));
   expect(recovered.frame_duration_ms).toBe(200);

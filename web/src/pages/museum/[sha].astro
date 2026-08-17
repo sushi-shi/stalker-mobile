@@ -542,7 +542,11 @@ const playbackSpeeds = [
   document.addEventListener("stalker-sprite-animation-ready", (event) => {
     const viewer = event.target;
     wirePlaybackSpeed(viewer.querySelector("[data-sprite-animation-speed]"), event.detail);
-    window.__stalkerSpriteAnimation = event.detail;
+    if (new URL(window.location.href).searchParams.get("test") === "1") {
+      // Test-only, like every other exhibit handle on this page: reading the
+      // clock without it would mean measuring pixels of a five-frame cycle.
+      window.__stalkerSpriteAnimation = event.detail;
+    }
   });
   // Pointer Lock is only ever granted from a trusted user gesture, so a scene
   // that opens in fly cannot be handed the mouse until the visitor clicks it.
