@@ -722,8 +722,7 @@ impl App {
             .iter()
             .map(|material| material.cull_back_faces.unwrap_or(scene.cull_back_faces))
             .collect();
-        let transparency =
-            stalker_gpu::TransparencyOrder::new(&scene, &draws, &material_blending_modes);
+        let transparency = stalker_gpu::TransparencyOrder::new(&scene, &draws);
         let depth = stalker_gpu::DepthTexture::new(&device, width, height, "museum depth texture");
         // A live game composites the recovered 176x208 chrome over the frame.
         let overlay = game.as_ref().map(|_| {

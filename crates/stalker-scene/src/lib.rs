@@ -1114,6 +1114,163 @@ impl ScreenAxes {
     }
 }
 
+/// The world matrix one primitive's node contributes at `animation_time_ms`.
+///
+/// Passing `screen_axes` makes the instance camera-aligned: the node's own
+/// rotation is discarded and its per-axis scale re-applied along the screen
+/// plane, which is what a JSR-184 scaled `Sprite3D` does. Passing `None` uses
+/// the node transform unchanged.
+///
+/// Renderer-neutral on purpose. The GPU instance buffer and the CPU reference
+/// renderer both place a sprite with this, so a billboard cannot face the
+/// camera in the museum and lie flat in the encyclopedia still of the same
+/// scene.
+pub fn model_matrix(
+    transform: &NodeTransform,
+    animation_time_ms: f32,
+    screen_axes: Option<ScreenAxes>,
+) -> glam::Mat4 {
+    let source = transform.matrix_at(animation_time_ms);
+    let Some(axes) = screen_axes else {
+        return source;
+    };
+    let scale = |axis| source.transform_vector3(axis).length();
+    glam::Mat4::from_cols(
+        (axes.right * scale(glam::Vec3::X)).extend(0.0),
+        (axes.up * scale(glam::Vec3::Y)).extend(0.0),
+        (axes.backward * scale(glam::Vec3::Z)).extend(0.0),
+        source.transform_point3(glam::Vec3::ZERO).extend(1.0),
+    )
+}
+
+/// The mean of a primitive's recovered vertex positions, in its own local
+/// space.
+///
+/// Skinned and sprite-sheet primitives move their vertices per frame; the
+/// resident centroid is deliberately the bind-pose one, because re-averaging
+/// every vertex of every blended primitive each frame would cost far more than
+/// the ordering is worth and a sort key only has to be approximately right.
+pub fn primitive_centroid(primitive: &Primitive) -> glam::Vec3 {
+    if primitive.vertices.is_empty() {
+        return glam::Vec3::ZERO;
+    }
+    let sum = primitive
+        .vertices
+        .iter()
+        .fold(glam::Vec3::ZERO, |sum, vertex| {
+            sum + glam::Vec3::from(vertex.position)
+        });
+    sum / primitive.vertices.len() as f32
+}
+
+/// The order one frame draws a scene's primitives in: everything that stamps
+/// depth first, in recovered file order, then the order-dependent blends back
+/// to front.
+///
+/// JSR-184 sorts nothing for the application. The retained
+/// `Graphics3D.render(World)` call the game makes exposes exactly one ordering
+/// control, `Appearance.layer`, and every appearance the corpus ships is
+/// layer 0 -- so the content encodes no ordering at all, and
+/// `ForestDecors.m3g` interleaves a tree curtain (primitive 1) ahead of two
+/// opaque ground meshes (primitives 2 and 3). Nothing here has to repair that:
+/// every draw in the head writes depth, so its position in the head cannot
+/// change a pixel.
+///
+/// The split is [`DrawClass`], and only the genuinely order-dependent modes
+/// reach the sorted tail. Sorting is the weaker mechanism and is used only
+/// where a depth buffer cannot help, because the sort key is one world-space
+/// centroid distance **per primitive** -- not per triangle. Two interpenetrating
+/// blends still cannot both be right, which is the standard limit of sorted
+/// transparency; a [`DrawClass::Cutout`] is no longer subject to it, because it
+/// resolves per pixel in the depth buffer instead.
+///
+/// This lives in the scene crate rather than in either renderer because both of
+/// them order the same scene, and a still whose transparent surfaces composite
+/// in a different order from the live view is precisely the divergence the
+/// CPU/GPU differential exists to catch.
+pub struct TransparencyOrder {
+    /// Primitive indices that stamp depth -- replace and cutout alike -- in
+    /// recovered file order. These never move.
+    opaque: Vec<usize>,
+    /// Primitive indices that composite without occluding, re-sorted every
+    /// frame.
+    blended: Vec<usize>,
+    /// Each primitive's local-space centroid. Only the blended entries are ever
+    /// read; the vector is kept dense so a primitive index addresses it.
+    centroids: Vec<glam::Vec3>,
+}
+
+impl TransparencyOrder {
+    /// Splits a scene's primitives into the opaque head and the blended tail
+    /// and records the centroid each blended primitive sorts by.
+    pub fn new(scene: &Scene) -> Self {
+        let mut opaque = Vec::new();
+        let mut blended = Vec::new();
+        let mut centroids = Vec::with_capacity(scene.primitives.len());
+        for (index, primitive) in scene.primitives.iter().enumerate() {
+            let sorted = scene
+                .materials
+                .get(primitive.material_index)
+                .is_some_and(|material| material.draw_class().sorts_back_to_front());
+            if sorted {
+                blended.push(index);
+            } else {
+                opaque.push(index);
+            }
+            centroids.push(primitive_centroid(primitive));
+        }
+        Self {
+            opaque,
+            blended,
+            centroids,
+        }
+    }
+
+    /// This frame's primitive order for the camera at `eye`.
+    ///
+    /// Node transforms are evaluated at `animation_time_ms`, so an animated
+    /// primitive sorts by where it actually is this frame. A camera-aligned
+    /// sprite sorts by its node origin, which is the one point of it the
+    /// screen-plane basis does not move.
+    pub fn frame_order(
+        &self,
+        transforms: &[NodeTransform],
+        camera_aligned: &[bool],
+        eye: glam::Vec3,
+        animation_time_ms: f32,
+    ) -> Vec<usize> {
+        let mut order = self.opaque.clone();
+        if self.blended.is_empty() {
+            return order;
+        }
+        let distance = |primitive: usize| {
+            let matrix = transforms[primitive].matrix_at(animation_time_ms);
+            let origin = if camera_aligned[primitive] {
+                matrix.transform_point3(glam::Vec3::ZERO)
+            } else {
+                matrix.transform_point3(self.centroids[primitive])
+            };
+            (origin - eye).length_squared()
+        };
+        let mut sorted = self
+            .blended
+            .iter()
+            .map(|primitive| (distance(*primitive), *primitive))
+            .collect::<Vec<_>>();
+        // Farthest first. `total_cmp` keeps a NaN centroid from making the sort
+        // order depend on comparison order, and the primitive index breaks ties
+        // so two coincident surfaces keep recovered file order.
+        sorted.sort_by(|left, right| {
+            right
+                .0
+                .total_cmp(&left.0)
+                .then_with(|| left.1.cmp(&right.1))
+        });
+        order.extend(sorted.into_iter().map(|(_, primitive)| primitive));
+        order
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SceneError(String);
 

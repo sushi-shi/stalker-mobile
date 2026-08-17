@@ -145,55 +145,18 @@ impl<'a> FrameScope<'a> {
     }
 }
 
-/// The partition slot whose recovered sky is resident for an eye at `eye`:
-/// the room whose recovered bounds contain it.
+/// The partition slot whose recovered sky is resident for an eye at `eye`.
 ///
-/// The game only ever has one sublevel loaded, so it only ever has one sky.
-/// The museum's whole-level scope holds every room at once, and the recovered
-/// stand-in for "the loaded sublevel" is the room the camera is standing in.
-/// Rooms whose axis-aligned bounds overlap are resolved by taking the
-/// tightest one containing the eye, so a large room enclosing a small one
-/// yields the small one; ties fall to the lowest slot so a frame is never
-/// order-dependent.
-///
-/// `None` when the eye is outside every room. That is a vantage the game never
-/// had -- the museum's free camera reaches it, the fixed cameras could not --
-/// and drawing a room-enclosing box from outside would hide the very
-/// arrangement the visitor flew out to see.
-///
-/// Only the selected build's rooms are considered. Every resident build of a
-/// level repeats the same rooms at the same coordinates, so searching all of
-/// them would answer with a room the frame is not drawing.
+/// The rule itself, and why it is the room containing the eye of the selected
+/// build, belongs to [`LevelPartitions::sky_section_slot`] -- so a whole-level
+/// still drawn by the CPU reference renderer and the live whole-level view
+/// resolve the same one sky.
 pub fn sky_section_slot(
     partitions: &LevelPartitions,
     build_slot: usize,
     eye: glam::Vec3,
 ) -> Option<usize> {
-    let offset = partitions
-        .build(build_slot)
-        .map_or(0, |build| build.section_slots.start);
-    partitions
-        .build_sections(build_slot)
-        .iter()
-        .enumerate()
-        .map(|(slot, section)| (slot + offset, section))
-        .filter(|(_, section)| bounds_contain(&section.bounds, eye))
-        .min_by(|(left_slot, left), (right_slot, right)| {
-            bounds_volume(&left.bounds)
-                .total_cmp(&bounds_volume(&right.bounds))
-                .then(left_slot.cmp(right_slot))
-        })
-        .map(|(slot, _)| slot)
-}
-
-fn bounds_contain(bounds: &Bounds, point: glam::Vec3) -> bool {
-    (0..3).all(|axis| point[axis] >= bounds.minimum[axis] && point[axis] <= bounds.maximum[axis])
-}
-
-fn bounds_volume(bounds: &Bounds) -> f32 {
-    (0..3)
-        .map(|axis| (bounds.maximum[axis] - bounds.minimum[axis]).max(0.0))
-        .product()
+    partitions.sky_section_slot(build_slot, eye)
 }
 
 /// [`primitive_visible_at`] plus the scope rules: level scope ignores the
@@ -479,74 +442,42 @@ pub fn level_background_color(background: Option<u32>) -> wgpu::Color {
     }
 }
 
-/// The order one frame encodes its draws in: everything that stamps depth
-/// first, in recovered file order, then the order-dependent blends back to
-/// front.
+/// The order one frame encodes its draws in, as draw indices.
 ///
-/// JSR-184 sorts nothing for the application. The retained
-/// `Graphics3D.render(World)` call the game makes exposes exactly one ordering
-/// control, `Appearance.layer`, and every appearance the corpus ships is
-/// layer 0 -- so the content encodes no ordering at all, and
-/// `ForestDecors.m3g` interleaves a tree curtain (primitive 1) ahead of two
-/// opaque ground meshes (primitives 2 and 3). Nothing here has to repair that:
-/// every draw in the head writes depth, so its position in the head cannot
-/// change a pixel.
-///
-/// The split is [`stalker_scene::DrawClass`], and only the genuinely
-/// order-dependent modes reach the sorted tail. Sorting is the weaker
-/// mechanism and is used only where a depth buffer cannot help, because the
-/// sort key is one world-space centroid distance **per draw**. That is per
-/// primitive, not per triangle, and a draw is a whole mesh: an `l0s0` foliage
-/// curtain spans 56 to 181 units from a camera standing behind it, and sorting
-/// it as a single surface at its 108-unit mean is what once painted its far
-/// trees over its near ones. Two interpenetrating *blends* still cannot both be
-/// right, which is the standard limit of sorted transparency -- but an
-/// `ALPHA` cutout is no longer subject to it, because it is resolved per pixel
-/// in the depth buffer instead.
+/// The rule itself -- everything that stamps depth first in recovered file
+/// order, then the order-dependent blends back to front -- belongs to
+/// [`stalker_scene::TransparencyOrder`], because both this renderer and the CPU
+/// reference renderer order the same scene and a still whose transparent
+/// surfaces composite in a different order from the live view is exactly the
+/// divergence the CPU/GPU differential exists to catch. This type is only the
+/// adapter from primitive indices to the draw indices [`encode_scene_pass`]
+/// walks.
 pub struct TransparencyOrder {
-    /// Draw indices that stamp depth -- replace and cutout alike -- in
-    /// recovered file order. These never move.
-    opaque: Vec<u32>,
-    /// Draw indices that composite without occluding, re-sorted every frame.
-    blended: Vec<u32>,
-    /// Per draw: the model index it instances, and that primitive's local
-    /// centroid. Only the blended entries are ever read; the vector is kept
-    /// dense so a draw index can address it directly.
-    sort_keys: Vec<(usize, glam::Vec3)>,
+    order: stalker_scene::TransparencyOrder,
+    /// The draw index instancing each primitive. [`SceneGeometry::new`] emits
+    /// one draw per primitive in order, so this is the identity today; it is
+    /// built rather than assumed so a future multi-draw primitive cannot
+    /// silently reorder geometry.
+    draw_by_primitive: Vec<u32>,
 }
 
 impl TransparencyOrder {
     /// Splits a resident scene's draws into the depth-writing head and the
     /// sorted tail and records the centroid each sorted draw orders by.
-    pub fn new(scene: &Scene, draws: &[Draw], material_blending_modes: &[i8]) -> Self {
-        let mut opaque = Vec::new();
-        let mut blended = Vec::new();
-        let mut sort_keys = Vec::with_capacity(draws.len());
+    pub fn new(scene: &Scene, draws: &[Draw]) -> Self {
+        let mut draw_by_primitive = vec![0u32; scene.primitives.len()];
         for (index, draw) in draws.iter().enumerate() {
-            let index = index as u32;
-            if crate::pipeline::is_blended(material_blending_modes[draw.material_index]) {
-                blended.push(index);
-            } else {
-                opaque.push(index);
+            if let Some(slot) = draw_by_primitive.get_mut(draw.model_index) {
+                *slot = index as u32;
             }
-            sort_keys.push((
-                draw.model_index,
-                primitive_centroid(&scene.primitives[draw.model_index]),
-            ));
         }
         Self {
-            opaque,
-            blended,
-            sort_keys,
+            order: stalker_scene::TransparencyOrder::new(scene),
+            draw_by_primitive,
         }
     }
 
     /// This frame's draw order for the camera at `eye`.
-    ///
-    /// Node transforms are evaluated at `animation_time_ms`, so an animated
-    /// primitive sorts by where it actually is this frame. A camera-aligned
-    /// sprite sorts by its node origin, which is the one point of it the
-    /// screen-plane basis does not move.
     pub fn frame_order(
         &self,
         transforms: &[NodeTransform],
@@ -554,57 +485,12 @@ impl TransparencyOrder {
         eye: glam::Vec3,
         animation_time_ms: f32,
     ) -> Vec<u32> {
-        let mut order = self.opaque.clone();
-        if self.blended.is_empty() {
-            return order;
-        }
-        let distance = |draw: u32| {
-            let (model, centroid) = self.sort_keys[draw as usize];
-            let matrix = transforms[model].matrix_at(animation_time_ms);
-            let origin = if camera_aligned[model] {
-                matrix.transform_point3(glam::Vec3::ZERO)
-            } else {
-                matrix.transform_point3(centroid)
-            };
-            (origin - eye).length_squared()
-        };
-        let mut sorted = self
-            .blended
-            .iter()
-            .map(|draw| (distance(*draw), *draw))
-            .collect::<Vec<_>>();
-        // Farthest first. `total_cmp` keeps a NaN centroid from making the sort
-        // order depend on comparison order, and the draw index breaks ties so
-        // two coincident surfaces keep recovered file order.
-        sorted.sort_by(|left, right| {
-            right
-                .0
-                .total_cmp(&left.0)
-                .then_with(|| left.1.cmp(&right.1))
-        });
-        order.extend(sorted.into_iter().map(|(_, draw)| draw));
-        order
+        self.order
+            .frame_order(transforms, camera_aligned, eye, animation_time_ms)
+            .into_iter()
+            .map(|primitive| self.draw_by_primitive[primitive])
+            .collect()
     }
-}
-
-/// The mean of a primitive's recovered vertex positions, in its own local
-/// space.
-///
-/// Skinned and sprite-sheet primitives move their vertices per frame; the
-/// resident centroid is deliberately the bind-pose one, because re-averaging
-/// every vertex of every blended primitive each frame would cost far more than
-/// the ordering is worth and a sort key only has to be approximately right.
-fn primitive_centroid(primitive: &stalker_scene::Primitive) -> glam::Vec3 {
-    if primitive.vertices.is_empty() {
-        return glam::Vec3::ZERO;
-    }
-    let sum = primitive
-        .vertices
-        .iter()
-        .fold(glam::Vec3::ZERO, |sum, vertex| {
-            sum + glam::Vec3::from(vertex.position)
-        });
-    sum / primitive.vertices.len() as f32
 }
 
 /// The resident buffers and material state one scene pass draws from.
@@ -1040,7 +926,7 @@ impl LevelSceneRenderer {
             .iter()
             .map(|material| material.cull_back_faces.unwrap_or(scene.cull_back_faces))
             .collect::<Vec<_>>();
-        let transparency = TransparencyOrder::new(&scene, &draws, &material_blending_modes);
+        let transparency = TransparencyOrder::new(&scene, &draws);
         let partition_slots = partitions
             .as_ref()
             .map(|partitions| partitions.primitive_slots(scene.primitives.len()))
@@ -1499,7 +1385,7 @@ mod tests {
             let mut scene = scene_with(vec![primitive(), primitive(), primitive()], Vec::new());
             scene.materials[0].blending_mode = mode;
             let SceneGeometry { draws, .. } = SceneGeometry::new(&scene);
-            let order = TransparencyOrder::new(&scene, &draws, &[mode]);
+            let order = TransparencyOrder::new(&scene, &draws);
             let transforms = vec![NodeTransform::default(); 3];
             assert_eq!(
                 order.frame_order(&transforms, &[false; 3], glam::Vec3::ZERO, 0.0),
@@ -1537,7 +1423,7 @@ mod tests {
             scene.primitives[index].material_index = material_index;
         }
         let SceneGeometry { draws, .. } = SceneGeometry::new(&scene);
-        let order = TransparencyOrder::new(&scene, &draws, &modes);
+        let order = TransparencyOrder::new(&scene, &draws);
 
         // Draw 1 sits at z = 1 and draw 3 at z = 5.
         let at = |z: f32| NodeTransform {
@@ -1570,7 +1456,7 @@ mod tests {
         let mut scene = scene_with(vec![primitive(), primitive(), primitive()], Vec::new());
         scene.materials[0].blending_mode = 65;
         let SceneGeometry { draws, .. } = SceneGeometry::new(&scene);
-        let order = TransparencyOrder::new(&scene, &draws, &[65]);
+        let order = TransparencyOrder::new(&scene, &draws);
         let transforms = vec![NodeTransform::default(); 3];
         assert_eq!(
             order.frame_order(&transforms, &[false; 3], glam::Vec3::ONE, 0.0),
@@ -1602,7 +1488,7 @@ mod tests {
             scene.primitives[index].material_index = material_index;
         }
         let SceneGeometry { draws, .. } = SceneGeometry::new(&scene);
-        let order = TransparencyOrder::new(&scene, &draws, &modes);
+        let order = TransparencyOrder::new(&scene, &draws);
         let at = |z: f32| NodeTransform {
             translation: [0.0, 0.0, z],
             ..Default::default()

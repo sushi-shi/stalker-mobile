@@ -165,6 +165,7 @@ pub struct LevelBuildPartition {
     pub primitive_range: Range<usize>,
 }
 
+#[derive(Clone, Debug)]
 pub struct LevelPartitions {
     pub sections: Vec<LevelSectionPartition>,
     /// The resident builds, in the order they were assembled. Never empty for
@@ -241,6 +242,45 @@ impl LevelPartitions {
             .find(|section| section.index == section_index)
     }
 
+    /// The partition slot whose recovered sky is resident for an eye at `eye`:
+    /// the room whose recovered bounds contain it.
+    ///
+    /// The game only ever has one sublevel loaded, so it only ever has one sky.
+    /// The museum's whole-level scope holds every room at once, and the
+    /// recovered stand-in for "the loaded sublevel" is the room the camera is
+    /// standing in. Rooms whose axis-aligned bounds overlap are resolved by
+    /// taking the tightest one containing the eye, so a large room enclosing a
+    /// small one yields the small one; ties fall to the lowest slot so a frame
+    /// is never order-dependent.
+    ///
+    /// `None` when the eye is outside every room. That is a vantage the game
+    /// never had -- the museum's free camera reaches it, the fixed cameras
+    /// could not -- and drawing a room-enclosing box from outside would hide
+    /// the very arrangement the visitor flew out to see.
+    ///
+    /// Only the selected build's rooms are considered. Every resident build of
+    /// a level repeats the same rooms at the same coordinates, so searching all
+    /// of them would answer with a room the frame is not drawing.
+    ///
+    /// Renderer-neutral, because the CPU reference renderer draws whole-level
+    /// stills and must resolve the same one sky.
+    pub fn sky_section_slot(&self, build_slot: usize, eye: glam::Vec3) -> Option<usize> {
+        let offset = self
+            .build(build_slot)
+            .map_or(0, |build| build.section_slots.start);
+        self.build_sections(build_slot)
+            .iter()
+            .enumerate()
+            .map(|(slot, section)| (slot + offset, section))
+            .filter(|(_, section)| bounds_contain(&section.bounds, eye))
+            .min_by(|(left_slot, left), (right_slot, right)| {
+                bounds_volume(&left.bounds)
+                    .total_cmp(&bounds_volume(&right.bounds))
+                    .then(left_slot.cmp(right_slot))
+            })
+            .map(|(slot, _)| slot)
+    }
+
     /// Partition slot owning each of `primitive_count` resident primitives,
     /// aligned with `sections`. Whole-level rendering binds each draw to its
     /// *owning* room's lights, so it needs this map rather than the active
@@ -255,6 +295,16 @@ impl LevelPartitions {
             })
             .collect()
     }
+}
+
+fn bounds_contain(bounds: &Bounds, point: glam::Vec3) -> bool {
+    (0..3).all(|axis| point[axis] >= bounds.minimum[axis] && point[axis] <= bounds.maximum[axis])
+}
+
+fn bounds_volume(bounds: &Bounds) -> f32 {
+    (0..3)
+        .map(|axis| (bounds.maximum[axis] - bounds.minimum[axis]).max(0.0))
+        .product()
 }
 
 /// Every section of a level flattened into one GPU-ready scene, with the

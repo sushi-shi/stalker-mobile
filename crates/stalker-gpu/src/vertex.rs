@@ -5,7 +5,7 @@
 //! is a contract with `jsr184.wgsl`, not a local choice.
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3};
+use glam::Mat4;
 
 /// The screen-plane basis camera-aligned sprites project onto. It moved to
 /// `stalker-scene` (with its native unit tests) so renderer-neutral camera
@@ -64,26 +64,18 @@ impl GpuModel {
     /// rotation is discarded and its per-axis scale is re-applied along the
     /// screen plane, which is what a JSR-184 scaled `Sprite3D` does. Passing
     /// `None` uses the node transform unchanged.
+    /// The placement itself lives in `stalker-scene` so the CPU reference
+    /// renderer places a sprite identically; this only packs the result.
     pub fn new(
         transform: &stalker_scene::NodeTransform,
         animation_time_ms: f32,
         screen_axes: Option<ScreenAxes>,
     ) -> Self {
-        let source = transform.matrix_at(animation_time_ms);
-        let model = if let Some(axes) = screen_axes {
-            let scale_x = source.transform_vector3(Vec3::X).length();
-            let scale_y = source.transform_vector3(Vec3::Y).length();
-            let scale_z = source.transform_vector3(Vec3::Z).length();
-            Mat4::from_cols(
-                (axes.right * scale_x).extend(0.0),
-                (axes.up * scale_y).extend(0.0),
-                (axes.backward * scale_z).extend(0.0),
-                source.transform_point3(Vec3::ZERO).extend(1.0),
-            )
-        } else {
-            source
-        };
-        Self::from_matrix(model)
+        Self::from_matrix(stalker_scene::model_matrix(
+            transform,
+            animation_time_ms,
+            screen_axes,
+        ))
     }
 
     /// Packs an already-composed world matrix and derives its normal matrix.
@@ -111,6 +103,7 @@ impl GpuModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::Vec3;
 
     /// The attribute locations must be exactly the ones `jsr184.wgsl` declares.
     /// A silent renumbering here would bind normals to texcoords.
