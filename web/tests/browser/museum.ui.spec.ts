@@ -18,6 +18,9 @@ const twoRoomLevel = "b0ad2a3f56dc9c62d8491716822784e10b1f80181473b3b7e3a5100915
 // uniform scales, which is what their `d` sprite tables lay out.
 const characterSheet = "3d9a8c77ec73e152793d7fbe909239ddf38c7166b63f15630868ae0218152fc4";
 const lowEndCharacterSheet = "56e812cf588e3425d4055ef008c804c6ca58bc9789c558470a3e723e0094aee9";
+// `sfire1.png`: the recovered eight-column fire sheet the M3G levels place as
+// an animated camera-facing sprite, 256x32 with five 200 ms frames.
+const fireSheet = "b3c93cbef9893bbb00b9f4279f0b854ff75c4f0f6db8e3441517d070a8853cd9";
 // One Mascot model name, both of its payloads: 256x256 atlas (K750 builds) and
 // 196x196 atlas (the other seven Sony Ericsson builds).
 const woodTableK750 = "26fc4d5e072553ca432a8a98e6edefd715888018e8283f8bbbb965aad65a6007";
@@ -373,4 +376,82 @@ test("a geometry-free M3G palette is presented as its light table", async ({ pag
   await expect(cards.nth(1)).toContainText("sfire1.png [10] 7/7");
   await expect(cards.nth(8)).toContainText("GreenAcid1_00.z1 [98] 9/9");
   await expect(page.locator(".museum-panel")).toContainText("155 placements across 91 sections in 17 levels");
+});
+
+test("a recovered animated sprite cycles its own frames in the standalone exhibit", async ({ page, browserErrors: _browserErrors }) => {
+  // The fire only ever animated inside a level. The crop rectangles and the
+  // rate are recovered data -- `World.updateAnimatedScenery` cycles
+  // `setCrop(frameWidth * frame, 0, frameWidth, height)` with
+  // `frameWidth = width / 8` every 200 ms on a 1,000 ms loop -- so the
+  // standalone exhibit cycles exactly those, and nothing here invents timing.
+  await page.goto(`/museum/${fireSheet}/`, { waitUntil: "networkidle" });
+  const recovered = await page.evaluate(() =>
+    JSON.parse(document.querySelector<HTMLElement>("[data-texture-viewer]")!.dataset.spriteAnimation!));
+  expect(recovered.frame_duration_ms).toBe(200);
+  expect(recovered.loop_duration_ms).toBe(1000);
+  expect(recovered.frames).toEqual([
+    [0, 0, 32, 32], [32, 0, 32, 32], [64, 0, 32, 32], [96, 0, 32, 32], [128, 0, 32, 32],
+  ]);
+
+  const controls = () => page.evaluate(() => {
+    const handle = (window as unknown as Record<string, any>).__stalkerSpriteAnimation;
+    return {
+      frame: handle.animation_frame_index(),
+      playing: handle.animation_playing(),
+      speed: handle.playback_speed(),
+      elapsed: handle.animation_elapsed_ms(),
+    };
+  });
+  // How much exhibit time a fixed stretch of wall clock buys at the current
+  // setting -- the one thing `set_playback_speed` is allowed to change.
+  const boughtOver = async (wallMs: number) => {
+    const before = (await controls()).elapsed;
+    await page.waitForTimeout(wallMs);
+    return (await controls()).elapsed - before;
+  };
+  // It opens animating, at the recovered rate.
+  await expect.poll(async () => (await controls()).playing).toBe(true);
+  expect((await controls()).speed).toBe(1);
+
+  // A full loop is 1,000 ms, so within it the exhibit must have shown more
+  // than one of the five recovered frames.
+  const seen = new Set<number>();
+  for (let sample = 0; sample < 24; sample += 1) {
+    seen.add((await controls()).frame);
+    await page.waitForTimeout(60);
+  }
+  expect(seen.size).toBeGreaterThan(1);
+  for (const frame of seen) expect(frame).toBeLessThan(recovered.frames.length);
+
+  // The playback-speed control is the exhibit-wide one: it scales the clock
+  // and rides in the URL exactly as it does for the 3D exhibits.
+  const atRecoveredRate = await boughtOver(400);
+  expect(atRecoveredRate).toBeGreaterThan(200);
+  await page.locator("[data-sprite-animation-speed]").selectOption("0.25");
+  await expect.poll(() => page.url()).toContain("speed=0.25");
+  expect((await controls()).speed).toBe(0.25);
+  // A quarter of the exhibit time for the same wall clock, and the recovered
+  // frame durations themselves are untouched.
+  const atQuarterRate = await boughtOver(400);
+  expect(atQuarterRate).toBeGreaterThan(0);
+  expect(atQuarterRate).toBeLessThan(atRecoveredRate / 2);
+  expect(recovered.frame_duration_ms).toBe(200);
+  await page.locator("[data-sprite-animation-speed]").selectOption("1");
+  await expect.poll(() => page.url()).not.toContain("speed=");
+
+  // Released, the exhibit is the whole eight-column sheet it always was.
+  const frameBox = () => page.locator("[data-texture-frame]").boundingBox();
+  const animatedWidth = (await frameBox())!.width;
+  await page.locator("[data-sprite-animation-toggle]").click();
+  await expect(page.locator("[data-sprite-animation-toggle]")).toHaveAttribute("aria-pressed", "false");
+  expect((await controls()).playing).toBe(false);
+  const sheetWidth = (await frameBox())!.width;
+  // 256 wide against one 32-wide column: the whole sheet is eight times the
+  // animated crop, whatever zoom the exhibit chose.
+  expect(sheetWidth / animatedWidth).toBeCloseTo(8, 1);
+
+  // An image no level animates keeps the plain viewer, with no clock at all.
+  await page.goto(`/museum/${characterSheet}/?build=lg-m4410_en.jar`, { waitUntil: "networkidle" });
+  await expect(page.locator("[data-sprite-animation-toggle]")).toHaveCount(0);
+  await expect(page.locator("[data-sprite-animation-speed]")).toHaveCount(0);
 });

@@ -182,6 +182,27 @@ impl ScaledSprite {
         (self.frame_duration_ms > 0.0 && self.frame_count > 1)
             .then_some(self.frame_duration_ms * f32::from(self.frame_count))
     }
+
+    /// The recovered `setCrop` rectangles, in source-image pixels, in the
+    /// order the runtime visits them.
+    ///
+    /// `World.updateAnimatedScenery` crops the sheet with
+    /// `setCrop(frameWidth * frame, 0, frameWidth, height)` where
+    /// `frameWidth = width / 8` -- one full-height column per frame, walked
+    /// left to right. That is the same division [`Self::texcoord_at`] does in
+    /// texture coordinates, expressed once here so a 2D consumer cycles the
+    /// recovered rectangles instead of re-deriving them.
+    ///
+    /// A column that does not divide the image evenly truncates exactly as the
+    /// integer division in the recovered expression does.
+    pub fn frame_crops(self, width: u32, height: u32) -> Vec<[u32; 4]> {
+        let columns = u32::from(self.sheet_columns.max(1));
+        let frames = u32::from(self.frame_count.clamp(1, self.sheet_columns.max(1)));
+        let frame_width = width / columns;
+        (0..frames)
+            .map(|frame| [frame * frame_width, 0, frame_width, height])
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3555,6 +3576,57 @@ mod tests {
         assert_eq!(sprite.texcoord_at([1.0, 0.5], 0.0), [0.25, 0.5]);
         assert_eq!(sprite.texcoord_at([0.0, 0.5], 700.0), [0.0, 0.5]);
         assert_eq!(sprite.animation_duration_ms(), Some(1_000.0));
+    }
+
+    /// The pixel crops a 2D exhibit cycles are the runtime's own `setCrop`
+    /// rectangles, and they agree with the texture coordinates a level frame
+    /// samples with.
+    #[test]
+    fn sprite_frame_crops_are_the_recovered_set_crop_rectangles() {
+        let sprite = ScaledSprite {
+            sheet_columns: 8,
+            frame_count: 5,
+            frame_duration_ms: 200.0,
+            phase_offset_ms: 0.0,
+        };
+        // `World.updateAnimatedScenery`:
+        // `setCrop(frameWidth * (((t + i*300) % 1000) / 200), 0, frameWidth, h)`
+        // with `frameWidth = width / 8`. Five leading columns of a 128x32 sheet.
+        let crops = sprite.frame_crops(128, 32);
+        assert_eq!(
+            crops,
+            vec![
+                [0, 0, 16, 32],
+                [16, 0, 16, 32],
+                [32, 0, 16, 32],
+                [48, 0, 16, 32],
+                [64, 0, 16, 32],
+            ]
+        );
+        // The same division `texcoord_at` performs, so the 2D exhibit and a
+        // level frame cannot disagree about which frame is which.
+        for (frame, crop) in crops.iter().enumerate() {
+            let time = sprite.frame_duration_ms * frame as f32;
+            assert_eq!(
+                sprite.texcoord_at([0.0, 0.0], time)[0] * 128.0,
+                crop[0] as f32,
+                "frame {frame}"
+            );
+        }
+        // Integer division truncates exactly as the recovered expression does.
+        assert_eq!(sprite.frame_crops(130, 32)[1], [16, 0, 16, 32]);
+        // A static sprite is one full-image crop, and no animation at all.
+        let static_sprite = ScaledSprite::static_image();
+        assert_eq!(static_sprite.frame_crops(64, 64), vec![[0, 0, 64, 64]]);
+        assert_eq!(static_sprite.animation_duration_ms(), None);
+        // A frame count beyond the sheet cannot walk off the right edge.
+        let overrun = ScaledSprite {
+            sheet_columns: 2,
+            frame_count: 9,
+            frame_duration_ms: 50.0,
+            phase_offset_ms: 0.0,
+        };
+        assert_eq!(overrun.frame_crops(10, 4), vec![[0, 0, 5, 4], [5, 0, 5, 4]]);
     }
 
     #[test]

@@ -1,8 +1,22 @@
 ---
-interface Props { src: string; alt: string; naturalWidth?: number | null; naturalHeight?: number | null }
-const { src, alt, naturalWidth, naturalHeight } = Astro.props;
+import type { SpriteAnimation } from "../lib/types";
+interface Props {
+  src: string;
+  alt: string;
+  naturalWidth?: number | null;
+  naturalHeight?: number | null;
+  /** The recovered crop cycle, on images a level animates. */
+  spriteAnimation?: SpriteAnimation | null;
+  /** Playback-speed options, mirroring the 3D exhibits' control. */
+  playbackSpeeds?: { value: string; label: string }[];
+}
+const { src, alt, naturalWidth, naturalHeight, spriteAnimation, playbackSpeeds = [] } = Astro.props;
 ---
-<section class="texture-viewer checkerboard" data-texture-viewer>
+<section
+  class="texture-viewer checkerboard"
+  data-texture-viewer
+  data-sprite-animation={spriteAnimation ? JSON.stringify(spriteAnimation) : undefined}
+>
   <div class="texture-toolbar" aria-label="Texture controls">
     <button type="button" data-action="out" aria-label="Zoom out">−</button>
     <output data-zoom>100%</output>
@@ -11,6 +25,20 @@ const { src, alt, naturalWidth, naturalHeight } = Astro.props;
     <button type="button" data-action="smooth" aria-pressed="false">smooth</button>
     <button type="button" data-action="checker" aria-pressed="true">alpha</button>
     <button type="button" data-action="crops" data-texture-crops-toggle aria-pressed="false" hidden title="Outline every rectangle the build's sprite table crops from this image">sprites</button>
+    {spriteAnimation && (
+      <>
+        <button
+          type="button"
+          data-action="animate"
+          data-sprite-animation-toggle
+          aria-pressed="true"
+          title={`Cycle the ${spriteAnimation.frames.length} recovered frames at ${spriteAnimation.frame_duration_ms} ms each; released shows the whole sheet`}
+        >animate</button>
+        <select data-sprite-animation-speed aria-label="Sprite playback speed">
+          {playbackSpeeds.map((speed) => <option value={speed.value}>{speed.label}</option>)}
+        </select>
+      </>
+    )}
   </div>
   <div class="texture-stage">
     <div class="texture-canvas" data-texture-canvas>
@@ -42,15 +70,46 @@ const { src, alt, naturalWidth, naturalHeight } = Astro.props;
     if (!image || !stage || !canvas || !frame || !output) return;
     let zoom = 1;
     let defaultZoom = 1;
+    // The recovered crop cycle, exported from the same `ScaledSprite` a level
+    // frame samples with: `frames` are `World.updateAnimatedScenery`'s own
+    // `setCrop` rectangles in source pixels and `frame_duration_ms` is the rate
+    // it visits them at. Nothing here re-derives either.
+    const animation: {
+      frames: [number, number, number, number][];
+      frame_duration_ms: number;
+      loop_duration_ms: number;
+    } | null = viewer.dataset.spriteAnimation ? JSON.parse(viewer.dataset.spriteAnimation) : null;
+    const animationToggle = viewer.querySelector<HTMLButtonElement>("[data-sprite-animation-toggle]");
+    let animating = Boolean(animation);
+    let playbackSpeed = 1;
+    let clockMs = 0;
+    // The same advance without the loop wrap, so a consumer can measure how
+    // much exhibit time a stretch of wall clock bought without having to undo
+    // the modulo.
+    let elapsedMs = 0;
+    let frameIndex = 0;
+    // Released, the exhibit is the whole sheet it always was; held, it is the
+    // one column the runtime is showing at this point in the cycle.
+    const activeCrop = () =>
+      animating && animation ? animation.frames[frameIndex] ?? null : null;
     const update = (center = true) => {
       const width = Math.max(1, image.naturalWidth * zoom);
       const height = Math.max(1, image.naturalHeight * zoom);
       image.style.width = `${width}px`;
       image.style.height = `${height}px`;
-      frame.style.width = `${width}px`;
-      frame.style.height = `${height}px`;
-      canvas.style.width = `${Math.max(stage.clientWidth, width)}px`;
-      canvas.style.height = `${Math.max(stage.clientHeight, height)}px`;
+      const crop = activeCrop();
+      const frameWidth = crop ? Math.max(1, crop[2] * zoom) : width;
+      const frameHeight = crop ? Math.max(1, crop[3] * zoom) : height;
+      frame.style.width = `${frameWidth}px`;
+      frame.style.height = `${frameHeight}px`;
+      frame.style.overflow = crop ? "hidden" : "";
+      image.style.marginLeft = crop ? `${-crop[0] * zoom}px` : "";
+      image.style.marginTop = crop ? `${-crop[1] * zoom}px` : "";
+      // The outline layer measures the whole image, so it cannot stay aligned
+      // over a single cropped column.
+      if (crops && crop) crops.hidden = true;
+      canvas.style.width = `${Math.max(stage.clientWidth, frameWidth)}px`;
+      canvas.style.height = `${Math.max(stage.clientHeight, frameHeight)}px`;
       output.value = `${Math.round(zoom * 100)}%`;
       if (center) {
         window.requestAnimationFrame(() => {
@@ -98,11 +157,66 @@ const { src, alt, naturalWidth, naturalHeight } = Astro.props;
           break;
         case "crops":
           if (!crops) break;
+          // Outlines describe the whole sheet, so showing them leaves the
+          // cropped animation view rather than fighting it.
+          if (activeCrop()) setAnimating(false);
           crops.hidden = !crops.hidden;
           button.setAttribute("aria-pressed", String(!crops.hidden));
           break;
+        case "animate": setAnimating(!animating); break;
       }
     });
+
+    function setAnimating(next: boolean) {
+      if (!animation) return;
+      animating = next;
+      animationToggle?.setAttribute("aria-pressed", String(animating));
+      update(false);
+    }
+
+    if (animation) {
+      // The recovered cycle advances on wall clock scaled by the playback
+      // speed, exactly as `Viewer::set_playback_speed` scales the 3D exhibits'
+      // clock: the recovered durations are never rewritten, only how much
+      // exhibit time a second of wall clock buys.
+      let previous: number | null = null;
+      const step = (now: number) => {
+        if (animating && animation.loop_duration_ms > 0 && animation.frame_duration_ms > 0) {
+          if (previous !== null) {
+            const advance = (now - previous) * playbackSpeed;
+            elapsedMs += advance;
+            clockMs = (clockMs + advance) % animation.loop_duration_ms;
+          }
+          const next = Math.min(
+            animation.frames.length - 1,
+            Math.floor(clockMs / animation.frame_duration_ms),
+          );
+          if (next !== frameIndex) {
+            frameIndex = next;
+            update(false);
+          }
+        }
+        previous = animating ? now : null;
+        window.requestAnimationFrame(step);
+      };
+      window.requestAnimationFrame(step);
+      // The page owns the `?speed=` convention every other exhibit persists
+      // through, so hand it a control surface rather than repeating the rule.
+      viewer.dispatchEvent(new CustomEvent("stalker-sprite-animation-ready", {
+        bubbles: true,
+        detail: {
+          set_playback_speed: (speed: number) => {
+            if (Number.isFinite(speed) && speed > 0) playbackSpeed = speed;
+          },
+          playback_speed: () => playbackSpeed,
+          animation_frame_index: () => frameIndex,
+          animation_time_ms: () => clockMs,
+          animation_elapsed_ms: () => elapsedMs,
+          animation_playing: () => animating,
+          set_animation_playing: setAnimating,
+        },
+      }));
+    }
   }
   document.querySelectorAll<HTMLElement>("[data-texture-viewer]").forEach(initializeTextureViewer);
 </script>

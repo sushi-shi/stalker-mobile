@@ -100,6 +100,18 @@ export interface SpriteAtlasSet {
 }
 
 /**
+ * The recovered animation of an image the levels place as a camera-facing
+ * scaled sprite: `World.updateAnimatedScenery`'s own `setCrop` rectangles and
+ * the rate it visits them at. Absent on images no level animates.
+ */
+export interface SpriteAnimation {
+  /** `[x, y, width, height]` in source pixels, in runtime visit order. */
+  frames: [number, number, number, number][];
+  frame_duration_ms: number;
+  loop_duration_ms: number;
+}
+
+/**
  * One selectable pose clock of the shared character clip, and the window it
  * covers: the five recovered movement stances, plus the death fall.
  */
@@ -381,6 +393,7 @@ export interface ResourceRecord {
   texture_sets: TextureSet[];
   character_skin_sets: CharacterSkinSet[];
   sprite_atlas_sets: SpriteAtlasSet[];
+  sprite_animation?: SpriteAnimation | null;
   model_nodes: M3gNodeSummary[];
   level_object_sets: LevelObjectSet[];
   animation_track: AnimationTrackReference | null;

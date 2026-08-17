@@ -320,6 +320,11 @@ struct ResourceRecord {
     /// Present on images the shipping `d` sprite table crops from: what that
     /// table says this image holds.
     sprite_atlas_sets: Vec<SpriteAtlasSet>,
+    /// Present on images the recovered levels place as an *animated*
+    /// camera-facing sprite: the crop rectangles and the rate the runtime
+    /// cycles them at.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sprite_animation: Option<SpriteAnimation>,
     /// Present on `model/m3g` containers: the addressable nodes the file holds
     /// and what the recovered level registries do with each one. An M3G
     /// container is a palette rather than a scene, so a viewer that draws all
@@ -1742,6 +1747,115 @@ struct M3gNodeLevelUsage {
 
 /// `(model file name, node user ID)` to its recovered placements.
 type M3gNodeUsageIndex = HashMap<(String, u32), M3gNodeUsage>;
+
+/// Normalized texture path to the recovered animation every level places that
+/// image with, as a camera-facing scaled sprite.
+type SpriteAnimationIndex = HashMap<String, stalker_scene::ScaledSprite>;
+
+/// Replays every recovered level and collects the animated sprite placements,
+/// so a standalone image exhibit can show the animation the level gives it.
+///
+/// The rate and the column count are the recovered ones: a placed type-1 M3G
+/// scenery record carries a [`stalker_scene::ScaledSprite`], and
+/// `World.updateAnimatedScenery` cycles its crop from exactly those numbers.
+/// Nothing is derived here that a level frame does not already use.
+///
+/// `phase_offset_ms` is deliberately excluded from the identity: it is the
+/// per-instance stagger (`spriteIndex * 300`), not a property of the image, and
+/// the exhibit shows one sprite rather than a room full of them.
+fn sprite_animation_index(
+    connection: &Connection,
+    registries_by_build: &HashMap<i64, BuildObjectRegistry>,
+) -> Result<SpriteAnimationIndex> {
+    let mut statement = connection.prepare(
+        "SELECT o.build_id, b.archive, b.lineage, r.sha256, r.data \
+         FROM occurrences o JOIN resources r ON r.id=o.resource_id \
+         JOIN builds b ON b.id=o.build_id \
+         WHERE r.kind='custom/level' ORDER BY b.archive, o.path",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Vec<u8>>(4)?,
+            ))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+
+    let mut index = SpriteAnimationIndex::new();
+    let mut replayed = HashSet::new();
+    for (build_id, archive, lineage, level_sha256, data) in rows {
+        let Ok(runtime_profile) = level_runtime_profile(&lineage) else {
+            continue;
+        };
+        let registry = registries_by_build
+            .get(&build_id)
+            .ok_or_else(|| format!("{archive} has no same-build objects registry"))?;
+        if !replayed.insert((registry.sha256.clone(), level_sha256)) {
+            continue;
+        }
+        let map = stalker_scene::from_level_with_objects(&data, &registry.data)?;
+        for section in map.placement_graph(runtime_profile)?.sections {
+            for instance in section.instances {
+                let Some(sprite) = instance.sprite else {
+                    continue;
+                };
+                if sprite.animation_duration_ms().is_none() || instance.texture.is_empty() {
+                    continue;
+                }
+                let key = normalized_resource_path(&instance.texture);
+                let recovered = stalker_scene::ScaledSprite {
+                    phase_offset_ms: 0.0,
+                    ..sprite
+                };
+                match index.get(&key) {
+                    // One image, one recovered animation. Two different ones
+                    // would mean the exhibit has to pick, and there is no
+                    // recovered rule for picking.
+                    Some(existing) if *existing != recovered => {
+                        return Err(format!(
+                            "{key} is placed with two different recovered sprite \
+                             animations: {existing:?} and {recovered:?}"
+                        )
+                        .into());
+                    }
+                    Some(_) => {}
+                    None => {
+                        index.insert(key, recovered);
+                    }
+                }
+            }
+        }
+    }
+    Ok(index)
+}
+
+/// The recovered animation of one image, ready for a 2D exhibit: the crop
+/// rectangles in source pixels and the rate they are visited at.
+#[derive(Debug, Serialize, PartialEq)]
+struct SpriteAnimation {
+    /// Source-image crop rectangles as `[x, y, width, height]`, in the order
+    /// the runtime's `setCrop` visits them.
+    frames: Vec<[u32; 4]>,
+    frame_duration_ms: f32,
+    loop_duration_ms: f32,
+}
+
+fn sprite_animation(
+    sprite: stalker_scene::ScaledSprite,
+    width: Option<u32>,
+    height: Option<u32>,
+) -> Option<SpriteAnimation> {
+    let (width, height) = (width?, height?);
+    Some(SpriteAnimation {
+        frames: sprite.frame_crops(width, height),
+        frame_duration_ms: sprite.frame_duration_ms,
+        loop_duration_ms: sprite.animation_duration_ms()?,
+    })
+}
 
 /// One recovered room: the registry that bound it, the M3G palette nodes it
 /// selects, and every registry entry it places. Naming the registry keeps the
@@ -3378,6 +3492,7 @@ fn export(arguments: Arguments) -> Result<()> {
         }
     }
     let m3g_node_usage = m3g_node_usage_index(&connection, &registries_by_build)?;
+    let sprite_animations = sprite_animation_index(&connection, &registries_by_build)?;
     let mut resource_rows = resource_statement.query([])?;
     let mut resources = Vec::new();
     let mut occurrence_count = 0;
@@ -3497,6 +3612,12 @@ fn export(arguments: Arguments) -> Result<()> {
             Vec::new()
         };
         let sprite_atlas_sets = sprite_atlas_sets(&kind, &occurrences, &packs_by_build);
+        let sprite_animation = occurrences
+            .iter()
+            .find_map(|occurrence| {
+                sprite_animations.get(&normalized_resource_path(&occurrence.path))
+            })
+            .and_then(|sprite| sprite_animation(*sprite, width, height));
         let model_nodes = match (kind.as_str(), &scene) {
             ("model/m3g", Some(scene)) => {
                 let file_name = occurrences
@@ -3576,6 +3697,7 @@ fn export(arguments: Arguments) -> Result<()> {
             texture_sets,
             character_skin_sets,
             sprite_atlas_sets,
+            sprite_animation,
             model_nodes,
             level_object_sets,
             animation_track,
@@ -3642,6 +3764,7 @@ mod tests {
             texture_sets: Vec::new(),
             character_skin_sets: Vec::new(),
             sprite_atlas_sets: Vec::new(),
+            sprite_animation: None,
             model_nodes: Vec::new(),
             level_object_sets: Vec::new(),
             animation_track: None,

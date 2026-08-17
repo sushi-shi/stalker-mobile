@@ -206,7 +206,7 @@ const playbackSpeeds = [
   <div class="museum-shell">
     <section class="museum-stage">
       {resource.kind.startsWith("image/") && preview ? (
-        <TextureViewer src={preview} alt={`Texture ${name}`} naturalWidth={resource.width} naturalHeight={resource.height} />
+        <TextureViewer src={preview} alt={`Texture ${name}`} naturalWidth={resource.width} naturalHeight={resource.height} spriteAnimation={resource.sprite_animation} playbackSpeeds={playbackSpeeds} />
       ) : level && placementSets.length ? (
           <div class="level-exhibit" data-level-exhibit data-version-family={versionFamily} data-placement-sets={JSON.stringify(placementSets)} data-wasm={`${base}wasm/stalker-web/stalker_web.js`} data-base={base}>
             <div class="rust-viewer" data-level-scene-stage>
@@ -535,6 +535,15 @@ const playbackSpeeds = [
     apply();
     selector.addEventListener("change", apply);
   };
+  // A standalone image the levels animate is an exhibit with a clock too, so
+  // it takes the same speed control and the same `?speed=` persistence as the
+  // 3D ones. Its component script is a module and therefore runs after this
+  // inline one, so it announces itself rather than being polled for.
+  document.addEventListener("stalker-sprite-animation-ready", (event) => {
+    const viewer = event.target;
+    wirePlaybackSpeed(viewer.querySelector("[data-sprite-animation-speed]"), event.detail);
+    window.__stalkerSpriteAnimation = event.detail;
+  });
   // Pointer Lock is only ever granted from a trusted user gesture, so a scene
   // that opens in fly cannot be handed the mouse until the visitor clicks it.
   // That is a browser rule the page must explain rather than fight; the hint
