@@ -396,10 +396,67 @@ fn real_n70_level_renders_natively_with_room_switching_and_animation() {
         &level_scope_view,
     );
     assert_diverse("level scope", width, height, &level_scope_view);
-    assert_ne!(
+    // Standing at the recovered player start, level scope and section scope
+    // are the same frame -- and that is the recovered answer, not a defect.
+    // The neighbouring room is not in this view at all: with the sky hidden in
+    // both scopes the two captures differ by zero pixels, so nothing beyond
+    // room 0 reaches this frustum. The assertion that used to live here
+    // claimed level scope "must draw the neighbouring rooms the section frame
+    // culls", but the only thing it ever measured was that section scope drew
+    // a sky and level scope did not.
+    assert_eq!(
         viewpoint_view, level_scope_view,
-        "level scope must draw the neighbouring rooms the section frame culls"
+        "inside its own room the whole-level frame is the room frame; the game \
+         sees exactly this"
     );
+
+    // What the whole-level scope is actually for is the arrangement, and that
+    // is seen from outside the rooms -- where the neighbouring room really
+    // does appear and no room-enclosing sky is resident to hide it.
+    let mut outside_camera = Camera::new(
+        renderer.scene().bounds,
+        up_axis_vector(renderer.scene().up_axis),
+    );
+    outside_camera.mode = camera.mode;
+    assert_eq!(
+        stalker_gpu::sky_section_slot(
+            renderer.partitions().expect("partitions"),
+            outside_camera.position
+        ),
+        None,
+        "the whole-level framing stands outside every room"
+    );
+    let arrangement = offscreen.capture(
+        &renderer,
+        &scoped_frame(&outside_camera, &session, renderer.far_clip_radius()),
+    );
+    save_canary(
+        "native-l0-level-arrangement.png",
+        width,
+        height,
+        &arrangement,
+    );
+    assert_diverse("level arrangement", width, height, &arrangement);
+    renderer
+        .set_render_scope(stalker_gpu::RenderScope::Section)
+        .expect("section scope is always available");
+    let one_room_from_outside = offscreen.capture(
+        &renderer,
+        &scoped_frame(&outside_camera, &session, renderer.far_clip_radius()),
+    );
+    let differing = arrangement
+        .iter()
+        .zip(&one_room_from_outside)
+        .filter(|(left, right)| left != right)
+        .count();
+    assert!(
+        differing > 10_000,
+        "from outside, level scope must draw the rooms section scope culls; \
+         only {differing} bytes differ"
+    );
+    renderer
+        .set_render_scope(stalker_gpu::RenderScope::Level)
+        .expect("a level scene accepts level scope");
 
     // Per-owning-room lighting: with level scope active, changing the *active*
     // room must not relight a single pixel, because every draw is bound to
