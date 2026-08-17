@@ -49,6 +49,8 @@ OPTIONS:
                      close the window after n seconds (windowed smoke runs)
 
 CONTROLS:
+    A scene opens in fly with the mouse already grabbed -- a native window
+    needs no trusted gesture first, unlike the browser museum.
     orbit: drag LMB rotate, drag RMB pan, wheel zoom
     Tab    toggle orbit/fly (fly: WASD + Q/E, Shift boost, mouse look,
            hold LMB/RMB to fly forward/backward)
@@ -59,7 +61,8 @@ CONTROLS:
     R      reset the camera to frame the room (or the whole level in L)
     B      toggle two-sided inspection (show back faces)
     Space  pause/resume animation
-    Esc    leave fly mode / release the mouse
+    Esc    release the mouse -- still in fly, click to take it back.
+           Tab is the way out of fly.
 ";
 
 struct Args {
