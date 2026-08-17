@@ -17,19 +17,58 @@
 //!   a menu-music start that arrives while suspended is retained and
 //!   scheduled on that gesture, while one-shot effects would be stale and
 //!   are dropped (still counted by the director).
-//! - **Vibration** goes through `navigator.vibrate`; browsers without a
-//!   vibrator return `false`, which the stats keep visible as
+//! - **Vibration** goes through `navigator.vibrate` when the browser has it
+//!   at all. Desktop Firefox and Safari do not implement the Vibration API,
+//!   so the method is undefined rather than ineffective and calling it
+//!   throws; see [`vibrate_through_navigator`] for why an unguarded call is
+//!   fatal to the whole page. The stats keep the outcome visible as
 //!   attempted-versus-delivered.
 
 use std::collections::BTreeSet;
 
 use serde::Serialize;
-use wasm_bindgen::JsValue;
+use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextState};
 
 use stalker_audio::director::{AudioDirector, AudioSink, SinkOp};
 use stalker_audio::tracks::TrackId;
 use stalker_content::ContentDatabase;
+
+/// `navigator.vibrate(milliseconds)`, called only if the browser has it and
+/// never allowed to throw.
+///
+/// The Vibration API is *absent* on desktop Firefox and Safari, not merely
+/// ineffective: `navigator.vibrate` is undefined there. The generated
+/// `web_sys` shim for `vibrate_with_duration` is an unguarded
+/// `navigator.vibrate(ms)`, so on those browsers it raises a `TypeError` —
+/// and a JavaScript exception thrown inside a wasm import traps the module
+/// where it stands. That trap unwinds no Rust destructor, so any `RefCell`
+/// guard the frame was holding stays taken for the rest of the page's life
+/// and the animation-frame loop is never rescheduled: the canvas keeps its
+/// last frame and every later entry point panics. The recovered game asks
+/// for a pulse on the first hit the player takes, and `l0s1` holds the
+/// campaign's first enemies, which is why the whole game died seconds after
+/// the walk from `l0s0` finished loading.
+///
+/// Reflection keeps the call honest without depending on the shim: a missing
+/// method is a refusal, a throwing one is a refusal, and only a real `true`
+/// counts as delivered.
+fn vibrate_through_navigator(millis: u32) -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let navigator = window.navigator();
+    let Ok(property) = js_sys::Reflect::get(&navigator, &JsValue::from_str("vibrate")) else {
+        return false;
+    };
+    let Ok(vibrate) = property.dyn_into::<js_sys::Function>() else {
+        return false;
+    };
+    match vibrate.call1(&navigator, &JsValue::from_f64(f64::from(millis))) {
+        Ok(answer) => answer.as_bool().unwrap_or(false),
+        Err(_) => false,
+    }
+}
 
 enum TrackSource {
     /// Rendered PCM waiting for (or already uploaded to) an `AudioBuffer`.
@@ -256,10 +295,7 @@ impl WebAudioSink {
 
     fn vibrate(&mut self, millis: u32) {
         self.vibrations_attempted += 1;
-        let delivered = web_sys::window()
-            .map(|window| window.navigator().vibrate_with_duration(millis))
-            .unwrap_or(false);
-        if delivered {
+        if vibrate_through_navigator(millis) {
             self.vibrations_delivered += 1;
         }
     }

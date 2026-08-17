@@ -67,7 +67,7 @@ export default defineConfig({
     },
     {
       name: "chromium-webgpu-swiftshader-smoke",
-      testMatch: /webgpu\.smoke\.spec\.ts/,
+      testMatch: /(webgpu\.smoke|play\.vibration)\.spec\.ts/,
       use: {
         launchOptions: {
           executablePath: chromium,

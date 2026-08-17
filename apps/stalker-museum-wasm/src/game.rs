@@ -228,7 +228,15 @@ impl crate::App {
             }
             session.snapshot()
         };
+        // The sink reaches into browser APIs, and a JavaScript exception
+        // raised inside a wasm import traps the module without unwinding a
+        // single Rust destructor. A `RefMut` held across that call would stay
+        // taken for the rest of the page's life and every later entry point
+        // would panic on it, turning one lost frame into a dead game, so the
+        // chrome borrow is released around the call and retaken after it.
+        drop(chrome);
         game.audio.borrow_mut().apply(&audio_ops);
+        let mut chrome = game.chrome.borrow_mut();
         // Rasterize this frame's recovered chrome; the overlay pass picks it
         // up from `sync_chrome_overlay` before anything composites.
         chrome.paint(&snapshot, wall_now);
