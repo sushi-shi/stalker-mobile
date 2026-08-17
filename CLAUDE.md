@@ -127,16 +127,32 @@ decompiler output.
   (matching the transliteration's `pack_argb`); native surfaces and headless
   targets are explicitly non-sRGB because the shader outputs display-encoded
   values.
-- Alpha-blended geometry must never write depth: a transparent texel would
-  stamp depth and erase whatever is drawn behind it, view-dependently. Draw
-  opaque geometry first in recovered order, then blended geometry sorted
-  back-to-front, with depth testing still enabled. `render_flag` is not a
-  depth bit in any format — it is M3G polygon culling, the Z1 material flag
-  byte, and the Mascot material word. The JSR-184 control is
-  `CompositingMode.depth_write_enabled`; every corpus value is `true`, the
-  game never calls `setDepthWriteEnable`, and every shipped
-  `Appearance.layer` is `0`, so no recovered depth or ordering policy exists
-  to honor. Corpus tests pin both facts.
+- Transparency resolves in three classes, not two, and the class decides both
+  the depth write and the sort position so the two can never drift apart.
+  *Opaque* draws first in recovered order and writes depth. *Cutout* is an
+  `ALPHA` material whose bound texture has strictly binary alpha: it discards
+  at `1/255`, writes depth, and joins the unsorted head. *Blended* — additive
+  and anything unrecovered — never writes depth and draws last, back to
+  front. The cutout class is exact rather than a compromise: under
+  `src·α + dst·(1−α)` a texel with `α = 0` contributes nothing, so discarding
+  it is colour-identical, and with no partial alpha every surviving texel is
+  fully opaque. Sorting per draw cannot order the quads *inside* one draw, so
+  without it the far trees of a cluster paint over the near ones; with depth
+  writes but no discard, the gaps between branches erase the ground. Corpus
+  measurement is what makes the class safe: the only `ALPHA` textures are
+  `texforest1.png` and `textree1..3.png`, all binary, and the only
+  partial-alpha images in any archive are two LCDUI overlays no material
+  binds. A material's blending mode is not the whole story — a level record's
+  `render_mode` builds an `ALPHA` material per placed `Sprite3D`, so a
+  model-only reading misses the billboards.
+- `render_flag` is not a depth bit in any format — it is M3G polygon culling,
+  the Z1 material flag byte, and the Mascot material word. The JSR-184
+  control is `CompositingMode.depth_write_enabled`; every corpus value is
+  `true`, the game never calls `setDepthWriteEnable`, and every shipped
+  `Appearance.layer` is `0`, so no recovered ordering policy exists to honor.
+  Corpus tests pin both facts. The strict transliteration keeps compositing
+  the device's way and is deliberately not aligned with the museum's cutout;
+  that divergence is pinned by a test rather than left silent.
 - Mascot has no reference implementation anywhere in the project, so its
   raster rules are inference, not oracle-backed: additive modes are treated
   as non-occluders because `dst + src` is order-independent, while

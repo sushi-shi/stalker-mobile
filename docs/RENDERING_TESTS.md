@@ -765,6 +765,47 @@ reached that frustum. It was a sky-visibility assertion wearing a
 neighbouring-section name, and it is replaced by both halves of what actually
 holds: inside a section the two scopes agree, and from outside them they differ.
 
+## Foliage is a cutout, and the class decides the depth write
+
+The recovered foliage is `ALPHA`-blended (`CompositingMode.blending == 64`),
+which the museum first drew with depth writes off and a per-draw back-to-front
+sort. Both halves of that were wrong for this content, in opposite directions,
+and each produced a defect a player found by eye.
+
+With depth writes **on** and no discard, the empty space between the branches
+stamped depth and erased the ground meshes drawn after it. With depth writes
+**off**, ordering became everything — and a draw is a whole cluster of trees,
+so the sort could order clusters against each other while doing nothing about
+the trees inside one. Flying behind `l0s0`'s trees and looking back showed the
+furthest trees painted over the nearest, and only some of them: exactly the
+signature of per-draw sorting over intersecting geometry.
+
+The resolution is a third class. An `ALPHA` material whose bound texture has
+strictly binary alpha discards at `1/255`, writes depth, and leaves the sorted
+tail. That is exact rather than a compromise: under `src·α + dst·(1−α)` a texel
+with `α = 0` contributes nothing, so discarding it cannot change a pixel's
+colour, and with no partial alpha every surviving texel is fully opaque. Both
+defects disappear together and draw order stops mattering.
+
+What makes the class safe is measurement, not the name of a file. Across all 47
+archives the only `ALPHA` textures are `texforest1.png` and `textree1..3.png`,
+every one binary; the only partial-alpha images anywhere are two LCDUI overlays
+no material binds. A test re-reads that from the corpus and fails if a payload
+ever binds a partial-alpha texture under a cutout, because there the discard
+would change pixels.
+
+Two traps this uncovered. A material's own blending mode is not the whole
+population: a level record's `render_mode` builds an `ALPHA` material for every
+placed `Sprite3D`, so `l0s0`'s five tree billboards are cutouts that a
+model-only reading never sees. And an assertion that reversed draw submission
+order measured nothing at all — the transparency order re-sorts, erasing the
+submitted order before it reaches the encoder.
+
+The strict transliteration still composites the way the device did. That
+divergence is deliberate and pinned by
+`the_museum_reference_cuts_out_where_the_recovered_device_composites`, rather
+than left to be discovered as a difference in pixels.
+
 ## Inspection speed is a control, not a rate change
 
 Museum exhibits expose a playback-speed control (`?speed=`, wired the same way
