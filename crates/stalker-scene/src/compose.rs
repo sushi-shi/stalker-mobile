@@ -453,24 +453,40 @@ pub fn assemble_level_section<T: Clone>(
             "assembled level primitive map disagrees with its source selections".into(),
         ));
     }
-    let packed_ambient = section.ambient_light_color;
-    if section.ambient_light_intensity != 0.0 {
-        scene.lights.push(SceneLight {
-            user_id: 0,
-            mode: 128,
-            transform: NodeTransform::default(),
-            color: [
-                ((packed_ambient >> 16) & 0xff) as f32 / 255.0,
-                ((packed_ambient >> 8) & 0xff) as f32 / 255.0,
-                (packed_ambient & 0xff) as f32 / 255.0,
-            ],
-            intensity: section.ambient_light_intensity,
-            attenuation: [1.0, 0.0, 0.0],
-            spot_angle_degrees: 45.0,
-            spot_exponent: 0.0,
-            color_animation: None,
-            intensity_animation: None,
-        });
+    // The two lineages light a room from different places, so the profile
+    // selects the whole policy rather than tweaking one term.
+    //
+    // M3G reproduces `ah.d(int)`: a mode-128 `Light` built from section-header
+    // fields 5 and 6, skipped when the intensity is zero.
+    //
+    // Mascot reproduces `ag.c()`: one code-defined `Light` applied to every
+    // renderable through `Effect3D.setLight`. Its loader reads the same header
+    // fields and never uses 5 or 6, so the header ambient is dead data there
+    // and adopting it would light the room from a source the build ignores.
+    match manifest.runtime_profile {
+        LevelRuntimeProfile::Mascot => scene.lights.push(crate::mascot_code_light()),
+        LevelRuntimeProfile::M3g => {
+            let packed_ambient = section.ambient_light_color;
+            if section.ambient_light_intensity != 0.0 {
+                scene.lights.push(SceneLight {
+                    user_id: 0,
+                    mode: 128,
+                    transform: NodeTransform::default(),
+                    color: [
+                        ((packed_ambient >> 16) & 0xff) as f32 / 255.0,
+                        ((packed_ambient >> 8) & 0xff) as f32 / 255.0,
+                        (packed_ambient & 0xff) as f32 / 255.0,
+                    ],
+                    intensity: section.ambient_light_intensity,
+                    attenuation: [1.0, 0.0, 0.0],
+                    spot_angle_degrees: 45.0,
+                    spot_exponent: 0.0,
+                    color_animation: None,
+                    intensity_animation: None,
+                    animation_clock: crate::LightAnimationClock::default(),
+                });
+            }
+        }
     }
     for instance in &section.instances {
         if instance.object_type != 2 {
@@ -526,6 +542,31 @@ pub fn assemble_level_section<T: Clone>(
         }
         scene.lights.push(light);
     }
+    // `World.positionAnimatedLights` places every light in the section but
+    // records only the *last* one with animation tracks as
+    // `animatedLightIndex`, and `World.animateActiveLight` animates that one
+    // alone, on `simulationTimeMillis & 1000`. Every other light is never
+    // `animate()`d. Playing all ten `Lights.m3g` placements on one linear world
+    // clock is the museum's own invention, not the recovered behaviour.
+    let animated_light = scene
+        .lights
+        .iter()
+        .rposition(SceneLight::is_animated)
+        .filter(|_| matches!(manifest.runtime_profile, LevelRuntimeProfile::M3g));
+    for (index, light) in scene.lights.iter_mut().enumerate() {
+        // Only a light with tracks needs a clock at all: without them the
+        // held and world readings are the same light, and saying `Held`
+        // anyway would make the field describe the scene rather than the
+        // recovered rule.
+        if !light.is_animated() {
+            continue;
+        }
+        light.animation_clock = if Some(index) == animated_light {
+            crate::LightAnimationClock::MaskedWorldMillis
+        } else {
+            crate::LightAnimationClock::Held
+        };
+    }
     for instance in &section.instances {
         let (Some(sprite), Some(transform), Some(texture_key)) = (
             instance.sprite,
@@ -546,6 +587,18 @@ pub fn assemble_level_section<T: Clone>(
             instance.render_mode,
             sprite,
         )?;
+        // An animated sprite sheet is animation too. Without this a room whose
+        // only moving thing is an `sfire1.png` fire reported no duration, so
+        // the exhibit never started its clock and the fire stood still --
+        // `needs_vertex_stream_update` was willing to re-evaluate it, but
+        // nothing was advancing the time it would be evaluated at.
+        if let Some(duration) = sprite.animation_duration_ms() {
+            scene.animation_duration_ms = Some(
+                scene
+                    .animation_duration_ms
+                    .map_or(duration, |current| current.max(duration)),
+            );
+        }
         texture_images.push(Some(texture_image.clone()));
     }
     scene.recalculate_bounds()?;
@@ -1000,5 +1053,205 @@ mod tests {
             panic!("a missing sprite texture must be rejected");
         };
         assert!(error.to_string().contains("was not loaded"));
+    }
+
+    /// Each lineage lights a room from the place its own loader reads.
+    ///
+    /// M3G builds its mode-128 `Light` from section-header fields 5 and 6
+    /// (`m3g-ru-n70/ah.java:839-848`). The Mascot loader reads the same two
+    /// fields (`custom-se-en-k300/ao.java:331`) and then uses only field 7, the
+    /// background colour (`ao.java:548`) -- its light is the one built in code
+    /// by `ag.c()` and handed to every `Effect3D.setLight`.
+    #[test]
+    fn each_lineage_lights_a_room_from_its_own_recovered_source() {
+        let mut assets = HashMap::new();
+        assets.insert(
+            ("m.m3g".to_owned(), "t.png".to_owned()),
+            LevelModelAsset {
+                scene: Rc::new(triangle_scene(None)),
+                texture_override_image: Some("override-image"),
+                material_texture_images: vec![Some("material-image")],
+            },
+        );
+        let assemble = |profile| {
+            let mut built = manifest(vec![section(0, vec![instance("m.m3g", "t.png")])]);
+            built.runtime_profile = profile;
+            assemble_level_scene(&built, &assets, &HashMap::new()).expect("assembles")
+        };
+
+        let m3g = assemble(LevelRuntimeProfile::M3g);
+        assert_eq!(m3g.scene.lights.len(), 1);
+        assert_eq!(m3g.scene.lights[0].mode, 128);
+        // The fixture section declares 0x00ffffff at intensity 1.0.
+        assert_eq!(m3g.scene.lights[0].color, [1.0; 3]);
+        assert_eq!(m3g.scene.lights[0].intensity, 1.0);
+
+        let mascot = assemble(LevelRuntimeProfile::Mascot);
+        assert_eq!(mascot.scene.lights.len(), 1);
+        let light = &mascot.scene.lights[0];
+        assert_eq!(light.mode, 128);
+        assert_eq!(light.color, [1.0; 3]);
+        assert!((light.intensity - 4_000.0 / 4_096.0).abs() < 1e-6);
+        // The header intensity is 1.0 in this fixture, so a Mascot room that
+        // had merely adopted the header would be indistinguishable without
+        // this: the recovered value must be the code light's, not the
+        // header's.
+        assert_ne!(light.intensity, 1.0);
+    }
+
+    /// A Mascot room takes the code light even where the section header
+    /// declares no ambient at all -- the header is not consulted.
+    #[test]
+    fn a_mascot_room_is_lit_even_when_its_header_ambient_is_zero() {
+        let mut assets = HashMap::new();
+        assets.insert(
+            ("m.m3g".to_owned(), "t.png".to_owned()),
+            LevelModelAsset {
+                scene: Rc::new(triangle_scene(None)),
+                texture_override_image: Some("override-image"),
+                material_texture_images: vec![Some("material-image")],
+            },
+        );
+        let mut built = manifest(vec![section(0, vec![instance("m.m3g", "t.png")])]);
+        built.runtime_profile = LevelRuntimeProfile::Mascot;
+        built.sections[0].ambient_light_intensity = 0.0;
+        built.sections[0].ambient_light_color = 0;
+        let assembled = assemble_level_scene(&built, &assets, &HashMap::new()).expect("assembles");
+        assert_eq!(assembled.scene.lights.len(), 1);
+        assert!((assembled.scene.lights[0].intensity - 4_000.0 / 4_096.0).abs() < 1e-6);
+
+        // The same section under M3G has no light at all, which is what
+        // `ah.d(int)`'s `if (f2 != 0.0f)` guard does.
+        built.runtime_profile = LevelRuntimeProfile::M3g;
+        let m3g = assemble_level_scene(&built, &assets, &HashMap::new()).expect("assembles");
+        assert!(m3g.scene.lights.is_empty());
+    }
+
+    /// `World.positionAnimatedLights` records only the **last** animated light
+    /// in a section as `animatedLightIndex`, and `animateActiveLight` advances
+    /// that one alone. Every other placed light is never `animate()`d.
+    #[test]
+    fn one_light_per_section_animates_and_the_rest_are_held() {
+        let channel = crate::AnimationChannel {
+            keyframes: vec![
+                crate::AnimationKeyframe {
+                    time_ms: 0.0,
+                    value: [0.0; 4],
+                },
+                crate::AnimationKeyframe {
+                    time_ms: 1_000.0,
+                    value: [1.0, 0.0, 0.0, 0.0],
+                },
+            ],
+            duration_ms: 1_000.0,
+            repeat_mode: 193,
+            interpolation: 176,
+            property_id: 258,
+            controller: crate::AnimationController {
+                speed: 1.0,
+                weight: 1.0,
+                active_interval_start: 0,
+                active_interval_end: 0,
+                reference_sequence_time: 0.0,
+                reference_world_time: 0,
+            },
+        };
+        let light = |user_id: u32, animated: bool| SceneLight {
+            user_id,
+            mode: 130,
+            transform: NodeTransform::default(),
+            color: [1.0; 3],
+            intensity: 1.0,
+            attenuation: [1.0, 0.0, 0.0],
+            spot_angle_degrees: 45.0,
+            spot_exponent: 0.0,
+            color_animation: animated.then(|| channel.clone()),
+            intensity_animation: None,
+            animation_clock: crate::LightAnimationClock::World,
+        };
+        let mut source = triangle_scene(None);
+        source.lights = vec![
+            light(1, false),
+            light(2, true),
+            light(3, true),
+            light(4, false),
+        ];
+        let mut assets = HashMap::new();
+        assets.insert(
+            ("lights.m3g".to_owned(), String::new()),
+            LevelModelAsset {
+                scene: Rc::new(source),
+                texture_override_image: None::<&str>,
+                material_texture_images: vec![None],
+            },
+        );
+        let light_instance = |user_id: i8| LevelPlacementInstance {
+            object_type: 2,
+            flags: user_id,
+            texture: resource(""),
+            ..instance("lights.m3g", "")
+        };
+        assets.insert(
+            ("m.m3g".to_owned(), "t.png".to_owned()),
+            LevelModelAsset {
+                scene: Rc::new(triangle_scene(None)),
+                texture_override_image: None,
+                material_texture_images: vec![None],
+            },
+        );
+        let manifest = manifest(vec![section(
+            0,
+            vec![
+                instance("m.m3g", "t.png"),
+                light_instance(1),
+                light_instance(2),
+                light_instance(3),
+                light_instance(4),
+            ],
+        )]);
+        let assembled =
+            assemble_level_scene(&manifest, &assets, &HashMap::new()).expect("assembles");
+        // The section-header ambient plus the four placements.
+        let clocks = assembled
+            .scene
+            .lights
+            .iter()
+            .map(|light| (light.user_id, light.animation_clock))
+            .collect::<Vec<_>>();
+        assert_eq!(clocks.len(), 5);
+        let animated = clocks
+            .iter()
+            .filter(|(_, clock)| *clock == crate::LightAnimationClock::MaskedWorldMillis)
+            .collect::<Vec<_>>();
+        assert_eq!(animated.len(), 1, "exactly one animated light: {clocks:?}");
+        // The *last* animated placement, not the first.
+        assert_eq!(animated[0].0, 3);
+        // The other animated placement is held; the two unanimated ones and
+        // the header ambient have no clip to clock at all.
+        assert_eq!(
+            clocks
+                .iter()
+                .filter(|(_, clock)| *clock == crate::LightAnimationClock::Held)
+                .map(|(user_id, _)| *user_id)
+                .collect::<Vec<_>>(),
+            [2]
+        );
+
+        // A held light really ignores its channel: the animated one moves
+        // between two masked times, the held one does not move at all.
+        let held = assembled
+            .scene
+            .lights
+            .iter()
+            .find(|light| light.user_id == 2)
+            .unwrap();
+        assert_eq!(held.state_at(0.0).color, held.state_at(600.0).color);
+        let active = assembled
+            .scene
+            .lights
+            .iter()
+            .find(|light| light.user_id == 3)
+            .unwrap();
+        assert_ne!(active.state_at(0.0).color, active.state_at(600.0).color);
     }
 }

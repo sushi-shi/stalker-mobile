@@ -231,6 +231,7 @@ mod tests {
             spot_exponent: 0.0,
             color_animation: None,
             intensity_animation: None,
+            animation_clock: stalker_scene::LightAnimationClock::World,
         };
         let lights = vec![light; MAX_SCENE_LIGHTS_USIZE + 7];
         let uniform = CameraUniform::new(&view(), false, &lights, 0.0);
@@ -252,6 +253,7 @@ mod tests {
             spot_exponent: 0.0,
             color_animation: None,
             intensity_animation: None,
+            animation_clock: stalker_scene::LightAnimationClock::World,
         }];
         let uniform = CameraUniform::new(&view(), false, &lights, 0.0);
         assert_eq!(uniform.light_meta[0], 1.0);

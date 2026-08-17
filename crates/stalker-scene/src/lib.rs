@@ -59,6 +59,53 @@ pub struct SceneLight {
     pub color_animation: Option<AnimationChannel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intensity_animation: Option<AnimationChannel>,
+    /// What advances this light's clip. Defaults to the world clock, which is
+    /// what a standalone `Lights.m3g` exhibit shows; a composed level overrides
+    /// it with the recovered per-section rule.
+    #[serde(default)]
+    pub animation_clock: LightAnimationClock,
+}
+
+/// The clock the recovered runtime advances a light's animation on.
+///
+/// `World.positionAnimatedLights` places every light in a section but records
+/// only the **last** one carrying animation tracks as `animatedLightIndex`, and
+/// `World.animateActiveLight` then animates that one alone:
+///
+/// ```java
+/// if (animatedLightIndex != -1) {
+///     lightNodes[animatedLightIndex].animate(((int) simulationTimeMillis) & 1000);
+/// }
+/// ```
+///
+/// Every other placed light is never `animate()`d, so it holds the properties
+/// its `Lights.m3g` node shipped with -- it does not sit at clip frame zero,
+/// it is simply never sampled.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LightAnimationClock {
+    /// Sampled directly at the world clock.
+    #[default]
+    World,
+    /// `simulationTimeMillis & 1000` -- a bitwise AND, not a modulo, so the
+    /// clip time visits only the bit patterns `1000` masks in and never sweeps
+    /// `0..1000` linearly.
+    MaskedWorldMillis,
+    /// Never sampled: the runtime animates one light per section and leaves the
+    /// rest at their shipped properties.
+    Held,
+}
+
+impl LightAnimationClock {
+    /// The clip time this clock hands the sampler, or `None` when the recovered
+    /// runtime never advances the light at all.
+    pub fn clip_time_ms(self, world_time_ms: f32) -> Option<f32> {
+        match self {
+            Self::World => Some(world_time_ms),
+            Self::MaskedWorldMillis => Some((world_time_ms as i32 & 1_000) as f32),
+            Self::Held => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -620,6 +667,89 @@ pub enum LevelRuntimeProfile {
     Mascot,
 }
 
+/// The `com.mascotcapsule.micro3d.v3.Light` the Mascot build constructs in
+/// code, and applies to every renderable through `Effect3D.setLight`.
+///
+/// Recovered from `custom-se-en-k300/ag.java:59-63`, the only surviving
+/// Mascot-lineage build:
+///
+/// ```java
+/// public static void c() {
+///     var_..._Vector3D_a = new Vector3D();
+///     var_..._Light_a = new Light(var_..._Vector3D_a, 2000, 2500);
+///     var_..._Light_a.setAmbientIntensity(4000);
+/// }
+/// ```
+///
+/// `ag.c()` runs once, from `ab.java:105`, and the resulting singleton is
+/// handed to all eight `Effect3D.setLight` sites in `ao.java` (651, 654, 657,
+/// 680, 698, 716, 725, 729). No `setDirection`, `setDirIntensity`, or
+/// `Vector3D` mutation exists anywhere in the build, so this is the entire
+/// lighting state of every Mascot scene.
+pub mod mascot_light {
+    /// Constructor `dirIntensity`. **Dead**: see [`DIRECTION`].
+    pub const DIRECTIONAL_INTENSITY_RAW: i32 = 2_000;
+    /// Constructor `ambIntensity`, overwritten on the next line before the
+    /// light is ever used. Retained because dropping a recovered constant
+    /// would hide that the constructor and the setter disagree.
+    pub const CONSTRUCTED_AMBIENT_INTENSITY_RAW: i32 = 2_500;
+    /// `setAmbientIntensity` argument: the value every Mascot pixel is lit by.
+    pub const AMBIENT_INTENSITY_RAW: i32 = 4_000;
+    /// The direction vector handed to the constructor. `new Vector3D()` is the
+    /// no-argument constructor, so the parallel light points nowhere and its
+    /// diffuse term `dot(N, normalize(0))` cannot contribute. **Evidence** for
+    /// the zero vector; **inference** that a degenerate direction contributes
+    /// nothing rather than raising or producing NaN -- Mascot has no reference
+    /// implementation in this project.
+    pub const DIRECTION: [i32; 3] = [0, 0, 0];
+
+    /// Fixed-point unit for `micro3d.v3` integer intensities: 4,096 is 1.0.
+    ///
+    /// **Inference.** The vendor API is integer fixed-point throughout and the
+    /// same 4,096 unit is *proven* for MBAC vertices, affine translations, and
+    /// normals (`docs/FORMATS.md`), but no surviving artifact in this project
+    /// states the unit for `Light` intensity. It is corroborated only by the
+    /// recovered values themselves: 4,000/4,096 = 0.977 is a near-full ambient,
+    /// which is the reading that matches a build whose levels are *not* dark,
+    /// and every recovered argument lies inside 0..4,096.
+    pub const INTENSITY_SCALE: f32 = 4_096.0;
+
+    /// The recovered ambient as a renderer intensity.
+    pub const fn ambient_intensity() -> f32 {
+        AMBIENT_INTENSITY_RAW as f32 / INTENSITY_SCALE
+    }
+}
+
+/// The single code-defined light every Mascot-lineage scene is drawn under.
+///
+/// Emitted as a JSR-184 mode-128 ambient because that is the only term the
+/// recovered `Light` actually contributes: its parallel component has a zero
+/// direction vector ([`mascot_light::DIRECTION`]). The colour is white because
+/// `micro3d.v3.Light` carries an intensity and no colour at all -- this is not
+/// an invented white, it is the absence of a colour channel in the API.
+///
+/// Deliberately *not* the M3G per-section header ambient. Both lineages parse
+/// the same `l0`-`l16` section header, but the Mascot loader reads fields 5 and
+/// 6 (`ao.java:331`) and then uses only field 7, the background colour
+/// (`ao.java:548`), while the M3G loader builds its mode-128 `Light` from
+/// exactly 5 and 6 (`m3g-ru-n70/ah.java:839-848`). The header ambient is dead
+/// data in a Mascot build.
+pub fn mascot_code_light() -> SceneLight {
+    SceneLight {
+        user_id: 0,
+        mode: 128,
+        transform: NodeTransform::default(),
+        color: [1.0; 3],
+        intensity: mascot_light::ambient_intensity(),
+        attenuation: [1.0, 0.0, 0.0],
+        spot_angle_degrees: 45.0,
+        spot_exponent: 0.0,
+        color_animation: None,
+        intensity_animation: None,
+        animation_clock: LightAnimationClock::default(),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LevelInstance {
     pub kind: LevelInstanceKind,
@@ -940,6 +1070,15 @@ fn slerp(first: [f32; 4], second: [f32; 4], amount: f32) -> [f32; 4] {
 }
 
 impl NodeTransform {
+    /// The transform with no animation channel sampled, for nodes the
+    /// recovered runtime never calls `animate()` on.
+    pub fn static_matrix(&self) -> glam::Mat4 {
+        glam::Mat4::from_translation(glam::Vec3::from_array(self.translation))
+            * glam::Mat4::from_quat(glam::Quat::from_array(self.orientation).normalize())
+            * glam::Mat4::from_scale(glam::Vec3::from_array(self.scale))
+            * glam::Mat4::from_cols_array(&self.general_matrix)
+    }
+
     pub fn matrix_at(&self, world_time_ms: f32) -> glam::Mat4 {
         let translation = self
             .translation_animation
@@ -1167,19 +1306,52 @@ impl Skeleton {
 }
 
 impl SceneLight {
+    /// Whether this light carries any animation the runtime could advance.
+    /// `World.positionAnimatedLights` selects `animatedLightIndex` by the same
+    /// question (`getAnimationTrackCount() != 0`).
+    pub fn is_animated(&self) -> bool {
+        self.color_animation.is_some()
+            || self.intensity_animation.is_some()
+            || self.transform.translation_animation.is_some()
+            || self.transform.orientation_animation.is_some()
+    }
+
+    /// The light as placed, with no animation channel sampled at all.
+    fn static_state(&self) -> SceneLightState {
+        let transform = self.transform.static_matrix();
+        SceneLightState {
+            mode: self.mode,
+            position: transform.transform_point3(glam::Vec3::ZERO).to_array(),
+            direction: transform
+                .transform_vector3(glam::Vec3::NEG_Z)
+                .normalize_or_zero()
+                .to_array(),
+            color: self.color.map(|value| value.max(0.0)),
+            intensity: self.intensity.max(0.0),
+            attenuation: self.attenuation,
+            spot_angle_degrees: self.spot_angle_degrees,
+            spot_exponent: self.spot_exponent,
+        }
+    }
+
     pub fn state_at(&self, world_time_ms: f32) -> SceneLightState {
-        let transform = self.transform.matrix_at(world_time_ms);
+        // A held light is never `animate()`d, so no channel is sampled and its
+        // shipped properties and placed transform stand.
+        let Some(clip_time_ms) = self.animation_clock.clip_time_ms(world_time_ms) else {
+            return self.static_state();
+        };
+        let transform = self.transform.matrix_at(clip_time_ms);
         let color = self
             .color_animation
             .as_ref()
-            .and_then(|channel| channel.sample(world_time_ms))
+            .and_then(|channel| channel.sample(clip_time_ms))
             .map(|value| [value[0], value[1], value[2]])
             .unwrap_or(self.color)
             .map(|value| value.max(0.0));
         let intensity = self
             .intensity_animation
             .as_ref()
-            .and_then(|channel| channel.sample(world_time_ms))
+            .and_then(|channel| channel.sample(clip_time_ms))
             .map(|value| value[0])
             .unwrap_or(self.intensity)
             .max(0.0);
@@ -2293,7 +2465,15 @@ pub fn from_mascot(
                 name: format!("Mascot material 0x{flags:04x}"),
                 texture: texture_index.map(|_| texture_name.to_owned()),
                 diffuse_color,
-                ambient_color: [0.2; 3],
+                // Unity, not a reflectance. MBAC carries no ambient record
+                // (`docs/FORMATS.md`) and `micro3d.v3` has no material ambient
+                // term to carry one, so the recovered runtime modulates the
+                // surface by `Light`'s ambient intensity directly. The 0.2 that
+                // used to sit here was the JSR-184 default `Material` ambient
+                // copied out of the Z1 loader, where it is genuinely
+                // constructed; here it was an invented reflectance that made
+                // every Mascot room ~2.8x too dark.
+                ambient_color: [1.0; 3],
                 emissive_color: [0.0; 3],
                 unlit: flags & 32 == 0,
                 linear_filtering: false,
@@ -2805,6 +2985,7 @@ fn m3g_scene_light(graph: &M3gGraph, light: &M3gLight) -> Result<SceneLight, Sce
         spot_exponent: light.spot_exponent,
         color_animation,
         intensity_animation,
+        animation_clock: LightAnimationClock::default(),
     })
 }
 
@@ -3164,6 +3345,76 @@ pub fn from_m3g(data: &[u8]) -> Result<Scene, SceneError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pins the recovered Mascot lighting constants and, with them, the two
+    /// facts that make the whole model: the constructor's ambient is dead, and
+    /// the parallel light points nowhere.
+    #[test]
+    fn the_mascot_code_light_is_the_recovered_ambient_and_nothing_else() {
+        assert_eq!(mascot_light::DIRECTIONAL_INTENSITY_RAW, 2_000);
+        assert_eq!(mascot_light::CONSTRUCTED_AMBIENT_INTENSITY_RAW, 2_500);
+        assert_eq!(mascot_light::AMBIENT_INTENSITY_RAW, 4_000);
+        // `setAmbientIntensity(4000)` runs on the next line, so the value the
+        // renderer must use is never the one handed to the constructor.
+        assert_ne!(
+            mascot_light::AMBIENT_INTENSITY_RAW,
+            mascot_light::CONSTRUCTED_AMBIENT_INTENSITY_RAW
+        );
+        // `new Vector3D()` has no direction, so `dot(N, normalize(0))` is zero
+        // however it is evaluated and the 2,000 parallel term cannot appear.
+        assert_eq!(mascot_light::DIRECTION, [0, 0, 0]);
+
+        let light = mascot_code_light();
+        assert_eq!(light.mode, 128, "the only live term is ambient");
+        assert_eq!(
+            light.color, [1.0; 3],
+            "micro3d.v3 Light has an intensity and no colour channel"
+        );
+        assert!((light.intensity - 4_000.0 / 4_096.0).abs() < 1e-6);
+        assert!((light.intensity - 0.976_562_5).abs() < 1e-6);
+        assert!(light.color_animation.is_none() && light.intensity_animation.is_none());
+    }
+
+    /// The measured cause of the dark Mascot rooms, held as a number.
+    ///
+    /// `jsr184.wgsl`'s mode-128 branch accumulates
+    /// `material.ambient * light.color * light.intensity` and clamps to 1
+    /// before texture modulation, so this is exactly the factor every Mascot
+    /// texel was multiplied by.
+    #[test]
+    fn the_recovered_mascot_lighting_is_not_the_invented_ambient_reflectance() {
+        // What the code light produces, against a material that reflects
+        // ambient fully because MBAC carries no ambient record at all.
+        let recovered = (1.0_f32 * 1.0 * mascot_code_light().intensity).clamp(0.0, 1.0);
+        // What the museum used to produce: the `l0` section header's ambient
+        // (0x959595 at intensity 3.0) against a fabricated 0.2 reflectance.
+        let previous = (0.2_f32 * (0x95 as f32 / 255.0) * 3.0).clamp(0.0, 1.0);
+        assert!((recovered - 0.976_562_5).abs() < 1e-6, "{recovered}");
+        assert!((previous - 0.350_588_25).abs() < 1e-5, "{previous}");
+        let ratio = recovered / previous;
+        assert!((2.7..2.9).contains(&ratio), "brightening factor {ratio}");
+    }
+
+    /// `simulationTimeMillis & 1000` is a bitwise AND. A modulo would be a
+    /// different animation, and the two agree below 1,000 ms, so a test that
+    /// only sampled early times would pass either way.
+    #[test]
+    fn the_animated_light_clock_masks_rather_than_wraps() {
+        let masked = LightAnimationClock::MaskedWorldMillis;
+        assert_eq!(masked.clip_time_ms(0.0), Some(0.0));
+        assert_eq!(masked.clip_time_ms(999.0), Some(992.0));
+        assert_ne!(masked.clip_time_ms(999.0), Some(999.0 % 1_000.0));
+        assert_eq!(masked.clip_time_ms(1_500.0), Some(456.0));
+        assert_ne!(masked.clip_time_ms(1_500.0), Some(500.0));
+        assert_eq!(masked.clip_time_ms(1_024.0), Some(0.0));
+
+        assert_eq!(
+            LightAnimationClock::World.clip_time_ms(1_500.0),
+            Some(1500.0)
+        );
+        assert_eq!(LightAnimationClock::Held.clip_time_ms(1_500.0), None);
+        assert_eq!(LightAnimationClock::default(), LightAnimationClock::World);
+    }
 
     #[test]
     fn clamps_high_dpi_surface_to_webgl_limit_without_distortion() {

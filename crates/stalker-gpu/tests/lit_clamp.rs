@@ -70,6 +70,7 @@ fn over_lit_grey_scene() -> Scene {
             spot_exponent: 0.0,
             color_animation: None,
             intensity_animation: None,
+            animation_clock: stalker_scene::LightAnimationClock::World,
         }],
         cull_back_faces: false,
         two_sided_lighting: false,

@@ -1205,6 +1205,7 @@ mod tests {
             spot_exponent: 0.0,
             color_animation: None,
             intensity_animation: None,
+            animation_clock: stalker_scene::LightAnimationClock::World,
         }
     }
 
