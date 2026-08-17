@@ -435,6 +435,7 @@ const rgbCss = (color: [number, number, number]) =>
                 <span>
                   {node.role ?? (node.kind === "light" ? `${node.light?.mode_name} light` : "mesh")}
                   {node.kind === "mesh" && ` · ${node.vertex_count} verts · ${node.triangle_count} tri`}
+                  {node.size && ` · ${node.size.map((extent) => extent.toFixed(1)).join(" × ")}`}
                   {node.texture && ` · ${node.texture}`}
                   <br />{usageLabel(node)}
                   {node.usage.companions.length > 0 && (

@@ -730,6 +730,86 @@ fn every_m3g_palette_node_has_a_recovered_usage() {
         shipped["forestdecors.m3g"].0,
         (1..=7).collect::<BTreeSet<_>>()
     );
+    // The unreachable pair is not stray geometry: 2, 5, 6 and 7 are the same
+    // twelve-vertex, six-triangle tree curtain, and 6 and 7 are the enlarged
+    // copies. That is why a whole-file view of this palette reads as a defect:
+    // it stacks four overlapping curtains around a road.
+    let forest = &models
+        .iter()
+        .find(|(path, _)| path == "ForestDecors.m3g")
+        .expect("ForestDecors payload")
+        .1;
+    let graph = stalker_formats::m3g_objects::decode(&stalker_formats::m3g::parse(forest).unwrap())
+        .unwrap();
+    let curtain = |user_id: u32| {
+        let stalker_formats::m3g_objects::DecodedObject::Mesh(mesh) = graph
+            .objects
+            .iter()
+            .find(|object| {
+                matches!(object,
+                stalker_formats::m3g_objects::DecodedObject::Mesh(mesh)
+                    if mesh.node.transformable.object.user_id == user_id)
+            })
+            .unwrap_or_else(|| panic!("ForestDecors has no mesh {user_id}"))
+        else {
+            unreachable!()
+        };
+        let Some(stalker_formats::m3g_objects::DecodedObject::VertexBuffer(buffer)) =
+            graph.get(mesh.vertex_buffer)
+        else {
+            panic!("mesh {user_id} has no vertex buffer")
+        };
+        let Some(stalker_formats::m3g_objects::DecodedObject::VertexArray(positions)) =
+            graph.get(buffer.positions)
+        else {
+            panic!("mesh {user_id} has no position array")
+        };
+        let strips = mesh
+            .submeshes
+            .iter()
+            .map(|submesh| match graph.get(submesh.index_buffer) {
+                Some(stalker_formats::m3g_objects::DecodedObject::TriangleStripArray(strips)) => {
+                    strips.strip_lengths.clone()
+                }
+                _ => panic!("mesh {user_id} has no triangle strips"),
+            })
+            .collect::<Vec<_>>();
+        // Extent of the stored positions, before the node transform: the
+        // authored size of the curtain itself.
+        let extent = (0..3)
+            .map(|axis| {
+                let values = positions
+                    .components
+                    .iter()
+                    .skip(axis)
+                    .step_by(usize::from(positions.component_count));
+                let (minimum, maximum) = values.fold((i16::MAX, i16::MIN), |(low, high), value| {
+                    (low.min(*value), high.max(*value))
+                });
+                i32::from(maximum) - i32::from(minimum)
+            })
+            .collect::<Vec<_>>();
+        (positions.vertex_count, strips, extent)
+    };
+    let (curtain_vertices, curtain_strips, small) = curtain(2);
+    for user_id in [5, 6, 7] {
+        let (vertices, strips, _) = curtain(user_id);
+        assert_eq!(vertices, curtain_vertices, "mesh {user_id} vertex count");
+        assert_eq!(strips, curtain_strips, "mesh {user_id} strip layout");
+    }
+    // Stored extents, before each node's own transform. All four share their
+    // authored depth and differ modestly in width, so the much larger placed
+    // size of 6 and 7 -- which the museum reports from the converted scene --
+    // comes from the node transforms rather than from different geometry.
+    assert_eq!(
+        [small, curtain(5).2, curtain(6).2, curtain(7).2],
+        [
+            [4_380, 1_712, 6_554],
+            [4_380, 1_718, 6_554],
+            [4_812, 1_214, 6_554],
+            [4_814, 1_214, 6_554],
+        ]
+    );
     assert_eq!(shipped["lights.m3g"].1, (1..=10).collect::<BTreeSet<_>>());
     // `CharacterNodeId`: body 1-12, enemy weapons 22-24, the third-person
     // player attachment 25, and the four target anchors 30-33.
