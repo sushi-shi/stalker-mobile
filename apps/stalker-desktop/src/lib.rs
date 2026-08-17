@@ -370,23 +370,7 @@ impl NativePlay {
     }
 
     fn screen_kind(&self) -> ScreenKind {
-        match self.flow.screen {
-            ChromeScreen::MainMenu(_) => ScreenKind::MainMenu,
-            ChromeScreen::Narrative(_) => ScreenKind::Narrative,
-            ChromeScreen::Playing => ScreenKind::Playing,
-            ChromeScreen::List(_) => ScreenKind::List,
-            ChromeScreen::SoundConfirm => ScreenKind::SoundConfirm,
-            ChromeScreen::Settings(_) => ScreenKind::Settings,
-            // Help/About sit over the menu and keep its music playing.
-            ChromeScreen::Information(_) => ScreenKind::Information,
-            // The inventory and character screens are pause-family: silent,
-            // like the list menu they open from. The exchange screens are
-            // opened from the world and are silent too; the director only
-            // acts on main-menu edges, so they share the kind.
-            ChromeScreen::Inventory(_) | ChromeScreen::Character | ChromeScreen::Exchange(_) => {
-                ScreenKind::List
-            }
-        }
+        self.flow.screen.audio_kind()
     }
 
     /// Whether the engine session advances this frame. The menu freezes the

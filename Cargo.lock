@@ -2887,6 +2887,7 @@ dependencies = [
  "stalker-game-xlat",
  "stalker-linux",
  "stalker-platform",
+ "stalker-present",
  "stalker-scene",
  "toml",
 ]
@@ -2958,6 +2959,7 @@ dependencies = [
  "image",
  "serde",
  "serde_json",
+ "stalker-audio",
  "stalker-content",
  "stalker-engine",
  "stalker-formats",

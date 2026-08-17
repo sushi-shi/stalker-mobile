@@ -25,6 +25,12 @@
 //! acceptance runs (`tests/n70_campaign_oracle.rs`) drive the same live
 //! sessions. The modern production crates must never depend on this crate:
 //! it exists exactly to link both sides at once.
+//!
+//! [`menu_audio`] is the sibling oracle for the half this one cannot see:
+//! the menu track is triggered by a screen activation, so it is decided
+//! host-side rather than by the engine this harness drives.
+
+pub mod menu_audio;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

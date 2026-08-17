@@ -93,23 +93,7 @@ impl ChromeContext {
 
     /// The active screen as the shared audio director names it.
     fn screen_kind(&self) -> ScreenKind {
-        match &self.flow.screen {
-            stalker_present::screens::ChromeScreen::MainMenu(_) => ScreenKind::MainMenu,
-            stalker_present::screens::ChromeScreen::Narrative(_) => ScreenKind::Narrative,
-            stalker_present::screens::ChromeScreen::Playing => ScreenKind::Playing,
-            stalker_present::screens::ChromeScreen::List(_) => ScreenKind::List,
-            stalker_present::screens::ChromeScreen::SoundConfirm => ScreenKind::SoundConfirm,
-            stalker_present::screens::ChromeScreen::Settings(_) => ScreenKind::Settings,
-            // Help/About sit over the menu and keep its music playing.
-            stalker_present::screens::ChromeScreen::Information(_) => ScreenKind::Information,
-            // The inventory and character screens are pause-family:
-            // silent, like the list menu they open from. The exchange
-            // screens are opened from the world and are silent too; the
-            // director only acts on main-menu edges, so they share it.
-            stalker_present::screens::ChromeScreen::Inventory(_)
-            | stalker_present::screens::ChromeScreen::Character
-            | stalker_present::screens::ChromeScreen::Exchange(_) => ScreenKind::List,
-        }
+        self.flow.screen.audio_kind()
     }
 }
 

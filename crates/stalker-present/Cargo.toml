@@ -8,6 +8,7 @@ description = "Shared presentation snapshots and cameras for game and museum"
 glam = "0.30"
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive"] }
+stalker-audio = { path = "../stalker-audio" }
 stalker-content = { path = "../stalker-content" }
 stalker-engine = { path = "../stalker-engine" }
 stalker-formats = { path = "../stalker-formats" }

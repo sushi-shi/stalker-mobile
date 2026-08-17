@@ -29,6 +29,7 @@
 //! (`MainMenuScreen`; no world mode), so it stays host chrome and never
 //! advances the session.
 
+use stalker_audio::director::ScreenKind;
 use stalker_engine::locations::MAP_LOCATION_ORDER;
 use stalker_engine::{GameEvent, GameplayState, InputCommand, PlayMode};
 
@@ -962,6 +963,35 @@ pub enum ChromeScreen {
     /// from `dispatchWorldEntityInteraction`, so the flow follows the
     /// engine's `ShopState` in and out.
     Exchange(ExchangeChrome),
+}
+
+impl ChromeScreen {
+    /// The active screen as the shared audio director names it.
+    ///
+    /// The menu-music edge is a screen-flow decision, so the mapping from
+    /// chrome screen to [`ScreenKind`] belongs beside the flow rather than
+    /// in each host: both the desktop host and the browser host used to
+    /// carry their own copy of this match, and a screen added to one and
+    /// not the other would have silently changed only one host's music.
+    pub fn audio_kind(&self) -> ScreenKind {
+        match self {
+            ChromeScreen::MainMenu(_) => ScreenKind::MainMenu,
+            ChromeScreen::Narrative(_) => ScreenKind::Narrative,
+            ChromeScreen::Playing => ScreenKind::Playing,
+            ChromeScreen::List(_) => ScreenKind::List,
+            ChromeScreen::SoundConfirm => ScreenKind::SoundConfirm,
+            ChromeScreen::Settings(_) => ScreenKind::Settings,
+            // Help/About sit over the menu and keep its music playing.
+            ChromeScreen::Information(_) => ScreenKind::Information,
+            // The inventory and character screens are pause-family: silent,
+            // like the list menu they open from. The exchange screens are
+            // opened from the world and are silent too; the director only
+            // acts on main-menu edges, so they share the kind.
+            ChromeScreen::Inventory(_) | ChromeScreen::Character | ChromeScreen::Exchange(_) => {
+                ScreenKind::List
+            }
+        }
+    }
 }
 
 /// A raw chrome input, host-mapped from keys (arrows/WASD, Enter/5, soft
