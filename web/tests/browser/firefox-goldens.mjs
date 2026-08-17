@@ -344,8 +344,8 @@ async function main() {
         { type: "pointerUp", button: 0 },
       ],
     }] });
-    const flyForward = await webdriver("POST", `${session}/execute/sync`, {
-      script: "const canvas=document.querySelector('[data-level-scene-stage] canvas'),state=JSON.parse(window.__stalkerLevelViewer.camera_state_json()); return {state,locked:document.pointerLockElement===canvas};",
+    const flyState = () => webdriver("POST", `${session}/execute/sync`, {
+      script: "const canvas=document.querySelector('[data-level-scene-stage] canvas'),viewer=window.__stalkerLevelViewer; return {state:JSON.parse(viewer.camera_state_json()),locked:document.pointerLockElement===canvas&&viewer.pointer_captured()};",
       args: [],
     });
     const cosine = Math.cos(flyBefore.state.pitch);
@@ -357,8 +357,29 @@ async function main() {
     const signedMovement = (before, after) => after.position
       .map((value, index) => (value - before.position[index]) * forward[index])
       .reduce((sum, value) => sum + value, 0);
+    // Pointer Lock is only granted from a trusted gesture, so the click that
+    // grants it does exactly one thing and must not also charge the visitor a
+    // step forward; the exhibit asks for that click by name.
+    const flyLocked = await waitFor(async () => {
+      const result = await flyState();
+      return result.locked ? result : false;
+    }, "trusted LMB did not capture the fly pointer");
+    if (signedMovement(flyBefore.state, flyLocked.state) !== 0) {
+      throw new Error(`the pointer-lock click also moved the fly camera: ${JSON.stringify(flyLocked)}`);
+    }
+    // With the lock held, the same click is locomotion.
+    await webdriver("POST", `${session}/actions`, { actions: [{
+      type: "pointer",
+      id: "fly-mouse",
+      parameters: { pointerType: "mouse" },
+      actions: [
+        { type: "pointerDown", button: 0 },
+        { type: "pointerUp", button: 0 },
+      ],
+    }] });
+    const flyForward = await flyState();
     if (!flyForward.locked || signedMovement(flyBefore.state, flyForward.state) <= 0) {
-      throw new Error(`trusted LMB did not capture/move fly camera: ${JSON.stringify(flyForward)}`);
+      throw new Error(`trusted LMB did not move the captured fly camera: ${JSON.stringify(flyForward)}`);
     }
     // The first synthetic move after pointer lock engages reports movement
     // relative to the pre-lock cursor position, so it can carry the wrong sign
@@ -416,11 +437,18 @@ async function main() {
         { type: "keyUp", value: "\uE00C" },
       ],
     }] });
+    // Escape is the browser's own release key, so the page cannot keep the
+    // lock through it -- and must not read the release as a request to leave
+    // fly, which is the mode change the visitor never asked for. It gives the
+    // mouse back and asks for the click again; nothing else moves.
     const flyReleased = await waitFor(async () => webdriver("POST", `${session}/execute/sync`, {
-      script: "const state=JSON.parse(window.__stalkerLevelViewer.camera_state_json()); return document.pointerLockElement===null&&state.mode==='orbit' ? state : null;",
+      script: "const viewer=window.__stalkerLevelViewer,state=JSON.parse(viewer.camera_state_json()); return document.pointerLockElement===null&&!viewer.pointer_captured() ? state : null;",
       args: [],
-    }), "Escape did not release pointer lock and leave fly mode");
-    if (flyReleased.mode !== "orbit") throw new Error("Escape retained fly mode");
+    }), "Escape did not release the pointer lock");
+    if (flyReleased.mode !== "fly") throw new Error("Escape left fly mode as well as releasing the pointer");
+    if (signedMovement(flyBackward, flyReleased) !== 0) {
+      throw new Error(`Escape moved the fly camera: ${JSON.stringify(flyReleased)}`);
+    }
     await webdriver("DELETE", `${session}/actions`).catch(() => {});
     const beforeLevelBuildSwitch = await webdriver("POST", `${session}/execute/sync`, {
       script: "const viewer=window.__stalkerLevelViewer,state=JSON.parse(viewer.camera_state_json()); state.mode='fly'; state.position=state.position.map((value,index)=>value+[0.4,-0.2,0.1][index]); state.yaw+=0.37; viewer.set_camera_state_json(JSON.stringify(state)); const selector=document.querySelector('[data-level-set]'); if(selector.options.length!==2)throw new Error('level build selector is incomplete'); selector.value='set-1'; selector.dispatchEvent(new Event('change',{bubbles:true})); return state;",
