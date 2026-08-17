@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
-"""Report reviewed semantic-member coverage for the canonical Java baseline."""
+"""Report reviewed semantic-member coverage for the canonical Java baseline.
+
+``--summary-only`` is a gate, not a report: `just java-check` runs it beside ten
+real checks. It used to print four ratios and `return 0` regardless of what they
+said -- and one of the four, the class ratio, was `len(coverage)/len(coverage)`,
+a hardcoded 100% that no input could disturb. Coverage could have collapsed to
+12 of 667 fields with `just check` still green. The counts below are what the
+canonical tree is reviewed to, and the gate holds the run to them.
+"""
 
 from __future__ import annotations
 
 import argparse
 import sqlite3
+import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,6 +22,15 @@ from validate_named_java import read_class_mappings
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# The canonical N70 tree's reviewed inventory. Every member of every class is
+# named, so the reviewed and total figures are equal; they are recorded
+# separately anyway, because a run where both numbers fall together is exactly
+# the silent regression a bare "100%" cannot show. Raise these deliberately
+# when the tree grows; never lower one to make a run pass.
+EXPECTED_CLASSES = 35
+EXPECTED_FIELDS = 667
+EXPECTED_METHODS = 402
 
 
 @dataclass(frozen=True)
@@ -124,11 +142,34 @@ def main() -> int:
     fields = sum(entry.fields for entry in coverage)
     reviewed_methods = sum(entry.reviewed_methods for entry in coverage)
     methods = sum(entry.methods for entry in coverage)
+    unreviewed = [
+        entry.semantic_name
+        for entry in coverage
+        if entry.reviewed_fields != entry.fields or entry.reviewed_methods != entry.methods
+    ]
     print(
-        f"Reviewed semantic coverage: {len(coverage)}/{len(coverage)} classes, "
+        f"Reviewed semantic coverage: {len(coverage)} classes, "
         f"{reviewed_fields}/{fields} fields, {reviewed_methods}/{methods} methods "
         "(constructors and class initializers excluded)."
     )
+    if not arguments.summary_only:
+        return 0
+
+    errors = []
+    if unreviewed:
+        errors.append(f"classes with unreviewed members: {sorted(unreviewed)}")
+    for label, found, expected in (
+        ("classes", len(coverage), EXPECTED_CLASSES),
+        ("reviewed fields", reviewed_fields, EXPECTED_FIELDS),
+        ("total fields", fields, EXPECTED_FIELDS),
+        ("reviewed methods", reviewed_methods, EXPECTED_METHODS),
+        ("total methods", methods, EXPECTED_METHODS),
+    ):
+        if found != expected:
+            errors.append(f"{label}: expected {expected}, found {found}")
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        return 1
     return 0
 
 

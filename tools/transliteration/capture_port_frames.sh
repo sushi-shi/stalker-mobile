@@ -90,6 +90,10 @@ for pass in $(seq 1 "$PASSES"); do
       log "FATAL: $stem failed; see $dir/run.log"
       exit 1
     fi
+    # Stamp the route beside the frames it produced, so a partial re-run cannot
+    # date one route's keystrokes by another route's capture. The stamp shares
+    # this directory's fate: deleting the frames deletes the claim.
+    sha256sum "$ROUTE_DIR/$stem.txt" | cut -d' ' -f1 > "$dir/route.sha256"
     log "  $stem: $(find "$dir" -name '*.png' | wc -l) frames"
   done
 done
@@ -97,13 +101,25 @@ done
 row() { printf '%s\t%s\n' "$1" "$2"; }
 {
   echo "# Rust port capture provenance. Regenerate with tools/transliteration/capture_port_frames.sh."
+  echo "# Read by tools/transliteration/compare_java_me_frames.py, which refuses to"
+  echo "# compare frames whose recorded routes or archive no longer match the tree."
   row captured_utc "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   row repo_head "$(git -C "$REPO_ROOT" rev-parse --short HEAD)"
+  row jar "$(basename "$JAR")"
   row jar_sha256 "$(sha256sum "$JAR" | cut -d' ' -f1)"
   row binary_sha256 "$(sha256sum "$BINARY" | cut -d' ' -f1)"
   row renderer cpu
   row passes "$PASSES"
   row routes_captured "${routes[*]}"
+  # The keystrokes this side was actually driven with, read from the stamp each
+  # route's own capture left behind. The emulator manifest records the same
+  # rows; the comparison is only "the same route into both runtimes" if both
+  # hashes still match the route file on disk, and until this side recorded
+  # them nothing on the port half could be checked at all.
+  for stamp in "$OUT_DIR"/pass-1/*/route.sha256; do
+    [ -f "$stamp" ] || continue
+    printf 'route_sha256\t%s\t%s\n' "$(basename "$(dirname "$stamp")")" "$(cat "$stamp")"
+  done
 } > "$OUT_DIR/manifest.tsv"
 
 log "captures written to $OUT_DIR"

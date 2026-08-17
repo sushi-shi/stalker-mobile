@@ -313,11 +313,41 @@ def main() -> int:
     parser.add_argument(
         "--localization", type=Path, default=ROOT / "_reference/localization"
     )
+    parser.add_argument(
+        "--skip-without-catalogs",
+        action="store_true",
+        help="return success when the generated catalogs are absent, saying so "
+        "on stderr; without it a missing catalog is a failure",
+    )
     arguments = parser.parse_args()
 
-    if not arguments.resources.exists() or not arguments.symbols.exists():
-        print("skipping content policies: catalogs are not built")
-        return 0
+    # A gate whose inputs are Git-ignored cannot treat their absence as a pass.
+    # `just java-builds-check` runs this inside `just check`, and returning 0
+    # here silently retired four policy validators -- localisation provenance,
+    # enemy-skin tiers, the language axis and weapon-audio tiers -- on every
+    # machine whose catalogs were not built. `--skip-without-catalogs` keeps the
+    # old behaviour for callers that genuinely want it, but it has to be asked
+    # for, and it says on stderr that nothing was checked.
+    missing = [
+        str(path)
+        for path in (arguments.resources, arguments.symbols)
+        if not path.exists()
+    ]
+    if missing:
+        if arguments.skip_without_catalogs:
+            print(
+                f"NOT CHECKED: content policies need catalogs {missing}; "
+                "run `just catalog` and `just java-symbols`",
+                file=sys.stderr,
+            )
+            return 0
+        print(
+            f"content policy catalogs are missing: {missing}. Build them with "
+            "`just catalog` and `just java-symbols`, or pass "
+            "--skip-without-catalogs to accept an unchecked run.",
+            file=sys.stderr,
+        )
+        return 1
 
     problems: list[str] = []
     problems += validate_localization(

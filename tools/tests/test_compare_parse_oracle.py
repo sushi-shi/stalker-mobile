@@ -123,6 +123,33 @@ class DeclaredScenarios(unittest.TestCase):
                 self.module.emit_candidate = original_candidate
             self.assertTrue(failed)
 
+    def test_absent_lineage_archives_do_not_report_agreement(self) -> None:
+        """The sweep's subject lives in Git-ignored `_originals`.
+
+        Skipping every missing archive and then printing "every lineage
+        representative agrees" let a checkout with no corpus claim full
+        cross-lineage parser coverage after comparing nothing.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            original_root = self.module.ROOT
+            original_argv = sys.argv
+            compared = []
+            original_compare = self.module.compare_one
+            try:
+                self.module.ROOT = Path(directory)
+                self.module.compare_one = lambda *arguments: compared.append(arguments)
+                sys.argv = ["compare_parse_oracle.py", "--lineages"]
+                stderr = io.StringIO()
+                with redirect_stdout(io.StringIO()), redirect_stderr(stderr):
+                    status = self.module.main()
+            finally:
+                self.module.ROOT = original_root
+                self.module.compare_one = original_compare
+                sys.argv = original_argv
+            self.assertEqual(status, 1)
+            self.assertEqual(compared, [])
+            self.assertIn("lineage archives are absent", stderr.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

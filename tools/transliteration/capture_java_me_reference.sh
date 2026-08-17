@@ -244,6 +244,14 @@ run_route() { # run_route <out-dir> <route-stem> [extra emulator flags...]
   rm -rf "$work"
   local shots
   shots="$(find "$dir" -name '*.png' | wc -l)"
+  if [ "$shots" -eq 0 ]; then
+    log "FATAL: $stem exited cleanly but wrote no frames; see $dir/run.log"
+    return 1
+  fi
+  # Stamp the route beside the frames it produced. A partial re-run rewrites the
+  # top-level manifest, and without a per-route stamp it would date every
+  # route's keystrokes by this run -- vouching for captures it never made.
+  sha256sum "$ROUTE_DIR/$stem.txt" | cut -d' ' -f1 > "$dir/route.sha256"
   log "  $stem: $shots frames"
 }
 
@@ -280,12 +288,15 @@ row() { printf '%s\t%s\n' "$1" "$2"; }
   row jvm "$JAVA_VERSION"
   row passes "$PASSES"
   row routes_captured "${routes[*]}"
-  # Every route in the directory, not only the ones this invocation captured: a
-  # partial re-run rewrites this file, and a hash list that shrank would look
-  # like routes had disappeared.
-  for file in "$ROUTE_DIR"/*.txt; do
-    printf 'route_sha256\t%s\t%s\n' "$(basename "$file" .txt)" \
-      "$(sha256sum "$file" | cut -d' ' -f1)"
+  # Every route whose frames are in this root, not only the ones this
+  # invocation captured: a partial re-run rewrites this file, and a hash list
+  # that shrank would look like routes had disappeared. The hash comes from the
+  # stamp each route's own capture left behind, so a partial re-run cannot
+  # vouch for a route it did not run -- which is what hashing the whole route
+  # directory here used to do.
+  for stamp in "$OUT_DIR"/pass-1/*/route.sha256; do
+    [ -f "$stamp" ] || continue
+    printf 'route_sha256\t%s\t%s\n' "$(basename "$(dirname "$stamp")")" "$(cat "$stamp")"
   done
 } > "$OUT_DIR/manifest.tsv"
 

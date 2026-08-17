@@ -23,6 +23,12 @@ candidate-only in ``method-audit.toml``. Production host/representation
 adapters must be reachable, while oracle-only targets must remain unreachable
 so a test fixture cannot silently leak into the shipped path.
 
+Both binary readers parse another program's textual output, so both carry a
+stated floor on what they must extract.  A reader that silently returns less
+does not report an error, it reports "unreachable", and the counts that would
+notice are ratchets whose documented repair is to write the new number down.
+See ``MINIMUM_RELATIVE_RELOCATIONS`` and its neighbours.
+
 This remains a static over-approximation: it proves function-level wiring, not
 that every branch is feasible or that a campaign visits it.  The manifest says
 that plainly rather than presenting closure as live-play coverage.
@@ -54,6 +60,34 @@ FUNCTION_LABEL = re.compile(r"^([0-9a-f]+) <(.*)>:$")
 SYMBOL_REFERENCE = re.compile(r"<(.*)>")
 COMMENT_ADDRESS = re.compile(r"#\s*([0-9a-f]+)\s*<")
 FUNCTION_OFFSET = re.compile(r"[+-]0x[0-9a-f]+$")
+RELOCATION_TYPE = "R_X86_64_RELATIVE"
+
+# Floors on what the binary readers must actually extract.
+#
+# Every quantity below is read out of another program's *textual* output, and
+# both readers are written to skip a line they do not recognise. That is the
+# right behaviour for one odd line and exactly the wrong behaviour for all of
+# them: if `readelf`/`objdump` change their column layout, or the binary is
+# built without the section a reader depends on, the reader returns a smaller
+# graph and every downstream question is asked of that smaller graph. A thinner
+# graph does not answer "is this target reachable?" with an error; it answers
+# "no", and the checks that only look for *leaks* into the production closure
+# (`leaked_oracle_targets`) go quiet. The counts that would notice are ratchets,
+# and a ratchet's documented repair is to record the new number -- so a broken
+# parse could be committed as a permanently lowered baseline.
+#
+# The values are roughly an order of magnitude below what a current debug build
+# of `stalker-linux` produces, so ordinary code churn cannot reach them while an
+# empty or structurally-misread parse cannot avoid them. Measured 2026-08-17:
+# 206,113 relative relocations, 182,892 labelled functions, 215,373 GOT edges
+# resolved through those relocations.
+MINIMUM_RELATIVE_RELOCATIONS = 20_000
+MINIMUM_DISASSEMBLED_FUNCTIONS = 20_000
+MINIMUM_RESOLVED_GOT_EDGES = 50_000
+
+
+class BinaryReadError(RuntimeError):
+    """A binary reader produced too little to be believed."""
 
 
 def raw_signature(body: dict) -> str:
@@ -198,14 +232,34 @@ def relative_relocations(binary: Path) -> dict[int, int]:
         text=True,
     ).stdout
     result: dict[int, int] = {}
+    typed = 0
+    malformed: list[str] = []
     for line in output.splitlines():
         columns = line.split()
-        if len(columns) < 4 or columns[2] != "R_X86_64_RELATIVE":
+        if len(columns) < 3 or columns[2] != RELOCATION_TYPE:
             continue
+        typed += 1
+        # A row whose type column says RELATIVE but whose offset/addend columns
+        # do not parse is format drift, not an oddity to skip: the reader is
+        # looking at the right lines and reading them wrongly.
         try:
             result[int(columns[0], 16)] = int(columns[3], 16)
-        except ValueError:
-            continue
+        except (IndexError, ValueError):
+            if len(malformed) < 5:
+                malformed.append(line.strip())
+    if malformed:
+        raise BinaryReadError(
+            f"readelf -rW {binary}: {typed} {RELOCATION_TYPE} rows, "
+            f"{typed - len(result)} of them unparsable; first: {malformed}"
+        )
+    if len(result) < MINIMUM_RELATIVE_RELOCATIONS:
+        raise BinaryReadError(
+            f"readelf -rW {binary}: read {len(result)} {RELOCATION_TYPE} "
+            f"relocations, expected at least {MINIMUM_RELATIVE_RELOCATIONS}. "
+            "Either the binary has no dynamic relocation section or readelf's "
+            "output format changed; a thinner relocation table silently thins "
+            "the Rust call graph rather than failing."
+        )
     return result
 
 
@@ -243,15 +297,37 @@ def rust_binary_graph(binary: Path) -> dict[str, set[str]]:
         if address:
             address_references.append((current, int(address.group(1), 16)))
     if process.wait() != 0:
-        raise RuntimeError("objdump failed")
+        raise BinaryReadError("objdump failed")
+    if len(address_to_function) < MINIMUM_DISASSEMBLED_FUNCTIONS:
+        raise BinaryReadError(
+            f"objdump -Cd {binary}: labelled {len(address_to_function)} functions, "
+            f"expected at least {MINIMUM_DISASSEMBLED_FUNCTIONS}. Either the "
+            "executable was built without symbols or objdump's label format "
+            "changed; either way the closure below would be computed over a "
+            "graph that is missing most of the program."
+        )
 
     # Cross-crate Rust calls in a PIE executable usually go through a GOT slot.
     # Resolve that slot's ELF relative relocation back to the actual function.
+    resolved = 0
     for caller, referenced_address in address_references:
         target_address = relocations.get(referenced_address)
         target = address_to_function.get(target_address) if target_address else None
         if target:
             graph[caller].add(target)
+            resolved += 1
+    # The direct `<symbol>` edges survive a broken relocation table, so only
+    # this count notices one. It is the whole reason `relative_relocations`
+    # exists: without these edges every cross-crate call disappears and the
+    # closure quietly stops at crate boundaries.
+    if resolved < MINIMUM_RESOLVED_GOT_EDGES:
+        raise BinaryReadError(
+            f"objdump -Cd {binary}: resolved {resolved} GOT call edges through "
+            f"{len(relocations)} relocations, expected at least "
+            f"{MINIMUM_RESOLVED_GOT_EDGES} from {len(address_references)} "
+            "candidate references. Cross-crate Rust calls are not being "
+            "resolved, so the production closure stops at crate boundaries."
+        )
     return graph
 
 
@@ -649,7 +725,11 @@ def main() -> int:
         if shutil.which(command) is None:
             print(f"required reachability tool is missing: {command}", file=sys.stderr)
             return 1
-    return validate()
+    try:
+        return validate()
+    except BinaryReadError as error:
+        print(f"binary reader floor not met: {error}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

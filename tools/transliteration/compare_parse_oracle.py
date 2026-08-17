@@ -155,22 +155,46 @@ def main() -> int:
     if arguments.lineages:
         failures = []
         declared = set(declared_scenarios())
+        # The archives are this sweep's entire subject, and they live in
+        # Git-ignored `_originals`. Skipping an absent one and then printing
+        # "every lineage representative agrees" let a checkout with no corpus
+        # report full cross-lineage coverage after comparing nothing at all, so
+        # a missing archive is a failure rather than a note.
+        missing = [
+            name for name in LINEAGE_ARCHIVES if not (ROOT / "_originals" / name).is_file()
+        ]
+        if missing:
+            print(
+                "lineage archives are absent, so nothing would be swept: "
+                f"{missing}",
+                file=sys.stderr,
+            )
+            return 1
+        expected = len(ARCHIVE_SCENARIOS) * len(LINEAGE_ARCHIVES)
+        compared = 0
         for name in ARCHIVE_SCENARIOS:
             if name not in declared:
                 print(f"{name}: not declared by the retail oracle", file=sys.stderr)
                 return 1
             for archive_name in LINEAGE_ARCHIVES:
                 candidate = ROOT / "_originals" / archive_name
-                if not candidate.exists():
-                    print(f"skipping {archive_name}: not present")
-                    continue
                 if compare_one(name, candidate, arguments.update_ratchet):
                     failures.append(f"{name}@{candidate.stem}")
+                compared += 1
                 print()
         if failures:
             print(f"failed: {', '.join(failures)}", file=sys.stderr)
             return 1
-        print("every lineage representative agrees")
+        if compared != expected:
+            print(
+                f"only {compared} of {expected} scenario/archive pairs were compared",
+                file=sys.stderr,
+            )
+            return 1
+        print(
+            f"every lineage representative agrees over {compared} "
+            f"scenario/archive pairs"
+        )
         return 0
 
     if arguments.all:

@@ -107,3 +107,24 @@ export async function levelCameraState(page: Page) {
     return JSON.parse(viewer.camera_state_json());
   });
 }
+
+/// A numeric DOM attribute, with absence kept distinguishable from zero.
+///
+/// `getAttribute` answers `null` for an attribute that is not there, and
+/// `Number(null)` is `0` -- as is `Number("")`. So a HUD that stopped
+/// publishing a value reads as a HUD publishing a legitimate zero, and every
+/// count this project puts in the DOM (ammo, health, section index) has zero
+/// as a real reachable value. Throwing here makes the two cases different
+/// again, and names the attribute that went missing.
+export async function numericAttribute(
+  page: Page,
+  selector: string,
+  attribute: string,
+): Promise<number> {
+  const raw = await page.locator(selector).getAttribute(attribute);
+  if (raw === null) throw new Error(`${selector} has no ${attribute} attribute`);
+  if (!/^-?\d+(\.\d+)?$/.test(raw.trim())) {
+    throw new Error(`${selector} ${attribute} is ${JSON.stringify(raw)}, not a number`);
+  }
+  return Number(raw);
+}

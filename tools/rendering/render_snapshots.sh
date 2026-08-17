@@ -6,7 +6,14 @@ database="$project_root/_reference/resources.sqlite3"
 output="$project_root/_reference/render-snapshots"
 renderer=(cargo run --quiet -p stalker-render --bin stalker-snapshot --)
 
-cd "$project_root/port"
+# shellcheck source=tools/rendering/checksums.sh
+source "$project_root/tools/rendering/checksums.sh"
+
+# The workspace root. This used to be `$project_root/port`, a directory that no
+# longer exists, so the only regeneration path for the checked snapshots had
+# been failing at its first line while `render-snapshots-check` went on hashing
+# the PNGs it could no longer reproduce.
+cd "$project_root"
 
 "${renderer[@]}" \
   --database "$database" \
@@ -39,4 +46,4 @@ cd "$project_root/port"
   --output "$output/barrel-culling.png"
 
 cd "$output"
-sha256sum --check checksums.sha256
+verify_checksums

@@ -250,13 +250,20 @@ render-snapshots:
 # not been edited, which stays green while the rasteriser is gutted. The
 # corpus test is the half that actually renders and compares pixels.
 render-snapshots-check:
-    cd _reference/render-snapshots && sha256sum -c checksums.sha256
+    just render-snapshots-verify-artifacts
     cargo test -p stalker-render --test catalog_snapshots
 
 # Verify only that the checked artifacts are unmodified. Not a renderer gate;
 # see `render-snapshots-check`.
+#
+# `--strict` and the line count are both load-bearing: plain `sha256sum -c`
+# exits 0 over a mangled line, and it never notices a line that was deleted
+# along with its snapshot.
 render-snapshots-verify-artifacts:
-    cd _reference/render-snapshots && sha256sum -c checksums.sha256
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source tools/rendering/checksums.sh
+    cd _reference/render-snapshots && verify_checksums
 
 # Check Rust formatting, lints, the WASM target, and the Astro application.
 check:

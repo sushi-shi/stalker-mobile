@@ -1,4 +1,12 @@
-import { test, expect, openViewer, openLevel, setPose, levelCameraState } from "./helpers";
+import {
+  test,
+  expect,
+  openViewer,
+  openLevel,
+  setPose,
+  levelCameraState,
+  numericAttribute,
+} from "./helpers";
 import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Page } from "@playwright/test";
@@ -868,10 +876,13 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   savePng(testInfo.outputPath("play-l0-bandit-corpse.png"), banditCorpse.png);
   expect(banditCorpse.differing, "the defeat changed the rendered enemy").toBeGreaterThan(1_000);
   expect(Math.min(...ammoSeen), "firing consumed pistol ammo").toBeLessThan(12);
-  // The HUD reflects the same engine numbers.
+  // The HUD reflects the same engine numbers. `numericAttribute` refuses a
+  // missing `data-ammo` rather than reading it as `Number(null) === 0`: the
+  // player has just been fired dry, so an empty magazine is the expected
+  // engine value and a HUD that published nothing would have agreed with it.
   await expect
     .poll(async () => {
-      const hudAmmo = Number(await page.locator("[data-play-hud]").getAttribute("data-ammo"));
+      const hudAmmo = await numericAttribute(page, "[data-play-hud]", "data-ammo");
       const { gameplay } = await playGameplay(page);
       return hudAmmo === gameplay.player.weapon_ammo_by_slot[0] ? "consistent" : `hud ${hudAmmo}`;
     })

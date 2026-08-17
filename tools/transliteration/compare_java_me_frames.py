@@ -103,6 +103,7 @@ Usage
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import pathlib
@@ -361,6 +362,158 @@ def read_routes(route_dir: pathlib.Path, only: set | None = None) -> tuple:
                 )
             )
     return shots, directives
+
+
+# ---------------------------------------------------------------------------
+# capture provenance
+# ---------------------------------------------------------------------------
+#
+# Both capture scripts write a `manifest.tsv` beside their frames recording what
+# produced them: the archive, the routes, the emulator revision and its patches.
+# Until this check existed nothing read either file, so the whole comparison
+# rested on an assumption its own evidence could already have contradicted --
+# and did. The claim this suite makes is "the same keystrokes into both
+# runtimes"; a capture whose recorded route hash no longer matches the route on
+# disk is not that, however green its labels come out.
+#
+# A recorded provenance nobody verifies is worse than none, because it reads as
+# evidence. So this is fail-closed: a missing or disagreeing manifest stops the
+# run before any frame is compared, rather than being reported as a caveat.
+
+PATCH_DIR = REPO_ROOT / "tools/transliteration/java-me"
+
+
+def sha256_of(path: pathlib.Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def read_manifest(path: pathlib.Path) -> dict:
+    """A capture manifest as ``key -> list of value tuples``.
+
+    Rows are `key<TAB>value` or `key<TAB>name<TAB>value`; comments start with
+    `#`. Repeated keys accumulate, which is how `route_sha256` and
+    `emulator_patch` record one row per file.
+    """
+    rows: dict = {}
+    for line in path.read_text().splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        key, *rest = line.split("\t")
+        if not rest:
+            continue
+        rows.setdefault(key.strip(), []).append(tuple(part.strip() for part in rest))
+    return rows
+
+
+def single(rows: dict, key: str) -> str | None:
+    values = rows.get(key)
+    if not values or len(values[0]) != 1:
+        return None
+    return values[0][0]
+
+
+def check_capture_provenance(
+    roots: dict, jar: pathlib.Path, routes: set, expected_passes: dict
+) -> list:
+    """Verify each capture root's manifest against the repository as it is now."""
+
+    failures: list = []
+    manifests: dict = {}
+    for side, root in roots.items():
+        path = root / "manifest.tsv"
+        if not path.is_file():
+            failures.append(
+                f"{side}: no manifest.tsv under {root}; captures without recorded "
+                "provenance cannot be shown to match these routes -- recapture with "
+                f"tools/transliteration/capture_{'java_me_reference' if side == 'emulator' else 'port_frames'}.sh"
+            )
+            continue
+        manifests[side] = read_manifest(path)
+    if failures:
+        return failures
+
+    # The archive both sides were driven with, and the one being read here.
+    jar_digest = sha256_of(jar) if jar.is_file() else None
+    for side, rows in manifests.items():
+        recorded = single(rows, "jar_sha256")
+        if recorded is None:
+            failures.append(f"{side}: manifest records no jar_sha256")
+        elif jar_digest is not None and recorded != jar_digest:
+            failures.append(
+                f"{side}: captured from archive {recorded[:12]}, comparing against "
+                f"{jar_digest[:12]} ({jar.name})"
+            )
+
+    # The keystrokes. This is the suite's central claim, so both sides must
+    # record it and both must agree with the routes actually being read.
+    for side, rows in manifests.items():
+        recorded = {
+            name: digest for name, digest in rows.get("route_sha256", []) if digest
+        }
+        if not recorded:
+            failures.append(
+                f"{side}: manifest records no route_sha256 rows, so nothing proves "
+                "these frames came from the routes being compared"
+            )
+            continue
+        for route in sorted(routes):
+            source = ROUTE_DIR / f"{route}.txt"
+            if not source.is_file():
+                failures.append(f"{route}: no route file at {source}")
+                continue
+            current = sha256_of(source)
+            if route not in recorded:
+                failures.append(
+                    f"{side}: {route} was never captured (no route_sha256 row)"
+                )
+            elif recorded[route] != current:
+                failures.append(
+                    f"{side}: {route} was captured from route {recorded[route][:12]}, "
+                    f"the route on disk is {current[:12]} -- these frames answer "
+                    "different keystrokes"
+                )
+
+    # The emulator build. A patch added, removed or edited since the capture
+    # changes what the reference runtime does, which is the whole point of the
+    # second opinion.
+    emulator = manifests.get("emulator", {})
+    if single(emulator, "emulator_commit") is None:
+        failures.append("emulator: manifest records no emulator_commit")
+    recorded_patches = {
+        pathlib.PurePosixPath(name).name: digest
+        for name, digest in emulator.get("emulator_patch", [])
+        if digest
+    }
+    current_patches = {path.name: sha256_of(path) for path in sorted(PATCH_DIR.glob("*.patch"))}
+    if recorded_patches != current_patches:
+        added = sorted(set(current_patches) - set(recorded_patches))
+        removed = sorted(set(recorded_patches) - set(current_patches))
+        changed = sorted(
+            name
+            for name in set(recorded_patches) & set(current_patches)
+            if recorded_patches[name] != current_patches[name]
+        )
+        failures.append(
+            "emulator: the captures were made with a different patched emulator; "
+            f"applied since={added}, no longer applied={removed}, edited={changed}"
+        )
+
+    # A manifest claiming more passes than exist would let a single-pass capture
+    # present itself as a stability-checked one.
+    for side, rows in manifests.items():
+        recorded = single(rows, "passes")
+        found = expected_passes.get(side, 0)
+        if recorded is None:
+            failures.append(f"{side}: manifest records no pass count")
+        elif not recorded.isdigit() or int(recorded) != found:
+            failures.append(
+                f"{side}: manifest records {recorded} passes, {found} are on disk"
+            )
+    return failures
 
 
 # ---------------------------------------------------------------------------
@@ -868,6 +1021,29 @@ def main() -> int:
     shots, directives = read_routes(ROUTE_DIR, only)
     if not shots:
         print("no shots in the selected routes", file=sys.stderr)
+        return 2
+
+    # ---------------------------------------------------------- provenance
+    # Before anything is compared, and before `--update-ratchet` can record a
+    # number: do these captures answer the routes and the emulator we have?
+    provenance = check_capture_provenance(
+        {"emulator": emulator_root, "port": port_root},
+        pathlib.Path(options.jar),
+        {shot.route for shot in shots},
+        {
+            "emulator": len(passes_of(emulator_root)),
+            "port": len(passes_of(port_root)),
+        },
+    )
+    if provenance:
+        print("capture provenance does not match this repository:", file=sys.stderr)
+        for failure in provenance:
+            print(f"  {failure}", file=sys.stderr)
+        print(
+            "\nComparing these frames would report label agreement for inputs that no\n"
+            "longer exist. Recapture with `just java-me-frames`.",
+            file=sys.stderr,
+        )
         return 2
 
     background = int(options.background, 16) if options.background else None

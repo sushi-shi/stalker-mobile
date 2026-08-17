@@ -30,6 +30,10 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0,
+  // A `test.only` left in any spec silently narrows the whole browser gate to
+  // one test and still exits 0. `just check` cannot tell that run apart from a
+  // full one, so refuse it outright rather than trusting the diff review.
+  forbidOnly: true,
   reporter: [["list"], ["html", { outputFolder: "_playwright-report", open: "never" }]],
   expect: {
     timeout: 15_000,
@@ -57,7 +61,7 @@ export default defineConfig({
   projects: [
     {
       name: "chromium-webgl2-swiftshader",
-      testMatch: [/(museum\.(visual|ui)|encyclopedia\.visual|archive\.urls)\.spec\.ts/],
+      testMatch: [/(museum\.(visual|ui)|encyclopedia\.visual|archive\.urls|helpers)\.spec\.ts/],
       use: {
         launchOptions: {
           executablePath: chromium,
