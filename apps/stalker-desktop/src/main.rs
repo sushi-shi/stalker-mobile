@@ -218,6 +218,9 @@ struct GpuHost {
     camera: Camera,
     bounds: Bounds,
     animation_duration_ms: Option<f32>,
+    /// Recovered per-primitive clocks of the archival room, shared with the
+    /// museum through `stalker-present`.
+    level_exhibit: stalker_present::driver::GamePresenter,
     animation_playing: bool,
     show_back_faces: bool,
     pressed: std::collections::HashSet<KeyCode>,
@@ -332,7 +335,22 @@ impl HostApp {
             .iter()
             .map(|image| image.as_deref())
             .collect::<Vec<Option<&RgbaImage>>>();
-        let animation_duration_ms = assembled.scene.animation_duration_ms;
+        // The archival inspection host plays a room on the same recovered
+        // clocks the museum does, through the same `GamePresenter` owner: the
+        // authored clip length is not a rate.
+        let base_phase_offsets_ms = assembled
+            .live_primitives
+            .iter()
+            .map(|live| live.as_ref().map_or(0.0, |live| live.phase_offset_ms))
+            .collect();
+        let level_exhibit = stalker_present::driver::GamePresenter::new(
+            assembled.enemy_primitives.clone(),
+            assembled.character_primitives.clone(),
+            base_phase_offsets_ms,
+            &assembled.partitions,
+            assembled.scene.primitives.len(),
+        );
+        let animation_duration_ms = Some(stalker_engine::ENEMY_MOVEMENT_CYCLE_MILLIS as f32);
         let renderer = LevelSceneRenderer::new(
             &device,
             &queue,
@@ -359,6 +377,7 @@ impl HostApp {
             bounds,
             animation_duration_ms,
             animation_playing: animation_duration_ms.is_some(),
+            level_exhibit,
             show_back_faces: true,
             pressed: std::collections::HashSet::new(),
             drag_button: None,
@@ -508,6 +527,13 @@ impl GpuHost {
                 animation_time_ms = animation_time_ms.rem_euclid(duration);
             }
             self.session.set_animation_time(animation_time_ms);
+        }
+        for pose in self.level_exhibit.archival_poses(
+            self.session.animation_time_milliseconds(),
+            stalker_engine::ENEMY_MOVEMENT_CYCLE_MILLIS,
+        ) {
+            self.renderer
+                .set_live_phase_offset_ms(pose.primitive_index, pose.phase_offset_ms);
         }
         if self.camera.mode == CameraMode::Fly && delta > 0.0 {
             let forward = self.camera.forward();

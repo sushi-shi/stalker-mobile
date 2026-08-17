@@ -78,6 +78,70 @@ impl GamePresenter {
             .position(|&index| index == section_index)
     }
 
+    /// The per-primitive dynamic state of an *archival* level exhibit at
+    /// `world_time_ms`: no combat is simulated, so every enemy sits in the
+    /// state `initializeEnemyRuntime` leaves it in and every type-4 character
+    /// holds its record frame.
+    ///
+    /// This exists because a museum room otherwise plays each source clip
+    /// straight through on one clock, which is nothing the game ever does:
+    /// `pers.m3g` is a 2,800 ms authored file whose enemies only ever traverse
+    /// one 200 ms stance window, ramped across
+    /// [`stalker_engine::ENEMY_MOVEMENT_CYCLE_MILLIS`], and whose interactive
+    /// characters never advance at all.
+    ///
+    /// The stance and cycle clocks are the same owners the live game and the
+    /// standalone character exhibit read
+    /// ([`crate::stance_cycle_pose_time_ms`]); nothing is re-derived here.
+    /// `translation` is always `None` -- archival placements are the recovered
+    /// spawn positions, and no primitive is hidden, because the spawn-connection
+    /// gating that hides one is live combat state.
+    pub fn archival_poses(&self, world_time_ms: f32, cycle_millis: i32) -> Vec<LivePose> {
+        let elapsed = if cycle_millis > 0 {
+            (world_time_ms as i32).rem_euclid(cycle_millis)
+        } else {
+            0
+        };
+        let pose_time_ms = crate::stance_cycle_pose_time_ms(
+            stalker_engine::ENEMY_SPAWN_STANCE,
+            elapsed,
+            cycle_millis,
+        );
+        let count = self
+            .enemy_primitives
+            .len()
+            .max(self.character_primitives.len());
+        (0..count)
+            .filter_map(|index| {
+                let enemy = self.enemy_primitives.get(index).copied().flatten();
+                let character = self
+                    .character_primitives
+                    .get(index)
+                    .copied()
+                    .unwrap_or(false);
+                if enemy.is_none() && !character {
+                    return None;
+                }
+                // Source time is world time plus phase, so the phase pins the
+                // clip to the recovered frame while the exhibit clock runs.
+                let target_ms = if enemy.is_some() {
+                    pose_time_ms
+                } else {
+                    self.base_phase_offsets_ms
+                        .get(index)
+                        .copied()
+                        .unwrap_or(0.0)
+                };
+                Some(LivePose {
+                    primitive_index: index,
+                    translation: None,
+                    phase_offset_ms: target_ms - world_time_ms,
+                    hidden: false,
+                })
+            })
+            .collect()
+    }
+
     /// The per-primitive dynamic state of one extracted frame, covering
     /// exactly the enemy and type-4 character primitives.
     pub fn frame_poses(&self, frame: &GameFrame) -> Vec<LivePose> {
@@ -239,5 +303,76 @@ mod tests {
         ));
         assert!(gated[1].hidden);
         assert!(!gated[2].hidden);
+    }
+
+    /// An archival room plays its recovered clocks, not the authored clip.
+    ///
+    /// The failure this pins is the museum advancing `pers.m3g` straight
+    /// through its 2,800 ms file: enemies must stay inside the spawn stance's
+    /// 200 ms window and interactive characters must not move at all.
+    #[test]
+    fn archival_poses_hold_the_recovered_clocks_rather_than_the_clip() {
+        let presenter = GamePresenter::new(
+            vec![None, Some(0), Some(0), None],
+            vec![true, false, false, false],
+            vec![250.0, 0.0, 0.0, 0.0],
+            &partitions(),
+            4,
+        );
+        let cycle = stalker_engine::ENEMY_MOVEMENT_CYCLE_MILLIS;
+        let (window_start, window_end) =
+            crate::stance_animation_window(stalker_engine::ENEMY_SPAWN_STANCE);
+
+        let mut seen = Vec::new();
+        for step in 0..40 {
+            let world_time_ms = step as f32 * 137.0;
+            let poses = presenter.archival_poses(world_time_ms, cycle);
+            // Only the enemy and character primitives are posed; plain
+            // scenery keeps whatever assembly gave it.
+            assert_eq!(poses.len(), 3);
+            assert!(poses.iter().all(|pose| !pose.hidden));
+            assert!(poses.iter().all(|pose| pose.translation.is_none()));
+
+            // The type-4 character never advances: source time is pinned to
+            // its record frame however far the world clock has run.
+            assert_eq!(poses[0].primitive_index, 0);
+            assert!((poses[0].phase_offset_ms + world_time_ms - 250.0).abs() < 1e-3);
+
+            for pose in &poses[1..] {
+                let source_ms = pose.phase_offset_ms + world_time_ms;
+                assert!(
+                    (window_start as f32..=window_end as f32).contains(&source_ms),
+                    "{world_time_ms} ms put an enemy at clip {source_ms}, \
+                     outside the recovered {window_start}..{window_end} window"
+                );
+                seen.push(source_ms);
+            }
+        }
+        // Non-vacuity: the enemy pose really moves inside its window rather
+        // than sitting at one frame, so a stuck clock would fail too.
+        let lowest = seen.iter().copied().fold(f32::INFINITY, f32::min);
+        let highest = seen.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!(highest > lowest, "the archival enemy pose never moves");
+
+        // And the window is a slice, not the file: the 2,800 ms clip is 14x
+        // the span these poses ever visit.
+        assert!(highest - lowest <= (window_end - window_start) as f32);
+    }
+
+    /// The archival enemy clock is the same owner the live game reads, so the
+    /// two cannot drift.
+    #[test]
+    fn archival_enemy_poses_agree_with_the_stance_cycle_owner() {
+        let presenter = GamePresenter::new(vec![Some(0)], vec![false], vec![0.0], &partitions(), 1);
+        let cycle = stalker_engine::ENEMY_MOVEMENT_CYCLE_MILLIS;
+        for world_time_ms in [0.0_f32, 125.0, 999.0, 1_999.0, 2_500.0, 5_100.0] {
+            let expected = crate::stance_cycle_pose_time_ms(
+                stalker_engine::ENEMY_SPAWN_STANCE,
+                (world_time_ms as i32).rem_euclid(cycle),
+                cycle,
+            );
+            let pose = presenter.archival_poses(world_time_ms, cycle)[0];
+            assert!((pose.phase_offset_ms + world_time_ms - expected).abs() < 1e-3);
+        }
     }
 }

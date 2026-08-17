@@ -31,6 +31,12 @@ use std::collections::BTreeMap;
 
 /// `World.enemyMovementCycleMillis` outside the ending cutscene.
 pub const ENEMY_MOVEMENT_CYCLE_MILLIS: i32 = 2000;
+/// The `EnemyStance` every spawn starts in: `initializeEnemyRuntime` writes
+/// `enemyMovementDirection[enemyIndex] = 2` for every enemy in the section, and
+/// its movement cycle starts a full cycle from `simulationTimeMillis`. An
+/// archival exhibit that shows a room without simulating combat is showing
+/// exactly this state.
+pub const ENEMY_SPAWN_STANCE: i8 = 2;
 /// `GameState.weaponSwitchDurationMillis` / `weaponReloadDurationMillis`.
 pub const WEAPON_TRANSITION_DURATION_MILLIS: i32 = 1000;
 /// `setTimedWorldMode(DEATH, 3000)`.
@@ -2254,7 +2260,7 @@ impl GameplayState {
             aimed,
             visible: vec![false; count.max(10)],
             inside_aim: vec![false; count.max(10)],
-            direction: vec![2; count.max(10)],
+            direction: vec![ENEMY_SPAWN_STANCE; count.max(10)],
             cycle_ends_at_millis: vec![
                 self.simulation_time_millis as i32 + movement_cycle_millis;
                 count.max(10)

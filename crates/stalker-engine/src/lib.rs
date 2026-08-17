@@ -21,7 +21,7 @@ pub use gameplay::{
     is_map_location_available, AimState, ConnectionState, EncounterState, EndingState,
     GameplayState, InteractiveState, PlayMode, PlayerCombat, ShopScreen, ShopState,
     TransitionState, TravelState, DEATH_MODE_MILLIS, ENDING_MODE_MILLIS,
-    ENEMY_MOVEMENT_CYCLE_MILLIS, MAX_SECTIONS,
+    ENEMY_MOVEMENT_CYCLE_MILLIS, ENEMY_SPAWN_STANCE, MAX_SECTIONS,
 };
 pub use level::LevelWorld;
 pub use random::JavaRandom;

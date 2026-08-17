@@ -26,6 +26,7 @@ use stalker_gpu::{
     active_lights, scoped_background_color, scoped_primitive_visible_at, CameraUniform, CameraView,
     Draw, FrameScope, GpuModel, MaterialUniform, RenderScope, SectionLightCameras,
 };
+use stalker_present::driver::GamePresenter;
 use stalker_present::{
     fly_pointer_direction, level_inspection_runtime, locality_fly_radius, up_axis_vector, Camera,
     CameraMode, FLY_KEYBOARD_RADII_PER_SECOND, FLY_POINTER_CLICK_RADII,
@@ -367,7 +368,21 @@ struct App {
     /// Recovered character composition: present when this viewer shows
     /// `pers.m3g` as an enemy group rather than as the raw file.
     character: Option<CharacterExhibit>,
+    /// Recovered per-primitive clocks of an archival level room: present when
+    /// this viewer shows an assembled level without a live game. Without it
+    /// every `pers.m3g` seed in the room plays its whole 2,800 ms authored clip
+    /// on the exhibit clock, which is not something the game ever does.
+    level_exhibit: Option<GamePresenter>,
+    /// Museum-only playback rate: how much exhibit time one second of wall
+    /// clock advances. `1.0` is the recovered rate and the default; smaller
+    /// values slow an animation down for inspection. This scales only the
+    /// wall-clock-to-exhibit-clock conversion -- every recovered window, cycle,
+    /// and pose value downstream stays in recovered milliseconds.
+    playback_speed: f32,
 }
+
+/// The default and faithful playback rate.
+const RECOVERED_PLAYBACK_SPEED: f32 = 1.0;
 
 type AssembledLevelScene = (
     stalker_scene::Scene,
@@ -376,6 +391,7 @@ type AssembledLevelScene = (
     Vec<bool>,
     LevelPartitions,
     InspectionRuntime,
+    GamePresenter,
 );
 
 fn canvas_surface_size(canvas: &HtmlCanvasElement, maximum_extent: u32) -> (u32, u32) {
@@ -400,6 +416,7 @@ impl App {
         inspection_state: Option<InspectionState>,
         game: Option<GameDriver>,
         character_archetype: Option<i8>,
+        level_exhibit: Option<GamePresenter>,
     ) -> Result<Self, JsValue> {
         let character = character_archetype
             .map(|archetype| CharacterExhibit::new(&scene, archetype))
@@ -674,12 +691,27 @@ impl App {
             fly_pointer_buttons: 0,
             last_pointer: Vec2::ZERO,
             last_frame_ms: 0.0,
-            // The character exhibit's timeline is the recovered movement
-            // cycle, not the authored clip: the pose it samples never leaves
-            // one 200 ms stance window.
-            animation_duration_ms: match &character {
-                Some(exhibit) => Some(exhibit.cycle_millis as f32),
-                None => scene.animation_duration_ms,
+            // An exhibit's timeline is the clock the *recovered runtime* runs,
+            // never the authored clip length.
+            //
+            // The character exhibit's is the movement cycle: the pose it
+            // samples never leaves one 200 ms stance window of a 2,800 ms file.
+            //
+            // A level room's is the same movement cycle, for the same reason
+            // plus two more: its `sfire1.png` sprite sheets and `Fire1_00`
+            // pattern cycles both loop in 1,000 ms, which divides it exactly,
+            // so neither is cut mid-loop. (The one animated light per section
+            // runs on `simulationTimeMillis & 1000`, a bit mask that is not
+            // periodic in any short window and cannot be accommodated by any
+            // choice here.)
+            animation_duration_ms: match (&character, &level_exhibit) {
+                (Some(exhibit), _) => Some(exhibit.cycle_millis as f32),
+                // A room with nothing animated keeps no timeline at all, so
+                // the page does not offer a scrubber over a still scene.
+                (None, Some(_)) => scene
+                    .animation_duration_ms
+                    .map(|_| ENEMY_MOVEMENT_CYCLE_MILLIS as f32),
+                (None, None) => scene.animation_duration_ms,
             },
             standalone_animation_time_ms: 0.0,
             animation_playing: character.is_some() || scene.animation_duration_ms.is_some(),
@@ -696,6 +728,8 @@ impl App {
             overlay,
             fixed_surface,
             character,
+            level_exhibit,
+            playback_speed: RECOVERED_PLAYBACK_SPEED,
         })
     }
 
@@ -776,6 +810,28 @@ impl App {
         }
     }
 
+    /// Repins each live level primitive to the frame the recovered runtime
+    /// holds it at, through the shared [`GamePresenter`]. A live game does this
+    /// from real gameplay state instead, so it is skipped there.
+    fn apply_archival_level_poses(&mut self) {
+        if self.game.is_some() {
+            return;
+        }
+        let Some(exhibit) = self.level_exhibit.as_ref() else {
+            return;
+        };
+        let world_time_ms = self.animation_clock_ms();
+        for pose in exhibit.archival_poses(world_time_ms, ENEMY_MOVEMENT_CYCLE_MILLIS) {
+            if let Some(live) = self
+                .live_primitives
+                .get_mut(pose.primitive_index)
+                .and_then(Option::as_mut)
+            {
+                live.phase_offset_ms = pose.phase_offset_ms;
+            }
+        }
+    }
+
     fn set_animation_time_ms(&mut self, time_ms: f32) {
         if self.game.is_some() {
             return;
@@ -821,7 +877,12 @@ impl App {
         };
         self.last_frame_ms = timestamp_ms;
         if self.animation_playing && delta > 0.0 {
-            let mut animation_time_ms = self.animation_clock_ms() + delta * 1_000.0;
+            // `playback_speed` is a museum viewing control and scales exactly
+            // one thing: how much exhibit time a second of wall clock buys.
+            // The clock it produces, and therefore every window, cycle, and
+            // pose derived from it, stays in recovered milliseconds.
+            let mut animation_time_ms =
+                self.animation_clock_ms() + delta * 1_000.0 * self.playback_speed;
             if let Some(duration) = self
                 .animation_duration_ms
                 .filter(|duration| *duration > 0.0)
@@ -830,6 +891,7 @@ impl App {
             }
             self.set_animation_time_ms(animation_time_ms);
         }
+        self.apply_archival_level_poses();
         if self.camera.mode == CameraMode::Fly && delta > 0.0 {
             let forward = self.camera.forward();
             let right = forward.cross(self.camera.up).normalize_or_zero();
@@ -1509,6 +1571,26 @@ impl Viewer {
         app.set_animation_time_ms(normalized);
     }
 
+    /// Museum-only inspection aid: how much exhibit time one second of wall
+    /// clock advances. `1.0` is the recovered rate and the default; `0.5` and
+    /// `0.25` let a recovered animation be watched frame by frame.
+    ///
+    /// This is a *viewing* control. It scales nothing but the wall-clock to
+    /// exhibit-clock conversion, so the timeline this viewer reports, the
+    /// stance windows, the movement cycle, and the clip times the renderer
+    /// samples all remain in recovered milliseconds. Non-finite and
+    /// non-positive values are refused so playback cannot stall or reverse
+    /// through this control -- pausing is `set_animation_playing(false)`.
+    pub fn set_playback_speed(&self, speed: f32) {
+        if speed.is_finite() && speed > 0.0 {
+            self.app.borrow_mut().playback_speed = speed;
+        }
+    }
+
+    pub fn playback_speed(&self) -> f32 {
+        self.app.borrow().playback_speed
+    }
+
     pub fn animation_duration_ms(&self) -> f32 {
         self.app.borrow().animation_duration_ms.unwrap_or(0.0)
     }
@@ -1808,6 +1890,18 @@ fn assemble_level_scene(
     for image in assembled.texture_images {
         texture_images.push(&image.unwrap_or(JsValue::UNDEFINED));
     }
+    let base_phase_offsets_ms = assembled
+        .live_primitives
+        .iter()
+        .map(|live| live.as_ref().map_or(0.0, |live| live.phase_offset_ms))
+        .collect();
+    let presenter = GamePresenter::new(
+        assembled.enemy_primitives,
+        assembled.character_primitives,
+        base_phase_offsets_ms,
+        &assembled.partitions,
+        assembled.scene.primitives.len(),
+    );
     Ok((
         assembled.scene,
         texture_images,
@@ -1815,6 +1909,7 @@ fn assemble_level_scene(
         assembled.sky_primitives,
         assembled.partitions,
         inspection_runtime,
+        presenter,
     ))
 }
 
@@ -1843,6 +1938,7 @@ pub async fn start_z1_viewer(
         None,
         None,
         None,
+        None,
     )
     .await
 }
@@ -1861,6 +1957,7 @@ pub async fn start_m3g_viewer(
         texture_images,
         Vec::new(),
         Vec::new(),
+        None,
         None,
         None,
         None,
@@ -1897,6 +1994,7 @@ pub async fn start_character_viewer(
         None,
         None,
         Some(archetype),
+        None,
     )
     .await
 }
@@ -1915,6 +2013,7 @@ pub async fn start_scene_viewer_json(
         texture_images,
         Vec::new(),
         Vec::new(),
+        None,
         None,
         None,
         None,
@@ -2020,6 +2119,7 @@ pub async fn start_level_scene_viewer_json(
         sky_primitives,
         level_partitions,
         inspection_runtime,
+        level_exhibit,
     ) = assemble_level_scene(&manifest, section_index, &assets, &sprite_textures)?;
     start_scene_viewer(
         canvas,
@@ -2031,6 +2131,7 @@ pub async fn start_level_scene_viewer_json(
         Some(InspectionState(inspection_runtime)),
         None,
         None,
+        Some(level_exhibit),
     )
     .await
 }
@@ -2046,6 +2147,7 @@ async fn start_scene_viewer(
     inspection_state: Option<InspectionState>,
     game: Option<GameDriver>,
     character_archetype: Option<i8>,
+    level_exhibit: Option<GamePresenter>,
 ) -> Result<Viewer, JsValue> {
     std::panic::set_hook(Box::new(|panic| {
         console_error_panic_hook::hook(panic);
@@ -2072,6 +2174,7 @@ async fn start_scene_viewer(
             inspection_state,
             game,
             character_archetype,
+            level_exhibit,
         )
         .await?,
     ));
