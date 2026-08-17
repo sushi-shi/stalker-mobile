@@ -614,22 +614,93 @@ async function main() {
       throw new Error(`Escape moved the fly camera: ${JSON.stringify(flyReleased)}`);
     }
     await webdriver("DELETE", `${session}/actions`).catch(() => {});
+    // The level build lens is an in-page selection over resident builds, not a
+    // navigation. Two independent facts prove that, and both of them are
+    // destroyed by a page load whatever the URL ends up saying: the viewer
+    // object survives, and the loading node this page removed once stays
+    // removed. Asserting only that the camera came back would pass just as
+    // well against the old reload-and-restore-from-sessionStorage path, which
+    // is exactly the vacuous gate this replaces.
     const beforeLevelBuildSwitch = await webdriver("POST", `${session}/execute/sync`, {
-      script: "const viewer=window.__stalkerLevelViewer,state=JSON.parse(viewer.camera_state_json()); state.mode='fly'; state.position=state.position.map((value,index)=>value+[0.4,-0.2,0.1][index]); state.yaw+=0.37; viewer.set_camera_state_json(JSON.stringify(state)); const selector=document.querySelector('[data-level-set]'); if(selector.options.length!==2)throw new Error('level build selector is incomplete'); selector.value='set-1'; selector.dispatchEvent(new Event('change',{bubbles:true})); return state;",
+      script: "const viewer=window.__stalkerLevelViewer,state=JSON.parse(viewer.camera_state_json()); state.mode='fly'; state.position=state.position.map((value,index)=>value+[0.4,-0.2,0.1][index]); state.yaw+=0.37; viewer.set_camera_state_json(JSON.stringify(state)); const selector=document.querySelector('[data-level-set]'); if(selector.options.length!==2)throw new Error('level build selector is incomplete'); if(viewer.level_build_count()!==2)throw new Error(`viewer holds ${viewer.level_build_count()} builds resident, expected 2`); if(viewer.level_build()!=='set-0')throw new Error(`viewer opened on ${viewer.level_build()}`); if(document.querySelector('[data-level-loading]'))throw new Error('the exhibit is still loading'); window.__stalkerLevelViewerIdentity=viewer; window.__stalkerLevelPageToken=Math.random(); state.token=window.__stalkerLevelPageToken; selector.value='set-1'; selector.dispatchEvent(new Event('change',{bubbles:true})); return state;",
       args: [],
     });
     const afterLevelBuildSwitch = await waitFor(async () => webdriver("POST", `${session}/execute/sync`, {
-      script: "const stage=document.querySelector('[data-level-scene-stage]'),viewer=window.__stalkerLevelViewer; if(new URL(location.href).searchParams.get('objects')!=='set-1'||stage?.dataset.viewerReady!=='true'||!viewer)return null; return JSON.parse(viewer.camera_state_json());",
+      script: "const stage=document.querySelector('[data-level-scene-stage]'),viewer=window.__stalkerLevelViewer; if(new URL(location.href).searchParams.get('objects')!=='set-1'||stage?.dataset.viewerReady!=='true'||!viewer)return null; const state=JSON.parse(viewer.camera_state_json()); state.same=viewer===window.__stalkerLevelViewerIdentity; state.token=window.__stalkerLevelPageToken; state.loading=Boolean(document.querySelector('[data-level-loading]')); state.build=viewer.level_build(); state.selector=document.querySelector('[data-level-set]').value; state.lens=new URL(location.href).searchParams.get('build'); return state;",
       args: [],
-    }), "level build switch did not restore the camera", 60_000);
+    }), "level build switch did not select the second resident build", 60_000);
+    if (!afterLevelBuildSwitch.same || afterLevelBuildSwitch.token !== beforeLevelBuildSwitch.token) {
+      throw new Error("the level build switch reloaded the page instead of selecting a resident build");
+    }
+    if (afterLevelBuildSwitch.loading) {
+      throw new Error("the level build switch re-entered the loading state, so it was not resident");
+    }
+    if (afterLevelBuildSwitch.build !== "set-1" || afterLevelBuildSwitch.selector !== "set-1") {
+      throw new Error(`the viewer and its selector disagree on the build: ${JSON.stringify(afterLevelBuildSwitch)}`);
+    }
+    // An explicit payload choice outranks the archive lens, so the lens is
+    // dropped from the URL rather than left contradicting `?objects=`.
+    if (afterLevelBuildSwitch.lens !== null) {
+      throw new Error(`the explicit build choice left a stale archive lens: ${afterLevelBuildSwitch.lens}`);
+    }
     if (
       afterLevelBuildSwitch.mode !== "fly"
       || !afterLevelBuildSwitch.position.every((value, index) => Math.abs(value - beforeLevelBuildSwitch.position[index]) < 1e-5)
       || Math.abs(afterLevelBuildSwitch.yaw - beforeLevelBuildSwitch.yaw) >= 1e-5
       || Math.abs(afterLevelBuildSwitch.pitch - beforeLevelBuildSwitch.pitch) >= 1e-5
     ) throw new Error(`level build switch changed the camera: ${JSON.stringify(afterLevelBuildSwitch)}`);
+    // The URL still describes the view, so Back is the visitor's undo for the
+    // comparison they just made -- and it must move the lens without reloading
+    // either.
+    await webdriver("POST", `${session}/execute/sync`, { script: "history.back();", args: [] });
+    const afterLevelBuildBack = await waitFor(async () => webdriver("POST", `${session}/execute/sync`, {
+      script: "const viewer=window.__stalkerLevelViewer; if(!viewer||viewer.level_build()!=='set-0')return null; return {same:viewer===window.__stalkerLevelViewerIdentity,token:window.__stalkerLevelPageToken,objects:new URL(location.href).searchParams.get('objects'),selector:document.querySelector('[data-level-set]').value,camera:JSON.parse(viewer.camera_state_json())};",
+      args: [],
+    }), "Back did not return the level exhibit to the previous build", 30_000);
+    if (!afterLevelBuildBack.same || afterLevelBuildBack.token !== beforeLevelBuildSwitch.token) {
+      throw new Error("Back reloaded the level exhibit instead of reselecting a resident build");
+    }
+    if (afterLevelBuildBack.selector !== "set-0") {
+      throw new Error(`Back left the selector on ${afterLevelBuildBack.selector}`);
+    }
+    if (
+      !afterLevelBuildBack.camera.position.every((value, index) => Math.abs(value - beforeLevelBuildSwitch.position[index]) < 1e-5)
+      || Math.abs(afterLevelBuildBack.camera.yaw - beforeLevelBuildSwitch.yaw) >= 1e-5
+    ) throw new Error(`Back moved the camera: ${JSON.stringify(afterLevelBuildBack)}`);
+    // The archive lens above the exhibit resolves to the same resident sets, so
+    // picking a phone that ships this payload is the same selection rather than
+    // a second boot. It settles before reading back, because
+    // `window.location.href = …` is asynchronous: a handler that dispatched the
+    // event and *then* navigated would still look correct to a synchronous read
+    // taken immediately after the dispatch, so waiting a beat is what makes
+    // this assert on the navigation's absence rather than on the microsecond
+    // before it starts.
+    const afterArchiveLens = await webdriver("POST", `${session}/execute/async`, {
+      script: "const done=arguments[arguments.length-1]; const build=document.querySelector('[data-museum-build]'); const set1=JSON.parse(document.querySelector('[data-level-exhibit]').dataset.placementSets).find((set)=>set.id==='set-1'); const archive=set1.archives[0]; build.value=archive; build.dispatchEvent(new Event('change',{bubbles:true})); setTimeout(()=>{const viewer=window.__stalkerLevelViewer; const url=new URL(location.href); done({archive,same:Boolean(viewer)&&viewer===window.__stalkerLevelViewerIdentity,token:window.__stalkerLevelPageToken,build:viewer?viewer.level_build():null,lens:url.searchParams.get('build'),objects:url.searchParams.get('objects')});},1500);",
+      args: [],
+    }).catch((error) => {
+      // The driver reports a mid-script navigation as an unloaded document.
+      // That is precisely the failure this gate exists to name.
+      if (/unloaded|no such window|stale/i.test(error.message)) {
+        throw new Error("the archive lens navigated the page instead of selecting a resident build");
+      }
+      throw error;
+    });
+    if (
+      !afterArchiveLens.same
+      || afterArchiveLens.token !== beforeLevelBuildSwitch.token
+      || afterArchiveLens.build !== "set-1"
+      || afterArchiveLens.lens !== afterArchiveLens.archive
+      || afterArchiveLens.objects !== null
+    ) throw new Error(`the archive lens did not select a resident build in place: ${JSON.stringify(afterArchiveLens)}`);
+    // Leave the exhibit on set-1 with `?objects=`, which is the state the room
+    // assertions below were written against.
+    await webdriver("POST", `${session}/execute/sync`, {
+      script: "const selector=document.querySelector('[data-level-set]'); selector.value='set-0'; selector.dispatchEvent(new Event('change',{bubbles:true})); selector.value='set-1'; selector.dispatchEvent(new Event('change',{bubbles:true}));",
+      args: [],
+    });
     const initialRoom = await webdriver("POST", `${session}/execute/sync`, {
-      script: "const viewer=window.__stalkerLevelViewer,selector=document.querySelector('[data-level-section]'),route=document.querySelector('[data-level-room-links] button'); const state={count:viewer.level_section_count(),section:viewer.level_section(),viewpoints0:viewer.level_viewpoint_count(0),viewpoints1:viewer.level_viewpoint_count(1),options:selector.querySelectorAll('option').length,routes:document.querySelectorAll('[data-level-room-links] button').length,label:route?.textContent}; window.__stalkerLevelViewerIdentity=viewer; viewer.set_show_back_faces(false); route.click(); return state;",
+      script: "const viewer=window.__stalkerLevelViewer,selector=document.querySelector('[data-level-section]'),route=document.querySelector('[data-level-room-links] button'); const state={count:viewer.level_section_count(),section:viewer.level_section(),viewpoints0:viewer.level_viewpoint_count(0),viewpoints1:viewer.level_viewpoint_count(1),options:selector.querySelectorAll('option').length,routes:document.querySelectorAll('[data-level-room-links] button').length,label:route?.textContent}; viewer.set_show_back_faces(false); route.click(); return state;",
       args: [],
     });
     if (

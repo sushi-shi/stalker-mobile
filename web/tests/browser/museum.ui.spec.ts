@@ -204,27 +204,54 @@ test("level starts at the recovered player pose in fly mode", async ({ page, bro
   await expect(stage).toHaveAttribute("data-active-level-viewpoint", String(recovered.viewpoint));
 });
 
-test("changing the exact level build preserves the fly camera", async ({ page, browserErrors: _browserErrors }) => {
+test("changing the exact level build selects a resident build without reloading", async ({ page, browserErrors: _browserErrors }) => {
   const { stage } = await openLevel(page, twoRoomLevel);
   const selector = stage.locator("[data-level-set]");
   await expect(selector.locator("option")).toHaveCount(2);
+  // Every build of this level is resident before the visitor touches anything,
+  // which is what lets the switch be a selection at all.
+  expect(await page.evaluate(() => (window as any).__stalkerLevelViewer.level_build_count())).toBe(2);
   const before = await page.evaluate(() => {
     const viewer = (window as any).__stalkerLevelViewer;
     const state = JSON.parse(viewer.camera_state_json());
     state.position = state.position.map((value: number, index: number) => value + [0.4, -0.2, 0.1][index]);
     state.yaw += 0.37;
     viewer.set_camera_state_json(JSON.stringify(state));
-    return state;
+    // Stamped on the page, not on the viewer: a reload destroys both, and two
+    // independent witnesses are what stop this from passing against the old
+    // navigate-and-restore-the-camera behaviour.
+    (window as any).__stalkerLevelViewerIdentity = viewer;
+    (window as any).__stalkerLevelPageToken = Math.random();
+    return { ...state, token: (window as any).__stalkerLevelPageToken };
   });
   await selector.selectOption("set-1");
   await page.waitForURL(/objects=set-1/);
-  await expect(page.locator("[data-level-scene-stage]")).toHaveAttribute("data-viewer-ready", "true", { timeout: 60_000 });
-  const after = await levelCameraState(page);
+  const after = await page.evaluate(() => {
+    const viewer = (window as any).__stalkerLevelViewer;
+    return {
+      ...JSON.parse(viewer.camera_state_json()),
+      same: viewer === (window as any).__stalkerLevelViewerIdentity,
+      token: (window as any).__stalkerLevelPageToken,
+      build: viewer.level_build(),
+      loading: Boolean(document.querySelector("[data-level-loading]")),
+    };
+  });
+  expect(after.same).toBe(true);
+  expect(after.token).toBe(before.token);
+  expect(after.loading).toBe(false);
+  expect(after.build).toBe("set-1");
   expect(after.mode).toBe("fly");
   after.position.forEach((value: number, index: number) =>
     expect(value).toBeCloseTo(before.position[index], 5));
   expect(after.yaw).toBeCloseTo(before.yaw, 5);
   expect(after.pitch).toBeCloseTo(before.pitch, 5);
+  // The URL still describes the view, so Back is the visitor's undo.
+  await page.goBack();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__stalkerLevelViewer.level_build()))
+    .toBe("set-0");
+  expect(await page.evaluate(() => (window as any).__stalkerLevelPageToken)).toBe(before.token);
+  await expect(selector).toHaveValue("set-0");
 });
 
 test("two-sided depth inspection is the default for every source format", async ({ page, browserErrors: _browserErrors }) => {

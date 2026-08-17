@@ -144,12 +144,98 @@ pub struct LevelSectionPartition {
     pub background_color: u32,
 }
 
+/// One resident *build* of a level: the slots of [`LevelPartitions::sections`]
+/// that came from that build's own placement manifest.
+///
+/// A level's builds all occupy the same recovered world coordinates, so unlike
+/// rooms they cannot be drawn together -- a frame holding two would draw the
+/// level twice over itself. Residency is therefore a selection of exactly the
+/// same shape a room switch already is: every build is uploaded once, and one
+/// of them is drawn. That is what makes changing the build lens a range
+/// selection rather than a page load.
+#[derive(Clone, Debug)]
+pub struct LevelBuildPartition {
+    /// The exported object-set id (`set-0`), which is what the museum's build
+    /// lens resolves an archive name to.
+    pub id: String,
+    /// Slots of [`LevelPartitions::sections`] belonging to this build.
+    pub section_slots: Range<usize>,
+    /// Every primitive of those sections. Contiguous, because builds are
+    /// appended whole.
+    pub primitive_range: Range<usize>,
+}
+
 pub struct LevelPartitions {
     pub sections: Vec<LevelSectionPartition>,
+    /// The resident builds, in the order they were assembled. Never empty for
+    /// an assembled level; a standalone scene has no `LevelPartitions` at all.
+    pub builds: Vec<LevelBuildPartition>,
 }
 
 impl LevelPartitions {
+    /// The partitions of an assembly holding exactly one build.
+    pub fn single_build(id: impl Into<String>, sections: Vec<LevelSectionPartition>) -> Self {
+        let primitive_end = sections
+            .last()
+            .map_or(0, |section| section.primitive_range.end);
+        let primitive_start = sections
+            .first()
+            .map_or(0, |section| section.primitive_range.start);
+        let builds = vec![LevelBuildPartition {
+            id: id.into(),
+            section_slots: 0..sections.len(),
+            primitive_range: primitive_start..primitive_end,
+        }];
+        Self { sections, builds }
+    }
+
+    /// The resident build occupying `build_slot`.
+    pub fn build(&self, build_slot: usize) -> Option<&LevelBuildPartition> {
+        self.builds.get(build_slot)
+    }
+
+    /// The slot of the resident build exported as `id`.
+    pub fn build_slot(&self, id: &str) -> Option<usize> {
+        self.builds.iter().position(|build| build.id == id)
+    }
+
+    /// The sections of one resident build, in recovered order.
+    pub fn build_sections(&self, build_slot: usize) -> &[LevelSectionPartition] {
+        match self.builds.get(build_slot) {
+            Some(build) => &self.sections[build.section_slots.clone()],
+            None => &[],
+        }
+    }
+
+    /// The section carrying recovered index `section_index` **within** one
+    /// resident build.
+    ///
+    /// The build has to be named: every resident build repeats the same
+    /// recovered section indices, so an unscoped lookup would answer with
+    /// whichever build happened to be assembled first.
+    pub fn section_in_build(
+        &self,
+        build_slot: usize,
+        section_index: usize,
+    ) -> Option<&LevelSectionPartition> {
+        self.build_sections(build_slot)
+            .iter()
+            .find(|section| section.index == section_index)
+    }
+
+    /// The section carrying recovered index `section_index`, for an assembly
+    /// holding exactly one build.
+    ///
+    /// Refuses -- `None` -- as soon as a second build is resident, because
+    /// every build repeats the same recovered section indices and answering
+    /// with whichever build was assembled first would be a silently wrong
+    /// room. Multi-build callers name their build through
+    /// [`LevelPartitions::section_in_build`]; the native game and desktop
+    /// hosts load one build at a time and are unaffected.
     pub fn section(&self, section_index: usize) -> Option<&LevelSectionPartition> {
+        if self.builds.len() > 1 {
+            return None;
+        }
         self.sections
             .iter()
             .find(|section| section.index == section_index)
@@ -629,6 +715,116 @@ pub fn assemble_level_scene<T: Clone>(
     assets: &HashMap<(String, String), LevelModelAsset<T>>,
     sprite_textures: &HashMap<String, T>,
 ) -> Result<AssembledLevelScene<T>, SceneError> {
+    assemble_level_builds(&[("set-0", manifest)], assets, sprite_textures)
+}
+
+/// Builds *several* exact build manifests of one level into a single
+/// GPU-ready scene, each build's sections recorded as its own slot range.
+///
+/// This is what makes the museum's build lens a selection rather than a page
+/// load. The asset table is shared across builds, so a model or texture that
+/// two builds ship identically is parsed once, uploaded once, and counted
+/// once; only the payloads that actually differ cost anything extra.
+///
+/// Every build occupies the same recovered world coordinates, so a frame must
+/// draw exactly one of them -- [`LevelBuildPartition::primitive_range`] is the
+/// range the renderer selects, the same mechanism a room switch already uses.
+pub fn assemble_level_builds<T: Clone>(
+    builds: &[(&str, &LevelPlacementManifest)],
+    assets: &HashMap<(String, String), LevelModelAsset<T>>,
+    sprite_textures: &HashMap<String, T>,
+) -> Result<AssembledLevelScene<T>, SceneError> {
+    let Some((_, first)) = builds.first() else {
+        return Err(SceneError(
+            "a level assembly needs at least one build".into(),
+        ));
+    };
+    // The runtime profile decides the up axis and the lighting policy, so two
+    // builds that disagree are not one exhibit and must not be merged behind a
+    // selector that implies they are.
+    if let Some((id, mismatched)) = builds
+        .iter()
+        .find(|(_, manifest)| manifest.runtime_profile != first.runtime_profile)
+    {
+        return Err(SceneError(format!(
+            "level build {id} is a {:?} runtime but the exhibit is {:?}",
+            mismatched.runtime_profile, first.runtime_profile
+        )));
+    }
+    // Ids are what the lens selects by, so two builds sharing one would make
+    // `build_slot` answer with whichever came first and silently strand the
+    // other -- resident, paid for, and unreachable.
+    if let Some((id, _)) = builds
+        .iter()
+        .enumerate()
+        .find(|(index, (id, _))| builds[..*index].iter().any(|(earlier, _)| earlier == id))
+        .map(|(_, build)| build)
+    {
+        return Err(SceneError(format!("level build {id} is resident twice")));
+    }
+    let mut combined = empty_level_scene(first.runtime_profile);
+    combined.source_format = match first.runtime_profile {
+        LevelRuntimeProfile::Mascot => "stalker-assembled-mascot-level-scene-v3".into(),
+        LevelRuntimeProfile::M3g => "stalker-assembled-m3g-level-scene-v3".into(),
+    };
+    let mut texture_images = Vec::new();
+    let mut live_primitives = Vec::new();
+    let mut sky_primitives = Vec::new();
+    let mut enemy_primitives = Vec::new();
+    let mut character_primitives = Vec::new();
+    let mut sections = Vec::new();
+    let mut build_partitions = Vec::with_capacity(builds.len());
+    for (id, manifest) in builds {
+        let section_start = sections.len();
+        let primitive_start = combined.primitives.len();
+        append_level_build(
+            manifest,
+            assets,
+            sprite_textures,
+            &mut combined,
+            &mut texture_images,
+            &mut live_primitives,
+            &mut sky_primitives,
+            &mut enemy_primitives,
+            &mut character_primitives,
+            &mut sections,
+        )?;
+        build_partitions.push(LevelBuildPartition {
+            id: (*id).to_owned(),
+            section_slots: section_start..sections.len(),
+            primitive_range: primitive_start..combined.primitives.len(),
+        });
+    }
+    if !combined.primitives.is_empty() {
+        combined.recalculate_bounds()?;
+    }
+    Ok(AssembledLevelScene {
+        scene: combined,
+        texture_images,
+        live_primitives,
+        sky_primitives,
+        enemy_primitives,
+        character_primitives,
+        partitions: LevelPartitions {
+            sections,
+            builds: build_partitions,
+        },
+    })
+}
+
+#[allow(clippy::too_many_arguments)] // one accumulator per parallel per-primitive map.
+fn append_level_build<T: Clone>(
+    manifest: &LevelPlacementManifest,
+    assets: &HashMap<(String, String), LevelModelAsset<T>>,
+    sprite_textures: &HashMap<String, T>,
+    combined: &mut Scene,
+    texture_images: &mut Vec<Option<T>>,
+    live_primitives: &mut Vec<Option<LivePrimitive>>,
+    sky_primitives: &mut Vec<bool>,
+    enemy_primitives: &mut Vec<Option<usize>>,
+    character_primitives: &mut Vec<bool>,
+    sections: &mut Vec<LevelSectionPartition>,
+) -> Result<(), SceneError> {
     if let Some(section_index) = manifest.initial_section_index {
         let initial_section = manifest
             .sections
@@ -649,18 +845,6 @@ pub fn assemble_level_scene<T: Clone>(
             "initial level viewpoint has no initial section".into(),
         ));
     }
-    let mut combined = empty_level_scene(manifest.runtime_profile);
-    combined.source_format = match manifest.runtime_profile {
-        LevelRuntimeProfile::Mascot => "stalker-assembled-mascot-level-scene-v3".into(),
-        LevelRuntimeProfile::M3g => "stalker-assembled-m3g-level-scene-v3".into(),
-    };
-    let mut texture_images = Vec::new();
-    let mut live_primitives = Vec::new();
-    let mut sky_primitives = Vec::new();
-    let mut enemy_primitives = Vec::new();
-    let mut character_primitives = Vec::new();
-    let mut sections = Vec::with_capacity(manifest.sections.len());
-
     for manifest_section in &manifest.sections {
         let (
             mut section,
@@ -714,19 +898,7 @@ pub fn assemble_level_scene<T: Clone>(
             background_color: manifest_section.background_color,
         });
     }
-
-    if !combined.primitives.is_empty() {
-        combined.recalculate_bounds()?;
-    }
-    Ok(AssembledLevelScene {
-        scene: combined,
-        texture_images,
-        live_primitives,
-        sky_primitives,
-        enemy_primitives,
-        character_primitives,
-        partitions: LevelPartitions { sections },
-    })
+    Ok(())
 }
 
 fn empty_level_scene(profile: LevelRuntimeProfile) -> Scene {
@@ -904,6 +1076,108 @@ mod tests {
         assert_eq!(
             assembled.partitions.primitive_slots(3),
             vec![Some(0), Some(1), None]
+        );
+        // A single-build assembly still records the build, so every consumer
+        // reads residency the same way whether there is one build or seven.
+        assert_eq!(assembled.partitions.builds.len(), 1);
+        assert_eq!(assembled.partitions.builds[0].section_slots, 0..2);
+        assert_eq!(assembled.partitions.builds[0].primitive_range, 0..2);
+        assert!(assembled.partitions.section(1).is_some());
+    }
+
+    /// Several builds of one level are assembled into one resident scene, each
+    /// keeping its own section slots and its own contiguous primitive range --
+    /// the range a frame selects instead of navigating.
+    #[test]
+    fn resident_builds_keep_separate_slot_and_primitive_ranges() {
+        let mut assets = HashMap::new();
+        assets.insert(
+            ("m.m3g".to_owned(), "t.png".to_owned()),
+            LevelModelAsset {
+                scene: Rc::new(triangle_scene(None)),
+                texture_override_image: Some("override-image"),
+                material_texture_images: vec![Some("material-image")],
+            },
+        );
+        // Two builds of the same level: one with two rooms, one with one.
+        let wide = manifest(vec![
+            section(0, vec![instance("m.m3g", "t.png")]),
+            section(1, vec![instance("m.m3g", "t.png")]),
+        ]);
+        let narrow = manifest(vec![section(0, vec![instance("m.m3g", "t.png")])]);
+        let assembled = assemble_level_builds(
+            &[("set-0", &wide), ("set-1", &narrow)],
+            &assets,
+            &HashMap::new(),
+        )
+        .expect("assembles");
+        let partitions = &assembled.partitions;
+        assert_eq!(partitions.sections.len(), 3);
+        assert_eq!(partitions.builds.len(), 2);
+        assert_eq!(partitions.builds[0].id, "set-0");
+        assert_eq!(partitions.builds[0].section_slots, 0..2);
+        assert_eq!(partitions.builds[0].primitive_range, 0..2);
+        assert_eq!(partitions.builds[1].id, "set-1");
+        assert_eq!(partitions.builds[1].section_slots, 2..3);
+        assert_eq!(partitions.builds[1].primitive_range, 2..3);
+        assert_eq!(partitions.build_slot("set-1"), Some(1));
+        assert_eq!(partitions.build_slot("set-2"), None);
+        // Both builds recovered a room 0, and the lookup must answer with the
+        // one belonging to the named build rather than whichever came first.
+        assert_eq!(
+            partitions
+                .section_in_build(0, 0)
+                .map(|section| section.primitive_range.clone()),
+            Some(0..1)
+        );
+        assert_eq!(
+            partitions
+                .section_in_build(1, 0)
+                .map(|section| section.primitive_range.clone()),
+            Some(2..3)
+        );
+        // set-1 has no room 1 at all; asking for it must be absent rather than
+        // silently answering with set-0's.
+        assert!(partitions.section_in_build(1, 1).is_none());
+        // ...and the unscoped single-build lookup refuses outright, so it can
+        // never be the thing that answers with the wrong build's room.
+        assert!(partitions.section(0).is_none());
+        assert_eq!(partitions.build_sections(1).len(), 1);
+    }
+
+    /// Builds that disagree on their runtime profile are two exhibits, not one
+    /// with a selector: the profile fixes the up axis and the lighting policy.
+    #[test]
+    fn builds_with_different_runtime_profiles_are_refused() {
+        let assets: HashMap<(String, String), LevelModelAsset<&str>> = HashMap::new();
+        let m3g = manifest(Vec::new());
+        let mut mascot = manifest(Vec::new());
+        mascot.runtime_profile = LevelRuntimeProfile::Mascot;
+        let error = assemble_level_builds(
+            &[("set-0", &m3g), ("set-1", &mascot)],
+            &assets,
+            &HashMap::new(),
+        )
+        .map(|_| ())
+        .expect_err("mixed runtime profiles must be refused");
+        assert!(
+            error.to_string().contains("set-1"),
+            "the refusal must name the offending build: {error}"
+        );
+        assert!(assemble_level_builds::<&str>(&[], &assets, &HashMap::new())
+            .map(|_| ())
+            .is_err());
+        // A repeated id would leave the second copy resident and unreachable.
+        let duplicate = assemble_level_builds(
+            &[("set-0", &m3g), ("set-0", &m3g)],
+            &assets,
+            &HashMap::new(),
+        )
+        .map(|_| ())
+        .expect_err("a repeated build id must be refused");
+        assert!(
+            duplicate.to_string().contains("resident twice"),
+            "the refusal must say why: {duplicate}"
         );
     }
 

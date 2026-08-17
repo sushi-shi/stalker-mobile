@@ -232,7 +232,7 @@ const playbackSpeeds = [
       {resource.kind.startsWith("image/") && preview ? (
         <TextureViewer src={preview} alt={`Texture ${name}`} naturalWidth={resource.width} naturalHeight={resource.height} spriteAnimation={resource.sprite_animation} playbackSpeeds={playbackSpeeds} />
       ) : level && placementSets.length ? (
-          <div class="level-exhibit" data-level-exhibit data-level-name={resource.occurrences[0]?.path ?? ""} data-version-family={versionFamily} data-placement-sets={JSON.stringify(placementSets)} data-wasm={`${base}wasm/stalker-web/stalker_web.js`} data-base={base}>
+          <div class="level-exhibit" data-level-exhibit data-resource={resource.sha256} data-level-name={resource.occurrences[0]?.path ?? ""} data-version-family={versionFamily} data-placement-sets={JSON.stringify(placementSets)} data-wasm={`${base}wasm/stalker-web/stalker_web.js`} data-base={base}>
             <div class="rust-viewer" data-level-scene-stage>
               <canvas aria-label={`Assembled 3D level viewer for ${name}`}></canvas>
               <div class="viewer-loading" data-level-loading>selecting exact room assets…</div>
@@ -596,12 +596,17 @@ const playbackSpeeds = [
   const museumBuildSelector = document.querySelector("[data-museum-build]");
   if (museumBuildSelector) {
     const buildNavigation = JSON.parse(museumBuildSelector.dataset.buildNavigation || "[]");
-    const requestedBuild = new URL(window.location.href).searchParams.get("build") || "";
-    if ([...museumBuildSelector.options].some((option) => option.value === requestedBuild)) {
-      museumBuildSelector.value = requestedBuild;
-    }
-    const selectedNavigation = buildNavigation.find((entry) => entry.archive === requestedBuild);
-    if (selectedNavigation) {
+    // The URL is the one statement of which build is being looked at, so the
+    // selector and the scoped previous/next links are both re-derived from it.
+    // An exhibit that answers the lens in place only has to write the URL; it
+    // does not also have to remember to update these.
+    const applyBuildLens = () => {
+      const requestedBuild = new URL(window.location.href).searchParams.get("build") || "";
+      if ([...museumBuildSelector.options].some((option) => option.value === requestedBuild)) {
+        museumBuildSelector.value = requestedBuild;
+      }
+      const selectedNavigation = buildNavigation.find((entry) => entry.archive === requestedBuild);
+      if (!selectedNavigation) return;
       const previousLink = document.querySelector("[data-museum-previous]");
       const nextLink = document.querySelector("[data-museum-next]");
       const buildHref = (sha256) => {
@@ -611,11 +616,27 @@ const playbackSpeeds = [
       };
       previousLink.href = buildHref(selectedNavigation.previous);
       nextLink.href = buildHref(selectedNavigation.next);
-    }
+    };
+    applyBuildLens();
+    window.addEventListener("popstate", applyBuildLens);
+    document.addEventListener("stalker-museum-lens-applied", applyBuildLens);
     museumBuildSelector.addEventListener("change", () => {
-      document.dispatchEvent(new CustomEvent("stalker-before-museum-navigation"));
       const option = museumBuildSelector.selectedOptions[0];
-      const target = option.dataset.target || document.querySelector("[data-rust-viewer]")?.dataset.resource || window.location.pathname.split("/").filter(Boolean).at(-1);
+      const target = option.dataset.target || document.querySelector("[data-rust-viewer]")?.dataset.resource || document.querySelector("[data-level-exhibit]")?.dataset.resource || window.location.pathname.split("/").filter(Boolean).at(-1);
+      // An exhibit that already holds every build of this payload resident
+      // answers the lens itself and cancels the navigation. The complete dump
+      // is never answered that way: it is a navigation scope rather than a
+      // payload choice, changing what previous/next mean across the whole
+      // museum rather than what this exhibit shows.
+      const claimed = option.value !== "" && !document.dispatchEvent(new CustomEvent("stalker-museum-build-change", {
+        detail: { archive: option.value, target },
+        cancelable: true,
+      }));
+      if (claimed) {
+        applyBuildLens();
+        return;
+      }
+      document.dispatchEvent(new CustomEvent("stalker-before-museum-navigation"));
       const url = new URL(`museum/${target}/`, new URL(document.documentElement.dataset.base || "/", window.location.origin));
       const currentParameters = new URL(window.location.href).searchParams;
       for (const [key, value] of currentParameters) url.searchParams.set(key, value);
@@ -725,26 +746,47 @@ const playbackSpeeds = [
       if (levelStarted) return;
       levelStarted = true;
       try {
-        const requestedSet = parameters.get("objects");
-        const requestedBuild = parameters.get("build");
-        const selectedSet = placementSets.find((set) => set.archives.includes(requestedBuild))
-          || placementSets.find((set) => set.id === requestedSet)
-          || placementSets[0];
-        if (!selectedSet?.placement_url) throw new Error("no build-bound placement manifest is available");
-        setSelector.value = selectedSet.id;
-        loading.textContent = "loading placement graph…";
-        const manifestResponse = await fetchLevelAsset(selectedSet.placement_url, "placement manifest");
-        const manifestBuffer = await manifestResponse.arrayBuffer();
-        const manifest = JSON.parse(new TextDecoder().decode(manifestBuffer));
+        // The build lens resolves to a payload set the same way it always has:
+        // an archive name first, then an explicit `?objects=`, then the first
+        // set. What changed is that every set is now loaded, so the resolved
+        // one is a *selection* rather than the only thing fetched.
+        const resolveSet = (url) => {
+          const query = new URL(url).searchParams;
+          const build = query.get("build");
+          const objects = query.get("objects");
+          return placementSets.find((set) => set.archives.includes(build))
+            || placementSets.find((set) => set.id === objects)
+            || placementSets[0];
+        };
+        const selectedSet = resolveSet(window.location.href);
+        if (!placementSets.every((set) => set.placement_url)) {
+          throw new Error("no build-bound placement manifest is available");
+        }
+        loading.textContent = placementSets.length === 1
+          ? "loading placement graph…"
+          : `loading ${placementSets.length} build placement graphs…`;
+        const manifestBuffers = await Promise.all(placementSets.map(async (set) =>
+          new Uint8Array(await (await fetchLevelAsset(set.placement_url, `placement manifest ${set.id}`)).arrayBuffer())
+        ));
+        const manifests = manifestBuffers.map((buffer) => JSON.parse(new TextDecoder().decode(buffer)));
+        const selectedIndex = placementSets.indexOf(selectedSet);
+        const manifest = manifests[selectedIndex];
         // Sections are named the way the project refers to them: level index
         // then section index, both 0-based, as in `l0s0` and `l0s1`.
         const levelName = levelExhibit.dataset.levelName || "";
-        sectionSelector.replaceChildren(...manifest.sections.map((section) => {
-          const option = document.createElement("option");
-          option.value = String(section.index);
-          option.textContent = `${levelName}s${section.index}`;
-          return option;
-        }));
+        // Builds may recover different rooms, so the room list belongs to the
+        // build showing rather than to the one the page opened on. `manifests`
+        // is indexed by the same slot order the viewer holds its builds in.
+        const buildManifest = (id) => manifests[placementSets.findIndex((set) => set.id === id)];
+        const renderSectionOptions = (id) => {
+          sectionSelector.replaceChildren(...buildManifest(id).sections.map((section) => {
+            const option = document.createElement("option");
+            option.value = String(section.index);
+            option.textContent = `${levelName}s${section.index}`;
+            return option;
+          }));
+        };
+        renderSectionOptions(selectedSet.id);
         const requestedSectionValue = parameters.get("section");
         const requestedSection = requestedSectionValue === null ? Number.NaN : Number(requestedSectionValue);
         const selectedSection = manifest.sections.some((section) => section.index === requestedSection)
@@ -780,7 +822,10 @@ const playbackSpeeds = [
             assets.set(key, { model, textureOverride, materialTextures });
           }
         };
-        for (const section of manifest.sections) {
+        // Every resident build contributes to one shared asset table, keyed by
+        // content hash: two builds that ship a model or texture identically
+        // parse it once, upload it once, and pay for it once.
+        for (const section of manifests.flatMap((entry) => entry.sections)) {
           for (const instance of section.instances) {
             if (instance.sprite && instance.texture?.sha256 && instance.texture?.asset_url) {
               if (!spriteTextures.has(instance.texture.sha256)) {
@@ -860,7 +905,9 @@ const playbackSpeeds = [
         await module.default();
         const viewer = await module.start_level_scene_viewer_json(
           canvas,
-          new Uint8Array(manifestBuffer),
+          placementSets.map((set) => set.id),
+          manifestBuffers,
+          selectedIndex,
           selectedSection,
           loaded.map((asset) => asset.modelHash),
           loaded.map((asset) => asset.textureHash),
@@ -872,6 +919,17 @@ const playbackSpeeds = [
           loadedSprites.map((asset) => asset.textureImage),
         );
         levelViewer = viewer;
+        // The selector's options and the viewer's resident builds must be the
+        // same list in the same order, or "the build showing" would mean two
+        // different things depending on which one you asked.
+        if (viewer.level_build_count() !== placementSets.length) {
+          throw new Error(`viewer holds ${viewer.level_build_count()} of ${placementSets.length} builds resident`);
+        }
+        placementSets.forEach((set, slot) => {
+          if (viewer.level_build_id(slot) !== set.id) {
+            throw new Error(`build slot ${slot} is ${viewer.level_build_id(slot)} in the viewer and ${set.id} in the page`);
+          }
+        });
         if (viewer.level_section_count() !== manifest.sections.length) {
           throw new Error(`viewer assembled ${viewer.level_section_count()} of ${manifest.sections.length} sections`);
         }
@@ -880,13 +938,37 @@ const playbackSpeeds = [
             throw new Error(`viewer viewpoint partition disagrees for section ${section.index}`);
           }
         }
-        const updateSectionUrl = (sectionIndex, viewpointIndex) => {
+        // The viewer owns which build is showing; the selector and the URL are
+        // read back off it. Nothing here holds a second copy of that fact, so
+        // the three can never disagree.
+        const syncBuildSelector = () => {
+          setSelector.value = viewer.level_build();
+          sceneStage.dataset.activeLevelBuild = setSelector.value;
+        };
+        // Two ways of naming the same view, and the URL says which one the
+        // visitor used. `?build=` is the archive lens -- the shared link then
+        // still means "this level as that phone shipped it" even if the payload
+        // sets are renumbered. `?objects=` is an explicit payload choice and
+        // outranks the lens, exactly as it did when this was a navigation.
+        const levelUrl = (sectionIndex, viewpointIndex, lensArchive = null) => {
           const url = new URL(window.location.href);
-          url.searchParams.set("objects", setSelector.value);
+          if (lensArchive) {
+            url.searchParams.set("build", lensArchive);
+            url.searchParams.delete("objects");
+          } else {
+            url.searchParams.set("objects", viewer.level_build());
+            url.searchParams.delete("build");
+          }
           url.searchParams.set("section", String(sectionIndex));
           if (Number.isInteger(viewpointIndex)) url.searchParams.set("viewpoint", String(viewpointIndex));
           else url.searchParams.delete("viewpoint");
-          history.replaceState(null, "", url);
+          return url;
+        };
+        const updateSectionUrl = (sectionIndex, viewpointIndex) => {
+          // A room change refines the same view, so it replaces rather than
+          // stacks: Back must undo the build switch the visitor made, not
+          // rewind through every room they flew through on the way.
+          history.replaceState(null, "", levelUrl(sectionIndex, viewpointIndex));
         };
         // A portal route names the viewpoint it leads to. Picking a room from
         // the selector, or naming one in a URL that carries no viewpoint,
@@ -912,7 +994,8 @@ const playbackSpeeds = [
         };
         const renderRoomLinks = (sectionIndex) => {
           if (!roomLinks) return;
-          const section = manifest.sections.find((entry) => entry.index === sectionIndex);
+          const section = buildManifest(viewer.level_build())
+            .sections.find((entry) => entry.index === sectionIndex);
           const routes = section?.navigation || [];
           roomLinks.hidden = routes.length === 0;
           roomLinks.replaceChildren(...routes.map((route) => {
@@ -951,6 +1034,7 @@ const playbackSpeeds = [
           // Storage can be disabled; use the recovered player start pose.
         }
         if (!restoredCamera) viewer.set_camera_mode("fly");
+        syncBuildSelector();
         renderRoomLinks(selectedSection);
         sceneStage.dataset.activeLevelSection = String(selectedSection);
         // Only while the camera really is the recovered one: a build switch
@@ -960,6 +1044,65 @@ const playbackSpeeds = [
           sceneStage.dataset.activeLevelViewpoint = String(enteredViewpoint);
           updateSectionUrl(selectedSection, enteredViewpoint);
         }
+        // Changing the build lens is now a selection inside the running
+        // viewer: no navigation, no second WASM boot, no re-parse and no
+        // re-upload, because every build is already resident. The camera is
+        // untouched on purpose -- flicking between builds is a comparison, and
+        // a comparison whose viewpoint moves is not one.
+        const showBuild = (id) => {
+          if (!id || id === viewer.level_build()) return false;
+          viewer.select_level_build(id);
+          syncBuildSelector();
+          const section = viewer.level_section();
+          renderSectionOptions(id);
+          sectionSelector.value = String(section);
+          sceneStage.dataset.activeLevelSection = String(section);
+          // The visitor's own pose is not a recovered viewpoint, so the label
+          // and the deep link that name one are dropped with the switch.
+          delete sceneStage.dataset.activeLevelViewpoint;
+          renderRoomLinks(section);
+          sceneStage.dispatchEvent(new CustomEvent("stalker-level-build-change", {
+            detail: { build: id, sectionIndex: section },
+          }));
+          return true;
+        };
+        setSelector.addEventListener("change", () => {
+          if (!showBuild(setSelector.value)) return;
+          // Pushed, not replaced: a shared link still describes the view, and
+          // Back returns to the build the visitor was comparing against.
+          const url = levelUrl(viewer.level_section(), null);
+          history.pushState(null, "", url);
+        });
+        // The archive lens above the exhibit resolves to a resident payload set
+        // too, so picking a phone is the same in-page selection as picking a
+        // set -- as long as that phone ships this very level payload. When it
+        // ships a different one the page really does have to move, and the
+        // event is left to run its default navigation.
+        document.addEventListener("stalker-museum-build-change", (event) => {
+          const { archive, target } = event.detail || {};
+          if (target && target !== levelExhibit.dataset.resource) return;
+          // No set ships this archive, so the lens genuinely means another
+          // payload and the navigation is left to happen.
+          const set = placementSets.find((candidate) => candidate.archives.includes(archive));
+          if (!set) return;
+          event.preventDefault();
+          const changed = showBuild(set.id);
+          const url = levelUrl(viewer.level_section(), null, archive);
+          if (changed || url.href !== window.location.href) history.pushState(null, "", url);
+          document.dispatchEvent(new CustomEvent("stalker-museum-lens-applied"));
+        });
+        // Back and Forward move the lens the same way the selector does; the
+        // viewer is the one owner, so history only ever has to say which build
+        // it should be showing.
+        window.addEventListener("popstate", () => {
+          const set = resolveSet(window.location.href);
+          if (set) showBuild(set.id);
+          document.dispatchEvent(new CustomEvent("stalker-museum-lens-applied"));
+          const requested = Number(new URL(window.location.href).searchParams.get("section"));
+          if (Number.isInteger(requested) && requested !== viewer.level_section()) {
+            switchSection(requested);
+          }
+        });
         sceneStage.dataset.viewerReady = "true";
         if (new URL(window.location.href).searchParams.get("test") === "1") {
           window.__stalkerLevelViewer = viewer;
@@ -1053,14 +1196,6 @@ const playbackSpeeds = [
         loading.textContent = `viewer error: ${error instanceof Error ? error.message : String(error)}`;
       }
     };
-    setSelector.addEventListener("change", () => {
-      saveLevelCamera();
-      const url = new URL(window.location.href);
-      url.searchParams.set("objects", setSelector.value);
-      if (sectionSelector.value) url.searchParams.set("section", sectionSelector.value);
-      url.searchParams.delete("build");
-      window.location.href = url.href;
-    });
     // A level exhibit *is* the 3D level: there is no second view to choose.
     loadLevelScene();
   }

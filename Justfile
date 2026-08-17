@@ -309,6 +309,7 @@ site-build:
 # Rebuild the full museum and compare real WASM browser pixels/UI with goldens.
 site-browser-test: site-build
     cd web && node tests/browser/firefox-goldens.mjs
+    cd web && node tests/browser/resident-memory.mjs
     cd web && pnpm test:browser
 
 # Deliberately replace browser goldens after reviewing the rendered changes.
@@ -319,6 +320,11 @@ site-browser-update: site-build
 # Compare the pinned Firefox/WebGL2 multi-angle Room1 canary only.
 site-browser-firefox-test:
     cd web && node tests/browser/firefox-goldens.mjs
+
+# Measure what the level exhibits actually keep resident on the GPU, with
+# every build of each level held at once, and hold them to written budgets.
+site-resident-memory-test:
+    cd web && node tests/browser/resident-memory.mjs
 
 # Deliberately replace the pinned Firefox/WebGL2 Room1 canary after review.
 site-browser-firefox-update:

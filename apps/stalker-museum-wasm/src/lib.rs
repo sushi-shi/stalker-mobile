@@ -71,7 +71,17 @@ struct ResidentBufferReport {
     vertex_bytes: u64,
     index_bytes: u64,
     model_bytes: u64,
+    /// Bytes of the *distinct* material textures uploaded. Slots sharing one
+    /// decoded image share one upload, so this is smaller than the naive
+    /// per-slot sum whenever a level places a model more than once.
     material_texture_bytes: u64,
+    /// How many distinct textures the material slots resolved to. Compared
+    /// against `materials`, this is what makes the deduplication visible: a
+    /// level with 217 material slots and 6 distinct textures is sharing.
+    distinct_material_textures: usize,
+    /// How many builds of this level are held resident at once. Every one of
+    /// them, always: there is no working-set bound to evict against.
+    resident_builds: usize,
     camera_uniform_bytes: u64,
     primitives: usize,
     materials: usize,
@@ -95,26 +105,43 @@ struct CameraState {
 /// What is museum-specific is only the *source* of the pixels: a browser
 /// `ImageBitmap` decoded by the page, copied straight into the shared texture.
 /// The native host fills the identical texture from bytes it decoded itself.
+///
+/// Material slots that hold the *same* `ImageBitmap` share one upload. The
+/// page decodes through a cache keyed by asset URL -- which is the content
+/// SHA-256 -- so one bitmap object means one payload, and a level that places
+/// a model ninety times stops paying ninety times for its texture. Identity is
+/// the object, never the name: two builds ship different bytes under
+/// `texobj2.png`, and the exhibit keeps several builds resident.
 fn material_bind_groups(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     layouts: &stalker_gpu::Jsr184Layouts,
     scene: &stalker_scene::Scene,
     texture_images: &js_sys::Array,
-) -> (Vec<wgpu::BindGroup>, u64) {
-    let mut texture_bytes = 0u64;
-    let bind_groups = scene
-        .materials
-        .iter()
-        .enumerate()
-        .map(|(material_index, material)| {
-            let sampler = stalker_gpu::material_sampler(
-                device,
-                material.linear_filtering,
-                "museum material sampler",
-            );
+) -> MaterialResidency {
+    let images = (0..scene.materials.len())
+        .map(|material_index| {
             let value = texture_images.get(material_index as u32);
-            let image = value.dyn_into::<web_sys::ImageBitmap>().ok();
+            // Normalize every non-bitmap slot to one value so untextured
+            // materials all land in the same group instead of each keeping an
+            // `undefined` of their own.
+            value
+                .dyn_into::<web_sys::ImageBitmap>()
+                .map(JsValue::from)
+                .unwrap_or(JsValue::NULL)
+        })
+        .collect::<Vec<_>>();
+    let (slots, representatives) = stalker_gpu::distinct_texture_groups(&images, |left, right| {
+        js_sys::Object::is(left, right)
+    });
+    let mut texture_bytes = 0u64;
+    let views = representatives
+        .iter()
+        .map(|&representative| {
+            let image = images[representative]
+                .clone()
+                .dyn_into::<web_sys::ImageBitmap>()
+                .ok();
             let (width, height) = image
                 .as_ref()
                 .map(|image| (image.width().max(1), image.height().max(1)))
@@ -145,7 +172,18 @@ fn material_bind_groups(
             } else {
                 stalker_gpu::write_white_pixel(queue, &texture);
             }
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            texture.create_view(&wgpu::TextureViewDescriptor::default())
+        })
+        .collect::<Vec<_>>();
+    // Filtering is a recovered per-material fact with exactly two values, so
+    // the samplers are shared too rather than allocated per slot.
+    let samplers = [false, true]
+        .map(|linear| stalker_gpu::material_sampler(device, linear, "museum material sampler"));
+    let bind_groups = scene
+        .materials
+        .iter()
+        .zip(&slots)
+        .map(|(material, &slot)| {
             let buffer = stalker_gpu::material_uniform_buffer(
                 device,
                 &MaterialUniform::new(material, scene.two_sided_lighting),
@@ -153,14 +191,25 @@ fn material_bind_groups(
             );
             layouts.material_bind_group(
                 device,
-                &view,
-                &sampler,
+                &views[slot],
+                &samplers[usize::from(material.linear_filtering)],
                 &buffer,
                 "museum material bind group",
             )
         })
         .collect();
-    (bind_groups, texture_bytes)
+    MaterialResidency {
+        bind_groups,
+        texture_bytes,
+        distinct_textures: views.len(),
+    }
+}
+
+/// What one scene's material bind groups cost in resident texture memory.
+struct MaterialResidency {
+    bind_groups: Vec<wgpu::BindGroup>,
+    texture_bytes: u64,
+    distinct_textures: usize,
 }
 
 /// The museum's recovered character exhibit: `pers.m3g` shown the way
@@ -298,6 +347,45 @@ impl InspectionState {
     }
 }
 
+/// Which resident build of a level is showing, and the per-build state that
+/// selecting one switches between.
+///
+/// This is the **single owner** of the selection. The room selector, the
+/// section list, the URL, and the build `<select>` are all read back off it
+/// rather than kept in step beside it -- the museum's build lens used to be a
+/// page navigation precisely because the selection lived in the URL and
+/// nowhere else, so every change had to reload the world to be believed.
+///
+/// What is *not* here is as deliberate. The resident set itself, and the
+/// exported id of each build, live once in `LevelPartitions::builds`; this
+/// holds only slot-aligned state and the slot in view, so an id can never be
+/// spelled two ways. The archival pose presenter is likewise single: it is
+/// built from the combined scene's per-primitive maps, which already span
+/// every resident build, so one per build would be seven identical tables.
+///
+/// Selecting is all that happens on a switch: the geometry, the textures and
+/// the pipelines are already uploaded, so the cost is a range change and a
+/// camera that is deliberately left exactly where the visitor put it.
+struct LevelBuildLens {
+    /// One navigation runtime per resident build, in `LevelPartitions::builds`
+    /// order.
+    inspections: Vec<InspectionState>,
+    selected: usize,
+    /// Recovered per-primitive clocks of the assembled level, over every
+    /// resident build's primitives at once.
+    exhibit: GamePresenter,
+}
+
+impl LevelBuildLens {
+    fn selected(&self) -> &InspectionState {
+        &self.inspections[self.selected]
+    }
+
+    fn selected_mut(&mut self) -> &mut InspectionState {
+        &mut self.inspections[self.selected]
+    }
+}
+
 struct App {
     canvas: HtmlCanvasElement,
     renderer_backend: &'static str,
@@ -332,12 +420,10 @@ struct App {
     primitive_is_sky: Vec<bool>,
     render_scope: RenderScope,
     sky_visible: bool,
-    /// Every resident section's bounding sphere in world space, feeding the
-    /// smooth locality-based fly speed. Empty for standalone scenes.
-    fly_room_spheres: Vec<(Vec3, f32)>,
-    /// Total bytes of the uploaded material textures, for the resident-memory
-    /// report only.
+    /// Bytes of the distinct uploaded material textures, and how many there
+    /// are, for the resident-memory report only.
     material_texture_bytes: u64,
+    distinct_material_textures: usize,
     depth: stalker_gpu::DepthTexture,
     camera: Camera,
     bounds: stalker_scene::Bounds,
@@ -354,7 +440,9 @@ struct App {
     show_back_faces: bool,
     scene: stalker_scene::Scene,
     level_partitions: Option<LevelPartitions>,
-    inspection_state: Option<InspectionState>,
+    /// Sole owner of the resident build set and the selected build. `None`
+    /// for standalone (non-level) scenes.
+    level_lens: Option<LevelBuildLens>,
     /// Live game driver: present when this viewer renders a `GameSession`
     /// through the generalized bundle path instead of an inspection. The
     /// driver advances the session each frame and owns the per-frame dynamic
@@ -369,11 +457,6 @@ struct App {
     /// Recovered character composition: present when this viewer shows
     /// `pers.m3g` as an enemy group rather than as the raw file.
     character: Option<CharacterExhibit>,
-    /// Recovered per-primitive clocks of an archival level room: present when
-    /// this viewer shows an assembled level without a live game. Without it
-    /// every `pers.m3g` seed in the room plays its whole 2,800 ms authored clip
-    /// on the exhibit clock, which is not something the game ever does.
-    level_exhibit: Option<GamePresenter>,
     /// Museum-only playback rate: how much exhibit time one second of wall
     /// clock advances. `1.0` is the recovered rate and the default; smaller
     /// values slow an animation down for inspection. This scales only the
@@ -396,7 +479,7 @@ type AssembledLevelScene = (
     Vec<Option<LivePrimitive>>,
     Vec<bool>,
     LevelPartitions,
-    InspectionRuntime,
+    Vec<InspectionState>,
     GamePresenter,
 );
 
@@ -419,10 +502,9 @@ impl App {
         mut live_primitives: Vec<Option<LivePrimitive>>,
         placed_sky_primitives: Vec<bool>,
         level_partitions: Option<LevelPartitions>,
-        inspection_state: Option<InspectionState>,
+        level_lens: Option<LevelBuildLens>,
         game: Option<GameDriver>,
         character_archetype: Option<i8>,
-        level_exhibit: Option<GamePresenter>,
     ) -> Result<Self, JsValue> {
         let character = character_archetype
             .map(|archetype| CharacterExhibit::new(&scene, archetype))
@@ -553,13 +635,14 @@ impl App {
             contents: bytemuck::cast_slice(&vertices),
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
-        let active_section = inspection_state
+        let selected_build = level_lens.as_ref().map_or(0, |lens| lens.selected);
+        let active_section = level_lens
             .as_ref()
-            .map(InspectionState::section_index);
+            .map(|lens| lens.selected().section_index());
         let bounds = level_partitions
             .as_ref()
             .zip(active_section)
-            .and_then(|(partitions, section)| partitions.section(section))
+            .and_then(|(partitions, section)| partitions.section_in_build(selected_build, section))
             .map(|partition| partition.bounds)
             .or_else(|| {
                 // Frame what the composed character group actually draws, not
@@ -570,8 +653,8 @@ impl App {
             })
             .unwrap_or(scene.bounds);
         let mut camera = Camera::new(bounds, up_axis_vector(scene.up_axis));
-        if let Some(inspection) = inspection_state.as_ref() {
-            camera.apply_inspection_pose(bounds, inspection.camera());
+        if let Some(lens) = level_lens.as_ref() {
+            camera.apply_inspection_pose(bounds, lens.selected().camera());
         }
         let models = transforms
             .iter()
@@ -591,7 +674,12 @@ impl App {
         let camera_uniform = CameraUniform::new(
             &camera_view(&camera, camera.matrix(width as f32 / height as f32)),
             true,
-            active_lights(&scene, level_partitions.as_ref(), active_section),
+            active_lights(
+                &scene,
+                level_partitions.as_ref(),
+                selected_build,
+                active_section,
+            ),
             0.0,
         );
         let camera_buffer =
@@ -619,23 +707,11 @@ impl App {
             .as_ref()
             .map(|partitions| partitions.primitive_slots(scene.primitives.len()))
             .unwrap_or_else(|| vec![None; scene.primitives.len()]);
-        let fly_room_spheres = level_partitions
-            .as_ref()
-            .map(|partitions| {
-                partitions
-                    .sections
-                    .iter()
-                    .map(|section| {
-                        (
-                            Vec3::from_array(section.bounds.center),
-                            section.bounds.radius,
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let (material_bind_groups, material_texture_bytes) =
+        let materials =
             material_bind_groups(&device, &queue, &pipelines.layouts, &scene, texture_images);
+        let material_texture_bytes = materials.texture_bytes;
+        let distinct_material_textures = materials.distinct_textures;
+        let material_bind_groups = materials.bind_groups;
         let material_blending_modes = scene
             .materials
             .iter()
@@ -687,8 +763,8 @@ impl App {
             primitive_is_sky,
             render_scope,
             sky_visible: render_scope.default_sky_visible(),
-            fly_room_spheres,
             material_texture_bytes,
+            distinct_material_textures,
             depth,
             camera,
             bounds,
@@ -710,7 +786,7 @@ impl App {
             // runs on `simulationTimeMillis & 1000`, a bit mask that is not
             // periodic in any short window and cannot be accommodated by any
             // choice here.)
-            animation_duration_ms: match (&character, &level_exhibit) {
+            animation_duration_ms: match (&character, &level_lens) {
                 (Some(exhibit), _) => Some(exhibit.cycle_millis as f32),
                 // A room with nothing animated keeps no timeline at all, so
                 // the page does not offer a scrubber over a still scene.
@@ -729,30 +805,78 @@ impl App {
             show_back_faces: true,
             scene,
             level_partitions,
-            inspection_state,
+            level_lens,
             game,
             overlay,
             fixed_surface,
             character,
-            level_exhibit,
             playback_speed: RECOVERED_PLAYBACK_SPEED,
             node_selection: Vec::new(),
         })
+    }
+
+    /// The selected build's slot in `LevelPartitions::builds`. Standalone
+    /// scenes and the live game both answer `0`, which is the only build they
+    /// ever have.
+    fn selected_build_slot(&self) -> usize {
+        self.level_lens.as_ref().map_or(0, |lens| lens.selected)
+    }
+
+    /// The selected build's navigation runtime, or `None` for a standalone
+    /// scene.
+    fn inspection(&self) -> Option<&InspectionState> {
+        Some(self.level_lens.as_ref()?.selected())
+    }
+
+    fn inspection_mut(&mut self) -> Option<&mut InspectionState> {
+        Some(self.level_lens.as_mut()?.selected_mut())
     }
 
     fn active_section_index(&self) -> Option<usize> {
         if let Some(game) = &self.game {
             return Some(game.section_index());
         }
-        self.inspection_state
-            .as_ref()
-            .map(InspectionState::section_index)
+        self.inspection().map(InspectionState::section_index)
     }
 
     fn active_partition(&self) -> Option<&LevelSectionPartition> {
         self.level_partitions
             .as_ref()?
-            .section(self.active_section_index()?)
+            .section_in_build(self.selected_build_slot(), self.active_section_index()?)
+    }
+
+    /// The selected build's whole primitive range: what whole-level scope
+    /// draws. Every resident build sits in the same world coordinates, so a
+    /// frame shows exactly one of them.
+    fn resident_build_range(&self) -> Option<&std::ops::Range<usize>> {
+        Some(
+            &self
+                .level_partitions
+                .as_ref()?
+                .build(self.selected_build_slot())?
+                .primitive_range,
+        )
+    }
+
+    /// The selected build's room spheres, feeding the locality-based fly
+    /// speed. Derived rather than stored: the owner is the partition table,
+    /// and a stored copy would have to be refreshed on every build switch.
+    fn fly_room_spheres(&self) -> Vec<(Vec3, f32)> {
+        self.level_partitions
+            .as_ref()
+            .map(|partitions| {
+                partitions
+                    .build_sections(self.selected_build_slot())
+                    .iter()
+                    .map(|section| {
+                        (
+                            Vec3::from_array(section.bounds.center),
+                            section.bounds.radius,
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Bounds of the selected palette entries, so framing follows the node on
@@ -796,11 +920,11 @@ impl App {
             active_range: self
                 .active_partition()
                 .map(|partition| &partition.primitive_range),
+            resident_build_range: self.resident_build_range(),
             partition_slots: &self.primitive_partition_slots,
-            sky_section: self
-                .level_partitions
-                .as_ref()
-                .and_then(|partitions| sky_section_slot(partitions, self.camera.position)),
+            sky_section: self.level_partitions.as_ref().and_then(|partitions| {
+                sky_section_slot(partitions, self.selected_build_slot(), self.camera.position)
+            }),
         }
     }
 
@@ -811,7 +935,7 @@ impl App {
     /// -- `camera.radius` still drives zoom limits and reset framing.
     fn fly_speed_radius(&self) -> f32 {
         locality_fly_radius(
-            &self.fly_room_spheres,
+            &self.fly_room_spheres(),
             self.camera.position,
             self.camera.radius,
         )
@@ -825,7 +949,7 @@ impl App {
             // what recovered world animation advances on.
             return game.animation_time_ms();
         }
-        self.inspection_state.as_ref().map_or(
+        self.inspection().map_or(
             self.standalone_animation_time_ms,
             InspectionState::animation_time_milliseconds,
         )
@@ -849,9 +973,10 @@ impl App {
         if self.game.is_some() {
             return;
         }
-        let Some(exhibit) = self.level_exhibit.as_ref() else {
+        let Some(lens) = self.level_lens.as_ref() else {
             return;
         };
+        let exhibit = &lens.exhibit;
         let world_time_ms = self.animation_clock_ms();
         for pose in exhibit.archival_poses(world_time_ms, ENEMY_MOVEMENT_CYCLE_MILLIS) {
             if let Some(live) = self
@@ -868,7 +993,7 @@ impl App {
         if self.game.is_some() {
             return;
         }
-        if let Some(inspection) = self.inspection_state.as_mut() {
+        if let Some(inspection) = self.inspection_mut() {
             inspection.set_animation_time(time_ms);
         } else {
             self.standalone_animation_time_ms = time_ms.max(0.0);
@@ -876,8 +1001,9 @@ impl App {
     }
 
     fn sync_inspection_camera(&mut self) {
-        if let Some(inspection) = self.inspection_state.as_mut() {
-            inspection.update_camera(self.camera.inspection_pose());
+        let pose = self.camera.inspection_pose();
+        if let Some(inspection) = self.inspection_mut() {
+            inspection.update_camera(pose);
         }
     }
 
@@ -1043,7 +1169,12 @@ impl App {
             bytemuck::bytes_of(&CameraUniform::new(
                 &view,
                 self.show_back_faces,
-                active_lights(&self.scene, self.level_partitions.as_ref(), active_section),
+                active_lights(
+                    &self.scene,
+                    self.level_partitions.as_ref(),
+                    self.selected_build_slot(),
+                    active_section,
+                ),
                 animation_time_ms,
             )),
         );
@@ -1304,6 +1435,12 @@ impl Viewer {
             index_bytes: app.index_buffer.size(),
             model_bytes: app.model_buffer.size(),
             material_texture_bytes: app.material_texture_bytes,
+            distinct_material_textures: app.distinct_material_textures,
+            resident_builds: app
+                .level_partitions
+                .as_ref()
+                .filter(|_| app.level_lens.is_some())
+                .map_or(0, |partitions| partitions.builds.len()),
             camera_uniform_bytes: camera_uniform_size * (1 + app.section_cameras.len() as u64),
             primitives: app.scene.primitives.len(),
             materials: app.scene.materials.len(),
@@ -1340,27 +1477,21 @@ impl Viewer {
     /// room by link gave two different cameras for the same room.
     pub fn enter_level_section(&self, section_index: usize) -> Result<Option<usize>, JsValue> {
         let mut app = self.app.borrow_mut();
+        let build_slot = app.selected_build_slot();
         let section = app
             .level_partitions
             .as_ref()
-            .and_then(|partitions| {
-                partitions
-                    .sections
-                    .iter()
-                    .find(|section| section.index == section_index)
-            })
+            .and_then(|partitions| partitions.section_in_build(build_slot, section_index))
             .cloned()
             .ok_or_else(|| {
                 JsValue::from_str(&format!("level section {section_index} is absent"))
             })?;
         let entered = app
-            .inspection_state
-            .as_mut()
+            .inspection_mut()
             .ok_or_else(|| JsValue::from_str("viewer is not a level scene"))?
             .enter_section(section_index)?;
         let pose = app
-            .inspection_state
-            .as_ref()
+            .inspection()
             .expect("section entry proved inspection state exists")
             .camera();
         app.bounds = section.bounds;
@@ -1378,26 +1509,20 @@ impl Viewer {
         viewpoint_index: usize,
     ) -> Result<(), JsValue> {
         let mut app = self.app.borrow_mut();
+        let build_slot = app.selected_build_slot();
         let section = app
             .level_partitions
             .as_ref()
-            .and_then(|partitions| {
-                partitions
-                    .sections
-                    .iter()
-                    .find(|section| section.index == section_index)
-            })
+            .and_then(|partitions| partitions.section_in_build(build_slot, section_index))
             .cloned()
             .ok_or_else(|| {
                 JsValue::from_str(&format!("level section {section_index} is absent"))
             })?;
-        app.inspection_state
-            .as_mut()
+        app.inspection_mut()
             .ok_or_else(|| JsValue::from_str("viewer is not a level scene"))?
             .enter_viewpoint(section_index, viewpoint_index)?;
         let pose = app
-            .inspection_state
-            .as_ref()
+            .inspection()
             .expect("viewpoint entry proved inspection state exists")
             .camera();
         app.bounds = section.bounds;
@@ -1409,8 +1534,7 @@ impl Viewer {
     pub fn level_viewpoint_count(&self, section_index: usize) -> Result<usize, JsValue> {
         self.app
             .borrow()
-            .inspection_state
-            .as_ref()
+            .inspection()
             .and_then(|inspection| inspection.viewpoint_count(section_index))
             .ok_or_else(|| JsValue::from_str(&format!("level section {section_index} is absent")))
     }
@@ -1418,8 +1542,7 @@ impl Viewer {
     pub fn level_section(&self) -> Result<usize, JsValue> {
         self.app
             .borrow()
-            .inspection_state
-            .as_ref()
+            .inspection()
             .map(InspectionState::section_index)
             .ok_or_else(|| JsValue::from_str("viewer is not a level scene"))
     }
@@ -1427,9 +1550,101 @@ impl Viewer {
     pub fn level_section_count(&self) -> usize {
         self.app
             .borrow()
-            .inspection_state
-            .as_ref()
+            .inspection()
             .map_or(0, InspectionState::section_count)
+    }
+
+    /// How many builds of this level are resident at once.
+    ///
+    /// All of them, for every level in the recovered corpus: the widest is
+    /// seven object sets, and with texture uploads shared by content the whole
+    /// set costs under a megabyte of texture memory. There is no working-set
+    /// bound and therefore nothing that can silently evict.
+    pub fn level_build_count(&self) -> usize {
+        self.app
+            .borrow()
+            .level_partitions
+            .as_ref()
+            .map_or(0, |partitions| partitions.builds.len())
+    }
+
+    /// The exported id of the build currently showing -- the single fact the
+    /// page's `<select>` and the `?objects=` query are both derived from.
+    pub fn level_build(&self) -> Result<String, JsValue> {
+        let app = self.app.borrow();
+        app.level_partitions
+            .as_ref()
+            .filter(|_| app.level_lens.is_some())
+            .and_then(|partitions| partitions.build(app.selected_build_slot()))
+            .map(|build| build.id.clone())
+            .ok_or_else(|| JsValue::from_str("viewer is not a level scene"))
+    }
+
+    /// The exported id of resident build `slot`, so the page can check its
+    /// selector against the viewer rather than trusting two lists to agree.
+    pub fn level_build_id(&self, slot: usize) -> Result<String, JsValue> {
+        self.app
+            .borrow()
+            .level_partitions
+            .as_ref()
+            .and_then(|partitions| partitions.build(slot))
+            .map(|build| build.id.clone())
+            .ok_or_else(|| JsValue::from_str(&format!("level build slot {slot} is absent")))
+    }
+
+    /// Shows another resident build of this level.
+    ///
+    /// Nothing is fetched, parsed or uploaded: every build is already resident,
+    /// so this selects a primitive range and a navigation runtime. Three things
+    /// are carried across deliberately, because the point of the lens is
+    /// comparison and a comparison is only fair if everything except the build
+    /// holds still:
+    ///
+    /// * the camera, exactly, including fly mode and pointer capture;
+    /// * the animation clock, so both builds are seen at the same moment of
+    ///   the same recovered cycle;
+    /// * the room, by its recovered index, falling back to the new build's own
+    ///   initial room when it does not have that index at all.
+    pub fn select_level_build(&self, id: &str) -> Result<(), JsValue> {
+        let mut app = self.app.borrow_mut();
+        if app.level_lens.is_none() {
+            return Err(JsValue::from_str("viewer is not a level scene"));
+        }
+        // The resident set is the partition table's to name, so the id is
+        // resolved there and never against a second list.
+        let slot = app
+            .level_partitions
+            .as_ref()
+            .and_then(|partitions| partitions.build_slot(id))
+            .ok_or_else(|| JsValue::from_str(&format!("level build {id} is not resident")))?;
+        if slot == app.selected_build_slot() {
+            return Ok(());
+        }
+        let lens = app.level_lens.as_ref().expect("lens presence proved above");
+        let section_index = lens.selected().section_index();
+        let animation_time_ms = lens.selected().animation_time_milliseconds();
+        let camera_pose = app.camera.inspection_pose();
+        let lens = app.level_lens.as_mut().expect("lens presence proved above");
+        lens.selected = slot;
+        let entering = lens.selected_mut();
+        // A build that recovered the same room keeps it; one that did not
+        // keeps whatever room it is already on rather than failing the switch.
+        let _ = entering.enter_section(section_index);
+        entering.set_animation_time(animation_time_ms);
+        entering.update_camera(camera_pose);
+        let entered_section = app
+            .inspection()
+            .expect("lens presence proved above")
+            .section_index();
+        if let Some(bounds) = app
+            .level_partitions
+            .as_ref()
+            .and_then(|partitions| partitions.section_in_build(slot, entered_section))
+            .map(|section| section.bounds)
+        {
+            app.bounds = bounds;
+        }
+        Ok(())
     }
 
     pub fn level_section_primitive_count(&self) -> usize {
@@ -1744,15 +1959,16 @@ impl Viewer {
             return Err(JsValue::from_str("viewer is not a character exhibit"));
         }
         let visible = CharacterExhibit::visibility(&app.scene, archetype)?;
-        let (bind_groups, texture_bytes) = material_bind_groups(
+        let materials = material_bind_groups(
             &app.device,
             &app.queue,
             &app.pipelines.layouts,
             &app.scene,
             &texture_images,
         );
-        app.material_bind_groups = bind_groups;
-        app.material_texture_bytes = texture_bytes;
+        app.material_bind_groups = materials.bind_groups;
+        app.material_texture_bytes = materials.texture_bytes;
+        app.distinct_material_textures = materials.distinct_textures;
         if let Some(exhibit) = app.character.as_mut() {
             exhibit.archetype = archetype;
             exhibit.visible = visible;
@@ -2009,46 +2225,75 @@ fn start_render_loop(app: Rc<RefCell<App>>) -> Result<(), JsValue> {
 /// shared composition's generic asset shape.
 type JsLevelModelAsset = LevelModelAsset<JsValue>;
 
-/// Builds every section from one exact build manifest into a single GPU-ready
-/// scene through the shared `stalker-scene` composition, then seeds the shared
-/// navigation runtime for it. Section ranges remain explicit so the viewer can
-/// change rooms by selecting resident primitives and lights instead of
-/// rebuilding or reloading.
-fn assemble_level_scene(
-    manifest: &LevelPlacementManifest,
+/// Builds every build of a level into one GPU-ready scene through the shared
+/// `stalker-scene` composition, and seeds one navigation runtime and one
+/// archival pose presenter per build.
+///
+/// Section ranges stay explicit so a room switch is a range selection, and now
+/// build ranges do too, so changing the build lens is the same kind of
+/// selection rather than a page load. The asset table is shared across builds,
+/// so a model or texture that two builds ship identically is parsed once and
+/// uploaded once.
+fn assemble_level_builds(
+    builds: &[(String, LevelPlacementManifest)],
     initial_section_index: usize,
     assets: &HashMap<(String, String), JsLevelModelAsset>,
     sprite_textures: &HashMap<String, JsValue>,
 ) -> Result<AssembledLevelScene, JsValue> {
-    let assembled = stalker_scene::compose::assemble_level_scene(manifest, assets, sprite_textures)
-        .map_err(|error| JsValue::from_str(&error.to_string()))?;
-    let inspection_runtime =
-        level_inspection_runtime(manifest, &assembled.partitions, initial_section_index)
+    let sources = builds
+        .iter()
+        .map(|(id, manifest)| (id.as_str(), manifest))
+        .collect::<Vec<_>>();
+    let assembled =
+        stalker_scene::compose::assemble_level_builds(&sources, assets, sprite_textures)
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
     let texture_images = js_sys::Array::new();
     for image in assembled.texture_images {
         texture_images.push(&image.unwrap_or(JsValue::UNDEFINED));
     }
-    let base_phase_offsets_ms = assembled
+    let base_phase_offsets_ms: Vec<f32> = assembled
         .live_primitives
         .iter()
         .map(|live| live.as_ref().map_or(0.0, |live| live.phase_offset_ms))
         .collect();
-    let presenter = GamePresenter::new(
+    let exhibit = GamePresenter::new(
         assembled.enemy_primitives,
         assembled.character_primitives,
         base_phase_offsets_ms,
         &assembled.partitions,
         assembled.scene.primitives.len(),
     );
+    let mut resident = Vec::with_capacity(builds.len());
+    for (slot, (id, manifest)) in builds.iter().enumerate() {
+        // Each build navigates its own rooms. `level_inspection_runtime` reads
+        // the partition table, so it is handed the slice belonging to this
+        // build rather than the whole resident set.
+        let build_partitions = LevelPartitions::single_build(
+            id.clone(),
+            assembled.partitions.build_sections(slot).to_vec(),
+        );
+        let inspection =
+            level_inspection_runtime(manifest, &build_partitions, initial_section_index)
+                .or_else(|_| {
+                    // A build that never recovered the requested room opens on its
+                    // own initial one instead of refusing to be resident.
+                    let fallback = manifest
+                        .initial_section_index
+                        .or_else(|| manifest.sections.first().map(|section| section.index))
+                        .unwrap_or(initial_section_index);
+                    level_inspection_runtime(manifest, &build_partitions, fallback)
+                })
+                .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        resident.push(InspectionState(inspection));
+    }
     Ok((
         assembled.scene,
         texture_images,
         assembled.live_primitives,
         assembled.sky_primitives,
         assembled.partitions,
-        inspection_runtime,
-        presenter,
+        resident,
+        exhibit,
     ))
 }
 
@@ -2077,7 +2322,6 @@ pub async fn start_z1_viewer(
         None,
         None,
         None,
-        None,
     )
     .await
 }
@@ -2096,7 +2340,6 @@ pub async fn start_m3g_viewer(
         texture_images,
         Vec::new(),
         Vec::new(),
-        None,
         None,
         None,
         None,
@@ -2133,7 +2376,6 @@ pub async fn start_character_viewer(
         None,
         None,
         Some(archetype),
-        None,
     )
     .await
 }
@@ -2156,7 +2398,6 @@ pub async fn start_scene_viewer_json(
         None,
         None,
         None,
-        None,
     )
     .await
 }
@@ -2169,7 +2410,9 @@ pub async fn start_scene_viewer_json(
 #[allow(clippy::too_many_arguments)] // wasm-bindgen does not expose a typed Rust asset bundle to JS.
 pub async fn start_level_scene_viewer_json(
     canvas: HtmlCanvasElement,
-    manifest_data: Vec<u8>,
+    build_ids: js_sys::Array,
+    build_manifests: js_sys::Array,
+    selected_build: usize,
     section_index: usize,
     model_hashes: js_sys::Array,
     texture_hashes: js_sys::Array,
@@ -2180,8 +2423,32 @@ pub async fn start_level_scene_viewer_json(
     sprite_texture_hashes: js_sys::Array,
     sprite_texture_images: js_sys::Array,
 ) -> Result<Viewer, JsValue> {
-    let manifest: LevelPlacementManifest = serde_json::from_slice(&manifest_data)
-        .map_err(|error| JsValue::from_str(&format!("invalid level placement JSON: {error}")))?;
+    if build_ids.length() != build_manifests.length() || build_ids.length() == 0 {
+        return Err(JsValue::from_str(
+            "level build id and manifest arrays disagree, or no build was given",
+        ));
+    }
+    if selected_build >= build_ids.length() as usize {
+        return Err(JsValue::from_str(&format!(
+            "selected level build {selected_build} is outside the {} resident builds",
+            build_ids.length()
+        )));
+    }
+    let mut builds = Vec::with_capacity(build_ids.length() as usize);
+    for index in 0..build_ids.length() {
+        let id = array_string(&build_ids, index, "level build id")?;
+        let bytes = build_manifests
+            .get(index)
+            .dyn_into::<js_sys::Uint8Array>()
+            .map_err(|_| {
+                JsValue::from_str(&format!("level build manifest {index} is not Uint8Array"))
+            })?
+            .to_vec();
+        let manifest: LevelPlacementManifest = serde_json::from_slice(&bytes).map_err(|error| {
+            JsValue::from_str(&format!("invalid level placement JSON for {id}: {error}"))
+        })?;
+        builds.push((id, manifest));
+    }
     let asset_count = model_hashes.length();
     if texture_hashes.length() != asset_count
         || model_formats.length() != asset_count
@@ -2257,9 +2524,9 @@ pub async fn start_level_scene_viewer_json(
         live_primitives,
         sky_primitives,
         level_partitions,
-        inspection_runtime,
+        resident_builds,
         level_exhibit,
-    ) = assemble_level_scene(&manifest, section_index, &assets, &sprite_textures)?;
+    ) = assemble_level_builds(&builds, section_index, &assets, &sprite_textures)?;
     start_scene_viewer(
         canvas,
         scene,
@@ -2267,10 +2534,13 @@ pub async fn start_level_scene_viewer_json(
         live_primitives,
         sky_primitives,
         Some(level_partitions),
-        Some(InspectionState(inspection_runtime)),
+        Some(LevelBuildLens {
+            inspections: resident_builds,
+            selected: selected_build,
+            exhibit: level_exhibit,
+        }),
         None,
         None,
-        Some(level_exhibit),
     )
     .await
 }
@@ -2283,10 +2553,9 @@ async fn start_scene_viewer(
     live_primitives: Vec<Option<LivePrimitive>>,
     placed_sky_primitives: Vec<bool>,
     level_partitions: Option<LevelPartitions>,
-    inspection_state: Option<InspectionState>,
+    level_lens: Option<LevelBuildLens>,
     game: Option<GameDriver>,
     character_archetype: Option<i8>,
-    level_exhibit: Option<GamePresenter>,
 ) -> Result<Viewer, JsValue> {
     std::panic::set_hook(Box::new(|panic| {
         console_error_panic_hook::hook(panic);
@@ -2310,10 +2579,9 @@ async fn start_scene_viewer(
             live_primitives,
             placed_sky_primitives,
             level_partitions,
-            inspection_state,
+            level_lens,
             game,
             character_archetype,
-            level_exhibit,
         )
         .await?,
     ));

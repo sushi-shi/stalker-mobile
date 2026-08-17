@@ -216,8 +216,9 @@ mod tests {
             center: [0.5; 3],
             radius: 1.0,
         };
-        LevelPartitions {
-            sections: vec![
+        LevelPartitions::single_build(
+            "set-0",
+            vec![
                 LevelSectionPartition {
                     index: 0,
                     primitive_range: 0..2,
@@ -233,7 +234,7 @@ mod tests {
                     background_color: 0,
                 },
             ],
-        }
+        )
     }
 
     fn frame(section: usize, enemies: Vec<EnemyFrame>) -> GameFrame {

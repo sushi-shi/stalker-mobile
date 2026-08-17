@@ -72,8 +72,8 @@ pub use frame::{
     active_lights, encode_scene_pass, frame_vertices, level_background_color,
     material_bind_groups_from_images, needs_model_stream_update, needs_vertex_stream_update,
     primitive_visible_at, scoped_background_color, scoped_primitive_visible_at, sky_section_slot,
-    FrameError, FrameScope, LevelSceneRenderer, RenderScope, RgbaImage, SceneFrameParams,
-    ScenePassResources, SectionLightCameras, TransparencyOrder,
+    FrameError, FrameScope, LevelSceneRenderer, MaterialBindGroups, RenderScope, RgbaImage,
+    SceneFrameParams, ScenePassResources, SectionLightCameras, TransparencyOrder,
 };
 pub use geometry::{scene_vertices_at, Draw, SceneGeometry};
 pub use overlay::OverlayRenderer;
@@ -82,8 +82,8 @@ pub use pipeline::{
     Jsr184Layouts, Jsr184Pipelines, DEPTH_FORMAT, HALF_BLEND_CONSTANT,
 };
 pub use texture::{
-    display_surface_format, material_sampler, material_texture, write_white_pixel,
-    MATERIAL_TEXTURE_FORMAT,
+    display_surface_format, distinct_texture_groups, material_sampler, material_texture,
+    write_white_pixel, MATERIAL_TEXTURE_FORMAT,
 };
 pub use uniform::{CameraUniform, CameraView, GpuLight, MaterialUniform};
 pub use vertex::{GpuModel, GpuVertex, ScreenAxes};

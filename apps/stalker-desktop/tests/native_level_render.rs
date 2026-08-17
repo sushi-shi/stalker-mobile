@@ -247,6 +247,38 @@ fn real_n70_level_renders_natively_with_room_switching_and_animation() {
     )
     .expect("renderer");
 
+    // Real corpus evidence that material slots share their uploads. The
+    // handles come from `assemble_bundle`'s decode cache, so every placement
+    // of one model hands the renderer the same `Rc<RgbaImage>`; a level that
+    // uploaded one texture per slot would report as many distinct textures as
+    // it has materials. Both halves are asserted, because "distinct <=
+    // materials" is true of a broken renderer too.
+    let (texture_bytes, distinct_textures) = renderer.material_texture_residency();
+    let material_count = renderer.scene().materials.len();
+    assert!(
+        material_count > distinct_textures * 2,
+        "l0 must place enough repeated models to prove sharing: \
+         {material_count} material slots resolved to {distinct_textures} textures"
+    );
+    let per_slot_bytes: u64 = images
+        .iter()
+        .map(|image| {
+            image.map_or(4, |image| {
+                u64::from(image.width()) * u64::from(image.height()) * 4
+            })
+        })
+        .sum();
+    assert!(
+        texture_bytes * 2 < per_slot_bytes,
+        "deduplication must more than halve l0's texture memory: \
+         {texture_bytes} resident bytes against {per_slot_bytes} per-slot bytes"
+    );
+    eprintln!(
+        "l0 native texture residency: {distinct_textures} distinct textures \
+         ({texture_bytes} bytes) behind {material_count} material slots \
+         ({per_slot_bytes} bytes unshared)"
+    );
+
     // The recovered player-start pose: the session opened the level at its
     // initial section/viewpoint, exactly like the museum and the game.
     let (mut camera, _) = initial_camera(renderer.scene(), renderer.partitions(), &session);
@@ -368,7 +400,7 @@ fn real_n70_level_renders_natively_with_room_switching_and_animation() {
         .position(|section| section.index == start_section)
         .expect("the start section is a partition");
     assert_eq!(
-        stalker_gpu::sky_section_slot(partitions, camera.position),
+        stalker_gpu::sky_section_slot(partitions, 0, camera.position),
         Some(start_slot),
         "the recovered player start stands inside its own room"
     );
@@ -381,7 +413,7 @@ fn real_n70_level_renders_natively_with_room_switching_and_animation() {
         outside[2] + renderer.scene().bounds.radius * 10.0,
     );
     assert_eq!(
-        stalker_gpu::sky_section_slot(partitions, far_away),
+        stalker_gpu::sky_section_slot(partitions, 0, far_away),
         None,
         "a vantage outside every room resides in none of their skies"
     );
@@ -421,6 +453,7 @@ fn real_n70_level_renders_natively_with_room_switching_and_animation() {
     assert_eq!(
         stalker_gpu::sky_section_slot(
             renderer.partitions().expect("partitions"),
+            0,
             outside_camera.position
         ),
         None,

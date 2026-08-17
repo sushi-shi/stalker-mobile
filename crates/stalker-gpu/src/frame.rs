@@ -88,6 +88,13 @@ pub struct FrameScope<'a> {
     pub sky_visible: bool,
     /// The active partition's primitive range, when the scene is a level.
     pub active_range: Option<&'a Range<usize>>,
+    /// The selected build's primitive range, when several builds of one level
+    /// are resident. Whole-level scope draws this instead of everything:
+    /// every build sits in the same recovered world coordinates, so drawing
+    /// them all would stack the level on top of itself. `None` for a
+    /// single-build level, where it would be the whole scene anyway, and for
+    /// standalone scenes.
+    pub resident_build_range: Option<&'a Range<usize>>,
     /// Partition slot owning each primitive, aligned with
     /// [`LevelPartitions::sections`]; empty for standalone scenes.
     pub partition_slots: &'a [Option<usize>],
@@ -99,12 +106,16 @@ pub struct FrameScope<'a> {
 
 impl<'a> FrameScope<'a> {
     /// The partition filter this frame applies: section scope keeps the
-    /// historical active-room filter, level scope draws every resident
-    /// section.
+    /// historical active-room filter, level scope draws every resident section
+    /// **of the selected build**.
+    ///
+    /// The build restriction is not cosmetic. Two resident builds of a level
+    /// occupy the same coordinates, so an unrestricted level frame draws the
+    /// whole level twice into the same depth buffer.
     pub fn resident_range(&self) -> Option<&'a Range<usize>> {
         match self.scope {
             RenderScope::Section => self.active_range,
-            RenderScope::Level => None,
+            RenderScope::Level => self.resident_build_range,
         }
     }
 
@@ -149,11 +160,23 @@ impl<'a> FrameScope<'a> {
 /// had -- the museum's free camera reaches it, the fixed cameras could not --
 /// and drawing a room-enclosing box from outside would hide the very
 /// arrangement the visitor flew out to see.
-pub fn sky_section_slot(partitions: &LevelPartitions, eye: glam::Vec3) -> Option<usize> {
+///
+/// Only the selected build's rooms are considered. Every resident build of a
+/// level repeats the same rooms at the same coordinates, so searching all of
+/// them would answer with a room the frame is not drawing.
+pub fn sky_section_slot(
+    partitions: &LevelPartitions,
+    build_slot: usize,
+    eye: glam::Vec3,
+) -> Option<usize> {
+    let offset = partitions
+        .build(build_slot)
+        .map_or(0, |build| build.section_slots.start);
     partitions
-        .sections
+        .build_sections(build_slot)
         .iter()
         .enumerate()
+        .map(|(slot, section)| (slot + offset, section))
         .filter(|(_, section)| bounds_contain(&section.bounds, eye))
         .min_by(|(left_slot, left), (right_slot, right)| {
             bounds_volume(&left.bounds)
@@ -329,14 +352,18 @@ impl SectionLightCameras {
 /// A level uploads every section's lights once and keeps them resident, so a
 /// room switch is a range selection rather than a re-upload. A standalone model
 /// has no partitions and uses all of its lights.
+///
+/// `build_slot` names which resident build's rooms to look in; it is `0` for
+/// every host that loads one build at a time.
 pub fn active_lights<'a>(
     scene: &'a Scene,
     level_partitions: Option<&LevelPartitions>,
+    build_slot: usize,
     active_section: Option<usize>,
 ) -> &'a [SceneLight] {
     level_partitions
         .zip(active_section)
-        .and_then(|(partitions, section)| partitions.section(section))
+        .and_then(|(partitions, section)| partitions.section_in_build(build_slot, section))
         .map_or(scene.lights.as_slice(), |partition| {
             &scene.lights[partition.light_range.clone()]
         })
@@ -720,12 +747,29 @@ impl RgbaImage {
     }
 }
 
+/// One bind group per recovered material, plus what the shared texture uploads
+/// behind them actually cost.
+///
+/// The bind groups stay per material because a material's colours, blending
+/// and culling are its own; only the *texture* behind them is shared.
+pub struct MaterialBindGroups {
+    pub groups: Vec<wgpu::BindGroup>,
+    /// Bytes of the distinct textures actually uploaded.
+    pub texture_bytes: u64,
+    /// How many distinct textures those material slots resolved to.
+    pub distinct_textures: usize,
+}
+
 /// Builds one bind group per recovered material from CPU-decoded pixels.
 ///
 /// The texture, sampler, uniform, and bind group construction is identical to
 /// the museum's `ImageBitmap` path; only the source of the pixels differs. A
 /// `None` image becomes the shared opaque-white pixel, so an untextured
 /// material renders its own diffuse color.
+///
+/// Slots holding the same decoded image share one upload
+/// ([`crate::distinct_texture_groups`]); samplers likewise come in only the two
+/// recovered filtering variants, so they are shared as well.
 pub fn material_bind_groups_from_images(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -733,7 +777,7 @@ pub fn material_bind_groups_from_images(
     scene: &Scene,
     images: &[Option<&RgbaImage>],
     label: &str,
-) -> Result<Vec<wgpu::BindGroup>, FrameError> {
+) -> Result<MaterialBindGroups, FrameError> {
     if images.len() != scene.materials.len() {
         return Err(FrameError(format!(
             "scene has {} materials but {} texture slots",
@@ -741,17 +785,22 @@ pub fn material_bind_groups_from_images(
             images.len()
         )));
     }
-    Ok(scene
-        .materials
+    let (slots, representatives) = crate::distinct_texture_groups(images, |left, right| {
+        match (left, right) {
+            (None, None) => true,
+            // Handle identity: `Rc<RgbaImage>` clones of one decode share an
+            // address, two separate decodes never do.
+            (Some(left), Some(right)) => std::ptr::eq(*left, *right),
+            _ => false,
+        }
+    });
+    let mut texture_bytes = 0u64;
+    let views = representatives
         .iter()
-        .zip(images)
-        .map(|(material, image)| {
-            let sampler = crate::material_sampler(
-                device,
-                material.linear_filtering,
-                &format!("{label} material sampler"),
-            );
+        .map(|&representative| {
+            let image = images[representative];
             let (width, height) = image.map_or((1, 1), |image| (image.width, image.height));
+            texture_bytes += u64::from(width) * u64::from(height) * 4;
             let texture = crate::material_texture(
                 device,
                 width,
@@ -781,7 +830,17 @@ pub fn material_bind_groups_from_images(
             } else {
                 crate::write_white_pixel(queue, &texture);
             }
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            texture.create_view(&wgpu::TextureViewDescriptor::default())
+        })
+        .collect::<Vec<_>>();
+    let samplers = [false, true].map(|linear| {
+        crate::material_sampler(device, linear, &format!("{label} material sampler"))
+    });
+    let groups = scene
+        .materials
+        .iter()
+        .zip(&slots)
+        .map(|(material, &slot)| {
             let buffer = crate::material_uniform_buffer(
                 device,
                 &MaterialUniform::new(material, scene.two_sided_lighting),
@@ -789,13 +848,18 @@ pub fn material_bind_groups_from_images(
             );
             layouts.material_bind_group(
                 device,
-                &view,
-                &sampler,
+                &views[slot],
+                &samplers[usize::from(material.linear_filtering)],
                 &buffer,
                 &format!("{label} material bind group"),
             )
         })
-        .collect())
+        .collect();
+    Ok(MaterialBindGroups {
+        groups,
+        texture_bytes,
+        distinct_textures: views.len(),
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -856,6 +920,10 @@ pub struct LevelSceneRenderer {
     /// Per-primitive host override: a live game hides spawn-gated enemies
     /// here without touching the shared visibility rules. Empty means none.
     primitive_hidden: Vec<bool>,
+    /// Bytes of the distinct material textures actually uploaded, and how many
+    /// of them there are. Reported, never used to draw.
+    material_texture_bytes: u64,
+    distinct_material_textures: usize,
 }
 
 impl LevelSceneRenderer {
@@ -951,7 +1019,7 @@ impl LevelSceneRenderer {
             &camera_buffer,
             &format!("{label} camera bind group"),
         );
-        let material_bind_groups = material_bind_groups_from_images(
+        let materials = material_bind_groups_from_images(
             device,
             queue,
             &pipelines.layouts,
@@ -959,6 +1027,9 @@ impl LevelSceneRenderer {
             images,
             label,
         )?;
+        let material_texture_bytes = materials.texture_bytes;
+        let distinct_material_textures = materials.distinct_textures;
+        let material_bind_groups = materials.groups;
         let material_blending_modes = scene
             .materials
             .iter()
@@ -1006,11 +1077,21 @@ impl LevelSceneRenderer {
             render_scope: RenderScope::Section,
             sky_visible: RenderScope::Section.default_sky_visible(),
             primitive_hidden,
+            material_texture_bytes,
+            distinct_material_textures,
         })
     }
 
     pub fn scene(&self) -> &Scene {
         &self.scene
+    }
+
+    /// Bytes of the distinct material textures resident on the GPU, and how
+    /// many distinct textures the scene's material slots resolved to. The
+    /// second number is what proves the first one is deduplicated: a scene
+    /// with more material slots than distinct textures is sharing uploads.
+    pub fn material_texture_residency(&self) -> (u64, usize) {
+        (self.material_texture_bytes, self.distinct_material_textures)
     }
 
     // ------------------------------------------------------------------
@@ -1130,7 +1211,12 @@ impl LevelSceneRenderer {
             bytemuck::bytes_of(&CameraUniform::new(
                 &frame.view,
                 frame.show_back_faces,
-                active_lights(&self.scene, self.partitions.as_ref(), frame.active_section),
+                active_lights(
+                    &self.scene,
+                    self.partitions.as_ref(),
+                    0,
+                    frame.active_section,
+                ),
                 frame.animation_time_ms,
             )),
         );
@@ -1178,19 +1264,26 @@ impl LevelSceneRenderer {
         depth: &DepthTexture,
         frame: &SceneFrameParams,
     ) {
+        // The native host loads one build at a time, so its selected build is
+        // always slot 0; the museum is the host that keeps several resident.
         let partition = frame
             .active_section
             .zip(self.partitions.as_ref())
-            .and_then(|(section, partitions)| partitions.section(section));
+            .and_then(|(section, partitions)| partitions.section_in_build(0, section));
         let frame_scope = FrameScope {
             scope: self.render_scope,
             sky_visible: self.sky_visible,
             active_range: partition.map(|partition| &partition.primitive_range),
+            resident_build_range: self
+                .partitions
+                .as_ref()
+                .and_then(|partitions| partitions.build(0))
+                .map(|build| &build.primitive_range),
             partition_slots: &self.partition_slots,
             sky_section: self
                 .partitions
                 .as_ref()
-                .and_then(|partitions| sky_section_slot(partitions, frame.view.eye_position)),
+                .and_then(|partitions| sky_section_slot(partitions, 0, frame.view.eye_position)),
         };
         let draw_order = self.transparency.frame_order(
             &self.transforms,
@@ -1245,6 +1338,7 @@ impl LevelSceneRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use stalker_scene::compose::LevelBuildPartition;
     use stalker_scene::compose::LevelSectionPartition;
     use stalker_scene::{Bounds, Material, Primitive, UpAxis, Vertex};
 
@@ -1317,8 +1411,9 @@ mod tests {
     }
 
     fn partitions() -> LevelPartitions {
-        LevelPartitions {
-            sections: vec![
+        LevelPartitions::single_build(
+            "set-0",
+            vec![
                 LevelSectionPartition {
                     index: 0,
                     primitive_range: 0..1,
@@ -1344,7 +1439,7 @@ mod tests {
                     background_color: 0x00ff_0000,
                 },
             ],
-        }
+        )
     }
 
     /// A room switch selects resident light and primitive ranges; it never
@@ -1353,10 +1448,15 @@ mod tests {
     fn room_selection_is_a_range_selection() {
         let scene = scene_with(vec![primitive(), primitive()], vec![light(), light()]);
         let partitions = partitions();
-        assert_eq!(active_lights(&scene, Some(&partitions), Some(1)).len(), 1);
-        assert_eq!(active_lights(&scene, Some(&partitions), None).len(), 2);
-        assert_eq!(active_lights(&scene, None, Some(1)).len(), 2);
-        let range = partitions.section(1).map(|p| p.primitive_range.clone());
+        assert_eq!(
+            active_lights(&scene, Some(&partitions), 0, Some(1)).len(),
+            1
+        );
+        assert_eq!(active_lights(&scene, Some(&partitions), 0, None).len(), 2);
+        assert_eq!(active_lights(&scene, None, 0, Some(1)).len(), 2);
+        let range = partitions
+            .section_in_build(0, 1)
+            .map(|p| p.primitive_range.clone());
         assert!(!primitive_visible_at(
             &scene,
             &[None, None],
@@ -1380,7 +1480,7 @@ mod tests {
         let partitions = partitions();
         let active = level_background_color(
             partitions
-                .section(1)
+                .section_in_build(0, 1)
                 .map(|partition| partition.background_color),
         );
         assert_eq!(active.r, 1.0);
@@ -1541,6 +1641,87 @@ mod tests {
         assert!(needs_vertex_stream_update(&host_scene, &[Some(live)]));
     }
 
+    /// Whole-level scope draws exactly the selected build, and the sky comes
+    /// from a room of that build.
+    ///
+    /// This is the load-bearing half of making the build lens resident. Every
+    /// build of a level sits in the same recovered world coordinates, so a
+    /// level frame that ignored the build range would draw the level once per
+    /// resident build into one depth buffer. The test therefore asserts both
+    /// that the selected build's primitives are drawn *and* that the others
+    /// are not -- a scope that draws everything satisfies only the first.
+    #[test]
+    fn whole_level_scope_draws_only_the_selected_build() {
+        let room =
+            |index: usize, primitives: Range<usize>, minimum: [f32; 3]| LevelSectionPartition {
+                index,
+                primitive_range: primitives,
+                light_range: 0..0,
+                bounds: Bounds {
+                    minimum,
+                    maximum: [minimum[0] + 10.0, minimum[1] + 10.0, minimum[2] + 10.0],
+                    center: [0.0; 3],
+                    radius: 1.0,
+                },
+                background_color: 0,
+            };
+        // Two builds of one level, each with two rooms at the same coordinates
+        // -- which is what a real build pair looks like.
+        let partitions = LevelPartitions {
+            sections: vec![
+                room(0, 0..1, [0.0; 3]),
+                room(1, 1..2, [20.0; 3]),
+                room(0, 2..3, [0.0; 3]),
+                room(1, 3..4, [20.0; 3]),
+            ],
+            builds: vec![
+                LevelBuildPartition {
+                    id: "set-0".into(),
+                    section_slots: 0..2,
+                    primitive_range: 0..2,
+                },
+                LevelBuildPartition {
+                    id: "set-1".into(),
+                    section_slots: 2..4,
+                    primitive_range: 2..4,
+                },
+            ],
+        };
+        let scene = scene_with(vec![primitive(); 4], Vec::new());
+        let slots = partitions.primitive_slots(4);
+        let live: [Option<LivePrimitive>; 4] = [None, None, None, None];
+        let drawn = |build_slot: usize| {
+            let build = partitions.build(build_slot).expect("resident build");
+            let scope = FrameScope {
+                scope: RenderScope::Level,
+                sky_visible: true,
+                active_range: None,
+                resident_build_range: Some(&build.primitive_range),
+                partition_slots: &slots,
+                sky_section: None,
+            };
+            (0..4)
+                .filter(|index| {
+                    scoped_primitive_visible_at(&scene, &live, &scope, &[false; 4], *index, 0.0)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(drawn(0), vec![0, 1], "set-0 must draw its own two rooms");
+        assert_eq!(drawn(1), vec![2, 3], "set-1 must draw its own two rooms");
+        // The eye is inside room 0, which both builds place at the origin; the
+        // sky must come from the selected build's copy of it.
+        let eye = glam::Vec3::splat(5.0);
+        assert_eq!(sky_section_slot(&partitions, 0, eye), Some(0));
+        assert_eq!(sky_section_slot(&partitions, 1, eye), Some(2));
+        // A single-build level keeps the historical answer: no build range, so
+        // level scope draws everything resident.
+        let single = LevelPartitions::single_build("set-0", vec![room(0, 0..1, [0.0; 3])]);
+        assert_eq!(
+            single.build(0).map(|build| build.primitive_range.clone()),
+            Some(0..1)
+        );
+    }
+
     /// An image whose byte length disagrees with its dimensions is rejected
     /// instead of panicking in the upload.
     #[test]
@@ -1556,7 +1737,9 @@ mod tests {
     fn scope_and_sky_rules_gate_visibility() {
         let scene = scene_with(vec![primitive(), primitive()], vec![light(), light()]);
         let partitions = partitions();
-        let active_range = partitions.section(1).map(|p| p.primitive_range.clone());
+        let active_range = partitions
+            .section_in_build(0, 1)
+            .map(|p| p.primitive_range.clone());
         let slots = partitions.primitive_slots(2);
         let live: [Option<LivePrimitive>; 2] = [None, None];
         let visible = |scope, sky_visible, is_sky: &[bool], sky_section, index| {
@@ -1567,6 +1750,7 @@ mod tests {
                     scope,
                     sky_visible,
                     active_range: active_range.as_ref(),
+                    resident_build_range: None,
                     partition_slots: &slots,
                     sky_section,
                 },
@@ -1652,52 +1836,54 @@ mod tests {
             },
             background_color: 0,
         };
-        let partitions = LevelPartitions {
-            sections: vec![room(0, [0.0; 3], [10.0; 3]), room(1, [20.0; 3], [30.0; 3])],
-        };
+        let partitions = LevelPartitions::single_build(
+            "set-0",
+            vec![room(0, [0.0; 3], [10.0; 3]), room(1, [20.0; 3], [30.0; 3])],
+        );
         assert_eq!(
-            sky_section_slot(&partitions, glam::Vec3::new(5.0, 5.0, 5.0)),
+            sky_section_slot(&partitions, 0, glam::Vec3::new(5.0, 5.0, 5.0)),
             Some(0)
         );
         assert_eq!(
-            sky_section_slot(&partitions, glam::Vec3::new(25.0, 25.0, 25.0)),
+            sky_section_slot(&partitions, 0, glam::Vec3::new(25.0, 25.0, 25.0)),
             Some(1)
         );
         // Between the rooms, and on the far side of both.
         assert_eq!(
-            sky_section_slot(&partitions, glam::Vec3::new(15.0, 15.0, 15.0)),
+            sky_section_slot(&partitions, 0, glam::Vec3::new(15.0, 15.0, 15.0)),
             None
         );
         assert_eq!(
-            sky_section_slot(&partitions, glam::Vec3::new(-1.0, 5.0, 5.0)),
+            sky_section_slot(&partitions, 0, glam::Vec3::new(-1.0, 5.0, 5.0)),
             None
         );
         // Boundaries count as inside, so a camera resting exactly on a room's
         // recovered extent keeps that room's sky rather than losing it.
-        assert_eq!(sky_section_slot(&partitions, glam::Vec3::ZERO), Some(0));
+        assert_eq!(sky_section_slot(&partitions, 0, glam::Vec3::ZERO), Some(0));
         // A room enclosed by a larger one yields the tighter room.
-        let nested = LevelPartitions {
-            sections: vec![room(0, [0.0; 3], [100.0; 3]), room(1, [40.0; 3], [60.0; 3])],
-        };
+        let nested = LevelPartitions::single_build(
+            "set-0",
+            vec![room(0, [0.0; 3], [100.0; 3]), room(1, [40.0; 3], [60.0; 3])],
+        );
         assert_eq!(
-            sky_section_slot(&nested, glam::Vec3::new(50.0, 50.0, 50.0)),
+            sky_section_slot(&nested, 0, glam::Vec3::new(50.0, 50.0, 50.0)),
             Some(1)
         );
         assert_eq!(
-            sky_section_slot(&nested, glam::Vec3::new(10.0, 10.0, 10.0)),
+            sky_section_slot(&nested, 0, glam::Vec3::new(10.0, 10.0, 10.0)),
             Some(0)
         );
         // Identical rooms are resolved by slot, so a frame never depends on
         // iteration order.
-        let twins = LevelPartitions {
-            sections: vec![room(0, [0.0; 3], [10.0; 3]), room(1, [0.0; 3], [10.0; 3])],
-        };
-        assert_eq!(sky_section_slot(&twins, glam::Vec3::splat(5.0)), Some(0));
+        let twins = LevelPartitions::single_build(
+            "set-0",
+            vec![room(0, [0.0; 3], [10.0; 3]), room(1, [0.0; 3], [10.0; 3])],
+        );
+        assert_eq!(sky_section_slot(&twins, 0, glam::Vec3::splat(5.0)), Some(0));
         assert_eq!(
             sky_section_slot(
-                &LevelPartitions {
-                    sections: Vec::new()
-                },
+                &LevelPartitions::single_build("set-0", Vec::new()),
+                0,
                 glam::Vec3::ZERO
             ),
             None
@@ -1713,7 +1899,7 @@ mod tests {
     fn scoped_background_is_the_recovered_color_in_every_scope() {
         let partitions = partitions();
         let background = partitions
-            .section(1)
+            .section_in_build(0, 1)
             .map(|partition| partition.background_color);
         for scope in [RenderScope::Section, RenderScope::Level] {
             assert_eq!(
