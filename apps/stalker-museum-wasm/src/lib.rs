@@ -891,7 +891,6 @@ impl App {
             }
             self.set_animation_time_ms(animation_time_ms);
         }
-        self.apply_archival_level_poses();
         if self.camera.mode == CameraMode::Fly && delta > 0.0 {
             let forward = self.camera.forward();
             let right = forward.cross(self.camera.up).normalize_or_zero();
@@ -981,6 +980,9 @@ impl App {
     }
 
     fn prepare_gpu_state(&mut self, width: u32, height: u32) {
+        // Ahead of reading the clock, so a scrubbed time captured without an
+        // intervening frame is posed at the time it is rendered at.
+        self.apply_archival_level_poses();
         let animation_time_ms = self.animation_time_ms();
         let active_section = self.active_section_index();
         let matrix = self
