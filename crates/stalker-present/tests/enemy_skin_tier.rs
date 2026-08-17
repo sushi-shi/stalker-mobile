@@ -155,3 +155,103 @@ fn the_two_corpus_tiers_disagree_about_what_a_bandit_wears() {
         Some("pbandit.png")
     );
 }
+
+/// Every entry name a build's archive actually contains.
+fn archive_entries(bytes: &[u8]) -> Vec<String> {
+    let mut archive =
+        zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("corpus jar is a zip");
+    (0..archive.len())
+        .filter_map(|index| {
+            archive
+                .by_index(index)
+                .ok()
+                .map(|file| file.name().to_owned())
+        })
+        .collect()
+}
+
+fn archive_file(bytes: &[u8], name: &str) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
+    let mut entry = archive.by_name(name).ok()?;
+    let mut data = Vec::new();
+    entry.read_to_end(&mut data).ok()?;
+    Some(data)
+}
+
+/// Every character a single-skin build's level draws wears `pstalker.png`, and
+/// that skin is in the archive.
+///
+/// The tier closed the *enemy* half. Type-4 interactive characters escaped it:
+/// they take their skin from the level object registry, which is byte-identical
+/// across the whole lineage (`sha256:a827b319...`) and names `pbandit.png`,
+/// `pkiller.png` and `psoldier.png` for six of its objects -- none of which a
+/// single-skin build packages. The build did not honour those names either:
+/// `nokia-6230i_cz.jar`'s `applyInteractiveCharacterTexture` binds the literal
+/// `"pstalker.png"`, and its `loadInteractiveCharacterModel` no longer passes
+/// an object id at all, the same rewrite that flattened
+/// `applyEnemyBodyTexture`'s variant table into one constant.
+///
+/// This runs on the archive rather than through `ContentDatabase::import_jar`,
+/// which still rejects every single-skin build (see the test above).
+#[test]
+fn every_character_a_single_skin_build_draws_wears_the_skin_it_packages() {
+    let Some(bytes) = jar("nokia-6230i_cz.jar") else {
+        eprintln!("corpus absent; skipping the single-skin level character check");
+        return;
+    };
+    let entries = archive_entries(&bytes);
+    let packaged = |name: &str| entries.iter().any(|entry| entry == name);
+    let tier = EnemySkinTier::of_build(packaged);
+    assert_eq!(tier.label(), "single");
+    // Exactly one `p*.png`, and it is the one the tier reports.
+    let faction_skins = entries
+        .iter()
+        .filter(|entry| entry.starts_with('p') && entry.ends_with(".png"))
+        .collect::<Vec<_>>();
+    assert_eq!(faction_skins, ["pstalker.png"], "{faction_skins:?}");
+
+    // Every enemy variant.
+    for archetype in 0..stalker_present::ENEMY_ARCHETYPE_COUNT {
+        let skin = tier
+            .body_texture_name(archetype)
+            .unwrap_or_else(|| panic!("variant {archetype} binds no skin"));
+        assert_eq!(skin, "pstalker.png", "variant {archetype}");
+        assert!(packaged(skin), "variant {archetype} binds an absent {skin}");
+    }
+
+    // Every type-4 interactive character in that build's own registry.
+    let registry = archive_file(&bytes, "objects").expect("the build packages its object registry");
+    let table = stalker_formats::objects::parse(&registry).expect("parse the object registry");
+    let characters = table
+        .objects
+        .iter()
+        .filter(|definition| definition.object_type == 4)
+        .collect::<Vec<_>>();
+    assert!(
+        characters.len() >= 6,
+        "the registry places {} type-4 characters",
+        characters.len()
+    );
+    let mut substituted = 0usize;
+    for definition in &characters {
+        let bound = tier.character_texture_name(&definition.texture);
+        assert_eq!(bound, "pstalker.png", "object names {}", definition.texture);
+        assert!(
+            packaged(bound),
+            "an interactive character binds absent {bound}"
+        );
+        if definition.texture != bound {
+            substituted += 1;
+        }
+    }
+    // The substitution must be doing real work: the registry genuinely names
+    // skins this build does not ship, which is what drew them untextured.
+    assert!(
+        substituted > 0,
+        "the registry named no unpackaged skin, so this gate proves nothing"
+    );
+    assert!(characters
+        .iter()
+        .any(|definition| !packaged(&definition.texture)));
+}

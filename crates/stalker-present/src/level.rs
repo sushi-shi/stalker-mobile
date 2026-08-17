@@ -268,6 +268,27 @@ impl EnemySkinTier {
         let recovered = enemy_body_texture_name(archetype)?;
         Some(self.single_skin().unwrap_or(recovered))
     }
+
+    /// The body texture this *build* draws a type-4 interactive character with,
+    /// given the name its level object registry carries.
+    ///
+    /// Enemies are not the only characters wearing a faction skin, and this is
+    /// the path that escaped the tier. `applyInteractiveCharacterTexture` reads
+    /// `World.objectTexturePaths[objectId]` verbatim in the four-faction
+    /// builds. The single-skin builds compiled that lookup away: in
+    /// `nokia-6230i_cz.jar` the method binds the literal `"pstalker.png"` and
+    /// `loadInteractiveCharacterModel` no longer passes it an object id at all
+    /// -- the same rewrite that turned `applyEnemyBodyTexture`'s variant table
+    /// into one constant.
+    ///
+    /// The registry is byte-identical across the lineage
+    /// (`sha256:a827b319...`) and names `pbandit.png`, `pkiller.png` and
+    /// `psoldier.png` for six of its type-4 objects, none of which a
+    /// single-skin build packages. Honouring it there binds a texture that is
+    /// not in the archive, which is what drew those characters untextured.
+    pub fn character_texture_name<'a>(&self, recovered: &'a str) -> &'a str {
+        self.single_skin().unwrap_or(recovered)
+    }
 }
 
 /// `attachEnemyWeaponModel`: the single weapon mesh user ID an enemy variant
@@ -401,8 +422,11 @@ pub fn world_render_bundle(
                 .map(|instance| {
                     let model = (!instance.model.is_empty() && instance.model != "*")
                         .then_some(instance.model.clone());
-                    let texture = (!instance.texture.is_empty() && instance.texture != "null.png")
-                        .then_some(instance.texture.clone())
+                    let recovered_texture = (!instance.texture.is_empty()
+                        && instance.texture != "null.png")
+                        .then_some(instance.texture.clone());
+                    let texture = recovered_texture
+                        .clone()
                         .filter(|name| content.asset(name).is_some());
                     if instance.object_type == 1 {
                         if let Some(texture) = texture.as_ref() {
@@ -412,9 +436,19 @@ pub fn world_render_bundle(
                         asset_keys.insert((model.clone(), texture.clone()), ());
                     }
                     let character_components = if instance.object_type == 4 {
+                        // The skin an interactive character *wears* is its
+                        // build's, not the shared object registry's: a
+                        // single-skin build compiled the registry lookup away
+                        // and binds `pstalker.png`. Resolve from the recovered
+                        // name rather than from `texture`, which has already
+                        // dropped the registry names such a build never
+                        // packages.
                         special_character_components(
                             model.as_deref().unwrap_or("pers.m3g"),
-                            texture.as_deref(),
+                            recovered_texture
+                                .as_deref()
+                                .map(|name| skin_tier.character_texture_name(name))
+                                .filter(|name| content.asset(name).is_some()),
                             instance.render_mode,
                             instance.flags,
                             &mut asset_keys,

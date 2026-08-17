@@ -2501,11 +2501,21 @@ fn special_character_components(
             }
             let animation_time_ms = f32::from(definition.animation_code) * 100.0;
             let body_user_ids = stalker_present::CHARACTER_BODY_USER_IDS.to_vec();
+            // The skin an interactive character *wears* is its build's, not
+            // the shared object registry's. The registry is byte-identical
+            // across the lineage and names faction skins a single-skin build
+            // does not package, and such a build compiled the registry lookup
+            // out of `applyInteractiveCharacterTexture` altogether. Binding
+            // the registry name there resolved to nothing and drew the
+            // character untextured.
             let mut components = vec![character_component(
                 CharacterComponentDefinition {
                     role: CharacterComponentRole::Body,
                     model_name: definition.model_name,
-                    texture_override_name: Some(definition.texture_name),
+                    texture_override_name: Some(
+                        build_skin_tier(build_resources)
+                            .character_texture_name(definition.texture_name),
+                    ),
                     source_user_ids: body_user_ids.clone(),
                     texture_override_user_ids: body_user_ids,
                     animation_time_ms,
@@ -4171,6 +4181,60 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert!(four_faction_skins.iter().any(|name| name == "pbandit.png"));
+
+        // Enemies are not the only characters wearing a faction skin, and the
+        // other kind escaped the tier entirely. A type-4 interactive character
+        // takes its skin from the shared object registry, which is
+        // byte-identical across the lineage and names `pbandit.png`,
+        // `pkiller.png` and `psoldier.png` -- none of which a single-skin
+        // build packages. `nokia-6230i_cz.jar` compiled that lookup away: its
+        // `applyInteractiveCharacterTexture` binds the literal
+        // `"pstalker.png"` and `loadInteractiveCharacterModel` no longer even
+        // passes it an object id.
+        let character_skins = |set: &LevelObjectSet| {
+            set.objects
+                .iter()
+                .filter(|object| object.object_type == 4)
+                .filter_map(|object| {
+                    object
+                        .character_components
+                        .iter()
+                        .find(|component| component.role == CharacterComponentRole::Body)
+                        .and_then(|component| component.texture_override.as_ref())
+                        .map(|texture| (texture.name.clone(), texture.sha256.is_some()))
+                })
+                .collect::<Vec<_>>()
+        };
+        let single_characters = character_skins(&sets[0]);
+        assert!(
+            single_characters.len() >= 6,
+            "the recovered registry places type-4 characters: {single_characters:?}"
+        );
+        assert!(
+            single_characters
+                .iter()
+                .all(|(name, resolved)| name == "pstalker.png" && *resolved),
+            "a single-skin build dresses its interactive characters in the skin \
+             it packages, and that skin must resolve: {single_characters:?}"
+        );
+        // ...and the four-faction build still wears the registry's own names,
+        // so this is a substitution rather than a flattening of the lineage.
+        let four_faction_characters = character_skins(&sets[1]);
+        assert_eq!(four_faction_characters.len(), single_characters.len());
+        assert!(
+            four_faction_characters
+                .iter()
+                .all(|(_, resolved)| *resolved),
+            "the four-faction build packages every registry skin: {four_faction_characters:?}"
+        );
+        let registry_names = four_faction_characters
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(
+            registry_names.len() > 1 && registry_names.contains("psoldier.png"),
+            "the registry names more than one faction skin: {registry_names:?}"
+        );
     }
 
     /// A `.z1` model must publish the texture *its own materials* name, not an

@@ -2962,6 +2962,7 @@ dependencies = [
  "stalker-engine",
  "stalker-formats",
  "stalker-scene",
+ "zip",
 ]
 
 [[package]]
