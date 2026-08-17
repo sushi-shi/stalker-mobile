@@ -711,6 +711,11 @@ const playbackSpeeds = [
         const target = (requestedBuild && entry.byArchive[requestedBuild]) || entry.sha;
         const url = new URL(`museum/${target}/`, new URL(document.documentElement.dataset.base || "/", window.location.origin));
         if (requestedBuild) url.searchParams.set("build", requestedBuild);
+        // `test` is a property of the session, not of the level being left:
+        // dropping it silently takes the viewer handle away from a visitor
+        // who asked for it, and there is no way to ask again except by
+        // editing the URL.
+        if (current.searchParams.get("test") === "1") url.searchParams.set("test", "1");
         window.location.href = url.href;
       });
     }

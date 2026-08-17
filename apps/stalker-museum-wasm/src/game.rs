@@ -97,10 +97,30 @@ impl ChromeContext {
     }
 }
 
+/// What the page's *uploaded* scene is, shared between the [`ModernGame`]
+/// handle and the render loop's [`GameDriver`].
+///
+/// The recovered `LOAD_LOCATION` arm moves the campaign to another level
+/// inside `GameSession::advance`, but the page's models, textures, partitions
+/// and live primitives were decoded and uploaded once, for one level. Every
+/// level numbers its sections from zero, so a stale partition table answers
+/// happily for section 0 of the level it is not holding — arriving in l1s0
+/// draws l0s0. One shared record of what is actually resident is what lets
+/// the render loop notice and the page reload.
+pub(crate) struct PlayResidency {
+    /// `None` until `start_player` has uploaded a scene.
+    resident: Option<stalker_present::driver::ResidentLevel>,
+    /// The level the campaign arrived in while `resident` stayed uploaded.
+    pending_reload: Option<stalker_content::LevelId>,
+}
+
 pub(crate) struct GameDriver {
     session: Rc<RefCell<GameSession>>,
     pending: Rc<RefCell<Vec<InputCommand>>>,
     events: Rc<RefCell<Vec<GameEvent>>>,
+    /// The resident scene's level identity and the reload the page owes,
+    /// shared with the page-facing handle.
+    residency: Rc<RefCell<PlayResidency>>,
     /// The recovered chrome, shared with the page-facing handle.
     chrome: Rc<RefCell<ChromeContext>>,
     /// The shared composition-identity presenter: enemy/character maps,
@@ -258,6 +278,23 @@ impl crate::App {
             .borrow_mut()
             .extend(chrome.flow.take_engine_commands());
         drop(chrome);
+        // The campaign may have crossed into another level inside the advance
+        // above (map travel, the kobold jump, a new game started elsewhere).
+        // Nothing below may touch the resident scene until the page has
+        // re-decoded and re-uploaded for it: the frame's section index,
+        // camera and enemy poses are all the arrived level's, and the
+        // resident partition table is the previous level's.
+        {
+            let mut residency = game.residency.borrow_mut();
+            if let Some(arrived) = residency
+                .resident
+                .as_ref()
+                .and_then(|resident| resident.stale_against(&snapshot))
+            {
+                residency.pending_reload = Some(arrived);
+                return;
+            }
+        }
         if !advance {
             return;
         }
@@ -349,6 +386,9 @@ pub struct ModernGame {
     events: Rc<RefCell<Vec<GameEvent>>>,
     chrome: Rc<RefCell<ChromeContext>>,
     audio: Rc<RefCell<crate::audio::PlayAudio>>,
+    /// The one record of what the page has uploaded, shared with the render
+    /// loop. See [`PlayResidency`].
+    residency: Rc<RefCell<PlayResidency>>,
     /// See [`GameDriver::discard_save`].
     discard_save: Rc<std::cell::Cell<bool>>,
 }
@@ -394,8 +434,43 @@ impl ModernGame {
             events: Rc::new(RefCell::new(Vec::new())),
             chrome,
             audio,
+            residency: Rc::new(RefCell::new(PlayResidency {
+                resident: None,
+                pending_reload: None,
+            })),
             discard_save: Rc::new(std::cell::Cell::new(false)),
         })
+    }
+
+    /// The level the page's uploaded scene actually is, or an empty string
+    /// before the first `start_player`.
+    ///
+    /// This is not the same fact as the level the campaign is playing. The
+    /// page draws the former and the engine simulates the latter, and the
+    /// recovered `LOAD_LOCATION` arm can change the latter mid-frame.
+    pub fn resident_level(&self) -> String {
+        self.residency
+            .borrow()
+            .resident
+            .as_ref()
+            .map(|resident| resident.level().as_str().to_owned())
+            .unwrap_or_default()
+    }
+
+    /// The level the campaign has arrived in while the page still holds the
+    /// previous one, or an empty string while the two agree.
+    ///
+    /// Non-empty means the render loop has stopped applying frames and the
+    /// page owes a `start_player` over the new level's assets. It keeps
+    /// answering until that happens, so the page — not the engine — decides
+    /// when the reload runs, and one dropped animation frame cannot lose it.
+    pub fn pending_level_reload(&self) -> String {
+        self.residency
+            .borrow()
+            .pending_reload
+            .as_ref()
+            .map(|level| level.as_str().to_owned())
+            .unwrap_or_default()
     }
 
     /// Every recovered language the bundle carries, as
@@ -842,18 +917,20 @@ impl ModernGame {
             .map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
-    /// Restores a `SaveGame`. The resident renderer holds this level's scene,
-    /// so a save from another level is refused instead of drawn wrongly.
+    /// Restores a `SaveGame`.
+    ///
+    /// A save from another level used to be refused here, because the
+    /// resident renderer holds one level's scene and drawing the restored
+    /// campaign over it would be wrong. The refusal compared against the
+    /// level the handle was *constructed* with, which stops being the
+    /// resident level the moment the campaign travels, so it both refused
+    /// legitimate saves and let the real mismatch through. The residency
+    /// record answers that question now: restoring into another level marks
+    /// the reload the page owes, exactly as arriving there by map travel
+    /// does.
     pub fn restore_save_bytes(&self, bytes: Vec<u8>) -> Result<(), JsValue> {
         let save =
             SaveGame::from_bytes(&bytes).map_err(|error| JsValue::from_str(&error.to_string()))?;
-        if save.snapshot.level.as_ref() != Some(&self.level) {
-            return Err(JsValue::from_str(&format!(
-                "save belongs to {:?}, this session plays {}",
-                save.snapshot.level.as_ref().map(|level| level.as_str()),
-                self.level.as_str()
-            )));
-        }
         self.session
             .borrow_mut()
             .restore(save)
@@ -962,10 +1039,25 @@ impl ModernGame {
             &assembled.partitions,
             primitive_count,
         );
+        // The scene about to be uploaded *is* this bundle's level, and the
+        // chrome's recovered level map (the connection reticle reads it) is
+        // the session's. Recording both here covers the boot upload and every
+        // later one the reload latch asks for, through one path.
+        {
+            let mut residency = self.residency.borrow_mut();
+            residency.resident = Some(stalker_present::driver::ResidentLevel::of_bundle(&bundle));
+            residency.pending_reload = None;
+        }
+        {
+            let session = self.session.borrow();
+            self.chrome.borrow_mut().level_map =
+                session.level_world().map(|world| Arc::clone(world.map()));
+        }
         let driver = GameDriver {
             session: Rc::clone(&self.session),
             pending: Rc::clone(&self.pending),
             events: Rc::clone(&self.events),
+            residency: Rc::clone(&self.residency),
             chrome: Rc::clone(&self.chrome),
             presenter,
             hidden_primitives: vec![false; primitive_count],

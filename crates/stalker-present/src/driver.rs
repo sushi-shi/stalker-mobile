@@ -17,9 +17,57 @@
 //! anywhere in `World`. A per-interactive hiding map here would invent
 //! behavior the original does not have.
 
+use stalker_content::LevelId;
+use stalker_engine::GameSnapshot;
 use stalker_scene::compose::LevelPartitions;
 
-use crate::GameFrame;
+use crate::{GameFrame, LevelRenderBundle};
+
+/// The level a host's *uploaded* geometry came from.
+///
+/// A live campaign changes level without the host being asked: the recovered
+/// `LOAD_LOCATION` arm runs inside `GameSession::advance` and replaces the
+/// session's `LevelWorld` (`perform_location_load`). What it cannot replace is
+/// the host's resident scene — the models, textures, partitions and live
+/// primitives uploaded once from one [`LevelRenderBundle`]. Those are two
+/// independent facts, and while they disagree the host draws the previous
+/// level's rooms under the new level's section index: arriving in l1s0 draws
+/// l0s0, because every level numbers its sections from zero and the stale
+/// partition table still answers for section 0.
+///
+/// So the comparison lives here, once, instead of in each host. A host holds
+/// one of these beside its GPU state, asks [`Self::stale_against`] on every
+/// advanced frame, and re-assembles when it answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResidentLevel {
+    level: LevelId,
+}
+
+impl ResidentLevel {
+    /// The identity of the bundle a host just assembled and uploaded.
+    pub fn of_bundle(bundle: &LevelRenderBundle) -> Self {
+        Self {
+            level: bundle.level.clone(),
+        }
+    }
+
+    /// The level the resident geometry is.
+    pub fn level(&self) -> &LevelId {
+        &self.level
+    }
+
+    /// The level the session moved to while this geometry stayed resident,
+    /// or `None` while the two agree.
+    ///
+    /// A snapshot with no level at all (the world is unloaded, as the
+    /// continue map leaves it) is not a mismatch: there is nothing else to
+    /// draw yet, and the resident scene is still the one the campaign will
+    /// come back to.
+    pub fn stale_against(&self, snapshot: &GameSnapshot) -> Option<LevelId> {
+        let live = snapshot.level.as_ref()?;
+        (live != &self.level).then(|| live.clone())
+    }
+}
 
 /// One primitive's dynamic state this frame.
 #[derive(Debug, Clone, Copy, PartialEq)]

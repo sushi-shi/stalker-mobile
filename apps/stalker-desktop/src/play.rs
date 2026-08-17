@@ -22,11 +22,12 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 use stalker_content::ContentDatabase;
-use stalker_desktop::{load_game, NativePlay, PlayHostAction};
+use stalker_desktop::{assemble_live_level, load_game, NativePlay, PlayHostAction};
 use stalker_engine::{InputCommand, InspectionCamera, SaveGame};
 use stalker_gpu::{
     CameraView, DepthTexture, LevelSceneRenderer, OverlayRenderer, RgbaImage, SceneFrameParams,
 };
+use stalker_present::driver::ResidentLevel;
 use stalker_present::screens::ChromeInput;
 use stalker_present::{up_axis_vector, Camera, GameFrame, LogicalCanvas};
 
@@ -90,6 +91,7 @@ pub fn run(
     let mut play = match NativePlay::new(
         Arc::clone(&content),
         level_id,
+        ResidentLevel::of_bundle(&loaded.bundle),
         &loaded.assembled,
         loaded.session,
         save_available,
@@ -262,6 +264,50 @@ impl PlayGpu {
         self.last_frame = Some(frame.clone());
     }
 
+    /// Re-assembles and re-uploads the level the live session moved to, then
+    /// hands the new composition to the driver. The session is untouched:
+    /// this replaces geometry, not the campaign.
+    fn reload_level(&mut self) -> Result<(), String> {
+        let content = Arc::clone(self.play.content());
+        let (bundle, assembled, warnings) =
+            assemble_live_level(&content, &self.play.session).map_err(|error| error.to_string())?;
+        for warning in warnings {
+            eprintln!("warning: {warning}");
+        }
+        let presenter = NativePlay::presenter_for(&assembled);
+        let resident = ResidentLevel::of_bundle(&bundle);
+        println!(
+            "{}: live game, {} sections, {} resident primitives",
+            bundle.level.as_str(),
+            assembled.partitions.sections.len(),
+            assembled.scene.primitives.len(),
+        );
+        let images = assembled
+            .texture_images
+            .iter()
+            .map(|image| image.as_deref())
+            .collect::<Vec<Option<&RgbaImage>>>();
+        let scene_bounds = assembled.scene.bounds;
+        let up_axis = assembled.scene.up_axis;
+        let renderer = LevelSceneRenderer::new(
+            &self.device,
+            &self.queue,
+            wgpu::TextureFormat::Rgba8Unorm,
+            assembled.scene,
+            assembled.live_primitives,
+            assembled.sky_primitives,
+            Some(assembled.partitions),
+            &images,
+            "stalker-play",
+        )
+        .map_err(|error| error.to_string())?;
+        self.renderer = renderer;
+        self.camera = Camera::new(scene_bounds, up_axis_vector(up_axis));
+        self.last_frame = None;
+        self.play.adopt_level(resident, presenter);
+        Ok(())
+    }
+
     fn render(&mut self, window: &Window) {
         // Input -> engine commands.
         if self.play.gameplay_active() && !self.play.captures_input() {
@@ -290,6 +336,14 @@ impl PlayGpu {
             Ok(Some(frame)) => self.apply_frame(&frame),
             Ok(None) => {}
             Err(error) => eprintln!("warning: game frame failed: {error}"),
+        }
+        // The campaign crossed into a level this host has not uploaded (map
+        // travel, the kobold jump, or a new game started from another
+        // level). Re-assemble and re-upload before anything draws again.
+        if let Some(arrived) = self.play.take_level_reload() {
+            if let Err(error) = self.reload_level() {
+                eprintln!("error: arriving in {} failed: {error}", arrived.as_str());
+            }
         }
         window.set_title(&format!(
             "Stalker play ({}) — {}",

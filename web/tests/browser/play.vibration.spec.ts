@@ -21,12 +21,7 @@
 // still answers, and a canvas that is still being repainted.
 
 import { test, expect } from "./helpers";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-const jar = path.resolve(here, "../../../_originals/nokia-n70_ru.jar");
 
 /// The engine's public snapshot, through the `?test=1` handle.
 const snapshot = (page: Page) =>
@@ -52,10 +47,9 @@ test("the play page survives a browser without the Vibration API", async ({
     "the gate must actually remove navigator.vibrate, or it proves nothing",
   ).toBe(true);
 
-  await page.setInputFiles("[data-play-jar]", jar);
-  await expect(page.locator("[data-play-menu]")).toBeVisible({ timeout: 60_000 });
-  await page.selectOption("[data-play-level]", "levels/l0");
-  await page.click("[data-play-new]");
+  // The page ships its own content now: there is no upload and no location
+  // list, and the recovered flow decides that a campaign starts in l0.
+  await page.locator("[data-play-start]").click();
   const canvas = page.locator("[data-play-canvas]");
   await expect(canvas).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
 

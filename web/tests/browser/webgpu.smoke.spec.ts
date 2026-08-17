@@ -641,9 +641,9 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
 
   // Menu -> new game on l0, the campaign's recovered starting location.
   await page.goto("/play/?test=1", { waitUntil: "networkidle" });
-  await page.locator("[data-play-jar]").setInputFiles(jar);
-  await expect(page.locator("[data-play-menu]")).toBeVisible({ timeout: 60_000 });
-  await page.locator("[data-play-new]").click();
+  // The page ships its own content now: there is no upload and no location
+  // list, and the recovered flow decides that a campaign starts in l0.
+  await page.locator("[data-play-start]").click();
   await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
   await expect(page.locator("[data-play-renderer]")).toHaveText("webgpu");
 
@@ -911,18 +911,28 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
     .toBe(savedAmmo);
   expect((await playGameplay(page)).gameplay.defeated).toEqual(saved.gameplay.defeated);
 
-  // Dialogue: a fresh game on l1, whose recovered spawn section is the camp.
-  // Aim at the speaker-range interactive (Wonk, speaker code 4) and press
-  // fire to open the ledger-bound conversation.
-  await page.locator("[data-play-level]").selectOption("levels/l1");
-  await page.locator("[data-play-new]").click();
-  // The restart replaces the canvas and republishes the hooks; wait for the
-  // new session (its level) rather than a stale render-ready attribute.
+  // Dialogue on l1, whose recovered spawn section is the stalker camp. The
+  // page has no location list: the way to another level is the way a player
+  // takes, so travel there. The map unlock (item 100), the right soft key's
+  // map arm, LEFT onto the repeatable camp, confirm, and the recovered
+  // wall-clock journey.
+  await page.evaluate(async () => {
+    const handle = (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame;
+    handle.give_item(100);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    handle.chrome_key("KeyE");
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    handle.chrome_key("ArrowLeft");
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    handle.chrome_key("Enter");
+  });
   await expect
     .poll(async () => (await playGameplay(page)).level, { timeout: 120_000 })
     .toBe("levels/l1");
-  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
-  await enterPlaying(page);
+  // Arriving re-decodes and re-uploads the level and republishes the viewer
+  // handle; the canvas names what it is holding once that lands.
+  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-resident-level", "levels/l1", { timeout: 120_000 });
+  await expect.poll(() => chromeScreen(page)).toBe("playing");
   const campCodes = (await playGameplay(page)).gameplay.interactive_trigger_codes[0] as number[];
   // The camp carries several speakers (galosh 7, fence 5, rusty 6, wonk 4);
   // engage Wonk so the asserted lines are his ledger slots.

@@ -1,6 +1,6 @@
 // The deployed `/play/` page, driven in a real browser.
 //
-// Three claims, and each is worth a test because each has a plausible silent
+// Four claims, and each is worth a test because each has a plausible silent
 // failure mode:
 //
 //   1. the game starts from content the site ships, with no upload and no
@@ -8,12 +8,20 @@
 //   2. the recovered new-game flow decides where a campaign begins (l0s0),
 //      not the page;
 //   3. the in-game language row reaches the recovered text and the recovered
-//      font, not just a label.
+//      font, not just a label;
+//   4. travelling to another *level* puts that level on the canvas. The
+//      engine changes level inside its own advance, so the page can only
+//      learn about it by being told; a page that is not told keeps drawing
+//      the level it uploaded, and because every level numbers its sections
+//      from zero the result looks like a plausible room rather than an
+//      error.
 //
 // The pixel evidence for (3) is `chrome_rgba()`, the CPU-rasterized 176x208
 // chrome the overlay pass uploads. It is the same surface the native
 // `locale_switch` gate asserts on, so a browser regression that native tests
-// would miss still lands here.
+// would miss still lands here. The evidence for (4) is the live viewer's own
+// count of the primitives it issues draws for, pinned to the same two
+// numbers as the native `level_arrival` gate.
 
 import type { Page } from "@playwright/test";
 import { expect, test } from "./helpers";
@@ -27,6 +35,9 @@ type Game = {
   chrome_key(code: string): string;
   font_atlas_png(index: number): Uint8Array;
   snapshot_json(): string;
+  give_item(rawItemId: number): void;
+  resident_level(): string;
+  pending_level_reload(): string;
 };
 
 const game = <T>(page: Page, read: (game: Game) => T): Promise<T> =>
@@ -167,4 +178,93 @@ test("the language row reaches the recovered text and the recovered font", async
   // Back where we started, and the page's own readout agrees.
   await sample("ru");
   await expect(page.locator("[data-play-locale]")).toHaveText("ru");
+});
+
+// Primitives the section-scoped pass issues draws for, measured from the N70
+// content by the native `level_arrival` gate. Two levels, two counts: this is
+// what makes "which level is on the canvas" an observation rather than an
+// assumption.
+const L0S0_PRIMITIVES = 59;
+const L1S0_PRIMITIVES = 82;
+
+test("travelling to l1 puts l1s0 on the canvas, not l0s0", async ({
+  page,
+  browserErrors: _browserErrors,
+}) => {
+  // The recovered journey rides a wall clock, and a failing run has to wait
+  // it out before it can report what was drawn instead.
+  test.setTimeout(120_000);
+  const canvas = await openPlay(page);
+
+  // Into a fresh campaign, exactly as the new-game test does.
+  await page.evaluate(async () => {
+    const handle = (window as unknown as Record<string, Game>).__stalkerPlayGame;
+    for (let step = 0; step < 24; step += 1) {
+      const screen = handle.chrome_screen();
+      if (screen === "playing") break;
+      if (screen === "sound_confirm" || screen === "narrative") {
+        // The right soft key answers the recovered ENABLE_SOUND question
+        // and skips the opening narrative.
+        handle.chrome_key("F2");
+      } else {
+        // The recovered main menu opens on "New game" (row 1; navigation
+        // never reaches the "Continue" row above it), so confirm in place.
+        handle.chrome_key("Enter");
+      }
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  });
+  expect(await game(page, (handle) => handle.chrome_screen())).toBe("playing");
+  expect(JSON.parse(await game(page, (handle) => handle.snapshot_json())).level).toBe("levels/l0");
+  await expect(canvas).toHaveAttribute("data-resident-level", "levels/l0");
+
+  const drawnPrimitives = () =>
+    page.evaluate(() => {
+      const viewer = (window as typeof window & { __stalkerPlayViewer?: any }).__stalkerPlayViewer;
+      if (!viewer) throw new Error("the play viewer handle was not published");
+      return viewer.level_section_primitive_count() as number;
+    });
+  expect(await drawnPrimitives(), "a fresh campaign draws l0s0").toBe(L0S0_PRIMITIVES);
+
+  // The recovered route to another level: the map unlock (item 100), the
+  // right soft key's map arm, LEFT onto the repeatable stalker camp, and
+  // confirm. Then ride the recovered wall-clock journey to arrival.
+  await page.evaluate(async () => {
+    const handle = (window as unknown as Record<string, Game>).__stalkerPlayGame;
+    handle.give_item(100);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    handle.chrome_key("KeyE");
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    handle.chrome_key("ArrowLeft");
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    handle.chrome_key("Enter");
+  });
+  await expect
+    .poll(
+      async () => JSON.parse(await game(page, (handle) => handle.snapshot_json())).level,
+      { timeout: 60_000, message: "the recovered journey should arrive in l1" },
+    )
+    .toBe("levels/l1");
+
+  // The claim, stated as what the canvas draws: standing in l1s0 the
+  // section-scoped pass must issue l1s0's draws. Pre-fix it kept issuing
+  // l0s0's while the camera and the enemies were l1's.
+  await expect
+    .poll(drawnPrimitives, {
+      timeout: 20_000,
+      message: `standing in l1s0 the canvas must draw l1s0's ${L1S0_PRIMITIVES} primitives, not l0s0's ${L0S0_PRIMITIVES}`,
+    })
+    .toBe(L1S0_PRIMITIVES);
+  await expect(canvas).toHaveAttribute("data-resident-level", "levels/l1");
+  expect(await game(page, (handle) => handle.pending_level_reload())).toBe("");
+  expect(await game(page, (handle) => handle.resident_level())).toBe("levels/l1");
+
+  // And the canvas is live over the new geometry: the engine withholds
+  // frames while the two disagree, so a moving world clock after the reload
+  // is proof the disagreement is closed.
+  const clockAt = async () =>
+    JSON.parse(await game(page, (handle) => handle.snapshot_json())).gameplay
+      ?.simulation_time_millis ?? 0;
+  const before = await clockAt();
+  await expect.poll(clockAt, { timeout: 15_000, message: "the world clock resumes" }).toBeGreaterThan(before);
 });

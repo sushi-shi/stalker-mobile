@@ -19,6 +19,7 @@ use std::sync::Arc;
 use stalker_content::{ContentDatabase, LevelId};
 use stalker_engine::InspectionSession;
 use stalker_gpu::RgbaImage;
+use stalker_present::driver::ResidentLevel;
 use stalker_present::{level_render_bundle, up_axis_vector, Camera, LevelRenderBundle};
 use stalker_scene::compose::{AssembledLevelScene, LevelModelAsset, LevelPartitions};
 use stalker_scene::{Bounds, LevelRuntimeProfile, Scene};
@@ -135,20 +136,42 @@ pub fn load_game(
     session
         .load_level(&level)
         .map_err(|error| DesktopError(error.to_string()))?;
-    let bundle = {
-        let world = session
-            .level_world()
-            .ok_or_else(|| DesktopError("the game session has no level world".into()))?;
-        stalker_present::world_render_bundle(world, session.content(), LevelRuntimeProfile::M3g)
-            .map_err(|error| DesktopError(error.to_string()))?
-    };
-    let (assembled, texture_warnings) = assemble_bundle(content, &bundle)?;
+    let (bundle, assembled, texture_warnings) = assemble_live_level(content, &session)?;
     Ok(LoadedGame {
         session,
         bundle,
         assembled,
         texture_warnings,
     })
+}
+
+/// The resident scene for whatever level a live session is playing *now*,
+/// without touching the campaign.
+///
+/// The recovered `LOAD_LOCATION` arm changes the session's level in the
+/// middle of a frame, so a host that uploaded l0 has to re-assemble for l1
+/// while the same `GameSession` keeps running. This is the re-entry point for
+/// that; [`load_game`] is the boot-time path and both share `assemble_bundle`,
+/// so a level arrived at mid-campaign is assembled exactly as one booted into.
+pub fn assemble_live_level(
+    content: &Arc<ContentDatabase>,
+    session: &stalker_engine::GameSession,
+) -> Result<
+    (
+        LevelRenderBundle,
+        AssembledLevelScene<TextureHandle>,
+        Vec<String>,
+    ),
+    DesktopError,
+> {
+    let world = session
+        .level_world()
+        .ok_or_else(|| DesktopError("the game session has no level world".into()))?;
+    let bundle =
+        stalker_present::world_render_bundle(world, session.content(), LevelRuntimeProfile::M3g)
+            .map_err(|error| DesktopError(error.to_string()))?;
+    let (assembled, warnings) = assemble_bundle(content, &bundle)?;
+    Ok((bundle, assembled, warnings))
 }
 
 /// Decodes a bundle's models and textures and assembles the resident scene:
@@ -298,6 +321,14 @@ pub struct NativePlay {
     pub hud: HudState,
     pub flow: PlayChrome,
     level_map: Option<Arc<stalker_scene::LevelMap>>,
+    /// What the host's uploaded geometry is. Compared with the session's own
+    /// level on every advanced frame, because the recovered `LOAD_LOCATION`
+    /// arm changes one without the other.
+    resident: ResidentLevel,
+    /// The level the campaign moved to while the host still held the previous
+    /// one. Drained with [`Self::take_level_reload`]; until the host answers
+    /// it with [`Self::adopt_level`], no frame is handed out.
+    pending_level_reload: Option<LevelId>,
     /// Game events of the last advanced frame, drained by the host.
     pub events: Vec<GameEvent>,
     /// The shared playback policy (recovered single channel, gates, menu
@@ -315,37 +346,51 @@ pub struct NativePlay {
     pending_host_actions: Vec<PlayHostAction>,
 }
 
+/// The shared pose presenter for one assembled level. Boot and a mid-campaign
+/// level arrival build it the same way, so the two cannot drift.
+fn level_presenter(assembled: &AssembledLevelScene<TextureHandle>) -> GamePresenter {
+    let base_phase_offsets = assembled
+        .live_primitives
+        .iter()
+        .map(|live| live.as_ref().map_or(0.0, |live| live.phase_offset_ms))
+        .collect();
+    GamePresenter::new(
+        assembled.enemy_primitives.clone(),
+        assembled.character_primitives.clone(),
+        base_phase_offsets,
+        &assembled.partitions,
+        assembled.scene.primitives.len(),
+    )
+}
+
 impl NativePlay {
     /// Builds the driver over an already-loaded game's assembly and its
     /// live session. `save_available` adds the recovered "Loading"
     /// main-menu row.
+    ///
+    /// `resident` names the level `assembled` was built from. It is taken
+    /// from the bundle rather than from `session` on purpose: the session's
+    /// level is what the campaign is playing, the bundle's is what the host
+    /// uploaded, and this driver exists to notice when they part.
     pub fn new(
         content: Arc<ContentDatabase>,
         level_id: &str,
+        resident: ResidentLevel,
         assembled: &AssembledLevelScene<TextureHandle>,
         session: GameSession,
         save_available: bool,
     ) -> Result<Self, DesktopError> {
         let pack =
             ChromePack::from_content(&content).map_err(|error| DesktopError(error.to_string()))?;
-        let base_phase_offsets = assembled
-            .live_primitives
-            .iter()
-            .map(|live| live.as_ref().map_or(0.0, |live| live.phase_offset_ms))
-            .collect();
-        let presenter = GamePresenter::new(
-            assembled.enemy_primitives.clone(),
-            assembled.character_primitives.clone(),
-            base_phase_offsets,
-            &assembled.partitions,
-            assembled.scene.primitives.len(),
-        );
+        let presenter = level_presenter(assembled);
         let level_map = session.level_world().map(|world| Arc::clone(world.map()));
         Ok(Self {
             content,
             level_id: level_id.to_owned(),
             session,
             presenter,
+            resident,
+            pending_level_reload: None,
             pack,
             surface: Surface::new(
                 stalker_present::FAITHFUL_LOGICAL_WIDTH,
@@ -366,6 +411,49 @@ impl NativePlay {
     /// sink); the policy and counters stay in [`Self::audio`].
     pub fn set_audio_sink(&mut self, sink: Box<dyn AudioSink>) {
         self.audio_sink = sink;
+    }
+
+    /// The level the host's uploaded geometry is.
+    pub fn resident_level(&self) -> &LevelId {
+        self.resident.level()
+    }
+
+    /// The imported archive this game runs on, so the host can re-assemble a
+    /// level the campaign arrived in.
+    pub fn content(&self) -> &Arc<ContentDatabase> {
+        &self.content
+    }
+
+    /// The level the campaign moved to while the host still held the previous
+    /// one, taken once. `Some` means the host must re-assemble through
+    /// [`assemble_live_level`] and hand the result back to
+    /// [`Self::adopt_level`]; until it does, [`Self::advance`] yields no
+    /// frame, because applying one would pose the new level's enemies and
+    /// camera over the old level's rooms.
+    pub fn take_level_reload(&mut self) -> Option<LevelId> {
+        self.pending_level_reload.take()
+    }
+
+    /// The pose presenter of one assembled level. Taken separately from
+    /// [`Self::adopt_level`] because a host builds its GPU renderer by moving
+    /// the assembly apart, and the adoption must not be able to land while
+    /// that upload is still failing.
+    pub fn presenter_for(assembled: &AssembledLevelScene<TextureHandle>) -> GamePresenter {
+        level_presenter(assembled)
+    }
+
+    /// Adopts the scene the host just re-assembled and uploaded for the level
+    /// the campaign arrived in: the identity, the pose presenter derived from
+    /// the new composition, and the recovered level map the HUD's connection
+    /// reticle reads. Call it only once the upload has succeeded.
+    pub fn adopt_level(&mut self, resident: ResidentLevel, presenter: GamePresenter) {
+        self.resident = resident;
+        self.presenter = presenter;
+        self.level_map = self
+            .session
+            .level_world()
+            .map(|world| Arc::clone(world.map()));
+        self.pending_level_reload = None;
     }
 
     /// The recovered `hideNotify`/`pauseApp` behavior: losing the window
@@ -573,6 +661,12 @@ impl NativePlay {
     /// One host frame: advance the engine when gameplay is active, fold
     /// events into the HUD latches, rasterize the recovered chrome, and
     /// return the extracted game frame (for camera and poses).
+    ///
+    /// Yields `None` while the campaign is in a level the host has not
+    /// uploaded: the frame's section index, camera and enemy poses all belong
+    /// to that level, and applying them to the resident scene would draw the
+    /// previous level's room under the new level's identity. The host learns
+    /// what to load from [`Self::take_level_reload`].
     pub fn advance(
         &mut self,
         now_ms: u64,
@@ -622,6 +716,13 @@ impl NativePlay {
         self.apply_audio_ops(&audio_ops);
         let snapshot = self.session.snapshot();
         self.paint(&snapshot, wall_now);
+        // The campaign may have crossed into another level inside the advance
+        // above. Nothing after this point may touch the resident scene until
+        // the host has re-assembled for it.
+        if let Some(arrived) = self.resident.stale_against(&snapshot) {
+            self.pending_level_reload = Some(arrived);
+            return Ok(None);
+        }
         if !self.gameplay_active() {
             return Ok(None);
         }

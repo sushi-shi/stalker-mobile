@@ -482,3 +482,64 @@ test("a recovered animated sprite cycles its own frames in the standalone exhibi
   await expect(page.locator("[data-sprite-animation-toggle]")).toHaveCount(0);
   await expect(page.locator("[data-sprite-animation-speed]")).toHaveCount(0);
 });
+
+// The museum's own level change. It is a different mechanism from the play
+// page's — a whole-document navigation to another payload's page, not an
+// in-place reload — and it had no coverage at all, so "does the museum have
+// the same defect as `/play/`?" was unanswerable without this.
+//
+// The check is not "l1's page opened". It is that the geometry on the canvas
+// after the selector settles is the geometry of the payload the catalog calls
+// l1, which is the only question a viewer can get wrong silently.
+test("the museum's level selector lands on the level it names", async ({
+  page,
+  browserErrors: _browserErrors,
+}) => {
+  const levelName = () =>
+    page.locator("[data-level-exhibit]").getAttribute("data-level-name");
+  const residentPayload = () =>
+    page.locator("[data-level-exhibit]").getAttribute("data-resource");
+  const drawnPrimitives = () =>
+    page.evaluate(() => (window as any).__stalkerLevelViewer.level_section_primitive_count() as number);
+
+  await openLevel(page, twoRoomLevel, "test=1");
+  expect(await levelName()).toBe("l0");
+  const l0Primitives = await drawnPrimitives();
+  expect(l0Primitives).toBeGreaterThan(0);
+
+  // The selector is a `change` handler that navigates; drive it as a visitor
+  // does and wait for the next document's viewer.
+  await Promise.all([
+    page.waitForURL((url) => !url.pathname.includes(twoRoomLevel), { timeout: 30_000 }),
+    page.locator("[data-level-select]").selectOption("l1"),
+  ]);
+  const stage = page.locator("[data-level-scene-stage]");
+  await expect
+    .poll(() => stage.getAttribute("data-viewer-ready"), {
+      timeout: 60_000,
+      message: "the level the selector navigated to should open its viewer",
+    })
+    .toBe("true");
+
+  // The page says l1; the catalog is asked whether the payload it actually
+  // loaded is l1, so the page cannot vouch for itself.
+  expect(await levelName()).toBe("l1");
+  const landed = await residentPayload();
+  const catalogued = await page.evaluate(async (sha) => {
+    const response = await fetch("/generated/catalog-v1.json");
+    const catalog = await response.json();
+    const resources = Array.isArray(catalog) ? catalog : catalog.resources;
+    const resource = resources.find((entry: any) => entry.sha256 === sha);
+    return resource?.occurrences?.[0]?.path ?? null;
+  }, landed);
+  expect(catalogued, `the payload on screen (${landed}) must be a recovered l1`).toBe("l1");
+
+  // And the canvas is drawing that level's room, not the one it came from.
+  expect(
+    await drawnPrimitives(),
+    "the viewer on l1's page must draw l1's room, not the l0 room it navigated away from",
+  ).not.toBe(l0Primitives);
+  // The room list names the level it belongs to, so a stale list is visible
+  // rather than plausible.
+  await expect(page.locator("[data-level-section] option").first()).toHaveText(/^l1s/);
+});

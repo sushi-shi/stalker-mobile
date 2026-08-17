@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use stalker_content::ContentDatabase;
+use stalker_content::{ContentDatabase, LevelId};
 use stalker_engine::{
     InspectionCamera, InspectionRuntime, InspectionRuntimeError, InspectionSection,
     InspectionSession, LevelWorld,
@@ -31,6 +31,11 @@ use crate::camera::{profile_up_axis, Camera};
 /// the museum editor page.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LevelRenderBundle {
+    /// The level this geometry is. A host uploads a bundle once and then
+    /// draws it for as long as the campaign stays in that level, so the
+    /// assembled scene has to carry the identity it was assembled under --
+    /// otherwise nothing downstream can tell l0's rooms from l1's.
+    pub level: LevelId,
     pub manifest: LevelPlacementManifest,
     pub assets: Vec<LevelRenderAsset>,
     pub sprite_textures: Vec<String>,
@@ -520,6 +525,7 @@ pub fn world_render_bundle(
         .map(|(model, texture)| render_asset(content, model, texture))
         .collect::<Result<Vec<_>, LevelBundleError>>()?;
     Ok(LevelRenderBundle {
+        level: world.level_id().clone(),
         manifest: LevelPlacementManifest {
             runtime_profile: profile,
             initial_section_index: level.initial_section_index,

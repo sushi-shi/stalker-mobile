@@ -434,6 +434,11 @@ const base = import.meta.env.BASE_URL;
         hudOutput.dataset.mode = hud.mode;
       }
       hudOutput.dataset.screen = game.chrome_screen();
+      // The campaign crossed into a level whose geometry is not uploaded.
+      // The engine has already stopped applying frames to the resident
+      // scene, so nothing is being drawn wrongly; what is owed is the
+      // reload.
+      if (game.pending_level_reload()) void reloadArrivedLevel();
       // The honest audio line: context state, starts, and what stays
       // silent (AMR PCM decode is deferred; starts are still counted).
       const audio = JSON.parse(game.audio_stats_json()) as {
@@ -486,18 +491,97 @@ const base = import.meta.env.BASE_URL;
     bundleBytes = new Uint8Array(await bundleResponse.arrayBuffer());
   };
 
+  /// Decodes the level the session currently holds and starts the shared
+  /// resident viewer over it. Called once at boot and again whenever the
+  /// campaign arrives in another level: the engine picks the level, this
+  /// only carries its assets across the browser boundary.
+  const attachViewer = async () => {
+    if (viewer) {
+      viewer.stop();
+      viewer = null;
+      // The viewer configures a wgpu surface on the canvas; a second one
+      // needs a canvas that has never been configured, so swap in a clone
+      // and re-bind the input listeners to it.
+      const replacement = canvas.cloneNode(false) as HTMLCanvasElement;
+      canvas.replaceWith(replacement);
+      canvas = replacement;
+      attachCanvasInput();
+    }
+    const bundle = JSON.parse(game.render_bundle_json()) as {
+      level: string;
+      assets: Array<{ model: string; texture: string | null; format: string; material_textures: Array<string | null> }>;
+      sprite_textures: string[];
+    };
+    const imageCache = new Map<string, Promise<ImageBitmap>>();
+    const cachedImage = (name: string) => {
+      let image = imageCache.get(name);
+      if (!image) {
+        image = decodeArchiveImage(name);
+        imageCache.set(name, image);
+      }
+      return image;
+    };
+    const modelNames: string[] = [];
+    const textureNames: string[] = [];
+    const formats: string[] = [];
+    const modelData: Uint8Array[] = [];
+    const textureImages: Array<ImageBitmap | null> = [];
+    const materialImages: Array<Array<ImageBitmap | null>> = [];
+    for (const asset of bundle.assets) {
+      modelNames.push(asset.model);
+      textureNames.push(asset.texture ?? "");
+      formats.push(asset.format);
+      modelData.push(game.asset_bytes(asset.model));
+      textureImages.push(asset.texture ? await cachedImage(asset.texture) : null);
+      materialImages.push(
+        await Promise.all(asset.material_textures.map((name) => (name ? cachedImage(name) : Promise.resolve(null)))),
+      );
+    }
+    const spriteImages = await Promise.all(bundle.sprite_textures.map(cachedImage));
+    viewer = await game.start_player(
+      canvas,
+      modelNames,
+      textureNames,
+      formats,
+      modelData,
+      textureImages,
+      materialImages,
+      bundle.sprite_textures,
+      spriteImages,
+    );
+    rendererOutput.textContent = viewer.renderer_backend();
+    canvas.dataset.renderReady = "true";
+    canvas.dataset.residentLevel = game.resident_level();
+    if (testHooks) {
+      (window as typeof window & { __stalkerPlayViewer?: unknown }).__stalkerPlayViewer = viewer;
+    }
+  };
+
+  // The campaign changed level under the resident scene and the engine has
+  // stopped applying frames until the new one is uploaded. One reload at a
+  // time: `attachViewer` awaits image decodes, and the frame loop keeps
+  // running across them.
+  let reloading = false;
+  const reloadArrivedLevel = async () => {
+    if (reloading) return;
+    reloading = true;
+    const arrived = game.pending_level_reload();
+    try {
+      setStatus(`Arriving in ${arrived}…`);
+      await attachViewer();
+      setStatus(`Arrived in ${arrived}.`);
+    } catch (error) {
+      running = false;
+      setStatus(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      reloading = false;
+    }
+  };
+
   const startGame = async () => {
     try {
       startButton.disabled = true;
       await loadContent();
-      if (viewer) {
-        viewer.stop();
-        viewer = null;
-        const replacement = canvas.cloneNode(false) as HTMLCanvasElement;
-        canvas.replaceWith(replacement);
-        canvas = replacement;
-        attachCanvasInput();
-      }
       running = false;
       recentEvents = [];
       eventsOutput.textContent = "";
@@ -513,56 +597,13 @@ const base = import.meta.env.BASE_URL;
         }
       }
       showLocale();
-      const bundle = JSON.parse(game.render_bundle_json()) as {
-        assets: Array<{ model: string; texture: string | null; format: string; material_textures: Array<string | null> }>;
-        sprite_textures: string[];
-      };
-      const imageCache = new Map<string, Promise<ImageBitmap>>();
-      const cachedImage = (name: string) => {
-        let image = imageCache.get(name);
-        if (!image) {
-          image = decodeArchiveImage(name);
-          imageCache.set(name, image);
-        }
-        return image;
-      };
-      const modelNames: string[] = [];
-      const textureNames: string[] = [];
-      const formats: string[] = [];
-      const modelData: Uint8Array[] = [];
-      const textureImages: Array<ImageBitmap | null> = [];
-      const materialImages: Array<Array<ImageBitmap | null>> = [];
-      for (const asset of bundle.assets) {
-        modelNames.push(asset.model);
-        textureNames.push(asset.texture ?? "");
-        formats.push(asset.format);
-        modelData.push(game.asset_bytes(asset.model));
-        textureImages.push(asset.texture ? await cachedImage(asset.texture) : null);
-        materialImages.push(
-          await Promise.all(asset.material_textures.map((name) => (name ? cachedImage(name) : Promise.resolve(null)))),
-        );
-      }
-      const spriteImages = await Promise.all(bundle.sprite_textures.map(cachedImage));
-      viewer = await game.start_player(
-        canvas,
-        modelNames,
-        textureNames,
-        formats,
-        modelData,
-        textureImages,
-        materialImages,
-        bundle.sprite_textures,
-        spriteImages,
-      );
-      stage.hidden = false;
-      rendererOutput.textContent = viewer.renderer_backend();
-      canvas.dataset.renderReady = "true";
-      running = true;
-      paused = false;
       if (testHooks) {
-        (window as typeof window & { __stalkerPlayViewer?: unknown }).__stalkerPlayViewer = viewer;
         (window as typeof window & { __stalkerPlayGame?: unknown }).__stalkerPlayGame = game;
       }
+      await attachViewer();
+      stage.hidden = false;
+      running = true;
+      paused = false;
       requestAnimationFrame(pump);
       setStatus("The recovered menu is on the canvas. ←/→ choose, Enter starts a new campaign.");
     } catch (error) {

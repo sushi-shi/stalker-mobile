@@ -19,6 +19,7 @@ use stalker_engine::{InputCommand, InspectionCamera};
 use stalker_gpu::{
     CameraView, DepthTexture, LevelSceneRenderer, OverlayRenderer, RgbaImage, SceneFrameParams,
 };
+use stalker_present::driver::ResidentLevel;
 use stalker_present::screens::ChromeInput;
 use stalker_present::{up_axis_vector, Camera, GameFrame};
 
@@ -213,6 +214,7 @@ impl Harness {
         let play = NativePlay::new(
             Arc::clone(content),
             level,
+            ResidentLevel::of_bundle(&loaded.bundle),
             &loaded.assembled,
             loaded.session,
             false,
