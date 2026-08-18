@@ -2163,7 +2163,7 @@ impl PlayChrome {
                             }
                             ListEntryAction::ToMainMenu => {
                                 self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new(
-                                    false,
+                                    save_available,
                                 )));
                                 Vec::new()
                             }
@@ -2720,6 +2720,29 @@ mod tests {
             ]
         );
         assert!(matches!(flow.screen, ChromeScreen::Playing));
+    }
+
+    #[test]
+    fn saved_slot_remains_available_after_returning_to_main_menu() {
+        let snapshot = empty_snapshot();
+        let mut dialogue = crate::hud::DialogueChromeState::default();
+        let mut flow = PlayChrome::new(false);
+        flow.screen = ChromeScreen::List(ListChrome::pause_menu(0));
+        flow.set_save_available(true);
+
+        let ChromeScreen::List(list) = &mut flow.screen else {
+            unreachable!()
+        };
+        list.selected = 1;
+        assert_eq!(list.confirm(&snapshot, true), ListEntryAction::ToMainMenu);
+
+        assert!(flow
+            .handle_input(ChromeInput::Fire, Some(&snapshot), None, &mut dialogue, 0,)
+            .is_empty());
+        assert!(
+            matches!(&flow.screen, ChromeScreen::MainMenu(menu) if menu.with_load),
+            "returning from a saved game must expose Load Game"
+        );
     }
 
     #[test]
