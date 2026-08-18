@@ -473,32 +473,46 @@ fn selected_row_scroll_offset(
     }
 }
 
-fn list_scrollbar_thumb(total_height: i32, viewport_height: i32, scrolled: i32) -> (i32, i32) {
-    if total_height <= viewport_height || total_height <= 0 {
-        return (0, SCROLLBAR_TRACK_HEIGHT);
+/// The scrollbar widget shared by framed lists and information pages. Its
+/// thumb represents one scroll step, matching `InformationScreen`'s recovered
+/// line-sized cursor rather than treating the whole visible viewport as the
+/// thumb.
+fn scrollbar_thumb(
+    step_height: i32,
+    thumb_extent: i32,
+    scroll_range: i32,
+    scrolled: i32,
+) -> Option<(i32, i32)> {
+    if step_height <= 0 || thumb_extent <= 0 || scroll_range <= 0 {
+        return None;
     }
-    let thumb_height = ((SCROLLBAR_TRACK_HEIGHT * viewport_height) / total_height)
-        .clamp(5, SCROLLBAR_TRACK_HEIGHT);
-    let maximum_scroll = total_height - viewport_height;
-    let thumb_offset = ((SCROLLBAR_TRACK_HEIGHT - thumb_height)
-        * scrolled.clamp(0, maximum_scroll))
-        / maximum_scroll;
-    (thumb_offset, thumb_height)
+    let thumb_height =
+        ((SCROLLBAR_TRACK_HEIGHT * step_height) / thumb_extent).clamp(1, SCROLLBAR_TRACK_HEIGHT);
+    let scrolled = scrolled.clamp(0, scroll_range);
+    let mut thumb_offset = ((SCROLLBAR_TRACK_HEIGHT - thumb_height) * scrolled) / scroll_range;
+    if scroll_range - scrolled < step_height {
+        thumb_offset = SCROLLBAR_TRACK_HEIGHT - thumb_height;
+    }
+    Some((thumb_offset, thumb_height))
 }
 
-fn draw_list_scrollbar(
+fn draw_scrollbar(
     surface: &mut Surface,
     pack: &ChromePack,
-    total_height: i32,
-    scroll_offset_y: i32,
+    step_height: i32,
+    thumb_extent: i32,
+    scroll_range: i32,
+    scrolled: i32,
 ) {
     let track_x = CONTENT_X + CONTENT_WIDTH + 10;
     let track_y = composite_part_bounds(pack, composite_id::CONTENT_FRAME, 4, 0)[1] + 5;
-    let (thumb_offset, thumb_height) =
-        list_scrollbar_thumb(total_height, CONTENT_HEIGHT, -scroll_offset_y);
     surface.set_color(8_421_504);
     surface.draw_rect(track_x, track_y, 5, SCROLLBAR_TRACK_HEIGHT);
-    surface.fill_rect(track_x, track_y + thumb_offset, 5, thumb_height);
+    if let Some((thumb_offset, thumb_height)) =
+        scrollbar_thumb(step_height, thumb_extent, scroll_range, scrolled)
+    {
+        surface.fill_rect(track_x, track_y + thumb_offset, 5, thumb_height);
+    }
 }
 
 impl ListChrome {
@@ -759,7 +773,15 @@ impl ListChrome {
         let total_height = row_layout
             .last()
             .map_or(0, |&(top, height)| top + height.max(1));
-        draw_list_scrollbar(surface, pack, total_height, scroll_offset_y);
+        let scroll_range = (total_height - CONTENT_HEIGHT).max(0);
+        draw_scrollbar(
+            surface,
+            pack,
+            LIST_ROW_HEIGHT,
+            (total_height + LIST_ROW_HEIGHT - CONTENT_HEIGHT).max(0),
+            scroll_range,
+            -scroll_offset_y,
+        );
     }
 }
 
@@ -1280,19 +1302,14 @@ impl InformationChrome {
         let line_height = pack.font(1).height();
         let overflow_height = ((self.wrapped_line_count + 1) * line_height) - CONTENT_HEIGHT;
         let scrolled = (self.text_top_y - CONTENT_Y).abs();
-        let track_x = CONTENT_X + CONTENT_WIDTH + 10;
-        let track_y = composite_part_bounds(pack, composite_id::CONTENT_FRAME, 4, 0)[1] + 5;
-        surface.set_color(8_421_504);
-        surface.draw_rect(track_x, track_y, 5, 148);
-        if overflow_height == 0 {
-            return;
-        }
-        let thumb_height = (148 * line_height) / overflow_height;
-        let mut thumb_y = track_y + (((148 - thumb_height) * scrolled) / overflow_height);
-        if (overflow_height - scrolled).abs() < line_height {
-            thumb_y += overflow_height - scrolled;
-        }
-        surface.fill_rect(track_x, thumb_y, 5, thumb_height);
+        draw_scrollbar(
+            surface,
+            pack,
+            line_height,
+            overflow_height,
+            overflow_height,
+            scrolled,
+        );
     }
 }
 
@@ -2706,19 +2723,19 @@ mod tests {
     }
 
     #[test]
-    fn list_scrollbar_thumb_tracks_the_same_viewport_offset() {
+    fn framed_scrollbar_uses_one_scroll_step_for_its_thumb() {
+        let total_height = LIST_ROW_HEIGHT * 8;
+        let scroll_range = total_height - CONTENT_HEIGHT;
+        let thumb_extent = total_height + LIST_ROW_HEIGHT - CONTENT_HEIGHT;
+        let (_, thumb_height) = scrollbar_thumb(LIST_ROW_HEIGHT, thumb_extent, scroll_range, 0)
+            .expect("the pause list overflows");
+        assert_eq!(thumb_height, 48);
+        assert!(thumb_height < SCROLLBAR_TRACK_HEIGHT / 2);
         assert_eq!(
-            list_scrollbar_thumb(120, CONTENT_HEIGHT, 0),
-            (0, SCROLLBAR_TRACK_HEIGHT),
-            "a fully visible pause list fills its scrollbar track"
+            scrollbar_thumb(LIST_ROW_HEIGHT, thumb_extent, scroll_range, scroll_range,),
+            Some((SCROLLBAR_TRACK_HEIGHT - thumb_height, thumb_height))
         );
-        let total = CONTENT_HEIGHT * 2;
-        let half = SCROLLBAR_TRACK_HEIGHT / 2;
-        assert_eq!(list_scrollbar_thumb(total, CONTENT_HEIGHT, 0), (0, half));
-        assert_eq!(
-            list_scrollbar_thumb(total, CONTENT_HEIGHT, CONTENT_HEIGHT),
-            (SCROLLBAR_TRACK_HEIGHT - half, half)
-        );
+        assert_eq!(scrollbar_thumb(10, 0, 0, 0), None);
     }
 
     /// Without a save, the recovered inventory pair follows Save Game.
