@@ -28,6 +28,7 @@ use stalker_present::screens::{
     information_context, ChromeAction, ChromeInput, ChromeScreen, InformationChrome,
     MainMenuChrome, PlayChrome, LANGUAGE_ROW_INDEX,
 };
+use stalker_present::sprites::{composite_id, draw_composite};
 use stalker_present::surface::Surface;
 use stalker_present::{FAITHFUL_LOGICAL_HEIGHT, FAITHFUL_LOGICAL_WIDTH};
 
@@ -303,6 +304,26 @@ fn keyboard_help_draws_highlighted_keys_in_every_language() {
         let mut first = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
         first.begin_frame();
         help.render(&mut first, &pack);
+        let mut bare_frame = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
+        bare_frame.begin_frame();
+        bare_frame.set_color(0);
+        bare_frame.fill_rect(
+            0,
+            0,
+            FAITHFUL_LOGICAL_WIDTH as i32,
+            FAITHFUL_LOGICAL_HEIGHT as i32,
+        );
+        draw_composite(&mut bare_frame, &pack, composite_id::CONTENT_FRAME, 0, 0);
+        for y in CONTENT_Y..CONTENT_Y + 125 {
+            for x in 135..CONTENT_X + CONTENT_WIDTH {
+                assert_eq!(
+                    first.pixel(x as u32, y as u32),
+                    bare_frame.pixel(x as u32, y as u32),
+                    "{} Help text escaped its five-pixel right inset at ({x}, {y})",
+                    language.tag
+                );
+            }
+        }
         let content = first
             .rgba()
             .chunks_exact(4)

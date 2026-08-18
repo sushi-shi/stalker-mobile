@@ -1014,6 +1014,18 @@ fn wrap_help_description(
         } else {
             continuation_width
         };
+        if current.is_empty()
+            && lines.is_empty()
+            && measure_glyphs(font, &candidate_glyphs) > first_width
+        {
+            // The key and separator can leave less room than one translated
+            // word needs. Reserve their first line and start the description
+            // on the hanging continuation line; forcing the word beside the
+            // key clips its final glyph at the content window's right edge.
+            lines.push(Vec::new());
+            current = word.to_owned();
+            continue;
+        }
         if !current.is_empty() && measure_glyphs(font, &candidate_glyphs) > width {
             if let Ok(glyphs) = pack.encode(&current) {
                 lines.push(glyphs);
