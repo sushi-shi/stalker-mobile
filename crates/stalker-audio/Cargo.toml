@@ -8,4 +8,7 @@ description = "Recovered N70 audio model: track table, AMR/SMF container parsers
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
+# Corpus tests pin decoded PCM by sha256, matching the digest form
+# `java/reconstruction/builds.toml` uses for payload provenance.
+sha2 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }

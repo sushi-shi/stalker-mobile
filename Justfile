@@ -16,10 +16,30 @@ catalog:
 decompile:
     tools/corpus/decompile.sh
 
+# Compare the AMR-NB decoder against the 3GPP fixed-point reference.
+#
+# AMR-NB is specified as bit-exact integer arithmetic, so the reference is an
+# exact oracle rather than an approximate one: this decodes every recovered
+# `.amr` payload through both `stalker-amr-decode` and opencore-amrnb and
+# fails on the first differing sample. It also re-derives the sha256 pins the
+# corpus test carries, so those pins cannot silently drift away from the
+# reference they claim to come from. Skips when `_originals/` is absent;
+# missing tools are an error, since the dev shell supplies them.
+amr-oracle-check:
+    python3 tools/audio/check_amr_reference.py
+
+# Reprint the AMR pin table for crates/stalker-audio/tests/n70_audio.rs.
+#
+# Re-pinning is a reviewed act: the digests change only when the corpus gains
+# a payload, never because the decoder changed.
+amr-oracle-pins:
+    python3 tools/audio/check_amr_reference.py --print-pins
+
 # Run all native parser and scene tests.
 test:
     python3 -m unittest discover -s tools/tests
     just java-check
+    just amr-oracle-check
     cargo test --workspace
 
 # Check the platform-neutral modern runtime and its real-JAR vertical slice.

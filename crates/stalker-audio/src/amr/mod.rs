@@ -1,4 +1,4 @@
-//! RFC 4867 AMR-NB storage-format parsing.
+//! RFC 4867 AMR-NB storage parsing and 3GPP TS 26.073 speech decoding.
 //!
 //! The five N70 effect blobs (and every surviving build's `.amr` entries)
 //! use the single-channel storage format: the magic `#!AMR\n` followed by
@@ -6,20 +6,37 @@
 //! The header octet is `P FT FT FT FT Q P P`; the three padding bits must
 //! be zero (`RFC 4867 §5.1`).
 //!
-//! This module validates containers and recovers frame timing. **It does
-//! not decode ACELP speech to PCM.** The AMR-NB decoder's quantization
-//! tables (LSF, gain, and pulse codebooks) are thousands of normative
-//! values from 3GPP TS 26.073 that no source in this repository carries;
-//! reproducing them from memory would fabricate data, so PCM decode is an
-//! explicit deferral, not an oversight. Hosts either decode through an
-//! external proven decoder (the native host uses the dev shell's ffmpeg
-//! lineage) or report the track as parsed-but-silent.
+//! [`parse`] validates the container and recovers frame timing;
+//! [`AmrTrack::decode`] turns it into 8 kHz signed 16-bit PCM. The decoder
+//! lives in [`mr122`] and is integer-only, so native, WASM, and the site
+//! exporter all produce the same samples — the game's gunfire is the same
+//! gunfire everywhere it plays.
+//!
+//! # Scope, and what "unsupported" means here
+//!
+//! Only MR122, the 12.2 kbit/s mode, is decoded. That is not a partial
+//! implementation left half-done: it is every frame of every `.amr` blob in
+//! the corpus, and the seven other rates have no recovered data to check an
+//! implementation of them against. [`AmrTrack::decode`] therefore refuses
+//! any other frame type by name rather than substituting silence or
+//! guessing, so a future build that ships a different rate fails loudly
+//! instead of playing something wrong.
+
+pub mod fixed;
+pub mod mr122;
+pub mod tables;
 
 /// The storage-format magic for single-channel AMR-NB.
 pub const MAGIC: &[u8] = b"#!AMR\n";
 
 /// Milliseconds of speech per storage frame.
 pub const FRAME_MILLIS: u32 = 20;
+
+/// AMR-NB is narrowband: 8 kHz, one channel.
+pub const SAMPLE_RATE: u32 = 8000;
+
+/// The frame type of the only mode this decoder accepts.
+pub const MR122: u8 = 7;
 
 /// One storage frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +72,51 @@ impl AmrTrack {
             .all(|frame| frame.frame_type == first)
             .then_some(first)
     }
+
+    /// Decodes the whole track to 8 kHz signed 16-bit PCM.
+    ///
+    /// Returns exactly 160 samples per frame. Fails with
+    /// [`AmrError::UnsupportedMode`] on the first frame that is not MR122,
+    /// naming the frame type, rather than filling the gap with silence.
+    pub fn decode(&self) -> Result<Vec<i16>, AmrError> {
+        let mut decoder = mr122::Mr122Decoder::new();
+        let mut samples = Vec::with_capacity(self.frames.len() * mr122::FRAME_SAMPLES);
+        for (index, frame) in self.frames.iter().enumerate() {
+            if frame.frame_type != MR122 {
+                return Err(AmrError::UnsupportedMode {
+                    frame: index,
+                    frame_type: frame.frame_type,
+                });
+            }
+            // `parse` has already pinned the payload length per frame type,
+            // so this cannot fail for a parsed track.
+            let payload: &[u8; 31] =
+                frame
+                    .payload
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| AmrError::UnsupportedMode {
+                        frame: index,
+                        frame_type: frame.frame_type,
+                    })?;
+            samples.extend_from_slice(&decoder.decode_frame(payload));
+        }
+        Ok(samples)
+    }
+
+    /// Decodes to normalised floating-point samples for host mixing.
+    ///
+    /// The scale is the one every other sink in this crate speaks: full
+    /// scale is 1.0. `i16::MIN` maps just past -1.0, exactly as dividing by
+    /// 32768 implies; nothing clips because the host gain only ever scales
+    /// down.
+    pub fn decode_f32(&self) -> Result<Vec<f32>, AmrError> {
+        Ok(self
+            .decode()?
+            .into_iter()
+            .map(|sample| f32::from(sample) / 32768.0)
+            .collect())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +130,9 @@ pub enum AmrError {
     BadFrameHeader { offset: usize, octet: u8 },
     /// A frame's payload runs past the end of the blob.
     Truncated { offset: usize, frame_type: u8 },
+    /// The container is well formed but carries a mode this decoder does not
+    /// implement. Parsing still succeeds; only [`AmrTrack::decode`] refuses.
+    UnsupportedMode { frame: usize, frame_type: u8 },
 }
 
 impl std::fmt::Display for AmrError {
@@ -82,6 +147,11 @@ impl std::fmt::Display for AmrError {
             AmrError::Truncated { offset, frame_type } => write!(
                 formatter,
                 "AMR frame (type {frame_type}) at offset {offset} is truncated"
+            ),
+            AmrError::UnsupportedMode { frame, frame_type } => write!(
+                formatter,
+                "AMR frame {frame} uses frame type {frame_type}; only MR122 \
+                 (type {MR122}, 12.2 kbit/s) is decoded"
             ),
         }
     }

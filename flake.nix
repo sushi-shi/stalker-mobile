@@ -128,6 +128,16 @@
               gradle
               graalvmPackages.graalvm-ce
 
+              # In-process audio output. cpal links libasound through
+              # pkg-config, which is what previously pushed the desktop host
+              # onto an external ffplay process.
+              alsa-lib
+
+              # AMR-NB bit-exact reference decoder. The 3GPP fixed-point
+              # oracle `tools/audio/check_amr_reference.py` compares this
+              # port's decoder against, sample for sample.
+              opencore-amr
+
               # Archive, binary, database, and resource inspection.
               binutils
               bsdiff

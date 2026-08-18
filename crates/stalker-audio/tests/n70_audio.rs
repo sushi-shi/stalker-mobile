@@ -6,6 +6,7 @@
 //! that parsers face every applicable unique corpus blob. Skipped silently
 //! when `_originals/` is absent, like every other corpus-gated test.
 
+use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::PathBuf;
 
@@ -239,4 +240,285 @@ fn the_menu_track_holds_its_measured_loudness() {
         crest > 3.0,
         "crest factor {crest:.2}: the track reads as limiter-squashed, not dynamic"
     );
+}
+
+/// Every recovered AMR payload, decoded and checked against the 3GPP
+/// fixed-point reference decoder sample for sample.
+///
+/// AMR-NB is one of the rare formats where an exact oracle exists. The codec
+/// is *specified* as fixed-point integer arithmetic in 3GPP TS 26.073, so
+/// two conformant decoders do not merely sound alike, they agree bit for
+/// bit. That makes "close enough" the wrong bar here, and it is not the bar
+/// this test sets.
+///
+/// The pins below are sha256 digests of the reference decoder's output, one
+/// per unique payload, produced by opencore-amrnb 0.1.6 -- the fixed-point
+/// 3GPP lineage, source tarball sha256
+/// `483eb4061088e2b34b358e47540b5d495a96cd468e361050fae615b1809dc4a1`,
+/// packaged as `opencore-amr` in the dev shell.
+/// `just amr-oracle-check` rebuilds those digests from the reference,
+/// re-runs the comparison sample by sample, and fails if a pin here has
+/// drifted from what the reference produces. The pins are therefore
+/// evidence, not assertion; this test is the copy that runs without the C
+/// library present, as part of the plain `cargo test --workspace`.
+///
+/// Note what a digest buys and what it does not: it proves our samples are
+/// the reference's samples, and it cannot be satisfied by a decoder that
+/// merely produces plausible speech. A single wrong table entry, a single
+/// misplaced saturation, changes it.
+///
+/// The sweep covers every `.amr` entry in every surviving distribution,
+/// including the jars nested inside the packaged `.zip` releases — 53
+/// entries that reduce to five unique payloads. Both counts are asserted, so
+/// a corpus that grows or a sweep that silently stops finding files fails
+/// here.
+#[test]
+fn every_recovered_amr_payload_decodes_bit_exactly_against_the_reference() {
+    /// `(payload sha256, frames, sha256 of the reference decoder's PCM)`.
+    const REFERENCE: [(&str, usize, &str); 5] = [
+        (
+            "9ba0b447d45bf4109da4287a00ad34b0b6ca9ca2440ffdb7f8c85388fb00d4a7",
+            27,
+            "e664595938161ccf972a0ae4b98fab54fa4ca909b16a975cef0c34afa18db701",
+        ),
+        (
+            "9eb492b8338c1c7f271738e9be8c557c3e1e1ce4fccb7d5b6c12700952f84f4a",
+            16,
+            "8b00918012979d253e2c05c464e13dcc1d120edd9d25d274106bb5750dcbb0e4",
+        ),
+        (
+            "5190fd725f8c79af072b0b8049ad92ec6fcf060718992ea557ac846889c850e1",
+            5,
+            "1c658ee99fcd6167148c5b83832badb95aa2579de24384f5e88d6157a1babb00",
+        ),
+        (
+            "baca58c42d3f2406fb0a134b65959f0a45a8e41af1564d513e9e9335b0806c1e",
+            19,
+            "840d8d5e43887877bb2286212dd7c5c966257892a5d69dabcafb8b3050aa7296",
+        ),
+        (
+            "8b3d1f2e223ba5d29e4618d9bc3cd73386ed7fa5b40750ce05623c9dc0dbf190",
+            54,
+            "70cad2a29198fc8fe9dddb43743ed77f185482f5a4a94fc64bfddc33ac7c75d1",
+        ),
+    ];
+
+    let originals = originals_dir();
+    if !originals.exists() {
+        eprintln!("corpus absent; skipping the AMR reference comparison");
+        return;
+    }
+    let entries = every_amr_entry(&originals);
+    assert_eq!(
+        entries.len(),
+        53,
+        "the sweep found {} AMR entries, not the recovered 53",
+        entries.len()
+    );
+
+    let mut covered: BTreeSet<&str> = BTreeSet::new();
+    for (label, bytes) in &entries {
+        let digest = hex_sha256(bytes);
+        let expected = REFERENCE
+            .iter()
+            .find(|(payload, _, _)| *payload == digest)
+            .unwrap_or_else(|| {
+                panic!("{label}: unrecognised AMR payload {digest}; the corpus gained a blob")
+            });
+        covered.insert(expected.0);
+
+        let track = stalker_audio::amr::parse(bytes).unwrap_or_else(|e| panic!("{label}: {e}"));
+        assert_eq!(track.frames.len(), expected.1, "{label} frame count");
+        assert_eq!(
+            track.uniform_mode(),
+            Some(stalker_audio::amr::MR122),
+            "{label} is all-MR122"
+        );
+
+        let pcm = track.decode().unwrap_or_else(|e| panic!("{label}: {e}"));
+        assert_eq!(
+            pcm.len(),
+            expected.1 * 160,
+            "{label}: 160 samples per 20 ms frame"
+        );
+        let mut octets = Vec::with_capacity(pcm.len() * 2);
+        for sample in &pcm {
+            octets.extend_from_slice(&sample.to_le_bytes());
+        }
+        assert_eq!(
+            hex_sha256(&octets),
+            expected.2,
+            "{label}: decoded PCM differs from the 3GPP reference decoder"
+        );
+    }
+    assert_eq!(
+        covered.len(),
+        REFERENCE.len(),
+        "the sweep exercised {} of the {} unique payloads",
+        covered.len(),
+        REFERENCE.len()
+    );
+}
+
+/// Decoding is deterministic and stateless between tracks.
+///
+/// The decoder carries filter memory, a pitch history, and a gain predictor
+/// across frames *within* a track. If any of that leaked between tracks the
+/// second shot fired would not match the first, which is the kind of defect
+/// a single-track test cannot see.
+#[test]
+fn decoding_is_repeatable_and_carries_no_state_between_tracks() {
+    let jar = originals_dir().join("nokia-n70_ru.jar");
+    if !jar.exists() {
+        eprintln!("corpus absent; skipping the AMR determinism check");
+        return;
+    }
+    let entries = jar_entries(&jar, &[".amr"]);
+    assert_eq!(entries.len(), 5);
+    let tracks: Vec<_> = entries
+        .iter()
+        .map(|(_, bytes)| stalker_audio::amr::parse(bytes).expect("parses"))
+        .collect();
+
+    let first: Vec<Vec<i16>> = tracks
+        .iter()
+        .map(|t| t.decode().expect("decodes"))
+        .collect();
+    // Decode them again in the opposite order: a shared or leaked decoder
+    // state would show up as a different result for the same input.
+    let mut second: Vec<Vec<i16>> = tracks
+        .iter()
+        .rev()
+        .map(|t| t.decode().expect("decodes"))
+        .collect();
+    second.reverse();
+    assert_eq!(first, second, "decode order changed the samples");
+
+    // The tracks are distinct sounds, so a bug that returned the same buffer
+    // for every input would not pass unnoticed.
+    assert_ne!(first[0], first[1]);
+    assert!(first.iter().all(|pcm| pcm.iter().any(|&s| s != 0)));
+}
+
+/// A mode outside the corpus is refused by name, not silently substituted.
+#[test]
+fn a_frame_type_outside_the_corpus_is_rejected_loudly() {
+    // A well formed container holding one SID (comfort noise) frame.
+    let mut blob = stalker_audio::amr::MAGIC.to_vec();
+    blob.push((8 << 3) | 0x04);
+    blob.extend_from_slice(&[0u8; 5]);
+    let track = stalker_audio::amr::parse(&blob).expect("the container is valid");
+    let error = track.decode().expect_err("SID is not decoded");
+    assert_eq!(
+        error,
+        stalker_audio::amr::AmrError::UnsupportedMode {
+            frame: 0,
+            frame_type: 8
+        }
+    );
+    // The message names the frame type and the one mode that is implemented.
+    let rendered = error.to_string();
+    assert!(rendered.contains("frame type 8"), "{rendered}");
+    assert!(rendered.contains("12.2 kbit/s"), "{rendered}");
+}
+
+/// The decoder cannot panic on arbitrary payload bytes.
+///
+/// The container parser rejects malformed framing, but a frame that parses
+/// still hands 31 arbitrary octets to the speech decoder, where the codebook
+/// indices, the pitch lag, and the LSF quantiser all become array subscripts.
+/// This drives every one of them with adversarial content.
+#[test]
+fn arbitrary_payload_bytes_decode_without_panicking() {
+    let mut state: u64 = 0x2545_f491_4f6c_dd1d;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for round in 0..256 {
+        let mut blob = stalker_audio::amr::MAGIC.to_vec();
+        for _ in 0..8 {
+            blob.push((7 << 3) | 0x04);
+            for octet in 0..31 {
+                // Alternate between saturated and pseudo-random payloads:
+                // all-ones drives the quantiser indices to their maxima.
+                let byte = match round % 4 {
+                    0 => 0xff,
+                    1 => 0x00,
+                    2 => ((next() >> (octet % 32)) & 0xff) as u8,
+                    _ => (next() & 0xff) as u8,
+                };
+                blob.push(byte);
+            }
+        }
+        let track = stalker_audio::amr::parse(&blob).expect("the container is well formed");
+        let pcm = track.decode().expect("MR122 frames decode");
+        assert_eq!(pcm.len(), 8 * 160);
+    }
+}
+
+/// Collects every `.amr` entry in every surviving distribution, including the
+/// jars packaged inside the `.zip` releases.
+fn every_amr_entry(originals: &std::path::Path) -> Vec<(String, Vec<u8>)> {
+    let mut archives: Vec<PathBuf> = std::fs::read_dir(originals)
+        .expect("originals directory lists")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| {
+                    extension.eq_ignore_ascii_case("jar") || extension.eq_ignore_ascii_case("zip")
+                })
+        })
+        .collect();
+    archives.sort();
+
+    let mut collected = Vec::new();
+    for archive in &archives {
+        let label = archive.file_name().unwrap().to_string_lossy().to_string();
+        let is_zip = archive
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"));
+        if is_zip {
+            // A packaged release: the jar sits inside, and the audio inside
+            // that.
+            for (inner_name, inner_bytes) in jar_entries(&archive.clone(), &[".jar"]) {
+                for (name, bytes) in zip_entries_from_bytes(&inner_bytes, &[".amr"]) {
+                    collected.push((format!("{label}!{inner_name}!{name}"), bytes));
+                }
+            }
+        } else {
+            for (name, bytes) in jar_entries(&archive.clone(), &[".amr"]) {
+                collected.push((format!("{label}!{name}"), bytes));
+            }
+        }
+    }
+    collected
+}
+
+fn zip_entries_from_bytes(bytes: &[u8], suffixes: &[&str]) -> Vec<(String, Vec<u8>)> {
+    let cursor = std::io::Cursor::new(bytes);
+    let mut archive = zip::ZipArchive::new(cursor).expect("nested archive is a zip");
+    let mut entries = Vec::new();
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).expect("nested entry reads");
+        let name = entry.name().to_owned();
+        if suffixes.iter().any(|suffix| name.ends_with(suffix)) {
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).expect("nested entry bytes");
+            entries.push((name, bytes));
+        }
+    }
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    entries
+}
+
+fn hex_sha256(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(bytes);
+    digest.iter().map(|octet| format!("{octet:02x}")).collect()
 }

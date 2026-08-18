@@ -48,9 +48,12 @@
 //! # What lives where
 //!
 //! - [`tracks`]: the recovered track table and MMAPI volume model.
-//! - [`amr`]: RFC 4867 AMR-NB storage container parsing (validation and
-//!   timing only — ACELP speech decoding to PCM is **not** implemented; see
-//!   the module note on that deferral).
+//! - [`amr`]: RFC 4867 AMR-NB storage parsing and 3GPP TS 26.073 speech
+//!   decoding to PCM. Integer-only, so the effects sound identical natively,
+//!   in the browser, and in the site exporter, and bit-exact against the
+//!   fixed-point reference decoder for every recovered payload. MR122 is the
+//!   only mode implemented, because it is the only mode the corpus contains;
+//!   any other frame type is refused by name rather than played as silence.
 //! - [`midi`]: Standard MIDI File parsing of the shipped music into an
 //!   absolute-time note list.
 //! - [`synth`]: a deliberately small placeholder synthesizer that renders the
@@ -63,5 +66,6 @@
 pub mod amr;
 pub mod director;
 pub mod midi;
+pub mod resample;
 pub mod synth;
 pub mod tracks;
