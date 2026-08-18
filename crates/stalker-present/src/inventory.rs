@@ -18,8 +18,9 @@
 //!
 //! Ownership splits with the engine, which is the single gameplay owner:
 //! - The equipment screen has no engine state, so its carousel cursor and
-//!   item count live here (both reset on every activation, so the recovered
-//!   statics' cross-context value is never observed).
+//!   item count live here. Opening the screen starts at zero; an in-screen
+//!   item mutation relatches the same cursor and clamps it only if the list
+//!   shrank past that slot.
 //! - The exchange screens are engine modes: `ShopState` owns both cursors,
 //!   both counts, the active panel, and every item movement. This side owns
 //!   only the pixel scroll offsets the engine deliberately does not model,
@@ -35,6 +36,10 @@
 //!   at the next chrome entry (input or paint) instead of synchronously
 //!   inside the key handler; no paint can occur in between, so the pixels
 //!   cannot differ.
+//! - That post-toggle re-activation preserves the selected slot instead of
+//!   reproducing the recovered reset to zero. It uses the same shared
+//!   carousel relatch as exchange mutations, so selection and viewport stay
+//!   connected.
 //! - Exchange Up/Down (including browser wheel input) walks counterparty
 //!   stock followed by player inventory instead of blindly toggling panels.
 //! - Item-information rows retain localized legacy wording but use Help's
@@ -560,6 +565,13 @@ pub enum CarouselDirection {
 }
 
 impl ItemCarouselChrome {
+    /// Keeps a carousel cursor valid when its item source is relatched. This
+    /// is the one selection rule used by the viewport and equipment owner:
+    /// retain the slot while it exists, otherwise land on the new tail.
+    fn clamp_selection(selected: i32, count: i32) -> i32 {
+        selected.clamp(0, count.saturating_sub(1).max(0))
+    }
+
     /// The strip `initializeSharedWidgets` builds from `INVENTORY_PANEL`:
     /// parts 14/15 for the player's strip, with **two pixels** added to its
     /// top, and parts 0/1 for the counterparty's.
@@ -602,7 +614,7 @@ impl ItemCarouselChrome {
     fn activate_offsets_at(&mut self, pack: &ChromePack, items: &[i16], selected: i32) {
         self.activate_offsets(pack, items);
         let count = items.len() as i32;
-        let selected = selected.clamp(0, count.saturating_sub(1).max(0));
+        let selected = Self::clamp_selection(selected, count);
         for cursor in 0..selected {
             self.step_offsets(CarouselDirection::Right, cursor, count, items, pack);
         }
@@ -768,8 +780,8 @@ pub struct EquipmentChrome {
     selected_index: i32,
     /// `ItemCarousel.playerItemCount`, latched with the equipment cursor.
     item_count: i32,
-    /// The pending `playerItemsCarousel.activate((byte) 1)` after an equip
-    /// toggle; consumed at the next chrome entry with the fresh snapshot.
+    /// The pending shared-carousel relatch after an equip toggle; consumed at
+    /// the next chrome entry with the fresh snapshot.
     pending_reactivate: bool,
 }
 
@@ -816,18 +828,24 @@ impl EquipmentChrome {
         );
         // `ItemCarousel.activate((byte) 1)`.
         self.description.reset_auto_scroll(wall_now);
-        self.carousel.scroll_offset_x = 0;
-        self.carousel.content_width = 0;
         for anchor in 0..PANEL_ANCHOR_COUNT {
             self.carousel.equipment_slot_x[anchor] = composite_part_x(pack, panel, anchor as i32);
             self.carousel.equipment_slot_y[anchor] = composite_part_y(pack, panel, anchor as i32);
         }
         self.selected_index = 0;
-        self.item_count = 0;
-        for &raw in carried {
-            self.item_count += 1;
-            self.carousel.content_width += item_width(pack, raw);
-        }
+        self.relatch_carousel(pack, carried, wall_now);
+    }
+
+    /// Refreshes the shared carousel after its item source changes while
+    /// retaining the semantic slot the screen owns. The shared widget derives
+    /// its viewport from that one cursor, just as it does for exchange lists.
+    fn relatch_carousel(&mut self, pack: &ChromePack, carried: &[i16], wall_now: i64) {
+        self.description.reset_auto_scroll(wall_now);
+        self.item_count = carried.len() as i32;
+        self.selected_index =
+            ItemCarouselChrome::clamp_selection(self.selected_index, self.item_count);
+        self.carousel
+            .activate_offsets_at(pack, carried, self.selected_index);
     }
 
     /// Runs the latched post-toggle re-activation against the fresh
@@ -836,7 +854,7 @@ impl EquipmentChrome {
     fn ensure_activation(&mut self, pack: &ChromePack, carried: &[i16], wall_now: i64) {
         if self.pending_reactivate {
             self.pending_reactivate = false;
-            self.activate(pack, carried, wall_now);
+            self.relatch_carousel(pack, carried, wall_now);
         }
     }
 
@@ -893,8 +911,8 @@ impl EquipmentChrome {
             ChromeInput::SoftLeft | ChromeInput::Fire => {
                 let slot = self.selected_slot();
                 let selected = self.selected_item(carried);
-                // `playerItemsCarousel.activate((byte) 1)` follows the
-                // toggle; latched for the next entry with the fresh state.
+                // The shared-carousel relatch follows the toggle; it is
+                // latched for the next entry with the fresh state.
                 self.pending_reactivate = true;
                 if is_item_equipped(gameplay, selected) {
                     EquipmentOutcome::DeactivateItem { slot }
@@ -1746,6 +1764,17 @@ mod tests {
             numeric_token_mask(Some(&page), &[10, -1, 0, 11]),
             vec![false, false, true, false]
         );
+    }
+
+    #[test]
+    fn shared_carousel_relatching_retains_and_clamps_one_cursor() {
+        assert_eq!(ItemCarouselChrome::clamp_selection(4, 8), 4);
+        assert_eq!(
+            ItemCarouselChrome::clamp_selection(4, 4),
+            3,
+            "removing the selected tail lands on the new tail"
+        );
+        assert_eq!(ItemCarouselChrome::clamp_selection(4, 0), 0);
     }
 
     #[test]
