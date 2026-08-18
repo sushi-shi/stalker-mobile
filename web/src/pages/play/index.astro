@@ -1,4 +1,5 @@
 ---
+import { ENGINE_BUILD_STAMP } from "../../lib/buildStamp";
 import Layout from "../../layouts/Layout.astro";
 const base = import.meta.env.BASE_URL;
 ---
@@ -7,7 +8,7 @@ const base = import.meta.env.BASE_URL;
   <div
     class="page play-page"
     data-play
-    data-wasm={`${base}wasm/stalker-web/stalker_web.js`}
+    data-wasm={`${base}wasm/stalker-web/stalker_web.js?v=${ENGINE_BUILD_STAMP}`}
     data-manifest={`${base}play/manifest.json`}
   >
     <header class="page-heading">

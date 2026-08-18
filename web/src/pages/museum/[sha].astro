@@ -1,4 +1,5 @@
 ---
+import { ENGINE_BUILD_STAMP } from "../../lib/buildStamp";
 import Layout from "../../layouts/Layout.astro";
 import StatusBadge from "../../components/StatusBadge.astro";
 import TextureViewer from "../../components/TextureViewer.astro";
@@ -232,7 +233,7 @@ const playbackSpeeds = [
       {resource.kind.startsWith("image/") && preview ? (
         <TextureViewer src={preview} alt={`Texture ${name}`} naturalWidth={resource.width} naturalHeight={resource.height} spriteAnimation={resource.sprite_animation} playbackSpeeds={playbackSpeeds} />
       ) : level && placementSets.length ? (
-          <div class="level-exhibit" data-level-exhibit data-resource={resource.sha256} data-level-name={resource.occurrences[0]?.path ?? ""} data-version-family={versionFamily} data-placement-sets={JSON.stringify(placementSets)} data-wasm={`${base}wasm/stalker-web/stalker_web.js`} data-base={base}>
+          <div class="level-exhibit" data-level-exhibit data-resource={resource.sha256} data-level-name={resource.occurrences[0]?.path ?? ""} data-version-family={versionFamily} data-placement-sets={JSON.stringify(placementSets)} data-wasm={`${base}wasm/stalker-web/stalker_web.js?v=${ENGINE_BUILD_STAMP}`} data-base={base}>
             <div class="rust-viewer" data-level-scene-stage>
               <canvas aria-label={`Assembled 3D level viewer for ${name}`}></canvas>
               <div class="viewer-loading" data-level-loading>selecting exact room assets…</div>
@@ -330,7 +331,7 @@ const playbackSpeeds = [
           data-resource={resource.sha256}
           data-version-family={versionFamily}
           data-blob={assetUrl(viewerSource ?? null, base)}
-          data-wasm={`${base}wasm/stalker-web/stalker_web.js`}
+          data-wasm={`${base}wasm/stalker-web/stalker_web.js?v=${ENGINE_BUILD_STAMP}`}
           data-format={resource.kind === "model/m3g" ? "m3g" : resource.kind === "model/mascot-mbac" ? "scene" : "z1"}
           data-inspection-default="true"
           data-texture-sets={JSON.stringify(textureSets)}
