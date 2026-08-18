@@ -224,6 +224,49 @@ pub struct EncounterState {
     /// from the current stance cannot, because a held frame is history.
     #[serde(default)]
     pub pose_time_ms: Vec<i32>,
+    /// Where each enemy's character `Group` actually *stands*: the last value
+    /// `Group.setTranslation(float, float, float)` wrote at it.
+    ///
+    /// This is not [`Self::current_positions`], and merging the two is a
+    /// defect the port carried until the muzzle flash needed the difference.
+    /// `enemyCurrentPositions` is a plain float array that
+    /// `setEnemyPosition` fills with the *destination* of the walk a rolled
+    /// stance picked; `animateEnemyMovement` reads it once per frame as
+    /// `travelled = current - motionStart` and then moves the **node**, never
+    /// the array. One array holding both makes `travelled` shrink toward zero
+    /// every frame, so the walk collapses into the spawn point instead of
+    /// crossing the room.
+    #[serde(default)]
+    pub node_translations: Vec<[f32; 3]>,
+    /// The `Sprite3D` an enemy's shots strobe (`World.muzzleFlashSprite`).
+    #[serde(default)]
+    pub muzzle_flash: MuzzleFlash,
+}
+
+/// `World.muzzleFlashSprite`'s two recovered writes.
+///
+/// The sprite is created once by `loadCombatEffectSprites` from
+/// `Z1MeshLoader.createSprite(SPRITE_MUZZLE_FLASH)` -- `Hud.muzzleFlashImage`
+/// (`/wm.png`) on an `ALPHA_ADD` appearance with a 0.6 alpha threshold -- and
+/// parked under `sceneWorld` with rendering disabled. From then on
+/// `animateEnemyMovement` is the only thing that turns it on, and three
+/// places turn it off.
+///
+/// Both fields are *held* values, which is why they are recorded rather than
+/// re-derived. `updateEnemyRuntime` reaches `animateEnemyMovement` only while
+/// `activeEnemyIndex` names an undefeated enemy; on every other frame nothing
+/// writes the flag at all and the sprite keeps whatever it last had. A
+/// renderer that recomputes the strobe from the current clock would light a
+/// flash on frames the original leaves dark.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct MuzzleFlash {
+    /// `Sprite3D.setRenderingEnable(boolean)`.
+    pub visible: bool,
+    /// `Sprite3D.setTranslation(m[3], m[7], m[11])`: the world position of
+    /// the firing enemy's `MUZZLE_FLASH_LIGHT` node. Written only on the lit
+    /// half of the strobe, so while `visible` is false this is wherever the
+    /// last shot was.
+    pub position: [f32; 3],
 }
 
 impl EncounterState {
@@ -234,10 +277,23 @@ impl EncounterState {
     /// genuinely carries no answer: the honest fill is what
     /// `loadEnemyCharacterModel` leaves behind, nothing drawn and every group
     /// at frame 0, which the first `updateEnemyRuntime` roll then corrects.
+    /// A group's translation is the one exception -- an unplaced group sits
+    /// at the origin, which is a visible lie -- so it falls back to the
+    /// destination the save does carry.
     fn resize_scene_arrays(&mut self) {
         let slots = self.direction.len();
         self.rendering_enabled.resize(slots, false);
         self.pose_time_ms.resize(slots, 0);
+        while self.node_translations.len() < slots {
+            let index = self.node_translations.len();
+            let fallback = self
+                .current_positions
+                .get(index)
+                .copied()
+                .unwrap_or([0.0; 3]);
+            self.node_translations.push(fallback);
+        }
+        self.node_translations.truncate(slots);
     }
 
     fn empty() -> Self {
@@ -265,6 +321,8 @@ impl EncounterState {
             variants: Vec::new(),
             rendering_enabled: Vec::new(),
             pose_time_ms: Vec::new(),
+            node_translations: Vec::new(),
+            muzzle_flash: MuzzleFlash::default(),
         }
     }
 }
@@ -458,6 +516,19 @@ pub struct GameplayState {
     /// scroll running out on the paint side).
     #[serde(default)]
     pub opening_narrative_pending: bool,
+    /// The shared character rig's muzzle-flash locator, read once from
+    /// `pers.m3g`.
+    ///
+    /// Content rather than campaign state, so it is deliberately **not** in
+    /// the save record: `GameSession` re-reads it from the archive it is
+    /// actually playing and installs it on every construction and restore. A
+    /// record cannot therefore carry an offset that disagrees with its
+    /// content. It lives on the state rather than on a signature because
+    /// `animateEnemyMovement` needs it, and threading one content-derived
+    /// constant through every frame entry point would put it on a dozen
+    /// signatures.
+    #[serde(skip)]
+    pub rig: crate::CharacterRig,
 }
 
 /// Which of the two exchange screens is up (`InventoryContext.TRADE` /
@@ -679,6 +750,7 @@ impl GameplayState {
     /// first `loadSublevelRuntime` for the initial section and viewpoint.
     pub fn new_game(
         map: &LevelMap,
+        rig: crate::CharacterRig,
         location: i32,
         context: &mut DialogueContext,
         random: &mut JavaRandom,
@@ -781,6 +853,7 @@ impl GameplayState {
             world_unloaded: true,
             third_person_transition_active: false,
             opening_narrative_pending: true,
+            rig,
         };
 
         // resetForNewGame's tail: the pistol lands in slot 0 and is activated,
@@ -1699,6 +1772,12 @@ impl GameplayState {
         }
         if enemy_count - self.enemies.defeated_count as i32 == 0 {
             self.aim.snap_active = false;
+            // The first of the three `muzzleFlashSprite.setRenderingEnable
+            // (false)` calls outside `animateEnemyMovement`: a room whose
+            // enemies are all defeated cannot be firing. Note the guard does
+            // *not* return unless something is dying, so a cleared room still
+            // falls through to the rest of the method.
+            self.enemies.muzzle_flash.visible = false;
             if self.enemies.dying != -1 {
                 // The fall reads the stance of the *active* enemy, not of the
                 // one dropping; the two are the same slot in every recovered
@@ -1769,6 +1848,10 @@ impl GameplayState {
         }
 
         if self.enemies.dying != -1 && self.enemies.active != -1 {
+            // The death branch: a dropping enemy stops shooting, and the
+            // flash goes out on the same frame the fall starts rather than
+            // waiting for the movement cycle to leave its firing window.
+            self.enemies.muzzle_flash.visible = false;
             let stance = self.stance_of_active_enemy();
             self.animate_enemy_death(self.enemies.dying, stance);
             return;
@@ -1818,29 +1901,82 @@ impl GameplayState {
         }
     }
 
-    /// `setEnemyPosition(byte, float, float, float)`'s data half.
+    /// `setEnemyPosition(byte, float, float, float)`.
+    ///
+    /// Writes *both* owners on the same line: the `enemyCurrentPositions`
+    /// row -- which is the destination the next walk interpolates toward --
+    /// and the character `Group`'s own translation, which is where the enemy
+    /// is drawn until `animateEnemyMovement` moves it again.
     fn set_enemy_position(&mut self, enemy_index: i8, x: f32, y: f32, z: f32) {
         self.enemies.current_positions[enemy_index as usize] = [x, y, z];
+        self.enemies.node_translations[enemy_index as usize] = [x, y, z];
     }
 
     /// `animateEnemyMovement(byte, byte)`: the damage window, the walk
-    /// interpolation, the past-cycle stance release, and the `Group.animate`
-    /// frame each of those pushes at the character group.
+    /// interpolation, the past-cycle stance release, the `Group.animate`
+    /// frame each of those pushes at the character group, and the
+    /// muzzle-flash strobe.
     ///
     /// The middle 1,500 ms of the cycle is the firing hold: the enemy stands
     /// at its stance window's *end* frame and shoots while the muzzle-flash
     /// strobes. Only the two 250 ms edges walk, so the pose an enemy is seen
     /// in while it fires is `animationEndMillis` and nothing else.
+    ///
+    /// **The strobe's clock is the movement cycle, not the clip.** `elapsed`
+    /// counts from the moment `updateEnemyRuntime` rolled this stance
+    /// (`cycleEndsAt - now`, subtracted from the cycle length), and the flash
+    /// is lit whenever `elapsed % 300 <= 150` inside the firing window: a
+    /// 150 ms on, 150 ms off square wave, five full pulses across the 1,500
+    /// ms hold of a 2,000 ms cycle. The cycle drops to 500 ms for the ending
+    /// cutscene, where the window `(-500, 1,000)` swallows the whole cycle
+    /// and the flash simply strobes for as long as the tableau runs.
     fn animate_enemy_movement(&mut self, map: &LevelMap, enemy_index: i8, stance: i8) {
         let slot = enemy_index as usize;
         let cycle = self.enemies.movement_cycle_millis;
         let elapsed =
             cycle - (self.enemies.cycle_ends_at_millis[slot] - self.simulation_time_millis as i32);
         let half = cycle / 2;
+        // The unconditional entry write: every frame that reaches this method
+        // starts with the flash dark, so a single frame outside the strobe's
+        // lit half is enough to put it out.
+        self.enemies.muzzle_flash.visible = false;
         if elapsed > half - 750 && elapsed < half + 750 {
             self.enemies.damage_window_active = true;
             self.enemies.pose_time_ms[slot] =
                 crate::enemy_pose::stance_cycle_pose_time_ms(stance, elapsed, cycle) as i32;
+            if elapsed % 300 > 150 {
+                return;
+            }
+            // The lit half reads the light node of `enemyModelGroups
+            // [activeEnemyIndex]` -- the *active* index, not the argument.
+            // Every recovered call site passes the active enemy, so the two
+            // agree; keeping the original's spelling keeps it that way if a
+            // future caller does not.
+            //
+            // It also reads the node *after* the `Group.animate` above, and
+            // `animate` walks the subtree: the locator is posed by the same
+            // character clip as the body, so the muzzle swings with the arms.
+            let active = self.enemies.active.max(0) as usize;
+            let group = self
+                .enemies
+                .node_translations
+                .get(active)
+                .copied()
+                .unwrap_or([0.0; 3]);
+            let yaw = map.sections[self.current_section]
+                .enemies
+                .get(active)
+                .map(|enemy| enemy.yaw_degrees)
+                .unwrap_or(0.0);
+            let posed_at = self
+                .enemies
+                .pose_time_ms
+                .get(active)
+                .copied()
+                .unwrap_or_default() as f32;
+            self.enemies.muzzle_flash.position =
+                self.rig.muzzle_flash_world_position(yaw, group, posed_at);
+            self.enemies.muzzle_flash.visible = true;
             return;
         }
         self.enemies.damage_window_active = false;
@@ -1856,25 +1992,32 @@ impl GameplayState {
             self.enemies.current_positions[slot][2] - self.enemies.motion_start_positions[slot][2];
         let ground_y = map.sections[self.current_section].enemies[slot].position[1];
         let span = half - 750;
+        // The original's two locals, zero until a ramp arm assigns them.
+        // Exactly one arm runs on every frame that gets this far, because the
+        // gap between them is the firing window that already returned.
+        let mut progress = 0.0f32;
+        let mut step = 0.0f32;
         if elapsed <= span {
-            let progress = self.enemies.motion_start_positions[slot][0]
+            progress = self.enemies.motion_start_positions[slot][0]
                 + ((travelled_x * elapsed as f32) / span as f32);
-            let step = self.enemies.motion_start_positions[slot][2]
+            step = self.enemies.motion_start_positions[slot][2]
                 + ((travelled_z * elapsed as f32) / span as f32);
-            self.enemies.current_positions[slot] = [progress, ground_y, step];
             self.enemies.pose_time_ms[slot] =
                 crate::enemy_pose::stance_cycle_pose_time_ms(stance, elapsed, cycle) as i32;
         }
         if elapsed >= half + 750 {
             let remaining = cycle - elapsed;
-            let progress = self.enemies.motion_start_positions[slot][0]
+            progress = self.enemies.motion_start_positions[slot][0]
                 + ((travelled_x * remaining as f32) / span as f32);
-            let step = self.enemies.motion_start_positions[slot][2]
+            step = self.enemies.motion_start_positions[slot][2]
                 + ((travelled_z * remaining as f32) / span as f32);
-            self.enemies.current_positions[slot] = [progress, ground_y, step];
             self.enemies.pose_time_ms[slot] =
                 crate::enemy_pose::stance_cycle_pose_time_ms(stance, elapsed, cycle) as i32;
         }
+        // The walk moves the *node*, never `enemyCurrentPositions`: that row
+        // stays on the destination so `travelled` keeps measuring the whole
+        // leg rather than shrinking toward zero each frame.
+        self.enemies.node_translations[slot] = [progress, ground_y, step];
     }
 
     /// `animateEnemyDeath(byte, byte)`: the 500 ms fall over the death window
@@ -2413,6 +2556,16 @@ impl GameplayState {
         let movement_cycle_millis = self.enemies.movement_cycle_millis;
         let damage_window_active = self.enemies.damage_window_active;
         let aimed = self.enemies.aimed;
+        // `instantiateSublevelRuntime` runs `loadCombatEffectSprites` before
+        // this method, and that method's tail is an unconditional
+        // `muzzleFlashSprite.setRenderingEnable(false)` on the *same* sprite
+        // object -- it is created once and reused for the whole session. The
+        // translation is not reset, so the parked sprite keeps the world
+        // position of the last shot fired in the previous room.
+        let muzzle_flash = MuzzleFlash {
+            visible: false,
+            position: self.enemies.muzzle_flash.position,
+        };
         self.enemies = EncounterState {
             count,
             aimed,
@@ -2442,6 +2595,17 @@ impl GameplayState {
                 .chain(std::iter::repeat([0.0; 3]))
                 .take(count.max(10))
                 .collect(),
+            // `initializeEnemyRuntime` calls `setEnemyPosition` and then
+            // `Group.setTranslation` with the same spawn coordinates, so the
+            // array and the node agree exactly once per section -- here.
+            node_translations: section
+                .enemies
+                .iter()
+                .map(|enemy| enemy.position)
+                .chain(std::iter::repeat([0.0; 3]))
+                .take(count.max(10))
+                .collect(),
+            muzzle_flash,
             motion_start_positions: vec![[0.0; 3]; count.max(10)],
             weapon_types: section
                 .enemies
@@ -2904,6 +3068,7 @@ impl GameplayState {
     /// the reference wrote its record (the travel-completion save).
     pub(crate) fn continue_saved_game(
         map: &LevelMap,
+        rig: crate::CharacterRig,
         context: &mut DialogueContext,
         saved: &GameplayState,
     ) -> Self {
@@ -2973,6 +3138,7 @@ impl GameplayState {
             // `openingNarrativePending` is only ever raised by
             // `resetForNewGame`; the continue route boots without it.
             opening_narrative_pending: false,
+            rig,
         };
         // `loadGame` re-runs `selectWeaponSlot(currentWeaponSlot)` on the
         // restored slot, so a continued game starts with a weapon switch in
@@ -3776,6 +3942,166 @@ mod tests {
         }
     }
 
+    /// A one-enemy section for the muzzle-flash and walk clocks.
+    fn one_enemy_map(yaw_degrees: f32, spawn: [f32; 3], alternate: [f32; 3]) -> LevelMap {
+        let mut map = synthetic_map();
+        map.sections[0].enemies = vec![stalker_scene::LevelEnemy {
+            position: spawn,
+            alternate_positions: [alternate, alternate],
+            yaw_degrees,
+            viewpoint_index: Some(0),
+            direction_flags: [1; 5],
+            archetype: 0,
+        }];
+        map
+    }
+
+    /// A state standing in that section with one live enemy, its stance
+    /// rolled at `simulation_time_millis == 0`.
+    fn firing_state(map: &LevelMap, rig: crate::CharacterRig) -> GameplayState {
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            map,
+            rig,
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        state.mode = PlayMode::Playing;
+        state.enemies.active = 0;
+        state.enemies.direction[0] = ENEMY_SPAWN_STANCE;
+        state.enemies.cycle_ends_at_millis[0] = ENEMY_MOVEMENT_CYCLE_MILLIS;
+        state.enemies.motion_start_positions[0] = map.sections[0].enemies[0].position;
+        state.enemies.current_positions[0] = map.sections[0].enemies[0].alternate_positions[0];
+        state.enemies.node_translations[0] = map.sections[0].enemies[0].position;
+        state
+    }
+
+    /// The recovered strobe: dark outside the firing window, and inside it a
+    /// 150 ms on / 150 ms off square wave on the *movement cycle's* clock.
+    ///
+    /// The trap this pins is the 2,000 ms cycle being confused with the
+    /// 2,800 ms `pers.m3g` clip. `elapsed` here is time since
+    /// `updateEnemyRuntime` rolled the stance, and the flash is lit whenever
+    /// `elapsed % 300 <= 150` -- five pulses across the 1,500 ms hold, the
+    /// first of them starting at 300 ms rather than at the window's own 250
+    /// ms edge.
+    #[test]
+    fn the_muzzle_flash_strobes_on_the_movement_cycle_inside_the_firing_window() {
+        let map = one_enemy_map(0.0, [0.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
+        let rig = crate::CharacterRig::from_muzzle_flash_transform(stalker_scene::NodeTransform {
+            translation: [0.0, 1.4, 0.717],
+            ..Default::default()
+        });
+        let mut state = firing_state(&map, rig);
+        let cycle = ENEMY_MOVEMENT_CYCLE_MILLIS;
+
+        let mut lit = Vec::new();
+        for elapsed in 0..=cycle {
+            state.simulation_time_millis = elapsed as i64;
+            state.animate_enemy_movement(&map, 0, ENEMY_SPAWN_STANCE);
+            if state.enemies.muzzle_flash.visible {
+                lit.push(elapsed);
+            }
+        }
+
+        // Collapse the lit milliseconds into pulses.
+        let mut pulses: Vec<(i32, i32)> = Vec::new();
+        for millisecond in lit {
+            match pulses.last_mut() {
+                Some(last) if last.1 + 1 == millisecond => last.1 = millisecond,
+                _ => pulses.push((millisecond, millisecond)),
+            }
+        }
+        // Five 150 ms pulses on 300 ms centres, the first at 300 ms rather
+        // than at the window's own 250 ms edge, and the last ending at 1,650
+        // -- 100 ms before the window closes.
+        assert_eq!(
+            pulses,
+            vec![
+                (300, 450),
+                (600, 750),
+                (900, 1_050),
+                (1_200, 1_350),
+                (1_500, 1_650),
+            ]
+        );
+        // And it is not the clip's clock: `pers.m3g` is 2,800 ms long and
+        // would put the pulses somewhere else entirely.
+        assert_eq!(cycle, 2_000);
+    }
+
+    /// The strobe places the sprite at the *firing enemy's barrel*, which is
+    /// the group's own translation plus the rig's yawed muzzle offset -- not
+    /// at the enemy's feet and not at the walk destination.
+    #[test]
+    fn the_flash_sits_at_the_firing_enemys_muzzle() {
+        let map = one_enemy_map(90.0, [10.0, 0.0, -4.0], [14.0, 0.0, -4.0]);
+        let rig = crate::CharacterRig::from_muzzle_flash_transform(stalker_scene::NodeTransform {
+            translation: [0.0, 1.4, 0.717],
+            ..Default::default()
+        });
+        let mut state = firing_state(&map, rig);
+        state.enemies.node_translations[0] = [12.0, 0.0, -4.0];
+        state.simulation_time_millis = 900;
+        state.animate_enemy_movement(&map, 0, ENEMY_SPAWN_STANCE);
+
+        assert!(state.enemies.muzzle_flash.visible);
+        let position = state.enemies.muzzle_flash.position;
+        // Ninety degrees about +Y sends the rig's forward (+Z) to +X, so the
+        // barrel leads the body along X and stands 1.4 above the ground.
+        assert!((position[0] - 12.717).abs() < 1e-4, "{position:?}");
+        assert!((position[1] - 1.4).abs() < 1e-4, "{position:?}");
+        assert!((position[2] + 4.0).abs() < 1e-4, "{position:?}");
+        assert_ne!(
+            position, state.enemies.node_translations[0],
+            "the flash is at the barrel, not at the enemy's origin"
+        );
+    }
+
+    /// The walk moves the character group across the whole leg the rolled
+    /// stance picked.
+    ///
+    /// This is the failure that one shared position array caused: with the
+    /// destination row overwritten by each frame's interpolation,
+    /// `travelled` shrinks every frame and the enemy converges back onto its
+    /// spawn point instead of crossing to the alternate position.
+    #[test]
+    fn the_walk_reaches_the_destination_the_roll_picked() {
+        let map = one_enemy_map(0.0, [0.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
+        let mut state = firing_state(&map, crate::CharacterRig::default());
+        let span = ENEMY_MOVEMENT_CYCLE_MILLIS / 2 - 750;
+
+        // Walk the outbound ramp in the frame steps a real host takes.
+        for elapsed in (0..=span).step_by(40) {
+            state.simulation_time_millis = elapsed as i64;
+            state.animate_enemy_movement(&map, 0, ENEMY_SPAWN_STANCE);
+        }
+        state.simulation_time_millis = span as i64;
+        state.animate_enemy_movement(&map, 0, ENEMY_SPAWN_STANCE);
+        assert!(
+            (state.enemies.node_translations[0][0] - 4.0).abs() < 1e-4,
+            "the enemy stopped at {:?} instead of its destination",
+            state.enemies.node_translations[0]
+        );
+        // The destination row is untouched by the walk: it is what
+        // `travelled` measures against.
+        assert_eq!(state.enemies.current_positions[0], [4.0, 0.0, 0.0]);
+
+        // The return ramp brings it back to the spawn point.
+        state.simulation_time_millis = ENEMY_MOVEMENT_CYCLE_MILLIS as i64;
+        state.animate_enemy_movement(&map, 0, ENEMY_SPAWN_STANCE);
+        assert!(
+            state.enemies.node_translations[0][0].abs() < 1e-4,
+            "the enemy did not walk back: {:?}",
+            state.enemies.node_translations[0]
+        );
+    }
+
     fn fresh() -> (GameplayState, DialogueContext, JavaRandom) {
         let map = synthetic_map();
         let mut context = DialogueContext::default();
@@ -3783,6 +4109,7 @@ mod tests {
         let mut effects = FrameEffects::default();
         let mut state = GameplayState::new_game(
             &map,
+            crate::CharacterRig::default(),
             0,
             &mut context,
             &mut random,
@@ -3819,6 +4146,7 @@ mod tests {
         let mut effects = FrameEffects::default();
         let mut state = GameplayState::new_game(
             &map,
+            crate::CharacterRig::default(),
             0,
             &mut context,
             &mut random,
@@ -4294,6 +4622,7 @@ mod tests {
         let mut effects = FrameEffects::default();
         let mut state = GameplayState::new_game(
             &map,
+            crate::CharacterRig::default(),
             0,
             &mut context,
             &mut random,
@@ -4370,6 +4699,7 @@ mod tests {
         let mut effects = FrameEffects::default();
         let mut state = GameplayState::new_game(
             &map,
+            crate::CharacterRig::default(),
             0,
             &mut context,
             &mut random,
@@ -4402,6 +4732,7 @@ mod tests {
         let mut effects = FrameEffects::default();
         let mut state = GameplayState::new_game(
             &map,
+            crate::CharacterRig::default(),
             0,
             &mut context,
             &mut random,
@@ -4428,6 +4759,7 @@ mod tests {
         let mut effects = FrameEffects::default();
         let mut state = GameplayState::new_game(
             &map,
+            crate::CharacterRig::default(),
             0,
             &mut context,
             &mut random,
@@ -4479,6 +4811,7 @@ mod tests {
         let mut effects = FrameEffects::default();
         let mut state = GameplayState::new_game(
             &map,
+            crate::CharacterRig::default(),
             0,
             &mut context,
             &mut random,
@@ -4570,7 +4903,12 @@ mod tests {
     fn the_continue_map_confirm_reloads_the_current_location() {
         let (saved, mut context, mut random) = fresh();
         let map = synthetic_map();
-        let mut continued = GameplayState::continue_saved_game(&map, &mut context, &saved);
+        let mut continued = GameplayState::continue_saved_game(
+            &map,
+            crate::CharacterRig::default(),
+            &mut context,
+            &saved,
+        );
         assert_eq!(continued.mode, PlayMode::WorldMap);
         assert!(continued.world_unloaded);
         assert!(continued.player.switch_animation_active);
@@ -4671,6 +5009,7 @@ mod tests {
         let mut effects = FrameEffects::default();
         let mut state = GameplayState::new_game(
             &map,
+            crate::CharacterRig::default(),
             0,
             &mut context,
             &mut random,
@@ -4737,6 +5076,7 @@ mod tests {
         let mut effects = FrameEffects::default();
         let mut state = GameplayState::new_game(
             &map,
+            crate::CharacterRig::default(),
             0,
             &mut context,
             &mut random,
@@ -4774,6 +5114,7 @@ mod tests {
         let mut effects = FrameEffects::default();
         let mut state = GameplayState::new_game(
             &map,
+            crate::CharacterRig::default(),
             0,
             &mut context,
             &mut random,
@@ -4836,6 +5177,7 @@ mod tests {
         let mut effects = FrameEffects::default();
         let mut state = GameplayState::new_game(
             &map,
+            crate::CharacterRig::default(),
             0,
             &mut context,
             &mut random,
@@ -4863,6 +5205,7 @@ mod tests {
         let mut effects = FrameEffects::default();
         let mut state = GameplayState::new_game(
             &map,
+            crate::CharacterRig::default(),
             0,
             &mut context,
             &mut random,

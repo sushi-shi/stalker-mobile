@@ -298,6 +298,7 @@ mod tests {
             enemies,
             animation_time_milliseconds: 1_000.0,
             mode: PlayMode::Playing,
+            muzzle_flash: stalker_engine::MuzzleFlash::default(),
             paused: false,
         }
     }

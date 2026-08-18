@@ -1,20 +1,35 @@
 //! Differential coverage for what the recovered runtime does to enemy
-//! *character models*: which ones it draws, and which frame of the shared
-//! `pers.m3g` clip it poses each one at.
+//! *character models* and to the combat sprite that rides them: which models
+//! it draws, which frame of the shared `pers.m3g` clip it poses each one at,
+//! where each one stands, and when and where it strobes the muzzle flash.
 //!
 //! The state oracle in `n70_gameplay_oracle.rs` compares the gameplay slice
-//! only. Neither `Group.animate(int)`'s argument nor the character group's
-//! rendering flag appears in its `Trace`, so both sides could disagree about
-//! every enemy on screen, every frame, without failing anything. That is how a
-//! playtester came to report bandits playing the wrong animation while they
-//! shot: the engine drew every spawn-connection-visible enemy, where the
-//! original draws the active one plus corpses, and posed the extras off their
-//! own stale stance clocks.
+//! only. None of these appear in its `Trace`, so both sides could disagree
+//! about every enemy on screen, every frame, without failing anything. That
+//! is how a playtester came to report bandits playing the wrong animation
+//! while they shot: the engine drew every spawn-connection-visible enemy,
+//! where the original draws the active one plus corpses, and posed the extras
+//! off their own stale stance clocks.
 //!
-//! Both are now recorded state (`EncounterState::rendering_enabled` and
-//! `EncounterState::pose_time_ms`), written where the original calls
-//! `setRenderingEnable` and `animate`, so this file can compare them directly
-//! against the transliteration's scene nodes.
+//! Everything compared here is recorded state on `EncounterState`
+//! (`rendering_enabled`, `pose_time_ms`, `node_translations`, `muzzle_flash`),
+//! written where the original calls `setRenderingEnable`, `animate`,
+//! `setTranslation` and the flash sprite's own two setters, so this file
+//! compares them directly against the transliteration's scene nodes rather
+//! than against a bespoke reference of its own.
+//!
+//! The two facts this file added after the drawn-set and pose work:
+//!
+//! * **Where an enemy stands.** `enemyCurrentPositions` is the *destination*
+//!   a rolled stance walks toward; the character `Group`'s translation is
+//!   where the body actually is. One array serving both makes
+//!   `animateEnemyMovement`'s `travelled` shrink every frame and the walk
+//!   collapse onto the spawn point.
+//! * **The muzzle flash.** `World.muzzleFlashSprite` is a `Sprite3D`, not a
+//!   light: `MUZZLE_FLASH_LIGHT` (user id 50) is duplicated into every group
+//!   with rendering *disabled* and read only for its world transform, which
+//!   the runtime uses to place the sprite while `elapsed % 300 <= 150` holds
+//!   inside the firing window.
 
 use stalker_engine::{GameEvent, InputCommand};
 use stalker_gameplay_oracle::{travel_to_enemy_section, Cleanup, Pair};
@@ -39,11 +54,55 @@ fn reference_models(pair: &Pair) -> (Vec<i32>, Vec<bool>) {
     (poses, drawn)
 }
 
+/// Where the reference's character `Group` nodes stand -- the value
+/// `Group.setTranslation` last wrote at each, which is what the device draws.
+fn reference_positions(pair: &Pair) -> Vec<[f32; 3]> {
+    let world = pair.reference.world();
+    let section = world.current_sublevel_id as usize;
+    let count = world.enemy_count_by_sublevel[section] as usize;
+    (0..count)
+        .map(|index| {
+            world.enemy_model_groups[index]
+                .map_or([0.0; 3], |node| world.scene.get(node).translation)
+        })
+        .collect()
+}
+
+/// The reference's muzzle-flash sprite: its rendering flag and its
+/// translation, straight off the scene node.
+fn reference_flash(pair: &Pair) -> (bool, [f32; 3]) {
+    let world = pair.reference.world();
+    match world.muzzle_flash_sprite {
+        Some(node) => {
+            let node = world.scene.get(node);
+            (node.rendering_enabled, node.translation)
+        }
+        None => (false, [0.0; 3]),
+    }
+}
+
+/// World positions are compared **bit-exactly**, tolerance zero.
+///
+/// That is not optimism: the port composes the same JSR-184 product from the
+/// same decoded `pers.m3g` floats in the same association order the reference
+/// `Transform` uses, down to accumulating each matrix row into a zero before
+/// the group's own translation term is added last. The two decoders are
+/// separate implementations of the same file format and they agree on every
+/// float they hand over. If a future change to either one re-associates the
+/// product, this is where it will be caught rather than absorbed.
+fn positions_agree(left: [f32; 3], right: [f32; 3]) -> bool {
+    left == right
+}
+
 /// The same two facts as the candidate's renderer receives them -- through the
 /// live presentation path, not re-derived here.
-fn candidate_models(pair: &mut Pair) -> (Vec<i32>, Vec<bool>) {
+fn candidate_frame(pair: &mut Pair) -> stalker_present::GameFrame {
     let snapshot = pair.candidate.snapshot();
-    let frame = Presentation::extract_game_frame(&snapshot).expect("a level is loaded");
+    Presentation::extract_game_frame(&snapshot).expect("a level is loaded")
+}
+
+fn candidate_models(pair: &mut Pair) -> (Vec<i32>, Vec<bool>) {
+    let frame = candidate_frame(pair);
     (
         frame
             .enemies
@@ -56,7 +115,12 @@ fn candidate_models(pair: &mut Pair) -> (Vec<i32>, Vec<bool>) {
 
 fn compare_models(pair: &mut Pair, at: &str) {
     let (reference_pose, reference_drawn) = reference_models(pair);
+    let reference_position = reference_positions(pair);
+    let (reference_lit, reference_flash_at) = reference_flash(pair);
     let (candidate_pose, candidate_drawn) = candidate_models(pair);
+    let frame = candidate_frame(pair);
+    let candidate_position: Vec<[f32; 3]> =
+        frame.enemies.iter().map(|enemy| enemy.position).collect();
     let world = pair.reference.world();
     let context = format!(
         "sim {} active {} dying {} stances {:?} cycle ends {:?} cycle {}",
@@ -75,6 +139,42 @@ fn compare_models(pair: &mut Pair, at: &str) {
         reference_pose, candidate_pose,
         "{at}: the enemy clip frames diverged ({context})"
     );
+    assert_eq!(
+        reference_position.len(),
+        candidate_position.len(),
+        "{at}: the enemy count diverged ({context})"
+    );
+    for (index, (expected, actual)) in reference_position
+        .iter()
+        .zip(candidate_position.iter())
+        .enumerate()
+    {
+        assert!(
+            positions_agree(*expected, *actual),
+            "{at}: enemy {index} stands at {actual:?}, the original at {expected:?} ({context})"
+        );
+    }
+    assert_eq!(
+        reference_lit,
+        frame.muzzle_flash.visible,
+        "{at}: the muzzle flash is {} in the original and {} here ({context})",
+        if reference_lit { "lit" } else { "dark" },
+        if frame.muzzle_flash.visible {
+            "lit"
+        } else {
+            "dark"
+        },
+    );
+    // The sprite's translation is only written on the lit half of the strobe;
+    // while it is dark the node keeps wherever the last shot put it, and that
+    // held value is not something a renderer can see.
+    if reference_lit {
+        assert!(
+            positions_agree(reference_flash_at, frame.muzzle_flash.position),
+            "{at}: the flash burns at {:?}, the original at {reference_flash_at:?} ({context})",
+            frame.muzzle_flash.position
+        );
+    }
 }
 
 /// Both bandits of `l0s1`, every frame, through a whole fight: the same
@@ -100,10 +200,26 @@ fn the_bandit_encounter_draws_and_poses_every_character_as_the_original_does() {
     // whole movement cycles -- every stance, both walk ramps, the firing hold,
     // and the gap after a cycle expires -- and not just the kills.
     let mut damage_window_frames = 0usize;
+    let mut lit_frames = 0usize;
+    let mut dark_frames = 0usize;
+    let mut walked = 0.0f32;
     let mut stances = std::collections::BTreeSet::new();
     for step in 0..600 {
+        let before = reference_positions(&pair);
         pair.idle(1, 100);
         compare_models(&mut pair, &format!("frame {step} while the bandits attack"));
+        for (index, after) in reference_positions(&pair).iter().enumerate() {
+            let from = before.get(index).copied().unwrap_or(*after);
+            let moved = (0..3)
+                .map(|axis| (after[axis] - from[axis]).abs())
+                .fold(0.0f32, f32::max);
+            walked = walked.max(moved);
+        }
+        if reference_flash(&pair).0 {
+            lit_frames += 1;
+        } else {
+            dark_frames += 1;
+        }
         let (trace, _, _) = pair.candidate_trace();
         if trace.damage_window {
             damage_window_frames += 1;
@@ -121,6 +237,18 @@ fn the_bandit_encounter_draws_and_poses_every_character_as_the_original_does() {
     assert!(
         stances.len() > 1,
         "the run covered more than one stance window: {stances:?}"
+    );
+    // Non-vacuity for the two facts this file added. A gate that only ever
+    // saw a dark flash, or a bandit that never left its spawn point, would
+    // agree with anything.
+    assert!(
+        lit_frames > 10 && dark_frames > 10,
+        "the run watched the flash strobe rather than sit in one state: \
+         {lit_frames} lit, {dark_frames} dark"
+    );
+    assert!(
+        walked > 0.1,
+        "the run watched a bandit walk rather than stand still: {walked} units in one frame"
     );
 
     // Now clear the room, which exercises the death fall and the corpse hold.

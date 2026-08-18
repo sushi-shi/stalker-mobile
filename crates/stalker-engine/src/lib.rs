@@ -11,6 +11,7 @@ pub mod items;
 mod level;
 pub mod locations;
 mod random;
+pub mod rig;
 pub mod trig;
 
 pub use dialogue::{
@@ -24,12 +25,13 @@ pub use enemy_pose::{
 pub use gameplay::{
     available_map_journal, carried_weight_tenths, has_alternative_map_location,
     is_map_location_available, AimState, ConnectionState, EncounterState, EndingState,
-    GameplayState, InteractiveState, PlayMode, PlayerCombat, ShopScreen, ShopState,
+    GameplayState, InteractiveState, MuzzleFlash, PlayMode, PlayerCombat, ShopScreen, ShopState,
     TransitionState, TravelState, DEATH_MODE_MILLIS, ENDING_MODE_MILLIS,
     ENEMY_MOVEMENT_CYCLE_MILLIS, ENEMY_SPAWN_STANCE, MAX_SECTIONS,
 };
 pub use level::LevelWorld;
 pub use random::JavaRandom;
+pub use rig::{CharacterRig, CHARACTER_MODEL_ASSET, MUZZLE_FLASH_LIGHT_USER_ID};
 
 use gameplay::{FrameEffects, FrameInput};
 
@@ -454,6 +456,11 @@ pub struct GameSession {
     /// `InputState`'s directional hold state, and the recovered paint-frame
     /// cadence its steps run on. One owner, shared by every host.
     key_aim: KeyAimState,
+    /// The shared character rig read once from this archive's `pers.m3g`.
+    /// Installed into every `GameplayState` this session builds or restores,
+    /// so a save can never carry a muzzle-flash offset that disagrees with
+    /// the content it is being played against.
+    rig: CharacterRig,
 }
 
 impl GameSession {
@@ -479,6 +486,7 @@ impl GameSession {
             },
         ));
         let map_positions = locations::map_location_positions(&content);
+        let rig = CharacterRig::from_content(&content).unwrap_or_default();
         Ok(Self {
             content,
             profile: config.profile,
@@ -489,6 +497,7 @@ impl GameSession {
             gameplay: None,
             map_positions,
             key_aim: KeyAimState::default(),
+            rig,
         })
     }
 
@@ -634,6 +643,7 @@ impl GameSession {
             let mut random = self.world.resource_mut::<RandomState>();
             GameplayState::new_game(
                 level.map(),
+                self.rig.clone(),
                 locations::location_of_level(level_id),
                 &mut self.dialogue_context,
                 &mut random.0,
@@ -811,7 +821,8 @@ impl GameSession {
             *context.inventory.entry(id).or_default() += 1;
         }
 
-        let gameplay = GameplayState::continue_saved_game(level.map(), &mut context, saved);
+        let gameplay =
+            GameplayState::continue_saved_game(level.map(), self.rig.clone(), &mut context, saved);
         self.dialogue = None;
         self.dialogue_context = context;
         self.level = Some(level);
@@ -1401,6 +1412,10 @@ impl GameSession {
             self.gameplay = snapshot.gameplay.clone();
             if let Some(gameplay) = self.gameplay.as_mut() {
                 gameplay.migrate_restored();
+                // The rig is content, not campaign state: re-read it from the
+                // archive this session actually holds rather than trusting
+                // whatever the record was written against.
+                gameplay.rig = self.rig.clone();
             }
         }
         self.dialogue_context = DialogueContext {

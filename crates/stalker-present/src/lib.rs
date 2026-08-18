@@ -255,6 +255,12 @@ pub struct GameFrame {
     pub animation_time_milliseconds: f32,
     pub mode: PlayMode,
     pub paused: bool,
+    /// `World.muzzleFlashSprite`: the additive billboard the recovered
+    /// runtime strobes at the firing enemy's barrel. Carried through the
+    /// frame rather than re-derived, because the original's writes are held
+    /// values -- see [`stalker_engine::MuzzleFlash`].
+    #[serde(default)]
+    pub muzzle_flash: stalker_engine::MuzzleFlash,
 }
 
 /// The minimal honest HUD state of the gameplay slice: recovered player
@@ -353,9 +359,13 @@ impl Presentation {
         let enemies = (0..gameplay.enemies.count)
             .map(|index| {
                 EnemyFrame {
+                    // The character `Group`'s own translation, not the
+                    // `enemyCurrentPositions` row: the row holds the
+                    // *destination* the walk interpolates toward, and the
+                    // node holds where the enemy actually is.
                     position: gameplay
                         .enemies
-                        .current_positions
+                        .node_translations
                         .get(index)
                         .copied()
                         .unwrap_or([0.0; 3]),
@@ -387,6 +397,7 @@ impl Presentation {
             animation_time_milliseconds: gameplay.simulation_time_millis as f32,
             mode: gameplay.mode,
             paused: snapshot.paused,
+            muzzle_flash: gameplay.enemies.muzzle_flash,
         })
     }
 
@@ -543,6 +554,13 @@ mod tests {
                 min_pitch_degrees: vec![0.0; 3],
                 max_pitch_degrees: vec![0.0; 3],
                 current_positions: vec![[1.0, 0.0, 2.0], [3.0, 0.0, 4.0], [5.0, 0.0, 6.0]],
+                // The node is mid-walk, so it deliberately disagrees with the
+                // destination row above: the renderer must read this one.
+                node_translations: vec![[1.5, 0.0, 2.5], [3.0, 0.0, 4.0], [5.0, 0.0, 6.0]],
+                muzzle_flash: stalker_engine::MuzzleFlash {
+                    visible: true,
+                    position: [1.5, 1.4, 3.2],
+                },
                 motion_start_positions: vec![[0.0; 3]; 3],
                 damage_window_active: false,
                 movement_cycle_millis: ENEMY_MOVEMENT_CYCLE_MILLIS,
@@ -570,6 +588,7 @@ mod tests {
             world_unloaded: false,
             third_person_transition_active: false,
             opening_narrative_pending: false,
+            rig: stalker_engine::CharacterRig::default(),
         }
     }
 
@@ -636,7 +655,23 @@ mod tests {
             snapshot.gameplay.as_ref().unwrap().enemies.visible,
             "the drawn set is not the spawn-connection gate"
         );
-        assert_eq!(frame.enemies[0].position, [1.0, 0.0, 2.0]);
+        // The drawn position is the character `Group`'s translation, not the
+        // `enemyCurrentPositions` destination row.
+        assert_eq!(frame.enemies[0].position, [1.5, 0.0, 2.5]);
+        assert_ne!(
+            frame.enemies[0].position,
+            snapshot
+                .gameplay
+                .as_ref()
+                .unwrap()
+                .enemies
+                .current_positions[0],
+            "the drawn position is the node, not the walk destination"
+        );
+        // The strobe rides the frame too, at the world position the
+        // recovered runtime wrote at the sprite.
+        assert!(frame.muzzle_flash.visible);
+        assert_eq!(frame.muzzle_flash.position, [1.5, 1.4, 3.2]);
 
         // The pose is the frame the runtime recorded where the original calls
         // `Group.animate`, passed straight through rather than re-derived: a
