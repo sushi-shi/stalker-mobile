@@ -706,6 +706,17 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   expect(disabledStyle.color).not.toBe(enabledStyle.color);
   await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
   await expect(page.locator("[data-play-renderer]")).toHaveText("webgpu");
+  const renderSize = await page.locator("[data-play-canvas]").evaluate((canvas: HTMLCanvasElement) => ({
+    width: canvas.width,
+    height: canvas.height,
+    clientWidth: canvas.clientWidth,
+    clientHeight: canvas.clientHeight,
+    ratio: Math.min(2, Math.max(1, window.devicePixelRatio)),
+  }));
+  expect(renderSize.width).toBe(Math.floor(renderSize.clientWidth * renderSize.ratio));
+  expect(renderSize.height).toBe(Math.floor(renderSize.clientHeight * renderSize.ratio));
+  expect(renderSize.width).toBeGreaterThan(176);
+  expect(renderSize.height).toBeGreaterThan(208);
   const [frameBox, diagnosticsBox] = await Promise.all([
     page.locator(".play-frame").boundingBox(),
     page.locator(".play-side").boundingBox(),

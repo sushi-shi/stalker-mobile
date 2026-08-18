@@ -451,9 +451,6 @@ struct App {
     /// The recovered chrome compositor of a live game: the CPU-rasterized
     /// 176x208 presentation uploaded and blended over the 3D frame.
     overlay: Option<stalker_gpu::OverlayRenderer>,
-    /// The fixed logical surface of the faithful 176x208 canvas; `None` keeps
-    /// the museum's client-size x device-pixel-ratio surface.
-    fixed_surface: Option<(u32, u32)>,
     /// Recovered character composition: present when this viewer shows
     /// `pers.m3g` as an enemy group rather than as the raw file.
     character: Option<CharacterExhibit>,
@@ -509,14 +506,6 @@ impl App {
         let character = character_archetype
             .map(|archetype| CharacterExhibit::new(&scene, archetype))
             .transpose()?;
-        // A live game renders on the faithful N70 logical canvas; the page
-        // upscales it by an integer factor with pixelated CSS scaling.
-        let fixed_surface = game.as_ref().map(|_| {
-            (
-                stalker_present::FAITHFUL_LOGICAL_WIDTH,
-                stalker_present::FAITHFUL_LOGICAL_HEIGHT,
-            )
-        });
         if live_primitives.is_empty() {
             live_primitives.resize(scene.primitives.len(), None);
         } else if live_primitives.len() != scene.primitives.len() {
@@ -613,9 +602,8 @@ impl App {
             .copied()
             .find(|mode| *mode == wgpu::PresentMode::Fifo)
             .unwrap_or(capabilities.present_modes[0]);
-        let (width, height) = fixed_surface.unwrap_or_else(|| {
-            canvas_surface_size(&canvas, device.limits().max_texture_dimension_2d)
-        });
+        let (width, height) =
+            canvas_surface_size(&canvas, device.limits().max_texture_dimension_2d);
         canvas.set_width(width);
         canvas.set_height(height);
         let config = wgpu::SurfaceConfiguration {
@@ -807,7 +795,6 @@ impl App {
             level_lens,
             game,
             overlay,
-            fixed_surface,
             character,
             playback_speed: RECOVERED_PLAYBACK_SPEED,
             node_selection: Vec::new(),
@@ -1007,11 +994,6 @@ impl App {
     }
 
     fn resize(&mut self) {
-        // The faithful game canvas never follows the client size; the page
-        // scales the fixed logical surface up instead.
-        if self.fixed_surface.is_some() {
-            return;
-        }
         let (width, height) =
             canvas_surface_size(&self.canvas, self.device.limits().max_texture_dimension_2d);
         if width != self.config.width || height != self.config.height {

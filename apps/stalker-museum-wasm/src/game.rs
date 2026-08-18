@@ -1070,8 +1070,9 @@ impl ModernGame {
         Ok(())
     }
 
-    /// Starts the shared resident level renderer on the faithful 176x208
-    /// logical canvas, driven by this live session. Asset arrays follow the
+    /// Starts the shared resident level renderer at the canvas's physical
+    /// resolution, driven by this live session. The recovered 176x208 chrome
+    /// remains a separate nearest-sampled overlay. Asset arrays follow the
     /// museum editor convention: exact archive names, browser-decoded images.
     #[allow(clippy::too_many_arguments)]
     pub async fn start_player(

@@ -537,8 +537,9 @@ Last updated: 2026-08-18
   recovered per-stance pose clock (animation windows, end-frame hold,
   integer-exact approach interpolation, 500 ms death fall, frame-2000
   corpse hold). The play page imports a local JAR (museum convention),
-  offers menu → new game/load, and plays the verified slice on a fixed
-  176x208 logical surface integer-upscaled: free aim on the recovered rail,
+  offers menu → new game/load, and plays the verified slice with its recovered
+  chrome on a nearest-sampled 176x208 overlay while the shared 3D scene renders
+  at the canvas's physical resolution: free aim on the recovered rail,
   the l0 bandit encounter with damage both ways and persistent corpses,
   first-aid/reload/pause, save as engine SaveGame bytes (in-memory slot
   plus download/upload), and the l1 camp conversation rendered with the
