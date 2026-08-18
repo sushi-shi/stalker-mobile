@@ -402,6 +402,9 @@ fn all_six_recovered_tracks_reach_the_device_at_their_recovered_loudness() {
     let mut sink = NativeAudioSink::without_device(&content, 48_000).expect("sink prepares");
     let rate = sink.output_rate() as usize;
     assert_eq!(rate, 48_000, "the pins below are measured at this rate");
+    // The constructor's contract: no device is opened, so these numbers
+    // cannot be coloured by whatever sound card this machine has.
+    assert!(!sink.is_audible(), "without_device opened a device anyway");
 
     // `(track, RMS, peak)` at gain 0.8, measured over the whole track.
     let measured = [

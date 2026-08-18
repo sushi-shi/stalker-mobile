@@ -109,6 +109,15 @@ pub struct SinkStats {
     /// and produced the expected amount of PCM. `ready` alone would still be
     /// printed by a sink that prepared an empty buffer.
     pub tracks: std::collections::BTreeMap<String, String>,
+    /// Engine asset names whose decoded PCM has been uploaded into a
+    /// WebAudio buffer.
+    ///
+    /// This is the browser's equivalent of hearing the sink. The track table
+    /// above proves the shared decoders ran and produced the expected number
+    /// of samples; this proves those samples reached the audio graph, which
+    /// is the step between "decoded" and "audible" that nothing else here
+    /// can observe from outside the page.
+    pub buffered: Vec<String>,
     pub vibrations_attempted: u32,
     pub vibrations_delivered: u32,
     /// Whether a menu-music start is parked awaiting the first gesture.
@@ -328,9 +337,23 @@ impl WebAudioSink {
                 (track.engine_asset().to_owned(), state)
             })
             .collect();
+        let buffered = TrackId::ALL
+            .into_iter()
+            .filter(|track| {
+                matches!(
+                    &self.tracks[track.index()],
+                    TrackSource::Pcm {
+                        buffer: Some(_),
+                        ..
+                    }
+                )
+            })
+            .map(|track| track.engine_asset().to_owned())
+            .collect();
         SinkStats {
             context,
             tracks,
+            buffered,
             vibrations_attempted: self.vibrations_attempted,
             vibrations_delivered: self.vibrations_delivered,
             pending_music: self.pending_music.is_some(),

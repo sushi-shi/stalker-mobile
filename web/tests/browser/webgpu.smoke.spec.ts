@@ -845,12 +845,13 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
 
   // Audio: the same real inputs drove the recovered trigger table through
   // the shared director. The menu edge started the menu music (rendered by
-  // the shared placeholder synth), entering play latched the weapon-switch
-  // midpoint cue, and every trusted fire key above started the pistol
-  // track. All five AMR effects now decode in the browser through the
-  // port's own 3GPP decoder, so every track reports `ready` rather than the
-  // deferred label they carried while no AMR decoder shipped. The keyboard
-  // gestures resumed the autoplay-gated context.
+  // the shared wavetable synthesizer, whose timbre is this project's own
+  // approximation of a device synthesizer no build carries), entering play
+  // latched the weapon-switch midpoint cue, and every trusted fire key above
+  // started the pistol track. All five AMR effects decode in the browser now
+  // through the port's own 3GPP decoder, where they used to carry a deferred
+  // label and play nothing. The keyboard gestures resumed the autoplay-gated
+  // context.
   const audio = await page.evaluate(() => {
     const game = (window as unknown as { __stalkerPlayGame?: { audio_stats_json(): string } }).__stalkerPlayGame;
     if (!game) throw new Error("play game handle was not published");
@@ -875,6 +876,14 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
     ["footstep", 54 * 160],
   ] as const) {
     expect(audio.sink.tracks[effect], effect).toBe(`ready: ${samples} at 8000 Hz`);
+  }
+  // Decoded is not audible. The counts above prove the shared decoders ran
+  // in the browser; this proves their samples reached the audio graph, which
+  // is the step between the two and the one a page cannot be asked about
+  // from outside.
+  expect(audio.sink.buffered.length, "no decoded track reached WebAudio").toBeGreaterThan(0);
+  for (const asset of audio.sink.buffered) {
+    expect(audio.director.started[asset] ?? 0, `${asset} was buffered without being started`).toBeGreaterThan(0);
   }
   expect(["running", "suspended"], "the context resumed or awaits a gesture").toContain(audio.sink.context);
   await expect(page.locator("[data-play-audio]")).toContainText("ctx");
