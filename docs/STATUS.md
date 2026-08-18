@@ -2441,6 +2441,11 @@ Last updated: 2026-08-18
   tracks and 696 notes, with a maximum polyphony of 4. The overdriven guitar
   alone carries 256 of those notes, which is why rendering it as a naive
   square wave dominated the result.
+- The browser and desktop hosts play that synthesized menu track at level 65
+  while leaving the recovered 80-normal/50-ducked gameplay levels unchanged
+  (2026-08-18). This is a reviewed presentation balance: equal linear peak
+  gain made the continuous MIDI mix sound louder than the sparse AMR effects,
+  and JSR-135 does not preserve the N70 device's level-to-loudness curve.
 - `levels/l0` is two disjoint rooms in one coordinate space: `l0s0` spans
   x[-20,30] with 17 placements and no enemies, `l0s1` spans x[220,270] with
   12 placements and exactly two, both at y[0,30] and z[-10,20]. `l0s0`'s
@@ -2471,10 +2476,12 @@ Last updated: 2026-08-18
   and never hold a borrow across a host call.
 - Audio can be oracle-compared for its decisions and not for its sound. The
   menu-audio oracle drives the transliteration and the modern chrome through
-  boot, into the settings screen and back, and asserts they produce the same
-  MMAPI decisions -- same track, same starts, same stop-and-rewind pairs, same
-  volume level. Timbre is not comparable at all: the transliteration renders
-  MIDI by spawning `timidity`, whose output belongs to the installed patch set
+  boot, into the settings screen and back, and compares their MMAPI decisions:
+  track choice, starts, and stop-and-rewind pairs. Its recovered baseline still
+  pins menu playback at level 80; the modern host's reviewed level-65 balance is
+  now an intentional presentation divergence whose oracle reconciliation is
+  deferred. Timbre is not comparable at all: the transliteration renders MIDI
+  by spawning `timidity`, whose output belongs to the installed patch set
   rather than to the game, so a PCM comparison would fail on a different
   soundfont and pass on a wrong melody.
 
@@ -2525,12 +2532,11 @@ goldens confirm no regression but cannot discriminate the fix, since their
 pre-fix baselines still match — proving that backend was never on the sRGB
 path.
 
-**Release-phase decisions pending** (see `docs/MODERN_ENGINE_PLAN.md`):
-the menu-music volume curve (the recovered MMAPI level 80 is currently
-mapped linearly; JSR-135 leaves the curve to the device and the corpus
-carries no evidence of the N70's), glyph coverage for the Belarusian and
-Ukrainian drafts and for the Polish locale now being added, and native
-review of the drafts' 12 flagged messages.
+**Release-phase decisions pending** (see `docs/MODERN_ENGINE_PLAN.md`): glyph
+coverage for the Belarusian and Ukrainian drafts and for the Polish locale now
+being added, and native review of the drafts' 12 flagged messages. The
+menu-music curve is now a reviewed host policy: synthesized MIDI uses level 65
+and gameplay retains the recovered 80-normal/50-ducked levels.
 
 **The synth's timbre is no longer a placeholder (2026-08-17).** The
 oscillators were naive square, sawtooth and triangle at 22.05 kHz, which

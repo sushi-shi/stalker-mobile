@@ -104,6 +104,11 @@ pub const NORMAL_LEVEL: i32 = 80;
 /// `AudioManager.play`'s ducked level (`setLevel(50)`): the enemy damage
 /// window, or the footstep track during a third-person transition.
 pub const DUCKED_LEVEL: i32 = 50;
+/// Browser/desktop balance for the synthesized MIDI menu track. Its dense,
+/// continuous mix sounds louder than the sparse AMR effects at equal peak
+/// gain, so only this host-rendered track is attenuated below the recovered
+/// normal level.
+pub const MENU_MUSIC_LEVEL: i32 = 65;
 
 /// Maps an MMAPI `VolumeControl` level (0..=100) onto a linear host gain.
 /// MMAPI leaves the level-to-loudness curve to the device; linear is this
@@ -140,9 +145,10 @@ mod tests {
     }
 
     #[test]
-    fn the_volume_levels_are_the_recovered_literals() {
+    fn the_volume_levels_hold_the_recovered_and_host_policies() {
         assert_eq!(NORMAL_LEVEL, 80);
         assert_eq!(DUCKED_LEVEL, 50);
+        assert_eq!(MENU_MUSIC_LEVEL, 65);
         assert_eq!(gain_for_level(NORMAL_LEVEL), 0.8);
         assert_eq!(gain_for_level(DUCKED_LEVEL), 0.5);
         assert_eq!(gain_for_level(-5), 0.0);

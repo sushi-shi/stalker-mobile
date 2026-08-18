@@ -122,13 +122,13 @@ fn every_surviving_builds_audio_blobs_parse() {
     assert!(midi_blobs >= 100, "swept {midi_blobs} MIDI blobs");
 }
 
-/// The menu track does not clip at the recovered playback level.
+/// The menu track does not clip at the shipped playback level.
 ///
 /// A playtest reported the menu music as too loud and "corrupted". Neither
 /// complaint was about the recovered data. Clipping was never the cause --
-/// the renderer bounds its output below full scale and the recovered gain
-/// scales it further down -- and this pins that, so a later change to the
-/// gain mapping cannot introduce clipping unnoticed.
+/// the renderer bounds its output below full scale and the menu balance scales
+/// it further down -- and this pins that, so a later change to the gain mapping
+/// cannot introduce clipping unnoticed.
 ///
 /// The "corrupted" half was the timbre, and it was real: the voices were
 /// naive square/sawtooth/triangle oscillators with no band limiting, rendered
@@ -139,7 +139,7 @@ fn every_surviving_builds_audio_blobs_parse() {
 /// `the_oscillators_are_band_limited` holds that. The timbre remains an
 /// approximation of a device synthesizer no build carries.
 #[test]
-fn the_menu_track_does_not_clip_at_the_recovered_level() {
+fn the_menu_track_does_not_clip_at_the_shipped_level() {
     let jar = originals_dir().join("nokia-n70_ru.jar");
     if !jar.exists() {
         return;
@@ -158,7 +158,7 @@ fn the_menu_track_does_not_clip_at_the_recovered_level() {
         peak <= 0.9 + f32::EPSILON,
         "the renderer peak-limits to 0.9, measured {peak}"
     );
-    let gain = stalker_audio::tracks::gain_for_level(stalker_audio::tracks::NORMAL_LEVEL);
+    let gain = stalker_audio::tracks::gain_for_level(stalker_audio::tracks::MENU_MUSIC_LEVEL);
     let clipped = pcm
         .iter()
         .filter(|sample| (*sample * gain).abs() > 1.0)
@@ -234,9 +234,9 @@ fn the_menu_track_holds_its_measured_loudness() {
          re-measure and update this bound only with the change reviewed"
     );
     // The loudness ceiling the host actually plays at. Independent of the
-    // pin above: whatever the synth does, level 80 must not exceed this.
+    // pin above: whatever the synth does, the menu balance must not exceed it.
     let gain = f64::from(stalker_audio::tracks::gain_for_level(
-        stalker_audio::tracks::NORMAL_LEVEL,
+        stalker_audio::tracks::MENU_MUSIC_LEVEL,
     ));
     let played = rms * gain;
     assert!(

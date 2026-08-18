@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::tracks::{gain_for_level, TrackId, NORMAL_LEVEL};
+use crate::tracks::{gain_for_level, TrackId, MENU_MUSIC_LEVEL};
 
 /// The chrome screen the host currently shows, for the menu-music edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -285,7 +285,7 @@ impl AudioDirector {
             }
             self.play_repeating(
                 TrackId::MenuMusic.engine_asset(),
-                gain_for_level(NORMAL_LEVEL),
+                gain_for_level(MENU_MUSIC_LEVEL),
                 self.continuous_menu_music,
                 ops,
             );
@@ -437,7 +437,7 @@ mod tests {
                 SinkOp::StopActive,
                 SinkOp::Start {
                     track: TrackId::MenuMusic,
-                    gain: 0.8,
+                    gain: 0.65,
                     repeat: true
                 }
             ]
@@ -471,7 +471,7 @@ mod tests {
                 ops.last(),
                 Some(&SinkOp::Start {
                     track: TrackId::MenuMusic,
-                    gain: 0.8,
+                    gain: 0.65,
                     repeat: true,
                 }),
                 "the modernized menu track loops"
@@ -499,7 +499,7 @@ mod tests {
             ops.last(),
             Some(&SinkOp::Start {
                 track: TrackId::MenuMusic,
-                gain: 0.8,
+                gain: 0.65,
                 repeat: false,
             }),
             "the recovered track plays once"
@@ -513,7 +513,7 @@ mod tests {
                 SinkOp::StopActive,
                 SinkOp::Start {
                     track: TrackId::MenuMusic,
-                    gain: 0.8,
+                    gain: 0.65,
                     repeat: false,
                 }
             ],
