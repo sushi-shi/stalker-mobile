@@ -950,8 +950,14 @@ mod tests {
         let snare = brightness(38);
         let closed_hat = brightness(42);
         let cymbal = brightness(49);
-        assert!(kick < snare, "kick {kick:.4} is not darker than snare {snare:.4}");
-        assert!(tom < snare, "tom {tom:.4} is not darker than snare {snare:.4}");
+        assert!(
+            kick < snare,
+            "kick {kick:.4} is not darker than snare {snare:.4}"
+        );
+        assert!(
+            tom < snare,
+            "tom {tom:.4} is not darker than snare {snare:.4}"
+        );
         assert!(
             snare < closed_hat,
             "snare {snare:.4} is not darker than the hat {closed_hat:.4}"
