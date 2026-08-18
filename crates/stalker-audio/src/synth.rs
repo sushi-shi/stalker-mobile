@@ -918,6 +918,52 @@ mod tests {
         }
     }
 
+    /// The kit's voices occupy the registers they should.
+    ///
+    /// The metal voices are noise through a fixed high-pass now rather than
+    /// the difference of successive noise samples the renderer used before,
+    /// which is a far steeper and thinner shape than any cymbal has. That
+    /// change is only worth making if the result still lands where a hat
+    /// lands, so this measures it: the kick and the toms carry their energy
+    /// low, the hats and the cymbal carry theirs high, and the snare sits
+    /// between them.
+    #[test]
+    fn the_drum_voices_sit_in_their_own_registers() {
+        let rate = SAMPLE_RATE as f32;
+        let brightness = |key: u8| -> f32 {
+            let mut song = one_note_song(9, 0);
+            song.notes[0].key = key;
+            let rendered = render(&song);
+            let window = &rendered[..(rate * 0.04) as usize];
+            let low: f32 = [80.0f32, 160.0, 240.0]
+                .iter()
+                .map(|&probe| energy_at(window, probe, rate))
+                .sum();
+            let high: f32 = [6_000.0f32, 9_000.0, 12_000.0]
+                .iter()
+                .map(|&probe| energy_at(window, probe, rate))
+                .sum();
+            high / low.max(f32::EPSILON)
+        };
+        let kick = brightness(36);
+        let tom = brightness(45);
+        let snare = brightness(38);
+        let closed_hat = brightness(42);
+        let cymbal = brightness(49);
+        assert!(kick < snare, "kick {kick:.4} is not darker than snare {snare:.4}");
+        assert!(tom < snare, "tom {tom:.4} is not darker than snare {snare:.4}");
+        assert!(
+            snare < closed_hat,
+            "snare {snare:.4} is not darker than the hat {closed_hat:.4}"
+        );
+        assert!(
+            snare < cymbal,
+            "snare {snare:.4} is not darker than the cymbal {cymbal:.4}"
+        );
+        // The kick is genuinely low, not merely relatively so.
+        assert!(kick < 0.05, "the kick's high-band ratio is {kick:.4}");
+    }
+
     #[test]
     fn an_empty_song_renders_leading_silence_only() {
         let song = MidiSong {
