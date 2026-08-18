@@ -34,9 +34,6 @@ const current = (prefix: string) => path.startsWith(`${base}${prefix}`.replaceAl
       <a class="wordmark" href={base}>S.T.A.L.K.E.R. <span>Mobile archive</span></a>
       <nav aria-label="Primary navigation">
         <a href={`${base}play/`} aria-current={current("play/") ? "page" : undefined}>Play</a>
-        <a href={`${base}archive/builds/`} aria-current={current("archive/builds/") ? "page" : undefined}>Builds</a>
-        <a href={`${base}formats/`} aria-current={current("formats/") ? "page" : undefined}>Formats</a>
-        <a href={`${base}about/`} aria-current={current("about/") ? "page" : undefined}>About</a>
         <a href={`${base}museum/`} aria-current={current("museum/") ? "page" : undefined}>Museum</a>
       </nav>
     </header>
