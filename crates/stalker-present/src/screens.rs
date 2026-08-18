@@ -375,6 +375,27 @@ pub struct ListChrome {
     entered_at: i64,
 }
 
+/// Keeps one selected row inside a clipped list viewport. The row positions
+/// are content-local and may include wrapped-text expansion, so the same
+/// widget rule serves the fixed pause list and the variable-height journal.
+fn selected_row_scroll_offset(
+    selected: usize,
+    row_layout: &[(i32, i32)],
+    viewport_height: i32,
+) -> i32 {
+    let Some(&(top, height)) = row_layout.get(selected) else {
+        return 0;
+    };
+    let bottom = top + height.max(1);
+    if bottom > viewport_height {
+        viewport_height - bottom
+    } else if top < 0 {
+        -top
+    } else {
+        0
+    }
+}
+
 impl ListChrome {
     pub fn pause_menu(wall_now: i64) -> Self {
         Self {
@@ -533,6 +554,32 @@ impl ListChrome {
         );
         let list_text_x = composite_part_x(pack, composite_id::LIST_FRAME, 0);
         surface.set_clip(CONTENT_X, CONTENT_Y, CONTENT_WIDTH, CONTENT_HEIGHT);
+        let journal_items = if self.context == ListContext::Journal {
+            Self::journal_items(snapshot)
+        } else {
+            Vec::new()
+        };
+        let row_layout = match self.context {
+            ListContext::PauseMenu => (0..PAUSE_MENU_ITEMS.len())
+                .map(|index| (LIST_ROW_HEIGHT * index as i32, LIST_ROW_HEIGHT))
+                .collect::<Vec<_>>(),
+            ListContext::Journal => {
+                let mut extra = 0;
+                journal_items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, &item)| {
+                        let lines = wrap_text(&pack.data.text, font0, item, 80);
+                        let top = LIST_ROW_HEIGHT * index as i32 + extra;
+                        let height = (font0.height() * lines.len() as i32).max(LIST_ROW_HEIGHT);
+                        extra += font0.height() * (lines.len() as i32 - 1);
+                        (top, height)
+                    })
+                    .collect()
+            }
+        };
+        let scroll_offset_y =
+            selected_row_scroll_offset(self.selected, &row_layout, CONTENT_HEIGHT);
         let mut cursor_extra_y = 0;
         match self.context {
             ListContext::PauseMenu => {
@@ -550,15 +597,14 @@ impl ListChrome {
                         pack.font(style),
                         item,
                         list_text_x + 2,
-                        CONTENT_Y + (LIST_ROW_HEIGHT * index as i32) + 3,
+                        CONTENT_Y + scroll_offset_y + (LIST_ROW_HEIGHT * index as i32) + 3,
                         0,
                     );
                 }
             }
             ListContext::Journal => {
-                let items = Self::journal_items(snapshot);
                 let mut extra = 0;
-                for (index, &item) in items.iter().enumerate() {
+                for (index, &item) in journal_items.iter().enumerate() {
                     let lines = wrap_text(&pack.data.text, font0, item, 80);
                     if index == self.selected {
                         cursor_extra_y = extra;
@@ -569,7 +615,7 @@ impl ListChrome {
                         font0,
                         item,
                         list_text_x + 2,
-                        CONTENT_Y + (LIST_ROW_HEIGHT * index as i32) + 3 + extra,
+                        CONTENT_Y + scroll_offset_y + (LIST_ROW_HEIGHT * index as i32) + 3 + extra,
                         0,
                         &lines,
                         0,
@@ -588,7 +634,11 @@ impl ListChrome {
             pack,
             sprite_id::LIST_CURSOR_FIRST + frame,
             (list_text_x - 2) - (cursor_width >> 1),
-            CONTENT_Y + (self.selected as i32 * LIST_ROW_HEIGHT) + 3 + cursor_extra_y,
+            CONTENT_Y
+                + scroll_offset_y
+                + (self.selected as i32 * LIST_ROW_HEIGHT)
+                + 3
+                + cursor_extra_y,
             17,
         );
         surface.reset_clip();
@@ -2393,6 +2443,18 @@ mod tests {
         assert_eq!(list.confirm(&snapshot), ListEntryAction::ToMainMenu);
         list.move_up(&snapshot);
         assert_eq!(list.confirm(&snapshot), ListEntryAction::Resume);
+    }
+
+    #[test]
+    fn list_viewport_scrolls_the_selected_pause_row_into_view() {
+        let rows = (0..PAUSE_MENU_ITEMS.len())
+            .map(|index| (LIST_ROW_HEIGHT * index as i32, LIST_ROW_HEIGHT))
+            .collect::<Vec<_>>();
+        let map_offset = selected_row_scroll_offset(5, &rows, CONTENT_HEIGHT);
+        let journal_offset = selected_row_scroll_offset(6, &rows, CONTENT_HEIGHT);
+        assert!(journal_offset < map_offset);
+        let (top, height) = rows[6];
+        assert_eq!(top + height + journal_offset, CONTENT_HEIGHT);
     }
 
     /// The recovered pause rows 3 and 4 confirm into the inventory screens.

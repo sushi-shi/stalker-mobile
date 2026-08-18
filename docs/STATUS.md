@@ -4,6 +4,13 @@ Last updated: 2026-08-18
 
 ## Completed
 
+- Made clipped list windows keep their selected row visible (2026-08-18).
+  The shared `ListChrome` viewport derives one scroll offset from the selected
+  row's real layout, including wrapped journal-row height, and applies it to
+  both text and the animated cursor. The pause menu therefore scrolls its
+  final Journal row fully into view instead of moving an off-screen cursor;
+  the journal list uses the same rule rather than a separate fix.
+
 - Stabilized radio dialogue auto-scrolling across browser refresh rates
   (2026-08-18). The recovered radio-only path still waits 50 reference paints
   and advances by the original per-tick pixel step, but those ticks now come
