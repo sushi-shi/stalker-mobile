@@ -88,7 +88,7 @@ impl NativeAudioSink {
             .map_err(|error| format!("{}: {error}", directory.display()))?;
         let vibrator = crate::haptics::Vibrator::open();
         let vibration = VibrationReport {
-            endpoint: vibrator.endpoint(),
+            endpoint: vibrator.endpoint().to_owned(),
             refusal: vibrator.refusal().map(ToOwned::to_owned),
             ..VibrationReport::default()
         };
