@@ -4,6 +4,14 @@ Last updated: 2026-08-18
 
 ## Completed
 
+- Stabilized radio dialogue auto-scrolling across browser refresh rates
+  (2026-08-18). The recovered radio-only path still waits 50 reference paints
+  and advances by the original per-tick pixel step, but those ticks now come
+  from the game's 30 Hz reference clock rather than raw browser paints. A
+  60--144 Hz display therefore no longer shortens the reading pause or races
+  through the transmission; ordinary selectable dialogue behavior is
+  unchanged.
+
 - Restored the enemy blood target marker in native and browser play
   (2026-08-18). A successful shot now records the original held
   `enemyTargetMarkerSprite` state, selects the low or high authored

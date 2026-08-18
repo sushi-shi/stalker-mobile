@@ -221,7 +221,8 @@ pub struct DialogueChromeState {
     options_scroll_offset: i32,
     overflow_latched: bool,
     previous_selected: usize,
-    auto_scroll_ticks: i32,
+    radio_scroll_started_at: i64,
+    radio_scroll_applied_ticks: i32,
 }
 
 impl DialogueChromeState {
@@ -229,8 +230,36 @@ impl DialogueChromeState {
         *self = Self {
             node_key,
             title_scroll_started_at: wall_now,
+            radio_scroll_started_at: wall_now,
             ..Self::default()
         };
+    }
+
+    /// The original radio crawl is paint-counted against the game's 30 FPS
+    /// reference rate: wait 50 ticks, then move on each tick. Browsers paint
+    /// at 60--144 Hz, so consuming one tick per `requestAnimationFrame` makes
+    /// this uniquely fast. Derive the same ticks from wall time instead.
+    fn advance_radio_scroll(
+        &mut self,
+        wall_now: i64,
+        pixels_per_tick: i32,
+        reset_after_pixels: i32,
+    ) {
+        const REFERENCE_FPS: i64 = 30;
+        const HOLD_TICKS: i32 = 50;
+        let elapsed = wall_now.saturating_sub(self.radio_scroll_started_at);
+        let ticks = ((elapsed.saturating_mul(REFERENCE_FPS)) / 1_000) as i32;
+        if ticks < HOLD_TICKS || ticks <= self.radio_scroll_applied_ticks {
+            return;
+        }
+        let first = self.radio_scroll_applied_ticks.max(HOLD_TICKS - 1);
+        self.options_scroll_offset += (ticks - first) * pixels_per_tick;
+        self.radio_scroll_applied_ticks = ticks;
+        if self.options_scroll_offset >= reset_after_pixels {
+            self.options_scroll_offset = 0;
+            self.radio_scroll_started_at = wall_now;
+            self.radio_scroll_applied_ticks = 0;
+        }
     }
 }
 
@@ -1129,16 +1158,11 @@ fn draw_dialogue_screen(
             font_index = 0;
         }
         if is_radio && overflows {
-            dialogue.auto_scroll_ticks += 1;
-            if dialogue.auto_scroll_ticks >= 50 {
-                dialogue.options_scroll_offset += line_height >> 3;
-                if (pen_y + block_height) - dialogue.options_scroll_offset
-                    <= DIALOGUE_OPTIONS_TOP_Y + 33
-                {
-                    dialogue.options_scroll_offset = 0;
-                    dialogue.auto_scroll_ticks = 0;
-                }
-            }
+            dialogue.advance_radio_scroll(
+                frame.wall_now,
+                line_height >> 3,
+                (pen_y + block_height) - (DIALOGUE_OPTIONS_TOP_Y + 33),
+            );
         }
         let draw_font = pack.font(font_index);
         let draw_lines = wrap_text(&pack.data.text, draw_font, slot, 150);
@@ -1166,6 +1190,28 @@ fn draw_dialogue_screen(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn radio_scroll_ticks_follow_the_reference_clock_not_paint_frequency() {
+        let mut sparse = DialogueChromeState::default();
+        let mut busy = DialogueChromeState::default();
+        sparse.reset("radio".into(), 1_000);
+        busy.reset("radio".into(), 1_000);
+
+        for now in 1_000..=2_666 {
+            busy.advance_radio_scroll(now, 1, 100);
+        }
+        sparse.advance_radio_scroll(2_666, 1, 100);
+        assert_eq!(busy.options_scroll_offset, 0);
+        assert_eq!(sparse.options_scroll_offset, 0);
+
+        for now in 2_667..=2_700 {
+            busy.advance_radio_scroll(now, 1, 100);
+        }
+        sparse.advance_radio_scroll(2_700, 1, 100);
+        assert_eq!(busy.options_scroll_offset, 2);
+        assert_eq!(sparse.options_scroll_offset, 2);
+    }
 
     /// The money notification lives for `framesPerSecond` paints and one
     /// more (`frame > fps` expires), and the recovered byte counter wraps at
