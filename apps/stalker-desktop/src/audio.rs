@@ -84,6 +84,12 @@ pub struct NativeAudioSink {
 /// Mono content is written to every channel. Running past the end clears the
 /// active track, which is how a one-shot effect stops itself without the
 /// host having to poll for it.
+///
+/// Nothing here allocates or frees. The `Arc` this drops when a one-shot
+/// ends is never the last one — [`NativeAudioSink::tracks`] holds a
+/// permanent handle to every prepared buffer — so the audio thread cannot
+/// end up running a deallocator, which is the usual way a callback like this
+/// acquires an unbounded pause.
 fn fill(playback: &Arc<Mutex<Playback>>, output: &mut [f32], channels: usize) {
     let Ok(mut state) = playback.lock() else {
         output.fill(0.0);
@@ -99,7 +105,12 @@ fn fill(playback: &Arc<Mutex<Playback>>, output: &mut [f32], channels: usize) {
         let mut value = 0.0f32;
         if let Some(samples) = active.as_ref() {
             if *position < samples.len() {
-                value = samples[*position] * *gain;
+                // Clamped at the sink boundary. Nothing in the recovered
+                // content reaches full scale even after the resampler's
+                // overshoot, and the loudness test asserts that; this makes
+                // it impossible for anything to leave here distorted
+                // regardless.
+                value = (samples[*position] * *gain).clamp(-1.0, 1.0);
                 *position += 1;
                 if *position >= samples.len() {
                     if *repeat {
@@ -130,6 +141,33 @@ impl NativeAudioSink {
                 (None, SILENT_RATE)
             }
         };
+        Self::build(content, playback, stream, output_rate)
+    }
+
+    /// Prepares the same tracks for a stated *audio* output rate without
+    /// opening a sound card.
+    ///
+    /// Tests use this so that pinned levels describe the decoders and the
+    /// mixer rather than whatever sample rate the machine's sound card
+    /// happens to default to: resampling 44.1 kHz music to 48 kHz shifts
+    /// both peak and RMS by a few percent, which would make every pin
+    /// machine-dependent. Everything downstream — preparation, resampling,
+    /// [`Self::render`] — is the production path, and the haptics endpoint
+    /// is opened exactly as it is for a real run, since the two are
+    /// independent.
+    pub fn without_device(content: &ContentDatabase, output_rate: u32) -> Result<Self, String> {
+        let playback = Arc::new(Mutex::new(Playback::default()));
+        Self::build(content, playback, None, output_rate.max(1))
+    }
+
+    /// The one place a sink is constructed, so both entry points get the
+    /// same haptics endpoint and the same preparation.
+    fn build(
+        content: &ContentDatabase,
+        playback: Arc<Mutex<Playback>>,
+        stream: Option<cpal::Stream>,
+        output_rate: u32,
+    ) -> Result<Self, String> {
         let vibrator = crate::haptics::Vibrator::open();
         let vibration = VibrationReport {
             endpoint: vibrator.endpoint().to_owned(),

@@ -310,7 +310,9 @@ fn starting_a_track_puts_real_samples_through_the_callbacks_mixer() {
         return;
     }
     let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
-    let mut sink = NativeAudioSink::new(&content).expect("sink prepares");
+    // A stated rate, so the assertions describe the decoders and the mixer
+    // rather than this machine's sound card.
+    let mut sink = NativeAudioSink::without_device(&content, 48_000).expect("sink prepares");
     let rate = sink.output_rate() as usize;
 
     // Silence before anything starts.
@@ -373,17 +375,23 @@ fn starting_a_track_puts_real_samples_through_the_callbacks_mixer() {
 
 /// Every recovered track reaches the device at its recovered loudness.
 ///
-/// The bands are measured through the shipped decoders at level 80, and they
-/// are two-sided on purpose: a track that goes silent and a track that
-/// doubles in level are both regressions, and only a two-sided band catches
-/// the second.
+/// The bands are measured through the shipped decoders at level 80 and a
+/// stated 48 kHz output, and they are two-sided on purpose: a track that goes
+/// silent and a track that doubles in level are both regressions, and only a
+/// two-sided band catches the second.
 ///
 /// The spread across tracks is not a defect to fix. The reload and switch
 /// cues really are recorded some 26 dB below the rifle in the surviving
 /// blobs, and reproducing that faithfully is the point; a host that
-/// normalised them would be inventing content. The band is wide enough to
-/// absorb the resampling difference between a 44.1 kHz and a 48 kHz output
-/// device, since the rate here is whatever the machine offers.
+/// normalised them would be inventing content.
+///
+/// The peaks sit a little above what the source material and the gain alone
+/// would give — the rifle decodes to 0.815 of full scale and arrives at
+/// 0.937 before the gain. That is the band-limited resampler's overshoot at
+/// a sharp transient, which is inherent to interpolating a band-limited
+/// signal rather than a fault. It is also why the ceiling assertion below
+/// matters: with the recovered content at the recovered level there is still
+/// headroom, and this is what would notice if that stopped being true.
 #[test]
 fn all_six_recovered_tracks_reach_the_device_at_their_recovered_loudness() {
     if !jar_path().exists() {
@@ -391,12 +399,13 @@ fn all_six_recovered_tracks_reach_the_device_at_their_recovered_loudness() {
         return;
     }
     let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
-    let mut sink = NativeAudioSink::new(&content).expect("sink prepares");
+    let mut sink = NativeAudioSink::without_device(&content, 48_000).expect("sink prepares");
     let rate = sink.output_rate() as usize;
+    assert_eq!(rate, 48_000, "the pins below are measured at this rate");
 
     // `(track, RMS, peak)` at gain 0.8, measured over the whole track.
     let measured = [
-        (TrackId::MenuMusic, 0.121_058, 0.805_333),
+        (TrackId::MenuMusic, 0.124_681, 0.757_948),
         (TrackId::RifleFire, 0.062_797, 0.749_286),
         (TrackId::WeaponReload, 0.002_653, 0.035_555),
         (TrackId::WeaponSwitch, 0.003_943, 0.049_590),
@@ -416,11 +425,11 @@ fn all_six_recovered_tracks_reach_the_device_at_their_recovered_loudness() {
         let measured_peak = rendered.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
         let name = track.engine_asset();
         assert!(
-            (expected_rms * 0.8..=expected_rms * 1.2).contains(&measured_rms),
+            (expected_rms * 0.9..=expected_rms * 1.1).contains(&measured_rms),
             "{name} RMS {measured_rms:.6} left the band around {expected_rms:.6}"
         );
         assert!(
-            (expected_peak * 0.8..=expected_peak * 1.2).contains(&measured_peak),
+            (expected_peak * 0.9..=expected_peak * 1.1).contains(&measured_peak),
             "{name} peak {measured_peak:.6} left the band around {expected_peak:.6}"
         );
         // Nothing clips at the recovered level, on any track.

@@ -62,7 +62,6 @@ const L_INTERPOL: usize = 11;
 /// `old_exc`: the pitch history, the interpolation margin, and one subframe.
 const EXC_HISTORY: usize = PIT_MAX as usize + L_INTERPOL;
 const EXC_LEN: usize = EXC_HISTORY + L_SUBFR;
-const SHARPMAX: i16 = 13017;
 const LSF_GAP: i16 = 205;
 const LSP_PRED_FAC_MR122: i16 = 21299;
 const MEAN_ENER_MR122: i32 = 783_741;
@@ -210,12 +209,10 @@ impl Mr122Decoder {
             cursor += 1;
             let gain_code = self.decode_code_gain(index, &code);
 
-            // The reference latches `gain_pit` into its pitch-sharpening
-            // carry here, clamped to SHARPMAX. Only the modes below MR102
-            // read that carry back, so for MR122 it is write-only and is not
-            // kept as state; the clamp constant is retained as the record of
-            // what the reference does.
-            let _ = SHARPMAX;
+            // The reference latches `gain_pit` into a pitch-sharpening carry
+            // here, clamped to `SHARPMAX`. Only the modes below MR102 read
+            // that carry back on the following subframe, so for MR122 it is
+            // write-only and is not kept as state at all.
             let pit_sharp = shl(gain_pit, 1);
 
             // The reference builds a second, sharpened excitation whenever

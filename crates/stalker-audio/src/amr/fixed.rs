@@ -396,13 +396,13 @@ mod tests {
     fn the_transcendental_helpers_round_trip_within_their_resolution() {
         // Log2 of 2^30 is exactly 30 with a zero fraction.
         assert_eq!(log2(1 << 30), (30, 0));
-        // Pow2 inverts Log2 at full scale.
-        let (exponent, fraction) = log2(1 << 29);
-        assert_eq!(exponent, 29);
-        assert_eq!(pow2(30, 0), 0x3fff_ffff + 1);
-        assert!(inv_sqrt(0) == 0x3fff_ffff);
-        assert!(inv_sqrt(-5) == 0x3fff_ffff);
+        // Log2 separates the exponent from the fraction; 2^29 is exact.
+        assert_eq!(log2(1 << 29), (29, 0));
+        // Pow2 inverts it at full scale.
+        assert_eq!(pow2(30, 0), 0x4000_0000);
+        // Inv_sqrt's guard value for non-positive input.
+        assert_eq!(inv_sqrt(0), 0x3fff_ffff);
+        assert_eq!(inv_sqrt(-5), 0x3fff_ffff);
         assert!(inv_sqrt(1 << 30) > 0);
-        let _ = fraction;
     }
 }
