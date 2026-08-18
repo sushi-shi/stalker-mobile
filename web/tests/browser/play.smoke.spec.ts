@@ -54,11 +54,33 @@ const game = <T>(page: Page, read: (game: Game) => T): Promise<T> =>
 
 async function openPlay(page: Page) {
   await page.goto("/play/?test=1", { waitUntil: "networkidle" });
-  await page.locator("[data-play-start]").click();
   const canvas = page.locator("[data-play-canvas]");
   await expect(canvas).toHaveAttribute("data-render-ready", "true", { timeout: 60_000 });
   return canvas;
 }
+
+test("fullscreen launch requests fullscreen on the game frame", async ({
+  page,
+  browserErrors: _browserErrors,
+}) => {
+  await page.addInitScript(() => {
+    HTMLElement.prototype.requestFullscreen = function requestFullscreen() {
+      (window as unknown as Record<string, string>).__stalkerFullscreenTarget = this.className;
+      return Promise.resolve();
+    };
+  });
+  await page.goto("/play/?test=1", { waitUntil: "networkidle" });
+  await page.locator("[data-play-fullscreen]").click();
+  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", {
+    timeout: 60_000,
+  });
+  expect(
+    await page.evaluate(
+      () => (window as unknown as Record<string, string>).__stalkerFullscreenTarget,
+    ),
+  ).toBe("play-frame");
+  await expect(page.locator("[data-play-status]")).toHaveText("Playing.");
+});
 
 test("the game starts from bundled content, with no upload and no location list", async ({
   page,
@@ -96,7 +118,6 @@ test("the game starts from bundled content, with no upload and no location list"
     );
   }
 
-  await page.locator("[data-play-start]").click();
   const canvas = page.locator("[data-play-canvas]");
   await expect(canvas).toHaveAttribute("data-render-ready", "true", { timeout: 60_000 });
   // The recovered boot lands on a real chrome screen rather than a blank one.
@@ -110,7 +131,7 @@ test("the recovered new-game flow starts the campaign in l0s0", async ({
 }) => {
   await openPlay(page);
   // Past the recovered ENABLE_SOUND confirmation and into a new campaign.
-  const level = await page.evaluate(async () => {
+  const result = await page.evaluate(async () => {
     const handle = (window as unknown as Record<string, Game>).__stalkerPlayGame;
     for (let step = 0; step < 24; step += 1) {
       if (handle.chrome_screen() === "narrative" || handle.chrome_screen() === "playing") break;
@@ -121,9 +142,78 @@ test("the recovered new-game flow starts the campaign in l0s0", async ({
       handle.chrome_key("Enter");
       await new Promise((resolve) => requestAnimationFrame(resolve));
     }
-    return JSON.parse(handle.snapshot_json()).level ?? null;
+    const snapshot = JSON.parse(handle.snapshot_json());
+    const gameplay = snapshot.gameplay;
+    const section = gameplay.current_section as number;
+    const bodyIndex = (gameplay.interactive_trigger_codes[section] as number[]).indexOf(101);
+    return {
+      level: snapshot.level ?? null,
+      bodyIndex,
+      minimumPitch: gameplay.interactives.min_pitch_degrees[bodyIndex] as number,
+      maximumPitch: gameplay.interactives.max_pitch_degrees[bodyIndex] as number,
+    };
   });
-  expect(level, "a fresh campaign opens in l0s0").toBe("levels/l0");
+  expect(result.level, "a fresh campaign opens in l0s0").toBe("levels/l0");
+  expect(result.bodyIndex, "the opening searchable body is present").toBeGreaterThanOrEqual(0);
+  expect(
+    result.maximumPitch,
+    "New Game retains the resident model target instead of restoring the upright placement box",
+  ).toBeLessThan(-5);
+  expect(result.minimumPitch).toBeLessThan(result.maximumPitch);
+});
+
+test("Play more games opens the modern site in a new tab", async ({
+  page,
+  browserErrors: _browserErrors,
+}) => {
+  await page.addInitScript(() => {
+    // Sound off skips the recovered boot confirmation so the test starts on
+    // the menu. Keep vibration enabled and leave locale at the content-owned
+    // default, preserving the real two-bit settings record shape.
+    localStorage.setItem("stalker-play-settings", "01");
+    window.open = ((url?: string | URL, target?: string, features?: string) => {
+      (window as unknown as Record<string, unknown>).__stalkerOpenedUrl = {
+        url: String(url),
+        target,
+        features,
+      };
+      return null;
+    }) as typeof window.open;
+  });
+  await openPlay(page);
+  await expect.poll(() => game(page, (handle) => handle.chrome_screen())).toBe("main_menu");
+
+  // New Game is index 1 and Play more games is index 5. Advance the shared
+  // chrome directly and give every recovered 20-pixel slide enough actual
+  // paints to settle; wall-clock sleeps are not a paint guarantee in a
+  // throttled headless browser. Confirm once directly to pin the WASM action,
+  // then again through the real key listener to exercise the page host.
+  const action = await page.evaluate(async () => {
+    const handle = (window as unknown as Record<string, Game>).__stalkerPlayGame;
+    for (let move = 0; move < 4; move += 1) {
+      handle.chrome_key("ArrowRight");
+      for (let frame = 0; frame < 12; frame += 1) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+    }
+    return JSON.parse(handle.chrome_key("Enter")).action as string;
+  });
+  expect(action).toBe("open_url:https://www.stalker2.com/");
+  await page.keyboard.press("Enter");
+
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as unknown as Record<string, { url: string; target: string; features: string }>)
+            .__stalkerOpenedUrl,
+      ),
+    )
+    .toEqual({
+      url: "https://www.stalker2.com/",
+      target: "_blank",
+      features: "noopener,noreferrer",
+    });
 });
 
 test("the language row reaches every language the tree ships", async ({
@@ -266,6 +356,14 @@ test("travelling to l1 puts l1s0 on the canvas, not l0s0", async ({
   expect(await game(page, (handle) => handle.chrome_screen())).toBe("playing");
   expect(JSON.parse(await game(page, (handle) => handle.snapshot_json())).level).toBe("levels/l0");
   await expect(canvas).toHaveAttribute("data-resident-level", "levels/l0");
+  const playBox = await canvas.boundingBox();
+  if (!playBox) throw new Error("play canvas has no layout box");
+  await page.mouse.click(playBox.x + playBox.width / 2, playBox.y + playBox.height / 2, {
+    button: "left",
+  });
+  await expect
+    .poll(() => page.evaluate(() => document.pointerLockElement?.tagName ?? null))
+    .toBe("CANVAS");
 
   const drawnPrimitives = () =>
     page.evaluate(() => {
@@ -305,6 +403,10 @@ test("travelling to l1 puts l1s0 on the canvas, not l0s0", async ({
     })
     .toBe(L1S0_PRIMITIVES);
   await expect(canvas).toHaveAttribute("data-resident-level", "levels/l1");
+  expect(
+    await page.evaluate(() => document.pointerLockElement?.matches("[data-play-canvas]") ?? false),
+    "replacing the resident WebGPU surface must transfer pointer lock to its new canvas",
+  ).toBe(true);
   expect(await game(page, (handle) => handle.pending_level_reload())).toBe("");
   expect(await game(page, (handle) => handle.resident_level())).toBe("levels/l1");
 
@@ -318,7 +420,8 @@ test("travelling to l1 puts l1s0 on the canvas, not l0s0", async ({
   await expect.poll(clockAt, { timeout: 15_000, message: "the world clock resumes" }).toBeGreaterThan(before);
 });
 
-// The aim rate belongs to the recovered clock, not to the display.
+// The aim rate comes from the recovered steps, but modern play integrates it
+// continuously instead of exposing the handset's paint cadence as jumps.
 //
 // The original steps the aim once per painted device frame, so this page used
 // to add a whole 2/8-degree step per `requestAnimationFrame` — four to six
@@ -328,7 +431,7 @@ test("travelling to l1 puts l1s0 on the canvas, not l0s0", async ({
 // held ArrowLeft may not turn further than the recovered paint frames inside
 // that quarter second allow. The pre-fix page pinned the aim against the
 // viewpoint's yaw bound in that time, so the bound below separates the two.
-test("a held turn key runs at the recovered rate, not the display's", async ({
+test("a held turn key moves smoothly at the recovered-derived rate", async ({
   page,
   browserErrors: _browserErrors,
 }) => {
@@ -392,6 +495,20 @@ test("a held turn key runs at the recovered rate, not the display's", async ({
   // measurement covers the fast arm the complaint was about.
   const window_millis = 400;
   await page.keyboard.down("ArrowLeft");
+  const smoothSamples = await page.evaluate(async () => {
+    const handle = (window as unknown as Record<string, Game>).__stalkerPlayGame;
+    const samples: number[] = [];
+    for (let frame = 0; frame < 10; frame += 1) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      samples.push(JSON.parse(handle.snapshot_json()).gameplay.aim.yaw_degrees as number);
+    }
+    return samples;
+  });
+  const distinctSamples = new Set(smoothSamples.map((yaw) => yaw.toFixed(3))).size;
+  expect(
+    distinctSamples,
+    `held aim exposed only ${distinctSamples} positions across ${smoothSamples.length} browser frames: ${smoothSamples.join(", ")}`,
+  ).toBeGreaterThanOrEqual(7);
   await page.waitForFunction(
     ([start, span]) => {
       const handle = (window as unknown as Record<string, { snapshot_json(): string }>)
@@ -433,4 +550,89 @@ test("a held turn key runs at the recovered rate, not the display's", async ({
     turned,
     `${elapsed} ms of held ArrowLeft turned ${turned} degrees over ${frames} animation frames; the recovered rate allows at most ${allowance}`,
   ).toBeLessThanOrEqual(allowance);
+});
+
+test("mouse buttons and wheel route through the recovered game controls", async ({
+  page,
+  browserErrors: _browserErrors,
+}) => {
+  const canvas = await openPlay(page);
+  await page.evaluate(async () => {
+    const handle = (window as unknown as Record<string, Game>).__stalkerPlayGame;
+    for (let step = 0; step < 60 && handle.chrome_screen() !== "playing"; step += 1) {
+      const screen = handle.chrome_screen();
+      if (screen === "sound_confirm" || screen === "narrative") handle.chrome_key("KeyE");
+      else if (screen === "main_menu") handle.chrome_key("Enter");
+      else handle.chrome_key("Escape");
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  });
+  expect(await game(page, (handle) => handle.chrome_screen())).toBe("playing");
+
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error("play canvas has no layout box");
+  const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const player = async () =>
+    JSON.parse(await game(page, (handle) => handle.snapshot_json())).gameplay.player;
+  await expect
+    .poll(async () => {
+      const state = await player();
+      return state.current_weapon_slot === 0
+        && !state.switch_animation_active
+        && !state.reload_animation_active;
+    })
+    .toBe(true);
+  await page.mouse.click(center.x, center.y, { button: "left" });
+  await expect
+    .poll(() => page.evaluate(() => document.pointerLockElement?.tagName ?? null))
+    .toBe("CANVAS");
+  await canvas.dispatchEvent("pointermove", { movementX: -500, movementY: 0 });
+  await expect
+    .poll(async () => {
+      const gameplay = JSON.parse(
+        await game(page, (handle) => handle.snapshot_json()),
+      ).gameplay;
+      return !gameplay.aim.connection_in_crosshair
+        && !gameplay.interactives.inside_aim.some((inside: boolean) => inside);
+    })
+    .toBe(true);
+  const ammoBefore = (await player()).weapon_ammo_by_slot[0] as number;
+  await canvas.dispatchEvent("pointerdown", { button: 0 });
+  await expect.poll(async () => (await player()).weapon_ammo_by_slot[0]).toBe(ammoBefore - 1);
+  expect(JSON.parse(await game(page, (handle) => handle.snapshot_json())).gameplay.mode).toBe(
+    "playing",
+  );
+
+  const contextMenuAllowed = await canvas.evaluate((element) =>
+    element.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })),
+  );
+  expect(contextMenuAllowed).toBe(false);
+  await page.evaluate(async () => {
+    const handle = (window as unknown as Record<string, Game>).__stalkerPlayGame;
+    handle.give_item(100);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+  await canvas.dispatchEvent("pointerdown", { button: 2 });
+  await expect
+    .poll(
+      async () => JSON.parse(await game(page, (handle) => handle.snapshot_json())).gameplay.mode,
+    )
+    .toBe("world_map");
+  await canvas.dispatchEvent("pointerdown", { button: 2 });
+  await expect
+    .poll(
+      async () => JSON.parse(await game(page, (handle) => handle.snapshot_json())).gameplay.mode,
+    )
+    .toBe("playing");
+
+  await canvas.dispatchEvent("pointerdown", { button: 1 });
+  await expect.poll(async () => game(page, (handle) => handle.chrome_screen())).toBe("list");
+  const menuBefore = await game(page, (handle) => Array.from(handle.chrome_rgba()));
+  await canvas.dispatchEvent("wheel", { deltaY: 100 });
+  await expect
+    .poll(async () => {
+      const current = await game(page, (handle) => Array.from(handle.chrome_rgba()));
+      return current.some((value, index) => value !== menuBefore[index]);
+    })
+    .toBe(true);
 });

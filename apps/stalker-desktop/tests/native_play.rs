@@ -334,6 +334,51 @@ impl Harness {
 }
 
 #[test]
+fn opening_searchable_body_uses_its_posed_model_as_the_target() {
+    if !jar_path().exists() {
+        return;
+    }
+    let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
+    let loaded = load_game(&content, "levels/l0").expect("game loads");
+    let gameplay = loaded.session.gameplay().expect("gameplay");
+    let section = gameplay.current_section;
+    let body_index = gameplay.interactive_trigger_codes[section]
+        .iter()
+        .position(|code| *code == 101)
+        .expect("the opening searchable body");
+    let recovered_target = (
+        gameplay.interactives.yaw_degrees[body_index],
+        gameplay.interactives.yaw_half_width_degrees[body_index],
+        gameplay.interactives.min_pitch_degrees[body_index],
+        gameplay.interactives.max_pitch_degrees[body_index],
+    );
+    let visual_bounds = loaded.assembled.interactive_character_bounds();
+    assert!(visual_bounds[section][body_index].is_some());
+
+    let play = NativePlay::new(
+        Arc::clone(&content),
+        "levels/l0",
+        ResidentLevel::of_bundle(&loaded.bundle),
+        &loaded.assembled,
+        loaded.session,
+        false,
+    )
+    .expect("play driver");
+    let gameplay = play.session.gameplay().expect("gameplay");
+    let model_target = (
+        gameplay.interactives.yaw_degrees[body_index],
+        gameplay.interactives.yaw_half_width_degrees[body_index],
+        gameplay.interactives.min_pitch_degrees[body_index],
+        gameplay.interactives.max_pitch_degrees[body_index],
+    );
+    assert_ne!(model_target, recovered_target);
+    assert!(
+        model_target.1 < 15.0,
+        "the model target remains compact: {model_target:?}"
+    );
+}
+
+#[test]
 fn native_play_mode_drives_the_recovered_slice_with_pixels() {
     if !jar_path().exists() {
         return; // original archives are intentionally not distributed
@@ -958,12 +1003,11 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
     );
     save_png("native-play-inventory-consumed.png", &harness.capture());
 
-    // Right soft returns to the pause menu; row 4 is the character screen.
+    // Right soft restores the exact pause-menu window that opened Inventory,
+    // including its row-3 cursor. Character is the next selectable row.
     harness.chrome_input(ChromeInput::SoftRight);
     assert_eq!(harness.play.screen_name(), "list");
-    for _ in 0..3 {
-        harness.chrome_input(ChromeInput::Down);
-    }
+    harness.chrome_input(ChromeInput::Down);
     harness.chrome_input(ChromeInput::Fire);
     assert_eq!(harness.play.screen_name(), "character");
     let character_frame = harness.capture();

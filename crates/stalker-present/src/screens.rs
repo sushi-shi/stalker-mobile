@@ -11,9 +11,9 @@
 //! Known approximations (documented, not hidden):
 //! - The label slide and cursor animation advance per rendered frame / on the
 //!   wall clock; the original advances per paint at the device frame rate.
-//! - "Play more games" draws as recovered but reads the manifest's SiteURL,
-//!   which the N70 archive does not carry: the recovered platformRequest
-//!   fails and falls through to RESUME_GAMEPLAY — a genuine no-op here too.
+//! - "Play more games" draws as recovered. The N70 manifest's missing
+//!   `SiteURL` is supplied by modern policy as <https://www.stalker2.com/>;
+//!   opening it remains a host action rather than browser logic in the menu.
 //!
 //! Help and About route to [`InformationChrome`] (the recovered
 //! `InformationScreen`); the pause menu's Inventory and Character rows route
@@ -70,6 +70,9 @@ const CONTENT_HEIGHT: i32 = 125;
 const MAIN_MENU_WITHOUT_LOAD: [usize; 7] = [20, 21, 23, 24, 25, 26, 27];
 const MAIN_MENU_WITH_LOAD: [usize; 8] = [20, 21, 22, 23, 24, 25, 26, 27];
 
+/// Modern destination for the recovered `OPEN_SITE_THEN_EXIT` menu row.
+pub const MORE_GAMES_URL: &str = "https://www.stalker2.com/";
+
 /// `ListMenuScreen.pauseMenuItemTextIds`.
 const PAUSE_MENU_ITEMS: [usize; 7] = [57, 58, 0, 50, 51, 56, 367];
 
@@ -80,17 +83,18 @@ pub enum MenuEntryAction {
     NewGame,
     /// "Loading": restore the host's persisted save.
     LoadSave,
-    /// "Settings": the recovered sound/vibration toggles.
+    /// "Settings": the visible sound and language options.
     Settings,
     /// "Help": the recovered InformationScreen, context 1.
     Help,
     /// "About": the recovered InformationScreen, context 2 (credits).
     About,
+    /// "Play more games": ask the host to open the modern destination.
+    OpenWebsite,
     /// "Exit".
     Exit,
-    /// Recovered rows with no reachable destination: "Play more games"
-    /// (the manifest carries no SiteURL, so the recovered platformRequest
-    /// fails into a no-op) and the unreachable "Continue".
+    /// Recovered rows with no reachable destination, such as the unreachable
+    /// "Continue" row.
     Unsupported,
 }
 
@@ -179,11 +183,8 @@ impl MainMenuChrome {
             // InformationScreen, contexts 1 and 2.
             (false, 3) | (true, 4) => MenuEntryAction::Help,
             (false, 4) | (true, 5) => MenuEntryAction::About,
+            (false, 5) | (true, 6) => MenuEntryAction::OpenWebsite,
             (true, 7) | (false, 6) => MenuEntryAction::Exit,
-            // "Play more games" (26, OPEN_SITE_THEN_EXIT) reads the
-            // manifest's SiteURL, which the N70 archive does not carry: the
-            // recovered platformRequest fails and falls through to
-            // RESUME_GAMEPLAY — a genuine no-op on this archive.
             _ => MenuEntryAction::Unsupported,
         }
     }
@@ -594,10 +595,10 @@ impl ListChrome {
     }
 }
 
-/// `SettingsScreen`: the settings list over the framed base. The recovered
-/// sound/vibration behavior is joined by the modern language selector; all
-/// three rows are described by [`SETTINGS_ROWS`] and all three localized
-/// labels come from one `Language.settings` record.
+/// `SettingsScreen`: the settings list over the framed base. Sound and the
+/// modern language selector are the visible rows. The recovered vibration
+/// state and pipeline remain live but are intentionally not exposed until a
+/// touch-capable host gives the option a useful audience.
 #[derive(Debug, Clone)]
 pub struct SettingsChrome {
     pub selected: usize,
@@ -615,17 +616,13 @@ enum SettingsRowKind {
 
 /// The settings rows' single order and behavior definition.
 ///
-/// Slots 42/43 are retained only as a fallback for opening an unlabelled raw
-/// research pack. Production packs always carry `Language.settings`, so every
-/// label follows the same authored and rendered path.
-const SETTINGS_ROWS: [SettingsRowKind; 3] = [
+/// Slot 42 is retained as a fallback for opening an unlabelled raw research
+/// pack. Slot 43 and its authored Vibra label remain in the content and can be
+/// put back into this table if touch controls make the option useful again.
+const SETTINGS_ROWS: [SettingsRowKind; 2] = [
     SettingsRowKind::Toggle {
         setting: 0,
         recovered_label_slot: 42,
-    },
-    SettingsRowKind::Toggle {
-        setting: 1,
-        recovered_label_slot: 43,
     },
     SettingsRowKind::Language,
 ];
@@ -650,9 +647,9 @@ impl SettingsChrome {
         }
     }
 
-    /// `FramedScreen.render` (settings kind) + the two rows, the recovered
-    /// on/off glyphs, and the animated cursor. `values` are the flow-owned
-    /// `settingValues` (`[sound, vibration]`, 0/1).
+    /// `FramedScreen.render` (settings kind) + the visible rows, the recovered
+    /// on/off glyph, and the animated cursor. `values` retain the complete
+    /// recovered `[sound, vibration]` state even though only sound is shown.
     pub fn render(
         &self,
         surface: &mut Surface,
@@ -1255,6 +1252,8 @@ pub enum ChromeAction {
     StartNewGame,
     /// Restore the host-persisted save and enter play.
     RestoreSave,
+    /// Open an external URL through the host platform.
+    OpenUrl { url: &'static str },
     /// Apply the recovered settings live: the audio director's
     /// sound/vibration gates, with the channel stopped when sound turns off.
     ApplySettings { sound: bool, vibration: bool },
@@ -1484,8 +1483,7 @@ impl PlayChrome {
     /// Where the language row sits, when the content gives it anything to do.
     ///
     /// One language is not a choice, and no language is a raw research
-    /// archive; in either case the row is absent and the screen is the two
-    /// recovered rows the original had.
+    /// archive; in either case the row is absent and only Sound is shown.
     pub fn language_row(&self) -> Option<usize> {
         (self.languages.len() > 1).then_some(LANGUAGE_ROW_INDEX)
     }
@@ -1730,6 +1728,11 @@ impl PlayChrome {
                             information_context::ABOUT,
                         )));
                         Vec::new()
+                    }
+                    MenuEntryAction::OpenWebsite => {
+                        vec![ChromeAction::OpenUrl {
+                            url: MORE_GAMES_URL,
+                        }]
                     }
                     MenuEntryAction::Exit => vec![ChromeAction::Exit],
                     MenuEntryAction::Unsupported => Vec::new(),
@@ -2227,6 +2230,25 @@ mod tests {
     }
 
     #[test]
+    fn play_more_games_asks_the_host_to_open_the_modern_site() {
+        for (with_load, selected) in [(false, 5), (true, 6)] {
+            let mut flow = PlayChrome::new(with_load);
+            flow.show_main_menu();
+            let ChromeScreen::MainMenu(menu) = &mut flow.screen else {
+                panic!("show_main_menu did not open the main menu");
+            };
+            menu.selected = selected;
+            let mut dialogue = crate::hud::DialogueChromeState::default();
+            assert_eq!(
+                flow.handle_input(ChromeInput::Fire, None, None, &mut dialogue, 0),
+                vec![ChromeAction::OpenUrl {
+                    url: MORE_GAMES_URL
+                }]
+            );
+        }
+    }
+
+    #[test]
     fn narrative_scrolls_then_finishes_on_the_fixed_clock() {
         let narrative = OpeningNarrative::begin(10_000);
         // 3 seconds are pre-elapsed; the hold lasts until started+6000.
@@ -2296,13 +2318,14 @@ mod tests {
         );
     }
 
-    /// The recovered settings screen: menu row 2 opens it, FIRE or the right
-    /// soft key toggles the selected value and applies it live, and the left
-    /// soft key persists the record on the way back to the menu.
+    /// The settings screen exposes Sound but keeps the dormant vibration bit
+    /// intact in the persisted record. With no language tree, DOWN therefore
+    /// wraps back to Sound rather than revealing Vibra.
     #[test]
-    fn the_settings_screen_toggles_and_persists_the_recovered_record() {
+    fn the_settings_screen_hides_vibra_and_preserves_its_state() {
         let mut flow = PlayChrome::new(false);
         let mut dialogue = crate::hud::DialogueChromeState::default();
+        flow.set_settings(true, false);
         // Yes on the confirm; navigate New game -> Settings (text 23).
         flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
         flow.handle_input(ChromeInput::Right, None, None, &mut dialogue, 0);
@@ -2322,16 +2345,17 @@ mod tests {
             actions,
             vec![ChromeAction::ApplySettings {
                 sound: false,
-                vibration: true
+                vibration: false
             }]
         );
-        // DOWN selects the vibration row; the right soft key toggles too.
+        // With no language selector, DOWN wraps to Sound. Vibra remains
+        // hidden and unchanged while the right soft key toggles Sound back.
         flow.handle_input(ChromeInput::Down, None, None, &mut dialogue, 0);
         let actions = flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
         assert_eq!(
             actions,
             vec![ChromeAction::ApplySettings {
-                sound: false,
+                sound: true,
                 vibration: false
             }]
         );
@@ -2340,7 +2364,7 @@ mod tests {
         assert_eq!(
             actions,
             vec![ChromeAction::PersistSettings {
-                sound: false,
+                sound: true,
                 vibration: false,
                 locale: String::new()
             }]
@@ -2353,7 +2377,7 @@ mod tests {
             MenuEntryAction::Settings,
             "leaving settings returns to the menu row that opened it"
         );
-        assert_eq!(flow.settings, [0, 0]);
+        assert_eq!(flow.settings, [1, 0]);
     }
 
     #[test]

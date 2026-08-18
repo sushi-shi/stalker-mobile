@@ -568,10 +568,10 @@ fn a_fresh_profile_opens_on_the_language_the_tree_names() {
 ///
 /// A player reported this one and the picture is unambiguous. Every recovered
 /// atlas draws its lowercase run as small capitals - they are the same cells
-/// the digits `0` and `5` come from - and every recovered settings row is
-/// spelled in it, label over value. An uppercase `LANGUAGE` / code reaches for
-/// the full-height capital cells instead and stands a pixel taller than both
-/// rows above it. Nothing in the model says so - the row's y, its font, its
+/// the digits `0` and `5` come from - and the recovered Sound row is spelled
+/// in it, label over value. An uppercase `LANGUAGE` / code reaches for the
+/// full-height capital cells instead and stands a pixel taller than Sound.
+/// Nothing in the model says so - the row's y, its font, its
 /// anchor and its column were all already the recovered ones - so the gate has
 /// to be on the pixels.
 ///
@@ -584,7 +584,7 @@ fn the_language_row_is_drawn_at_the_size_of_the_rows_beside_it() {
     let Some(mut pack) = pack() else {
         return; // original archives are intentionally not distributed
     };
-    // What the recovered rows measure, in every recovered language.
+    // What the recovered Sound row measures in every recovered language.
     let mut recovered: Option<Vec<usize>> = None;
     let mut measured = 0;
     for language in tree()
@@ -612,7 +612,7 @@ fn the_language_row_is_drawn_at_the_size_of_the_rows_beside_it() {
                 None => recovered = Some(band),
                 Some(expected) => assert_eq!(
                     expected, &band,
-                    "{} row {row} disagrees with the recovered rows measured \
+                    "{} row {row} disagrees with the recovered row measured \
                      before it, so there is no single size to hold the \
                      language row to",
                     language.tag
@@ -621,7 +621,7 @@ fn the_language_row_is_drawn_at_the_size_of_the_rows_beside_it() {
             measured += 1;
         }
     }
-    let recovered = recovered.expect("the recovered rows");
+    let recovered = recovered.expect("the recovered Sound row");
     assert!(
         measured > 0,
         "no recovered row was measured, so there is no size to hold anything to"
@@ -637,7 +637,7 @@ fn the_language_row_is_drawn_at_the_size_of_the_rows_beside_it() {
             assert_eq!(
                 band, recovered,
                 "the recovered language row occupies rows {band:?} of its band in {} while \
-                 the neighbouring recovered rows occupy {recovered:?}",
+                 the neighbouring recovered Sound row occupies {recovered:?}",
                 language.tag
             );
         } else {
@@ -681,7 +681,7 @@ fn the_language_row_cycles_and_asks_the_host_to_load() {
     flow.set_locale(pack.locale_tag());
     open_settings(&mut flow, &pack);
 
-    // Walk the cursor to the language row: the recovered rows first.
+    // Walk the cursor to the language row: Sound first, with no Vibra stop.
     let row = flow
         .language_row()
         .expect("the tree offers more than one language, so the row is there");
@@ -786,8 +786,8 @@ fn the_language_row_cycles_and_asks_the_host_to_load() {
         );
     }
 
-    // The row toggles nothing: the recovered sound and vibration values are
-    // exactly where they started.
+    // The row toggles nothing: the visible sound value and dormant vibration
+    // value are exactly where they started.
     assert_eq!(flow.settings, [0, 1]);
 }
 
@@ -845,8 +845,9 @@ fn a_language_change_leaves_the_recovered_layout_alone() {
 ///
 /// Encoding is not the whole claim, because a generated face numbers its cells
 /// itself. The shipped language must therefore point at the finished face's
-/// page, and its authored Sound/Vibra labels must still encode to the exact
-/// legacy runs in slots 42/43.
+/// page. The dormant Vibra label remains checked too: hiding the option does
+/// not discard the metadata needed to restore it with future touch controls.
+/// Sound/Vibra must still encode to the exact legacy runs in slots 42/43.
 #[test]
 fn runtime_authored_text_is_spellable_in_every_offered_font() {
     let Some(mut pack) = pack() else {

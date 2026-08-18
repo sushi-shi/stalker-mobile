@@ -17,7 +17,9 @@ use std::time::Instant;
 
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
+use winit::event::{
+    DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent,
+};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
@@ -284,6 +286,7 @@ impl PlayGpu {
         for warning in warnings {
             eprintln!("warning: {warning}");
         }
+        let interactive_bounds = assembled.interactive_character_bounds();
         let presenter = NativePlay::presenter_for(&assembled);
         let resident = ResidentLevel::of_bundle(&bundle);
         println!(
@@ -314,7 +317,8 @@ impl PlayGpu {
         self.renderer = renderer;
         self.camera = Camera::new(scene_bounds, up_axis_vector(up_axis));
         self.last_frame = None;
-        self.play.adopt_level(resident, presenter);
+        self.play
+            .adopt_level(resident, presenter, interactive_bounds);
         Ok(())
     }
 
@@ -568,6 +572,19 @@ impl PlayApp {
         for action in actions {
             match action {
                 PlayHostAction::Exit => event_loop.exit(),
+                PlayHostAction::OpenUrl { url } => {
+                    #[cfg(target_os = "windows")]
+                    let result = std::process::Command::new("cmd")
+                        .args(["/C", "start", "", url])
+                        .spawn();
+                    #[cfg(target_os = "macos")]
+                    let result = std::process::Command::new("open").arg(url).spawn();
+                    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+                    let result = std::process::Command::new("xdg-open").arg(url).spawn();
+                    if let Err(error) = result {
+                        eprintln!("warning: could not open {url}: {error}");
+                    }
+                }
                 PlayHostAction::RestoreSave => {
                     let Some(gpu) = self.gpu.as_mut() else {
                         continue;
@@ -579,8 +596,7 @@ impl PlayApp {
                         })
                         .and_then(|save| {
                             gpu.play
-                                .session
-                                .restore(save)
+                                .restore_save(save)
                                 .map_err(|error| error.to_string())
                         }) {
                         Ok(()) => println!("restored {}", self.save_file.display()),
@@ -780,11 +796,69 @@ impl ApplicationHandler for PlayApp {
                     self.set_cursor_grab(true);
                     return;
                 }
+                if playing {
+                    gpu.pending.push(InputCommand::Fire);
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } => {
+                let Some(gpu) = self.gpu.as_mut() else {
+                    return;
+                };
                 let wall_now = gpu.wall_now();
                 let mut pending = std::mem::take(&mut gpu.pending);
                 let actions = gpu
                     .play
-                    .chrome_input(ChromeInput::Fire, &mut pending, wall_now);
+                    .chrome_input(ChromeInput::SoftRight, &mut pending, wall_now);
+                gpu.pending = pending;
+                match actions {
+                    Ok(actions) => self.handle_host_actions(actions, event_loop),
+                    Err(error) => eprintln!("warning: {error}"),
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Middle,
+                ..
+            } => {
+                let Some(gpu) = self.gpu.as_mut() else {
+                    return;
+                };
+                let wall_now = gpu.wall_now();
+                let mut pending = std::mem::take(&mut gpu.pending);
+                let actions = gpu
+                    .play
+                    .chrome_input(ChromeInput::SoftLeft, &mut pending, wall_now);
+                gpu.pending = pending;
+                match actions {
+                    Ok(actions) => self.handle_host_actions(actions, event_loop),
+                    Err(error) => eprintln!("warning: {error}"),
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let Some(gpu) = self.gpu.as_mut() else {
+                    return;
+                };
+                if !gpu.play.captures_input() {
+                    return;
+                }
+                let vertical = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(position) => position.y as f32,
+                };
+                let input = if vertical > 0.0 {
+                    ChromeInput::Up
+                } else if vertical < 0.0 {
+                    ChromeInput::Down
+                } else {
+                    return;
+                };
+                let wall_now = gpu.wall_now();
+                let mut pending = std::mem::take(&mut gpu.pending);
+                let actions = gpu.play.chrome_input(input, &mut pending, wall_now);
                 gpu.pending = pending;
                 match actions {
                     Ok(actions) => self.handle_host_actions(actions, event_loop),

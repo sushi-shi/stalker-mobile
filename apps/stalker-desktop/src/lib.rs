@@ -317,7 +317,7 @@ pub fn initial_camera(
 // ---------------------------------------------------------------------------
 
 use stalker_audio::director::{AudioDirector, AudioSink, CountingSink, ScreenKind, SinkOp};
-use stalker_engine::{GameEvent, GameSession, HostCommand, InputCommand};
+use stalker_engine::{GameEvent, GameSession, HostCommand, InputCommand, SaveGame};
 use stalker_present::driver::{GamePresenter, LivePose};
 use stalker_present::hud::HudState;
 use stalker_present::pack::ChromePack;
@@ -330,6 +330,8 @@ use stalker_present::{GameFrame, Presentation};
 pub enum PlayHostAction {
     /// Leave the game (close the window / end the test).
     Exit,
+    /// Open a URL in the user's default browser.
+    OpenUrl { url: &'static str },
     /// Restore the host-persisted save, if one exists.
     RestoreSave,
     /// Erase the host-persisted save: the recovered ending clears the player
@@ -356,6 +358,10 @@ pub struct NativePlay {
     pub hud: HudState,
     pub flow: PlayChrome,
     level_map: Option<Arc<stalker_scene::LevelMap>>,
+    /// Model-derived interaction bounds belonging to `resident`. They are
+    /// renderer metadata, so a new/restored engine session must have them
+    /// reinstalled instead of falling back to placement boxes.
+    resident_interactive_bounds: Vec<Vec<Option<Bounds>>>,
     /// What the host's uploaded geometry is. Compared with the session's own
     /// level on every advanced frame, because the recovered `LOAD_LOCATION`
     /// arm changes one without the other.
@@ -412,12 +418,14 @@ impl NativePlay {
         level_id: &str,
         resident: ResidentLevel,
         assembled: &AssembledLevelScene<TextureHandle>,
-        session: GameSession,
+        mut session: GameSession,
         save_available: bool,
     ) -> Result<Self, DesktopError> {
         let pack =
             ChromePack::from_content(&content).map_err(|error| DesktopError(error.to_string()))?;
         let presenter = level_presenter(assembled);
+        let resident_interactive_bounds = assembled.interactive_character_bounds();
+        session.configure_interactive_visual_bounds(resident_interactive_bounds.clone());
         let level_map = session.level_world().map(|world| Arc::clone(world.map()));
         let mut play = Self {
             content,
@@ -434,6 +442,7 @@ impl NativePlay {
             hud: HudState::default(),
             flow: PlayChrome::new(save_available),
             level_map,
+            resident_interactive_bounds,
             events: Vec::new(),
             audio: AudioDirector::default(),
             audio_sink: Box::new(CountingSink::default()),
@@ -508,9 +517,17 @@ impl NativePlay {
     /// the campaign arrived in: the identity, the pose presenter derived from
     /// the new composition, and the recovered level map the HUD's connection
     /// reticle reads. Call it only once the upload has succeeded.
-    pub fn adopt_level(&mut self, resident: ResidentLevel, presenter: GamePresenter) {
+    pub fn adopt_level(
+        &mut self,
+        resident: ResidentLevel,
+        presenter: GamePresenter,
+        interactive_bounds: Vec<Vec<Option<stalker_scene::Bounds>>>,
+    ) {
         self.resident = resident;
         self.presenter = presenter;
+        self.session
+            .configure_interactive_visual_bounds(interactive_bounds.clone());
+        self.resident_interactive_bounds = interactive_bounds;
         self.level_map = self
             .session
             .level_world()
@@ -620,6 +637,7 @@ impl NativePlay {
                 ChromeAction::Engine(command) => pending.push(command),
                 ChromeAction::StartNewGame => self.reset_session()?,
                 ChromeAction::RestoreSave => host_actions.push(PlayHostAction::RestoreSave),
+                ChromeAction::OpenUrl { url } => host_actions.push(PlayHostAction::OpenUrl { url }),
                 ChromeAction::ApplySettings { sound, vibration } => {
                     let mut ops = Vec::new();
                     self.audio.apply_settings(sound, vibration, &mut ops);
@@ -721,9 +739,33 @@ impl NativePlay {
         fresh
             .load_level(&level)
             .map_err(|error| DesktopError(error.to_string()))?;
+        if self.resident.level() == &level {
+            fresh.configure_interactive_visual_bounds(self.resident_interactive_bounds.clone());
+        }
         self.level_map = fresh.level_world().map(|world| Arc::clone(world.map()));
         self.hud = HudState::default();
         self.session = fresh;
+        Ok(())
+    }
+
+    /// Restores campaign state and reattaches the resident scene's derived
+    /// interaction bounds when the save belongs to that scene.
+    pub fn restore_save(&mut self, save: SaveGame) -> Result<(), DesktopError> {
+        self.session
+            .restore(save)
+            .map_err(|error| DesktopError(error.to_string()))?;
+        self.level_map = self
+            .session
+            .level_world()
+            .map(|world| Arc::clone(world.map()));
+        let restored_matches = self
+            .session
+            .level_world()
+            .is_some_and(|world| world.level_id() == self.resident.level());
+        if restored_matches {
+            self.session
+                .configure_interactive_visual_bounds(self.resident_interactive_bounds.clone());
+        }
         Ok(())
     }
 

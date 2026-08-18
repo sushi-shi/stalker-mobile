@@ -389,6 +389,10 @@ pub struct ModernGame {
     /// The one record of what the page has uploaded, shared with the render
     /// loop. See [`PlayResidency`].
     residency: Rc<RefCell<PlayResidency>>,
+    /// Model-derived interaction bounds belonging to the resident scene.
+    /// Engine saves and fresh sessions deliberately do not persist renderer
+    /// metadata, so the browser must reinstall these after either operation.
+    resident_interactive_bounds: Rc<RefCell<Vec<Vec<Option<stalker_scene::Bounds>>>>>,
     /// See [`GameDriver::discard_save`].
     discard_save: Rc<std::cell::Cell<bool>>,
 }
@@ -460,6 +464,7 @@ impl ModernGame {
                 resident: None,
                 pending_reload: None,
             })),
+            resident_interactive_bounds: Rc::new(RefCell::new(Vec::new())),
             discard_save: Rc::new(std::cell::Cell::new(false)),
         };
         // The languages the row offers come from the content's own tree, and
@@ -660,6 +665,7 @@ impl ModernGame {
                     page_action = "new_game".to_owned();
                 }
                 ChromeAction::RestoreSave => page_action = "restore_save".to_owned(),
+                ChromeAction::OpenUrl { url } => page_action = format!("open_url:{url}"),
                 ChromeAction::ApplySettings { sound, vibration } => {
                     settings_change = Some((sound, vibration, false));
                 }
@@ -755,6 +761,17 @@ impl ModernGame {
         fresh
             .load_level(&self.level)
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        let resident_matches = self
+            .residency
+            .borrow()
+            .resident
+            .as_ref()
+            .is_some_and(|resident| resident.level() == &self.level);
+        if resident_matches {
+            fresh.configure_interactive_visual_bounds(
+                self.resident_interactive_bounds.borrow().clone(),
+            );
+        }
         let mut chrome = self.chrome.borrow_mut();
         chrome.level_map = fresh.level_world().map(|world| Arc::clone(world.map()));
         chrome.hud = HudState::default();
@@ -1007,10 +1024,23 @@ impl ModernGame {
     pub fn restore_save_bytes(&self, bytes: Vec<u8>) -> Result<(), JsValue> {
         let save =
             SaveGame::from_bytes(&bytes).map_err(|error| JsValue::from_str(&error.to_string()))?;
-        self.session
-            .borrow_mut()
+        let resident_level = self
+            .residency
+            .borrow()
+            .resident
+            .as_ref()
+            .map(|resident| resident.level().clone());
+        let mut session = self.session.borrow_mut();
+        session
             .restore(save)
-            .map_err(|error| JsValue::from_str(&error.to_string()))
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        let restored_level = session.level_world().map(|world| world.level_id().clone());
+        if restored_level == resident_level {
+            session.configure_interactive_visual_bounds(
+                self.resident_interactive_bounds.borrow().clone(),
+            );
+        }
+        Ok(())
     }
 
     /// Starts the shared resident level renderer on the faithful 176x208
@@ -1098,6 +1128,11 @@ impl ModernGame {
             &sprite_textures,
         )
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        let interactive_bounds = assembled.interactive_character_bounds();
+        self.session
+            .borrow_mut()
+            .configure_interactive_visual_bounds(interactive_bounds.clone());
+        *self.resident_interactive_bounds.borrow_mut() = interactive_bounds;
         let texture_array = js_sys::Array::new();
         for image in assembled.texture_images {
             texture_array.push(&image.unwrap_or(JsValue::UNDEFINED));

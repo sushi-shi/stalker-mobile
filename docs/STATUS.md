@@ -4,6 +4,62 @@ Last updated: 2026-08-18
 
 ## Completed
 
+- Made browser mouse buttons unambiguous (2026-08-18). Once the first left
+  click acquires pointer lock, later left clicks queue only the gameplay fire
+  command; they no longer act as generic menu confirmation. Right click
+  suppresses the browser context menu and routes through the same shared
+  right-soft-key action as E, opening or operating the world map. Middle
+  click uses the left-soft-key action shared with Q/Escape and opens the
+  pause menu. Wheel rotation routes through shared Up/Down chrome input, so
+  it changes dialogue choices and navigates captured menus without turning
+  gameplay aim. None of the mouse bindings duplicates those actions in host
+  code.
+
+- Made held WASD/arrow aim continuous in modern play (2026-08-18). The engine
+  now integrates a calibrated 40-degree-per-second initial rate and the
+  recovered-derived 80/100-degree accelerated rates on each host frame while
+  retaining the 200 ms acceleration threshold. This updates
+  the authoritative gameplay aim itself, so the camera, interaction windows,
+  and firing cannot diverge through a presentation-only smoothing state. The
+  reversible policy is enabled for native and WASM play; the strict oracle
+  configuration retains the recovered discrete 10 Hz stepping.
+
+- Made searchable-body targeting follow the posed model (2026-08-18). The
+  recovered generic interactive target remains the fallback for ordinary
+  pickups and non-rendering consumers, but every live type-4 character
+  primitive now retains the one interactive-record index that owns it. The
+  live native and WASM hosts project that record's actual fixed-pose world
+  bounds into aim space with a 10% edge margin, so the opening `/l0` corpse's
+  search region follows its sideways body instead of an upright box around
+  the placement point. The derived bounds are not persisted campaign state,
+  and a level reload replaces them together with the resident scene. Native
+  and WASM hosts retain that resident metadata across New Game and same-level
+  save restoration; otherwise replacing the engine session silently restored
+  the old vertical placement box after the browser had assembled the model.
+
+- Made the play route boot immediately, added fullscreen, and stripped the
+  page back to controls (2026-08-18). Visiting `/play/` now loads bundled
+  content and opens the game without a second Play click. `Fullscreen`
+  expands that same loading or running canvas from its browser gesture; the
+  faithful canvas scales to the largest undistorted 176:208 rectangle. The
+  redundant architecture and keyboard paragraphs were removed because
+  controls already live in the localized in-game Help screen.
+
+- Connected the recovered "Play more games" row to the modern STALKER site
+  (2026-08-18). Shared chrome now emits one URL host action targeting
+  `https://www.stalker2.com/`; the browser opens it in a new, isolated tab and
+  the native frontend delegates it to the platform's default browser. The URL
+  has one owner in Rust, while browser and native code only implement the
+  generic host boundary.
+
+- Hid the Vibra option while retaining the vibration implementation
+  (2026-08-18). Settings now exposes only Sound and Language; the shared row
+  table drives both rendering and navigation, so there is no invisible cursor
+  stop where Vibra used to be. The recovered vibration bit, persisted record
+  shape, damage trigger, audio-director gate, browser `navigator.vibrate`
+  endpoint, native haptics endpoint, and their tests remain intact for a
+  possible touch-control pass.
+
 - Replaced the phone-era Help paragraph with localized PC control rows
   (2026-08-18). Help now lists the shared WASD/arrows, Space/Enter, Q/E, R, H,
   B, and P bindings instead of Soft key 1/2 and numeric-phone instructions.
@@ -21,11 +77,11 @@ Last updated: 2026-08-18
   cursor fields or reconstruct fresh parent windows, so main-menu returns do
   not jump to New Game and pause-menu returns do not jump to Resume.
 
-- Unified and localized the three Settings rows, preserved the menu cursor on
+- Unified and localized the Settings metadata, preserved the menu cursor on
   return, and refined Polish lowercase `ł` (2026-08-18). Every language now
-  owns one `[settings]` record containing Sound, Vibra, and Language; one row
-  table drives their order, rendering, navigation, and actions, so Language
-  no longer follows a hard-coded English-only path. Generated faces ship the
+  owns one `[settings]` record containing Sound, dormant Vibra metadata, and
+  Language; one row table drives the visible options, so Language no longer
+  follows a hard-coded English-only path. Generated faces ship the
   reading table of the finished face rather than reusing their donor's page,
   which lets runtime-authored labels use the same added Cyrillic and accented
   glyphs as translated legacy text. Leaving Settings transfers the menu row
@@ -315,8 +371,9 @@ Last updated: 2026-08-18
   recovered settings flow shipped (boot ENABLE_SOUND confirm, live
   toggles, the one place menu music dies). A previously routed note was
   REFUTED by bytecode: the N70 never hides consumed type-4 pickups — no
-  hiding was added. "Play more games" resolved as a genuine no-op on this
-  archive (no SiteURL in the manifest). The gameplay oracle now runs 16/16
+  hiding was added. "Play more games" resolved as a genuine no-op in the
+  archive (no SiteURL in the manifest); modern policy now supplies the
+  STALKER 2 site at the generic host boundary. The gameplay oracle now runs 16/16
   scenarios with per-frame audio comparison (merchant tiers 2-3, scripted
   arms incl. the give-panel discard, radio phase-1 broadcast,
   continue-to-different-location; arm 50 proven placement-less in every

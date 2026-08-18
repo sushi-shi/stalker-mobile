@@ -569,6 +569,7 @@ mod tests {
             },
             connections: ConnectionState::default(),
             interactives: InteractiveState::default(),
+            interactive_visual_bounds: Vec::new(),
             transition: TransitionState::default(),
             interactive_trigger_codes: vec![Vec::new(), Vec::new()],
             clear_reward_items: vec![Vec::new(), Vec::new()],

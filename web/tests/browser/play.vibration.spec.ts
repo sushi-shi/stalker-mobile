@@ -49,7 +49,6 @@ test("the play page survives a browser without the Vibration API", async ({
 
   // The page ships its own content now: there is no upload and no location
   // list, and the recovered flow decides that a campaign starts in l0.
-  await page.locator("[data-play-start]").click();
   const canvas = page.locator("[data-play-canvas]");
   await expect(canvas).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
 

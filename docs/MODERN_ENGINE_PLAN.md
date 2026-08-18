@@ -358,3 +358,14 @@ selected item's pixel offset from that cursor and the item widths, so a relatch
 cannot move the icons independently. Clearing the flag restores the recovered
 relatch-to-zero behavior; the engine and native-play tests pin the shipped
 behavior.
+
+**Continuous keyboard aim.** `GameConfig::continuous_key_aim`, on by default.
+The recovered game rotates in whole 2-degree steps, accelerating to 8 degrees
+(10 looking down), once per painted handset frame. At the port's declared
+10 Hz recovered cadence that makes held WASD input visibly jump on a modern
+display. The modern policy uses a calibrated 40-degree-per-second initial
+rate, accelerates to the recovered-derived 80 and 100 degrees per second,
+retains the recovered 200 ms acceleration threshold, and
+integrates the one authoritative gameplay aim on every host frame. Rendering,
+target selection, and firing therefore cannot drift apart. Clearing the flag
+restores the discrete recovered stepping used by the gameplay oracle.

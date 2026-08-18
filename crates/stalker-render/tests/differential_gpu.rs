@@ -674,6 +674,7 @@ fn assemble_level(level: &Level) -> Option<AssembledLevelScene<Texture>> {
                 }
             }
             instances.push(LevelPlacementInstance {
+                interactive_index: None,
                 object_type: instance.object_type,
                 render_mode: instance.render_mode,
                 flags: instance.flags,

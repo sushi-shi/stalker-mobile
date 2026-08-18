@@ -148,6 +148,7 @@ pub fn oracle_config() -> GameConfig {
     GameConfig {
         slot_accurate_item_selection: false,
         preserve_shop_selection: false,
+        continuous_key_aim: false,
         ..GameConfig::default()
     }
 }

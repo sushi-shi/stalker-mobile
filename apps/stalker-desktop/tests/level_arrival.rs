@@ -93,8 +93,11 @@ impl Host {
                 assemble_live_level(&self.content, &self.play.session)
                     .expect("the arrived level assembles");
             let presenter = NativePlay::presenter_for(&assembled);
-            self.play
-                .adopt_level(ResidentLevel::of_bundle(&bundle), presenter);
+            self.play.adopt_level(
+                ResidentLevel::of_bundle(&bundle),
+                presenter,
+                assembled.interactive_character_bounds(),
+            );
             self.bundle = bundle;
             self.assembled = assembled;
             self.reloads += 1;

@@ -435,6 +435,7 @@ fn a_mascot_level_preview_never_paints_the_atlas_colour_key() {
             background_color: 0,
             viewpoints: Vec::new(),
             instances: vec![LevelPlacementInstance {
+                interactive_index: None,
                 object_type: 0,
                 render_mode: 0,
                 flags: 0,

@@ -11,36 +11,13 @@ const base = import.meta.env.BASE_URL;
     data-wasm={`${base}wasm/stalker-web/stalker_web.js?v=${ENGINE_BUILD_STAMP}`}
     data-manifest={`${base}play/manifest.json`}
   >
-    <header class="page-heading">
-      <div><div class="eyebrow">the recovered game</div><h1>Play</h1></div>
-      <p>
-        The game runs here. Its content ships with this page and is decoded locally by the shared
-        Rust engine; rendering uses the same resident level renderer as the museum on the faithful
-        176×208 logical canvas, with the recovered HUD, menus, and dialogue screens drawn by the
-        shared presentation chrome. A new campaign opens where the recovered new-game flow opens
-        it, in l0s0.
-      </p>
-    </header>
+    <header class="page-heading"><h1>Play</h1></header>
 
     <section class="play-start" aria-labelledby="play-start-title">
       <h2 id="play-start-title" class="visually-hidden">Start</h2>
-      <button type="button" data-play-start>Play</button>
+      <button type="button" data-play-fullscreen>Fullscreen</button>
       <label class="button-file">Load save<input data-play-load type="file" accept="application/json,.json" /></label>
       <output data-play-status>Ready.</output>
-      <p class="play-note">
-        The recovered main menu opens on the canvas: ←/→ choose, Enter/Space/5 confirm. Language
-        lives in the game's own <strong>Settings</strong> screen, on the <strong>LANGUAGE</strong>
-        row — Russian, English, and Czech, each the text of the build it was recovered from.
-      </p>
-      <p class="play-note">
-        In game: aim with the mouse (click the view to lock the pointer) or the recovered key model
-        (arrows / WASD step 2°, accelerating to 8° — 10° looking down — after a 200 ms hold).
-        Fire/interact with click or Enter/Space/5. Q/Escape is the left soft key (pause menu),
-        E/M the right (radio/map/weapon). <strong>0 or B</strong> steps back through the connection
-        you are standing on, and in a dead end like l0s1 — whose only viewpoint is the arrival
-        connection — it is the one way out. In dialogue: ↑/↓ select, Enter confirms. R reloads,
-        H uses a first-aid kit, P pauses.
-      </p>
     </section>
 
     <section class="play-stage" hidden data-play-stage>
@@ -74,12 +51,6 @@ const base = import.meta.env.BASE_URL;
     gap: 1rem;
     margin-block: 1rem;
   }
-  .play-note {
-    flex-basis: 100%;
-    opacity: 0.8;
-    max-width: 60ch;
-    margin: 0;
-  }
   .visually-hidden {
     position: absolute;
     width: 1px;
@@ -106,6 +77,17 @@ const base = import.meta.env.BASE_URL;
     image-rendering: pixelated;
     background: #000;
     display: block;
+  }
+  .play-frame:fullscreen {
+    width: 100vw;
+    height: 100vh;
+    display: grid;
+    place-items: center;
+    background: #000;
+  }
+  .play-frame:fullscreen canvas[data-play-canvas] {
+    width: min(100vw, calc(100vh * 176 / 208));
+    height: min(100vh, calc(100vw * 208 / 176));
   }
   /* Invisible state carrier for tests and assistive tech; the visual HUD is
      the recovered chrome drawn inside the canvas. */
@@ -155,10 +137,11 @@ const base = import.meta.env.BASE_URL;
   };
 
   const host = document.querySelector<HTMLElement>("[data-play]")!;
-  const startButton = host.querySelector<HTMLButtonElement>("[data-play-start]")!;
+  const fullscreenButton = host.querySelector<HTMLButtonElement>("[data-play-fullscreen]")!;
   const status = host.querySelector<HTMLOutputElement>("[data-play-status]")!;
   const loadInput = host.querySelector<HTMLInputElement>("[data-play-load]")!;
   const stage = host.querySelector<HTMLElement>("[data-play-stage]")!;
+  const playFrame = host.querySelector<HTMLElement>(".play-frame")!;
   let canvas = host.querySelector<HTMLCanvasElement>("[data-play-canvas]")!;
   const hudOutput = host.querySelector<HTMLElement>("[data-play-hud]")!;
   const rendererOutput = host.querySelector<HTMLElement>("[data-play-renderer]")!;
@@ -329,9 +312,17 @@ const base = import.meta.env.BASE_URL;
         if (viewer) viewer.stop();
         running = false;
         stage.hidden = true;
+        if (document.fullscreenElement === playFrame) void document.exitFullscreen();
         setStatus("Left the game. Press Play to open it again.");
         break;
       default:
+        // External destinations are selected by shared Rust chrome. Opening
+        // stays here at the host boundary so the menu remains platform-
+        // independent and the call occurs inside the browser input gesture.
+        if (action.startsWith("open_url:")) {
+          window.open(action.slice("open_url:".length), "_blank", "noopener,noreferrer");
+          break;
+        }
         // The persisted profile record: "persist_settings:SV<tag>" carries
         // the two recovered 0/1 digits (sound, vibration) the RMS record
         // stored, followed by the chosen recovered language.
@@ -415,22 +406,45 @@ const base = import.meta.env.BASE_URL;
   };
 
   const attachCanvasInput = () => {
-    canvas.addEventListener("pointerdown", (event) => {
-      if (!running) return;
+    canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+    canvas.addEventListener("wheel", (event) => {
+      if (!running || event.deltaY === 0) return;
       event.preventDefault();
       try {
-        // Every pointer press is a user gesture: resume the autoplay-gated
-        // audio context (keys resume through chrome_key).
+        const routed = JSON.parse(game.chrome_key(event.deltaY < 0 ? "ArrowUp" : "ArrowDown")) as {
+          handled: boolean;
+          action: string;
+        };
+        if (routed.handled && routed.action !== "none") void applyChromeAction(routed.action);
+        showLocation();
+      } catch (error) {
+        console.error(error);
+      }
+    }, { passive: false });
+    canvas.addEventListener("pointerdown", (event) => {
+      if (!running) return;
+      if (event.button < 0 || event.button > 2) return;
+      event.preventDefault();
+      try {
         game.resume_audio();
-        // In free play the first click only acquires the pointer lock, as
-        // before; locked clicks and chrome screens act as the confirm key.
-        if (game.chrome_screen() === "playing" && document.pointerLockElement !== canvas) {
+        if (event.button === 2) {
+          const routed = JSON.parse(game.chrome_key("KeyE")) as { handled: boolean; action: string };
+          if (routed.handled && routed.action !== "none") void applyChromeAction(routed.action);
+          showLocation();
+          return;
+        }
+        if (event.button === 1) {
+          const routed = JSON.parse(game.chrome_key("Escape")) as { handled: boolean; action: string };
+          if (routed.handled && routed.action !== "none") void applyChromeAction(routed.action);
+          showLocation();
+          return;
+        }
+        if (game.chrome_screen() !== "playing") return;
+        if (document.pointerLockElement !== canvas) {
           canvas.requestPointerLock();
           return;
         }
-        const routed = JSON.parse(game.chrome_key("Enter")) as { handled: boolean; action: string };
-        if (routed.handled && routed.action !== "none") void applyChromeAction(routed.action);
-        showLocation();
+        queued.push({ kind: "fire" });
       } catch (error) {
         console.error(error);
       }
@@ -574,13 +588,16 @@ const base = import.meta.env.BASE_URL;
     if (viewer) {
       viewer.stop();
       viewer = null;
-      // The viewer configures a wgpu surface on the canvas; a second one
-      // needs a canvas that has never been configured, so swap in a clone
-      // and re-bind the input listeners to it.
+      const previous = canvas;
+      const retainedPointerLock = document.pointerLockElement === previous;
       const replacement = canvas.cloneNode(false) as HTMLCanvasElement;
-      canvas.replaceWith(replacement);
+      previous.before(replacement);
       canvas = replacement;
       attachCanvasInput();
+      if (retainedPointerLock) {
+        await replacement.requestPointerLock();
+      }
+      previous.remove();
     }
     const bundle = JSON.parse(game.render_bundle_json()) as {
       level: string;
@@ -655,7 +672,6 @@ const base = import.meta.env.BASE_URL;
 
   const startGame = async () => {
     try {
-      startButton.disabled = true;
       await loadContent();
       running = false;
       recentEvents = [];
@@ -682,15 +698,25 @@ const base = import.meta.env.BASE_URL;
       running = true;
       paused = false;
       requestAnimationFrame(pump);
-      setStatus("The recovered menu is on the canvas. ←/→ choose, Enter starts a new campaign.");
+      setStatus("Playing.");
     } catch (error) {
+      if (document.fullscreenElement === playFrame) void document.exitFullscreen();
       setStatus(error instanceof Error ? error.message : String(error), true);
-    } finally {
-      startButton.disabled = false;
     }
   };
 
-  startButton.addEventListener("click", startGame);
+  fullscreenButton.addEventListener("click", async () => {
+    if (document.fullscreenElement === playFrame) return;
+    fullscreenButton.disabled = true;
+    stage.hidden = false;
+    try {
+      await playFrame.requestFullscreen();
+    } catch {
+      setStatus("Fullscreen unavailable; playing in window.");
+    } finally {
+      fullscreenButton.disabled = false;
+    }
+  });
 
   saveButton.addEventListener("click", () => {
     if (!game) return;
@@ -743,4 +769,5 @@ const base = import.meta.env.BASE_URL;
 
   attachWindowInput();
   attachCanvasInput();
+  void startGame();
 </script>

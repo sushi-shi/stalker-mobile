@@ -643,7 +643,6 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   await page.goto("/play/?test=1", { waitUntil: "networkidle" });
   // The page ships its own content now: there is no upload and no location
   // list, and the recovered flow decides that a campaign starts in l0.
-  await page.locator("[data-play-start]").click();
   await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
   await expect(page.locator("[data-play-renderer]")).toHaveText("webgpu");
 

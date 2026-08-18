@@ -95,7 +95,7 @@ pub enum InputCommand {
     /// A directional aim key went down or came up. The host reports only the
     /// edge; the engine owns the recovered hold timestamps, the 200 ms
     /// acceleration threshold, the 2/8/10-degree steps, and the paint-frame
-    /// cadence they run on.
+    /// cadence or continuous modern interpolation they run on.
     AimKey {
         key: AimKey,
         pressed: bool,
@@ -298,6 +298,11 @@ pub const RECOVERED_PAINT_FRAME_MILLIS: u32 = 100;
 /// `GameState.handleGameplayInput`'s `>= 200` hold test.
 const ACCELERATION_THRESHOLD_MILLIS: u64 = 200;
 
+/// The calibrated modern slow-start rate. The recovered 20 degrees/second
+/// felt sluggish before its acceleration arm on a keyboard; 40 preserves a
+/// clear ramp without making the first 200 ms feel unresponsive.
+const MODERN_INITIAL_AIM_DEGREES_PER_SECOND: f32 = 40.0;
+
 /// The recovered held-direction aim model, moved off the host's frame loop.
 ///
 /// `GameCanvas.keyPressed`/`keyReleased` only set level flags and stamp
@@ -373,6 +378,46 @@ impl KeyAimState {
         }
         (yaw, pitch)
     }
+
+    /// Continuous modern counterpart of [`Self::take_paint_frames`].
+    ///
+    /// The recovered slow and accelerated steps become rates over their
+    /// declared 100 ms paint period, with a calibrated 40 degrees/second
+    /// initial rate while the key has been
+    /// held for less than 200 ms, then 80 degrees/second (100 for down).
+    /// Integrating the authoritative gameplay aim on every host frame keeps
+    /// rendering, target selection, and firing on one state while removing
+    /// the handset's visibly discrete 10 Hz camera motion.
+    fn take_continuous(&mut self, frame_end_millis: u64, elapsed_millis: u32) -> (f32, f32) {
+        self.carry_millis = (self.carry_millis + elapsed_millis) % RECOVERED_PAINT_FRAME_MILLIS;
+        let frame_start = frame_end_millis.saturating_sub(u64::from(elapsed_millis));
+        let mut yaw = 0.0f32;
+        let mut pitch = 0.0f32;
+        for key in AimKey::ALL {
+            let Some(pressed_at) = self.pressed_at_millis[key.index()] else {
+                continue;
+            };
+            let active_start = frame_start.max(pressed_at);
+            if active_start >= frame_end_millis {
+                continue;
+            }
+            let accelerated_at = pressed_at.saturating_add(ACCELERATION_THRESHOLD_MILLIS);
+            let slow_end = frame_end_millis.min(accelerated_at);
+            let slow_millis = slow_end.saturating_sub(active_start.min(slow_end));
+            let fast_start = active_start.max(accelerated_at);
+            let fast_millis = frame_end_millis.saturating_sub(fast_start);
+            let slow = slow_millis as f32 * MODERN_INITIAL_AIM_DEGREES_PER_SECOND / 1_000.0;
+            let fast_step = if key == AimKey::Down { 10.0 } else { 8.0 };
+            let fast = fast_millis as f32 * fast_step / RECOVERED_PAINT_FRAME_MILLIS as f32;
+            match key {
+                AimKey::Left => yaw += slow + fast,
+                AimKey::Right => yaw -= slow + fast,
+                AimKey::Up => pitch += slow + fast,
+                AimKey::Down => pitch -= slow + fast,
+            }
+        }
+        (yaw, pitch)
+    }
 }
 
 #[derive(Resource, Debug, Clone, Default)]
@@ -436,6 +481,10 @@ pub struct GameConfig {
     /// just transacted; the gameplay oracle clears it to recover the Java
     /// relatch-to-zero behavior.
     pub preserve_shop_selection: bool,
+    /// Integrate held direction keys on every host frame using rates derived
+    /// from the recovered 2/8/10-degree-per-100-ms steps. The strict oracle
+    /// clears this to retain the original discrete paint-frame behavior.
+    pub continuous_key_aim: bool,
 }
 
 impl Default for GameConfig {
@@ -445,6 +494,7 @@ impl Default for GameConfig {
             random_seed: 0x0053_5441_4c4b_4552,
             slot_accurate_item_selection: true,
             preserve_shop_selection: true,
+            continuous_key_aim: true,
         }
     }
 }
@@ -480,6 +530,9 @@ pub struct GameSession {
     /// [`GameConfig::preserve_shop_selection`], likewise installed into every
     /// gameplay state as session policy rather than persisted campaign state.
     preserve_shop_selection: bool,
+    /// [`GameConfig::continuous_key_aim`], retained as session policy rather
+    /// than save data just like the other deliberate modernizations.
+    continuous_key_aim: bool,
 }
 
 impl GameSession {
@@ -519,6 +572,7 @@ impl GameSession {
             rig,
             slot_accurate_item_selection: config.slot_accurate_item_selection,
             preserve_shop_selection: config.preserve_shop_selection,
+            continuous_key_aim: config.continuous_key_aim,
         })
     }
 
@@ -691,6 +745,22 @@ impl GameSession {
     /// The loaded shared level construction, if any.
     pub fn level_world(&self) -> Option<&LevelWorld> {
         self.level.as_ref()
+    }
+
+    /// Replaces the recovered upright placement boxes for rendered type-4
+    /// interactives with compact targets around their actually posed models.
+    /// The bounds are renderer-derived content and deliberately never enter a
+    /// save; hosts install them whenever they assemble a resident level.
+    pub fn configure_interactive_visual_bounds(
+        &mut self,
+        bounds: Vec<Vec<Option<stalker_scene::Bounds>>>,
+    ) {
+        let Some(map) = self.level.as_ref().map(|level| Arc::clone(level.map())) else {
+            return;
+        };
+        if let Some(gameplay) = self.gameplay.as_mut() {
+            gameplay.configure_interactive_visual_bounds(&map, bounds);
+        }
     }
 
     /// Re-seeds the one deterministic random stream (`new Random(seed)`
@@ -1122,6 +1192,7 @@ impl GameSession {
     fn advance_gameplay(&mut self, commands: Vec<InputCommand>) -> Result<(), EngineError> {
         let mut input = FrameInput::default();
         let mut pause = None;
+        let mut aim_edges = Vec::new();
         let (now_milliseconds, elapsed_milliseconds) = {
             let clock = self.world.resource::<ClockState>();
             (clock.now_milliseconds, clock.elapsed_milliseconds)
@@ -1139,7 +1210,7 @@ impl GameSession {
                     input.aim_pitch_delta += pitch_delta;
                 }
                 InputCommand::AimKey { key, pressed } => {
-                    self.key_aim.edge(key, pressed, now_milliseconds)
+                    aim_edges.push((key, pressed));
                 }
                 InputCommand::Fire | InputCommand::Activate => input.fire = true,
                 InputCommand::Reload => input.reload = true,
@@ -1167,14 +1238,28 @@ impl GameSession {
         }
         let paused = self.world.resource::<CampaignState>().paused;
 
-        // The recovered paint frames this host frame covered. The carry
-        // advances either way so the cadence stays anchored to the clock
-        // rather than to whichever frames happened to be unpaused, exactly
-        // as the original keeps painting while `simulationPaused` makes
-        // `handleGameplayInput` return before the aim arm.
-        let (key_yaw, key_pitch) = self
-            .key_aim
-            .take_paint_frames(now_milliseconds, elapsed_milliseconds);
+        // In the modern continuous policy an edge is timestamped at this
+        // frame's end: integrate the preceding interval using the state that
+        // was actually held during it, then install the edge for the next
+        // interval. The recovered policy handles edges first because the
+        // original key flag is already visible to that paint's whole step.
+        if !self.continuous_key_aim {
+            for &(key, pressed) in &aim_edges {
+                self.key_aim.edge(key, pressed, now_milliseconds);
+            }
+        }
+        let (key_yaw, key_pitch) = if self.continuous_key_aim {
+            self.key_aim
+                .take_continuous(now_milliseconds, elapsed_milliseconds)
+        } else {
+            self.key_aim
+                .take_paint_frames(now_milliseconds, elapsed_milliseconds)
+        };
+        if self.continuous_key_aim {
+            for (key, pressed) in aim_edges {
+                self.key_aim.edge(key, pressed, now_milliseconds);
+            }
+        }
         if !paused {
             input.aim_yaw_delta += key_yaw;
             input.aim_pitch_delta += key_pitch;

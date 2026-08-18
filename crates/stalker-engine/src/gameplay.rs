@@ -31,7 +31,7 @@ use crate::items::{
 use crate::random::JavaRandom;
 use crate::{DialogueContext, GameEvent, HostCommand};
 use serde::{Deserialize, Serialize};
-use stalker_scene::{LevelMap, LevelMapSection};
+use stalker_scene::{Bounds, LevelMap, LevelMapSection};
 use std::collections::BTreeMap;
 
 /// `World.enemyMovementCycleMillis` outside the ending cutscene.
@@ -359,6 +359,10 @@ pub struct ConnectionState {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct InteractiveState {
     pub yaw_degrees: Vec<f32>,
+    /// Half-width of the yaw target. The recovered fallback is five degrees;
+    /// model-backed character targets derive this from their posed geometry.
+    #[serde(skip)]
+    pub yaw_half_width_degrees: Vec<f32>,
     pub min_pitch_degrees: Vec<f32>,
     pub max_pitch_degrees: Vec<f32>,
     pub inside_aim: Vec<bool>,
@@ -468,6 +472,10 @@ pub struct GameplayState {
     pub enemies: EncounterState,
     pub connections: ConnectionState,
     pub interactives: InteractiveState,
+    /// Posed character bounds supplied by the shared presentation assembly.
+    /// Derived content, not campaign state; saves never persist it.
+    #[serde(skip)]
+    pub interactive_visual_bounds: Vec<Vec<Option<Bounds>>>,
     pub transition: TransitionState,
     /// Mutable dialogue-trigger codes per section; consumed codes become 0,
     /// exactly as `setDialogueTriggerCode` writes into the level table.
@@ -786,6 +794,13 @@ impl GameplayState {
     /// and index out of bounds on the next frame.
     pub fn migrate_restored(&mut self) {
         self.enemies.resize_scene_arrays();
+        let count = self
+            .interactive_trigger_codes
+            .get(self.current_section)
+            .map_or(0, Vec::len)
+            .max(10);
+        self.interactives.yaw_half_width_degrees = vec![5.0; count];
+        self.interactive_visual_bounds.clear();
     }
 
     /// `resetForNewGame` + `loadLocation`'s level-scoped state, then the
@@ -850,6 +865,7 @@ impl GameplayState {
             enemies: EncounterState::empty(),
             connections: ConnectionState::default(),
             interactives: InteractiveState::default(),
+            interactive_visual_bounds: Vec::new(),
             transition: TransitionState::default(),
             interactive_trigger_codes: map
                 .sections
@@ -2277,8 +2293,14 @@ impl GameplayState {
         let count = self.interactive_trigger_codes[self.current_section].len();
         for index in 0..count {
             let yaw = self.interactives.yaw_degrees[index];
-            self.interactives.inside_aim[index] = !(self.aim.yaw_degrees <= yaw - 5.0
-                || self.aim.yaw_degrees >= yaw + 5.0
+            let half_width = self
+                .interactives
+                .yaw_half_width_degrees
+                .get(index)
+                .copied()
+                .unwrap_or(5.0);
+            self.interactives.inside_aim[index] = !(self.aim.yaw_degrees <= yaw - half_width
+                || self.aim.yaw_degrees >= yaw + half_width
                 || self.aim.pitch_degrees < self.interactives.min_pitch_degrees[index]
                 || self.aim.pitch_degrees > self.interactives.max_pitch_degrees[index]);
         }
@@ -2788,6 +2810,7 @@ impl GameplayState {
         let interactive_count = self.interactive_trigger_codes[section_index].len();
         self.interactives.inside_aim = vec![false; interactive_count.max(10)];
         self.interactives.yaw_degrees = vec![0.0; interactive_count.max(10)];
+        self.interactives.yaw_half_width_degrees = vec![5.0; interactive_count.max(10)];
         self.interactives.min_pitch_degrees = vec![0.0; interactive_count.max(10)];
         self.interactives.max_pitch_degrees = vec![0.0; interactive_count.max(10)];
 
@@ -3131,6 +3154,7 @@ impl GameplayState {
                     .collect()
             })
             .collect();
+        self.interactive_visual_bounds.clear();
         self.clear_reward_items = map
             .sections
             .iter()
@@ -3261,6 +3285,7 @@ impl GameplayState {
             },
             connections: ConnectionState::default(),
             interactives: InteractiveState::default(),
+            interactive_visual_bounds: Vec::new(),
             transition: TransitionState::default(),
             interactive_trigger_codes: vec![Vec::new(); map.sections.len()],
             clear_reward_items: vec![Vec::new(); map.sections.len()],
@@ -3306,6 +3331,18 @@ impl GameplayState {
     // ------------------------------------------------------------------
     // Aim geometry: closed-form equivalents of the recovered trigonometry.
     // ------------------------------------------------------------------
+
+    /// Installs target bounds derived from the shared renderer's posed
+    /// character geometry. Ordinary interactives and hosts without assembled
+    /// geometry retain the recovered placement-point target.
+    pub(crate) fn configure_interactive_visual_bounds(
+        &mut self,
+        map: &LevelMap,
+        bounds: Vec<Vec<Option<Bounds>>>,
+    ) {
+        self.interactive_visual_bounds = bounds;
+        self.compute_interactive_aim_bounds(map);
+    }
 
     /// `configureCameraAndAimBounds(byte, byte)`'s data half.
     fn configure_camera_and_aim_bounds(&mut self, map: &LevelMap) {
@@ -3455,6 +3492,7 @@ impl GameplayState {
                 ],
             );
             self.interactives.yaw_degrees[index] = yaw * sign as f32;
+            self.interactives.yaw_half_width_degrees[index] = 5.0;
             let (max_pitch, min_pitch) = pitch_window(
                 camera,
                 eye_height,
@@ -3464,7 +3502,70 @@ impl GameplayState {
             );
             self.interactives.max_pitch_degrees[index] = max_pitch;
             self.interactives.min_pitch_degrees[index] = min_pitch;
+
+            let Some(bounds) = self
+                .interactive_visual_bounds
+                .get(self.current_section)
+                .and_then(|section| section.get(index))
+                .copied()
+                .flatten()
+            else {
+                continue;
+            };
+            self.apply_interactive_visual_bounds(index, anchor, bounds);
         }
+    }
+
+    /// Projects an expanded posed-model AABB into the same yaw/pitch space as
+    /// the recovered aim cursor. Ten percent per edge is enough forgiveness
+    /// for low-resolution pointing without turning a lying body into a large
+    /// invisible upright target again.
+    fn apply_interactive_visual_bounds(&mut self, index: usize, anchor: [f32; 3], bounds: Bounds) {
+        let mut minimum = bounds.minimum;
+        let mut maximum = bounds.maximum;
+        for axis in 0..3 {
+            let margin = (maximum[axis] - minimum[axis]).max(0.0) * 0.1;
+            minimum[axis] -= margin;
+            maximum[axis] += margin;
+        }
+
+        let camera = self.camera_position;
+        let mut min_yaw = f32::INFINITY;
+        let mut max_yaw = f32::NEG_INFINITY;
+        let mut min_pitch = f32::INFINITY;
+        let mut max_pitch = f32::NEG_INFINITY;
+        for x in [minimum[0], maximum[0]] {
+            for y in [minimum[1], maximum[1]] {
+                for z in [minimum[2], maximum[2]] {
+                    let yaw =
+                        angle_between_2d_rays(camera[0], camera[2], x, z, anchor[0], anchor[2])
+                            * orientation_sign(
+                                [anchor[0] - camera[0], anchor[2] - camera[2]],
+                                [x - camera[0], z - camera[2]],
+                            ) as f32;
+                    let horizontal = ((x - camera[0]).powi(2) + (z - camera[2]).powi(2)).sqrt();
+                    let pitch = (y - camera[1]).atan2(horizontal).to_degrees();
+                    min_yaw = min_yaw.min(yaw);
+                    max_yaw = max_yaw.max(yaw);
+                    min_pitch = min_pitch.min(pitch);
+                    max_pitch = max_pitch.max(pitch);
+                }
+            }
+        }
+        let yaw_span = max_yaw - min_yaw;
+        if !min_yaw.is_finite()
+            || !max_yaw.is_finite()
+            || !min_pitch.is_finite()
+            || !max_pitch.is_finite()
+            || yaw_span <= 0.0
+            || yaw_span >= 180.0
+        {
+            return;
+        }
+        self.interactives.yaw_degrees[index] = (min_yaw + max_yaw) * 0.5;
+        self.interactives.yaw_half_width_degrees[index] = yaw_span * 0.5;
+        self.interactives.min_pitch_degrees[index] = min_pitch;
+        self.interactives.max_pitch_degrees[index] = max_pitch;
     }
 
     // ------------------------------------------------------------------
@@ -4916,6 +5017,49 @@ mod tests {
                 state: Some(code),
             });
         map
+    }
+
+    #[test]
+    fn posed_character_bounds_replace_the_upright_placement_target() {
+        let map = map_with_interactive(101);
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            crate::CharacterRig::default(),
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        assert_eq!(state.interactives.yaw_degrees[0], 0.0);
+        assert_eq!(state.interactives.yaw_half_width_degrees[0], 5.0);
+
+        state.configure_interactive_visual_bounds(
+            &map,
+            vec![vec![Some(Bounds {
+                minimum: [2.0, 0.0, -0.5],
+                maximum: [2.5, 0.5, 0.5],
+                center: [2.25, 0.25, 0.0],
+                radius: 1.0,
+            })]],
+        );
+        let visual_yaw = state.interactives.yaw_degrees[0];
+        assert!(visual_yaw.abs() > 15.0, "target follows the offset model");
+        assert!(state.interactives.yaw_half_width_degrees[0] < 10.0);
+        assert!(state.interactives.max_pitch_degrees[0] < -5.0);
+
+        state.aim.yaw_degrees = visual_yaw;
+        state.aim.pitch_degrees = (state.interactives.min_pitch_degrees[0]
+            + state.interactives.max_pitch_degrees[0])
+            * 0.5;
+        state.update_nearby_interactives(&map);
+        assert!(state.interactives.inside_aim[0]);
+        state.aim.yaw_degrees = 0.0;
+        state.update_nearby_interactives(&map);
+        assert!(!state.interactives.inside_aim[0]);
     }
 
     /// Trigger code 1 opens the basic six-line merchant; under recovered

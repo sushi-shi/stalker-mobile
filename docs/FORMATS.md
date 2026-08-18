@@ -524,12 +524,13 @@ their readings, and the Russian and English builds ship a byte-identical atlas
 because the Cyrillic letters reuse the Latin-shaped cells.
 
 Runtime-authored chrome text lives in each language's `language.toml`, beside
-the pack provenance rather than in host code. `[settings]` owns the three
-settings-row labels; `[help]` owns semantic descriptions for the shared PC
-binding rows. Help keys themselves remain one language-independent binding
-table and are drawn with face 0, while descriptions are encoded through the
-active language's page and drawn with face 1. Generated faces include both
-manifest sections in their character set as well as the legacy catalog.
+the pack provenance rather than in host code. `[settings]` owns the visible
+Sound and Language labels plus the dormant Vibra label retained for possible
+touch controls; `[help]` owns semantic descriptions for the shared PC binding
+rows. Help keys themselves remain one language-independent binding table and
+are drawn with face 0, while descriptions are encoded through the active
+language's page and drawn with face 1. Generated faces include both manifest
+sections in their character set as well as the legacy catalog.
 
 No recovered atlas can spell Belarusian, Ukrainian or Polish. Rather than patch
 cells onto a recovered face, the project cuts a **complete face per language**

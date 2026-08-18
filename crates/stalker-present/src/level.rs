@@ -21,7 +21,7 @@ use stalker_scene::compose::{
     LevelCharacterComponent, LevelPartitions, LevelPlacementEnemy, LevelPlacementInstance,
     LevelPlacementManifest, LevelPlacementResource, LevelPlacementSection, LevelPlacementViewpoint,
 };
-use stalker_scene::{Bounds, LevelRuntimeProfile};
+use stalker_scene::{Bounds, LevelInstanceKind, LevelRuntimeProfile};
 
 use crate::camera::{profile_up_axis, Camera};
 
@@ -462,6 +462,8 @@ pub fn world_render_bundle(
                         Vec::new()
                     };
                     Ok(LevelPlacementInstance {
+                        interactive_index: (instance.kind == LevelInstanceKind::Interactive)
+                            .then_some(instance.kind_index),
                         object_type: instance.object_type,
                         render_mode: instance.render_mode,
                         flags: instance.flags,

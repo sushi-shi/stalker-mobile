@@ -57,6 +57,12 @@ pub struct LevelPlacementViewpoint {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LevelPlacementInstance {
+    /// Index in the owning section's interactive-record array. Only type-4
+    /// character placements consume it today; retaining the recovered owner
+    /// lets gameplay target the exact posed geometry instead of guessing from
+    /// the placement origin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interactive_index: Option<usize>,
     pub object_type: i8,
     pub render_mode: i8,
     pub flags: i8,
@@ -325,12 +331,74 @@ pub struct AssembledLevelScene<T> {
     /// `None` for everything else. A live game drives per-enemy visibility
     /// and positions through this map; the archival museum ignores it.
     pub enemy_primitives: Vec<Option<usize>>,
-    /// Per-primitive character identity: `true` when the primitive was
-    /// composed from a type-4 interactive record's character components,
-    /// which the recovered runtime poses at a fixed animation frame rather
-    /// than looping.
+    /// Per-primitive character identity. The recovered runtime poses these at
+    /// a fixed animation frame rather than looping.
     pub character_primitives: Vec<bool>,
+    /// The owning interactive-record index for character primitives when the
+    /// manifest came from a semantic live level. Archival manifests predating
+    /// this metadata retain their character identity and carry `None` here.
+    pub interactive_character_primitives: Vec<Option<usize>>,
     pub partitions: LevelPartitions,
+}
+
+impl<T> AssembledLevelScene<T> {
+    /// Bounds of each type-4 interactive's actually drawn, fixed-pose
+    /// character geometry, indexed as `[section][interactive]`.
+    ///
+    /// These vertices have already been deformed at the record's animation
+    /// frame and placed in world space. Consequently a lying body produces a
+    /// lying target around the visible model instead of the recovered upright
+    /// box around its placement origin.
+    pub fn interactive_character_bounds(&self) -> Vec<Vec<Option<Bounds>>> {
+        let section_count = self
+            .partitions
+            .sections
+            .iter()
+            .map(|section| section.index + 1)
+            .max()
+            .unwrap_or(0);
+        let mut result = vec![Vec::new(); section_count];
+        for section in &self.partitions.sections {
+            for primitive_index in section.primitive_range.clone() {
+                let Some(interactive_index) = self
+                    .interactive_character_primitives
+                    .get(primitive_index)
+                    .copied()
+                    .flatten()
+                else {
+                    continue;
+                };
+                let Some(primitive) = self.scene.primitives.get(primitive_index) else {
+                    continue;
+                };
+                let section_bounds = &mut result[section.index];
+                if section_bounds.len() <= interactive_index {
+                    section_bounds.resize(interactive_index + 1, None);
+                }
+                for vertex in &primitive.vertices {
+                    let bounds = section_bounds[interactive_index].get_or_insert(Bounds {
+                        minimum: vertex.position,
+                        maximum: vertex.position,
+                        center: vertex.position,
+                        radius: 0.0,
+                    });
+                    for axis in 0..3 {
+                        bounds.minimum[axis] = bounds.minimum[axis].min(vertex.position[axis]);
+                        bounds.maximum[axis] = bounds.maximum[axis].max(vertex.position[axis]);
+                    }
+                }
+            }
+            for bounds in result[section.index].iter_mut().flatten() {
+                bounds.center =
+                    std::array::from_fn(|axis| (bounds.minimum[axis] + bounds.maximum[axis]) * 0.5);
+                bounds.radius = (0..3)
+                    .map(|axis| (bounds.maximum[axis] - bounds.center[axis]).powi(2))
+                    .sum::<f32>()
+                    .sqrt();
+            }
+        }
+        result
+    }
 }
 
 /// What placed a scene seed: an ordinary instance, a type-4 character
@@ -339,7 +407,7 @@ pub struct AssembledLevelScene<T> {
 enum SeedOrigin {
     #[default]
     Instance,
-    Character,
+    Character(Option<usize>),
     Enemy(usize),
 }
 
@@ -436,6 +504,7 @@ pub type AssembledLevelSection<T> = (
     Vec<bool>,
     Vec<Option<usize>>,
     Vec<bool>,
+    Vec<Option<usize>>,
 );
 
 /// Builds one archival room from an exact build-bound placement manifest. It
@@ -478,7 +547,7 @@ pub fn assemble_level_section<T: Clone>(
                         source_user_ids: &component.source_user_ids,
                         texture_override_user_ids: &component.texture_override_user_ids,
                         animation_time_ms: component.animation_time_ms,
-                        origin: SeedOrigin::Character,
+                        origin: SeedOrigin::Character(instance.interactive_index),
                     },
                 );
             }
@@ -550,6 +619,7 @@ pub fn assemble_level_section<T: Clone>(
     let mut sky_primitives = Vec::with_capacity(scene.primitives.len());
     let mut enemy_primitives = Vec::with_capacity(scene.primitives.len());
     let mut character_primitives = Vec::with_capacity(scene.primitives.len());
+    let mut interactive_character_primitives = Vec::with_capacity(scene.primitives.len());
     for seed in &scene_seeds {
         for (source_primitive_index, primitive) in seed.scene.primitives.iter().enumerate() {
             if !seed.includes(primitive)
@@ -574,7 +644,11 @@ pub fn assemble_level_section<T: Clone>(
                 SeedOrigin::Enemy(enemy_index) => Some(enemy_index),
                 _ => None,
             });
-            character_primitives.push(seed.origin == SeedOrigin::Character);
+            character_primitives.push(matches!(seed.origin, SeedOrigin::Character(_)));
+            interactive_character_primitives.push(match seed.origin {
+                SeedOrigin::Character(interactive_index) => interactive_index,
+                _ => None,
+            });
         }
         if let Some(duration) = seed.scene.animation_duration_ms {
             scene.animation_duration_ms = Some(
@@ -747,6 +821,7 @@ pub fn assemble_level_section<T: Clone>(
     sky_primitives.resize(scene.primitives.len(), false);
     enemy_primitives.resize(scene.primitives.len(), None);
     character_primitives.resize(scene.primitives.len(), false);
+    interactive_character_primitives.resize(scene.primitives.len(), None);
     Ok((
         scene,
         texture_images,
@@ -754,6 +829,7 @@ pub fn assemble_level_section<T: Clone>(
         sky_primitives,
         enemy_primitives,
         character_primitives,
+        interactive_character_primitives,
     ))
 }
 
@@ -822,6 +898,7 @@ pub fn assemble_level_builds<T: Clone>(
     let mut sky_primitives = Vec::new();
     let mut enemy_primitives = Vec::new();
     let mut character_primitives = Vec::new();
+    let mut interactive_character_primitives = Vec::new();
     let mut sections = Vec::new();
     let mut build_partitions = Vec::with_capacity(builds.len());
     for (id, manifest) in builds {
@@ -837,6 +914,7 @@ pub fn assemble_level_builds<T: Clone>(
             &mut sky_primitives,
             &mut enemy_primitives,
             &mut character_primitives,
+            &mut interactive_character_primitives,
             &mut sections,
         )?;
         build_partitions.push(LevelBuildPartition {
@@ -855,6 +933,7 @@ pub fn assemble_level_builds<T: Clone>(
         sky_primitives,
         enemy_primitives,
         character_primitives,
+        interactive_character_primitives,
         partitions: LevelPartitions {
             sections,
             builds: build_partitions,
@@ -873,6 +952,7 @@ fn append_level_build<T: Clone>(
     sky_primitives: &mut Vec<bool>,
     enemy_primitives: &mut Vec<Option<usize>>,
     character_primitives: &mut Vec<bool>,
+    interactive_character_primitives: &mut Vec<Option<usize>>,
     sections: &mut Vec<LevelSectionPartition>,
 ) -> Result<(), SceneError> {
     if let Some(section_index) = manifest.initial_section_index {
@@ -903,6 +983,7 @@ fn append_level_build<T: Clone>(
             section_sky_primitives,
             section_enemy_primitives,
             section_character_primitives,
+            section_interactive_character_primitives,
         ) = assemble_level_section(manifest, manifest_section.index, assets, sprite_textures)?;
         if section.skeleton.is_some() {
             return Err(SceneError(
@@ -940,6 +1021,7 @@ fn append_level_build<T: Clone>(
         sky_primitives.extend(section_sky_primitives);
         enemy_primitives.extend(section_enemy_primitives);
         character_primitives.extend(section_character_primitives);
+        interactive_character_primitives.extend(section_interactive_character_primitives);
         sections.push(LevelSectionPartition {
             index: manifest_section.index,
             primitive_range: primitive_start..combined.primitives.len(),
@@ -1061,6 +1143,7 @@ mod tests {
 
     fn instance(model: &str, texture: &str) -> LevelPlacementInstance {
         LevelPlacementInstance {
+            interactive_index: None,
             object_type: 3,
             render_mode: 0,
             flags: 0,
@@ -1325,6 +1408,7 @@ mod tests {
         }
         let mut character = instance("pers.m3g", "");
         character.object_type = 4;
+        character.interactive_index = Some(0);
         character.character_components = vec![LevelCharacterComponent {
             model: resource("pers.m3g"),
             texture_override: None,
@@ -1364,6 +1448,15 @@ mod tests {
         assert_eq!(assembled.scene.primitives.len(), 3);
         assert_eq!(assembled.enemy_primitives, vec![None, None, Some(0)]);
         assert_eq!(assembled.character_primitives, vec![false, true, false]);
+        assert_eq!(
+            assembled.interactive_character_primitives,
+            vec![None, Some(0), None]
+        );
+        let bounds = assembled.interactive_character_bounds();
+        assert_eq!(bounds.len(), 1);
+        let character_bounds = bounds[0][0].expect("the character owns visual bounds");
+        assert_eq!(character_bounds.minimum, [0.0, 0.0, 0.0]);
+        assert_eq!(character_bounds.maximum, [1.0, 1.0, 0.0]);
         // The archival museum path is untouched: the tags ride beside the
         // existing maps without changing them.
         assert_eq!(assembled.sky_primitives, vec![false, false, false]);
@@ -1514,6 +1607,7 @@ mod tests {
             },
         );
         let light_instance = |user_id: i8| LevelPlacementInstance {
+            interactive_index: None,
             object_type: 2,
             flags: user_id,
             texture: resource(""),

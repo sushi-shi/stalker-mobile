@@ -125,7 +125,15 @@ fn l0_new_game_baseline_and_deterministic_frames() {
 /// down, so the recovered hold timer starts at the same instant on every
 /// cadence the caller then steps at.
 fn holding_from_zero(content: &Arc<ContentDatabase>, key: AimKey) -> GameSession {
-    let mut game = GameSession::new(Arc::clone(content), GameConfig::default()).unwrap();
+    holding_from_zero_with(content, key, GameConfig::default())
+}
+
+fn holding_from_zero_with(
+    content: &Arc<ContentDatabase>,
+    key: AimKey,
+    config: GameConfig,
+) -> GameSession {
+    let mut game = GameSession::new(Arc::clone(content), config).unwrap();
     game.load_level(&LevelId::new("levels/l0").unwrap())
         .unwrap();
     game.advance(
@@ -144,17 +152,13 @@ fn holding_from_zero(content: &Arc<ContentDatabase>, key: AimKey) -> GameSession
     game
 }
 
-/// The aim rate belongs to the recovered clock, not to the host's frame
-/// rate.
+/// Modern keyboard aim is continuous and belongs to elapsed time, not the
+/// host's frame count.
 ///
-/// The original steps 2 degrees (8 past the 200 ms hold) once per *painted
-/// device frame*, so the same hold has to produce the same rotation whether
-/// the host paints at 4 frames a second or 140. A 400 ms hold covers four
-/// recovered paint frames: one before the acceleration threshold and three
-/// after, which is `2 + 8 + 8 + 8 = 26` degrees. The exact expected total is
-/// what keeps this honest — a run that silently clamped against the
-/// viewpoint's yaw window, or that dropped every step, would agree with
-/// itself across cadences and still be wrong.
+/// Two hundred milliseconds at the calibrated 40 degrees/second followed by
+/// two hundred at 80 degrees/second is 24 degrees. Every host cadence must produce that same
+/// total, while a 60 Hz frame must observe a partial degree rather than wait
+/// for a recovered 100 ms step.
 #[test]
 fn the_key_aim_rate_follows_the_recovered_clock_not_the_host_frame_rate() {
     let Some(content) = content() else {
@@ -162,7 +166,7 @@ fn the_key_aim_rate_follows_the_recovered_clock_not_the_host_frame_rate() {
         return;
     };
     const HOLD_MILLIS: u64 = 400;
-    const EXPECTED_YAW_DEGREES: f32 = 2.0 + 8.0 + 8.0 + 8.0;
+    const EXPECTED_YAW_DEGREES: f32 = 24.0;
     // 143 Hz, 60 Hz, 30 Hz, the recovered 10 Hz, and a 4 Hz crawl.
     const CADENCES_MILLIS: [u64; 5] = [7, 16, 33, 100, 250];
 
@@ -178,12 +182,19 @@ fn the_key_aim_rate_follows_the_recovered_clock_not_the_host_frame_rate() {
     }
 
     for (cadence, yaw) in &measured {
-        assert_eq!(
-            *yaw, EXPECTED_YAW_DEGREES,
-            "a {HOLD_MILLIS} ms hold stepped {yaw} degrees at a {cadence} ms host frame, \
-             not the recovered {EXPECTED_YAW_DEGREES}; measured {measured:?}"
+        assert!(
+            (*yaw - EXPECTED_YAW_DEGREES).abs() < 0.0001,
+            "a {HOLD_MILLIS} ms hold turned {yaw} degrees at a {cadence} ms host frame, \
+             not the continuous {EXPECTED_YAW_DEGREES}; measured {measured:?}"
         );
     }
+
+    let mut smooth = holding_from_zero(&content, AimKey::Left);
+    smooth.advance(16, Vec::new()).unwrap();
+    let first = smooth.gameplay().unwrap().aim.yaw_degrees;
+    smooth.advance(32, Vec::new()).unwrap();
+    let second = smooth.gameplay().unwrap().aim.yaw_degrees;
+    assert!(first > 0.0 && second > first && second < 2.0);
 
     // Releasing stops the steps, and a fresh press restarts the recovered
     // hold timer rather than staying accelerated.
@@ -200,7 +211,7 @@ fn the_key_aim_rate_follows_the_recovered_clock_not_the_host_frame_rate() {
     )
     .unwrap();
     let released = game.gameplay().unwrap().aim.yaw_degrees;
-    assert_eq!(released, EXPECTED_YAW_DEGREES);
+    assert!((released - EXPECTED_YAW_DEGREES).abs() < 0.0001);
     for frame in 1..=4u64 {
         game.advance(HOLD_MILLIS + frame * 100, Vec::new()).unwrap();
     }
@@ -209,4 +220,21 @@ fn the_key_aim_rate_follows_the_recovered_clock_not_the_host_frame_rate() {
         released,
         "a released key must not keep turning"
     );
+}
+
+#[test]
+fn clearing_continuous_key_aim_restores_recovered_steps() {
+    let Some(content) = content() else {
+        eprintln!("corpus absent; skipping the recovered aim gate");
+        return;
+    };
+    let config = GameConfig {
+        continuous_key_aim: false,
+        ..GameConfig::default()
+    };
+    let mut game = holding_from_zero_with(&content, AimKey::Left, config);
+    for frame in 1..=4u64 {
+        game.advance(frame * 100, Vec::new()).unwrap();
+    }
+    assert_eq!(game.gameplay().unwrap().aim.yaw_degrees, 26.0);
 }
