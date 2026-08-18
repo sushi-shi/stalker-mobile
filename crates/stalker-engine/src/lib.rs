@@ -109,6 +109,10 @@ pub enum InputCommand {
     DialogueChoice {
         index: usize,
     },
+    /// Closes a mounted dialogue without advancing its recovered graph.
+    /// Presentation-owned optional conversations use this after their final
+    /// line so the underlying campaign phase and rewards remain untouched.
+    DismissDialogue,
     Pause {
         paused: bool,
     },
@@ -1206,6 +1210,7 @@ impl GameSession {
     fn advance_gameplay(&mut self, commands: Vec<InputCommand>) -> Result<(), EngineError> {
         let mut input = FrameInput::default();
         let mut pause = None;
+        let mut dismiss_dialogue = false;
         let mut aim_edges = Vec::new();
         let (now_milliseconds, elapsed_milliseconds) = {
             let clock = self.world.resource::<ClockState>();
@@ -1230,6 +1235,7 @@ impl GameSession {
                 InputCommand::Reload => input.reload = true,
                 InputCommand::UseFirstAid => input.use_first_aid = true,
                 InputCommand::DialogueChoice { index } => input.dialogue_choice = Some(index),
+                InputCommand::DismissDialogue => dismiss_dialogue = true,
                 InputCommand::Pause { paused } => pause = Some(paused),
                 InputCommand::OpenMap => input.open_map = true,
                 InputCommand::MapNext => input.map_next = true,
@@ -1283,7 +1289,14 @@ impl GameSession {
 
         // Dialogue-mode input is a session concern: the dialogue machine and
         // its campaign context live here.
-        if let Some(index) = input.dialogue_choice {
+        if dismiss_dialogue && !paused {
+            self.dialogue = None;
+            if let Some(gameplay) = self.gameplay.as_mut() {
+                if gameplay.mode == PlayMode::Dialogue {
+                    gameplay.mode = PlayMode::Playing;
+                }
+            }
+        } else if let Some(index) = input.dialogue_choice {
             let in_dialogue = self
                 .gameplay
                 .as_ref()
@@ -1693,6 +1706,7 @@ impl GameSession {
                 | InputCommand::ShopBrowsePrevious
                 | InputCommand::ShopConfirm
                 | InputCommand::ShopClose
+                | InputCommand::DismissDialogue
                 | InputCommand::DismissNarrative
                 | InputCommand::EnterCurrentConnection => {}
                 InputCommand::DialogueChoice { index } => dialogue_choice = Some(index),

@@ -696,9 +696,10 @@ impl ModernGame {
             ..
         } = &mut *chrome;
         let save_available = save_slot.is_some();
-        let actions = flow.handle_input_with_save(
+        let actions = flow.handle_input_with_easter(
             input,
             save_available,
+            letov_easter_egg,
             Some(&snapshot),
             Some(pack),
             &mut hud.dialogue,

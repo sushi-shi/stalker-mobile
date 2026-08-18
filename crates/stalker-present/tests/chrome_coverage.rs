@@ -81,6 +81,7 @@ fn command_name(command: &InputCommand) -> &'static str {
         InputCommand::Reload => "reload",
         InputCommand::UseFirstAid => "use-first-aid",
         InputCommand::DialogueChoice { .. } => "dialogue-choice",
+        InputCommand::DismissDialogue => "dismiss-dialogue",
         InputCommand::Pause { .. } => "pause",
         InputCommand::OpenMap => "open-map",
         InputCommand::MapNext => "map-next",

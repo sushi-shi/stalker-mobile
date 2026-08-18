@@ -631,9 +631,10 @@ impl NativePlay {
         // winit hands us key events straight from the OS batch and only
         // redraws once it drains, so the owed paint runs here instead.
         self.service_repaint(&snapshot, wall_now);
-        let actions = self.flow.handle_input_with_save(
+        let actions = self.flow.handle_input_with_easter(
             input,
             self.save_slot.is_some(),
+            self.audio.letov_easter_egg_active(),
             Some(&snapshot),
             Some(&self.pack),
             &mut self.hud.dialogue,

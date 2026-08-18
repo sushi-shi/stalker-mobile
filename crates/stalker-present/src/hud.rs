@@ -18,7 +18,7 @@
 //! and hides the weapon/reticle layer exactly as `Hud.render` gates it.
 
 use stalker_engine::locations::{location_name, MAP_LOCATION_ORDER};
-use stalker_engine::{GameEvent, GameSnapshot, GameplayState, PlayMode};
+use stalker_engine::{DialogueView, GameEvent, GameSnapshot, GameplayState, PlayMode};
 use stalker_scene::LevelMap;
 
 use crate::pack::ChromePack;
@@ -165,10 +165,50 @@ fn letov_camp_alias(current_location: i32, code: i16, active: bool) -> Option<&'
         return None;
     }
     match code {
-        7 => Some("Селиванов"),
+        7 => Some("Рябинов"),
         5 => Some("Махно"),
-        4 => Some("Рябинов"),
+        4 => Some("Селиванов"),
         6 => Some("Летов"),
+        _ => None,
+    }
+}
+
+const MAKHNO_LINES: [&str; 4] = [
+    "Мы вышли за рамки людских представлений",
+    "И даже представить себе не могли",
+    "Что выше всех горестей, бед и мучений",
+    "Мы будем под слоем промёрзшей земли",
+];
+
+const SELIVANOV_LINES: [&str; 8] = [
+    "lying home, flying home",
+    "To the land that you once have known",
+    "To the peace that once was true",
+    "For a little girl like you",
+    "Flying home, flying home",
+    "From the world that is made of stone",
+    "Till your heart is light and free",
+    "Like it once was meant to be",
+];
+
+/// The two quest-free first-camp speakers receive optional monologues after
+/// the hidden menu code. Their dialogue graphs remain mounted but unadvanced;
+/// presentation owns only the current lyric line.
+pub(crate) fn letov_monologue(
+    gameplay: &GameplayState,
+    view: &DialogueView,
+    active: bool,
+) -> Option<(i16, &'static [&'static str])> {
+    if !active || gameplay.current_location != 1 {
+        return None;
+    }
+    let code = view
+        .speech
+        .last()
+        .and_then(|speech| speaker_code(speech.speaker.as_str()))?;
+    match code {
+        5 => Some((code, &MAKHNO_LINES)),
+        4 => Some((code, &SELIVANOV_LINES)),
         _ => None,
     }
 }
@@ -283,6 +323,8 @@ pub struct DialogueChromeState {
     previous_selected: usize,
     radio_scroll_started_at: i64,
     radio_scroll_applied_ticks: i32,
+    easter_speaker: Option<i16>,
+    easter_line: usize,
 }
 
 impl DialogueChromeState {
@@ -293,6 +335,39 @@ impl DialogueChromeState {
             radio_scroll_started_at: wall_now,
             ..Self::default()
         };
+    }
+
+    fn begin_easter_monologue(&mut self, speaker: i16, wall_now: i64) {
+        if self.easter_speaker != Some(speaker) {
+            self.easter_speaker = Some(speaker);
+            self.easter_line = 0;
+            self.reset_title_scroll(wall_now);
+        }
+    }
+
+    fn reset_title_scroll(&mut self, wall_now: i64) {
+        self.title_scroll_started_at = wall_now;
+        self.title_scroll_offset = 0;
+        self.title_last_step_at = 0;
+        self.title_draw_y = 0;
+    }
+
+    /// Advances an easter monologue. `true` means the final line was already
+    /// showing and the mounted recovered dialogue should now be dismissed.
+    pub(crate) fn advance_easter_monologue(
+        &mut self,
+        speaker: i16,
+        line_count: usize,
+        wall_now: i64,
+    ) -> bool {
+        self.begin_easter_monologue(speaker, wall_now);
+        if self.easter_line + 1 >= line_count {
+            true
+        } else {
+            self.easter_line += 1;
+            self.reset_title_scroll(wall_now);
+            false
+        }
     }
 
     /// The original radio crawl is paint-counted against the game's 30 FPS
@@ -1098,6 +1173,38 @@ fn draw_world_map(
     );
 }
 
+fn wrap_runtime_line(pack: &ChromePack, text: &str, max_width: i32) -> Vec<Vec<i8>> {
+    let font = pack.baseline_font(0);
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        let candidate = if current.is_empty() {
+            word.to_owned()
+        } else {
+            format!("{current} {word}")
+        };
+        let Ok(candidate_glyphs) = pack.encode_baseline(&candidate) else {
+            continue;
+        };
+        if !current.is_empty()
+            && measure_glyphs_with_cell_spacing(font, &candidate_glyphs) > max_width
+        {
+            if let Ok(glyphs) = pack.encode_baseline(&current) {
+                lines.push(glyphs);
+            }
+            current = word.to_owned();
+        } else {
+            current = candidate;
+        }
+    }
+    if let Ok(glyphs) = pack.encode_baseline(&current) {
+        if !glyphs.is_empty() {
+            lines.push(glyphs);
+        }
+    }
+    lines
+}
+
 /// `drawDialogueScreen()` with `drawDialogueTitle()` and
 /// `drawDialogueOptions()`.
 fn draw_dialogue_screen(
@@ -1133,6 +1240,7 @@ fn draw_dialogue_screen(
 
     let is_radio = speaker_id == Some(text_id::RADIO_NAME);
     let font0 = pack.font(0);
+    let monologue = letov_monologue(gameplay, view, frame.letov_easter_egg);
 
     // drawDialogueTitle: the current node's speech line, wrapped at 150 and
     // auto-scrolled after four seconds when it overflows the 66-pixel band.
@@ -1141,12 +1249,27 @@ fn draw_dialogue_screen(
         .last()
         .and_then(|speech| key_slot(speech.text.as_str()))
     {
-        let lines = wrap_text(&pack.data.text, font0, title_slot, 150);
+        let runtime_lines = monologue.map(|(speaker, lines)| {
+            state
+                .dialogue
+                .begin_easter_monologue(speaker, frame.wall_now);
+            wrap_runtime_line(
+                pack,
+                lines[state.dialogue.easter_line.min(lines.len() - 1)],
+                150,
+            )
+        });
+        let ledger_lines = runtime_lines
+            .is_none()
+            .then(|| wrap_text(&pack.data.text, font0, title_slot, 150));
+        let line_count = runtime_lines
+            .as_ref()
+            .map_or_else(|| ledger_lines.as_ref().map_or(0, Vec::len), Vec::len);
         let line_height = font0.height();
         let band_lines = 66 / line_height.max(1);
-        let total_height = line_height * lines.len() as i32;
+        let total_height = line_height * line_count as i32;
         let dialogue = &mut state.dialogue;
-        if lines.len() as i32 > band_lines {
+        if line_count as i32 > band_lines {
             let elapsed = (frame.wall_now - dialogue.title_scroll_started_at) as i32;
             if elapsed >= 4_000 && elapsed - dialogue.title_last_step_at >= 200 {
                 dialogue.title_last_step_at = elapsed;
@@ -1165,18 +1288,35 @@ fn draw_dialogue_screen(
             dialogue.title_draw_y = 12 + line_height;
         }
         surface.set_clip(10, 12 + line_height, 150, 65);
-        draw_wrapped_text(
-            surface,
-            &pack.data.text,
-            font0,
-            title_slot,
-            10,
-            state.dialogue.title_draw_y,
-            0,
-            &lines,
-            0,
-            -1,
-        );
+        if let Some(lines) = runtime_lines {
+            for (index, glyphs) in lines.iter().enumerate() {
+                draw_glyph_run(
+                    surface,
+                    pack.baseline_font(0),
+                    glyphs,
+                    10,
+                    state.dialogue.title_draw_y + index as i32 * line_height,
+                    0,
+                );
+            }
+        } else if let Some(lines) = ledger_lines {
+            draw_wrapped_text(
+                surface,
+                &pack.data.text,
+                font0,
+                title_slot,
+                10,
+                state.dialogue.title_draw_y,
+                0,
+                &lines,
+                0,
+                -1,
+            );
+        }
+    }
+
+    if monologue.is_some() {
+        return;
     }
 
     // drawDialogueOptions.
@@ -1260,12 +1400,33 @@ mod tests {
 
     #[test]
     fn letov_aliases_cover_the_four_first_camp_speakers() {
-        assert_eq!(letov_camp_alias(1, 7, true), Some("Селиванов"));
+        assert_eq!(letov_camp_alias(1, 7, true), Some("Рябинов"));
         assert_eq!(letov_camp_alias(1, 5, true), Some("Махно"));
-        assert_eq!(letov_camp_alias(1, 4, true), Some("Рябинов"));
+        assert_eq!(letov_camp_alias(1, 4, true), Some("Селиванов"));
         assert_eq!(letov_camp_alias(1, 6, true), Some("Летов"));
         assert_eq!(letov_camp_alias(0, 7, true), None, "only the first camp");
         assert_eq!(letov_camp_alias(1, 7, false), None, "only after letov");
+    }
+
+    #[test]
+    fn easter_monologues_advance_one_line_then_dismiss() {
+        let mut state = DialogueChromeState::default();
+        for line in 1..MAKHNO_LINES.len() {
+            assert!(!state.advance_easter_monologue(5, MAKHNO_LINES.len(), line as i64));
+            assert_eq!(state.easter_line, line);
+        }
+        assert!(state.advance_easter_monologue(5, MAKHNO_LINES.len(), 10));
+
+        state.begin_easter_monologue(4, 11);
+        assert_eq!(state.easter_line, 0, "a different speaker starts over");
+        for line in 1..SELIVANOV_LINES.len() {
+            assert!(!state.advance_easter_monologue(
+                4,
+                SELIVANOV_LINES.len(),
+                11 + line as i64
+            ));
+        }
+        assert!(state.advance_easter_monologue(4, SELIVANOV_LINES.len(), 30));
     }
 
     #[test]

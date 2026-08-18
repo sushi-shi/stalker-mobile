@@ -1919,6 +1919,28 @@ impl PlayChrome {
         dialogue: &mut crate::hud::DialogueChromeState,
         wall_now: i64,
     ) -> Vec<ChromeAction> {
+        self.handle_input_with_easter(
+            input,
+            save_available,
+            false,
+            snapshot,
+            pack,
+            dialogue,
+            wall_now,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn handle_input_with_easter(
+        &mut self,
+        input: ChromeInput,
+        save_available: bool,
+        letov_easter_egg: bool,
+        snapshot: Option<&stalker_engine::GameSnapshot>,
+        pack: Option<&ChromePack>,
+        dialogue: &mut crate::hud::DialogueChromeState,
+        wall_now: i64,
+    ) -> Vec<ChromeAction> {
         let mode = snapshot
             .and_then(|snapshot| snapshot.gameplay.as_ref())
             .map(|gameplay| gameplay.mode);
@@ -2211,6 +2233,24 @@ impl PlayChrome {
             }
             ChromeScreen::Playing => match mode {
                 Some(PlayMode::Dialogue) => {
+                    let monologue = snapshot.and_then(|snapshot| {
+                        let gameplay = snapshot.gameplay.as_ref()?;
+                        let view = snapshot.active_dialogue.as_ref()?;
+                        hud::letov_monologue(gameplay, view, letov_easter_egg)
+                    });
+                    if let Some((speaker, lines)) = monologue {
+                        return match input {
+                            ChromeInput::Fire | ChromeInput::SoftRight => {
+                                if dialogue.advance_easter_monologue(speaker, lines.len(), wall_now)
+                                {
+                                    vec![ChromeAction::Engine(InputCommand::DismissDialogue)]
+                                } else {
+                                    Vec::new()
+                                }
+                            }
+                            _ => Vec::new(),
+                        };
+                    }
                     let choice_count = snapshot
                         .and_then(|snapshot| snapshot.active_dialogue.as_ref())
                         .map(|view| if view.finished { 0 } else { view.choices.len() })
