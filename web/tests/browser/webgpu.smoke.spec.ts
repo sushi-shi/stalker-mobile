@@ -657,7 +657,19 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   const heights = outerBoxes.map(([, height]) => height);
   expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(1);
   expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(1);
-  await expect(page.locator("[data-play-download]")).toBeDisabled();
+  const downloadControl = page.locator("[data-play-download]");
+  await expect(downloadControl).toBeDisabled();
+  const disabledStyle = await downloadControl.evaluate((button) => {
+    const style = getComputedStyle(button);
+    return { background: style.backgroundColor, color: style.color, cursor: style.cursor };
+  });
+  const enabledStyle = await page.locator("[data-play-upload]").evaluate((button) => {
+    const style = getComputedStyle(button);
+    return { background: style.backgroundColor, color: style.color };
+  });
+  expect(disabledStyle.cursor).toBe("not-allowed");
+  expect(disabledStyle.background).not.toBe(enabledStyle.background);
+  expect(disabledStyle.color).not.toBe(enabledStyle.color);
   await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
   await expect(page.locator("[data-play-renderer]")).toHaveText("webgpu");
 
@@ -937,7 +949,8 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   await pressKey(page, "ArrowDown");
   await pressKey(page, "ArrowDown");
   await pressKey(page, "Enter");
-  await expect(page.locator("[data-play-download]")).toBeEnabled();
+  await expect(downloadControl).toBeEnabled();
+  expect(await downloadControl.evaluate((button) => getComputedStyle(button).cursor)).toBe("pointer");
   const saved = await playGameplay(page);
   const savedAmmo = saved.gameplay.player.weapon_ammo_by_slot[0];
   await pressKey(page, "ArrowUp");

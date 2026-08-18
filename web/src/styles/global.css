@@ -14,6 +14,9 @@
   --accent-visited: #6b4ba1;
   --amber: #8a5a00;
   --danger: #b32424;
+  --control-disabled-bg: #eaecf0;
+  --control-disabled-ink: #72777d;
+  --control-disabled-line: #c8ccd1;
 }
 
 * { box-sizing: border-box; }
@@ -163,6 +166,9 @@ body.museum {
   --line-soft: #343833;
   --accent: #b7ca85;
   --accent-visited: #b7ca85;
+  --control-disabled-bg: #111311;
+  --control-disabled-ink: #737a70;
+  --control-disabled-line: #343833;
   background: #0d0f0d;
   color: var(--ink);
 }
@@ -173,6 +179,12 @@ body.museum {
 .museum .page { background: #0d0f0d; }
 .museum h1, .museum h2 { border-color: var(--line-soft); }
 .museum .button-link, .museum button, .museum select, .museum input { background: #171a17; color: var(--ink); border-color: var(--line); }
+button:disabled, button:disabled:hover {
+  background: var(--control-disabled-bg);
+  color: var(--control-disabled-ink);
+  border-color: var(--control-disabled-line);
+  cursor: not-allowed;
+}
 .museum .resource-grid { border-color: var(--line-soft); }
 .museum-index .resource-grid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: .75rem; border: 0; }
 .museum-index .resource-card { display: block; border: 1px solid var(--line-soft); background: #111311; content-visibility: visible; contain-intrinsic-size: none; }
