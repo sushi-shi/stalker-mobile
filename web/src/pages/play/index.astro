@@ -15,8 +15,12 @@ const base = import.meta.env.BASE_URL;
 
     <section class="play-start" aria-labelledby="play-start-title">
       <h2 id="play-start-title" class="visually-hidden">Start</h2>
-      <button type="button" data-play-fullscreen>Fullscreen</button>
-      <label class="button-file">Load save<input data-play-load type="file" accept="application/json,.json" /></label>
+      <div class="play-controls">
+        <button type="button" data-play-fullscreen>Fullscreen</button>
+        <button type="button" data-play-upload>Upload Save</button>
+        <input class="visually-hidden" data-play-load type="file" accept="application/json,.json" />
+        <button type="button" data-play-download disabled>Download Save</button>
+      </div>
       <output data-play-status>Ready.</output>
     </section>
 
@@ -32,12 +36,6 @@ const base = import.meta.env.BASE_URL;
           <dt>events</dt><dd data-play-events></dd>
           <dt>audio</dt><dd data-play-audio></dd>
         </dl>
-        <div class="play-actions">
-          <button type="button" data-play-save>Save</button>
-          <button type="button" data-play-restore disabled>Restore last save</button>
-          <button type="button" data-play-download disabled>Download save</button>
-        </div>
-        <output data-play-save-status></output>
       </div>
     </section>
   </div>
@@ -46,10 +44,19 @@ const base = import.meta.env.BASE_URL;
 <style>
   .play-start {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
+    flex-direction: column;
+    align-items: flex-start;
     gap: 1rem;
     margin-block: 1rem;
+  }
+  .play-controls {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.75rem;
+    width: min(100%, 32rem);
+  }
+  .play-controls button {
+    width: 100%;
   }
   .visually-hidden {
     position: absolute;
@@ -138,6 +145,7 @@ const base = import.meta.env.BASE_URL;
 
   const host = document.querySelector<HTMLElement>("[data-play]")!;
   const fullscreenButton = host.querySelector<HTMLButtonElement>("[data-play-fullscreen]")!;
+  const uploadButton = host.querySelector<HTMLButtonElement>("[data-play-upload]")!;
   const status = host.querySelector<HTMLOutputElement>("[data-play-status]")!;
   const loadInput = host.querySelector<HTMLInputElement>("[data-play-load]")!;
   const stage = host.querySelector<HTMLElement>("[data-play-stage]")!;
@@ -148,10 +156,7 @@ const base = import.meta.env.BASE_URL;
   const locationOutput = host.querySelector<HTMLElement>("[data-play-location]")!;
   const eventsOutput = host.querySelector<HTMLElement>("[data-play-events]")!;
   const audioOutput = host.querySelector<HTMLElement>("[data-play-audio]")!;
-  const saveButton = host.querySelector<HTMLButtonElement>("[data-play-save]")!;
-  const restoreButton = host.querySelector<HTMLButtonElement>("[data-play-restore]")!;
   const downloadButton = host.querySelector<HTMLButtonElement>("[data-play-download]")!;
-  const saveStatus = host.querySelector<HTMLOutputElement>("[data-play-save-status]")!;
 
   const testHooks = new URL(window.location.href).searchParams.get("test") === "1";
   let wasm: any;
@@ -200,11 +205,23 @@ const base = import.meta.env.BASE_URL;
   // the row returns on the next reload.
   const discardSave = async () => {
     lastSave = null;
-    restoreButton.disabled = true;
     downloadButton.disabled = true;
     const db = await openSaveDb();
     if (!db) return;
     db.transaction("saves", "readwrite").objectStore("saves").delete(SAVE_KEY);
+  };
+  const saveCurrentGame = async () => {
+    if (!game) return;
+    try {
+      const bytes = new Uint8Array(game.save_bytes());
+      lastSave = bytes;
+      downloadButton.disabled = false;
+      game.set_save_available(true);
+      await persistSave(bytes);
+      setStatus(`Saved ${bytes.length} bytes.`);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error), true);
+    }
   };
 
   // ------------------------------------------------------------------
@@ -297,19 +314,21 @@ const base = import.meta.env.BASE_URL;
         if (persisted && game) {
           try {
             game.restore_save_bytes(persisted);
-            saveStatus.value = "Restored the persisted save.";
+            lastSave = persisted;
+            downloadButton.disabled = false;
+            setStatus("Loaded the saved game.");
           } catch (error) {
-            saveStatus.value = error instanceof Error ? error.message : String(error);
+            setStatus(error instanceof Error ? error.message : String(error), true);
           }
         }
         break;
       }
       case "persist_save":
-        saveButton.click();
+        await saveCurrentGame();
         break;
       case "discard_save":
         await discardSave();
-        saveStatus.value = "The campaign ended; the saved profile was erased.";
+        setStatus("The campaign ended; the saved game was erased.");
         break;
       case "exit":
         if (viewer) viewer.stop();
@@ -492,7 +511,7 @@ const base = import.meta.env.BASE_URL;
       // The recovered ending erased the player profile this frame.
       if (game.take_discard_save()) {
         void discardSave();
-        saveStatus.value = "The campaign ended; the saved profile was erased.";
+        setStatus("The campaign ended; the saved game was erased.");
       }
       const hud: Hud = JSON.parse(game.hud_json());
       if (hud) {
@@ -680,7 +699,9 @@ const base = import.meta.env.BASE_URL;
       recentEvents = [];
       eventsOutput.textContent = "";
       game = new wasm.ModernGame(members!);
-      game.set_save_available(Boolean(lastSave ?? (await loadPersistedSave())));
+      lastSave ??= await loadPersistedSave();
+      downloadButton.disabled = !lastSave;
+      game.set_save_available(Boolean(lastSave));
       {
         const [sound, vibration, locale] = loadSettings();
         game.configure_settings(sound, vibration);
@@ -721,27 +742,7 @@ const base = import.meta.env.BASE_URL;
     }
   });
 
-  saveButton.addEventListener("click", () => {
-    if (!game) return;
-    try {
-      lastSave = new Uint8Array(game.save_bytes());
-      restoreButton.disabled = false;
-      downloadButton.disabled = false;
-      void persistSave(lastSave);
-      saveStatus.value = `Saved ${lastSave.length} bytes (engine SaveGame, persisted).`;
-    } catch (error) {
-      saveStatus.value = error instanceof Error ? error.message : String(error);
-    }
-  });
-  restoreButton.addEventListener("click", () => {
-    if (!game || !lastSave) return;
-    try {
-      game.restore_save_bytes(lastSave);
-      saveStatus.value = "Restored the in-memory save.";
-    } catch (error) {
-      saveStatus.value = error instanceof Error ? error.message : String(error);
-    }
-  });
+  uploadButton.addEventListener("click", () => loadInput.click());
   downloadButton.addEventListener("click", () => {
     if (!lastSave) return;
     const link = document.createElement("a");
@@ -762,11 +763,14 @@ const base = import.meta.env.BASE_URL;
       game.restore_save_bytes(bytes);
       game.chrome_skip_to_play();
       lastSave = bytes;
-      restoreButton.disabled = false;
       downloadButton.disabled = false;
-      saveStatus.value = "Restored the uploaded save.";
+      game.set_save_available(true);
+      await persistSave(bytes);
+      setStatus("Uploaded and loaded the saved game.");
     } catch (error) {
-      saveStatus.value = error instanceof Error ? error.message : String(error);
+      setStatus(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      loadInput.value = "";
     }
   });
 

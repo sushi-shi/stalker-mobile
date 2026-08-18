@@ -641,8 +641,23 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
 
   // Menu -> new game on l0, the campaign's recovered starting location.
   await page.goto("/play/?test=1", { waitUntil: "networkidle" });
-  // The page ships its own content now: there is no upload and no location
-  // list, and the recovered flow decides that a campaign starts in l0.
+  // The page ships its own game content now: there is no content upload or
+  // location list, and the recovered flow decides that a campaign starts in
+  // l0. The only page-level controls are three equal buttons around the one
+  // persisted save slot; game saving and loading live in the canvas menu.
+  const outerControls = page.locator(".play-controls > button");
+  await expect(outerControls).toHaveCount(3);
+  await expect(outerControls).toHaveText(["Fullscreen", "Upload Save", "Download Save"]);
+  const outerBoxes = await outerControls.evaluateAll((buttons) =>
+    buttons.map((button) => {
+      const box = button.getBoundingClientRect();
+      return [box.width, box.height];
+    }));
+  const widths = outerBoxes.map(([width]) => width);
+  const heights = outerBoxes.map(([, height]) => height);
+  expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(1);
+  expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(1);
+  await expect(page.locator("[data-play-download]")).toBeDisabled();
   await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
   await expect(page.locator("[data-play-renderer]")).toHaveText("webgpu");
 
@@ -762,10 +777,12 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
     (await captureViewer(page, "__stalkerPlayViewer", 176, 208)).png,
   );
 
-  // Back out through the recovered right soft key and resume play: the list
-  // reopens on row 0, whose confirm is Resume.
+  // Back out through the recovered right soft key. The generic window stack
+  // restores the Inventory row rather than resetting the list, so walk back
+  // through Load Game, Save Game and Main menu to Resume.
   await pressKey(page, "KeyE");
   await expect.poll(() => chromeScreen(page)).toBe("list");
+  for (let row = 0; row < 4; row += 1) await pressKey(page, "ArrowUp");
   await pressKey(page, "Enter");
   await expect.poll(() => chromeScreen(page)).toBe("playing");
 
@@ -912,11 +929,20 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
     health: afterCombat.gameplay.player.current_health,
   });
 
-  // Save, spend ammo, restore: the engine's SaveGame bytes round-trip the
-  // whole gameplay state in the browser.
-  await page.locator("[data-play-save]").click();
+  // Save Game, spend ammo, Load Game: the pause-menu pair round-trips the
+  // engine's whole gameplay state through the host's one persisted slot.
+  await pressKey(page, "Escape");
+  await expect.poll(() => chromeScreen(page)).toBe("list");
+  await pressKey(page, "ArrowDown");
+  await pressKey(page, "ArrowDown");
+  await pressKey(page, "Enter");
+  await expect(page.locator("[data-play-download]")).toBeEnabled();
   const saved = await playGameplay(page);
   const savedAmmo = saved.gameplay.player.weapon_ammo_by_slot[0];
+  await pressKey(page, "ArrowUp");
+  await pressKey(page, "ArrowUp");
+  await pressKey(page, "Enter");
+  await expect.poll(() => chromeScreen(page)).toBe("playing");
   for (let attempt = 0; attempt < 40; attempt += 1) {
     const { gameplay } = await playGameplay(page);
     if (gameplay.mode === "playing" && gameplay.player.weapon_ammo_by_slot[0] !== savedAmmo) break;
@@ -924,7 +950,13 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
     await page.waitForTimeout(150);
   }
   expect((await playGameplay(page)).gameplay.player.weapon_ammo_by_slot[0]).not.toBe(savedAmmo);
-  await page.locator("[data-play-restore]").click();
+  await pressKey(page, "Escape");
+  await expect.poll(() => chromeScreen(page)).toBe("list");
+  await pressKey(page, "ArrowDown");
+  await pressKey(page, "ArrowDown");
+  await pressKey(page, "ArrowDown");
+  await pressKey(page, "Enter");
+  await expect.poll(() => chromeScreen(page)).toBe("playing");
   await expect
     .poll(async () => (await playGameplay(page)).gameplay.player.weapon_ammo_by_slot[0])
     .toBe(savedAmmo);
