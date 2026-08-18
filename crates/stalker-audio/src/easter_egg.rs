@@ -10,6 +10,9 @@ pub const INTRO_MENU_LOOPS: u32 = 10;
 pub const SILENCE_BEFORE_SECONDS: u32 = 20;
 /// Silence between the excerpt and the final uninterrupted menu loop.
 pub const SILENCE_AFTER_SECONDS: u32 = 30;
+/// Fade applied to the tail of the extracted recording so its cut does not
+/// produce an abrupt musical stop.
+pub const CLIP_FADE_OUT_SECONDS: u32 = 2;
 
 const CLIP_WAV: &[u8] = include_bytes!("../assets/menu-easter-egg.wav");
 
@@ -19,7 +22,23 @@ const CLIP_WAV: &[u8] = include_bytes!("../assets/menu-easter-egg.wav");
 /// format change should fail visibly instead of silently acquiring a second
 /// general-purpose audio decoder.
 pub fn clip_samples() -> Result<(Vec<f32>, u32), String> {
-    decode_pcm16_mono_wav(CLIP_WAV)
+    let (mut samples, sample_rate) = decode_pcm16_mono_wav(CLIP_WAV)?;
+    fade_out(&mut samples, sample_rate, CLIP_FADE_OUT_SECONDS);
+    Ok((samples, sample_rate))
+}
+
+fn fade_out(samples: &mut [f32], sample_rate: u32, seconds: u32) {
+    let requested = sample_rate.saturating_mul(seconds) as usize;
+    let fade_samples = requested.min(samples.len());
+    if fade_samples == 0 {
+        return;
+    }
+    let denominator = fade_samples.saturating_sub(1).max(1) as f32;
+    let fade_start = samples.len() - fade_samples;
+    for (offset, sample) in samples[fade_start..].iter_mut().enumerate() {
+        let remaining = fade_samples - 1 - offset;
+        *sample *= remaining as f32 / denominator;
+    }
 }
 
 fn decode_pcm16_mono_wav(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
@@ -98,6 +117,17 @@ mod tests {
         assert_eq!(sample_rate, 22_050);
         assert_eq!(samples.len(), 33 * sample_rate as usize);
         assert!(samples.iter().any(|sample| sample.abs() > 0.01));
+        assert_eq!(samples.last(), Some(&0.0));
+    }
+
+    #[test]
+    fn fade_preserves_the_clip_length_and_reaches_silence() {
+        let mut samples = vec![1.0; 8];
+        fade_out(&mut samples, 2, 2);
+        assert_eq!(
+            samples,
+            vec![1.0, 1.0, 1.0, 1.0, 1.0, 2.0 / 3.0, 1.0 / 3.0, 0.0]
+        );
     }
 
     #[test]

@@ -640,8 +640,8 @@ impl ModernGame {
     /// `{"handled": bool, "action": "none"|"new_game"|"persist_save"|"restore_save"|"exit"}`;
     /// unhandled keys stay with the page's aim/command mapping.
     pub fn chrome_key(&self, code: String) -> Result<String, JsValue> {
-        // Every key is a user gesture: resume the autoplay-gated context
-        // and schedule any parked menu music.
+        // Every key is a user gesture: resume an autoplay-gated context.
+        // Menu music was already scheduled when the menu opened.
         self.audio.borrow_mut().sink.resume_from_gesture();
         let input = match code.as_str() {
             "ArrowLeft" | "KeyA" | "Digit4" => ChromeInput::Left,

@@ -12,11 +12,11 @@
 //!   this is the port's own decoder — the same integer code the desktop
 //!   host runs, producing the same samples — handed to WebAudio as an 8 kHz
 //!   `AudioBuffer` for the browser to resample on playback.
-//! - **Autoplay**: the context starts suspended until a user gesture. The
-//!   page routes its first gesture to [`WebAudioSink::resume_from_gesture`];
-//!   a menu-music start that arrives while suspended is retained and
-//!   scheduled on that gesture, while one-shot effects would be stale and
-//!   are dropped (still counted by the director).
+//! - **Autoplay**: menu music is scheduled immediately and the context asks
+//!   to resume at boot. If browser policy keeps it suspended, the scheduled
+//!   source waits on the audio clock and the page's first gesture resumes
+//!   that same source; one-shot effects are dropped while suspended because
+//!   they would be stale by then.
 //! - **Vibration** goes through `navigator.vibrate` when the browser has it
 //!   at all. Desktop Firefox and Safari do not implement the Vibration API,
 //!   so the method is undefined rather than ineffective and calling it
@@ -82,11 +82,6 @@ enum TrackSource {
     Failed { reason: String },
 }
 
-enum PendingAudio {
-    Track(TrackId, f32, bool),
-    MenuEasterEgg { gain: f32, delay_seconds: u32 },
-}
-
 /// The browser playback endpoint.
 pub struct WebAudioSink {
     context: Option<AudioContext>,
@@ -94,8 +89,6 @@ pub struct WebAudioSink {
     easter_egg: TrackSource,
     /// Includes sources scheduled for later phases of the menu sequence.
     active: Vec<AudioBufferSourceNode>,
-    /// A music start retained while the context is suspended.
-    pending_audio: Option<PendingAudio>,
     logged: BTreeSet<String>,
     vibrations_attempted: u32,
     vibrations_delivered: u32,
@@ -130,8 +123,6 @@ pub struct SinkStats {
     pub easter_egg: String,
     pub vibrations_attempted: u32,
     pub vibrations_delivered: u32,
-    /// Whether a menu-music start is parked awaiting the first gesture.
-    pub pending_music: bool,
 }
 
 fn log_warn(message: &str) {
@@ -144,7 +135,14 @@ impl WebAudioSink {
     /// counting-only.
     pub fn new(content: &ContentDatabase) -> Self {
         let context = match AudioContext::new() {
-            Ok(context) => Some(context),
+            Ok(context) => {
+                // Do not manufacture an input requirement of our own. Some
+                // browsers allow this immediately (or remember permission
+                // for the site); stricter autoplay policies leave the
+                // context suspended until resume_from_gesture.
+                let _ = context.resume();
+                Some(context)
+            }
             Err(error) => {
                 log_warn(&format!(
                     "audio: AudioContext is unavailable, playback is counted but silent: {error:?}"
@@ -166,7 +164,6 @@ impl WebAudioSink {
             tracks,
             easter_egg,
             active: Vec::new(),
-            pending_audio: None,
             logged: BTreeSet::new(),
             vibrations_attempted: 0,
             vibrations_delivered: 0,
@@ -222,27 +219,17 @@ impl WebAudioSink {
             .is_some_and(|context| context.state() == AudioContextState::Suspended)
     }
 
-    /// Routes a user gesture: resumes the context and schedules any parked
-    /// menu-music start (sources scheduled during the resume transition
-    /// begin as soon as the context runs).
+    /// Routes a user gesture to the audio context. Menu sources are already
+    /// scheduled, so their audio-clock timing begins when the context runs.
     pub fn resume_from_gesture(&mut self) {
         if let Some(context) = &self.context {
             if context.state() == AudioContextState::Suspended {
                 let _ = context.resume();
             }
         }
-        match self.pending_audio.take() {
-            Some(PendingAudio::Track(track, gain, repeat)) => self.start(track, gain, repeat),
-            Some(PendingAudio::MenuEasterEgg {
-                gain,
-                delay_seconds,
-            }) => self.start_menu_easter_egg(gain, delay_seconds),
-            None => {}
-        }
     }
 
     fn stop_active(&mut self) {
-        self.pending_audio = None;
         for source in self.active.drain(..) {
             // The subclass duplicates of `stop` are deprecated in web-sys;
             // the base `AudioScheduledSourceNode::stop` is the live binding.
@@ -267,16 +254,10 @@ impl WebAudioSink {
             }
             TrackSource::Pcm { .. } => {}
         }
-        if self.suspended() {
-            // Autoplay policy: effects would be stale after the gesture;
-            // only the music is worth parking.
-            if track.is_midi() {
-                self.pending_audio = Some(PendingAudio::Track(track, gain, repeat));
-                self.warn_once(
-                    "audio: context is suspended until the first input; menu music is parked"
-                        .into(),
-                );
-            }
+        if self.suspended() && !track.is_midi() {
+            // Effects describe an event that is happening now. Replaying one
+            // later, after an autoplay gesture, would attach it to the wrong
+            // event; the looping menu source is safe to schedule below.
             return;
         }
         if track == TrackId::MenuMusic && repeat {
@@ -325,13 +306,6 @@ impl WebAudioSink {
             self.warn_once("audio: no AudioContext; easter egg is silent".into());
             return;
         };
-        if self.suspended() {
-            self.pending_audio = Some(PendingAudio::MenuEasterEgg {
-                gain,
-                delay_seconds,
-            });
-            return;
-        }
         let clip = match ensure_buffer(&context, &mut self.easter_egg) {
             Ok(buffer) => buffer,
             Err(error) => {
@@ -418,7 +392,6 @@ impl WebAudioSink {
             easter_egg,
             vibrations_attempted: self.vibrations_attempted,
             vibrations_delivered: self.vibrations_delivered,
-            pending_music: self.pending_audio.is_some(),
         }
     }
 }
