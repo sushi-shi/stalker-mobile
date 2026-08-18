@@ -628,6 +628,8 @@ impl ModernGame {
             "ArrowRight" | "KeyD" | "Digit6" => ChromeInput::Right,
             "ArrowUp" | "KeyW" | "Digit2" => ChromeInput::Up,
             "ArrowDown" | "KeyS" | "Digit8" => ChromeInput::Down,
+            "WheelUp" => ChromeInput::ScrollPrevious,
+            "WheelDown" => ChromeInput::ScrollNext,
             "Space" | "Enter" | "NumpadEnter" | "Digit5" => ChromeInput::Fire,
             "Escape" | "KeyQ" | "F1" => ChromeInput::SoftLeft,
             "KeyE" | "KeyM" | "F2" => ChromeInput::SoftRight,

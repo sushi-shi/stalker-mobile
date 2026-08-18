@@ -1331,11 +1331,15 @@ impl ExchangeChrome {
         use crate::screens::ChromeInput;
         self.sync(pack, shop, carried);
         match input {
-            ChromeInput::Up => {
+            ChromeInput::Up | ChromeInput::Down => {
+                self.description.reset_auto_scroll(wall_now);
+                ExchangeOutcome::SwitchPanel
+            }
+            ChromeInput::ScrollPrevious => {
                 self.description.reset_auto_scroll(wall_now);
                 ExchangeOutcome::BrowsePrevious
             }
-            ChromeInput::Down => {
+            ChromeInput::ScrollNext => {
                 self.description.reset_auto_scroll(wall_now);
                 ExchangeOutcome::BrowseNext
             }

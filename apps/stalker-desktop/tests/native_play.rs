@@ -1267,10 +1267,10 @@ fn native_play_merchant_opens_the_recovered_trade_screen() {
         "the trade screen composites byte-identically"
     );
 
-    // Modern browsing opens on the top merchant strip. Down/wheel advances
+    // Modern wheel browsing opens on the top merchant strip and advances
     // that strip before it ever crosses into the player's inventory.
     assert!(!shop.player_panel_active);
-    harness.chrome_input(ChromeInput::Down);
+    harness.chrome_input(ChromeInput::ScrollNext);
     let merchant_focused = harness.capture();
     save_png("native-play-trade-merchant.png", &merchant_focused);
     assert_eq!(
@@ -1286,7 +1286,28 @@ fn native_play_merchant_opens_the_recovered_trade_screen() {
         trade, merchant_focused,
         "the next merchant item redraws the information and outline"
     );
+    harness.chrome_input(ChromeInput::ScrollPrevious);
+
+    // Up and down retain the recovered linked-carousel switch. Horizontal
+    // input then moves only within whichever side owns focus.
+    harness.chrome_input(ChromeInput::Down);
+    assert!(
+        harness
+            .gameplay()
+            .shop
+            .as_ref()
+            .expect("still open")
+            .player_panel_active
+    );
     harness.chrome_input(ChromeInput::Up);
+    assert!(
+        !harness
+            .gameplay()
+            .shop
+            .as_ref()
+            .expect("still open")
+            .player_panel_active
+    );
 
     // Buy the magazine: stock index 2, price 60 against the recovered 100.
     for _ in 0..2 {

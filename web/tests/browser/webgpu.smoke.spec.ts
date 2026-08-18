@@ -706,6 +706,13 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   expect(disabledStyle.color).not.toBe(enabledStyle.color);
   await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
   await expect(page.locator("[data-play-renderer]")).toHaveText("webgpu");
+  const [frameBox, diagnosticsBox] = await Promise.all([
+    page.locator(".play-frame").boundingBox(),
+    page.locator(".play-side").boundingBox(),
+  ]);
+  expect(frameBox).not.toBeNull();
+  expect(diagnosticsBox).not.toBeNull();
+  expect(diagnosticsBox!.y).toBeGreaterThanOrEqual(frameBox!.y + frameBox!.height);
 
   // The recovered boot flow opens on the first-boot ENABLE_SOUND
   // confirmation (the original asks on every boot while sound is on): the

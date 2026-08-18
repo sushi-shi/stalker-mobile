@@ -882,9 +882,9 @@ impl ApplicationHandler for PlayApp {
                     MouseScrollDelta::PixelDelta(position) => position.y as f32,
                 };
                 let input = if vertical > 0.0 {
-                    ChromeInput::Up
+                    ChromeInput::ScrollPrevious
                 } else if vertical < 0.0 {
-                    ChromeInput::Down
+                    ChromeInput::ScrollNext
                 } else {
                     return;
                 };

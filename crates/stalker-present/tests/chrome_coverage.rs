@@ -54,11 +54,13 @@ fn jar_bytes() -> Option<Vec<u8>> {
     std::fs::read(path).ok()
 }
 
-const ALL_INPUTS: [ChromeInput; 7] = [
+const ALL_INPUTS: [ChromeInput; 9] = [
     ChromeInput::Left,
     ChromeInput::Right,
     ChromeInput::Up,
     ChromeInput::Down,
+    ChromeInput::ScrollPrevious,
+    ChromeInput::ScrollNext,
     ChromeInput::Fire,
     ChromeInput::SoftLeft,
     ChromeInput::SoftRight,

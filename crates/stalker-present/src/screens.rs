@@ -778,7 +778,7 @@ impl ListChrome {
             surface,
             pack,
             LIST_ROW_HEIGHT,
-            (total_height + LIST_ROW_HEIGHT - CONTENT_HEIGHT).max(0),
+            total_height,
             scroll_range,
             -scroll_offset_y,
         );
@@ -1428,13 +1428,15 @@ impl ChromeScreen {
 }
 
 /// A raw chrome input, host-mapped from keys (arrows/WASD, Enter/5, soft
-/// keys, digits).
+/// keys, digits) and the mouse wheel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChromeInput {
     Left,
     Right,
     Up,
     Down,
+    ScrollPrevious,
+    ScrollNext,
     Fire,
     SoftLeft,
     SoftRight,
@@ -1908,6 +1910,15 @@ impl PlayChrome {
         let save_available = self.save_available;
         // A screen the world opened since the last paint takes this key.
         self.sync_exchange_screen(snapshot, pack, wall_now);
+        let input = if matches!(self.screen, ChromeScreen::Exchange(_)) {
+            input
+        } else {
+            match input {
+                ChromeInput::ScrollPrevious => ChromeInput::Up,
+                ChromeInput::ScrollNext => ChromeInput::Down,
+                input => input,
+            }
+        };
         match &mut self.screen {
             ChromeScreen::MainMenu(menu) => match input {
                 ChromeInput::Left => {
@@ -2743,16 +2754,20 @@ mod tests {
     }
 
     #[test]
-    fn framed_scrollbar_uses_one_scroll_step_for_its_thumb() {
+    fn list_scrollbar_thumb_is_proportional_to_item_count() {
+        for item_count in [7, 8] {
+            let total_height = LIST_ROW_HEIGHT * item_count;
+            let scroll_range = total_height - CONTENT_HEIGHT;
+            let (_, thumb_height) = scrollbar_thumb(LIST_ROW_HEIGHT, total_height, scroll_range, 0)
+                .expect("the pause list overflows");
+            assert_eq!(thumb_height, SCROLLBAR_TRACK_HEIGHT / item_count);
+        }
+
         let total_height = LIST_ROW_HEIGHT * 8;
         let scroll_range = total_height - CONTENT_HEIGHT;
-        let thumb_extent = total_height + LIST_ROW_HEIGHT - CONTENT_HEIGHT;
-        let (_, thumb_height) = scrollbar_thumb(LIST_ROW_HEIGHT, thumb_extent, scroll_range, 0)
-            .expect("the pause list overflows");
-        assert_eq!(thumb_height, 48);
-        assert!(thumb_height < SCROLLBAR_TRACK_HEIGHT / 2);
+        let thumb_height = SCROLLBAR_TRACK_HEIGHT / 8;
         assert_eq!(
-            scrollbar_thumb(LIST_ROW_HEIGHT, thumb_extent, scroll_range, scroll_range,),
+            scrollbar_thumb(LIST_ROW_HEIGHT, total_height, scroll_range, scroll_range,),
             Some((SCROLLBAR_TRACK_HEIGHT - thumb_height, thumb_height))
         );
         assert_eq!(scrollbar_thumb(10, 0, 0, 0), None);
