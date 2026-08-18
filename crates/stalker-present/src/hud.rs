@@ -168,6 +168,7 @@ fn letov_camp_alias(current_location: i32, code: i16, active: bool) -> Option<&'
         7 => Some("Селиванов"),
         5 => Some("Махно"),
         4 => Some("Рябинов"),
+        6 => Some("Летов"),
         _ => None,
     }
 }
@@ -1258,11 +1259,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn letov_aliases_cover_only_the_three_noncritical_first_camp_speakers() {
+    fn letov_aliases_cover_the_four_first_camp_speakers() {
         assert_eq!(letov_camp_alias(1, 7, true), Some("Селиванов"));
         assert_eq!(letov_camp_alias(1, 5, true), Some("Махно"));
         assert_eq!(letov_camp_alias(1, 4, true), Some("Рябинов"));
-        assert_eq!(letov_camp_alias(1, 6, true), None, "Rusty stays named");
+        assert_eq!(letov_camp_alias(1, 6, true), Some("Летов"));
         assert_eq!(letov_camp_alias(0, 7, true), None, "only the first camp");
         assert_eq!(letov_camp_alias(1, 7, false), None, "only after letov");
     }
