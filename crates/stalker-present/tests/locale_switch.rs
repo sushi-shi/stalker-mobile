@@ -162,7 +162,7 @@ fn pack() -> Option<ChromePack> {
 /// of which languages exist - so a test that skipped this would be driving a
 /// screen with no language row on it at all.
 fn seeded_flow(pack: &ChromePack) -> PlayChrome {
-    let mut flow = PlayChrome::new(false);
+    let mut flow = PlayChrome::new();
     flow.set_languages(pack.languages().tags());
     flow.set_locale(pack.locale_tag());
     flow
@@ -378,7 +378,7 @@ fn open_settings(flow: &mut PlayChrome, pack: &ChromePack) {
             return;
         }
         if let ChromeScreen::MainMenu(menu) = &flow.screen {
-            if menu.selected == settings_row(flow) {
+            if menu.selected_index(false) == settings_row() {
                 flow.handle_input(ChromeInput::Fire, None, Some(pack), &mut dialogue, 0);
                 continue;
             }
@@ -392,11 +392,8 @@ fn open_settings(flow: &mut PlayChrome, pack: &ChromePack) {
 
 /// The main-menu row that opens settings: text 23 sits after "Loading" in the
 /// with-load variant and directly after "New game" without it.
-fn settings_row(flow: &PlayChrome) -> usize {
-    match &flow.screen {
-        ChromeScreen::MainMenu(menu) if menu.with_load => 3,
-        _ => 2,
-    }
+fn settings_row() -> usize {
+    2
 }
 
 /// Each recovered pack changes the *recovered text* on screen.
@@ -430,7 +427,7 @@ fn every_recovered_language_redraws_the_recovered_text() {
         assert_eq!(pack.locale_tag(), language.tag);
         let mut surface = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
         surface.begin_frame();
-        MainMenuChrome::new(false).render(&mut surface, &pack);
+        MainMenuChrome::new().render(&mut surface, &pack, false);
         frames.push((language.tag.clone(), surface.rgba().to_vec()));
         // Slot 42 is the recovered "sounds" label: a different word in every
         // recovered build, spelled out of a different code page.
@@ -521,7 +518,7 @@ fn a_fresh_profile_opens_on_the_language_the_tree_names() {
     let menu = |pack: &ChromePack| {
         let mut surface = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
         surface.begin_frame();
-        MainMenuChrome::new(false).render(&mut surface, pack);
+        MainMenuChrome::new().render(&mut surface, pack, false);
         surface.rgba().to_vec()
     };
     let set = tree().set();

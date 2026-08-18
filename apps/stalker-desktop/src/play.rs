@@ -89,14 +89,27 @@ pub fn run(
         loaded.assembled.partitions.sections.len(),
         loaded.assembled.scene.primitives.len(),
     );
-    let save_available = save_file.exists();
+    let save_slot = match std::fs::read(save_file) {
+        Ok(bytes) => match SaveGame::from_bytes(&bytes) {
+            Ok(save) => Some(save),
+            Err(error) => {
+                eprintln!("warning: cannot read {}: {error}", save_file.display());
+                None
+            }
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            eprintln!("warning: cannot read {}: {error}", save_file.display());
+            None
+        }
+    };
     let mut play = match NativePlay::new(
         Arc::clone(&content),
         level_id,
         ResidentLevel::of_bundle(&loaded.bundle),
         &loaded.assembled,
         loaded.session,
-        save_available,
+        save_slot,
     ) {
         Ok(play) => play,
         Err(error) => {
@@ -593,16 +606,7 @@ impl PlayApp {
                     let Some(gpu) = self.gpu.as_mut() else {
                         continue;
                     };
-                    match std::fs::read(&self.save_file)
-                        .map_err(|error| error.to_string())
-                        .and_then(|bytes| {
-                            SaveGame::from_bytes(&bytes).map_err(|error| error.to_string())
-                        })
-                        .and_then(|save| {
-                            gpu.play
-                                .restore_save(save)
-                                .map_err(|error| error.to_string())
-                        }) {
+                    match gpu.play.restore_slot() {
                         Ok(()) => println!("restored {}", self.save_file.display()),
                         Err(error) => eprintln!("warning: restore failed: {error}"),
                     }
@@ -611,12 +615,11 @@ impl PlayApp {
                     let Some(gpu) = self.gpu.as_mut() else {
                         continue;
                     };
-                    match gpu.play.session.save().to_bytes().and_then(|bytes| {
+                    match gpu.play.save_slot_bytes().and_then(|bytes| {
                         std::fs::write(&self.save_file, bytes)
-                            .map_err(|error| stalker_engine::EngineError::Save(error.to_string()))
+                            .map_err(|error| stalker_desktop::DesktopError::new(error.to_string()))
                     }) {
                         Ok(()) => {
-                            gpu.play.flow.set_save_available(true);
                             println!("saved {}", self.save_file.display());
                         }
                         Err(error) => eprintln!("warning: save failed: {error}"),
@@ -639,7 +642,7 @@ impl PlayApp {
                     };
                     if discarded {
                         if let Some(gpu) = self.gpu.as_mut() {
-                            gpu.play.flow.set_save_available(false);
+                            gpu.play.discard_slot();
                         }
                     }
                 }

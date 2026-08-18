@@ -64,7 +64,7 @@ impl Host {
             ResidentLevel::of_bundle(&loaded.bundle),
             &loaded.assembled,
             loaded.session,
-            false,
+            None,
         )
         .expect("play driver");
         Self {

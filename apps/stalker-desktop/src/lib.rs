@@ -336,8 +336,8 @@ pub enum PlayHostAction {
     RestoreSave,
     /// Persist the current session into the host's single save slot.
     PersistSave,
-    /// Erase the host-persisted save: the recovered ending clears the player
-    /// profile, which is what the main menu's Continue row is read from.
+    /// Erase the host-persisted save: a new campaign or the recovered ending
+    /// clears the player profile that gates the main menu's load row.
     DiscardSave,
     /// Persist the profile record: the recovered sound/vibration settings
     /// plus the chosen recovered language.
@@ -359,6 +359,9 @@ pub struct NativePlay {
     surface: Surface,
     pub hud: HudState,
     pub flow: PlayChrome,
+    /// The native game's one actual save slot. The file is only its durable
+    /// representation; menus derive directly from this option.
+    save_slot: Option<SaveGame>,
     level_map: Option<Arc<stalker_scene::LevelMap>>,
     /// Model-derived interaction bounds belonging to `resident`. They are
     /// renderer metadata, so a new/restored engine session must have them
@@ -410,8 +413,7 @@ fn level_presenter(assembled: &AssembledLevelScene<TextureHandle>) -> GamePresen
 
 impl NativePlay {
     /// Builds the driver over an already-loaded game's assembly and its
-    /// live session. `save_available` adds the recovered "Loading"
-    /// main-menu row.
+    /// live session. `save_slot` is the one owner of the loadable campaign.
     ///
     /// `resident` names the level `assembled` was built from. It is taken
     /// from the bundle rather than from `session` on purpose: the session's
@@ -423,7 +425,7 @@ impl NativePlay {
         resident: ResidentLevel,
         assembled: &AssembledLevelScene<TextureHandle>,
         mut session: GameSession,
-        save_available: bool,
+        save_slot: Option<SaveGame>,
     ) -> Result<Self, DesktopError> {
         let pack =
             ChromePack::from_content(&content).map_err(|error| DesktopError(error.to_string()))?;
@@ -444,7 +446,8 @@ impl NativePlay {
                 stalker_present::FAITHFUL_LOGICAL_HEIGHT,
             ),
             hud: HudState::default(),
-            flow: PlayChrome::new(save_available),
+            flow: PlayChrome::new(),
+            save_slot,
             level_map,
             resident_interactive_bounds,
             events: Vec::new(),
@@ -628,8 +631,9 @@ impl NativePlay {
         // winit hands us key events straight from the OS batch and only
         // redraws once it drains, so the owed paint runs here instead.
         self.service_repaint(&snapshot, wall_now);
-        let actions = self.flow.handle_input(
+        let actions = self.flow.handle_input_with_save(
             input,
+            self.save_slot.is_some(),
             Some(&snapshot),
             Some(&self.pack),
             &mut self.hud.dialogue,
@@ -639,9 +643,19 @@ impl NativePlay {
         for action in actions {
             match action {
                 ChromeAction::Engine(command) => pending.push(command),
-                ChromeAction::StartNewGame => self.reset_session()?,
+                ChromeAction::StartNewGame => {
+                    let was_available = self.save_slot.take().is_some();
+                    self.flow.save_slot_changed(was_available, false);
+                    self.reset_session()?;
+                    host_actions.push(PlayHostAction::DiscardSave);
+                }
                 ChromeAction::RestoreSave => host_actions.push(PlayHostAction::RestoreSave),
-                ChromeAction::PersistSave => host_actions.push(PlayHostAction::PersistSave),
+                ChromeAction::PersistSave => {
+                    let save = self.session.save();
+                    let was_available = self.save_slot.replace(save).is_some();
+                    self.flow.save_slot_changed(was_available, true);
+                    host_actions.push(PlayHostAction::PersistSave);
+                }
                 ChromeAction::OpenUrl { url } => host_actions.push(PlayHostAction::OpenUrl { url }),
                 ChromeAction::ApplySettings { sound, vibration } => {
                     let mut ops = Vec::new();
@@ -707,14 +721,18 @@ impl NativePlay {
 
     /// One chrome paint (`GameCanvas.paint`) into the CPU surface.
     fn paint(&mut self, snapshot: &stalker_engine::GameSnapshot, wall_now: i64) {
+        let save_available = self.save_slot.is_some();
         stalker_present::screens::paint_chrome(
             &mut self.flow,
             &mut self.surface,
             &self.pack,
             &mut self.hud,
-            snapshot,
-            self.level_map.as_deref(),
-            wall_now,
+            &stalker_present::screens::PlayChromeFrame {
+                save_available,
+                snapshot,
+                level_map: self.level_map.as_deref(),
+                wall_now,
+            },
         );
     }
 
@@ -731,6 +749,31 @@ impl NativePlay {
     pub fn captures_input(&mut self) -> bool {
         let mode = self.session.gameplay().map(|gameplay| gameplay.mode);
         self.flow.captures_input(mode)
+    }
+
+    pub fn has_save(&self) -> bool {
+        self.save_slot.is_some()
+    }
+
+    pub fn save_slot_bytes(&self) -> Result<Vec<u8>, DesktopError> {
+        self.save_slot
+            .as_ref()
+            .ok_or_else(|| DesktopError("no saved game".to_owned()))?
+            .to_bytes()
+            .map_err(|error| DesktopError(error.to_string()))
+    }
+
+    pub fn restore_slot(&mut self) -> Result<(), DesktopError> {
+        let save = self
+            .save_slot
+            .clone()
+            .ok_or_else(|| DesktopError("no saved game".to_owned()))?;
+        self.restore_save(save)
+    }
+
+    pub fn discard_slot(&mut self) {
+        let was_available = self.save_slot.take().is_some();
+        self.flow.save_slot_changed(was_available, false);
     }
 
     fn reset_session(&mut self) -> Result<(), DesktopError> {
@@ -812,6 +855,7 @@ impl NativePlay {
             // action because the save store is the host's.
             for action in self.flow.observe_events(&events.game) {
                 if action == ChromeAction::DiscardSave {
+                    self.discard_slot();
                     self.pending_host_actions.push(PlayHostAction::DiscardSave);
                 }
             }

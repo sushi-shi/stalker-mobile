@@ -242,7 +242,7 @@ fn boot_play(content: &std::sync::Arc<stalker_content::ContentDatabase>) -> Nati
         stalker_present::driver::ResidentLevel::of_bundle(&loaded.bundle),
         &loaded.assembled,
         loaded.session,
-        false,
+        None,
     )
     .expect("play driver");
     // The recovered boot route: answer the sound confirmation, start a new

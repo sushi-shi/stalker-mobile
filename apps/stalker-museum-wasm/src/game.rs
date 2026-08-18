@@ -49,6 +49,9 @@ pub(crate) struct ChromeContext {
     surface: Surface,
     hud: HudState,
     flow: PlayChrome,
+    /// The browser game's one save slot. Menus and page controls derive
+    /// availability from this actual value; there is no parallel boolean.
+    save_slot: Option<SaveGame>,
     level_map: Option<Arc<stalker_scene::LevelMap>>,
     /// The render loop's last timestamp, so input handling shares one wall
     /// clock with drawing (`performance.now()` milliseconds).
@@ -69,14 +72,18 @@ impl ChromeContext {
 
     /// One chrome paint (`GameCanvas.paint`) into the CPU surface.
     fn paint(&mut self, snapshot: &stalker_engine::GameSnapshot, wall_now: i64) {
+        let save_available = self.save_slot.is_some();
         stalker_present::screens::paint_chrome(
             &mut self.flow,
             &mut self.surface,
             &self.pack,
             &mut self.hud,
-            snapshot,
-            self.level_map.as_deref(),
-            wall_now,
+            &stalker_present::screens::PlayChromeFrame {
+                save_available,
+                snapshot,
+                level_map: self.level_map.as_deref(),
+                wall_now,
+            },
         );
         self.overlay_dirty = true;
     }
@@ -228,6 +235,8 @@ impl crate::App {
                             .observe_events(&events.game)
                             .contains(&stalker_present::screens::ChromeAction::DiscardSave)
                         {
+                            let was_available = chrome.save_slot.take().is_some();
+                            chrome.flow.save_slot_changed(was_available, false);
                             game.discard_save.set(true);
                         }
                         // Audio and vibration host commands feed the shared
@@ -458,7 +467,8 @@ impl ModernGame {
                 stalker_present::FAITHFUL_LOGICAL_HEIGHT,
             ),
             hud: HudState::default(),
-            flow: PlayChrome::new(false),
+            flow: PlayChrome::new(),
+            save_slot: None,
             level_map,
             wall_now_ms: 0,
             overlay_dirty: false,
@@ -598,10 +608,9 @@ impl ModernGame {
         self.discard_save.replace(false)
     }
 
-    /// Marks whether a persisted save exists, which adds the recovered
-    /// "Load Game" main-menu row (the original's player-profile gate).
-    pub fn set_save_available(&self, available: bool) {
-        self.chrome.borrow_mut().flow.set_save_available(available);
+    /// Whether the one real save slot is occupied.
+    pub fn has_save(&self) -> bool {
+        self.chrome.borrow().save_slot.is_some()
     }
 
     /// Seeds the persisted sound/vibration settings: the chrome boot screen
@@ -658,11 +667,14 @@ impl ModernGame {
             pack,
             hud,
             flow,
+            save_slot,
             wall_now_ms,
             ..
         } = &mut *chrome;
-        let actions = flow.handle_input(
+        let save_available = save_slot.is_some();
+        let actions = flow.handle_input_with_save(
             input,
+            save_available,
             Some(&snapshot),
             Some(pack),
             &mut hud.dialogue,
@@ -1016,25 +1028,56 @@ impl ModernGame {
         .map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
-    /// Serializes the complete game through the engine's `SaveGame` bytes.
+    /// Serializes the current campaign without changing the save slot.
     pub fn save_bytes(&self) -> Result<Vec<u8>, JsValue> {
-        self.session
-            .borrow_mut()
-            .save()
-            .to_bytes()
+        let save = self.session.borrow_mut().save();
+        save.to_bytes()
             .map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
-    /// Checks an uploaded save against this game's content without changing
-    /// the live campaign. Loading remains a separate menu action.
-    pub fn validate_save_bytes(&self, bytes: Vec<u8>) -> Result<(), JsValue> {
+    /// Saves the current campaign into the one slot and returns its bytes.
+    pub fn save_current(&self) -> Result<Vec<u8>, JsValue> {
+        let save = self.session.borrow_mut().save();
+        let bytes = save
+            .to_bytes()
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        let mut chrome = self.chrome.borrow_mut();
+        let was_available = chrome.save_slot.replace(save).is_some();
+        chrome.flow.save_slot_changed(was_available, true);
+        Ok(bytes)
+    }
+
+    /// Validates and installs an uploaded save without loading its campaign.
+    pub fn install_save_bytes(&self, bytes: Vec<u8>) -> Result<(), JsValue> {
         let save =
             SaveGame::from_bytes(&bytes).map_err(|error| JsValue::from_str(&error.to_string()))?;
         let mut probe = GameSession::new(Arc::clone(&self.content), GameConfig::default())
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
         probe
-            .restore(save)
+            .restore(save.clone())
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        let mut chrome = self.chrome.borrow_mut();
+        let was_available = chrome.save_slot.replace(save).is_some();
+        chrome.flow.save_slot_changed(was_available, true);
+        Ok(())
+    }
+
+    /// Serializes the actual save slot for Download Save.
+    pub fn save_slot_bytes(&self) -> Result<Vec<u8>, JsValue> {
+        self.chrome
+            .borrow()
+            .save_slot
+            .as_ref()
+            .ok_or_else(|| JsValue::from_str("no saved game"))?
+            .to_bytes()
             .map_err(|error| JsValue::from_str(&error.to_string()))
+    }
+
+    /// Clears the one save slot.
+    pub fn discard_save(&self) {
+        let mut chrome = self.chrome.borrow_mut();
+        let was_available = chrome.save_slot.take().is_some();
+        chrome.flow.save_slot_changed(was_available, false);
     }
 
     /// Restores a `SaveGame`.
@@ -1048,9 +1091,13 @@ impl ModernGame {
     /// record answers that question now: restoring into another level marks
     /// the reload the page owes, exactly as arriving there by map travel
     /// does.
-    pub fn restore_save_bytes(&self, bytes: Vec<u8>) -> Result<(), JsValue> {
-        let save =
-            SaveGame::from_bytes(&bytes).map_err(|error| JsValue::from_str(&error.to_string()))?;
+    pub fn restore_save(&self) -> Result<(), JsValue> {
+        let save = self
+            .chrome
+            .borrow()
+            .save_slot
+            .clone()
+            .ok_or_else(|| JsValue::from_str("no saved game"))?;
         let resident_level = self
             .residency
             .borrow()

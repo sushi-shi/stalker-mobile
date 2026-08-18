@@ -290,7 +290,7 @@ fn the_generated_faces_redraw_the_recovered_menu_identically() {
             pack.set_locale(tag, asset).expect("the pack loads");
             let mut surface = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
             surface.begin_frame();
-            MainMenuChrome::new(true).render(&mut surface, &pack);
+            MainMenuChrome::new().render(&mut surface, &pack, true);
             (surface.rgba().to_vec(), pack.data.fonts[0].atlas.to_png())
         };
         let (recovered, recovered_atlas) = frame(&bundle_asset);

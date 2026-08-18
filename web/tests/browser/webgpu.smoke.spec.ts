@@ -668,6 +668,42 @@ test("uploading a save installs the startup Load Game row without loading it", a
   )).toBe("Loaded the saved game.");
 });
 
+test("saving then returning to the main menu exposes the same slot", async ({ page, browserErrors: _browserErrors }) => {
+  test.setTimeout(180_000);
+  const jar = path.resolve("../_originals/nokia-n70_ru.jar");
+  test.skip(!existsSync(jar), "original archives are intentionally not distributed");
+
+  await page.goto("/play/?test=1", { waitUntil: "networkidle" });
+  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
+  await expect.poll(() => chromeScreen(page)).toBe("sound_confirm");
+  await pressKey(page, "KeyE");
+  await expect.poll(() => chromeScreen(page)).toBe("main_menu");
+  await pressKey(page, "Enter");
+  await expect.poll(() => chromeScreen(page)).toBe("narrative");
+  await pressKey(page, "KeyE");
+  await expect.poll(() => chromeScreen(page)).toBe("playing");
+
+  await pressKey(page, "Escape");
+  await expect.poll(() => chromeScreen(page)).toBe("list");
+  await pressKey(page, "ArrowDown");
+  await pressKey(page, "ArrowDown");
+  await pressKey(page, "Enter");
+  await expect(page.locator("[data-play-download]")).toBeEnabled();
+  await expect.poll(() => page.locator("[data-play-status]").evaluate((output) =>
+    (output as HTMLOutputElement).value
+  )).toContain("Saved ");
+
+  await pressKey(page, "ArrowUp");
+  await pressKey(page, "Enter");
+  await expect.poll(() => chromeScreen(page)).toBe("main_menu");
+  await pressKey(page, "ArrowRight");
+  await pressKey(page, "Enter");
+  await expect.poll(() => chromeScreen(page)).toBe("playing");
+  await expect.poll(() => page.locator("[data-play-status]").evaluate((output) =>
+    (output as HTMLOutputElement).value
+  )).toBe("Loaded the saved game.");
+});
+
 test("WebGPU plays the live gameplay slice on the play page", async ({ page, browserErrors: _browserErrors }, testInfo) => {
   test.setTimeout(300_000);
   const jar = path.resolve("../_originals/nokia-n70_ru.jar");

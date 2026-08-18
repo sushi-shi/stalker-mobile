@@ -154,11 +154,11 @@ pub enum MenuEntryAction {
 /// `MainMenuScreen`: the stable frame and the recovered slide animation.
 #[derive(Debug, Clone)]
 pub struct MainMenuChrome {
-    /// Menu variant: `true` adds the "Loading" row (a persisted save exists,
-    /// standing in for the original's player-profile count).
-    pub with_load: bool,
-    pub selected: usize,
-    previous_selected: usize,
+    /// Selected row by stable text identity. The host's save slot may insert
+    /// text 22 at any time; storing the displayed index would then silently
+    /// move the cursor to another action.
+    selected_text: usize,
+    previous_text: usize,
     /// `MenuAnimationState`: -1 stable, 2 forward, 1 backward.
     animation: i32,
     incoming_x: i32,
@@ -166,58 +166,52 @@ pub struct MainMenuChrome {
 }
 
 impl MainMenuChrome {
-    pub fn new(with_load: bool) -> Self {
+    pub fn new() -> Self {
         Self {
-            with_load,
-            selected: 1,
-            previous_selected: 1,
+            selected_text: 21,
+            previous_text: 21,
             animation: -1,
             incoming_x: 0,
             outgoing_x: MENU_CENTER_X,
         }
     }
 
-    fn items(&self) -> &'static [usize] {
-        if self.with_load {
+    fn items(save_available: bool) -> &'static [usize] {
+        if save_available {
             &MAIN_MENU_WITH_LOAD
         } else {
             &MAIN_MENU_WITHOUT_LOAD
         }
     }
 
-    /// Changes the save-dependent variant without changing what the cursor
-    /// means. Loading is inserted between New Game and Settings, so retaining
-    /// the raw index would move every later selection to a different action.
-    fn set_with_load(&mut self, with_load: bool) {
-        if self.with_load == with_load {
-            return;
+    pub fn selected_index(&self, save_available: bool) -> usize {
+        Self::items(save_available)
+            .iter()
+            .position(|&text| text == self.selected_text)
+            .unwrap_or(1)
+    }
+
+    pub fn select_index(&mut self, selected: usize, save_available: bool) {
+        let items = Self::items(save_available);
+        if let Some(&text) = items.get(selected) {
+            self.selected_text = text;
+            self.previous_text = text;
         }
-        let selected_text = self.items()[self.selected];
-        let previous_text = self.items()[self.previous_selected];
-        self.with_load = with_load;
-        self.selected = self
-            .items()
-            .iter()
-            .position(|&text| text == selected_text)
-            .unwrap_or(1);
-        self.previous_selected = self
-            .items()
-            .iter()
-            .position(|&text| text == previous_text)
-            .unwrap_or(self.selected);
     }
 
     /// `moveNext`, first selectable index 1 preserved (the recovered menu
     /// never reaches "Continue" by navigation).
-    pub fn move_next(&mut self) {
+    pub fn move_next(&mut self, save_available: bool) {
         if self.animation == 2 {
             return;
         }
-        self.previous_selected = self.selected;
-        if self.selected == self.items().len() - 1 {
-            self.selected = 1;
+        let items = Self::items(save_available);
+        let selected = self.selected_index(save_available);
+        self.previous_text = self.selected_text;
+        if selected == items.len() - 1 {
+            self.selected_text = items[1];
         } else {
-            self.selected += 1;
+            self.selected_text = items[selected + 1];
         }
         if self.animation == 1 {
             std::mem::swap(&mut self.outgoing_x, &mut self.incoming_x);
@@ -228,15 +222,17 @@ impl MainMenuChrome {
     }
 
     /// `movePrevious`.
-    pub fn move_previous(&mut self) {
+    pub fn move_previous(&mut self, save_available: bool) {
         if self.animation == 1 {
             return;
         }
-        self.previous_selected = self.selected;
-        if self.selected == 1 {
-            self.selected = self.items().len() - 1;
+        let items = Self::items(save_available);
+        let selected = self.selected_index(save_available);
+        self.previous_text = self.selected_text;
+        if selected == 1 {
+            self.selected_text = items[items.len() - 1];
         } else {
-            self.selected -= 1;
+            self.selected_text = items[selected - 1];
         }
         if self.animation == 2 {
             std::mem::swap(&mut self.outgoing_x, &mut self.incoming_x);
@@ -247,26 +243,28 @@ impl MainMenuChrome {
     }
 
     /// The action bound to the current selection.
-    pub fn selected_action(&self) -> MenuEntryAction {
-        match (self.with_load, self.selected) {
-            (_, 1) => MenuEntryAction::NewGame,
-            (true, 2) => MenuEntryAction::LoadSave,
-            // Text 23 ("Settings") sits after "Loading" in the with-load
-            // variant.
-            (false, 2) | (true, 3) => MenuEntryAction::Settings,
-            // Help (24) and About (25) route to the recovered
-            // InformationScreen, contexts 1 and 2.
-            (false, 3) | (true, 4) => MenuEntryAction::Help,
-            (false, 4) | (true, 5) => MenuEntryAction::About,
-            (false, 5) | (true, 6) => MenuEntryAction::OpenWebsite,
-            (true, 7) | (false, 6) => MenuEntryAction::Exit,
+    pub fn selected_action(&self, save_available: bool) -> MenuEntryAction {
+        match self.selected_text {
+            21 => MenuEntryAction::NewGame,
+            22 if save_available => MenuEntryAction::LoadSave,
+            23 => MenuEntryAction::Settings,
+            24 => MenuEntryAction::Help,
+            25 => MenuEntryAction::About,
+            26 => MenuEntryAction::OpenWebsite,
+            27 => MenuEntryAction::Exit,
             _ => MenuEntryAction::Unsupported,
         }
     }
 
     /// One paint (`render`): stable frame or a 20-pixel slide step.
-    pub fn render(&mut self, surface: &mut Surface, pack: &ChromePack) {
-        let items = self.items();
+    pub fn render(&mut self, surface: &mut Surface, pack: &ChromePack, save_available: bool) {
+        let items = Self::items(save_available);
+        if !items.contains(&self.selected_text) {
+            self.selected_text = 21;
+        }
+        if !items.contains(&self.previous_text) {
+            self.previous_text = self.selected_text;
+        }
         let font = pack.font(0);
         match self.animation {
             2 | 1 => {
@@ -298,7 +296,7 @@ impl MainMenuChrome {
                     surface,
                     &pack.data.text,
                     font,
-                    items[self.selected],
+                    self.selected_text,
                     self.incoming_x,
                     MENU_BASELINE_Y,
                     9,
@@ -307,7 +305,7 @@ impl MainMenuChrome {
                     surface,
                     &pack.data.text,
                     font,
-                    items[self.previous_selected],
+                    self.previous_text,
                     self.outgoing_x,
                     MENU_BASELINE_Y,
                     9,
@@ -333,13 +331,19 @@ impl MainMenuChrome {
                     surface,
                     &pack.data.text,
                     font,
-                    items[self.selected],
+                    self.selected_text,
                     MENU_CENTER_X,
                     MENU_BASELINE_Y,
                     9,
                 );
             }
         }
+    }
+}
+
+impl Default for MainMenuChrome {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -1557,8 +1561,6 @@ pub struct PlayChrome {
     /// declares. Seeded by the host from the pack, which is the one owner:
     /// this is a derived view of it, never a second list.
     languages: Vec<String>,
-    /// Whether the host has a persisted save (the "Loading" row gate).
-    save_available: bool,
     /// The character screen's cursor: Java constructs the screen once and
     /// `activate` is `return true;`, so the cursor survives across opens
     /// (and across new games) for the whole application run.
@@ -1594,15 +1596,15 @@ pub struct PlayChrome {
 impl PlayChrome {
     /// Opens on the recovered boot flow: the ENABLE_SOUND confirmation when
     /// the stored sound setting is 1 (the original asks on every such boot),
-    /// the silent main menu otherwise. `with_load` adds the "Loading" row.
-    pub fn new(with_load: bool) -> Self {
+    /// the silent main menu otherwise. Save-dependent rows are derived from
+    /// the host's actual slot at input and paint time.
+    pub fn new() -> Self {
         let mut flow = Self {
             screen: ChromeScreen::SoundConfirm,
             window_stack: WindowStack::default(),
             settings: [1, 1],
             locale: String::new(),
             languages: Vec::new(),
-            save_available: with_load,
             character: CharacterChrome::default(),
             carousel_context: 0,
             pending_engine: Vec::new(),
@@ -1653,9 +1655,7 @@ impl PlayChrome {
     /// Open the recovered main menu, in whichever variant the current player
     /// profile calls for (`MainMenuScreen.selectMenuVariant`).
     pub fn show_main_menu(&mut self) {
-        self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new(
-            self.save_available,
-        )));
+        self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new()));
     }
 
     /// The recovered `FinishStartupTransition` split: `sound_setting != 1`
@@ -1665,7 +1665,7 @@ impl PlayChrome {
         self.show_screen(if self.settings[0] == 1 {
             ChromeScreen::SoundConfirm
         } else {
-            ChromeScreen::MainMenu(MainMenuChrome::new(self.save_available))
+            ChromeScreen::MainMenu(MainMenuChrome::new())
         });
     }
 
@@ -1703,6 +1703,30 @@ impl PlayChrome {
         visible_settings_rows(self.language_row().is_some())
     }
 
+    /// Relatches an index-based pause cursor when the host's real save slot
+    /// inserts or removes Load Game. No save state is retained here: this is
+    /// only the same semantic-cursor repair used by other dynamic lists.
+    pub fn save_slot_changed(&mut self, was_available: bool, is_available: bool) {
+        if was_available == is_available {
+            return;
+        }
+        if let ChromeScreen::List(list) = &mut self.screen {
+            if list.context == ListContext::PauseMenu {
+                let selected_row = visible_pause_menu_rows(was_available).nth(list.selected);
+                list.selected = selected_row
+                    .and_then(|selected| {
+                        visible_pause_menu_rows(is_available).position(|row| row == selected)
+                    })
+                    .unwrap_or_else(|| {
+                        visible_pause_menu_rows(is_available)
+                            .position(|row| row == PauseMenuRow::SaveGame)
+                            .unwrap_or(0)
+                    });
+            }
+        }
+        self.repaint_pending = true;
+    }
+
     /// The language the row moves to after the current one, wrapping round.
     fn next_locale(&self) -> Option<&str> {
         if self.languages.is_empty() {
@@ -1738,33 +1762,6 @@ impl PlayChrome {
         ) {
             self.decide_boot_screen();
         }
-    }
-
-    /// Marks whether a persisted save exists (the original's player-profile
-    /// gate for the "Load Game" row).
-    pub fn set_save_available(&mut self, available: bool) {
-        let previous = self.save_available;
-        if previous == available {
-            return;
-        }
-        self.save_available = available;
-        if let ChromeScreen::MainMenu(menu) = &mut self.screen {
-            menu.set_with_load(available);
-        } else if let ChromeScreen::List(list) = &mut self.screen {
-            if list.context == ListContext::PauseMenu {
-                let selected_row = visible_pause_menu_rows(previous).nth(list.selected);
-                list.selected = selected_row
-                    .and_then(|selected| {
-                        visible_pause_menu_rows(available).position(|row| row == selected)
-                    })
-                    .unwrap_or_else(|| {
-                        visible_pause_menu_rows(available)
-                            .position(|row| row == PauseMenuRow::SaveGame)
-                            .unwrap_or(0)
-                    });
-            }
-        }
-        self.repaint_pending = true;
     }
 
     /// Consumes one frame's engine events: the terminal expiries the world
@@ -1809,16 +1806,13 @@ impl PlayChrome {
             .iter()
             .any(|event| matches!(event, GameEvent::EndingTriggered))
         {
-            self.set_save_available(false);
             actions.push(ChromeAction::DiscardSave);
         }
         let terminal = events
             .iter()
             .any(|event| matches!(event, GameEvent::GameOver | GameEvent::CampaignCompleted));
         if terminal && !matches!(self.screen, ChromeScreen::MainMenu(_)) {
-            self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new(
-                self.save_available,
-            )));
+            self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new()));
         }
         actions
     }
@@ -1913,10 +1907,21 @@ impl PlayChrome {
         dialogue: &mut crate::hud::DialogueChromeState,
         wall_now: i64,
     ) -> Vec<ChromeAction> {
+        self.handle_input_with_save(input, false, snapshot, pack, dialogue, wall_now)
+    }
+
+    pub fn handle_input_with_save(
+        &mut self,
+        input: ChromeInput,
+        save_available: bool,
+        snapshot: Option<&stalker_engine::GameSnapshot>,
+        pack: Option<&ChromePack>,
+        dialogue: &mut crate::hud::DialogueChromeState,
+        wall_now: i64,
+    ) -> Vec<ChromeAction> {
         let mode = snapshot
             .and_then(|snapshot| snapshot.gameplay.as_ref())
             .map(|gameplay| gameplay.mode);
-        let save_available = self.save_available;
         // A screen the world opened since the last paint takes this key.
         self.sync_exchange_screen(snapshot, pack, wall_now);
         let input = if matches!(self.screen, ChromeScreen::Exchange(_)) {
@@ -1931,14 +1936,14 @@ impl PlayChrome {
         match &mut self.screen {
             ChromeScreen::MainMenu(menu) => match input {
                 ChromeInput::Left => {
-                    menu.move_previous();
+                    menu.move_previous(save_available);
                     Vec::new()
                 }
                 ChromeInput::Right => {
-                    menu.move_next();
+                    menu.move_next(save_available);
                     Vec::new()
                 }
-                ChromeInput::Fire => match menu.selected_action() {
+                ChromeInput::Fire => match menu.selected_action(save_available) {
                     MenuEntryAction::NewGame => {
                         self.show_screen(ChromeScreen::Narrative(OpeningNarrative::begin(
                             wall_now,
@@ -1985,9 +1990,7 @@ impl PlayChrome {
                 if back {
                     // The recovered MENU_1 route: back to the menu with
                     // music (the host's menu edge replays the track).
-                    self.close_window(ChromeScreen::MainMenu(MainMenuChrome::new(
-                        self.save_available,
-                    )));
+                    self.close_window(ChromeScreen::MainMenu(MainMenuChrome::new()));
                 }
                 Vec::new()
             }
@@ -2060,18 +2063,14 @@ impl PlayChrome {
                 // The right soft key is "Yes": sound stays enabled and the
                 // menu opens with music.
                 ChromeInput::SoftRight => {
-                    self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new(
-                        self.save_available,
-                    )));
+                    self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new()));
                     Vec::new()
                 }
                 // The left soft key is "No": the recovered DISABLE_SOUND arm
                 // writes setting 0, saves the record, and opens the menu.
                 ChromeInput::SoftLeft => {
                     self.settings[0] = 0;
-                    self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new(
-                        self.save_available,
-                    )));
+                    self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new()));
                     vec![ChromeAction::PersistSettings {
                         sound: false,
                         vibration: self.settings[1] == 1,
@@ -2119,9 +2118,7 @@ impl PlayChrome {
                 // The left soft key: the recovered SAVE_SETTINGS route back
                 // to the menu (which replays the music — MainMenuWithMusic).
                 ChromeInput::SoftLeft => {
-                    self.close_window(ChromeScreen::MainMenu(MainMenuChrome::new(
-                        self.save_available,
-                    )));
+                    self.close_window(ChromeScreen::MainMenu(MainMenuChrome::new()));
                     vec![ChromeAction::PersistSettings {
                         sound: self.settings[0] == 1,
                         vibration: self.settings[1] == 1,
@@ -2162,9 +2159,7 @@ impl PlayChrome {
                                 vec![ChromeAction::Engine(InputCommand::Pause { paused: false })]
                             }
                             ListEntryAction::ToMainMenu => {
-                                self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new(
-                                    save_available,
-                                )));
+                                self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new()));
                                 Vec::new()
                             }
                             ListEntryAction::SaveGame => {
@@ -2287,7 +2282,18 @@ impl PlayChrome {
         snapshot: Option<&stalker_engine::GameSnapshot>,
         wall_now: i64,
     ) -> bool {
-        let drawn = self.paint_active_screen(surface, pack, snapshot, wall_now);
+        self.render_overlay_with_save(surface, pack, false, snapshot, wall_now)
+    }
+
+    pub fn render_overlay_with_save(
+        &mut self,
+        surface: &mut Surface,
+        pack: &ChromePack,
+        save_available: bool,
+        snapshot: Option<&stalker_engine::GameSnapshot>,
+        wall_now: i64,
+    ) -> bool {
+        let drawn = self.paint_active_screen(surface, pack, save_available, snapshot, wall_now);
         self.repaint_pending = false;
         drawn
     }
@@ -2296,15 +2302,15 @@ impl PlayChrome {
         &mut self,
         surface: &mut Surface,
         pack: &ChromePack,
+        save_available: bool,
         snapshot: Option<&stalker_engine::GameSnapshot>,
         wall_now: i64,
     ) -> bool {
         // A screen the world opened during this frame's update paints now.
         self.sync_exchange_screen(snapshot, Some(pack), wall_now);
-        let save_available = self.save_available;
         match &mut self.screen {
             ChromeScreen::MainMenu(menu) => {
-                menu.render(surface, pack);
+                menu.render(surface, pack, save_available);
                 true
             }
             ChromeScreen::Narrative(narrative) => {
@@ -2389,6 +2395,12 @@ impl PlayChrome {
     }
 }
 
+impl Default for PlayChrome {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// One chrome paint, shared by every host: `GameCanvas.paint` handing the
 /// frame to `activeScreen.render`, with the in-game HUD as what the
 /// `Playing` screen draws.
@@ -2398,24 +2410,35 @@ impl PlayChrome {
 /// is `Canvas.serviceRepaints()`: it keeps a key from overtaking the paint
 /// its own activation requested, which is the ordering MIDP's single
 /// serialized event queue gives the original for free.
+pub struct PlayChromeFrame<'a> {
+    pub save_available: bool,
+    pub snapshot: &'a stalker_engine::GameSnapshot,
+    pub level_map: Option<&'a stalker_scene::LevelMap>,
+    pub wall_now: i64,
+}
+
 pub fn paint_chrome(
     flow: &mut PlayChrome,
     surface: &mut Surface,
     pack: &ChromePack,
     hud_state: &mut hud::HudState,
-    snapshot: &stalker_engine::GameSnapshot,
-    level_map: Option<&stalker_scene::LevelMap>,
-    wall_now: i64,
+    frame: &PlayChromeFrame<'_>,
 ) {
     surface.begin_frame();
-    if !flow.render_overlay(surface, pack, Some(snapshot), wall_now) {
+    if !flow.render_overlay_with_save(
+        surface,
+        pack,
+        frame.save_available,
+        Some(frame.snapshot),
+        frame.wall_now,
+    ) {
         hud::render_hud(
             surface,
             pack,
             &hud::ChromeFrame {
-                snapshot,
-                level_map,
-                wall_now,
+                snapshot: frame.snapshot,
+                level_map: frame.level_map,
+                wall_now: frame.wall_now,
             },
             hud_state,
         );
@@ -2440,7 +2463,16 @@ pub fn service_repaint(
         return false;
     }
     paint_chrome(
-        flow, surface, pack, hud_state, snapshot, level_map, wall_now,
+        flow,
+        surface,
+        pack,
+        hud_state,
+        &PlayChromeFrame {
+            save_available: false,
+            snapshot,
+            level_map,
+            wall_now,
+        },
     );
     true
 }
@@ -2466,36 +2498,44 @@ mod tests {
 
     #[test]
     fn main_menu_navigation_wraps_and_skips_continue() {
-        let mut menu = MainMenuChrome::new(false);
-        assert_eq!(menu.selected, 1);
+        let mut menu = MainMenuChrome::new();
+        assert_eq!(menu.selected_index(false), 1);
         // Wrap from the last row back to the first *selectable* row.
-        menu.selected = 6;
+        menu.select_index(6, false);
         menu.animation = -1;
-        menu.move_next();
-        assert_eq!(menu.selected, 1);
+        menu.move_next(false);
+        assert_eq!(menu.selected_index(false), 1);
         menu.animation = -1;
-        menu.move_previous();
-        assert_eq!(menu.selected, 6, "previous from New game wraps to Exit");
-        assert_eq!(menu.selected_action(), MenuEntryAction::Exit);
-        let mut with_load = MainMenuChrome::new(true);
-        with_load.move_next();
-        assert_eq!(with_load.selected_action(), MenuEntryAction::LoadSave);
+        menu.move_previous(false);
+        assert_eq!(
+            menu.selected_index(false),
+            6,
+            "previous from New game wraps to Exit"
+        );
+        assert_eq!(menu.selected_action(false), MenuEntryAction::Exit);
+        let mut with_load = MainMenuChrome::new();
+        with_load.move_next(true);
+        assert_eq!(with_load.selected_action(true), MenuEntryAction::LoadSave);
     }
 
     #[test]
     fn inserting_load_preserves_the_startup_menu_action_and_animation() {
-        let mut menu = MainMenuChrome::new(false);
-        menu.selected = 3;
-        menu.previous_selected = 2;
+        let mut menu = MainMenuChrome::new();
+        menu.selected_text = 24;
+        menu.previous_text = 23;
         menu.animation = 2;
-        assert_eq!(menu.selected_action(), MenuEntryAction::Help);
-
-        menu.set_with_load(true);
-
-        assert_eq!(menu.selected_action(), MenuEntryAction::Help);
-        assert_eq!(menu.selected, 4, "Help moves past the inserted Load row");
+        assert_eq!(menu.selected_action(false), MenuEntryAction::Help);
+        assert_eq!(menu.selected_action(true), MenuEntryAction::Help);
         assert_eq!(
-            menu.previous_selected, 3,
+            menu.selected_index(true),
+            4,
+            "Help moves past the inserted Load row"
+        );
+        assert_eq!(
+            MainMenuChrome::items(true)
+                .iter()
+                .position(|&text| text == menu.previous_text),
+            Some(3),
             "the outgoing Settings row moves too"
         );
         assert_eq!(menu.animation, 2, "the in-flight carousel is not reset");
@@ -2503,32 +2543,43 @@ mod tests {
 
     #[test]
     fn inserting_load_repaints_the_active_startup_menu() {
-        let mut flow = PlayChrome::new(false);
+        let mut flow = PlayChrome::new();
         flow.show_main_menu();
         flow.repaint_pending = false;
 
-        flow.set_save_available(true);
+        flow.save_slot_changed(false, true);
 
         assert!(flow.repaint_pending());
         let ChromeScreen::MainMenu(menu) = &flow.screen else {
             panic!("save availability left the startup menu");
         };
-        assert_eq!(menu.selected_action(), MenuEntryAction::NewGame);
-        assert_eq!(menu.items()[2], 22, "Load Game was inserted after New Game");
+        assert_eq!(menu.selected_action(true), MenuEntryAction::NewGame);
+        assert_eq!(
+            MainMenuChrome::items(true)[2],
+            22,
+            "Load Game was inserted after New Game"
+        );
     }
 
     #[test]
     fn play_more_games_asks_the_host_to_open_the_modern_site() {
         for (with_load, selected) in [(false, 5), (true, 6)] {
-            let mut flow = PlayChrome::new(with_load);
+            let mut flow = PlayChrome::new();
             flow.show_main_menu();
             let ChromeScreen::MainMenu(menu) = &mut flow.screen else {
                 panic!("show_main_menu did not open the main menu");
             };
-            menu.selected = selected;
+            menu.select_index(selected, with_load);
             let mut dialogue = crate::hud::DialogueChromeState::default();
             assert_eq!(
-                flow.handle_input(ChromeInput::Fire, None, None, &mut dialogue, 0),
+                flow.handle_input_with_save(
+                    ChromeInput::Fire,
+                    with_load,
+                    None,
+                    None,
+                    &mut dialogue,
+                    0,
+                ),
                 vec![ChromeAction::OpenUrl {
                     url: MORE_GAMES_URL
                 }]
@@ -2549,7 +2600,7 @@ mod tests {
     /// `DismissNarrative`, and the overlay leaves only when the mode does.
     #[test]
     fn the_narrative_flow_rides_the_engine_mode() {
-        let mut flow = PlayChrome::new(false);
+        let mut flow = PlayChrome::new();
         let mut dialogue = crate::hud::DialogueChromeState::default();
         // Yes on the recovered boot confirm, then fire on "New game".
         flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
@@ -2577,7 +2628,7 @@ mod tests {
     /// 0, save the record, open the menu); a stored 0 skips the question.
     #[test]
     fn the_boot_flow_asks_the_recovered_sound_confirm() {
-        let mut flow = PlayChrome::new(false);
+        let mut flow = PlayChrome::new();
         assert!(matches!(flow.screen, ChromeScreen::SoundConfirm));
         let mut dialogue = crate::hud::DialogueChromeState::default();
         let actions = flow.handle_input(ChromeInput::SoftLeft, None, None, &mut dialogue, 0);
@@ -2592,13 +2643,13 @@ mod tests {
         assert!(matches!(flow.screen, ChromeScreen::MainMenu(_)));
         assert_eq!(flow.settings, [0, 1]);
 
-        let mut silent = PlayChrome::new(true);
+        let mut silent = PlayChrome::new();
         silent.set_settings(false, true);
         assert!(
-            matches!(&silent.screen, ChromeScreen::MainMenu(menu) if menu.with_load),
+            matches!(&silent.screen, ChromeScreen::MainMenu(_)),
             "a persisted sound-off record boots straight to the menu"
         );
-        let mut asking = PlayChrome::new(false);
+        let mut asking = PlayChrome::new();
         asking.set_settings(true, false);
         assert!(
             matches!(asking.screen, ChromeScreen::SoundConfirm),
@@ -2611,7 +2662,7 @@ mod tests {
     /// wraps back to Sound rather than revealing Vibra.
     #[test]
     fn the_settings_screen_hides_vibra_and_preserves_its_state() {
-        let mut flow = PlayChrome::new(false);
+        let mut flow = PlayChrome::new();
         let mut dialogue = crate::hud::DialogueChromeState::default();
         flow.set_settings(true, false);
         // Yes on the confirm; navigate New game -> Settings (text 23).
@@ -2621,7 +2672,7 @@ mod tests {
             let ChromeScreen::MainMenu(menu) = &flow.screen else {
                 panic!("the confirm answered into the menu");
             };
-            assert_eq!(menu.selected_action(), MenuEntryAction::Settings);
+            assert_eq!(menu.selected_action(false), MenuEntryAction::Settings);
         }
         assert!(flow
             .handle_input(ChromeInput::Fire, None, None, &mut dialogue, 0)
@@ -2661,7 +2712,7 @@ mod tests {
             panic!("settings did not return to the menu");
         };
         assert_eq!(
-            menu.selected_action(),
+            menu.selected_action(false),
             MenuEntryAction::Settings,
             "leaving settings returns to the menu row that opened it"
         );
@@ -2691,7 +2742,7 @@ mod tests {
     fn pause_save_rows_operate_the_hosts_single_slot() {
         let snapshot = empty_snapshot();
         let mut dialogue = crate::hud::DialogueChromeState::default();
-        let mut flow = PlayChrome::new(false);
+        let mut flow = PlayChrome::new();
         flow.screen = ChromeScreen::List(ListChrome::pause_menu(0));
         let ChromeScreen::List(list) = &mut flow.screen else {
             unreachable!()
@@ -2701,11 +2752,7 @@ mod tests {
             flow.handle_input(ChromeInput::Fire, Some(&snapshot), None, &mut dialogue, 0,),
             vec![ChromeAction::PersistSave]
         );
-        assert!(
-            !flow.save_available,
-            "requesting persistence does not create the host's slot"
-        );
-        flow.set_save_available(true);
+        flow.save_slot_changed(false, true);
 
         let ChromeScreen::List(list) = &mut flow.screen else {
             panic!("saving keeps the pause list open")
@@ -2713,7 +2760,14 @@ mod tests {
         assert_eq!(list.selected, 2, "inserting Load keeps Save selected");
         list.move_down(&snapshot, true);
         assert_eq!(
-            flow.handle_input(ChromeInput::Fire, Some(&snapshot), None, &mut dialogue, 0,),
+            flow.handle_input_with_save(
+                ChromeInput::Fire,
+                true,
+                Some(&snapshot),
+                None,
+                &mut dialogue,
+                0,
+            ),
             vec![
                 ChromeAction::Engine(InputCommand::Pause { paused: false }),
                 ChromeAction::RestoreSave,
@@ -2726,9 +2780,9 @@ mod tests {
     fn saved_slot_remains_available_after_returning_to_main_menu() {
         let snapshot = empty_snapshot();
         let mut dialogue = crate::hud::DialogueChromeState::default();
-        let mut flow = PlayChrome::new(false);
+        let mut flow = PlayChrome::new();
         flow.screen = ChromeScreen::List(ListChrome::pause_menu(0));
-        flow.set_save_available(true);
+        flow.save_slot_changed(false, true);
 
         let ChromeScreen::List(list) = &mut flow.screen else {
             unreachable!()
@@ -2737,17 +2791,25 @@ mod tests {
         assert_eq!(list.confirm(&snapshot, true), ListEntryAction::ToMainMenu);
 
         assert!(flow
-            .handle_input(ChromeInput::Fire, Some(&snapshot), None, &mut dialogue, 0,)
+            .handle_input_with_save(
+                ChromeInput::Fire,
+                true,
+                Some(&snapshot),
+                None,
+                &mut dialogue,
+                0,
+            )
             .is_empty());
-        assert!(
-            matches!(&flow.screen, ChromeScreen::MainMenu(menu) if menu.with_load),
-            "returning from a saved game must expose Load Game"
-        );
+        let ChromeScreen::MainMenu(menu) = &mut flow.screen else {
+            panic!("returning from a saved game did not open the main menu")
+        };
+        menu.move_next(true);
+        assert_eq!(menu.selected_action(true), MenuEntryAction::LoadSave);
     }
 
     #[test]
     fn inserting_load_preserves_the_pause_menu_action() {
-        let mut flow = PlayChrome::new(false);
+        let mut flow = PlayChrome::new();
         flow.screen = ChromeScreen::List(ListChrome::pause_menu(0));
         let ChromeScreen::List(list) = &mut flow.screen else {
             unreachable!()
@@ -2758,7 +2820,7 @@ mod tests {
             Some(PauseMenuRow::Inventory)
         );
 
-        flow.set_save_available(true);
+        flow.save_slot_changed(false, true);
 
         let ChromeScreen::List(list) = &flow.screen else {
             unreachable!()
@@ -2847,7 +2909,7 @@ mod tests {
     /// pause menu and re-entering finds the last selected attribute.
     #[test]
     fn the_character_cursor_persists_across_opens() {
-        let mut flow = PlayChrome::new(false);
+        let mut flow = PlayChrome::new();
         let mut dialogue = crate::hud::DialogueChromeState::default();
         let snapshot = empty_snapshot();
         flow.screen = ChromeScreen::List(ListChrome::pause_menu(0));
@@ -2894,7 +2956,7 @@ mod tests {
     /// the MENU_1 key returns to the menu.
     #[test]
     fn help_and_about_open_the_information_screen() {
-        let mut flow = PlayChrome::new(false);
+        let mut flow = PlayChrome::new();
         let mut dialogue = crate::hud::DialogueChromeState::default();
         flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
         // The recovered `moveNext` refuses a second step while a forward
@@ -2905,8 +2967,8 @@ mod tests {
             let ChromeScreen::MainMenu(menu) = &mut flow.screen else {
                 panic!("the confirm answered into the menu");
             };
-            menu.selected = 3;
-            assert_eq!(menu.selected_action(), MenuEntryAction::Help);
+            menu.select_index(3, false);
+            assert_eq!(menu.selected_action(false), MenuEntryAction::Help);
         }
         flow.handle_input(ChromeInput::Fire, None, None, &mut dialogue, 0);
         assert!(matches!(
@@ -2924,7 +2986,7 @@ mod tests {
             panic!("Help did not return to the menu");
         };
         assert_eq!(
-            menu.selected_action(),
+            menu.selected_action(false),
             MenuEntryAction::Help,
             "leaving Help returns to the Help row"
         );
@@ -2932,8 +2994,8 @@ mod tests {
             let ChromeScreen::MainMenu(menu) = &mut flow.screen else {
                 panic!("the information screen returned to the menu");
             };
-            menu.selected = 4;
-            assert_eq!(menu.selected_action(), MenuEntryAction::About);
+            menu.select_index(4, false);
+            assert_eq!(menu.selected_action(false), MenuEntryAction::About);
         }
         flow.handle_input(ChromeInput::Fire, None, None, &mut dialogue, 0);
         assert!(matches!(
@@ -2946,7 +3008,7 @@ mod tests {
             panic!("About did not return to the menu");
         };
         assert_eq!(
-            menu.selected_action(),
+            menu.selected_action(false),
             MenuEntryAction::About,
             "leaving About returns to the About row"
         );

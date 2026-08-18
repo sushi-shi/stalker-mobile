@@ -217,7 +217,7 @@ impl Harness {
             ResidentLevel::of_bundle(&loaded.bundle),
             &loaded.assembled,
             loaded.session,
-            false,
+            None,
         )
         .expect("play driver");
         let renderer = LevelSceneRenderer::new(
@@ -365,7 +365,7 @@ fn opening_searchable_body_uses_its_posed_model_as_the_target() {
         ResidentLevel::of_bundle(&loaded.bundle),
         &loaded.assembled,
         loaded.session,
-        false,
+        None,
     )
     .expect("play driver");
     let gameplay = play.session.gameplay().expect("gameplay");

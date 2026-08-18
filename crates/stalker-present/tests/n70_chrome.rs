@@ -397,14 +397,14 @@ fn real_jar_menu_slide_keeps_the_retained_background() {
     let content = Arc::new(ContentDatabase::import_jar(&jar).unwrap());
     let pack = ChromePack::from_content(&content).unwrap();
 
-    let mut menu = MainMenuChrome::new(false);
+    let mut menu = MainMenuChrome::new();
     let mut stable = surface();
-    menu.render(&mut stable, &pack);
+    menu.render(&mut stable, &pack, false);
     // One step of the recovered slide, painted onto a freshly cleared frame
     // exactly as a host frame delivers it.
-    menu.move_next();
+    menu.move_next(false);
     let mut sliding = surface();
-    menu.render(&mut sliding, &pack);
+    menu.render(&mut sliding, &pack, false);
     save_png("menu-sliding.png", &sliding);
 
     // The strip is the only band the recovered slide repaints.
@@ -447,9 +447,9 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
 
     // The stable main menu: i2.png centered plus the selected label at the
     // recovered baseline.
-    let mut menu = MainMenuChrome::new(false);
+    let mut menu = MainMenuChrome::new();
     let mut frame = surface();
-    menu.render(&mut frame, &pack);
+    menu.render(&mut frame, &pack, false);
     save_png("menu-stable.png", &frame);
     assert_eq!(
         inked_pixels(&frame),
@@ -469,7 +469,7 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
 
     // The play flow boots on the recovered ENABLE_SOUND confirmation: the
     // dialog frame with the centered question and the NO/YES soft keys.
-    let mut chrome = PlayChrome::new(false);
+    let mut chrome = PlayChrome::new();
     let mut dialogue = stalker_present::hud::DialogueChromeState::default();
     assert!(matches!(chrome.screen, ChromeScreen::SoundConfirm));
     let mut confirm_frame = surface();
@@ -548,7 +548,7 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
         panic!("settings did not return to the menu");
     };
     assert_eq!(
-        menu.selected_action(),
+        menu.selected_action(false),
         MenuEntryAction::Settings,
         "the returning menu keeps the row that opened settings"
     );

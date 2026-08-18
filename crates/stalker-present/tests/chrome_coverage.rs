@@ -43,7 +43,7 @@ use stalker_present::hud::{DialogueChromeState, HudState};
 use stalker_present::pack::ChromePack;
 use stalker_present::screens::{
     ChromeAction, ChromeInput, ChromeScreen, InformationChrome, ListChrome, MainMenuChrome,
-    OpeningNarrative, PlayChrome, SettingsChrome,
+    MenuEntryAction, OpeningNarrative, PlayChrome, SettingsChrome,
 };
 use stalker_present::surface::Surface;
 use stalker_present::{FAITHFUL_LOGICAL_HEIGHT, FAITHFUL_LOGICAL_WIDTH};
@@ -253,8 +253,8 @@ fn states(world: &World) -> Vec<(ChromeScreen, &GameSnapshot)> {
     );
     vec![
         (ChromeScreen::SoundConfirm, playing),
-        (ChromeScreen::MainMenu(MainMenuChrome::new(false)), playing),
-        (ChromeScreen::MainMenu(MainMenuChrome::new(true)), playing),
+        (ChromeScreen::MainMenu(MainMenuChrome::new()), playing),
+        (ChromeScreen::MainMenu(MainMenuChrome::new()), playing),
         (
             ChromeScreen::Narrative(OpeningNarrative::begin(0)),
             &world.narrative,
@@ -325,7 +325,7 @@ fn every_engine_command_has_a_live_producer() {
         for input in ALL_INPUTS {
             // A fresh flow per key: this asks what each state can emit, not
             // what one walk through the flow happens to hit.
-            let mut flow = PlayChrome::new(true);
+            let mut flow = PlayChrome::new();
             flow.screen = screen.clone();
             let mut dialogue = DialogueChromeState::default();
             let actions = flow.handle_input(
@@ -382,7 +382,7 @@ fn every_chrome_screen_paints() {
     };
     let mut seen: Vec<&'static str> = Vec::new();
     for (screen, snapshot) in states(&world) {
-        let mut flow = PlayChrome::new(true);
+        let mut flow = PlayChrome::new();
         flow.screen = screen;
         let mut surface = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
         surface.begin_frame();
@@ -441,17 +441,17 @@ fn no_chrome_screen_inherits_the_previous_frame() {
         // Seed a surface with a different screen's finished pixels.
         let mut carried_over = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
         carried_over.begin_frame();
-        let mut seed = PlayChrome::new(true);
-        seed.screen = ChromeScreen::MainMenu(MainMenuChrome::new(true));
+        let mut seed = PlayChrome::new();
+        seed.screen = ChromeScreen::MainMenu(MainMenuChrome::new());
         seed.render_overlay(&mut carried_over, &world.pack, Some(&world.playing), 900);
 
         // No `begin_frame`: the screen under test paints over that.
-        let mut carried = PlayChrome::new(true);
+        let mut carried = PlayChrome::new();
         carried.screen = screen.clone();
         let carried_overlay =
             carried.render_overlay(&mut carried_over, &world.pack, Some(snapshot), 1_000);
 
-        let mut fresh_flow = PlayChrome::new(true);
+        let mut fresh_flow = PlayChrome::new();
         fresh_flow.screen = screen;
         let mut fresh = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
         fresh.begin_frame();
@@ -489,7 +489,7 @@ fn the_settings_toggle_repaints_over_its_own_previous_frame() {
     let Some(world) = open_world() else {
         return; // original archives are intentionally not distributed
     };
-    let mut flow = PlayChrome::new(false);
+    let mut flow = PlayChrome::new();
     let mut dialogue = DialogueChromeState::default();
     flow.screen = ChromeScreen::Settings(SettingsChrome::open(0));
     let mut surface = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
@@ -511,7 +511,7 @@ fn the_settings_toggle_repaints_over_its_own_previous_frame() {
 
     // The same state painted onto a clean frame must be byte-identical: the
     // repaint owes nothing to what the surface already held.
-    let mut fresh_flow = PlayChrome::new(false);
+    let mut fresh_flow = PlayChrome::new();
     fresh_flow.settings = flow.settings;
     fresh_flow.screen = ChromeScreen::Settings(SettingsChrome::open(0));
     let mut fresh = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
@@ -712,9 +712,9 @@ fn every_engine_event_has_a_live_consumer() {
     for (event, (name, owner)) in events.iter().zip(EVENT_OWNERS) {
         match owner {
             EventOwner::Flow => {
-                let mut observed = PlayChrome::new(true);
+                let mut observed = PlayChrome::new();
                 observed.skip_to_play();
-                let mut ignored = PlayChrome::new(true);
+                let mut ignored = PlayChrome::new();
                 ignored.skip_to_play();
                 let _ = observed.observe_events(std::slice::from_ref(event));
                 let _ = ignored.observe_events(&[]);
@@ -738,9 +738,9 @@ fn every_engine_event_has_a_live_consumer() {
             EventOwner::FlowProfile => {
                 // A flow that has a save: the menu offers Continue until the
                 // campaign ends, and then must not, on this boot or the next.
-                let mut observed = PlayChrome::new(true);
+                let mut observed = PlayChrome::new();
                 observed.skip_to_play();
-                let mut ignored = PlayChrome::new(true);
+                let mut ignored = PlayChrome::new();
                 ignored.skip_to_play();
                 let actions = observed.observe_events(std::slice::from_ref(event));
                 assert!(
@@ -755,13 +755,20 @@ fn every_engine_event_has_a_live_consumer() {
                 );
                 observed.show_main_menu();
                 ignored.show_main_menu();
-                let row = |flow: &PlayChrome| match &flow.screen {
-                    ChromeScreen::MainMenu(menu) => menu.with_load,
+                let row = |flow: &PlayChrome, save_available| match &flow.screen {
+                    ChromeScreen::MainMenu(menu) => {
+                        let mut menu = menu.clone();
+                        menu.move_next(save_available);
+                        menu.selected_action(save_available) == MenuEntryAction::LoadSave
+                    }
                     other => panic!("{name}: expected the main menu, got {other:?}"),
                 };
-                assert!(row(&ignored), "the untouched flow still offers Continue");
                 assert!(
-                    !row(&observed),
+                    row(&ignored, true),
+                    "the untouched slot still offers Continue"
+                );
+                assert!(
+                    !row(&observed, false),
                     "{name} must clear the recovered player profile, so the \
                      main menu drops its Continue row"
                 );
@@ -812,7 +819,7 @@ fn the_death_deadline_returns_the_play_flow_to_the_menu() {
         .load_level(&LevelId::new("levels/l0").unwrap())
         .unwrap();
     let level_map = session.level_world().map(|world| Arc::clone(world.map()));
-    let mut flow = PlayChrome::new(false);
+    let mut flow = PlayChrome::new();
     flow.skip_to_play();
     let mut surface = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
     let mut hud = HudState::default();
@@ -879,9 +886,12 @@ fn the_death_deadline_returns_the_play_flow_to_the_menu() {
             &mut surface,
             &pack,
             &mut hud,
-            &snapshot,
-            level_map.as_deref(),
-            now as i64,
+            &stalker_present::screens::PlayChromeFrame {
+                save_available: false,
+                snapshot: &snapshot,
+                level_map: level_map.as_deref(),
+                wall_now: now as i64,
+            },
         );
         pending.extend(flow.take_engine_commands());
         if screen_name(&flow.screen) == "main_menu" {

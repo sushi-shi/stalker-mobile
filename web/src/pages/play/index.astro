@@ -163,7 +163,6 @@ const base = import.meta.env.BASE_URL;
   let members: Map<string, Uint8Array> | null = null;
   let game: any = null;
   let viewer: any = null;
-  let saveSlot: Uint8Array | null = null;
   let paused = false;
   let running = false;
   let recentEvents: string[] = [];
@@ -173,20 +172,19 @@ const base = import.meta.env.BASE_URL;
     status.classList.toggle("error", error);
   };
 
-  // One optional save owns availability everywhere. The outer download
-  // button and both recovered menus are derived views of this slot.
-  const setSaveSlot = (save: Uint8Array | null) => {
-    saveSlot = save;
-    const available = saveSlot !== null;
-    downloadButton.disabled = !available;
-    game?.set_save_available(available);
+  // Rust owns one Option<SaveGame>. The page controls are only views of it.
+  const syncSaveControls = () => {
+    downloadButton.disabled = !game?.has_save();
   };
-  const discardSave = () => setSaveSlot(null);
+  const discardSave = () => {
+    game?.discard_save();
+    syncSaveControls();
+  };
   const saveCurrentGame = () => {
     if (!game) return;
     try {
-      const bytes = new Uint8Array(game.save_bytes());
-      setSaveSlot(bytes);
+      const bytes = new Uint8Array(game.save_current());
+      syncSaveControls();
       setStatus(`Saved ${bytes.length} bytes.`);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error), true);
@@ -280,9 +278,9 @@ const base = import.meta.env.BASE_URL;
         eventsOutput.textContent = "";
         break;
       case "restore_save": {
-        if (saveSlot && game) {
+        if (game?.has_save()) {
           try {
-            game.restore_save_bytes(saveSlot);
+            game.restore_save();
             setStatus("Loaded the saved game.");
           } catch (error) {
             setStatus(error instanceof Error ? error.message : String(error), true);
@@ -666,7 +664,7 @@ const base = import.meta.env.BASE_URL;
       recentEvents = [];
       eventsOutput.textContent = "";
       game = new wasm.ModernGame(members!);
-      game.set_save_available(saveSlot !== null);
+      syncSaveControls();
       {
         const [sound, vibration, locale] = loadSettings();
         game.configure_settings(sound, vibration);
@@ -709,10 +707,10 @@ const base = import.meta.env.BASE_URL;
 
   uploadButton.addEventListener("click", () => loadInput.click());
   downloadButton.addEventListener("click", () => {
-    if (!saveSlot) return;
+    if (!game?.has_save()) return;
     const link = document.createElement("a");
     link.download = "stalker-save.json";
-    const bytes = new Uint8Array(saveSlot);
+    const bytes = new Uint8Array(game.save_slot_bytes());
     link.href = URL.createObjectURL(new Blob([bytes.buffer as ArrayBuffer], { type: "application/json" }));
     link.click();
     URL.revokeObjectURL(link.href);
@@ -723,8 +721,8 @@ const base = import.meta.env.BASE_URL;
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (!game || !viewer) await startGame();
-      game.validate_save_bytes(bytes);
-      setSaveSlot(bytes);
+      game.install_save_bytes(bytes);
+      syncSaveControls();
       setStatus("Uploaded the save. Load Game is now available.");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error), true);

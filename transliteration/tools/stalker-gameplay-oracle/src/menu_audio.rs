@@ -379,7 +379,7 @@ impl CandidateRun {
     /// Opens the modern flow on the same boot screen the reference reaches,
     /// with the recovered sound and vibration settings both enabled.
     pub fn open(continuous_menu_music: bool) -> Self {
-        let mut chrome = PlayChrome::new(false);
+        let mut chrome = PlayChrome::new();
         chrome.set_settings(true, true);
         let mut director = AudioDirector::default();
         director.continuous_menu_music = continuous_menu_music;
