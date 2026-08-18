@@ -2412,6 +2412,9 @@ impl Default for PlayChrome {
 /// serialized event queue gives the original for free.
 pub struct PlayChromeFrame<'a> {
     pub save_available: bool,
+    /// Session-wide hidden-code latch; presentation derives its camp aliases
+    /// directly from the audio director's single owner.
+    pub letov_easter_egg: bool,
     pub snapshot: &'a stalker_engine::GameSnapshot,
     pub level_map: Option<&'a stalker_scene::LevelMap>,
     pub wall_now: i64,
@@ -2439,6 +2442,7 @@ pub fn paint_chrome(
                 snapshot: frame.snapshot,
                 level_map: frame.level_map,
                 wall_now: frame.wall_now,
+                letov_easter_egg: frame.letov_easter_egg,
             },
             hud_state,
         );
@@ -2469,6 +2473,7 @@ pub fn service_repaint(
         hud_state,
         &PlayChromeFrame {
             save_available: false,
+            letov_easter_egg: false,
             snapshot,
             level_map,
             wall_now,

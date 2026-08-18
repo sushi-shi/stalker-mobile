@@ -71,7 +71,12 @@ impl ChromeContext {
     }
 
     /// One chrome paint (`GameCanvas.paint`) into the CPU surface.
-    fn paint(&mut self, snapshot: &stalker_engine::GameSnapshot, wall_now: i64) {
+    fn paint(
+        &mut self,
+        snapshot: &stalker_engine::GameSnapshot,
+        wall_now: i64,
+        letov_easter_egg: bool,
+    ) {
         let save_available = self.save_slot.is_some();
         stalker_present::screens::paint_chrome(
             &mut self.flow,
@@ -80,6 +85,7 @@ impl ChromeContext {
             &mut self.hud,
             &stalker_present::screens::PlayChromeFrame {
                 save_available,
+                letov_easter_egg,
                 snapshot,
                 level_map: self.level_map.as_deref(),
                 wall_now,
@@ -92,9 +98,14 @@ impl ChromeContext {
     /// so a key can never overtake its own screen's first render. The
     /// browser delivers `keydown` immediately while paints wait for
     /// `requestAnimationFrame`; MIDP puts both in one serialized queue.
-    fn service_repaint(&mut self, snapshot: &stalker_engine::GameSnapshot, wall_now: i64) {
+    fn service_repaint(
+        &mut self,
+        snapshot: &stalker_engine::GameSnapshot,
+        wall_now: i64,
+        letov_easter_egg: bool,
+    ) {
         if self.flow.repaint_pending() {
-            self.paint(snapshot, wall_now);
+            self.paint(snapshot, wall_now, letov_easter_egg);
         }
     }
 
@@ -279,7 +290,8 @@ impl crate::App {
         let mut chrome = game.chrome.borrow_mut();
         // Rasterize this frame's recovered chrome; the overlay pass picks it
         // up from `sync_chrome_overlay` before anything composites.
-        chrome.paint(&snapshot, wall_now);
+        let letov_easter_egg = game.audio.borrow().director.letov_easter_egg_active();
+        chrome.paint(&snapshot, wall_now, letov_easter_egg);
         // The paint side's engine commands (the narrative scroll ran out)
         // queue for the next frame's advance, exactly as the original's
         // paint latch is consumed by the next update.
@@ -656,13 +668,14 @@ impl ModernGame {
             _ => return Ok(r#"{"handled":false,"action":"none"}"#.to_owned()),
         };
         let snapshot = self.session.borrow_mut().snapshot();
+        let letov_easter_egg = self.audio.borrow().director.letov_easter_egg_active();
         let mut chrome = self.chrome.borrow_mut();
         // The device delivers `paint` and `keyPressed` through one
         // serialized event queue, so the repaint `showScreen` posts at
         // activation always runs before the next key. `keydown` arrives here
         // outside the animation frame, so the owed paint runs now instead.
         let wall_now_ms = chrome.wall_now_ms;
-        chrome.service_repaint(&snapshot, wall_now_ms);
+        chrome.service_repaint(&snapshot, wall_now_ms, letov_easter_egg);
         let mode = snapshot.gameplay.as_ref().map(|gameplay| gameplay.mode);
         // In free play the directional keys belong to the recovered aim
         // model the engine owns; chrome takes them only on its own screens.

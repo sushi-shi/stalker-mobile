@@ -720,6 +720,7 @@ test("typing letov on the main menu schedules the hidden track", async ({ page, 
     (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.audio_stats_json(),
   ));
   expect(audio.director.started["menu-easter-egg"]).toBe(1);
+  expect(audio.director.letov_easter_egg).toBe(true);
   expect(audio.sink.easter_egg).toContain("buffered");
 });
 

@@ -170,6 +170,8 @@ pub struct AudioStats {
     pub suppressed_plays: u32,
     /// Vibrations refused by the enable/zero gates.
     pub suppressed_vibrations: u32,
+    /// The hidden main-menu code's one session-wide latch.
+    pub letov_easter_egg: bool,
 }
 
 /// The shared playback policy state.
@@ -202,6 +204,7 @@ pub struct AudioDirector {
     suppressed_plays: u32,
     suppressed_vibrations: u32,
     menu_code_position: usize,
+    letov_easter_egg: bool,
 }
 
 impl Default for AudioDirector {
@@ -220,6 +223,7 @@ impl Default for AudioDirector {
             suppressed_plays: 0,
             suppressed_vibrations: 0,
             menu_code_position: 0,
+            letov_easter_egg: false,
         }
     }
 }
@@ -339,6 +343,7 @@ impl AudioDirector {
 
             if self.menu_code_position == "letov".len() {
                 self.menu_code_position = 0;
+                self.letov_easter_egg = true;
                 if self.sound_enabled {
                     ops.push(SinkOp::StopActive);
                     ops.push(SinkOp::StartMenuEasterEgg {
@@ -376,6 +381,13 @@ impl AudioDirector {
         self.active
     }
 
+    /// Whether the main-menu hidden code has activated its session-wide
+    /// presentation changes. Audio and character labels derive from this
+    /// one latch; it is not save-game state.
+    pub fn letov_easter_egg_active(&self) -> bool {
+        self.letov_easter_egg
+    }
+
     pub fn stats(&self) -> AudioStats {
         AudioStats {
             started: self.started.clone(),
@@ -386,6 +398,7 @@ impl AudioDirector {
             unknown_assets: self.unknown_assets.clone(),
             suppressed_plays: self.suppressed_plays,
             suppressed_vibrations: self.suppressed_vibrations,
+            letov_easter_egg: self.letov_easter_egg,
         }
     }
 }
@@ -615,11 +628,25 @@ mod tests {
             ]
         );
         assert_eq!(director.stats().started.get("menu-easter-egg"), Some(&1));
+        assert!(director.letov_easter_egg_active());
 
         ops.clear();
         director.observe_screen(ScreenKind::Settings, &mut ops);
         assert!(!director.menu_text_input("letov", &mut ops));
         assert!(ops.is_empty());
+    }
+
+    #[test]
+    fn disabled_sound_still_activates_the_letov_presentation() {
+        let mut director = AudioDirector {
+            sound_enabled: false,
+            ..Default::default()
+        };
+        let mut ops = Vec::new();
+        director.observe_screen(ScreenKind::MainMenu, &mut ops);
+        assert!(director.menu_text_input("letov", &mut ops));
+        assert!(ops.is_empty());
+        assert!(director.letov_easter_egg_active());
     }
 
     /// The recovered settings application: turning sound off stops the

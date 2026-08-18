@@ -939,6 +939,23 @@ fn runtime_authored_text_is_spellable_in_every_offered_font() {
     );
 }
 
+#[test]
+fn letov_aliases_keep_the_baseline_cyrillic_face_in_every_locale() {
+    let Some(mut pack) = pack() else {
+        return;
+    };
+    for language in tree().set().iter() {
+        pack.set_locale(&language.tag, &bundle_asset)
+            .unwrap_or_else(|error| panic!("{}: {error}", language.tag));
+        for alias in ["Селиванов", "Махно", "Рябинов"] {
+            let glyphs = pack
+                .encode_baseline(alias)
+                .unwrap_or_else(|missing| panic!("{}: cannot draw {missing:?}", language.tag));
+            assert_eq!(glyphs.len(), alias.chars().count());
+        }
+    }
+}
+
 /// A host that cannot load the asked-for language puts the row back.
 ///
 /// The native `--jar` route carries only its own build's language, so this is

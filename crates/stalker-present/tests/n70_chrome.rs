@@ -80,6 +80,7 @@ fn real_jar_hud_chrome_draws_the_recovered_pixels() {
             snapshot: &snapshot,
             level_map: map.as_deref(),
             wall_now: 0,
+            letov_easter_egg: false,
         },
         &mut state,
     );
@@ -182,6 +183,7 @@ fn real_jar_hud_chrome_draws_the_recovered_pixels() {
             snapshot: &third_person_snapshot,
             level_map: map.as_deref(),
             wall_now: 0,
+            letov_easter_egg: false,
         },
         &mut third_person_state,
     );
@@ -245,6 +247,7 @@ fn real_jar_hud_chrome_draws_the_recovered_pixels() {
             snapshot: &snapshot,
             level_map: map.as_deref(),
             wall_now: 0,
+            letov_easter_egg: false,
         },
         &mut baseline_state,
     );
@@ -256,6 +259,7 @@ fn real_jar_hud_chrome_draws_the_recovered_pixels() {
             snapshot: &snapshot,
             level_map: map.as_deref(),
             wall_now: 0,
+            letov_easter_egg: false,
         },
         &mut money_state,
     );
@@ -275,6 +279,7 @@ fn real_jar_hud_chrome_draws_the_recovered_pixels() {
                 snapshot: &snapshot,
                 level_map: map.as_deref(),
                 wall_now: 0,
+                letov_easter_egg: false,
             },
             &mut money_state,
         );
@@ -291,6 +296,7 @@ fn real_jar_hud_chrome_draws_the_recovered_pixels() {
             snapshot: &snapshot,
             level_map: map.as_deref(),
             wall_now: 0,
+            letov_easter_egg: false,
         },
         &mut money_state,
     );
@@ -328,6 +334,7 @@ fn real_jar_full_screen_modes_draw_the_recovered_screens() {
             snapshot: &snapshot,
             level_map: None,
             wall_now: 0,
+            letov_easter_egg: false,
         },
         &mut state,
     );
@@ -364,6 +371,7 @@ fn real_jar_full_screen_modes_draw_the_recovered_screens() {
             snapshot: &snapshot,
             level_map: None,
             wall_now: 0,
+            letov_easter_egg: false,
         },
         &mut state,
     );
@@ -737,6 +745,7 @@ fn real_jar_world_map_draws_a_repeatable_camp() {
             snapshot: &snapshot,
             level_map: None,
             wall_now: 0,
+            letov_easter_egg: false,
         },
         &mut state,
     );
@@ -754,6 +763,7 @@ fn real_jar_world_map_draws_a_repeatable_camp() {
             snapshot: &snapshot,
             level_map: None,
             wall_now: 0,
+            letov_easter_egg: false,
         },
         &mut state,
     );

@@ -41,6 +41,11 @@ pub struct ChromePack {
     pub data: DataPack,
     /// Decoded font faces in pack order (0 = highlight face, 1 = regular).
     pub fonts: Vec<FontFace>,
+    /// The content baseline's decoded faces and reading table, retained for
+    /// runtime-authored proper names that deliberately remain Cyrillic when
+    /// the rest of the interface switches language.
+    baseline_fonts: Vec<FontFace>,
+    baseline_page: Option<stalker_formats::text::CodePage>,
     /// `ResourceManager.images`: `i<slot>.png` by slot; absent slots stay
     /// `None` (the corpus ships 0, 2, 10, 11, 12).
     pub images: Vec<Option<ChromeImage>>,
@@ -138,8 +143,12 @@ impl ChromePack {
                     .transpose()
             })
             .collect::<Result<Vec<_>, ChromeError>>()?;
+        let language = languages.by_pack("d").cloned();
+        let baseline_page = language.as_ref().map(|language| language.font.page.clone());
         Ok(Self {
             data,
+            baseline_fonts: fonts.clone(),
+            baseline_page,
             fonts,
             images,
             weapons,
@@ -152,7 +161,7 @@ impl ChromePack {
             // The pack just loaded is the archive's own `d`, so the language
             // showing is whichever one the tree says ships under that name.
             // Nothing here picks a language; the tree does.
-            language: languages.by_pack("d").cloned(),
+            language,
             languages,
         })
     }
@@ -262,6 +271,22 @@ impl ChromePack {
             .page
             .encode(text)
             .map(|glyphs| glyphs.into_iter().map(|glyph| glyph as i8).collect())
+    }
+
+    /// Encodes against the content baseline's face, independent of the
+    /// currently selected interface language.
+    pub fn encode_baseline(&self, text: &str) -> Result<Vec<i8>, char> {
+        let Some(page) = &self.baseline_page else {
+            return Err(text.chars().next().unwrap_or('\0'));
+        };
+        page.encode(text)
+            .map(|glyphs| glyphs.into_iter().map(|glyph| glyph as i8).collect())
+    }
+
+    pub fn baseline_font(&self, index: usize) -> &FontFace {
+        self.baseline_fonts
+            .get(index)
+            .unwrap_or_else(|| &self.baseline_fonts[0])
     }
 
     pub fn font(&self, index: usize) -> &FontFace {

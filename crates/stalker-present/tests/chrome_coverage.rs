@@ -888,6 +888,7 @@ fn the_death_deadline_returns_the_play_flow_to_the_menu() {
             &mut hud,
             &stalker_present::screens::PlayChromeFrame {
                 save_available: false,
+                letov_easter_egg: false,
                 snapshot: &snapshot,
                 level_map: level_map.as_deref(),
                 wall_now: now as i64,

@@ -28,8 +28,8 @@ use crate::sprites::{
 };
 use crate::surface::Surface;
 use crate::text::{
-    draw_text, draw_unsigned_integer, draw_wrapped_text, key_slot, measure_text_with_cell_spacing,
-    wrap_text,
+    draw_glyph_run, draw_text, draw_unsigned_integer, draw_wrapped_text, key_slot,
+    measure_glyphs_with_cell_spacing, measure_text_with_cell_spacing, wrap_text,
 };
 use crate::{FAITHFUL_LOGICAL_HEIGHT as HEIGHT_U32, FAITHFUL_LOGICAL_WIDTH as WIDTH_U32};
 
@@ -90,27 +90,86 @@ pub fn speaker_text_id(code: i16) -> Option<usize> {
 /// The engine's dialogue speakers are entity names; the recovered HUD needs
 /// the same ledger slots `currentDialogueSpeakerTextId` selects.
 pub fn speaker_name_text_id(name: &str) -> Option<usize> {
+    speaker_code(name).and_then(speaker_text_id)
+}
+
+fn speaker_code(name: &str) -> Option<i16> {
     Some(match name {
-        "wonk" => 340,
-        "fence" => 339,
-        "rusty" => 337,
-        "galosh" => 338,
-        "mole" => 343,
-        "parent" => 345,
-        "muzzle" => 344,
-        "gutalin" => 348,
-        "hose" => 350,
-        "belomor" => 349,
-        "kainazovskiy" => 351,
-        "coward" => 342,
-        "whistler" => 341,
-        "manikovskiy" => 347,
-        "cap" => 346,
-        "kobold" => 352,
-        "ghost" => 353,
-        "radio" => 387,
+        "wonk" => 4,
+        "fence" => 5,
+        "rusty" => 6,
+        "galosh" => 7,
+        "mole" => 8,
+        "parent" => 9,
+        "muzzle" => 10,
+        "gutalin" => 11,
+        "hose" => 12,
+        "belomor" => 13,
+        "kainazovskiy" => 14,
+        "coward" => 15,
+        "whistler" => 16,
+        "manikovskiy" => 17,
+        "cap" => 18,
+        "kobold" => 19,
+        "ghost" => 20,
+        "radio" => 21,
         _ => return None,
     })
+}
+
+enum SpeakerLabel {
+    Ledger(usize),
+    Runtime(Vec<i8>),
+}
+
+impl SpeakerLabel {
+    fn width(&self, pack: &ChromePack) -> i32 {
+        match self {
+            Self::Ledger(text_id) => {
+                measure_text_with_cell_spacing(&pack.data.text, pack.font(0), *text_id)
+            }
+            Self::Runtime(glyphs) => {
+                measure_glyphs_with_cell_spacing(pack.baseline_font(0), glyphs)
+            }
+        }
+    }
+
+    fn draw(&self, surface: &mut Surface, pack: &ChromePack, x: i32, y: i32) {
+        match self {
+            Self::Ledger(text_id) => {
+                draw_text(surface, &pack.data.text, pack.font(0), *text_id, x, y, 0)
+            }
+            Self::Runtime(glyphs) => {
+                draw_glyph_run(surface, pack.baseline_font(0), glyphs, x, y, 0)
+            }
+        }
+    }
+}
+
+fn speaker_label(
+    pack: &ChromePack,
+    gameplay: &GameplayState,
+    code: i16,
+    letov_easter_egg: bool,
+) -> Option<SpeakerLabel> {
+    if let Some(glyphs) = letov_camp_alias(gameplay.current_location, code, letov_easter_egg)
+        .and_then(|name| pack.encode_baseline(name).ok())
+    {
+        return Some(SpeakerLabel::Runtime(glyphs));
+    }
+    speaker_text_id(code).map(SpeakerLabel::Ledger)
+}
+
+fn letov_camp_alias(current_location: i32, code: i16, active: bool) -> Option<&'static str> {
+    if !active || current_location != 1 {
+        return None;
+    }
+    match code {
+        7 => Some("Селиванов"),
+        5 => Some("Махно"),
+        4 => Some("Рябинов"),
+        _ => None,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -397,6 +456,9 @@ pub struct ChromeFrame<'a> {
     pub level_map: Option<&'a LevelMap>,
     /// Wall-clock milliseconds (`System.currentTimeMillis` flows).
     pub wall_now: i64,
+    /// The shared audio director's hidden-code latch. It is carried into the
+    /// frame rather than copied into presentation state.
+    pub letov_easter_egg: bool,
 }
 
 impl<'a> ChromeFrame<'a> {
@@ -440,7 +502,7 @@ pub fn render_hud(
             // radiation bar, and money notification still draw.
             if !gameplay.third_person_transition_active {
                 if gameplay.player.zoom_active {
-                    draw_aim_reticle(surface, pack, gameplay, 2);
+                    draw_aim_reticle(surface, pack, gameplay, 2, frame.letov_easter_egg);
                 } else {
                     draw_weapon_and_muzzle_flash(surface, pack, gameplay, state);
                     let trigger = nearby_dialogue_trigger(gameplay);
@@ -448,11 +510,11 @@ pub fn render_hud(
                         nearby_usable_connection(gameplay, map, &|raw| frame.has_quest_item(raw))
                     });
                     if trigger.is_some() || connection {
-                        draw_aim_reticle(surface, pack, gameplay, 0);
+                        draw_aim_reticle(surface, pack, gameplay, 0, frame.letov_easter_egg);
                     } else if interaction_lock_visible(gameplay) {
                         draw_interaction_lock(surface, pack, gameplay);
                     } else {
-                        draw_aim_reticle(surface, pack, gameplay, 1);
+                        draw_aim_reticle(surface, pack, gameplay, 1, frame.letov_easter_egg);
                     }
                 }
             }
@@ -538,6 +600,7 @@ fn draw_aim_reticle(
     pack: &ChromePack,
     gameplay: &GameplayState,
     reticle: usize,
+    letov_easter_egg: bool,
 ) {
     let Some(sprite) = pack.reticles.get(reticle) else {
         return;
@@ -557,19 +620,16 @@ fn draw_aim_reticle(
         .and_then(|codes| codes.get(trigger))
         .copied()
         .unwrap_or(0);
-    let Some(name_id) = speaker_text_id(code) else {
+    let Some(label) = speaker_label(pack, gameplay, code, letov_easter_egg) else {
         return;
     };
     let font = pack.font(0);
-    let width = measure_text_with_cell_spacing(&pack.data.text, font, name_id);
-    draw_text(
+    let width = label.width(pack);
+    label.draw(
         surface,
-        &pack.data.text,
-        font,
-        name_id,
+        pack,
         ((WIDTH / 2) - (width / 2)) + 5,
         y - font.height(),
-        0,
     );
 }
 
@@ -1052,26 +1112,21 @@ fn draw_dialogue_screen(
         return;
     };
     draw_composite(surface, pack, composite_id::DIALOGUE_SPEAKER_AREA, 0, -3);
-    let speaker_id = view
+    let speaker_code = view
         .speech
         .last()
-        .and_then(|speech| speaker_name_text_id(speech.speaker.as_str()));
+        .and_then(|speech| speaker_code(speech.speaker.as_str()));
+    let speaker_id = speaker_code.and_then(speaker_text_id);
     let mut name_y = 5;
     if speaker_id == Some(text_id::RADIO_NAME) {
         name_y += composite_part_bounds(pack, composite_id::DIALOGUE_PANEL, 3, 0)[3]
             + composite_part_bounds(pack, composite_id::DIALOGUE_PANEL, 4, 0)[3]
             + composite_part_bounds(pack, composite_id::DIALOGUE_PANEL, 5, 0)[3];
     }
-    if let Some(speaker_id) = speaker_id {
-        draw_text(
-            surface,
-            &pack.data.text,
-            pack.font(0),
-            speaker_id,
-            15,
-            name_y,
-            0,
-        );
+    if let Some(label) =
+        speaker_code.and_then(|code| speaker_label(pack, gameplay, code, frame.letov_easter_egg))
+    {
+        label.draw(surface, pack, 15, name_y);
     }
     draw_soft_keys(surface, pack, gameplay, 0, 1, text_id::SKIP as i32, true);
 
@@ -1201,6 +1256,16 @@ fn draw_dialogue_screen(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letov_aliases_cover_only_the_three_noncritical_first_camp_speakers() {
+        assert_eq!(letov_camp_alias(1, 7, true), Some("Селиванов"));
+        assert_eq!(letov_camp_alias(1, 5, true), Some("Махно"));
+        assert_eq!(letov_camp_alias(1, 4, true), Some("Рябинов"));
+        assert_eq!(letov_camp_alias(1, 6, true), None, "Rusty stays named");
+        assert_eq!(letov_camp_alias(0, 7, true), None, "only the first camp");
+        assert_eq!(letov_camp_alias(1, 7, false), None, "only after letov");
+    }
 
     #[test]
     fn radio_scroll_ticks_follow_the_reference_clock_not_paint_frequency() {

@@ -738,6 +738,7 @@ impl NativePlay {
             &mut self.hud,
             &stalker_present::screens::PlayChromeFrame {
                 save_available,
+                letov_easter_egg: self.audio.letov_easter_egg_active(),
                 snapshot,
                 level_map: self.level_map.as_deref(),
                 wall_now,
