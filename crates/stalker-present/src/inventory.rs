@@ -254,11 +254,11 @@ fn append_styled(target: &mut Vec<StyledGlyph>, source: &[StyledGlyph]) {
     target.extend_from_slice(source);
 }
 
-/// Finds complete numeric tokens in already-encoded legacy prose. This must
-/// use token context: on the Russian page, for example, lowercase Cyrillic
-/// `о` and digit `0` deliberately share cell zero. Runs containing an
-/// unambiguous digit are numbers; runs made only from ambiguous cells require
-/// numeric punctuation or a stat-label delimiter.
+/// Finds complete numeric tokens inside a paragraph already reviewed as
+/// containing numeric copy. On the English page lowercase `s` and digit `5`
+/// share one cell, so sentence punctuation is deliberately not evidence of a
+/// number. A sign, a percent suffix, a decimal separator, or a stat delimiter
+/// can disambiguate a run, and the complete signed/percent token is styled.
 fn numeric_token_mask(page: Option<&CodePage>, glyphs: &[i8]) -> Vec<bool> {
     let Some(page) = page else {
         return vec![false; glyphs.len()];
@@ -299,42 +299,73 @@ fn numeric_token_mask(page: Option<&CodePage>, glyphs: &[i8]) -> Vec<bool> {
             }
             break;
         }
-        let end = index;
-        let previous = glyphs[..start]
+        let digit_end = index;
+        let signed_start = start.checked_sub(1).filter(|&previous| {
+            let glyph = glyphs[previous];
+            glyph >= 0
+                && ['+', '-']
+                    .into_iter()
+                    .any(|character| page.glyph(character) == Some(glyph as u8))
+        });
+        let token_start = signed_start.unwrap_or(start);
+        let percent_end = (digit_end < glyphs.len()
+            && glyphs[digit_end] >= 0
+            && page.glyph('%') == Some(glyphs[digit_end] as u8))
+        .then_some(digit_end + 1);
+        let token_end = percent_end.unwrap_or(digit_end);
+        let previous = glyphs[..token_start]
             .iter()
             .rev()
             .copied()
             .find(|&glyph| i32::from(glyph) != SPACE_GLYPH);
-        let next = glyphs[end..]
-            .iter()
-            .copied()
-            .find(|&glyph| i32::from(glyph) != SPACE_GLYPH);
-        let delimited_as_stat = previous.is_some_and(|glyph| {
-            glyph >= 0
-                && page
-                    .character(glyph as u8)
-                    .is_some_and(|character| matches!(character, ':' | '+' | '-'))
-        });
-        let followed_by_numeric_punctuation = next.is_some_and(|glyph| {
-            glyph >= 0
-                && page
-                    .character(glyph as u8)
-                    .is_some_and(|character| matches!(character, '.' | ',' | '%'))
-        });
+        let delimited_as_stat =
+            previous.is_some_and(|glyph| glyph >= 0 && page.glyph(':') == Some(glyph as u8));
         if has_unambiguous_digit
             || delimited_as_stat
-            || followed_by_numeric_punctuation
-            || glyphs[start..end].iter().any(|&glyph| is_decimal(glyph))
+            || signed_start.is_some()
+            || percent_end.is_some()
+            || glyphs[start..digit_end]
+                .iter()
+                .any(|&glyph| is_decimal(glyph))
         {
-            highlighted[start..end].fill(true);
+            highlighted[token_start..token_end].fill(true);
         }
     }
     highlighted
 }
 
-fn style_item_paragraph(pack: &ChromePack, glyphs: &[i8]) -> Vec<StyledGlyph> {
-    let highlighted =
-        numeric_token_mask(pack.language().map(|language| &language.font.page), glyphs);
+/// Reviewed numeric-copy rows in item descriptions 311..=336. This is an
+/// explicit reading of the authored descriptions, not a guess based on atlas
+/// cells: prose rows such as Fireball's sentence ending in `anomalies.` are
+/// excluded even though that `s` shares digit 5's cell. Model names and the
+/// actual stat/value rows are included deliberately.
+fn item_paragraph_has_numbers(text_id: usize, paragraph: usize) -> bool {
+    match text_id {
+        311 | 312 => matches!(paragraph, 2..=4),
+        313 => matches!(paragraph, 2..=3),
+        317..=319 => matches!(paragraph, 0..=2),
+        320..=324 => matches!(paragraph, 2..=6),
+        325..=328 => matches!(paragraph, 0..=6),
+        329 => paragraph == 0 || matches!(paragraph, 2..=6),
+        330..=333 => matches!(paragraph, 2..=5),
+        334 => matches!(paragraph, 2..=6),
+        335 => matches!(paragraph, 2..=7),
+        336 => matches!(paragraph, 2..=4),
+        _ => false,
+    }
+}
+
+fn style_item_paragraph(
+    pack: &ChromePack,
+    text_id: usize,
+    paragraph: usize,
+    glyphs: &[i8],
+) -> Vec<StyledGlyph> {
+    let highlighted = if item_paragraph_has_numbers(text_id, paragraph) {
+        numeric_token_mask(pack.language().map(|language| &language.font.page), glyphs)
+    } else {
+        vec![false; glyphs.len()]
+    };
     glyphs
         .iter()
         .zip(highlighted)
@@ -399,7 +430,7 @@ fn draw_item_information(
         .filter(|paragraph| !paragraph.is_empty())
         .collect();
     for (paragraph_index, paragraph) in paragraphs.iter().enumerate() {
-        let styled = style_item_paragraph(pack, paragraph);
+        let styled = style_item_paragraph(pack, text_id, paragraph_index, paragraph);
         let lines = wrap_item_paragraph(
             pack,
             &styled,
@@ -1736,7 +1767,7 @@ mod tests {
         CodePage::new(
             vec![
                 'о', '1', '2', '3', '4', 's', '6', '7', '8', '9', ':', '.', ',', '%', 'а', 'ч',
-                'к', 'в',
+                'к', 'в', '+', '-',
             ],
             vec![(0, '0'), (5, '5')],
         )
@@ -1751,6 +1782,11 @@ mod tests {
             vec![false; 5]
         );
         assert_eq!(numeric_token_mask(Some(&page), &[0]), vec![false]);
+        assert_eq!(
+            numeric_token_mask(Some(&page), &[5, 11]),
+            vec![false, false],
+            "sentence-final English s is not digit 5"
+        );
 
         // Definite multi-digit and decimal values still include the shared
         // zero/five cells once the complete token establishes their meaning.
@@ -1764,6 +1800,22 @@ mod tests {
             numeric_token_mask(Some(&page), &[10, -1, 0, 11]),
             vec![false, false, true, false]
         );
+        assert_eq!(
+            numeric_token_mask(Some(&page), &[18, 6, 0, 13]),
+            vec![true; 4],
+            "the whole +60% token uses the highlight face"
+        );
+    }
+
+    #[test]
+    fn numeric_item_paragraphs_are_the_reviewed_authored_rows() {
+        assert!(!item_paragraph_has_numbers(330, 1));
+        assert!(item_paragraph_has_numbers(330, 2));
+        assert!(!item_paragraph_has_numbers(335, 1));
+        assert!(item_paragraph_has_numbers(335, 5));
+        assert!(item_paragraph_has_numbers(329, 0));
+        assert!(!item_paragraph_has_numbers(329, 1));
+        assert!(!item_paragraph_has_numbers(314, 0));
     }
 
     #[test]
