@@ -38,8 +38,9 @@
 //!   cannot differ.
 //! - That post-toggle re-activation preserves the selected slot instead of
 //!   reproducing the recovered reset to zero. It uses the same shared
-//!   carousel relatch as exchange mutations, so selection and viewport stay
-//!   connected.
+//!   carousel relatch as exchange mutations. The relatch retains the pixel
+//!   viewport wherever it remains valid, independently of list growth after
+//!   the visible run, while still keeping the selected item on-screen.
 //! - Exchange Up/Down (including browser wheel input) walks counterparty
 //!   stock followed by player inventory instead of blindly toggling panels.
 //! - Item-information rows retain localized legacy wording but use Help's
@@ -651,6 +652,34 @@ impl ItemCarouselChrome {
         }
     }
 
+    /// Relatches changed content without treating it as a newly opened
+    /// carousel. Content appended beyond the visible run must not move that
+    /// run; shrinking content clamps an origin that no longer exists, and a
+    /// changed selected slot moves the viewport only when needed to keep the
+    /// selection visible.
+    fn relatch_offsets(&mut self, pack: &ChromePack, items: &[i16], selected: i32) {
+        self.content_width = items.iter().map(|&raw| item_width(pack, raw)).sum();
+        let selected = Self::clamp_selection(selected, items.len() as i32);
+        let selected_offset = Self::item_offset(pack, items, selected);
+        let selected_width = items
+            .get(selected as usize)
+            .map(|&raw| item_width(pack, raw))
+            .unwrap_or(0);
+        self.relatch_metrics(selected_offset, selected_width);
+    }
+
+    fn relatch_metrics(&mut self, selected_offset: i32, selected_width: i32) {
+        let minimum_offset = (self.visible_width - self.content_width).min(0);
+        self.scroll_offset_x = self.scroll_offset_x.clamp(minimum_offset, 0);
+        let selected_left = selected_offset + self.scroll_offset_x;
+        if selected_left < 0 {
+            self.scroll_offset_x = -selected_offset;
+        } else if selected_left + selected_width > self.visible_width {
+            self.scroll_offset_x = self.visible_width - selected_offset - selected_width;
+        }
+        self.scroll_offset_x = self.scroll_offset_x.clamp(minimum_offset, 0);
+    }
+
     /// `ItemCarousel.keyPressed(int)`'s LEFT/RIGHT offset arithmetic for a
     /// cursor the engine owns. `cursor` is the pre-move selection and
     /// `count` the latched item count, exactly the two locals the original
@@ -864,19 +893,21 @@ impl EquipmentChrome {
             self.carousel.equipment_slot_y[anchor] = composite_part_y(pack, panel, anchor as i32);
         }
         self.selected_index = 0;
-        self.relatch_carousel(pack, carried, wall_now);
+        self.item_count = carried.len() as i32;
+        self.carousel
+            .activate_offsets_at(pack, carried, self.selected_index);
     }
 
     /// Refreshes the shared carousel after its item source changes while
     /// retaining the semantic slot the screen owns. The shared widget derives
-    /// its viewport from that one cursor, just as it does for exchange lists.
+    /// the current viewport wherever it is still valid.
     fn relatch_carousel(&mut self, pack: &ChromePack, carried: &[i16], wall_now: i64) {
         self.description.reset_auto_scroll(wall_now);
         self.item_count = carried.len() as i32;
         self.selected_index =
             ItemCarouselChrome::clamp_selection(self.selected_index, self.item_count);
         self.carousel
-            .activate_offsets_at(pack, carried, self.selected_index);
+            .relatch_offsets(pack, carried, self.selected_index);
     }
 
     /// Runs the latched post-toggle re-activation against the fresh
@@ -1295,13 +1326,15 @@ impl ExchangeChrome {
         );
     }
 
-    /// Rebuilds both viewports directly from the engine's current cursors.
-    /// The exchange chrome therefore has no second logical selection or
-    /// change-detection mirror that can drift away from the outlines.
+    /// Relatches both viewports against the engine's current cursors. The
+    /// exchange chrome has no second logical selection or change-detection
+    /// mirror; the same carousel primitive retains the viewport used by the
+    /// equipment screen and moves it only to keep an engine-owned cursor
+    /// visible.
     fn sync(&mut self, pack: &ChromePack, shop: &ShopState, carried: &[i16]) {
         self.player
-            .activate_offsets_at(pack, carried, shop.player_selected);
-        self.counterparty.activate_offsets_at(
+            .relatch_offsets(pack, carried, shop.player_selected);
+        self.counterparty.relatch_offsets(
             pack,
             &shop.counterparty_items,
             shop.counterparty_selected,
@@ -1831,6 +1864,28 @@ mod tests {
             "removing the selected tail lands on the new tail"
         );
         assert_eq!(ItemCarouselChrome::clamp_selection(4, 0), 0);
+    }
+
+    #[test]
+    fn carousel_relatch_preserves_a_valid_pixel_viewport() {
+        let mut carousel = ItemCarouselChrome {
+            visible_width: 6,
+            content_width: 10,
+            scroll_offset_x: -2,
+            ..ItemCarouselChrome::default()
+        };
+
+        // One item appeared beyond the right edge. The selection is still
+        // visible at x=3, so neither its index nor the strip origin moves.
+        carousel.content_width = 11;
+        carousel.relatch_metrics(5, 1);
+        assert_eq!(carousel.scroll_offset_x, -2);
+
+        // A tail removal can invalidate the old origin; only then is it
+        // clamped back to the end of the shorter content.
+        carousel.content_width = 7;
+        carousel.relatch_metrics(5, 1);
+        assert_eq!(carousel.scroll_offset_x, -1);
     }
 
     #[test]
