@@ -15,17 +15,21 @@
 //!   to a WAV once at load, so both hosts sound the same documented
 //!   approximation (exact notes and timing, placeholder timbre).
 //!
-//! Vibration has no desktop hardware: the command drains visibly as a
-//! counted stderr line. Any preparation or spawn failure degrades to
-//! counted-but-silent with a one-time warning; the director's stats stay
-//! honest either way.
+//! Vibration goes to a real Linux evdev force-feedback device when the
+//! machine has one and this login may open it (see [`crate::haptics`]), and
+//! is otherwise a *counted, explained* refusal rather than silence. Either
+//! way the endpoint's own [`VibrationReport`] says what happened, beside the
+//! director's count of what the recovered gates let through.
+//!
+//! Any preparation or spawn failure degrades to counted-but-silent with a
+//! one-time warning; the director's stats stay honest either way.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use stalker_audio::director::{AudioSink, SinkOp};
+use stalker_audio::director::{AudioSink, SinkOp, VibrationReport};
 use stalker_audio::tracks::TrackId;
 use stalker_content::ContentDatabase;
 
@@ -42,8 +46,9 @@ pub struct NativeAudioSink {
     tracks: [Option<PreparedTrack>; 6],
     active: Option<Child>,
     warned: BTreeSet<String>,
-    /// Vibrations drained on hardware that cannot vibrate.
-    pub vibrations_drained: u32,
+    /// The force-feedback endpoint, or the reason there is none.
+    vibrator: crate::haptics::Vibrator,
+    vibration: VibrationReport,
 }
 
 /// Minimal RIFF/WAVE wrapper for mono 16-bit PCM.
@@ -81,12 +86,20 @@ impl NativeAudioSink {
         ));
         std::fs::create_dir_all(&directory)
             .map_err(|error| format!("{}: {error}", directory.display()))?;
+        let vibrator = crate::haptics::Vibrator::open();
+        let vibration = VibrationReport {
+            endpoint: vibrator.endpoint(),
+            refusal: vibrator.refusal().map(ToOwned::to_owned),
+            ..VibrationReport::default()
+        };
+        eprintln!("{}", vibration.summary());
         let mut sink = Self {
             directory,
             tracks: Default::default(),
             active: None,
             warned: BTreeSet::new(),
-            vibrations_drained: 0,
+            vibrator,
+            vibration,
         };
         for track in TrackId::ALL {
             match sink.prepare(content, track) {
@@ -129,6 +142,11 @@ impl NativeAudioSink {
                 duration_millis: parsed.duration_millis(),
             })
         }
+    }
+
+    /// What this endpoint did with the vibration requests it was handed.
+    pub fn vibration(&self) -> &VibrationReport {
+        &self.vibration
     }
 
     /// The prepared duration of one track, when it prepared.
@@ -185,6 +203,10 @@ impl NativeAudioSink {
 }
 
 impl AudioSink for NativeAudioSink {
+    fn vibration_report(&self) -> Option<VibrationReport> {
+        Some(self.vibration.clone())
+    }
+
     fn apply(&mut self, op: &SinkOp) {
         match op {
             SinkOp::StopActive => self.stop_active(),
@@ -194,12 +216,19 @@ impl AudioSink for NativeAudioSink {
                 repeat,
             } => self.start(*track, *gain, *repeat),
             SinkOp::Vibrate { millis } => {
-                // No vibrator on desktop: drain visibly.
-                self.vibrations_drained += 1;
-                eprintln!(
-                    "audio: vibrate {millis} ms (desktop no-op #{})",
-                    self.vibrations_drained
-                );
+                self.vibration.requested += 1;
+                self.vibration.requested_millis += u64::from(*millis);
+                match self.vibrator.play(*millis) {
+                    Ok(()) => self.vibration.delivered += 1,
+                    Err(error) => {
+                        self.vibration.refused += 1;
+                        // The reason is kept every time -- a device that
+                        // starts refusing mid-session must not keep reporting
+                        // the reason it gave at boot -- but only said once.
+                        self.vibration.refusal = Some(error.clone());
+                        self.warn_once(format!("vibration is unavailable: {error}"));
+                    }
+                }
             }
         }
     }

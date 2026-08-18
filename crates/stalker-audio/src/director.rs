@@ -68,9 +68,56 @@ pub enum SinkOp {
     Vibrate { millis: u32 },
 }
 
+/// What a platform endpoint actually did with the vibration requests the
+/// director handed it, as opposed to what the recovered gates let through.
+///
+/// The director's own counters answer "did the game ask?"; this answers "did
+/// anything happen?", and the two are different questions on every machine
+/// without a vibrator. Keeping them apart is what stops a silent endpoint
+/// looking like a working one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct VibrationReport {
+    /// The endpoint in words: a device path, or `none`.
+    pub endpoint: String,
+    /// Requests handed to this endpoint -- already past the recovered
+    /// `vibrationEnabled` and zero-duration gates.
+    pub requested: u32,
+    /// Requests a real vibrator executed.
+    pub delivered: u32,
+    /// Requests the endpoint could not execute.
+    pub refused: u32,
+    /// Total duration asked for, whether or not it was delivered.
+    pub requested_millis: u64,
+    /// Why the endpoint refuses, when it does.
+    pub refusal: Option<String>,
+}
+
+impl VibrationReport {
+    /// One line for a host status print.
+    pub fn summary(&self) -> String {
+        match &self.refusal {
+            Some(reason) => format!(
+                "haptics: {} -- {} requested ({} ms), {} delivered, {} refused: {reason}",
+                self.endpoint, self.requested, self.requested_millis, self.delivered, self.refused,
+            ),
+            None => format!(
+                "haptics: {} -- {} requested ({} ms), {} delivered, {} refused",
+                self.endpoint, self.requested, self.requested_millis, self.delivered, self.refused,
+            ),
+        }
+    }
+}
+
 /// A platform playback endpoint.
 pub trait AudioSink {
     fn apply(&mut self, op: &SinkOp);
+
+    /// What this endpoint does with vibration requests, when it has an
+    /// answer worth surfacing. The default is `None`: an endpoint that only
+    /// counts has nothing the director's own counters do not already say.
+    fn vibration_report(&self) -> Option<VibrationReport> {
+        None
+    }
 }
 
 /// The sink for headless tests and hosts without an audio device: counts

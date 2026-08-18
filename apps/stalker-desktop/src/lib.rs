@@ -10,6 +10,7 @@
 //! [`load_level`], so the test exercises the live production path.
 
 pub mod audio;
+pub mod haptics;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -413,6 +414,16 @@ impl NativePlay {
         // row rather than through a lie.
         let _ = play.set_locale(stalker_content::DEFAULT_LOCALE);
         Ok(play)
+    }
+
+    /// What the installed playback endpoint does with vibration requests.
+    ///
+    /// The director's counters say what the recovered `vibrationEnabled` and
+    /// zero-duration gates let through; this says what the machine actually
+    /// did with it. `None` means the endpoint has nothing to add -- the
+    /// counting sink is exactly the director's own numbers.
+    pub fn vibration_report(&self) -> Option<stalker_audio::director::VibrationReport> {
+        self.audio_sink.vibration_report()
     }
 
     /// Installs the platform playback endpoint (the windowed host's audible

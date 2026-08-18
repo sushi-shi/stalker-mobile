@@ -93,6 +93,7 @@ pub struct WebAudioSink {
     logged: BTreeSet<String>,
     vibrations_attempted: u32,
     vibrations_delivered: u32,
+    vibration_millis: u64,
 }
 
 /// The sink half of the stats surface (the director half carries the
@@ -138,6 +139,7 @@ impl WebAudioSink {
             logged: BTreeSet::new(),
             vibrations_attempted: 0,
             vibrations_delivered: 0,
+            vibration_millis: 0,
         }
     }
 
@@ -295,6 +297,7 @@ impl WebAudioSink {
 
     fn vibrate(&mut self, millis: u32) {
         self.vibrations_attempted += 1;
+        self.vibration_millis += u64::from(millis);
         if vibrate_through_navigator(millis) {
             self.vibrations_delivered += 1;
         }
@@ -334,6 +337,28 @@ impl WebAudioSink {
 }
 
 impl AudioSink for WebAudioSink {
+    /// The same question the native endpoint answers, answered the same way:
+    /// what the browser did with the requests the recovered gates passed.
+    /// A browser with no Vibration API refuses every one of them and says so.
+    fn vibration_report(&self) -> Option<stalker_audio::director::VibrationReport> {
+        let refused = self
+            .vibrations_attempted
+            .saturating_sub(self.vibrations_delivered);
+        Some(stalker_audio::director::VibrationReport {
+            endpoint: if self.vibrations_delivered > 0 {
+                "navigator.vibrate".to_owned()
+            } else {
+                "navigator.vibrate (unanswered)".to_owned()
+            },
+            requested: self.vibrations_attempted,
+            delivered: self.vibrations_delivered,
+            refused,
+            requested_millis: self.vibration_millis,
+            refusal: (refused > 0)
+                .then(|| "navigator.vibrate is absent or refused the request".to_owned()),
+        })
+    }
+
     fn apply(&mut self, op: &SinkOp) {
         match op {
             SinkOp::StopActive => self.stop_active(),

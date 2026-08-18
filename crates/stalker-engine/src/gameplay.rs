@@ -55,6 +55,24 @@ pub const DEATH_MODE_MILLIS: i32 = 3000;
 pub const DEGENERATE_ANGLE: f32 = -500.0;
 /// `World.MAX_SECTIONS`: the fixed width of the per-location cleared table.
 pub const MAX_SECTIONS: usize = 15;
+/// `AudioManager.vibrate(100)` in `GameState.applyDamage(int)`.
+///
+/// **The only vibration the recovered N70 build ever asks for.** One call
+/// site, one duration, gated by `AudioManager.vibrationEnabled` and by
+/// `vibrate`'s own refusal of a zero duration. `docs/VARIATION.md` records
+/// that eight silent-firing builds double it to 200 ms instead; this tier
+/// keeps 100.
+///
+/// It is emphatically *not* driven by a per-track table.
+/// `AudioManager`'s static initialiser allocates `{0, 0, 0, 250, 0}` as a
+/// **local**, never stores it in a field, never reads it, and returns --
+/// audited as dead in `transliteration/audits/method-audit.toml` under
+/// `AudioManager.<clinit>`. It is five elements wide for a six-track set,
+/// with its lone non-zero at index 3, `SoundId.WEAPON_SWITCH`. Whatever it
+/// was meant to be, nothing indexes it, so porting it would invent a
+/// behaviour the game does not have.
+pub const DAMAGE_VIBRATION_MILLIS: u32 = 100;
+
 /// `setTimedWorldMode(ENDING, 5000)` after Ghost's final line.
 pub const ENDING_MODE_MILLIS: i32 = 5000;
 
@@ -1549,9 +1567,9 @@ impl GameplayState {
         if !self.radiation_damage_active {
             self.play_sound(effects, "rifle-fire");
         }
-        effects
-            .host
-            .push(HostCommand::Vibrate { milliseconds: 100 });
+        effects.host.push(HostCommand::Vibrate {
+            milliseconds: DAMAGE_VIBRATION_MILLIS,
+        });
         effects.game.push(GameEvent::PlayerDamaged { amount });
     }
 

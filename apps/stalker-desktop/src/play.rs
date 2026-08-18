@@ -841,9 +841,22 @@ impl ApplicationHandler for PlayApp {
         }
     }
 
-    /// Drop wgpu state before the display connection dies (see the
-    /// inspection host's exiting note).
+    /// Report what became of the recovered vibration requests, then drop
+    /// wgpu state before the display connection dies (see the inspection
+    /// host's exiting note).
+    ///
+    /// The session's last word on haptics, because a request that never
+    /// reached hardware must leave a trace somewhere a player can see. The
+    /// counts stay honest on a machine with no vibrator: they say refused,
+    /// and they say why.
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(gpu) = self.gpu.as_ref() {
+            if let Some(report) = gpu.play.vibration_report() {
+                if report.requested > 0 || report.refusal.is_some() {
+                    println!("{}", report.summary());
+                }
+            }
+        }
         self.gpu = None;
         self.window = None;
     }
