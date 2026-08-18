@@ -266,10 +266,14 @@ fn the_menu_track_holds_its_measured_loudness() {
 /// this test sets.
 ///
 /// The pins below are sha256 digests of the reference decoder's output, one
-/// per unique payload, produced by opencore-amrnb 0.1.6 -- the fixed-point
-/// 3GPP lineage, source tarball sha256
+/// per unique payload, produced by opencore-amrnb 0.1.6 -- PacketVideo's
+/// fixed-point decoder derived from the 3GPP TS 26.073 reference source and
+/// the implementation behind most of the world's AMR playback. Source
+/// tarball sha256
 /// `483eb4061088e2b34b358e47540b5d495a96cd468e361050fae615b1809dc4a1`,
-/// packaged as `opencore-amr` in the dev shell.
+/// packaged as `opencore-amr` in the dev shell. `crates/stalker-audio/src/amr/mr122.rs`
+/// names the one place opencore itself may part company with the literal
+/// 3GPP source.
 /// `just amr-oracle-check` rebuilds those digests from the reference,
 /// re-runs the comparison sample by sample, and fails if a pin here has
 /// drifted from what the reference produces. The pins are therefore

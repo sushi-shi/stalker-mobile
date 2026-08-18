@@ -42,6 +42,21 @@
 //! Their absence is not assumed safe — it is checked. The corpus test
 //! compares every recovered blob against the fixed-point reference decoder
 //! sample for sample, and any of these paths mattering would show up there.
+//!
+//! # What "the reference" names, exactly
+//!
+//! The oracle is opencore-amrnb 0.1.6, PacketVideo's fixed-point decoder
+//! derived from the 3GPP TS 26.073 reference source and the implementation
+//! behind Android's and most of the world's AMR playback. It is not
+//! character-for-character the 3GPP source, and one difference is worth
+//! naming rather than papering over: its `Syn_filt` saturates its output but
+//! never raises the overflow flag, so the excitation-rescaling branch above
+//! is dead there. A decoder built from the literal 3GPP source, whose basic
+//! operators do raise that flag, could in principle take it on a loud enough
+//! frame and diverge. Nothing in the corpus is that loud, and eight million
+//! samples of randomly-parameterised speech did not reach it either, but the
+//! claim this port makes is bit-exactness against opencore and it should be
+//! read that way.
 
 use super::fixed::{
     add, div_s, inv_sqrt, l_add, l_mac, l_mult, l_shl, l_shr, l_sub, log2, mult, negate, norm_l,
