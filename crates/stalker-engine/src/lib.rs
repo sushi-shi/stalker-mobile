@@ -912,10 +912,13 @@ impl GameSession {
             .iter()
             .enumerate()
             .map(|(index, enemy)| {
+                // Where the character `Group` stands, not the walk
+                // destination `enemyCurrentPositions` latches: the entity
+                // mirror is a view of the drawn body.
                 let position = self
                     .gameplay
                     .as_ref()
-                    .map(|state| state.enemies.current_positions[index])
+                    .and_then(|state| state.enemies.node_translations.get(index).copied())
                     .unwrap_or(enemy.position);
                 (
                     EntityId::new(format!("enemy-{index}")).expect("stable enemy IDs"),
@@ -969,7 +972,7 @@ impl GameSession {
             current: gameplay.player.current_health,
             maximum: gameplay.player.maximum_health,
         };
-        let enemy_positions = gameplay.enemies.current_positions.clone();
+        let enemy_positions = gameplay.enemies.node_translations.clone();
         let mut query = self.world.query::<(
             &StableEntity,
             &Actor,
