@@ -289,10 +289,14 @@ pub fn build_tree_from(originals: &Path, authored: &AuthoredLanguages) -> Result
             let archive = language
                 .text_archive()
                 .ok_or_else(|| format!("{}: recovered words need an archive", language.tag))?;
-            let pack = donor_data_packs
+            let recovered = donor_data_packs
                 .get(archive)
                 .ok_or_else(|| format!("{archive}: no `d` was read"))?
                 .clone();
+            let parsed = stalker_formats::data_pack::parse(&recovered)
+                .map_err(|error| format!("{archive}: {error}"))?;
+            let corrected = stalker_content::apply_text_overrides(language, &parsed)?;
+            let pack = stalker_formats::data_pack::write(&corrected);
             check_recovered_pack(language, &pack)?;
             (pack, None, None)
         };

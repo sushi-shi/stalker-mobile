@@ -51,7 +51,8 @@ pub const PAGES_DIR: &str = "pages";
 #[serde(rename_all = "lowercase")]
 pub enum TextSource {
     /// The original build's own words, read out of that build's text table.
-    /// The shipped pack is that build's `d`, carried verbatim.
+    /// The shipped pack uses that `d` as its base; any modern corrections are
+    /// enumerated by [`LanguageText::overrides`].
     Recovered,
     /// A translation of the baseline, formatted out of a Fluent catalog into
     /// a font resource cut for it. The shipped pack is generated.
@@ -78,6 +79,19 @@ pub struct LanguageText {
     /// provenance and this says nothing about it.
     #[serde(default = "draft_state")]
     pub state: CatalogState,
+    /// Authored corrections applied to legacy text slots when the deployable
+    /// language pack is built. The recovered archive remains the provenance
+    /// base; changed slots stay explicit here instead of becoming locale
+    /// branches in presentation code.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overrides: Vec<TextOverride>,
+}
+
+/// One explicit correction to a recovered legacy text slot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextOverride {
+    pub slot: usize,
+    pub value: String,
 }
 
 fn draft_state() -> CatalogState {
@@ -305,6 +319,17 @@ pub fn parse_language(
         .find(|label| label.trim().is_empty() || label.trim() != *label)
     {
         return Err(LanguageError::HelpLabel(tag.to_owned(), label.to_owned()));
+    }
+    if let Some(correction) = file.text.overrides.iter().find(|correction| {
+        correction.slot >= crate::N70_TEXT_SLOT_COUNT
+            || correction.value.trim().is_empty()
+            || correction.value.trim() != correction.value
+    }) {
+        return Err(LanguageError::TextOverride(
+            tag.to_owned(),
+            correction.slot,
+            correction.value.clone(),
+        ));
     }
     Ok(Language {
         tag: tag.to_owned(),
@@ -734,6 +759,7 @@ pub enum LanguageError {
     MissingCatalog(String),
     SettingsLabel(String, String),
     HelpLabel(String, String),
+    TextOverride(String, usize, String),
     Code(String, String),
     DuplicateTag(String),
     Ambiguous(&'static str, Vec<String>),
@@ -773,6 +799,10 @@ impl fmt::Display for LanguageError {
             Self::HelpLabel(tag, label) => write!(
                 formatter,
                 "{tag}: the Help description {label:?} must be nonempty with no edge whitespace"
+            ),
+            Self::TextOverride(tag, slot, text) => write!(
+                formatter,
+                "{tag}: text override {slot}={text:?} must name an existing slot and be nonempty with no edge whitespace"
             ),
             Self::Code(tag, code) => write!(
                 formatter,

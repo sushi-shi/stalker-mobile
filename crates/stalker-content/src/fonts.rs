@@ -17,12 +17,10 @@
 //! Only the basic page is kept whole, so the interface always has Latin
 //! capitals and digits to draw with.
 //!
-//! *The recovered languages are untouched.* A language whose words are the
-//! original build's own gets a generated face too, cut by exactly the same
-//! code from exactly the same pixels, and the gate beside this module proves
-//! each one renders every recovered text slot pixel for pixel like the
-//! recovered face it replaces. That is the whole safety property of "new
-//! resources", so it is proved rather than asserted.
+//! *Recovered provenance stays explicit.* A recovered language uses its own
+//! build's table and face. Modern corrections are enumerated as slot
+//! overrides in its manifest and folded into that ordinary pack at export;
+//! runtime rendering never branches on locale.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -69,6 +67,16 @@ pub enum FontPackError {
     BlankSlotDrawn { tag: String, slot: usize },
     /// A donor pack does not hold the whole 395-slot table.
     SlotCount { archive: String, slots: usize },
+    /// An authored correction names a slot the recovered table does not hold.
+    OverrideSlot { tag: String, slot: usize },
+    /// An authored correction contains a character absent from the face.
+    OverrideCharacter {
+        tag: String,
+        slot: usize,
+        character: char,
+    },
+    /// Applying corrections made the signed-short text table too large.
+    OverrideTableTooLarge { tag: String },
     /// The tree does not carry a reading table the derivation needs.
     MissingPage(&'static str),
 }
@@ -94,6 +102,21 @@ impl fmt::Display for FontPackError {
                 formatter,
                 "{archive} holds {slots} text slots, not {N70_TEXT_SLOT_COUNT}"
             ),
+            Self::OverrideSlot { tag, slot } => {
+                write!(formatter, "{tag}: text override names absent slot {slot}")
+            }
+            Self::OverrideCharacter {
+                tag,
+                slot,
+                character,
+            } => write!(
+                formatter,
+                "{tag}: text override for slot {slot} cannot draw {character:?}"
+            ),
+            Self::OverrideTableTooLarge { tag } => write!(
+                formatter,
+                "{tag}: text overrides exceed the legacy signed-short text-table limit"
+            ),
             Self::MissingPage(name) => write!(
                 formatter,
                 "the derivation reads the {name} table and the tree has none"
@@ -103,6 +126,58 @@ impl fmt::Display for FontPackError {
 }
 
 impl std::error::Error for FontPackError {}
+
+/// Applies the corrections recorded by a language manifest to its recovered
+/// table. The result is an ordinary data pack, so hosts and presentation code
+/// do not need a locale-specific override path.
+pub fn apply_text_overrides(
+    language: &Language,
+    pack: &DataPack,
+) -> Result<DataPack, FontPackError> {
+    if language.text.overrides.is_empty() {
+        return Ok(pack.clone());
+    }
+
+    let mut entries: Vec<Vec<u8>> = (0..pack.text.entry_count())
+        .map(|slot| pack.text.entry(slot).unwrap_or(&[]).to_vec())
+        .collect();
+    for correction in &language.text.overrides {
+        let slot = correction.slot;
+        let entry = entries
+            .get_mut(slot)
+            .ok_or_else(|| FontPackError::OverrideSlot {
+                tag: language.tag.clone(),
+                slot,
+            })?;
+        *entry = language
+            .font
+            .page
+            .encode(&correction.value)
+            .map_err(|character| FontPackError::OverrideCharacter {
+                tag: language.tag.clone(),
+                slot,
+                character,
+            })?;
+    }
+
+    let mut offsets = Vec::with_capacity(entries.len() + 1);
+    let mut glyph_indices = Vec::new();
+    offsets.push(0);
+    for entry in entries {
+        glyph_indices.extend_from_slice(&entry);
+        offsets.push(i16::try_from(glyph_indices.len()).map_err(|_| {
+            FontPackError::OverrideTableTooLarge {
+                tag: language.tag.clone(),
+            }
+        })?);
+    }
+    let mut corrected = pack.clone();
+    corrected.text = TextTable {
+        offsets,
+        glyph_indices,
+    };
+    Ok(corrected)
+}
 
 // ---------------------------------------------------------------------------
 // Donors

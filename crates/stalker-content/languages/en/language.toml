@@ -24,6 +24,10 @@ pause = "pause"
 source = "recovered"
 archive = "nokia-6630_en.jar"
 
+[[text.overrides]]
+slot = 22
+value = "Load save"
+
 [font]
 archive = "nokia-6630_en.jar"
 page = "english"

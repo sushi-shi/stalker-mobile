@@ -4,6 +4,13 @@ Last updated: 2026-08-18
 
 ## Completed
 
+- Renamed the English saved-game row from "Loading" to "Load save"
+  (2026-08-18). The correction is recorded against legacy text slot 22 in the
+  English language manifest and folded into its ordinary `d` pack by the play
+  exporter. The shared runtime still renders the same slot for every locale;
+  there is no English-only presentation branch, and the manifest preserves
+  exactly which recovered text was changed.
+
 - Made browser mouse buttons unambiguous (2026-08-18). Once the first left
   click acquires pointer lock, later left clicks queue only the gameplay fire
   command; they no longer act as generic menu confirmation. Right click

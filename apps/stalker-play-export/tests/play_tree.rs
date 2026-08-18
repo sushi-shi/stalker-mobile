@@ -69,6 +69,42 @@ fn the_tree_boots_a_campaign_in_l0s0() {
     );
 }
 
+/// The English continue row is an authored correction to recovered slot 22.
+/// It must be inside the shipped pack, not a browser-only label layered over
+/// another locale's ordinary renderer.
+#[test]
+fn english_continue_row_says_load_save_inside_its_pack() {
+    let Some(originals) = originals() else {
+        return;
+    };
+    let authored = authored();
+    let english = authored.get("en").expect("English is offered");
+    let built = build_tree(&originals).expect("the tree builds");
+    let pack = stalker_formats::data_pack::parse(
+        built
+            .members
+            .get(&english.pack)
+            .expect("the English pack ships"),
+    )
+    .expect("the English pack parses");
+    let label: String = pack
+        .text
+        .entry(22)
+        .expect("legacy slot 22 exists")
+        .iter()
+        .map(|&glyph| match glyph {
+            stalker_formats::text::SPACE_GLYPH => ' ',
+            stalker_formats::text::NEWLINE_GLYPH => '\n',
+            _ => english
+                .font
+                .page
+                .character(glyph)
+                .expect("the English page reads every label glyph"),
+        })
+        .collect();
+    assert_eq!(label, "Load save");
+}
+
 /// Nothing is packed. Every member is a file the page can fetch on its own,
 /// and the manifest is the listing that tells it what is there.
 ///
