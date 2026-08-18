@@ -217,6 +217,25 @@ impl Surface {
         }
     }
 
+    /// Halves the RGB intensity inside a clipped rectangle while preserving
+    /// alpha. Dialogue uses this for a third, disabled text state even though
+    /// the recovered pack contains only highlight and regular font atlases.
+    pub fn dim_rect(&mut self, x: i32, y: i32, width: i32, height: i32) {
+        let (clip_x0, clip_y0, clip_x1, clip_y1) = self.clip_bounds();
+        let x0 = x.max(clip_x0);
+        let y0 = y.max(clip_y0);
+        let x1 = (x + width.max(0)).min(clip_x1);
+        let y1 = (y + height.max(0)).min(clip_y1);
+        for row in y0..y1 {
+            for column in x0..x1 {
+                let offset = ((row as u32 * self.width + column as u32) * 4) as usize;
+                for channel in 0..3 {
+                    self.rgba[offset + channel] /= 2;
+                }
+            }
+        }
+    }
+
     /// `Graphics.drawRect`: the MIDP outline covers `width + 1` by
     /// `height + 1` pixels (both endpoints inclusive); negative extents draw
     /// nothing.
@@ -375,5 +394,18 @@ mod tests {
         assert!(pixel[0] > 120 && pixel[0] < 136, "red blended: {pixel:?}");
         assert!(pixel[2] > 120 && pixel[2] < 136, "blue retained: {pixel:?}");
         assert_eq!(pixel[3], 255);
+    }
+
+    #[test]
+    fn dim_rect_respects_the_clip_and_preserves_alpha() {
+        let mut surface = Surface::new(3, 1);
+        surface.set_color(0x80_40_20);
+        surface.fill_rect(0, 0, 3, 1);
+        surface.set_clip(1, 0, 1, 1);
+        surface.dim_rect(0, 0, 3, 1);
+
+        assert_eq!(surface.pixel(0, 0), [0x80, 0x40, 0x20, 0xff]);
+        assert_eq!(surface.pixel(1, 0), [0x40, 0x20, 0x10, 0xff]);
+        assert_eq!(surface.pixel(2, 0), [0x80, 0x40, 0x20, 0xff]);
     }
 }

@@ -1157,6 +1157,9 @@ fn draw_dialogue_screen(
         if is_radio {
             font_index = 0;
         }
+        if !choice.available {
+            font_index = 1;
+        }
         if is_radio && overflows {
             dialogue.advance_radio_scroll(
                 frame.wall_now,
@@ -1178,6 +1181,14 @@ fn draw_dialogue_screen(
             0,
             -1,
         );
+        if !choice.available {
+            surface.dim_rect(
+                10,
+                pen_y - dialogue.options_scroll_offset,
+                150,
+                draw_lines.len() as i32 * draw_font.height(),
+            );
+        }
         if overflows && index == dialogue.selected && !dialogue.overflow_latched && !is_radio {
             dialogue.options_scroll_offset = (pen_y + block_height) - DIALOGUE_OPTIONS_BOTTOM_Y;
             dialogue.overflow_latched = true;

@@ -135,6 +135,17 @@ fn raw_item_id(item: &ItemId) -> Result<i16, DialogueRuntimeError> {
 pub struct VisibleChoice {
     pub text: TextKey,
     pub target: EntityId,
+    /// Whether confirming this resolved choice can leave the current node.
+    ///
+    /// The recovered game keeps unavailable rows visible and selectable, but
+    /// resolves their failed condition to a self-loop. Presentation consumes
+    /// this same resolved target instead of re-evaluating campaign state.
+    #[serde(default = "visible_choice_available_default")]
+    pub available: bool,
+}
+
+fn visible_choice_available_default() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -224,6 +235,7 @@ impl DialogueMachine {
                 .map(|choice| VisibleChoice {
                     text: choice.text.clone(),
                     target: choice.target.clone(),
+                    available: choice.target != self.node,
                 })
                 .collect()
         };
@@ -491,7 +503,7 @@ mod tests {
     use stalker_content::compile_dialogue;
 
     #[test]
-    fn conditions_filter_choices_and_actions_mutate_campaign_state() {
+    fn conditions_resolve_choices_and_actions_mutate_campaign_state() {
         let source = r#"
             dialogue botanik {
               phase 0 {
@@ -560,11 +572,13 @@ mod tests {
         // Below the threshold the pay choice self-loops instead of firing.
         let view = machine.view(&context).unwrap();
         assert_eq!(view.choices.len(), 2);
+        assert!(!view.choices[0].available);
         machine.choose(0, &mut context).unwrap();
         assert!(!machine.is_finished());
         assert_eq!(context.money, 0);
 
         context.money = 600;
+        assert!(machine.view(&context).unwrap().choices[0].available);
         machine.choose(0, &mut context).unwrap();
         assert!(machine.is_finished());
         assert_eq!(context.money, 0);

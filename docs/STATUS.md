@@ -4,6 +4,16 @@ Last updated: 2026-08-18
 
 ## Completed
 
+- Distinguished unavailable dialogue choices without duplicating campaign
+  state (2026-08-18). The engine still resolves each logical row through the
+  recovered condition branches, including the original self-loop when an item
+  or money requirement is unmet, but now exposes whether that resolved target
+  can leave the current node. The shared dialogue renderer dims unavailable
+  rows in both their selected and unselected states; it does not re-evaluate
+  inventory, money, or quest flags in presentation code. The original N70
+  rendered these no-op rows like ordinary choices, so the dimming is an
+  intentional usability improvement over verified recovered behavior.
+
 - Made clipped list windows keep their selected row visible (2026-08-18).
   The shared `ListChrome` viewport derives one scroll offset from the selected
   row's real layout, including wrapped journal-row height, and applies it to
