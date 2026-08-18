@@ -19,7 +19,8 @@ use stalker_engine::{
 };
 use stalker_scene::compose::{
     LevelCharacterComponent, LevelPartitions, LevelPlacementEnemy, LevelPlacementInstance,
-    LevelPlacementManifest, LevelPlacementResource, LevelPlacementSection, LevelPlacementViewpoint,
+    LevelPlacementManifest, LevelPlacementPlayer, LevelPlacementResource, LevelPlacementSection,
+    LevelPlacementViewpoint,
 };
 use stalker_scene::{Bounds, LevelInstanceKind, LevelRuntimeProfile};
 
@@ -166,6 +167,35 @@ fn special_character_components(
 /// `applyEnemyBodyTexture` re-skins; everything else in the file keeps the
 /// appearance the model ships with.
 pub const CHARACTER_BODY_USER_IDS: [u32; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+
+/// `CharacterNodeId.PLAYER_ATTACHMENT_MESH` in `pers.m3g`.
+pub const PLAYER_ATTACHMENT_USER_ID: u32 = 25;
+
+fn third_person_player_components(asset_keys: &mut AssetKeys) -> Vec<LevelCharacterComponent> {
+    let body_ids = CHARACTER_BODY_USER_IDS.to_vec();
+    let mut components = vec![
+        character_component(
+            "pers.m3g",
+            Some("pstalker.png"),
+            body_ids.clone(),
+            body_ids,
+            0.0,
+            asset_keys,
+        ),
+        character_component(
+            "pers.m3g",
+            None,
+            vec![PLAYER_ATTACHMENT_USER_ID],
+            Vec::new(),
+            0.0,
+            asset_keys,
+        ),
+    ];
+    for component in &mut components {
+        component.initially_visible = false;
+    }
+    components
+}
 
 /// Exclusive upper bound of the recovered enemy variant range
 /// (`EnemyVariant.COUNT`).
@@ -411,6 +441,17 @@ pub fn world_render_bundle(
             .is_some_and(|asset| asset.kind == stalker_content::AssetKind::TexturePng)
     });
     let mut sprite_textures = BTreeMap::<String, ()>::new();
+    let third_person_player = world
+        .level_id()
+        .as_str()
+        .strip_prefix("levels/l")
+        .and_then(|suffix| suffix.parse::<usize>().ok())
+        .and_then(|location| {
+            stalker_engine::locations::THIRD_PERSON_TRANSITION_BY_LOCATION.get(location)
+        })
+        .copied()
+        .unwrap_or(false)
+        && profile == LevelRuntimeProfile::M3g;
     let sections = graph
         .sections
         .into_iter()
@@ -519,6 +560,10 @@ pub fn world_render_bundle(
                 viewpoints,
                 instances,
                 enemies,
+                player: third_person_player.then(|| LevelPlacementPlayer {
+                    transform: stalker_scene::NodeTransform::default(),
+                    components: third_person_player_components(&mut asset_keys),
+                }),
             })
         })
         .collect::<Result<Vec<_>, LevelBundleError>>()?;

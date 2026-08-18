@@ -4,6 +4,15 @@ Last updated: 2026-08-18
 
 ## Completed
 
+- Restored the visible actor in third-person room transitions (2026-08-18).
+  Locations 2, 3, 10, and 15 now assemble the recovered `pers.m3g` player
+  body and attachment into each resident room, hidden until the engine's
+  existing third-person transition latch activates it. `GameFrame` carries
+  the recovered two-leg ground path, `base yaw + 180 + path yaw`, and the
+  masked 2400..2790 ms walking pose; one shared presenter applies the same
+  translation, orientation, animation phase, and visibility to native and
+  WASM primitives while the camera remains at its held first-person pose.
+
 - Renamed the English saved-game row from "Loading" to "Load save"
   (2026-08-18). The correction is recorded against legacy text slot 22 in the
   English language manifest and folded into its ordinary `d` pack by the play

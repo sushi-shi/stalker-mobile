@@ -270,6 +270,10 @@ impl Harness {
                     self.renderer
                         .set_live_translation(pose.primitive_index, translation);
                 }
+                if let Some(orientation) = pose.orientation {
+                    self.renderer
+                        .set_live_orientation(pose.primitive_index, orientation);
+                }
             }
             let bounds = self
                 .renderer

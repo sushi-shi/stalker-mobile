@@ -708,6 +708,7 @@ fn assemble_level(level: &Level) -> Option<AssembledLevelScene<Texture>> {
             viewpoints: Vec::new(),
             instances,
             enemies: Vec::new(),
+            player: None,
         });
     }
     assemble_level_scene(

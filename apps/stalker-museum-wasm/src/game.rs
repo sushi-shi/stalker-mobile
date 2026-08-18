@@ -318,6 +318,9 @@ impl crate::App {
             if let Some(translation) = pose.translation {
                 live.placement.translation = translation;
             }
+            if let Some(orientation) = pose.orientation {
+                live.placement.orientation = orientation;
+            }
         }
         let bounds = self
             .level_partitions
@@ -1146,6 +1149,7 @@ impl ModernGame {
         let presenter = GamePresenter::new(
             assembled.enemy_primitives,
             assembled.character_primitives,
+            assembled.player_primitives,
             base_phase_offsets_ms,
             &assembled.partitions,
             primitive_count,

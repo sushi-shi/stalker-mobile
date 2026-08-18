@@ -75,6 +75,8 @@ pub struct LivePose {
     pub primitive_index: usize,
     /// A live enemy's interpolated position; `None` keeps the placement.
     pub translation: Option<[f32; 3]>,
+    /// A live scripted actor's world orientation; `None` keeps placement.
+    pub orientation: Option<[f32; 4]>,
     /// The pinned source-time phase: the recovered runtime poses characters
     /// at their fixed record frame and enemies through the stance/death pose
     /// clock, so `source_time = world_time + phase` holds the exact frame.
@@ -89,6 +91,7 @@ pub struct LivePose {
 pub struct GamePresenter {
     enemy_primitives: Vec<Option<usize>>,
     character_primitives: Vec<bool>,
+    player_primitives: Vec<bool>,
     base_phase_offsets_ms: Vec<f32>,
     primitive_slots: Vec<Option<usize>>,
     /// `LevelPartitions::sections[slot].index`.
@@ -102,6 +105,7 @@ impl GamePresenter {
     pub fn new(
         enemy_primitives: Vec<Option<usize>>,
         character_primitives: Vec<bool>,
+        player_primitives: Vec<bool>,
         base_phase_offsets_ms: Vec<f32>,
         partitions: &LevelPartitions,
         primitive_count: usize,
@@ -109,6 +113,7 @@ impl GamePresenter {
         Self {
             enemy_primitives,
             character_primitives,
+            player_primitives,
             base_phase_offsets_ms,
             primitive_slots: partitions.primitive_slots(primitive_count),
             section_indices: partitions
@@ -158,7 +163,8 @@ impl GamePresenter {
         let count = self
             .enemy_primitives
             .len()
-            .max(self.character_primitives.len());
+            .max(self.character_primitives.len())
+            .max(self.player_primitives.len());
         (0..count)
             .filter_map(|index| {
                 let enemy = self.enemy_primitives.get(index).copied().flatten();
@@ -167,7 +173,8 @@ impl GamePresenter {
                     .get(index)
                     .copied()
                     .unwrap_or(false);
-                if enemy.is_none() && !character {
+                let player = self.player_primitives.get(index).copied().unwrap_or(false);
+                if enemy.is_none() && !character && !player {
                     return None;
                 }
                 // Source time is world time plus phase, so the phase pins the
@@ -183,8 +190,9 @@ impl GamePresenter {
                 Some(LivePose {
                     primitive_index: index,
                     translation: None,
+                    orientation: None,
                     phase_offset_ms: target_ms - world_time_ms,
-                    hidden: false,
+                    hidden: player,
                 })
             })
             .collect()
@@ -199,7 +207,8 @@ impl GamePresenter {
         let count = self
             .enemy_primitives
             .len()
-            .max(self.character_primitives.len());
+            .max(self.character_primitives.len())
+            .max(self.player_primitives.len());
         for index in 0..count {
             let enemy = self.enemy_primitives.get(index).copied().flatten();
             let character = self
@@ -207,7 +216,8 @@ impl GamePresenter {
                 .get(index)
                 .copied()
                 .unwrap_or(false);
-            if enemy.is_none() && !character {
+            let player = self.player_primitives.get(index).copied().unwrap_or(false);
+            if enemy.is_none() && !character && !player {
                 continue;
             }
             // The composed loop is museum presentation; the recovered
@@ -221,9 +231,23 @@ impl GamePresenter {
             let mut pose = LivePose {
                 primitive_index: index,
                 translation: None,
+                orientation: None,
                 phase_offset_ms: base - world_time_ms,
                 hidden: false,
             };
+            if player {
+                let in_active_slot =
+                    self.primitive_slots.get(index).copied().flatten() == active_slot;
+                if let Some(player) = in_active_slot.then_some(frame.player).flatten() {
+                    pose.translation = Some(player.position);
+                    pose.orientation = Some(
+                        glam::Quat::from_rotation_y(player.yaw_degrees.to_radians()).to_array(),
+                    );
+                    pose.phase_offset_ms = player.pose_time_ms - world_time_ms;
+                } else {
+                    pose.hidden = true;
+                }
+            }
             if let Some(enemy_index) = enemy {
                 let in_active_slot =
                     self.primitive_slots.get(index).copied().flatten() == active_slot;
@@ -296,6 +320,7 @@ mod tests {
                 free_flight: false,
             },
             enemies,
+            player: None,
             animation_time_milliseconds: 1_000.0,
             mode: PlayMode::Playing,
             muzzle_flash: stalker_engine::MuzzleFlash::default(),
@@ -313,6 +338,7 @@ mod tests {
         let presenter = GamePresenter::new(
             vec![None, Some(0), Some(0), None],
             vec![true, false, false, false],
+            vec![false; 4],
             vec![250.0, 300.0, 500.0, 0.0],
             &partitions(),
             4,
@@ -355,6 +381,40 @@ mod tests {
         assert!(!gated[2].hidden);
     }
 
+    #[test]
+    fn a_third_person_player_is_visible_only_in_the_active_walk() {
+        let presenter = GamePresenter::new(
+            vec![None; 4],
+            vec![false; 4],
+            vec![true, false, true, false],
+            vec![0.0; 4],
+            &partitions(),
+            4,
+        );
+        let mut walking = frame(0, Vec::new());
+        walking.player = Some(crate::PlayerFrame {
+            position: [2.5, 0.0, 6.5],
+            yaw_degrees: 145.0,
+            pose_time_ms: 2_400.0,
+        });
+        let poses = presenter.frame_poses(&walking);
+        assert_eq!(poses.len(), 2);
+        assert!(!poses[0].hidden);
+        assert_eq!(poses[0].translation, Some([2.5, 0.0, 6.5]));
+        assert!(poses[0].orientation.is_some());
+        assert_eq!(poses[0].phase_offset_ms, 1_400.0);
+        assert!(
+            poses[1].hidden,
+            "the next room's resident copy stays hidden"
+        );
+
+        walking.player = None;
+        assert!(presenter
+            .frame_poses(&walking)
+            .iter()
+            .all(|pose| pose.hidden));
+    }
+
     /// An archival room plays its recovered clocks, not the authored clip.
     ///
     /// The failure this pins is the museum advancing `pers.m3g` straight
@@ -365,6 +425,7 @@ mod tests {
         let presenter = GamePresenter::new(
             vec![None, Some(0), Some(0), None],
             vec![true, false, false, false],
+            vec![false; 4],
             vec![250.0, 0.0, 0.0, 0.0],
             &partitions(),
             4,
@@ -413,7 +474,14 @@ mod tests {
     /// two cannot drift.
     #[test]
     fn archival_enemy_poses_agree_with_the_stance_cycle_owner() {
-        let presenter = GamePresenter::new(vec![Some(0)], vec![false], vec![0.0], &partitions(), 1);
+        let presenter = GamePresenter::new(
+            vec![Some(0)],
+            vec![false],
+            vec![false],
+            vec![0.0],
+            &partitions(),
+            1,
+        );
         let cycle = stalker_engine::ENEMY_MOVEMENT_CYCLE_MILLIS;
         for world_time_ms in [0.0_f32, 125.0, 999.0, 1_999.0, 2_500.0, 5_100.0] {
             let expected = crate::stance_cycle_pose_time_ms(

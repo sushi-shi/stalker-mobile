@@ -1014,6 +1014,22 @@ impl LevelSceneRenderer {
         }
     }
 
+    /// Rotates one live primitive's placement. Returns `false` for a
+    /// non-live primitive.
+    pub fn set_live_orientation(&mut self, primitive_index: usize, orientation: [f32; 4]) -> bool {
+        match self
+            .live_primitives
+            .get_mut(primitive_index)
+            .and_then(Option::as_mut)
+        {
+            Some(live) => {
+                live.placement.orientation = orientation;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Pins one live primitive's source-time phase (the recovered pose
     /// clock). Returns `false` for non-live primitives.
     pub fn set_live_phase_offset_ms(&mut self, primitive_index: usize, phase_ms: f32) -> bool {

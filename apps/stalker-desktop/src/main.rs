@@ -373,6 +373,7 @@ impl HostApp {
         let level_exhibit = stalker_present::driver::GamePresenter::new(
             assembled.enemy_primitives.clone(),
             assembled.character_primitives.clone(),
+            assembled.player_primitives.clone(),
             base_phase_offsets_ms,
             &assembled.partitions,
             assembled.scene.primitives.len(),
@@ -589,6 +590,8 @@ impl GpuHost {
             self.session.animation_time_milliseconds(),
             stalker_engine::ENEMY_MOVEMENT_CYCLE_MILLIS,
         ) {
+            self.renderer
+                .set_primitive_hidden(pose.primitive_index, pose.hidden);
             self.renderer
                 .set_live_phase_offset_ms(pose.primitive_index, pose.phase_offset_ms);
         }

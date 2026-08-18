@@ -2258,6 +2258,7 @@ fn assemble_level_builds(
     let exhibit = GamePresenter::new(
         assembled.enemy_primitives,
         assembled.character_primitives,
+        assembled.player_primitives,
         base_phase_offsets_ms,
         &assembled.partitions,
         assembled.scene.primitives.len(),

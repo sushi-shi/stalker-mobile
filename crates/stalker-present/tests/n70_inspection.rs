@@ -1,6 +1,7 @@
 use stalker_content::{ContentDatabase, LevelId};
 use stalker_engine::InspectionSession;
-use stalker_present::Presentation;
+use stalker_present::{level_render_bundle, Presentation};
+use stalker_scene::LevelRuntimeProfile;
 use std::{fs, path::PathBuf, sync::Arc};
 
 #[test]
@@ -20,4 +21,24 @@ fn real_jar_room_flows_through_shared_inspection_and_presentation() {
     assert_eq!(render.section_index, Some(inspection.section_index));
     assert_eq!(render.camera.position, inspection.camera.position);
     assert_eq!(render.animation_time_milliseconds, 200.0);
+}
+
+#[test]
+fn third_person_locations_ship_the_scripted_player_group() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar");
+    if !path.exists() {
+        return;
+    }
+    let content = Arc::new(ContentDatabase::import_jar(&fs::read(path).unwrap()).unwrap());
+    let level = LevelId::new("levels/l2").unwrap();
+    let session = InspectionSession::open_level(content, &level).unwrap();
+    let bundle = level_render_bundle(&session, LevelRuntimeProfile::M3g).unwrap();
+    assert!(bundle
+        .manifest
+        .sections
+        .iter()
+        .all(|section| section.player.is_some()));
+    assert!(bundle.assets.iter().any(|asset| {
+        asset.model == "pers.m3g" && asset.texture.as_deref() == Some("pstalker.png")
+    }));
 }

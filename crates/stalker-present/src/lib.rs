@@ -138,6 +138,14 @@ pub struct EnemyFrame {
     pub pose_time_ms: f32,
 }
 
+/// The recovered third-person player group during a scripted room walk.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PlayerFrame {
+    pub position: [f32; 3],
+    pub yaw_degrees: f32,
+    pub pose_time_ms: f32,
+}
+
 /// The recovered stance clocks live in `stalker-engine`, which calls them
 /// exactly where the original calls `Group.animate` so the frames a live
 /// enemy holds are recorded rather than re-derived. They are re-exported here
@@ -239,6 +247,57 @@ fn game_camera(gameplay: &stalker_engine::GameplayState) -> CameraSnapshot {
     }
 }
 
+fn third_person_player(gameplay: &stalker_engine::GameplayState) -> Option<PlayerFrame> {
+    if gameplay.mode != PlayMode::SublevelConnection || !gameplay.third_person_transition_active {
+        return None;
+    }
+    let transition = &gameplay.transition;
+    let elapsed = gameplay.simulation_time_millis as i32 - transition.started_at_millis;
+    // The recovered first 500 ms turns the held camera toward the path; the
+    // actor starts moving only when the two translation legs begin.
+    if elapsed <= 500 {
+        return None;
+    }
+    let leg_elapsed = elapsed - 500;
+    if leg_elapsed >= transition.first_leg_duration_millis + transition.second_leg_duration_millis {
+        return None;
+    }
+    let (position, path_yaw) = if leg_elapsed <= transition.first_leg_duration_millis {
+        let progress = leg_elapsed as f32 / transition.first_leg_duration_millis as f32;
+        (
+            [
+                transition.saved_camera_position[0]
+                    + (transition.control_point[0] - transition.saved_camera_position[0])
+                        * progress,
+                0.0,
+                transition.saved_camera_position[2]
+                    + (transition.control_point[1] - transition.saved_camera_position[2])
+                        * progress,
+            ],
+            transition.start_yaw_degrees,
+        )
+    } else {
+        let progress = (leg_elapsed - transition.first_leg_duration_millis) as f32
+            / transition.second_leg_duration_millis as f32;
+        (
+            [
+                transition.control_point[0]
+                    + (transition.walk_target[0] - transition.control_point[0]) * progress,
+                0.0,
+                transition.control_point[1]
+                    + (transition.walk_target[1] - transition.control_point[1]) * progress,
+            ],
+            transition.end_yaw_degrees,
+        )
+    };
+    let phase = gameplay.simulation_time_millis as i32 & 1000;
+    Some(PlayerFrame {
+        position,
+        yaw_degrees: gameplay.base_camera_yaw_degrees as f32 + 180.0 + path_yaw,
+        pose_time_ms: (2400 + (390 * phase) / 1000) as f32,
+    })
+}
+
 /// The dynamic gameplay state a resident level renderer needs each frame,
 /// derived from the engine's public [`GameSnapshot`]. The static side of the
 /// same level -- placement manifest and asset names -- comes once from
@@ -250,6 +309,7 @@ pub struct GameFrame {
     /// the shared inspection camera consumes it).
     pub camera: CameraSnapshot,
     pub enemies: Vec<EnemyFrame>,
+    pub player: Option<PlayerFrame>,
     /// The frozen-while-paused world clock (`simulationTimeMillis`), which is
     /// what recovered world animation advances on.
     pub animation_time_milliseconds: f32,
@@ -394,6 +454,7 @@ impl Presentation {
             section_index,
             camera: game_camera(gameplay),
             enemies,
+            player: third_person_player(gameplay),
             animation_time_milliseconds: gameplay.simulation_time_millis as f32,
             mode: gameplay.mode,
             paused: snapshot.paused,
@@ -760,6 +821,14 @@ mod tests {
         assert_eq!(frame.camera.position, [0.0, 1.6, 5.0]);
         assert_eq!(frame.camera.yaw_degrees, 30.0);
         assert_eq!(frame.camera.pitch_degrees, -5.0);
+        let player = frame
+            .player
+            .expect("the detached camera walk draws its actor");
+        assert_eq!(player.position, [2.5, 0.0, 6.5]);
+        assert_eq!(player.yaw_degrees, 145.0);
+        // `2000 & 1000 == 960`: the recovered walk clock is a bit mask, not
+        // a modulo.
+        assert_eq!(player.pose_time_ms, 2_774.0);
     }
 
     #[test]

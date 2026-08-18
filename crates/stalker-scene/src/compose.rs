@@ -47,6 +47,10 @@ pub struct LevelPlacementSection {
     pub instances: Vec<LevelPlacementInstance>,
     #[serde(default)]
     pub enemies: Vec<LevelPlacementEnemy>,
+    /// The recovered third-person player group. It is resident but hidden
+    /// until a scripted transition supplies its live pose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<LevelPlacementPlayer>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,6 +86,12 @@ pub struct LevelPlacementInstance {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LevelPlacementEnemy {
+    pub transform: NodeTransform,
+    pub components: Vec<LevelCharacterComponent>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LevelPlacementPlayer {
     pub transform: NodeTransform,
     pub components: Vec<LevelCharacterComponent>,
 }
@@ -338,6 +348,8 @@ pub struct AssembledLevelScene<T> {
     /// manifest came from a semantic live level. Archival manifests predating
     /// this metadata retain their character identity and carry `None` here.
     pub interactive_character_primitives: Vec<Option<usize>>,
+    /// Per-primitive membership of the scripted third-person player group.
+    pub player_primitives: Vec<bool>,
     pub partitions: LevelPartitions,
 }
 
@@ -409,6 +421,7 @@ enum SeedOrigin {
     Instance,
     Character(Option<usize>),
     Enemy(usize),
+    Player,
 }
 
 struct LevelSceneSeed {
@@ -505,6 +518,7 @@ pub type AssembledLevelSection<T> = (
     Vec<Option<usize>>,
     Vec<bool>,
     Vec<Option<usize>>,
+    Vec<bool>,
 );
 
 /// Builds one archival room from an exact build-bound placement manifest. It
@@ -592,6 +606,26 @@ pub fn assemble_level_section<T: Clone>(
             );
         }
     }
+    if let Some(player) = &section.player {
+        // Unlike archival characters, the player starts hidden but must be
+        // resident: the live presenter enables it only for a scripted walk.
+        for component in &player.components {
+            append_level_model_instance(
+                &mut scene_seeds,
+                &mut texture_images,
+                assets,
+                LevelInstanceDefinition {
+                    model: &component.model,
+                    texture_override: component.texture_override.as_ref(),
+                    transform: &player.transform,
+                    source_user_ids: &component.source_user_ids,
+                    texture_override_user_ids: &component.texture_override_user_ids,
+                    animation_time_ms: component.animation_time_ms,
+                    origin: SeedOrigin::Player,
+                },
+            );
+        }
+    }
     let scene_instances = scene_seeds
         .iter()
         .map(|seed| StaticSceneInstance {
@@ -620,6 +654,7 @@ pub fn assemble_level_section<T: Clone>(
     let mut enemy_primitives = Vec::with_capacity(scene.primitives.len());
     let mut character_primitives = Vec::with_capacity(scene.primitives.len());
     let mut interactive_character_primitives = Vec::with_capacity(scene.primitives.len());
+    let mut player_primitives = Vec::with_capacity(scene.primitives.len());
     for seed in &scene_seeds {
         for (source_primitive_index, primitive) in seed.scene.primitives.iter().enumerate() {
             if !seed.includes(primitive)
@@ -649,6 +684,7 @@ pub fn assemble_level_section<T: Clone>(
                 SeedOrigin::Character(interactive_index) => interactive_index,
                 _ => None,
             });
+            player_primitives.push(seed.origin == SeedOrigin::Player);
         }
         if let Some(duration) = seed.scene.animation_duration_ms {
             scene.animation_duration_ms = Some(
@@ -822,6 +858,7 @@ pub fn assemble_level_section<T: Clone>(
     enemy_primitives.resize(scene.primitives.len(), None);
     character_primitives.resize(scene.primitives.len(), false);
     interactive_character_primitives.resize(scene.primitives.len(), None);
+    player_primitives.resize(scene.primitives.len(), false);
     Ok((
         scene,
         texture_images,
@@ -830,6 +867,7 @@ pub fn assemble_level_section<T: Clone>(
         enemy_primitives,
         character_primitives,
         interactive_character_primitives,
+        player_primitives,
     ))
 }
 
@@ -899,6 +937,7 @@ pub fn assemble_level_builds<T: Clone>(
     let mut enemy_primitives = Vec::new();
     let mut character_primitives = Vec::new();
     let mut interactive_character_primitives = Vec::new();
+    let mut player_primitives = Vec::new();
     let mut sections = Vec::new();
     let mut build_partitions = Vec::with_capacity(builds.len());
     for (id, manifest) in builds {
@@ -915,6 +954,7 @@ pub fn assemble_level_builds<T: Clone>(
             &mut enemy_primitives,
             &mut character_primitives,
             &mut interactive_character_primitives,
+            &mut player_primitives,
             &mut sections,
         )?;
         build_partitions.push(LevelBuildPartition {
@@ -934,6 +974,7 @@ pub fn assemble_level_builds<T: Clone>(
         enemy_primitives,
         character_primitives,
         interactive_character_primitives,
+        player_primitives,
         partitions: LevelPartitions {
             sections,
             builds: build_partitions,
@@ -953,6 +994,7 @@ fn append_level_build<T: Clone>(
     enemy_primitives: &mut Vec<Option<usize>>,
     character_primitives: &mut Vec<bool>,
     interactive_character_primitives: &mut Vec<Option<usize>>,
+    player_primitives: &mut Vec<bool>,
     sections: &mut Vec<LevelSectionPartition>,
 ) -> Result<(), SceneError> {
     if let Some(section_index) = manifest.initial_section_index {
@@ -984,6 +1026,7 @@ fn append_level_build<T: Clone>(
             section_enemy_primitives,
             section_character_primitives,
             section_interactive_character_primitives,
+            section_player_primitives,
         ) = assemble_level_section(manifest, manifest_section.index, assets, sprite_textures)?;
         if section.skeleton.is_some() {
             return Err(SceneError(
@@ -1022,6 +1065,7 @@ fn append_level_build<T: Clone>(
         enemy_primitives.extend(section_enemy_primitives);
         character_primitives.extend(section_character_primitives);
         interactive_character_primitives.extend(section_interactive_character_primitives);
+        player_primitives.extend(section_player_primitives);
         sections.push(LevelSectionPartition {
             index: manifest_section.index,
             primitive_range: primitive_start..combined.primitives.len(),
@@ -1167,6 +1211,7 @@ mod tests {
             viewpoints: Vec::new(),
             instances,
             enemies: Vec::new(),
+            player: None,
         }
     }
 
@@ -1397,10 +1442,11 @@ mod tests {
             ("pers.m3g".to_owned(), String::new()),
             ("pers.m3g".to_owned(), "pbandit.png".to_owned()),
         ] {
+            let animated = key.0 == "pers.m3g";
             assets.insert(
                 key,
                 LevelModelAsset::<&str> {
-                    scene: Rc::new(triangle_scene(None)),
+                    scene: Rc::new(triangle_scene(animated.then_some(2_800.0))),
                     texture_override_image: None,
                     material_texture_images: vec![None],
                 },
@@ -1442,16 +1488,32 @@ mod tests {
                 },
             ],
         }];
+        section.player = Some(LevelPlacementPlayer {
+            transform: NodeTransform::default(),
+            components: vec![LevelCharacterComponent {
+                model: resource("pers.m3g"),
+                texture_override: None,
+                source_user_ids: Vec::new(),
+                texture_override_user_ids: Vec::new(),
+                animation_time_ms: 0.0,
+                initially_visible: false,
+            }],
+        });
         let manifest = manifest(vec![section]);
         let assembled =
             assemble_level_scene(&manifest, &assets, &HashMap::new()).expect("assembles");
-        assert_eq!(assembled.scene.primitives.len(), 3);
-        assert_eq!(assembled.enemy_primitives, vec![None, None, Some(0)]);
-        assert_eq!(assembled.character_primitives, vec![false, true, false]);
+        assert_eq!(assembled.scene.primitives.len(), 4);
+        assert_eq!(assembled.enemy_primitives, vec![None, None, Some(0), None]);
+        assert_eq!(
+            assembled.character_primitives,
+            vec![false, true, false, false]
+        );
         assert_eq!(
             assembled.interactive_character_primitives,
-            vec![None, Some(0), None]
+            vec![None, Some(0), None, None]
         );
+        assert_eq!(assembled.player_primitives, vec![false, false, false, true]);
+        assert!(assembled.live_primitives[3].is_some());
         let bounds = assembled.interactive_character_bounds();
         assert_eq!(bounds.len(), 1);
         let character_bounds = bounds[0][0].expect("the character owns visual bounds");
@@ -1459,8 +1521,8 @@ mod tests {
         assert_eq!(character_bounds.maximum, [1.0, 1.0, 0.0]);
         // The archival museum path is untouched: the tags ride beside the
         // existing maps without changing them.
-        assert_eq!(assembled.sky_primitives, vec![false, false, false]);
-        assert_eq!(assembled.live_primitives.len(), 3);
+        assert_eq!(assembled.sky_primitives, vec![false, false, false, false]);
+        assert_eq!(assembled.live_primitives.len(), 4);
     }
 
     #[test]

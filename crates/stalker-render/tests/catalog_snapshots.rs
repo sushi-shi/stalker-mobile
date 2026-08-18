@@ -449,6 +449,7 @@ fn a_mascot_level_preview_never_paints_the_atlas_colour_key() {
                 transform: Some(stalker_scene::NodeTransform::default()),
             }],
             enemies: Vec::new(),
+            player: None,
         }],
     };
 
