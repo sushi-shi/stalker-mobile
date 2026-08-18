@@ -78,7 +78,10 @@ fn l0_new_game_baseline_and_deterministic_frames() {
     assert_eq!(gameplay.player.current_weapon_slot, 0);
     assert!(gameplay.player.switch_animation_active);
     assert_eq!(snapshot.money, 0);
-    assert_eq!(snapshot.inventory.get("fort-12-pistol"), Some(&1));
+    assert_eq!(
+        snapshot.inventory,
+        vec![stalker_engine::items::item_id::FORT_12_PISTOL]
+    );
     assert_eq!(snapshot.attributes.get("player-level"), Some(&1));
     assert_eq!(snapshot.attributes.get("experience"), Some(&0));
     // resetDialoguePhases: every phase 0 except kobold's recovered 1.

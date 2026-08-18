@@ -201,6 +201,7 @@ fn open_world() -> Option<World> {
     // which is exactly the reachability the loot freeze lacked.
     let shop = |screen: ShopScreen, counterparty: Vec<i16>| {
         let mut snapshot = playing.clone();
+        let carried_count = snapshot.inventory.len() as i32;
         if let Some(gameplay) = snapshot.gameplay.as_mut() {
             gameplay.shop = Some(ShopState {
                 screen,
@@ -209,7 +210,7 @@ fn open_world() -> Option<World> {
                 player_panel_active: true,
                 player_selected: 0,
                 counterparty_selected: 0,
-                player_count: gameplay.inventory_order.len() as i32,
+                player_count: carried_count,
                 entity_index: 0,
             });
         }
@@ -237,7 +238,10 @@ fn open_world() -> Option<World> {
 /// snapshot that state is entered against.
 fn states(world: &World) -> Vec<(ChromeScreen, &GameSnapshot)> {
     let playing = &world.playing;
-    let gameplay = playing.gameplay.as_ref().expect("gameplay");
+    assert!(
+        playing.gameplay.is_some(),
+        "the fixture carries a loaded world"
+    );
     vec![
         (ChromeScreen::SoundConfirm, playing),
         (ChromeScreen::MainMenu(MainMenuChrome::new(false)), playing),
@@ -269,7 +273,7 @@ fn states(world: &World) -> Vec<(ChromeScreen, &GameSnapshot)> {
         (
             ChromeScreen::Inventory(stalker_present::inventory::EquipmentChrome::open(
                 &world.pack,
-                gameplay,
+                &playing.inventory,
                 0,
             )),
             playing,

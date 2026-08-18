@@ -9,27 +9,48 @@ use std::{
     sync::Arc,
 };
 
+/// One inventory mutation a dialogue action asked for, in action order.
+///
+/// The dialogue vocabulary never edits the carried slots itself. It validates
+/// what it can and records the request; the engine session performs it at the
+/// one mutation point, either through the faithful gameplay inventory — the
+/// weight gate, the slot order, and the recovered deactivate-if-equipped
+/// removal — or, with no gameplay world loaded, through
+/// [`DialogueContext::apply_item_operation`]. Every place that applies
+/// dialogue actions drains the log immediately afterwards, so nothing reads a
+/// half-applied conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DialogueItemOperation {
+    Give(i16),
+    Take(i16),
+}
+
 /// Mutable values visible to the dialogue condition/action vocabulary.
 ///
 /// This is ordinary campaign state, not an ECS component. Keeping it explicit
 /// makes dialogue traces deterministic and independently comparable with the
 /// recovered Java behavior.
-/// One inventory mutation a dialogue action performed on the raw counts, in
-/// action order. The engine session replays these through the faithful
-/// gameplay inventory — the weight gate, the slot order, and the recovered
-/// deactivate-if-equipped removal — then clears the log. Contexts driven
-/// without a gameplay world (unit tests, tooling) simply ignore it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DialogueItemOperation {
-    Give(ItemId),
-    Take(ItemId),
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DialogueContext {
     pub flags: BTreeSet<String>,
     pub world_flags: BTreeSet<String>,
-    pub inventory: BTreeMap<ItemId, u32>,
+    /// `GameState.inventoryItemIds[0..inventoryItemCount]`: the ordered
+    /// carried slots, and the campaign's **one** inventory owner.
+    ///
+    /// The original keeps a single `short[]` and answers every question by
+    /// scanning it — `hasInventoryItem` walks it, `removeInventoryItem`
+    /// compacts it, and the carousel screens index it. This list is that
+    /// array's populated prefix, so there is nothing to keep in step with it
+    /// and no second representation that can drift. Counts are a scan, the
+    /// carry weight is a sum, and "do I hold one?" is a search.
+    pub inventory: Vec<i16>,
+    /// `GameState.questItemIds`: the separate five-slot quest tail.
+    ///
+    /// The original keeps quest items out of the carried array entirely, so
+    /// they never reach the carousel, weigh nothing, and are the only list
+    /// the locked-connection check consults. `resetLocationRuntimeState`
+    /// wipes it on every location load.
+    pub quest_items: Vec<i16>,
     /// See [`DialogueItemOperation`].
     pub item_operations: Vec<DialogueItemOperation>,
     pub dialogue_phases: BTreeMap<DialogueId, i32>,
@@ -49,6 +70,65 @@ pub struct DialogueContext {
     pub pending_travel_location: Option<String>,
     /// Set when a dialogue triggered the campaign ending sequence.
     pub ending_triggered: bool,
+}
+
+/// The recovered quest-item range (`questItemIds` only ever holds these).
+const QUEST_ITEM_RANGE: std::ops::RangeInclusive<i16> = 127..=129;
+
+/// The recovered quest tail's length: five slots, silently full afterwards.
+const QUEST_ITEM_SLOTS: usize = 5;
+
+impl DialogueContext {
+    /// How many copies of one raw item the campaign holds, carried slots and
+    /// quest tail together. A scan, because the owner is a list.
+    pub fn held_count(&self, raw: i16) -> u32 {
+        let carried = self.inventory.iter().filter(|held| **held == raw).count();
+        let quest = self.quest_items.iter().filter(|held| **held == raw).count();
+        (carried + quest) as u32
+    }
+
+    /// Performs one logged dialogue operation with no gameplay world loaded:
+    /// the plain ungated append and first-match removal.
+    ///
+    /// A loaded world routes the same log through
+    /// `GameplayState::apply_dialogue_item_grant` / `_take` instead, which
+    /// adds the recovered weight gate, the implicit magazine chain, and the
+    /// deactivate-if-equipped removal. This is the tooling and
+    /// dialogue-oracle path, where no `GameState` exists to gate anything;
+    /// it still respects the two lists so an item never lands where the
+    /// original would not keep it.
+    pub fn apply_item_operation(&mut self, operation: DialogueItemOperation) {
+        match operation {
+            DialogueItemOperation::Give(raw) => {
+                if QUEST_ITEM_RANGE.contains(&raw) {
+                    if self.quest_items.len() < QUEST_ITEM_SLOTS {
+                        self.quest_items.push(raw);
+                    }
+                } else {
+                    self.inventory.push(raw);
+                }
+            }
+            DialogueItemOperation::Take(raw) => {
+                let list = if QUEST_ITEM_RANGE.contains(&raw) {
+                    &mut self.quest_items
+                } else {
+                    &mut self.inventory
+                };
+                if let Some(slot) = list.iter().position(|held| *held == raw) {
+                    list.remove(slot);
+                }
+            }
+        }
+    }
+}
+
+/// The bridge between the dialogue DSL's content vocabulary and the recovered
+/// raw item IDs the one owner stores. An item the recovered table does not
+/// name cannot be carried at all — the gameplay inventory is a `short[]` —
+/// so a dialogue that grants one is a content error rather than a silent loss.
+fn raw_item_id(item: &ItemId) -> Result<i16, DialogueRuntimeError> {
+    crate::items::item_raw_id(item.as_str())
+        .ok_or_else(|| DialogueRuntimeError::UnknownItem(item.clone()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -254,7 +334,10 @@ fn evaluate(condition: &Condition, context: &DialogueContext) -> bool {
         Condition::False => false,
         Condition::Flag { id } => context.flags.contains(id),
         Condition::WorldFlag { id } => context.world_flags.contains(id),
-        Condition::HasItem { item } => context.inventory.get(item).copied().unwrap_or(0) > 0,
+        // `hasInventoryItem(short)` scans the carried slots only; the quest
+        // tail is invisible to it, as it is to the original.
+        Condition::HasItem { item } => crate::items::item_raw_id(item.as_str())
+            .is_some_and(|raw| context.inventory.contains(&raw)),
         Condition::DialoguePhase {
             dialogue,
             comparison,
@@ -300,18 +383,16 @@ fn apply(action: &Action, context: &mut DialogueContext) -> Result<(), DialogueR
             context.flags.remove(id);
         }
         Action::GiveItem { item, count } => {
-            let value = context.inventory.entry(item.clone()).or_default();
-            *value = value
-                .checked_add(*count)
-                .ok_or(DialogueRuntimeError::CountOverflow)?;
+            let raw = raw_item_id(item)?;
             for _ in 0..*count {
                 context
                     .item_operations
-                    .push(DialogueItemOperation::Give(item.clone()));
+                    .push(DialogueItemOperation::Give(raw));
             }
         }
         Action::TakeItem { item, count } => {
-            let available = context.inventory.get(item).copied().unwrap_or(0);
+            let raw = raw_item_id(item)?;
+            let available = context.held_count(raw);
             if available < *count {
                 return Err(DialogueRuntimeError::InsufficientItem {
                     item: item.clone(),
@@ -319,15 +400,10 @@ fn apply(action: &Action, context: &mut DialogueContext) -> Result<(), DialogueR
                     available,
                 });
             }
-            if available == *count {
-                context.inventory.remove(item);
-            } else {
-                context.inventory.insert(item.clone(), available - count);
-            }
             for _ in 0..*count {
                 context
                     .item_operations
-                    .push(DialogueItemOperation::Take(item.clone()));
+                    .push(DialogueItemOperation::Take(raw));
             }
         }
         Action::SetDialoguePhase { dialogue, phase } => {
@@ -366,7 +442,9 @@ pub enum DialogueRuntimeError {
     MissingChoice(usize),
     OpenNode(EntityId),
     Finished,
-    CountOverflow,
+    /// A dialogue named an item the recovered item table does not carry, so
+    /// there is no slot value to put in the inventory.
+    UnknownItem(ItemId),
     InsufficientItem {
         item: ItemId,
         requested: u32,
@@ -386,7 +464,9 @@ impl fmt::Display for DialogueRuntimeError {
             }
             Self::OpenNode(node) => write!(formatter, "dialogue node {node} has no exit"),
             Self::Finished => formatter.write_str("dialogue has already ended"),
-            Self::CountOverflow => formatter.write_str("dialogue item count overflowed"),
+            Self::UnknownItem(item) => {
+                write!(formatter, "dialogue item {item} has no recovered item ID")
+            }
             Self::InsufficientItem {
                 item,
                 requested,
@@ -420,7 +500,7 @@ mod tests {
                   choice leave -> left;
                 }
                 node helped {
-                  do give_item first-aid 2;
+                  do give_item field-first-aid-kit 2;
                   do set_flag helped-botanik;
                   do reward_money 40;
                   say botanik thanks;
@@ -439,7 +519,13 @@ mod tests {
         assert_eq!(machine.view(&context).unwrap().choices.len(), 2);
         machine.choose(0, &mut context).unwrap();
         assert!(machine.view(&context).unwrap().finished);
-        assert_eq!(context.inventory[&ItemId::new("first-aid").unwrap()], 2);
+        // The vocabulary records the grant; the session performs it. With no
+        // gameplay world the plain path applies the log, and the one owner is
+        // the ordered carried slots rather than a count.
+        for operation in std::mem::take(&mut context.item_operations) {
+            context.apply_item_operation(operation);
+        }
+        assert_eq!(context.inventory, vec![101, 101]);
         assert!(context.flags.contains("helped-botanik"));
         assert_eq!(context.money, 40);
     }

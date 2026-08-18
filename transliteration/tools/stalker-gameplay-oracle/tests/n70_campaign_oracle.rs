@@ -258,13 +258,8 @@ fn heal_up(pair: &mut Pair) {
 }
 
 fn carried(pair: &Pair, item: &str) -> u32 {
-    let id = stalker_content::ItemId::new(item).expect("a known item name");
-    pair.candidate
-        .campaign()
-        .inventory
-        .get(&id)
-        .copied()
-        .unwrap_or(0)
+    let raw = stalker_engine::items::item_raw_id(item).expect("a known item name");
+    total_carried(pair, raw)
 }
 
 /// Opens the world map (paying the current location's arrival commit),
@@ -358,7 +353,7 @@ fn sell(pair: &mut Pair, raw: i16) {
     if !shop.player_panel_active {
         pair.press_shop_switch();
     }
-    let order = pair.candidate.gameplay().unwrap().inventory_order.clone();
+    let order = pair.candidate.campaign().inventory.clone();
     let target = order
         .iter()
         .position(|item| *item == raw)
@@ -385,13 +380,13 @@ fn sell(pair: &mut Pair, raw: i16) {
 }
 
 fn total_carried(pair: &Pair, raw: i16) -> u32 {
-    pair.candidate
-        .campaign()
+    let campaign = pair.candidate.campaign();
+    campaign
         .inventory
         .iter()
-        .filter(|(name, _)| stalker_engine::items::item_raw_id(name.as_str()) == Some(raw))
-        .map(|(_, count)| *count)
-        .sum()
+        .chain(&campaign.quest_items)
+        .filter(|held| **held == raw)
+        .count() as u32
 }
 
 /// Opens the merchant behind `code` in the current section.

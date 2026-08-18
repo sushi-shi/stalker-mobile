@@ -133,7 +133,7 @@ pub fn nearby_dialogue_trigger(gameplay: &GameplayState) -> Option<usize> {
 pub fn nearby_usable_connection(
     gameplay: &GameplayState,
     map: &LevelMap,
-    inventory_has: &dyn Fn(i16) -> bool,
+    has_quest_item: &dyn Fn(i16) -> bool,
 ) -> bool {
     let Some(section) = map
         .sections
@@ -152,7 +152,7 @@ pub fn nearby_usable_connection(
                 && (gameplay.connections.needs_no_item.get(index).copied() == Some(true)
                     || viewpoint
                         .transition_index
-                        .is_some_and(|required| inventory_has(i16::from(required))))
+                        .is_some_and(|required| has_quest_item(i16::from(required))))
         })
 }
 
@@ -371,13 +371,10 @@ pub struct ChromeFrame<'a> {
 }
 
 impl<'a> ChromeFrame<'a> {
-    fn inventory_has(&self, raw: i16) -> bool {
-        self.snapshot
-            .inventory
-            .get(&stalker_engine::items::item_name(raw))
-            .copied()
-            .unwrap_or(0)
-            > 0
+    /// `contains(int, short[])` over `questItemIds`: the usable-connection
+    /// rule consults the quest tail alone, never the carried slots.
+    fn has_quest_item(&self, raw: i16) -> bool {
+        self.snapshot.quest_items.contains(&raw)
     }
 }
 
@@ -419,7 +416,7 @@ pub fn render_hud(
                     draw_weapon_and_muzzle_flash(surface, pack, gameplay, state);
                     let trigger = nearby_dialogue_trigger(gameplay);
                     let connection = frame.level_map.is_some_and(|map| {
-                        nearby_usable_connection(gameplay, map, &|raw| frame.inventory_has(raw))
+                        nearby_usable_connection(gameplay, map, &|raw| frame.has_quest_item(raw))
                     });
                     if trigger.is_some() || connection {
                         draw_aim_reticle(surface, pack, gameplay, 0);

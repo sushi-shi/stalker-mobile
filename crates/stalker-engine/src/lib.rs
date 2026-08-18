@@ -386,7 +386,6 @@ struct CampaignState {
     paused: bool,
     flags: BTreeSet<String>,
     dialogue_phases: BTreeMap<String, i32>,
-    inventory: BTreeMap<String, u32>,
     money: i32,
     attributes: BTreeMap<String, i32>,
     entity_triggers: BTreeMap<String, String>,
@@ -427,6 +426,11 @@ pub const FAITHFUL_STAGE_ORDER: [SimulationStage; 7] = [
 pub struct GameConfig {
     pub profile: BehaviorProfile,
     pub random_seed: u64,
+    /// See [`GameplayState::slot_accurate_item_selection`], the deliberate
+    /// divergence this seeds. The session installs it into every
+    /// `GameplayState` it builds or restores, so a save can never carry a
+    /// rule; the gameplay oracle constructs its candidate with it cleared.
+    pub slot_accurate_item_selection: bool,
 }
 
 impl Default for GameConfig {
@@ -434,6 +438,7 @@ impl Default for GameConfig {
         Self {
             profile: BehaviorProfile::FaithfulN70,
             random_seed: 0x0053_5441_4c4b_4552,
+            slot_accurate_item_selection: true,
         }
     }
 }
@@ -461,6 +466,11 @@ pub struct GameSession {
     /// so a save can never carry a muzzle-flash offset that disagrees with
     /// the content it is being played against.
     rig: CharacterRig,
+    /// [`GameConfig::slot_accurate_item_selection`], installed into every
+    /// `GameplayState` this session builds or restores for the same reason
+    /// the rig is: it is policy, not campaign state, so a record must not be
+    /// able to carry it.
+    slot_accurate_item_selection: bool,
 }
 
 impl GameSession {
@@ -498,6 +508,7 @@ impl GameSession {
             map_positions,
             key_aim: KeyAimState::default(),
             rig,
+            slot_accurate_item_selection: config.slot_accurate_item_selection,
         })
     }
 
@@ -542,38 +553,43 @@ impl GameSession {
         Ok(())
     }
 
-    /// Replays the item grants and removals the last dialogue actions logged
-    /// through the faithful gameplay inventory: the weight gate, the slot
-    /// order, and the recovered deactivate-if-equipped removal (the Battery
-    /// handover). Without a loaded gameplay world the raw counts stand.
+    /// Performs the item grants and removals the last dialogue actions
+    /// logged, at the one mutation point.
+    ///
+    /// With a level loaded they go through the faithful gameplay inventory:
+    /// the weight gate, the implicit magazine chain, the slot order, and the
+    /// recovered deactivate-if-equipped removal (the Battery handover).
+    /// Without one — dialogue tooling, the dialogue oracle — the plain
+    /// ungated append and first-match removal apply instead. The dialogue
+    /// vocabulary itself never touches the carried slots, so this is the
+    /// only place a conversation can move an item.
     fn drain_dialogue_item_operations(&mut self) {
         if self.dialogue_context.item_operations.is_empty() {
             return;
         }
         let operations = std::mem::take(&mut self.dialogue_context.item_operations);
         let Some(gameplay) = self.gameplay.as_mut() else {
+            for operation in operations {
+                self.dialogue_context.apply_item_operation(operation);
+            }
             return;
         };
         let mut effects = FrameEffects::default();
         for operation in operations {
             match operation {
-                dialogue::DialogueItemOperation::Give(item) => {
-                    if let Some(raw) = items::item_raw_id(item.as_str()) {
-                        gameplay.apply_dialogue_item_grant(
-                            &mut self.dialogue_context,
-                            raw,
-                            &mut effects,
-                        );
-                    }
+                dialogue::DialogueItemOperation::Give(raw) => {
+                    gameplay.apply_dialogue_item_grant(
+                        &mut self.dialogue_context,
+                        raw,
+                        &mut effects,
+                    );
                 }
-                dialogue::DialogueItemOperation::Take(item) => {
-                    if let Some(raw) = items::item_raw_id(item.as_str()) {
-                        gameplay.apply_dialogue_item_take(
-                            &mut self.dialogue_context,
-                            raw,
-                            &mut effects,
-                        );
-                    }
+                dialogue::DialogueItemOperation::Take(raw) => {
+                    gameplay.apply_dialogue_item_take(
+                        &mut self.dialogue_context,
+                        raw,
+                        &mut effects,
+                    );
                 }
             }
         }
@@ -653,6 +669,7 @@ impl GameSession {
         };
         self.level = Some(level);
         self.gameplay = Some(gameplay);
+        self.install_session_policy();
         self.sync_dialogue_context();
         self.respawn_level_entities()?;
         let mut pending = self.world.resource_mut::<PendingEvents>();
@@ -703,6 +720,40 @@ impl GameSession {
         pending.game.extend(effects.game);
         pending.host.extend(effects.host);
         Ok(())
+    }
+
+    /// Uses or equips the item in one **carried slot**, the way the
+    /// equipment carousel names it.
+    ///
+    /// The recovered screen reads `inventoryItemIds[playerSelectedIndex]` and
+    /// hands the resulting ID to `activateInventoryItem`, which then removes
+    /// the *first* copy it finds. Naming the slot instead is the deliberate
+    /// divergence: see
+    /// [`GameplayState::slot_accurate_item_selection`], which decides whether
+    /// the slot or the recovered scan wins once the ID is known.
+    pub fn use_item_in_slot(&mut self, slot: usize) -> Result<(), EngineError> {
+        let gameplay = self
+            .gameplay
+            .as_mut()
+            .ok_or_else(|| EngineError::Save("no level is loaded".into()))?;
+        let mut effects = FrameEffects::default();
+        gameplay.activate_inventory_slot(&mut self.dialogue_context, slot, &mut effects);
+        self.sync_dialogue_context();
+        let mut pending = self.world.resource_mut::<PendingEvents>();
+        pending.game.extend(effects.game);
+        pending.host.extend(effects.host);
+        Ok(())
+    }
+
+    /// Unequips the item in one carried slot. Taking something off removes
+    /// nothing from the inventory, and the equipped slots hold IDs rather
+    /// than slots, so this resolves the slot and runs the recovered
+    /// `deactivateInventoryItem` unchanged.
+    pub fn deactivate_item_in_slot(&mut self, slot: usize) -> Result<(), EngineError> {
+        let Some(raw) = self.dialogue_context.inventory.get(slot).copied() else {
+            return Ok(());
+        };
+        self.deactivate_item(raw)
     }
 
     /// Uses or equips an item through the recovered `activateInventoryItem`
@@ -813,13 +864,9 @@ impl GameSession {
         context.unlocked_locations = snapshot.unlocked_locations.clone();
         context.closed_locations = snapshot.closed_locations.clone();
         context.repeatable_locations = snapshot.repeatable_locations.clone();
-        // The record stores the carried item list; quest items live in the
-        // unsaved quest slots and are lost.
-        for raw in &saved.inventory_order {
-            let id = stalker_content::ItemId::new(items::item_name(*raw))
-                .map_err(|error| EngineError::Save(error.to_string()))?;
-            *context.inventory.entry(id).or_default() += 1;
-        }
+        // The record stores the carried slot order; the quest tail is not in
+        // the retail record and is lost, exactly as the original loses it.
+        context.inventory = snapshot.inventory.clone();
 
         let gameplay =
             GameplayState::continue_saved_game(level.map(), self.rig.clone(), &mut context, saved);
@@ -827,6 +874,7 @@ impl GameSession {
         self.dialogue_context = context;
         self.level = Some(level);
         self.gameplay = Some(gameplay);
+        self.install_session_policy();
         self.sync_dialogue_context();
         let mut pending = self.world.resource_mut::<PendingEvents>();
         pending.game.push(GameEvent::ContinueOpened { location });
@@ -1367,7 +1415,11 @@ impl GameSession {
             paused: campaign.paused,
             flags: campaign.flags,
             dialogue_phases: campaign.dialogue_phases,
-            inventory: campaign.inventory,
+            // Read straight from the one owner rather than from the ECS
+            // projection: the carried slots have no second home to fall out
+            // of step with.
+            inventory: self.dialogue_context.inventory.clone(),
+            quest_items: self.dialogue_context.quest_items.clone(),
             money: campaign.money,
             attributes: campaign.attributes,
             entity_triggers: campaign.entity_triggers,
@@ -1420,18 +1472,12 @@ impl GameSession {
                 // whatever the record was written against.
                 gameplay.rig = self.rig.clone();
             }
+            self.install_session_policy();
         }
         self.dialogue_context = DialogueContext {
             flags: snapshot.flags.clone(),
-            inventory: snapshot
-                .inventory
-                .iter()
-                .map(|(id, count)| {
-                    stalker_content::ItemId::new(id.clone())
-                        .map(|id| (id, *count))
-                        .map_err(|error| EngineError::Save(error.to_string()))
-                })
-                .collect::<Result<_, _>>()?,
+            inventory: snapshot.inventory.clone(),
+            quest_items: snapshot.quest_items.clone(),
             dialogue_phases: snapshot
                 .dialogue_phases
                 .iter()
@@ -1463,7 +1509,6 @@ impl GameSession {
             paused: snapshot.paused,
             flags: snapshot.flags,
             dialogue_phases: snapshot.dialogue_phases,
-            inventory: snapshot.inventory,
             money: snapshot.money,
             attributes: snapshot.attributes,
             entity_triggers: snapshot.entity_triggers,
@@ -1560,6 +1605,11 @@ impl GameSession {
             dialogue
                 .choose(index, &mut self.dialogue_context)
                 .map_err(|error| EngineError::Dialogue(error.to_string()))?;
+            // The legacy stage path has no gameplay world, so the drain takes
+            // its plain arm — but it must still run: the dialogue vocabulary
+            // only records item moves, and this is the second of the two
+            // places that apply a choice.
+            self.drain_dialogue_item_operations();
             self.sync_dialogue_context();
             self.world
                 .resource_mut::<PendingEvents>()
@@ -1628,6 +1678,19 @@ impl GameSession {
         query.iter(&self.world).any(|candidate| &candidate.0 == id)
     }
 
+    /// Stamps this session's policy onto the loaded gameplay state.
+    ///
+    /// [`GameplayState::slot_accurate_item_selection`] is a rule the session
+    /// chose, not campaign state a record earned, so — exactly like the
+    /// character rig — every construction and every restore re-installs it
+    /// rather than trusting whatever a save was written against.
+    fn install_session_policy(&mut self) {
+        let slot_accurate = self.slot_accurate_item_selection;
+        if let Some(gameplay) = self.gameplay.as_mut() {
+            gameplay.slot_accurate_item_selection = slot_accurate;
+        }
+    }
+
     fn sync_dialogue_context(&mut self) {
         let mut campaign = self.world.resource_mut::<CampaignState>();
         campaign.flags = self.dialogue_context.flags.clone();
@@ -1636,12 +1699,6 @@ impl GameSession {
             .dialogue_phases
             .iter()
             .map(|(id, phase)| (id.as_str().to_owned(), *phase))
-            .collect();
-        campaign.inventory = self
-            .dialogue_context
-            .inventory
-            .iter()
-            .map(|(id, count)| (id.as_str().to_owned(), *count))
             .collect();
         campaign.money = self.dialogue_context.money;
         campaign.attributes = self.dialogue_context.attributes.clone();
@@ -1675,7 +1732,13 @@ pub struct GameSnapshot {
     pub paused: bool,
     pub flags: BTreeSet<String>,
     pub dialogue_phases: BTreeMap<String, i32>,
-    pub inventory: BTreeMap<String, u32>,
+    /// The carried slots in order (`GameState.inventoryItemIds`), the
+    /// campaign's one inventory owner. Not a count map: the record stores
+    /// the order because the order is the state.
+    pub inventory: Vec<i16>,
+    /// The five-slot quest tail (`GameState.questItemIds`).
+    #[serde(default)]
+    pub quest_items: Vec<i16>,
     pub money: i32,
     pub attributes: BTreeMap<String, i32>,
     pub entity_triggers: BTreeMap<String, String>,
@@ -2199,7 +2262,8 @@ mod tests {
                 paused: false,
                 flags: BTreeSet::new(),
                 dialogue_phases: BTreeMap::new(),
-                inventory: BTreeMap::new(),
+                inventory: Vec::new(),
+                quest_items: Vec::new(),
                 money: 0,
                 attributes: BTreeMap::new(),
                 entity_triggers: BTreeMap::new(),

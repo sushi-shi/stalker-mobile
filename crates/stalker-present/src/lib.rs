@@ -583,7 +583,7 @@ mod tests {
             travel: stalker_engine::TravelState::default(),
             ending: stalker_engine::EndingState::default(),
             active_dialogue_interactive: None,
-            inventory_order: Vec::new(),
+            slot_accurate_item_selection: true,
             shop: None,
             world_unloaded: false,
             third_person_transition_active: false,
@@ -600,7 +600,8 @@ mod tests {
             paused: false,
             flags: BTreeSet::new(),
             dialogue_phases: BTreeMap::new(),
-            inventory: BTreeMap::new(),
+            inventory: Vec::new(),
+            quest_items: Vec::new(),
             money: 45,
             attributes: BTreeMap::from([
                 ("experience".to_owned(), 60),

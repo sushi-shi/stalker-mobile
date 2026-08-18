@@ -695,15 +695,15 @@ impl ModernGame {
                 // The recovered equipment toggle and attribute upgrade,
                 // applied synchronously to the engine session exactly as
                 // the original key handler calls into GameState.
-                ChromeAction::ActivateItem { raw_item_id } => {
-                    if let Err(error) = self.session.borrow_mut().use_item(raw_item_id) {
+                ChromeAction::ActivateItem { slot } => {
+                    if let Err(error) = self.session.borrow_mut().use_item_in_slot(slot) {
                         web_sys::console::error_1(&JsValue::from_str(&format!(
                             "activate item failed: {error}"
                         )));
                     }
                 }
-                ChromeAction::DeactivateItem { raw_item_id } => {
-                    if let Err(error) = self.session.borrow_mut().deactivate_item(raw_item_id) {
+                ChromeAction::DeactivateItem { slot } => {
+                    if let Err(error) = self.session.borrow_mut().deactivate_item_in_slot(slot) {
                         web_sys::console::error_1(&JsValue::from_str(&format!(
                             "deactivate item failed: {error}"
                         )));

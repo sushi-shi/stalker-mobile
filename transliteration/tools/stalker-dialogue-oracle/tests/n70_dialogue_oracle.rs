@@ -500,11 +500,18 @@ fn content() -> Option<&'static Arc<ContentDatabase>> {
 
 fn candidate_begin(content: &Arc<ContentDatabase>, scenario: &Scenario) -> GameSession {
     let mut game = GameSession::new(Arc::clone(content), GameConfig::default()).unwrap();
-    // The same new-game baseline the reference gets from resetForNewGame.
-    let mut inventory = BTreeMap::from([("fort-12-pistol".to_string(), 1u32)]);
+    // The same new-game baseline the reference gets from resetForNewGame:
+    // the pistol in carried slot 0. The seed then splits the way
+    // `addInventoryItem` splits it — quest IDs fill the separate five-slot
+    // quest tail and never touch the carried order.
+    let mut inventory = vec![116i16];
+    let mut quest_items = Vec::new();
     for raw in scenario.seed.items {
-        let name = ITEMS.iter().find(|(id, _)| id == raw).unwrap().1;
-        *inventory.entry(name.to_string()).or_insert(0u32) += 1;
+        if (127..=129).contains(raw) {
+            quest_items.push(*raw);
+        } else {
+            inventory.push(*raw);
+        }
     }
     let mut flags = BTreeSet::new();
     if scenario.seed.gave_first_aid {
@@ -524,6 +531,7 @@ fn candidate_begin(content: &Arc<ContentDatabase>, scenario: &Scenario) -> GameS
         flags,
         dialogue_phases: BTreeMap::from([(scenario.dialogue.to_string(), scenario.phase)]),
         inventory,
+        quest_items,
         money: scenario.seed.money,
         attributes: BTreeMap::from([("player-level".to_string(), 1)]),
         entity_triggers: BTreeMap::new(),
@@ -655,17 +663,23 @@ fn assert_states_match(
             "{context}: reference holds unmapped item {raw}"
         );
     }
+    // The candidate's one owner is a pair of ordered lists; counting is a
+    // scan, exactly as it is on the reference side.
+    let mut candidate_items = BTreeMap::<i16, u32>::new();
+    for raw in snapshot.inventory.iter().chain(&snapshot.quest_items) {
+        *candidate_items.entry(*raw).or_insert(0) += 1;
+    }
     for (raw, name) in ITEMS {
         assert_eq!(
             reference_items.get(&raw).copied().unwrap_or(0),
-            snapshot.inventory.get(name).copied().unwrap_or(0),
+            candidate_items.get(&raw).copied().unwrap_or(0),
             "{context}: item {name}"
         );
     }
-    for name in snapshot.inventory.keys() {
+    for raw in candidate_items.keys() {
         assert!(
-            ITEMS.iter().any(|(_, mapped)| mapped == name),
-            "{context}: unexpected candidate item {name}"
+            ITEMS.iter().any(|(id, _)| id == raw),
+            "{context}: unexpected candidate item {raw}"
         );
     }
 

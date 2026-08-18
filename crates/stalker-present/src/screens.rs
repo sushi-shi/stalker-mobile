@@ -1104,10 +1104,16 @@ pub enum ChromeAction {
     /// the swap; the flow only decides which language is next.
     SelectLocale { tag: String },
     /// The equipment toggle's equip half: apply the recovered
-    /// `activateInventoryItem` to the engine session.
-    ActivateItem { raw_item_id: i16 },
-    /// The equipment toggle's take-off half (`deactivateInventoryItem`).
-    DeactivateItem { raw_item_id: i16 },
+    /// `activateInventoryItem` to the engine session, for the **carried slot**
+    /// the carousel cursor is on.
+    ///
+    /// The recovered screen hands over `inventoryItemIds[selected]` — an item
+    /// ID — which cannot say which of two identical copies the player meant.
+    /// The slot can. See `GameplayState::slot_accurate_item_selection`.
+    ActivateItem { slot: usize },
+    /// The equipment toggle's take-off half (`deactivateInventoryItem`), for
+    /// the same carried slot.
+    DeactivateItem { slot: usize },
     /// The character screen's left soft key (`upgradeAttribute`).
     UpgradeAttribute { attribute_index: usize },
     /// Leave to the host (close the page section / exit the process).
@@ -1409,14 +1415,14 @@ impl PlayChrome {
                 let (Some(snapshot), Some(pack)) = (snapshot, pack) else {
                     return;
                 };
-                let Some(gameplay) = snapshot.gameplay.as_ref() else {
+                if snapshot.gameplay.is_none() {
                     return;
-                };
+                }
                 self.show_screen(ChromeScreen::Exchange(ExchangeChrome::open(
                     pack,
                     shop.screen,
                     shop,
-                    gameplay,
+                    &snapshot.inventory,
                     wall_now,
                 )));
             }
@@ -1522,18 +1528,24 @@ impl PlayChrome {
                 let Some(gameplay) = snapshot.gameplay.as_ref() else {
                     return Vec::new();
                 };
-                match equipment.key_pressed(input, gameplay, pack, wall_now, self.carousel_context)
-                {
+                match equipment.key_pressed(
+                    input,
+                    gameplay,
+                    &snapshot.inventory,
+                    pack,
+                    wall_now,
+                    self.carousel_context,
+                ) {
                     EquipmentOutcome::None => Vec::new(),
                     EquipmentOutcome::BackToPauseMenu => {
                         self.show_screen(ChromeScreen::List(ListChrome::pause_menu(wall_now)));
                         Vec::new()
                     }
-                    EquipmentOutcome::ActivateItem(raw_item_id) => {
-                        vec![ChromeAction::ActivateItem { raw_item_id }]
+                    EquipmentOutcome::ActivateItem { slot } => {
+                        vec![ChromeAction::ActivateItem { slot }]
                     }
-                    EquipmentOutcome::DeactivateItem(raw_item_id) => {
-                        vec![ChromeAction::DeactivateItem { raw_item_id }]
+                    EquipmentOutcome::DeactivateItem { slot } => {
+                        vec![ChromeAction::DeactivateItem { slot }]
                     }
                 }
             }
@@ -1549,14 +1561,15 @@ impl PlayChrome {
                 };
                 // Every arm is an engine command; the screen leaves when the
                 // engine's own close arm drops the shop state.
-                let command = match exchange.key_pressed(input, shop, gameplay, pack, wall_now) {
-                    ExchangeOutcome::None => return Vec::new(),
-                    ExchangeOutcome::SwitchPanel => InputCommand::ShopSwitchPanel,
-                    ExchangeOutcome::Previous => InputCommand::ShopPrevious,
-                    ExchangeOutcome::Next => InputCommand::ShopNext,
-                    ExchangeOutcome::Confirm => InputCommand::ShopConfirm,
-                    ExchangeOutcome::Close => InputCommand::ShopClose,
-                };
+                let command =
+                    match exchange.key_pressed(input, shop, &snapshot.inventory, pack, wall_now) {
+                        ExchangeOutcome::None => return Vec::new(),
+                        ExchangeOutcome::SwitchPanel => InputCommand::ShopSwitchPanel,
+                        ExchangeOutcome::Previous => InputCommand::ShopPrevious,
+                        ExchangeOutcome::Next => InputCommand::ShopNext,
+                        ExchangeOutcome::Confirm => InputCommand::ShopConfirm,
+                        ExchangeOutcome::Close => InputCommand::ShopClose,
+                    };
                 vec![ChromeAction::Engine(command)]
             }
             ChromeScreen::Character => match self.character.key_pressed(input) {
@@ -1686,10 +1699,11 @@ impl PlayChrome {
                             Vec::new()
                         }
                         ListEntryAction::OpenInventory => {
-                            if let (Some(pack), Some(gameplay)) = (pack, snapshot.gameplay.as_ref())
-                            {
+                            if let (Some(pack), Some(_)) = (pack, snapshot.gameplay.as_ref()) {
                                 self.show_screen(ChromeScreen::Inventory(EquipmentChrome::open(
-                                    pack, gameplay, wall_now,
+                                    pack,
+                                    &snapshot.inventory,
+                                    wall_now,
                                 )));
                             }
                             Vec::new()
@@ -2209,6 +2223,7 @@ mod tests {
             flags: Default::default(),
             dialogue_phases: Default::default(),
             inventory: Default::default(),
+            quest_items: Default::default(),
             money: 0,
             attributes: Default::default(),
             entity_triggers: Default::default(),

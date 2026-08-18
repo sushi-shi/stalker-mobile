@@ -153,14 +153,10 @@ pub fn is_item_equipped(gameplay: &GameplayState, raw_item_id: i16) -> bool {
 }
 
 /// The steady-state `GameState.currentCarryWeightTenths`: the sum of the
-/// carried list's recovered weights (quest slots and money never stay in the
-/// inventory), matching the engine's derived single owner.
-pub fn carried_weight_tenths(gameplay: &GameplayState) -> i32 {
-    gameplay
-        .inventory_order
-        .iter()
-        .map(|&raw| item_weight_tenths(raw))
-        .sum()
+/// carried slots' recovered weights (quest items and money never stay in the
+/// inventory), summed from the campaign's one inventory owner.
+pub fn carried_weight_tenths(carried: &[i16]) -> i32 {
+    carried.iter().map(|&raw| item_weight_tenths(raw)).sum()
 }
 
 // ---------------------------------------------------------------------------
@@ -468,11 +464,21 @@ pub enum EquipmentOutcome {
     None,
     /// `showScreen(listMenuScreen, PAUSE_MENU)`.
     BackToPauseMenu,
-    /// `GameState.activateInventoryItem(selected)` — the host applies it to
-    /// the engine, then the carousel re-activates.
-    ActivateItem(i16),
-    /// `GameState.deactivateInventoryItem(selected)`.
-    DeactivateItem(i16),
+    /// `GameState.activateInventoryItem(inventoryItemIds[selected])` — the
+    /// host applies it to the engine, then the carousel re-activates.
+    ///
+    /// The screen names the **slot** its cursor is on rather than the item
+    /// ID the recovered call takes, because the ID alone cannot say which of
+    /// two identical copies the player is looking at. The engine decides
+    /// what to do with that; see
+    /// `GameplayState::slot_accurate_item_selection`.
+    ActivateItem {
+        slot: usize,
+    },
+    /// `GameState.deactivateInventoryItem(inventoryItemIds[selected])`.
+    DeactivateItem {
+        slot: usize,
+    },
 }
 
 /// The recovered equipment screen: the strip, the description panel, and the
@@ -490,7 +496,7 @@ impl EquipmentChrome {
     /// `EquipmentScreen.activate(byte)` over `initializeSharedWidgets`'s
     /// strip bounds (INVENTORY_PANEL parts 14/15, two pixels added to the
     /// top).
-    pub fn open(pack: &ChromePack, gameplay: &GameplayState, wall_now: i64) -> Self {
+    pub fn open(pack: &ChromePack, carried: &[i16], wall_now: i64) -> Self {
         let strip_x = composite_part_x(pack, composite_id::INVENTORY_PANEL, 14);
         let strip_y = composite_part_y(pack, composite_id::INVENTORY_PANEL, 14);
         let mut chrome = Self {
@@ -504,12 +510,12 @@ impl EquipmentChrome {
             description: DescriptionPanel::default(),
             pending_reactivate: false,
         };
-        chrome.activate(pack, gameplay, wall_now);
+        chrome.activate(pack, carried, wall_now);
         chrome
     }
 
     /// `EquipmentScreen.activate(byte)` + `ItemCarousel.activate(EQUIPMENT)`.
-    fn activate(&mut self, pack: &ChromePack, gameplay: &GameplayState, wall_now: i64) {
+    fn activate(&mut self, pack: &ChromePack, carried: &[i16], wall_now: i64) {
         self.description.initialize();
         let panel = composite_id::EQUIPMENT_SLOT_PANEL;
         let header_left = composite_part_x(pack, panel, 15);
@@ -536,7 +542,7 @@ impl EquipmentChrome {
         }
         self.carousel.selected_index = 0;
         self.carousel.player_item_count = 0;
-        for &raw in &gameplay.inventory_order {
+        for &raw in carried {
             self.carousel.player_item_count += 1;
             self.carousel.content_width += item_width(pack, raw);
         }
@@ -545,10 +551,10 @@ impl EquipmentChrome {
     /// Runs the latched post-toggle re-activation against the fresh
     /// snapshot. Call at every chrome entry (input and paint) before
     /// reading the carousel.
-    fn ensure_activation(&mut self, pack: &ChromePack, gameplay: &GameplayState, wall_now: i64) {
+    fn ensure_activation(&mut self, pack: &ChromePack, carried: &[i16], wall_now: i64) {
         if self.pending_reactivate {
             self.pending_reactivate = false;
-            self.activate(pack, gameplay, wall_now);
+            self.activate(pack, carried, wall_now);
         }
     }
 
@@ -556,12 +562,13 @@ impl EquipmentChrome {
     /// original indexes the fixed 100-slot array unchecked; the engine's
     /// live list is exactly the populated prefix, so an out-of-range read is
     /// unreachable and answers 0 (no item) instead of throwing.
-    pub fn selected_item(&self, gameplay: &GameplayState) -> i16 {
-        gameplay
-            .inventory_order
-            .get(self.carousel.selected_index.max(0) as usize)
-            .copied()
-            .unwrap_or(0)
+    pub fn selected_item(&self, carried: &[i16]) -> i16 {
+        carried.get(self.selected_slot()).copied().unwrap_or(0)
+    }
+
+    /// `ItemCarousel.playerSelectedIndex` as a carried-slot index.
+    pub fn selected_slot(&self) -> usize {
+        self.carousel.selected_index.max(0) as usize
     }
 
     /// `EquipmentScreen.keyPressed(int)`. `carousel_context` is the
@@ -572,17 +579,18 @@ impl EquipmentChrome {
         &mut self,
         input: crate::screens::ChromeInput,
         gameplay: &GameplayState,
+        carried: &[i16],
         pack: &ChromePack,
         wall_now: i64,
         carousel_context: i32,
     ) -> EquipmentOutcome {
         use crate::screens::ChromeInput;
-        self.ensure_activation(pack, gameplay, wall_now);
+        self.ensure_activation(pack, carried, wall_now);
         match input {
             ChromeInput::Left => {
                 self.carousel_key(
                     CarouselDirection::Left,
-                    gameplay,
+                    carried,
                     pack,
                     wall_now,
                     carousel_context,
@@ -592,7 +600,7 @@ impl EquipmentChrome {
             ChromeInput::Right => {
                 self.carousel_key(
                     CarouselDirection::Right,
-                    gameplay,
+                    carried,
                     pack,
                     wall_now,
                     carousel_context,
@@ -601,14 +609,15 @@ impl EquipmentChrome {
             }
             ChromeInput::SoftRight => EquipmentOutcome::BackToPauseMenu,
             ChromeInput::SoftLeft | ChromeInput::Fire => {
-                let selected = self.selected_item(gameplay);
+                let slot = self.selected_slot();
+                let selected = self.selected_item(carried);
                 // `playerItemsCarousel.activate((byte) 1)` follows the
                 // toggle; latched for the next entry with the fresh state.
                 self.pending_reactivate = true;
                 if is_item_equipped(gameplay, selected) {
-                    EquipmentOutcome::DeactivateItem(selected)
+                    EquipmentOutcome::DeactivateItem { slot }
                 } else {
-                    EquipmentOutcome::ActivateItem(selected)
+                    EquipmentOutcome::ActivateItem { slot }
                 }
             }
             _ => EquipmentOutcome::None,
@@ -622,7 +631,7 @@ impl EquipmentChrome {
     fn carousel_key(
         &mut self,
         direction: CarouselDirection,
-        gameplay: &GameplayState,
+        carried: &[i16],
         pack: &ChromePack,
         wall_now: i64,
         carousel_context: i32,
@@ -640,7 +649,7 @@ impl EquipmentChrome {
         } else {
             (0, 0)
         };
-        let items = &gameplay.inventory_order;
+        let items = carried;
         let width_of = |index: i32| -> i32 {
             items
                 .get(index.max(0) as usize)
@@ -715,7 +724,8 @@ impl EquipmentChrome {
         let Some(gameplay) = snapshot.gameplay.as_ref() else {
             return;
         };
-        self.ensure_activation(pack, gameplay, wall_now);
+        let carried = &snapshot.inventory;
+        self.ensure_activation(pack, carried, wall_now);
         draw_composite(surface, pack, composite_id::EQUIPMENT_BACKGROUND, 0, 0);
         surface.set_clip(0, 0, WIDTH, HEIGHT);
         hud::draw_soft_keys(surface, pack, gameplay, 0, 1, 6, true);
@@ -730,7 +740,7 @@ impl EquipmentChrome {
         // decimal-point run, font 1, anchor 5.
         let weight_glyphs = concat_glyphs(
             &concat_glyphs(
-                &tenths_decimal_glyphs(carried_weight_tenths(gameplay)),
+                &tenths_decimal_glyphs(carried_weight_tenths(carried)),
                 &text_glyphs_signed(table, 65),
             ),
             &concat_glyphs(
@@ -747,7 +757,7 @@ impl EquipmentChrome {
             5,
         );
         // The selected item's own weight.
-        let selected = self.selected_item(gameplay);
+        let selected = self.selected_item(carried);
         let item_weight_glyphs = concat_glyphs(
             &tenths_decimal_glyphs(item_weight_tenths(selected)),
             &text_glyphs_signed(table, 64),
@@ -791,14 +801,20 @@ impl EquipmentChrome {
         // `ItemCarousel.context = CarouselContext.EQUIPMENT`, then the strip
         // and its selection outline.
         *carousel_context = CAROUSEL_CONTEXT_EQUIPMENT;
-        self.render_carousel(surface, pack, gameplay);
-        self.draw_selection_outline(surface, pack, gameplay);
+        self.render_carousel(surface, pack, gameplay, carried);
+        self.draw_selection_outline(surface, pack, gameplay, carried);
         surface.reset_clip();
     }
 
     /// `ItemCarousel.render(Graphics)` + `drawItems` (EQUIPMENT arm) +
     /// `drawEquippedItems`.
-    fn render_carousel(&self, surface: &mut Surface, pack: &ChromePack, gameplay: &GameplayState) {
+    fn render_carousel(
+        &self,
+        surface: &mut Surface,
+        pack: &ChromePack,
+        gameplay: &GameplayState,
+        carried: &[i16],
+    ) {
         let carousel = &self.carousel;
         surface.set_clip(
             carousel.bounds_x,
@@ -825,7 +841,7 @@ impl EquipmentChrome {
         // The strip's do-loop draws slot 0 unconditionally in the original;
         // an empty inventory cannot occur (slot 0 holds the unremovable
         // pistol) and is skipped here instead of throwing.
-        let items = &gameplay.inventory_order;
+        let items = carried;
         if items.is_empty() {
             return;
         }
@@ -858,9 +874,10 @@ impl EquipmentChrome {
         surface: &mut Surface,
         pack: &ChromePack,
         gameplay: &GameplayState,
+        carried: &[i16],
     ) {
         let carousel = &self.carousel;
-        let selected_item = self.selected_item(gameplay);
+        let selected_item = self.selected_item(carried);
         let mut outline_color = SELECTION_OUTLINE_COLOR;
         if is_item_equipped(gameplay, selected_item) {
             outline_color = EQUIPPED_OUTLINE_COLOR;
@@ -941,7 +958,7 @@ impl ExchangeChrome {
         pack: &ChromePack,
         screen: ShopScreen,
         shop: &ShopState,
-        gameplay: &GameplayState,
+        carried: &[i16],
         wall_now: i64,
     ) -> Self {
         let mut chrome = Self {
@@ -954,7 +971,7 @@ impl ExchangeChrome {
             counted_player: usize::MAX,
             counted_counterparty: usize::MAX,
         };
-        chrome.activate(pack, shop, gameplay, wall_now);
+        chrome.activate(pack, shop, carried, wall_now);
         chrome
     }
 
@@ -968,13 +985,7 @@ impl ExchangeChrome {
         }
     }
 
-    fn activate(
-        &mut self,
-        pack: &ChromePack,
-        shop: &ShopState,
-        gameplay: &GameplayState,
-        wall_now: i64,
-    ) {
+    fn activate(&mut self, pack: &ChromePack, shop: &ShopState, carried: &[i16], wall_now: i64) {
         self.description.initialize();
         let panel = self.anchor_panel();
         let header_left = composite_part_x(pack, panel, 2);
@@ -991,34 +1002,32 @@ impl ExchangeChrome {
             content_bottom - header_top,
         );
         self.description.reset_auto_scroll(wall_now);
-        self.player
-            .activate_offsets(pack, &gameplay.inventory_order);
+        self.player.activate_offsets(pack, carried);
         self.counterparty
             .activate_offsets(pack, &shop.counterparty_items);
-        self.counted_player = gameplay.inventory_order.len();
+        self.counted_player = carried.len();
         self.counted_counterparty = shop.counterparty_items.len();
     }
 
     /// Re-runs the recovered `activate` on both strips whenever the engine
     /// has relatched them (an item moved), so the scroll offsets follow the
     /// cursors the engine reset to zero.
-    fn sync(&mut self, pack: &ChromePack, shop: &ShopState, gameplay: &GameplayState) {
-        if self.counted_player != gameplay.inventory_order.len()
+    fn sync(&mut self, pack: &ChromePack, shop: &ShopState, carried: &[i16]) {
+        if self.counted_player != carried.len()
             || self.counted_counterparty != shop.counterparty_items.len()
         {
-            self.player
-                .activate_offsets(pack, &gameplay.inventory_order);
+            self.player.activate_offsets(pack, carried);
             self.counterparty
                 .activate_offsets(pack, &shop.counterparty_items);
-            self.counted_player = gameplay.inventory_order.len();
+            self.counted_player = carried.len();
             self.counted_counterparty = shop.counterparty_items.len();
         }
     }
 
     /// The list and cursor the focused panel selects.
-    fn focused<'a>(&self, shop: &'a ShopState, gameplay: &'a GameplayState) -> (&'a [i16], i32) {
+    fn focused<'a>(&self, shop: &'a ShopState, carried: &'a [i16]) -> (&'a [i16], i32) {
         if shop.player_panel_active {
-            (&gameplay.inventory_order, shop.player_selected)
+            (carried, shop.player_selected)
         } else {
             (&shop.counterparty_items, shop.counterparty_selected)
         }
@@ -1031,12 +1040,12 @@ impl ExchangeChrome {
         &mut self,
         input: crate::screens::ChromeInput,
         shop: &ShopState,
-        gameplay: &GameplayState,
+        carried: &[i16],
         pack: &ChromePack,
         wall_now: i64,
     ) -> ExchangeOutcome {
         use crate::screens::ChromeInput;
-        self.sync(pack, shop, gameplay);
+        self.sync(pack, shop, carried);
         match input {
             // Both arrows switch panels; the active panel is always a
             // carousel here, so the recovered `instanceof` test that would
@@ -1052,7 +1061,7 @@ impl ExchangeChrome {
                 } else {
                     CarouselDirection::Right
                 };
-                let (items, cursor) = self.focused(shop, gameplay);
+                let (items, cursor) = self.focused(shop, carried);
                 let (count, strip) = if shop.player_panel_active {
                     (shop.player_count, &mut self.player)
                 } else {
@@ -1088,11 +1097,12 @@ impl ExchangeChrome {
         let Some(gameplay) = snapshot.gameplay.as_ref() else {
             return;
         };
-        self.sync(pack, shop, gameplay);
+        let carried = snapshot.inventory.as_slice();
+        self.sync(pack, shop, carried);
         let table = &pack.data.text;
         let font1 = pack.font(1);
         let panel = self.anchor_panel();
-        let (items, index) = self.focused(shop, gameplay);
+        let (items, index) = self.focused(shop, carried);
         // The original indexes unchecked; an exhausted transfer list closes
         // the screen before it can be read, so the fallback is unreachable.
         let selected = items.get(index.max(0) as usize).copied().unwrap_or(-1);
@@ -1146,9 +1156,9 @@ impl ExchangeChrome {
         }
 
         // Carried / maximum weight, then the selected item's own weight.
-        let carried = concat_glyphs(
+        let weight_glyphs = concat_glyphs(
             &concat_glyphs(
-                &tenths_decimal_glyphs(carried_weight_tenths(gameplay)),
+                &tenths_decimal_glyphs(carried_weight_tenths(carried)),
                 &text_glyphs_signed(table, 65),
             ),
             &concat_glyphs(
@@ -1164,7 +1174,7 @@ impl ExchangeChrome {
         draw_glyph_run_with_decimal_point(
             surface,
             font1,
-            &carried,
+            &weight_glyphs,
             composite_part_x(pack, panel, carried_part),
             composite_part_y(pack, panel, carried_part),
             5,
@@ -1217,10 +1227,9 @@ impl ExchangeChrome {
 
         // Both strips draw; only the focused one is outlined.
         self.player
-            .render_run(surface, pack, &gameplay.inventory_order, shop.player_count);
+            .render_run(surface, pack, carried, shop.player_count);
         if shop.player_panel_active {
-            let item = gameplay
-                .inventory_order
+            let item = carried
                 .get(shop.player_selected.max(0) as usize)
                 .copied()
                 .unwrap_or(-1);

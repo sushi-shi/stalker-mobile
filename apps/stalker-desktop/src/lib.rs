@@ -653,13 +653,13 @@ impl NativePlay {
                 // The recovered equipment toggle and attribute upgrade,
                 // applied synchronously to the engine session exactly as the
                 // original key handler calls into GameState.
-                ChromeAction::ActivateItem { raw_item_id } => self
+                ChromeAction::ActivateItem { slot } => self
                     .session
-                    .use_item(raw_item_id)
+                    .use_item_in_slot(slot)
                     .map_err(|error| DesktopError(error.to_string()))?,
-                ChromeAction::DeactivateItem { raw_item_id } => self
+                ChromeAction::DeactivateItem { slot } => self
                     .session
-                    .deactivate_item(raw_item_id)
+                    .deactivate_item_in_slot(slot)
                     .map_err(|error| DesktopError(error.to_string()))?,
                 ChromeAction::UpgradeAttribute { attribute_index } => self
                     .session

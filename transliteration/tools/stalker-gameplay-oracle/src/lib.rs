@@ -133,12 +133,41 @@ pub fn content() -> Arc<ContentDatabase> {
     Arc::new(ContentDatabase::import_jar(&bytes).unwrap())
 }
 
+/// The candidate configuration every comparison runs under.
+///
+/// `slot_accurate_item_selection` is the modern game's shipped default and a
+/// deliberate divergence: a use or a sale takes the slot the cursor is on,
+/// where the recovered `removeInventoryItem(short)` takes the first copy at
+/// or after slot 1. Nothing in the reference can answer what the divergent
+/// game would do, so the oracle drives the recovered half — clearing the
+/// flag — and the compared slot sequence stays the reference's, element for
+/// element. Weakening `compare_items` or `compare_shop` to tolerate the
+/// difference would trade a fact for a shrug; the modernization is proved
+/// instead by `the_modernization_takes_the_selected_slot_and_nothing_else`,
+/// which drives the same route with the flag set and states exactly which
+/// slot moves.
+pub fn oracle_config() -> GameConfig {
+    GameConfig {
+        slot_accurate_item_selection: false,
+        ..GameConfig::default()
+    }
+}
+
 /// Boots the candidate to the same point: `/l0` loaded into the recovered
 /// OPENING_NARRATIVE mode, clock initialized, then the narrative-skip frame
 /// at the same clamped 250 ms delta the reference's Escape press observes
 /// after the 3001 ms splash hold.
 pub fn boot_candidate(content: &Arc<ContentDatabase>) -> (GameSession, u64) {
-    let mut game = GameSession::new(Arc::clone(content), GameConfig::default()).unwrap();
+    boot_candidate_with(content, oracle_config())
+}
+
+/// [`boot_candidate`] under a chosen configuration, so the divergence test
+/// can walk the same opening under the shipped defaults.
+pub fn boot_candidate_with(
+    content: &Arc<ContentDatabase>,
+    config: GameConfig,
+) -> (GameSession, u64) {
+    let mut game = GameSession::new(Arc::clone(content), config).unwrap();
     game.load_level(&LevelId::new("levels/l0").unwrap())
         .unwrap();
     game.advance(0, []).unwrap();
@@ -258,7 +287,7 @@ impl Pair {
         // -100 sentinel, the cleared recomputation) has run on both sides.
         reference.frame();
         let content = content();
-        let mut candidate = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
+        let mut candidate = GameSession::new(Arc::clone(&content), oracle_config()).unwrap();
         candidate.seed_random(seed);
         candidate
             .load_level(&LevelId::new(format!("levels/l{location}")).unwrap())
@@ -670,13 +699,34 @@ impl Pair {
                 *reference.entry(*id).or_default() += 1;
             }
         }
+        // The candidate's one owner is the pair of ordered lists, so its
+        // counts are a scan of exactly what the reference's two arrays hold.
+        let campaign = self.candidate.campaign();
         let mut candidate = BTreeMap::<i16, u32>::new();
-        for (name, count) in &self.candidate.campaign().inventory {
-            let raw = stalker_engine::items::item_raw_id(name.as_str())
-                .unwrap_or_else(|| panic!("{at}: unmapped candidate item {name}"));
-            *candidate.entry(raw).or_default() += count;
+        for raw in campaign.inventory.iter().chain(&campaign.quest_items) {
+            *candidate.entry(*raw).or_default() += 1;
         }
         assert_eq!(reference, candidate, "{at}: item counts diverged");
+        // Counts alone would let a compaction defect hide, so the carried
+        // slots are compared in order too, here and after every exchange.
+        let reference_order =
+            &state.fields.inventory_item_ids[..state.fields.inventory_item_count as usize];
+        assert_eq!(
+            reference_order,
+            &campaign.inventory[..],
+            "{at}: carried slot order diverged"
+        );
+        assert_eq!(
+            state
+                .fields
+                .quest_item_ids
+                .iter()
+                .copied()
+                .filter(|id| *id > 0)
+                .collect::<Vec<_>>(),
+            campaign.quest_items,
+            "{at}: quest tail diverged"
+        );
     }
 
     /// The pause menu's journal: `rebuildAvailableMapLocations` on the live
@@ -728,6 +778,33 @@ impl Pair {
         self.candidate.use_item(raw).unwrap();
         self.compare("activate");
         self.compare_items("activate");
+    }
+
+    /// The equipment screen's toggle, driven the way the live chrome drives
+    /// it: the candidate names the carried slot its cursor is on, and the
+    /// reference is handed the ID that slot holds — which is all
+    /// `EquipmentScreen.keyPressed` can hand `activateInventoryItem`.
+    ///
+    /// This is the path [`oracle_config`] exists for. With the modernization
+    /// cleared the two sides must agree element for element, including the
+    /// compacted slot order; with it set they cannot, because the reference
+    /// has no way to spend a chosen slot.
+    pub fn activate_slot(&mut self, slot: usize) {
+        let raw = self
+            .reference
+            .runtime()
+            .game_state
+            .fields
+            .inventory_item_ids[slot];
+        {
+            let (state, world, hud) = self.reference.interaction_parts();
+            let mut effects = Vec::new();
+            reference_inventory::activate_inventory_item(state, hud, world, &mut effects, raw)
+                .unwrap();
+        }
+        self.candidate.use_item_in_slot(slot).unwrap();
+        self.compare("activate slot");
+        self.compare_items("activate slot");
     }
 
     /// Places both sides at an authored section arrival viewpoint through the
@@ -921,11 +998,7 @@ impl Pair {
         );
         // The carried slot order is what the player carousel indexes; it
         // must match the reference's live slot table exactly.
-        let order = &self
-            .candidate
-            .gameplay()
-            .expect("a loaded level")
-            .inventory_order;
+        let order = &self.candidate.campaign().inventory;
         let reference_order = &fields.inventory_item_ids[..fields.inventory_item_count as usize];
         assert_eq!(reference_order, &order[..], "{at}: slot order diverged");
     }

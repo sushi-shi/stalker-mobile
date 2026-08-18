@@ -20,7 +20,7 @@ fn dialogue_choice_flows_from_input_to_campaign_save_and_render_snapshot() {
             }
             node accepted {
               do set_flag accepted-botanik-task;
-              do give_item first-aid 1;
+              do give_item field-first-aid-kit 1;
               say botanik botanik-thanks;
               end;
             }
@@ -41,7 +41,9 @@ fn dialogue_choice_flows_from_input_to_campaign_save_and_render_snapshot() {
     assert_eq!(events.game, [GameEvent::DialogueAdvanced { choice: 0 }]);
     let snapshot = game.snapshot();
     assert!(snapshot.flags.contains("accepted-botanik-task"));
-    assert_eq!(snapshot.inventory["first-aid"], 1);
+    // The one owner is the ordered carried slots; the grant lands at the
+    // tail because the recovered `addInventoryItem` appends.
+    assert_eq!(snapshot.inventory, vec![101]);
     assert!(snapshot.active_dialogue.as_ref().unwrap().finished);
     assert_eq!(Presentation::extract_game(&snapshot).text.len(), 1);
 

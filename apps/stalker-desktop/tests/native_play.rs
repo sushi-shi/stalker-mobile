@@ -632,9 +632,9 @@ fn native_play_loot_pickup_opens_and_closes_the_recovered_transfer_screen() {
         .session
         .snapshot()
         .inventory
-        .get("field-first-aid-kit")
-        .copied()
-        .unwrap_or(0);
+        .iter()
+        .filter(|held| **held == stalker_engine::items::item_id::FIELD_FIRST_AID_KIT)
+        .count();
 
     // Wait out the opening weapon-switch animation, then aim at the pickup
     // and use the recovered fire key on it.
@@ -789,9 +789,9 @@ fn native_play_loot_pickup_opens_and_closes_the_recovered_transfer_screen() {
         .session
         .snapshot()
         .inventory
-        .get("field-first-aid-kit")
-        .copied()
-        .unwrap_or(0);
+        .iter()
+        .filter(|held| **held == stalker_engine::items::item_id::FIELD_FIRST_AID_KIT)
+        .count();
     assert_eq!(
         carried_after,
         carried_before + 1,
@@ -837,7 +837,7 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
     harness.play.session.give_item(101).expect("first-aid kit");
     harness.step(Vec::new());
     assert_eq!(
-        harness.gameplay().inventory_order,
+        harness.play.session.campaign().inventory,
         vec![116, 110, 101],
         "the pistol, then the two grants, in recovered slot order"
     );
@@ -856,7 +856,7 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
         else {
             panic!("the equipment screen is up");
         };
-        equipment.selected_item(harness.play.session.gameplay().expect("gameplay"))
+        equipment.selected_item(&harness.play.session.campaign().inventory)
     };
     save_png("native-play-inventory.png", &inventory_frame);
     let chrome = harness.play.chrome_rgba().to_vec();
@@ -927,7 +927,9 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
     );
 
     // Consuming an item changes the weight the screen draws.
-    let weight_before = stalker_present::inventory::carried_weight_tenths(harness.gameplay());
+    let weight_before = stalker_present::inventory::carried_weight_tenths(
+        &harness.play.session.campaign().inventory,
+    );
     for _ in 0..8 {
         if selected(&harness) == 101 {
             break;
@@ -941,9 +943,11 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
     );
     harness.chrome_input(ChromeInput::Fire);
     harness.step(Vec::new());
-    let weight_after = stalker_present::inventory::carried_weight_tenths(harness.gameplay());
+    let weight_after = stalker_present::inventory::carried_weight_tenths(
+        &harness.play.session.campaign().inventory,
+    );
     assert_eq!(
-        harness.gameplay().inventory_order,
+        harness.play.session.campaign().inventory,
         vec![116, 110],
         "the recovered activate consumed the kit"
     );
@@ -1085,7 +1089,7 @@ fn native_play_honors_a_carousel_key_that_beats_the_first_equipment_paint() {
         else {
             panic!("the equipment screen is up");
         };
-        equipment.selected_item(harness.play.session.gameplay().expect("gameplay"))
+        equipment.selected_item(&harness.play.session.campaign().inventory)
     };
 
     // Pause and step to the Inventory row, then open it and press the
@@ -1245,8 +1249,12 @@ fn native_play_merchant_opens_the_recovered_trade_screen() {
         "the recovered buy debited the full price"
     );
     assert_eq!(
-        snapshot.inventory.get("aks-74u-magazine").copied(),
-        Some(1),
+        snapshot
+            .inventory
+            .iter()
+            .filter(|held| **held == stalker_engine::items::item_id::AKS_74U_MAGAZINE)
+            .count(),
+        1,
         "the bought magazine reached the inventory"
     );
     // Merchant stock never shrinks, so the screen stays open.

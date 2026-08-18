@@ -13,8 +13,8 @@ use stalker_game_xlat::inventory as reference_inventory;
 use stalker_game_xlat::screens::ScreenRef;
 use stalker_game_xlat::world_mode::WorldMode;
 use stalker_gameplay_oracle::{
-    content, jar_path, ride_to_arrival, scratch, travel_to_enemy_section, AudioTrace, Cleanup,
-    Pair, N70_CANVAS,
+    content, jar_path, oracle_config, ride_to_arrival, scratch, travel_to_enemy_section,
+    AudioTrace, Cleanup, Pair, N70_CANVAS,
 };
 use stalker_linux::input::HostKey;
 use stalker_linux::session::Session;
@@ -111,15 +111,57 @@ fn the_bandit_encounter_matches_frame_for_frame() {
         "the pistol fire cue played"
     );
 
-    // The cleared section persists across a save round-trip.
+    // The cleared section persists across a save round-trip. The restoring
+    // session is configured the way this one is, so the two states are
+    // comparable field for field.
     let save = pair.candidate.save().to_bytes().unwrap();
-    let mut restored = GameSession::new(content(), GameConfig::default()).unwrap();
+    let mut restored = GameSession::new(content(), oracle_config()).unwrap();
     restored
         .restore(stalker_engine::SaveGame::from_bytes(&save).unwrap())
         .unwrap();
     assert_eq!(
         restored.snapshot().gameplay,
         pair.candidate.snapshot().gameplay
+    );
+
+    // A record carries campaign state, never a rule: restoring the same
+    // bytes into a session that ships the modernization gets the
+    // modernization, not the cleared flag the save was written under.
+    let mut modern = GameSession::new(content(), GameConfig::default()).unwrap();
+    modern
+        .restore(stalker_engine::SaveGame::from_bytes(&save).unwrap())
+        .unwrap();
+    let modern_gameplay = modern
+        .snapshot()
+        .gameplay
+        .expect("the record carries a world");
+    assert!(
+        modern_gameplay.slot_accurate_item_selection,
+        "the restoring session's policy won over the record's"
+    );
+    assert!(
+        !pair
+            .candidate
+            .snapshot()
+            .gameplay
+            .expect("a loaded world")
+            .slot_accurate_item_selection,
+        "the oracle candidate itself still runs the recovered removal"
+    );
+
+    let candidate_gameplay = pair.candidate.snapshot().gameplay.expect("a loaded world");
+    assert_eq!(
+        (
+            modern_gameplay.defeated,
+            modern_gameplay.cleared_by_location,
+            modern_gameplay.enemies,
+        ),
+        (
+            candidate_gameplay.defeated,
+            candidate_gameplay.cleared_by_location,
+            candidate_gameplay.enemies,
+        ),
+        "installing the policy moved no campaign state"
     );
 }
 
@@ -219,10 +261,9 @@ fn inventory_operations_match_the_live_reference() {
     // magazine item stays held. Preserved quirk on both sides.
     pair.give(117);
     assert_eq!(pair.candidate_trace().0.ammo[1], 0);
-    assert_eq!(
-        pair.candidate.campaign().inventory
-            [&stalker_content::ItemId::new("aks-74u-magazine").unwrap()],
-        1
+    assert!(
+        pair.candidate.campaign().inventory.contains(&107),
+        "the implicit magazine stays held"
     );
     // Activating the rifle switches to it and loads the held magazine.
     pair.activate(117);
@@ -769,9 +810,9 @@ fn spawn_pickups_and_scripted_awards_match_the_reference() {
     assert_eq!(trace.money, 175);
     pair.compare_items("after the scripted award");
     assert_eq!(
-        pair.candidate.campaign().inventory
-            [&stalker_content::ItemId::new("quest-item-127").unwrap()],
-        1
+        pair.candidate.campaign().quest_items,
+        vec![127],
+        "the quest award lands in the quest tail, not the carried slots"
     );
 
     // With neither radio nor map, the right soft key is the pistol/long-gun
@@ -1488,9 +1529,15 @@ fn merchant_tiers_two_and_three_match_the_reference() {
     // selection onto the Groza rather than assuming its slot.
     pair.press_shop_switch();
     for _ in 0..16 {
-        let gameplay = pair.candidate.gameplay().unwrap();
-        let selected = gameplay.shop.as_ref().unwrap().player_selected as usize;
-        if gameplay.inventory_order.get(selected) == Some(&118) {
+        let selected = pair
+            .candidate
+            .gameplay()
+            .unwrap()
+            .shop
+            .as_ref()
+            .unwrap()
+            .player_selected as usize;
+        if pair.candidate.campaign().inventory.get(selected) == Some(&118) {
             break;
         }
         pair.press_shop_next();
@@ -1612,9 +1659,9 @@ fn remote_scripted_arms_match_the_reference() {
     assert_eq!(trace.money, 100);
     pair.compare_items("after arm 51");
     assert_eq!(
-        pair.candidate.campaign().inventory
-            [&stalker_content::ItemId::new("quest-item-128").unwrap()],
-        1
+        pair.candidate.campaign().quest_items,
+        vec![128],
+        "arm 51's quest item lands in the quest tail"
     );
 
     pair.give(101);
@@ -1631,9 +1678,15 @@ fn remote_scripted_arms_match_the_reference() {
     // The give-panel discard: the screen opens on the player panel; giving
     // the first-aid kit destroys it outright.
     for _ in 0..16 {
-        let gameplay = pair.candidate.gameplay().unwrap();
-        let selected = gameplay.shop.as_ref().unwrap().player_selected as usize;
-        if gameplay.inventory_order.get(selected) == Some(&101) {
+        let selected = pair
+            .candidate
+            .gameplay()
+            .unwrap()
+            .shop
+            .as_ref()
+            .unwrap()
+            .player_selected as usize;
+        if pair.candidate.campaign().inventory.get(selected) == Some(&101) {
             break;
         }
         pair.press_shop_next();
@@ -1641,11 +1694,7 @@ fn remote_scripted_arms_match_the_reference() {
     pair.press_shop_confirm();
     pair.compare_items("after the give-panel discard");
     assert!(
-        !pair
-            .candidate
-            .campaign()
-            .inventory
-            .contains_key(&stalker_content::ItemId::new("field-first-aid-kit").unwrap()),
+        !pair.candidate.campaign().inventory.contains(&101),
         "the given kit is destroyed, not transferred"
     );
     // Take both offered items; the exhausted list closes and spends the
@@ -2008,4 +2057,96 @@ fn a_held_direction_key_turns_exactly_like_the_reference() {
         "the recovered pitch clamp holds"
     );
     pair.release_aim_key(HostKey::Down, AimKey::Down);
+}
+
+/// The one **deliberate divergence** in the inventory, stated against the
+/// reference rather than against itself.
+///
+/// `docs/MODERN_ENGINE_PLAN.md`, "Deliberate divergences": a use or a sale
+/// takes the slot the player is pointing at. The recovered
+/// `removeInventoryItem(short)` takes an item ID and compacts the first
+/// match at or after slot 1, so with two copies of one item the copy the
+/// cursor is *not* on is the one that disappears and the survivor slides
+/// left under the cursor.
+///
+/// The recovered half is proved the only way it can be: in lockstep with the
+/// reference, which is why [`stalker_gameplay_oracle::oracle_config`] clears
+/// the flag for every scenario in this file, this one included. The modern
+/// half has nothing to compare against — the reference cannot spend a chosen
+/// slot — so it is pinned as a difference from that verified recovered
+/// sequence: the same items, one different order, and the copy that left is
+/// the one the cursor was on.
+#[test]
+fn the_modernization_takes_the_selected_slot_and_nothing_else() {
+    let Some((mut pair, _cleanup)) = Pair::boot("slot-selection", 0x5EED_0031) else {
+        eprintln!("corpus absent; skipping the gameplay oracle");
+        return;
+    };
+    // Two first-aid kits with an artifact between them: carried slots
+    // [pistol, kit, jellyfish, kit]. Every grant is compared frame for
+    // frame, so the fixture itself is the reference's.
+    pair.give(101);
+    pair.give(120);
+    pair.give(101);
+    let seeded = pair.candidate.campaign().inventory.clone();
+    assert_eq!(seeded, vec![116, 101, 120, 101]);
+
+    // The player is on slot 3 and uses it. The candidate names that slot —
+    // the live path the equipment screen now drives — and the reference is
+    // handed the ID that slot holds, which is all its screen could pass.
+    // With the modernization cleared the two agree on which copy leaves,
+    // slot for slot.
+    pair.activate_slot(3);
+    let recovered = pair.candidate.campaign().inventory.clone();
+    assert_eq!(
+        recovered,
+        vec![116, 120, 101],
+        "the recovered scan spends slot 1, not the slot under the cursor"
+    );
+
+    // The same opening under the shipped defaults, driven through the
+    // slot-naming entry point the equipment screen now uses.
+    let content = content();
+    let (mut modern, _now) = stalker_gameplay_oracle::boot_candidate_with(
+        &content,
+        GameConfig {
+            slot_accurate_item_selection: true,
+            ..GameConfig::default()
+        },
+    );
+    for raw in [101, 120, 101] {
+        modern.give_item(raw).unwrap();
+    }
+    assert_eq!(
+        modern.campaign().inventory,
+        seeded,
+        "the modern candidate starts from the same carried slots"
+    );
+    modern.use_item_in_slot(3).unwrap();
+    let modernized = modern.campaign().inventory.clone();
+
+    assert_eq!(
+        modernized,
+        vec![116, 101, 120],
+        "the modernization spends the selected slot and moves nothing before it"
+    );
+    // The documented difference, and only it: the same items in both runs,
+    // and the copy that left is the one the cursor was on.
+    let mut recovered_sorted = recovered.clone();
+    recovered_sorted.sort_unstable();
+    let mut modernized_sorted = modernized.clone();
+    modernized_sorted.sort_unstable();
+    assert_eq!(
+        recovered_sorted, modernized_sorted,
+        "the modernization changed which copy left, not what is carried"
+    );
+    assert_ne!(
+        recovered, modernized,
+        "the modernization is observable in the slot order"
+    );
+    assert_eq!(
+        &modernized[..],
+        &seeded[..3],
+        "every slot before the selected one is untouched"
+    );
 }

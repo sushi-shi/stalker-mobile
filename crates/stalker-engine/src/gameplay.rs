@@ -24,14 +24,13 @@
 
 use crate::enemy_pose::{ENEMY_CORPSE_POSE_MS, ENEMY_DEATH_FALL_MILLIS};
 use crate::items::{
-    enemy_attack, enemy_weapon_type, first_aid_heal, item_id, item_name, item_raw_id,
-    item_weight_tenths, kill_experience, magazine_rule, money_pickup_value, rifle_magazine,
-    trigger_code, weapon_fire_accuracy, weapon_slot,
+    enemy_attack, enemy_weapon_type, first_aid_heal, item_id, item_weight_tenths, kill_experience,
+    magazine_rule, money_pickup_value, rifle_magazine, trigger_code, weapon_fire_accuracy,
+    weapon_slot,
 };
 use crate::random::JavaRandom;
 use crate::{DialogueContext, GameEvent, HostCommand};
 use serde::{Deserialize, Serialize};
-use stalker_content::ItemId;
 use stalker_scene::{LevelMap, LevelMapSection};
 use std::collections::BTreeMap;
 
@@ -497,17 +496,34 @@ pub struct GameplayState {
     /// The interactive index that opened the live conversation
     /// (`GameState.dialogueEntityIndex`), for `clearDialogueEntityTrigger`.
     pub active_dialogue_interactive: Option<i8>,
-    /// `GameState.inventoryItemIds[0..inventoryItemCount]`: the faithful slot
-    /// order of the carried items. The campaign context owns the item counts
-    /// (the dialogue-facing view); this order is the additional state the
-    /// original keeps — the carousel screens select by slot, and
-    /// `removeInventoryItem` compacts from slot 1 upward, never touching
-    /// slot 0 (always the pistol). Quest items live only in the counts, as
-    /// the original keeps them in the separate `questItemIds` tail.
-    /// Every mutation goes through `inventory_insert`/`inventory_remove` so
-    /// the two views cannot drift.
-    #[serde(default)]
-    pub inventory_order: Vec<i16>,
+    /// **Deliberate divergence, on by default.** A use or a sale takes the
+    /// slot the player is pointing at.
+    ///
+    /// The recovered `removeInventoryItem(short)` takes an item *ID*, not a
+    /// slot, and compacts the first match at or after slot 1; the equipment
+    /// and trade screens read `inventoryItemIds[playerSelectedIndex]` and
+    /// hand that ID over. So with two copies of one item in slots 1 and 3,
+    /// using or selling the copy under the cursor deletes the copy in slot 1
+    /// and the survivor slides left — the thing the player was looking at
+    /// appears to move. That is faithful, and it is a device-era shortcut
+    /// (one `short` is cheaper to pass than a slot plus a bounds check)
+    /// rather than a design.
+    ///
+    /// With this set, the two screens name the slot they have selected and
+    /// the removal takes exactly it. Only the screens change: a dialogue
+    /// `take_item`, a reload consuming a magazine, and a quest removal all
+    /// still name an ID and still get the recovered first-match scan,
+    /// because that is all their callers know. Clear this to restore the
+    /// recovered behavior exactly; the gameplay oracle drives it cleared so
+    /// the compared slot sequence stays the reference's, and
+    /// `the_recovered_removal_takes_the_first_match_not_the_selected_slot`
+    /// pins it.
+    ///
+    /// Policy, not campaign state: the session installs it from
+    /// [`crate::GameConfig`] on every construction and restore, exactly as
+    /// it does the character rig, so no save can carry a rule.
+    #[serde(skip, default = "slot_accurate_item_selection_default")]
+    pub slot_accurate_item_selection: bool,
     /// The live merchant or item-transfer screen, when one is up. While a
     /// screen is open the gameplay canvas is not painted at all, so the whole
     /// per-frame update — input, clocks, world — is skipped, exactly as the
@@ -641,8 +657,12 @@ pub struct FrameEffects {
 pub const SOUND_VOLUME_NORMAL: f32 = 0.8;
 pub const SOUND_VOLUME_DUCKED: f32 = 0.5;
 
-fn typed_item(raw: i16) -> ItemId {
-    ItemId::new(item_name(raw)).expect("recovered item names are stable IDs")
+/// The recovered quest tail's length (`questItemIds` is five slots wide).
+pub const QUEST_ITEM_SLOTS: usize = 5;
+
+/// The shipped value of [`GameplayState::slot_accurate_item_selection`].
+fn slot_accurate_item_selection_default() -> bool {
+    true
 }
 
 /// Java `(short)` narrowing: `moneyBalance`, `maximumHealth`, and
@@ -657,44 +677,28 @@ fn wrap_byte(value: i32) -> i32 {
     value as i8 as i32
 }
 
-/// Count-based `hasInventoryItem`.
+/// `hasInventoryItem(short)`: a scan of the carried slots. The quest tail is
+/// invisible to it, exactly as it is to the original's loop over
+/// `inventoryItemIds[0..inventoryItemCount]`.
 fn has_item(context: &DialogueContext, raw: i16) -> bool {
-    context
-        .inventory
-        .get(&typed_item(raw))
-        .copied()
-        .unwrap_or(0)
-        > 0
+    context.inventory.contains(&raw)
 }
 
-/// The carry weight derived from the one inventory owner. Quest and money
-/// rows weigh zero in the recovered table, so the sum matches the original's
-/// incrementally-maintained `currentCarryWeightTenths`.
+/// `contains(int, short[])` over `questItemIds`: the locked-connection check
+/// consults the quest tail and nothing else.
+fn has_quest_item(context: &DialogueContext, raw: i16) -> bool {
+    context.quest_items.contains(&raw)
+}
+
+/// The carry weight summed from the one inventory owner. Quest items are not
+/// in the carried list at all and money never stays, so the sum matches the
+/// original's incrementally-maintained `currentCarryWeightTenths`.
 pub fn carried_weight_tenths(context: &DialogueContext) -> i32 {
     context
         .inventory
         .iter()
-        .map(|(id, count)| {
-            item_raw_id(id.as_str())
-                .map(|raw| item_weight_tenths(raw) * *count as i32)
-                .unwrap_or(0)
-        })
+        .map(|raw| item_weight_tenths(*raw))
         .sum()
-}
-
-fn add_item_count(context: &mut DialogueContext, raw: i16) {
-    *context.inventory.entry(typed_item(raw)).or_default() += 1;
-}
-
-fn remove_item_count(context: &mut DialogueContext, raw: i16) {
-    let id = typed_item(raw);
-    if let Some(count) = context.inventory.get_mut(&id) {
-        if *count <= 1 {
-            context.inventory.remove(&id);
-        } else {
-            *count -= 1;
-        }
-    }
 }
 
 fn attribute(context: &DialogueContext, key: &str) -> i32 {
@@ -777,6 +781,7 @@ impl GameplayState {
     ) -> Self {
         // resetForNewGame: clear the campaign-owned player values.
         context.inventory.clear();
+        context.quest_items.clear();
         context.money = 0;
         set_attribute(context, "experience", 0);
         set_attribute(context, "player-level", 1);
@@ -866,7 +871,7 @@ impl GameplayState {
             travel: TravelState::default(),
             ending: EndingState::default(),
             active_dialogue_interactive: None,
-            inventory_order: Vec::new(),
+            slot_accurate_item_selection: slot_accurate_item_selection_default(),
             shop: None,
             world_unloaded: true,
             third_person_transition_active: false,
@@ -901,15 +906,8 @@ impl GameplayState {
 
     // ------------------------------------------------------------------
     // Inventory (GameState.addInventoryItem / activateInventoryItem /
-    // removeInventoryItem), on the shared campaign-owned item counts.
+    // removeInventoryItem), on the campaign context's one ordered owner.
     // ------------------------------------------------------------------
-
-    /// Appends one carried item: the slot-order tail write plus the count the
-    /// campaign context owns. The one inventory-insert point.
-    fn inventory_insert(&mut self, context: &mut DialogueContext, raw: i16) {
-        self.inventory_order.push(raw);
-        add_item_count(context, raw);
-    }
 
     /// `addInventoryItem(short)`.
     pub fn add_inventory_item(
@@ -946,11 +944,8 @@ impl GameplayState {
         if (item_id::QUEST_ITEM_127..=item_id::QUEST_ITEM_129).contains(&raw) {
             // Quest items fill the five-slot tail and are silently dropped
             // when it is full. They never enter the carried slot order.
-            let quest_count: i32 = (item_id::QUEST_ITEM_127..=item_id::QUEST_ITEM_129)
-                .map(|id| context.inventory.get(&typed_item(id)).copied().unwrap_or(0) as i32)
-                .sum();
-            if quest_count < 5 {
-                add_item_count(context, raw);
+            if context.quest_items.len() < QUEST_ITEM_SLOTS {
+                context.quest_items.push(raw);
             }
             return;
         }
@@ -971,7 +966,7 @@ impl GameplayState {
             );
             self.activate_inventory_item(context, magazine, effects);
         }
-        self.inventory_insert(context, raw);
+        context.inventory.push(raw);
         let is_money = (item_id::MONEY_100..=item_id::MONEY_75).contains(&raw);
         if is_money || raw == item_id::MAP_UNLOCK {
             self.activate_inventory_item(context, raw, effects);
@@ -981,12 +976,18 @@ impl GameplayState {
     /// `removeInventoryItem(short)`: the pistol is refused outright, and the
     /// compaction scan starts at slot 1, so slot 0 — always the pistol in
     /// real play — is unremovable.
+    ///
+    /// The scan takes the **first** match, whatever slot the player is
+    /// looking at. Callers that only hold an item ID — a dialogue
+    /// `take_item`, a reload consuming a magazine, a quest removal — have
+    /// nothing better to offer and keep this exact behavior. Callers that
+    /// know the slot go through [`Self::remove_inventory_slot`].
     pub fn remove_inventory_item(&mut self, context: &mut DialogueContext, raw: i16) {
         if raw == item_id::FORT_12_PISTOL {
             return;
         }
-        let Some(position) = self
-            .inventory_order
+        let Some(position) = context
+            .inventory
             .iter()
             .skip(1)
             .position(|candidate| *candidate == raw)
@@ -994,27 +995,63 @@ impl GameplayState {
         else {
             return;
         };
-        self.inventory_order.remove(position);
-        remove_item_count(context, raw);
+        context.inventory.remove(position);
+    }
+
+    /// Removes exactly one named carried slot, keeping the recovered guards:
+    /// the pistol is refused, and slot 0 is untouchable.
+    ///
+    /// See [`Self::slot_accurate_item_selection`] — this is the divergent
+    /// half, reached only from the two screens that have a cursor.
+    pub fn remove_inventory_slot(&mut self, context: &mut DialogueContext, slot: usize) {
+        if slot == 0 || slot >= context.inventory.len() {
+            return;
+        }
+        if context.inventory[slot] == item_id::FORT_12_PISTOL {
+            return;
+        }
+        context.inventory.remove(slot);
+    }
+
+    /// One removal on behalf of a screen that has a cursor: the named slot
+    /// when the modernization is on, the recovered first-match scan when it
+    /// is off. `slot` must already hold `raw`.
+    fn remove_selected_item(&mut self, context: &mut DialogueContext, raw: i16, slot: usize) {
+        if self.slot_accurate_item_selection {
+            self.remove_inventory_slot(context, slot);
+        } else {
+            self.remove_inventory_item(context, raw);
+        }
+    }
+
+    /// The consumable removal inside `activateInventoryItem`, which knows a
+    /// slot only when a carousel screen named one.
+    fn remove_activated_item(
+        &mut self,
+        context: &mut DialogueContext,
+        raw: i16,
+        selected: Option<usize>,
+    ) {
+        match selected {
+            Some(slot) => self.remove_selected_item(context, raw, slot),
+            None => self.remove_inventory_item(context, raw),
+        }
     }
 
     /// Replays one dialogue `give_item` through the faithful
-    /// `addInventoryItem` path: the DSL's raw count is reverted first, then
-    /// the weight-gated, slot-ordered grant runs — so an over-limit grant is
-    /// lost exactly as the original loses it.
+    /// `addInventoryItem` path, so an over-limit grant is lost exactly as the
+    /// original loses it.
     pub(crate) fn apply_dialogue_item_grant(
         &mut self,
         context: &mut DialogueContext,
         raw: i16,
         effects: &mut FrameEffects,
     ) {
-        remove_item_count(context, raw);
         self.add_inventory_item(context, raw, effects);
     }
 
-    /// Replays one dialogue `take_item` through the faithful removal: the
-    /// DSL's raw count is restored first, then the recovered
-    /// deactivate-if-equipped removal runs — the Battery handover strips the
+    /// Replays one dialogue `take_item` through the recovered
+    /// deactivate-if-equipped removal — the Battery handover strips the
     /// equipped artifact's stats before the item leaves.
     pub(crate) fn apply_dialogue_item_take(
         &mut self,
@@ -1022,7 +1059,6 @@ impl GameplayState {
         raw: i16,
         effects: &mut FrameEffects,
     ) {
-        add_item_count(context, raw);
         self.take_item_for_dialogue(context, raw, effects);
     }
 
@@ -1038,7 +1074,9 @@ impl GameplayState {
         if (item_id::QUEST_ITEM_127..=item_id::QUEST_ITEM_129).contains(&raw) {
             // Quest items leave through their own tail, never the carried
             // slot order.
-            remove_item_count(context, raw);
+            if let Some(slot) = context.quest_items.iter().position(|held| *held == raw) {
+                context.quest_items.remove(slot);
+            }
             return;
         }
         if self.is_item_equipped(raw) {
@@ -1084,14 +1122,44 @@ impl GameplayState {
         }
     }
 
-    /// `activateInventoryItem(short)`.
-    // The RADIO arm keeps the original's nested availability check rather
-    // than a match guard, mirroring the bytecode's structure.
-    #[allow(clippy::collapsible_match)]
+    /// `activateInventoryItem(short)` for a caller that holds only an item
+    /// ID: the implicit magazine chain, a pickup that self-activates, the
+    /// numeric first-aid key. Every consumable it spends leaves through the
+    /// recovered first-match scan.
     pub fn activate_inventory_item(
         &mut self,
         context: &mut DialogueContext,
         raw: i16,
+        effects: &mut FrameEffects,
+    ) {
+        self.activate_item(context, raw, None, effects);
+    }
+
+    /// `activateInventoryItem(inventoryItemIds[playerSelectedIndex])` for a
+    /// screen that has a cursor. See
+    /// [`Self::slot_accurate_item_selection`]: this is the entry point that
+    /// can spend the slot the player is pointing at rather than the first
+    /// copy in the strip.
+    pub fn activate_inventory_slot(
+        &mut self,
+        context: &mut DialogueContext,
+        slot: usize,
+        effects: &mut FrameEffects,
+    ) {
+        let Some(raw) = context.inventory.get(slot).copied() else {
+            return;
+        };
+        self.activate_item(context, raw, Some(slot), effects);
+    }
+
+    // The RADIO arm keeps the original's nested availability check rather
+    // than a match guard, mirroring the bytecode's structure.
+    #[allow(clippy::collapsible_match)]
+    fn activate_item(
+        &mut self,
+        context: &mut DialogueContext,
+        raw: i16,
+        selected: Option<usize>,
         effects: &mut FrameEffects,
     ) {
         self.assign_equipped_item_slot(raw);
@@ -1103,23 +1171,23 @@ impl GameplayState {
                 } else {
                     context.flags.insert("radio-available".to_owned());
                 }
-                self.remove_inventory_item(context, raw);
+                self.remove_activated_item(context, raw, selected);
             }
             item_id::FIELD_FIRST_AID_KIT | item_id::MILITARY_FIRST_AID_KIT => {
                 let heal = first_aid_heal(raw).expect("both kits heal");
                 self.player.current_health =
                     (self.player.current_health + heal).min(self.player.maximum_health);
-                self.remove_inventory_item(context, raw);
+                self.remove_activated_item(context, raw, selected);
             }
             item_id::ANTI_RADIATION_COMPLEX => {
                 self.player.anti_radiation_active = true;
-                self.remove_inventory_item(context, raw);
+                self.remove_activated_item(context, raw, selected);
             }
             107..=109 => {
                 let (slot, rifle, rounds) = magazine_rule(raw).expect("magazine range");
                 if has_item(context, rifle) {
                     self.player.weapon_ammo_by_slot[slot] = rounds;
-                    self.remove_inventory_item(context, raw);
+                    self.remove_activated_item(context, raw, selected);
                 }
             }
             110..=115 => self.apply_item_stat_effects(raw, 1),
@@ -1139,7 +1207,7 @@ impl GameplayState {
                 effects
                     .game
                     .push(GameEvent::MoneyNotification { amount: value });
-                self.remove_inventory_item(context, raw);
+                self.remove_activated_item(context, raw, selected);
             }
             item_id::RADIO => {
                 // The right soft key's radio arm: the broadcast opens the
@@ -1340,21 +1408,32 @@ impl GameplayState {
         }
     }
 
-    /// `sellItem(short)`: the credit is unconditional; an equipped item is
-    /// deactivated on the way out. Selling one of two copies of an equipped
-    /// item still strips the equipped stats — preserved quirk.
-    fn sell_item(&mut self, context: &mut DialogueContext, raw: i16, effects: &mut FrameEffects) {
+    /// `sellItem(short)` from the player carousel: the credit is
+    /// unconditional; an equipped item is deactivated on the way out.
+    /// Selling one of two copies of an equipped item still strips the
+    /// equipped stats — preserved quirk, because the equipped slots hold IDs
+    /// and no slot can disambiguate them.
+    ///
+    /// Which copy *leaves* is the divergent half: see
+    /// [`Self::slot_accurate_item_selection`].
+    fn sell_item(
+        &mut self,
+        context: &mut DialogueContext,
+        raw: i16,
+        slot: usize,
+        effects: &mut FrameEffects,
+    ) {
         self.try_apply_trade_money_delta(context, raw);
         if self.is_item_equipped(raw) {
             self.deactivate_inventory_item(context, raw, effects);
         }
-        self.remove_inventory_item(context, raw);
+        self.remove_selected_item(context, raw, slot);
     }
 
     /// `ItemCarousel.activate` for both panels: selections reset to zero and
     /// the item counts latch.
-    fn relatch_shop_carousels(&mut self) {
-        let carried = self.inventory_order.len() as i32;
+    fn relatch_shop_carousels(&mut self, context: &DialogueContext) {
+        let carried = context.inventory.len() as i32;
         if let Some(shop) = self.shop.as_mut() {
             shop.player_selected = 0;
             shop.player_count = carried;
@@ -1367,6 +1446,7 @@ impl GameplayState {
     /// dispatcher assembled.
     fn open_shop(
         &mut self,
+        context: &DialogueContext,
         screen: ShopScreen,
         counterparty_items: Vec<i16>,
         entity_index: i8,
@@ -1382,7 +1462,7 @@ impl GameplayState {
             counterparty_count: 0,
             entity_index,
         });
-        self.relatch_shop_carousels();
+        self.relatch_shop_carousels(context);
         let shop = self.shop.as_ref().expect("just opened");
         effects.game.push(match screen {
             ShopScreen::Trade => GameEvent::MerchantOpened {
@@ -1437,14 +1517,15 @@ impl GameplayState {
                 {
                     let raw = shop.counterparty_items[shop.counterparty_selected as usize];
                     self.buy_item(context, raw, effects);
-                    self.relatch_shop_carousels();
+                    self.relatch_shop_carousels(context);
                     // `if (merchantItemIds.length == 0)` — merchant stock
                     // never shrinks, so the close arm and the sell arm
                     // nested behind it are dead code in the original.
                 } else if shop.player_panel_active {
-                    let raw = self.inventory_order[shop.player_selected as usize];
-                    self.sell_item(context, raw, effects);
-                    self.relatch_shop_carousels();
+                    let slot = shop.player_selected as usize;
+                    let raw = context.inventory[slot];
+                    self.sell_item(context, raw, slot, effects);
+                    self.relatch_shop_carousels(context);
                 }
             }
             ShopScreen::Transfer => {
@@ -1465,7 +1546,7 @@ impl GameplayState {
                         shop.counterparty_items
                             .remove(shop.counterparty_selected as usize);
                     }
-                    self.relatch_shop_carousels();
+                    self.relatch_shop_carousels(context);
                     let exhausted = self
                         .shop
                         .as_ref()
@@ -1475,13 +1556,15 @@ impl GameplayState {
                     }
                 } else if shop.player_panel_active {
                     // Giving from the player panel: deactivate if equipped,
-                    // then discard.
-                    let raw = self.inventory_order[shop.player_selected as usize];
+                    // then discard. The same cursor the sale uses names the
+                    // slot that leaves.
+                    let slot = shop.player_selected as usize;
+                    let raw = context.inventory[slot];
                     if self.is_item_equipped(raw) {
                         self.deactivate_inventory_item(context, raw, effects);
                     }
-                    self.remove_inventory_item(context, raw);
-                    self.relatch_shop_carousels();
+                    self.remove_selected_item(context, raw, slot);
+                    self.relatch_shop_carousels(context);
                 }
             }
         }
@@ -2189,7 +2272,7 @@ impl GameplayState {
                 && (self.connections.needs_no_item[index]
                     || viewpoint
                         .transition_index
-                        .is_some_and(|required| has_item(context, i16::from(required))))
+                        .is_some_and(|required| has_quest_item(context, i16::from(required))))
             {
                 self.connections.nearby_connection = index as i8;
                 return true;
@@ -2230,7 +2313,13 @@ impl GameplayState {
         };
         if trigger == trigger_code::NONE || trigger <= trigger_code::SPEAKER_RANGE_LAST {
             if let Some(stock) = crate::items::merchant_stock(trigger) {
-                self.open_shop(ShopScreen::Trade, stock.to_vec(), entity_index, effects);
+                self.open_shop(
+                    context,
+                    ShopScreen::Trade,
+                    stock.to_vec(),
+                    entity_index,
+                    effects,
+                );
                 return;
             }
             if trigger != trigger_code::NONE {
@@ -2266,6 +2355,7 @@ impl GameplayState {
             }
             if trigger == trigger_code::PICKUP_HOLLOW_AND_MAGAZINE {
                 self.open_shop(
+                    context,
                     ShopScreen::Transfer,
                     vec![item_id::HOLLOW, item_id::AKS_74U_MAGAZINE],
                     entity_index,
@@ -2274,7 +2364,13 @@ impl GameplayState {
                 return;
             }
             if trigger != trigger_code::AWARD_QUEST_ITEMS_127_140 {
-                self.open_shop(ShopScreen::Transfer, vec![trigger], entity_index, effects);
+                self.open_shop(
+                    context,
+                    ShopScreen::Transfer,
+                    vec![trigger],
+                    entity_index,
+                    effects,
+                );
                 return;
             }
             self.add_inventory_item(context, item_id::QUEST_ITEM_127, effects);
@@ -2286,6 +2382,7 @@ impl GameplayState {
             trigger_code::UNLOCK_MAP_AND_PICKUP_131 => {
                 context.flags.insert("map-available".to_owned());
                 self.open_shop(
+                    context,
                     ShopScreen::Transfer,
                     vec![item_id::QUEST_ITEM_131],
                     entity_index,
@@ -2300,6 +2397,7 @@ impl GameplayState {
             trigger_code::AWARD_127_AND_PICKUP_FLASH => {
                 self.add_inventory_item(context, item_id::QUEST_ITEM_127, effects);
                 self.open_shop(
+                    context,
                     ShopScreen::Transfer,
                     vec![item_id::FLASH],
                     entity_index,
@@ -2308,6 +2406,7 @@ impl GameplayState {
             }
             trigger_code::PICKUP_MILITARY_FIRST_AID_KIT => {
                 self.open_shop(
+                    context,
                     ShopScreen::Transfer,
                     vec![item_id::MILITARY_FIRST_AID_KIT],
                     entity_index,
@@ -2316,6 +2415,7 @@ impl GameplayState {
             }
             trigger_code::PICKUP_GROZA_OC_14 => {
                 self.open_shop(
+                    context,
                     ShopScreen::Transfer,
                     vec![item_id::GROZA_OC_14],
                     entity_index,
@@ -2324,6 +2424,7 @@ impl GameplayState {
             }
             trigger_code::PICKUP_FIELD_FIRST_AID_KIT => {
                 self.open_shop(
+                    context,
                     ShopScreen::Transfer,
                     vec![item_id::FIELD_FIRST_AID_KIT],
                     entity_index,
@@ -2333,6 +2434,7 @@ impl GameplayState {
             trigger_code::UNLOCK_MAP_AND_PICKUP_BATTERY => {
                 context.flags.insert("map-available".to_owned());
                 self.open_shop(
+                    context,
                     ShopScreen::Transfer,
                     vec![item_id::BATTERY, item_id::MILITARY_FIRST_AID_KIT],
                     entity_index,
@@ -2341,6 +2443,7 @@ impl GameplayState {
             }
             trigger_code::PICKUP_AK_47 => {
                 self.open_shop(
+                    context,
                     ShopScreen::Transfer,
                     vec![item_id::AK_47],
                     entity_index,
@@ -2974,9 +3077,7 @@ impl GameplayState {
         self.current_location = location;
         // resetLocationRuntimeState.
         context.flags.remove("map-available");
-        for raw in item_id::QUEST_ITEM_127..=item_id::QUEST_ITEM_129 {
-            context.inventory.remove(&typed_item(raw));
-        }
+        context.quest_items.clear();
         self.defeated = map
             .sections
             .iter()
@@ -3149,7 +3250,7 @@ impl GameplayState {
             },
             ending: EndingState::default(),
             active_dialogue_interactive: None,
-            inventory_order: saved.inventory_order.clone(),
+            slot_accurate_item_selection: saved.slot_accurate_item_selection,
             shop: None,
             world_unloaded: true,
             third_person_transition_active: false,
@@ -4265,10 +4366,7 @@ mod tests {
         assert_eq!(state.player.weapon_ammo_by_slot, [12, 0, 0, 0]);
         assert!(state.player.switch_animation_active);
         assert_eq!(context.money, 0);
-        assert_eq!(
-            context.inventory[&ItemId::new("fort-12-pistol").unwrap()],
-            1
-        );
+        assert_eq!(context.inventory, vec![item_id::FORT_12_PISTOL]);
         assert_eq!(context.attributes["player-level"], 1);
         assert_eq!(
             context
@@ -4322,15 +4420,17 @@ mod tests {
             state.add_inventory_item(&mut context, item_id::QUEST_ITEM_127, &mut effects);
         }
         assert_eq!(
-            context.inventory[&ItemId::new("quest-item-127").unwrap()],
-            5,
+            context.quest_items,
+            vec![item_id::QUEST_ITEM_127; 5],
             "the sixth and seventh quest items are silently dropped"
         );
-        state.remove_inventory_item(&mut context, item_id::FORT_12_PISTOL);
         assert_eq!(
-            context.inventory[&ItemId::new("fort-12-pistol").unwrap()],
-            1
+            context.inventory,
+            vec![item_id::FORT_12_PISTOL],
+            "the quest tail never reaches the carried slots"
         );
+        state.remove_inventory_item(&mut context, item_id::FORT_12_PISTOL);
+        assert_eq!(context.inventory, vec![item_id::FORT_12_PISTOL]);
     }
 
     #[test]
@@ -4341,18 +4441,14 @@ mod tests {
         state.player.maximum_carry_weight_tenths = 12;
         state.add_inventory_item(&mut context, item_id::AK_47, &mut effects);
         assert!(
-            !context
-                .inventory
-                .contains_key(&ItemId::new("ak-47").unwrap()),
+            !context.inventory.contains(&item_id::AK_47),
             "an over-limit rifle is refused"
         );
         state.player.maximum_carry_weight_tenths = 350;
         state.add_inventory_item(&mut context, item_id::MONEY_100, &mut effects);
         assert_eq!(context.money, 100);
         assert!(
-            !context
-                .inventory
-                .contains_key(&ItemId::new("item-140").unwrap()),
+            !context.inventory.contains(&item_id::MONEY_100),
             "money pickups consume themselves"
         );
         assert!(
@@ -4600,7 +4696,12 @@ mod tests {
         // Equip it, then sell it: half of 200 comes back and the stats go.
         state.activate_inventory_item(&mut context, item_id::LEATHER_JACKET, &mut effects);
         assert_eq!(state.player.bullet_defense_percent, 10);
-        state.sell_item(&mut context, item_id::LEATHER_JACKET, &mut effects);
+        let slot = context
+            .inventory
+            .iter()
+            .position(|held| *held == item_id::LEATHER_JACKET)
+            .expect("the jacket is carried");
+        state.sell_item(&mut context, item_id::LEATHER_JACKET, slot, &mut effects);
         assert_eq!(context.money, 150);
         assert_eq!(state.player.bullet_defense_percent, 0);
         assert!(!has_item(&context, item_id::LEATHER_JACKET));
@@ -4640,6 +4741,110 @@ mod tests {
         );
     }
 
+    // ------------------------------------------------------------------
+    // The deliberate divergence: a use or a sale takes the selected slot.
+    // See `GameplayState::slot_accurate_item_selection`.
+    // ------------------------------------------------------------------
+
+    /// Two copies of one item, at carried slots 1 and 3, with something
+    /// else between them so the survivor's position is observable.
+    fn two_copies_apart() -> (GameplayState, DialogueContext) {
+        let (mut state, mut context, _) = fresh();
+        let mut effects = FrameEffects::default();
+        state.add_inventory_item(&mut context, item_id::FIELD_FIRST_AID_KIT, &mut effects);
+        state.add_inventory_item(&mut context, item_id::JELLYFISH, &mut effects);
+        state.add_inventory_item(&mut context, item_id::FIELD_FIRST_AID_KIT, &mut effects);
+        assert_eq!(
+            context.inventory,
+            vec![item_id::FORT_12_PISTOL, 101, 120, 101],
+            "the fixture the player reported: copies in slots 1 and 3"
+        );
+        (state, context)
+    }
+
+    /// The recovered behavior, kept reachable and kept tested.
+    ///
+    /// `removeInventoryItem(short)` takes an ID and compacts the first match
+    /// at or after slot 1, so using the copy the cursor is on deletes the
+    /// *other* one and the survivor slides left under the cursor.
+    #[test]
+    fn the_recovered_removal_takes_the_first_match_not_the_selected_slot() {
+        let (mut state, mut context) = two_copies_apart();
+        state.slot_accurate_item_selection = false;
+        let mut effects = FrameEffects::default();
+        state.activate_inventory_slot(&mut context, 3, &mut effects);
+        assert_eq!(
+            context.inventory,
+            vec![item_id::FORT_12_PISTOL, 120, 101],
+            "the recovered scan spent slot 1 and slid slot 3 down to slot 2"
+        );
+    }
+
+    /// The modernization: the slot under the cursor is the slot that leaves.
+    #[test]
+    fn the_modernization_spends_the_slot_the_player_selected() {
+        let (mut state, mut context) = two_copies_apart();
+        assert!(
+            state.slot_accurate_item_selection,
+            "the modernization ships on"
+        );
+        let mut effects = FrameEffects::default();
+        state.activate_inventory_slot(&mut context, 3, &mut effects);
+        assert_eq!(
+            context.inventory,
+            vec![item_id::FORT_12_PISTOL, 101, 120],
+            "the selected copy left and nothing before it moved"
+        );
+    }
+
+    /// A sale is the same defect through the trade screen, and the same fix.
+    #[test]
+    fn the_sale_of_a_duplicate_follows_the_selection_flag_too() {
+        for (slot_accurate, expected) in [
+            (false, vec![item_id::FORT_12_PISTOL, 120, 101]),
+            (true, vec![item_id::FORT_12_PISTOL, 101, 120]),
+        ] {
+            let (mut state, mut context) = two_copies_apart();
+            state.slot_accurate_item_selection = slot_accurate;
+            let mut effects = FrameEffects::default();
+            state.sell_item(&mut context, item_id::FIELD_FIRST_AID_KIT, 3, &mut effects);
+            assert_eq!(
+                context.inventory, expected,
+                "sale with slot_accurate_item_selection = {slot_accurate}"
+            );
+        }
+    }
+
+    /// The modernization reaches the two screens and nothing else: a caller
+    /// that only holds an ID still gets the recovered first-match scan, with
+    /// the flag on.
+    #[test]
+    fn an_id_only_caller_keeps_the_recovered_scan_under_the_modernization() {
+        let (mut state, mut context) = two_copies_apart();
+        assert!(state.slot_accurate_item_selection);
+        // The numeric first-aid key and a dialogue `take_item` both name an
+        // item, never a slot.
+        state.remove_inventory_item(&mut context, item_id::FIELD_FIRST_AID_KIT);
+        assert_eq!(
+            context.inventory,
+            vec![item_id::FORT_12_PISTOL, 120, 101],
+            "an ID-only removal still takes the first match"
+        );
+    }
+
+    /// Slot 0 is the pistol and stays unremovable through the new entry
+    /// point, exactly as the recovered guard makes it through the old one.
+    #[test]
+    fn the_slot_removal_still_refuses_slot_zero_and_the_pistol() {
+        let (mut state, mut context) = two_copies_apart();
+        state.remove_inventory_slot(&mut context, 0);
+        state.remove_inventory_slot(&mut context, 99);
+        assert_eq!(
+            context.inventory,
+            vec![item_id::FORT_12_PISTOL, 101, 120, 101]
+        );
+    }
+
     /// The carried slot order: the pistol holds slot 0 forever, removals
     /// compact from slot 1 upward, and quest items never enter the order.
     #[test]
@@ -4651,17 +4856,17 @@ mod tests {
         state.add_inventory_item(&mut context, item_id::JELLYFISH, &mut effects);
         state.add_inventory_item(&mut context, item_id::QUEST_ITEM_127, &mut effects);
         assert_eq!(
-            state.inventory_order,
+            context.inventory,
             vec![item_id::FORT_12_PISTOL, 120, 121, 120]
         );
         state.remove_inventory_item(&mut context, item_id::JELLYFISH);
         assert_eq!(
-            state.inventory_order,
+            context.inventory,
             vec![item_id::FORT_12_PISTOL, 121, 120],
             "the first copy from slot 1 upward leaves"
         );
         state.remove_inventory_item(&mut context, item_id::FORT_12_PISTOL);
-        assert_eq!(state.inventory_order[0], item_id::FORT_12_PISTOL);
+        assert_eq!(context.inventory[0], item_id::FORT_12_PISTOL);
     }
 
     fn map_with_interactive(code: u8) -> LevelMap {
