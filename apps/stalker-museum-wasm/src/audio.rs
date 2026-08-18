@@ -31,6 +31,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextState};
 
 use stalker_audio::director::{AudioDirector, AudioSink, SinkOp};
+use stalker_audio::easter_egg::{INTRO_MENU_LOOPS, SILENCE_AFTER_SECONDS, SILENCE_BEFORE_SECONDS};
 use stalker_audio::tracks::TrackId;
 use stalker_content::ContentDatabase;
 
@@ -85,7 +86,9 @@ enum TrackSource {
 pub struct WebAudioSink {
     context: Option<AudioContext>,
     tracks: [TrackSource; 6],
-    active: Option<AudioBufferSourceNode>,
+    easter_egg: TrackSource,
+    /// Includes sources scheduled for later phases of the menu sequence.
+    active: Vec<AudioBufferSourceNode>,
     /// A music start retained while the context is suspended.
     pending_music: Option<(TrackId, f32, bool)>,
     logged: BTreeSet<String>,
@@ -118,6 +121,8 @@ pub struct SinkStats {
     /// is the step between "decoded" and "audible" that nothing else here
     /// can observe from outside the page.
     pub buffered: Vec<String>,
+    /// Preparation state for the hidden main-menu excerpt.
+    pub easter_egg: String,
     pub vibrations_attempted: u32,
     pub vibrations_delivered: u32,
     /// Whether a menu-music start is parked awaiting the first gesture.
@@ -143,10 +148,19 @@ impl WebAudioSink {
             }
         };
         let tracks = TrackId::ALL.map(|track| Self::prepare(content, track));
+        let easter_egg = match stalker_audio::easter_egg::clip_samples() {
+            Ok((samples, sample_rate)) => TrackSource::Pcm {
+                samples,
+                sample_rate,
+                buffer: None,
+            },
+            Err(reason) => TrackSource::Failed { reason },
+        };
         Self {
             context,
             tracks,
-            active: None,
+            easter_egg,
+            active: Vec::new(),
             pending_music: None,
             logged: BTreeSet::new(),
             vibrations_attempted: 0,
@@ -219,7 +233,7 @@ impl WebAudioSink {
 
     fn stop_active(&mut self) {
         self.pending_music = None;
-        if let Some(source) = self.active.take() {
+        for source in self.active.drain(..) {
             // The subclass duplicates of `stop` are deprecated in web-sys;
             // the base `AudioScheduledSourceNode::stop` is the live binding.
             let scheduled: &web_sys::AudioScheduledSourceNode = source.as_ref();
@@ -255,54 +269,45 @@ impl WebAudioSink {
             }
             return;
         }
-        let TrackSource::Pcm {
-            samples,
-            sample_rate,
-            buffer,
-        } = &mut self.tracks[track.index()]
-        else {
-            unreachable!("non-PCM sources returned above");
-        };
-        if buffer.is_none() {
-            let created = context
-                .create_buffer(1, samples.len() as u32, *sample_rate as f32)
-                .ok()
-                .and_then(|created| {
-                    created.copy_to_channel(samples, 0).ok()?;
-                    Some(created)
-                });
-            match created {
-                Some(created) => *buffer = Some(created),
-                None => {
-                    self.warn_once(format!(
-                        "audio: {} AudioBuffer creation failed",
-                        track.engine_asset()
-                    ));
-                    return;
-                }
+        if track == TrackId::MenuMusic && repeat {
+            if let Err(error) = self.start_menu_sequence(&context, gain) {
+                self.warn_once(format!("audio: menu easter-egg sequence failed: {error:?}"));
             }
+            return;
         }
-        let buffer = buffer.clone().expect("filled above");
-        let started = (|| -> Result<AudioBufferSourceNode, JsValue> {
-            let source = context.create_buffer_source()?;
-            source.set_buffer(Some(&buffer));
-            // A repeating track runs until something stops it, which is
-            // what keeps the modernized menu music sounding.
-            source.set_loop(repeat);
-            let gain_node = context.create_gain()?;
-            gain_node.gain().set_value(gain.clamp(0.0, 1.0));
-            source.connect_with_audio_node(&gain_node)?;
-            gain_node.connect_with_audio_node(&context.destination())?;
-            source.start()?;
-            Ok(source)
-        })();
+        let buffer = match ensure_buffer(&context, &mut self.tracks[track.index()]) {
+            Ok(buffer) => buffer,
+            Err(error) => {
+                self.warn_once(format!(
+                    "audio: {} AudioBuffer creation failed: {error:?}",
+                    track.engine_asset()
+                ));
+                return;
+            }
+        };
+        let started = start_source(&context, &buffer, gain, repeat, None, None);
         match started {
-            Ok(source) => self.active = Some(source),
+            Ok(source) => self.active.push(source),
             Err(error) => self.warn_once(format!(
                 "audio: starting {} failed: {error:?}",
                 track.engine_asset()
             )),
         }
+    }
+
+    fn start_menu_sequence(&mut self, context: &AudioContext, gain: f32) -> Result<(), JsValue> {
+        let menu = ensure_buffer(context, &mut self.tracks[TrackId::MenuMusic.index()])?;
+        let clip = ensure_buffer(context, &mut self.easter_egg)?;
+        let now = context.current_time();
+        let intro_end = now + menu.duration() * f64::from(INTRO_MENU_LOOPS);
+        let clip_start = intro_end + f64::from(SILENCE_BEFORE_SECONDS);
+        let final_start = clip_start + clip.duration() + f64::from(SILENCE_AFTER_SECONDS);
+
+        let intro = start_source(context, &menu, gain, true, Some(now), Some(intro_end))?;
+        let excerpt = start_source(context, &clip, gain, false, Some(clip_start), None)?;
+        let final_loop = start_source(context, &menu, gain, true, Some(final_start), None)?;
+        self.active.extend([intro, excerpt, final_loop]);
+        Ok(())
     }
 
     fn vibrate(&mut self, millis: u32) {
@@ -350,15 +355,77 @@ impl WebAudioSink {
             })
             .map(|track| track.engine_asset().to_owned())
             .collect();
+        let easter_egg = match &self.easter_egg {
+            TrackSource::Pcm {
+                samples,
+                sample_rate,
+                buffer,
+            } => format!(
+                "ready: {} at {sample_rate} Hz ({})",
+                samples.len(),
+                if buffer.is_some() {
+                    "buffered"
+                } else {
+                    "not buffered"
+                }
+            ),
+            TrackSource::Failed { reason } => format!("failed: {reason}"),
+        };
         SinkStats {
             context,
             tracks,
             buffered,
+            easter_egg,
             vibrations_attempted: self.vibrations_attempted,
             vibrations_delivered: self.vibrations_delivered,
             pending_music: self.pending_music.is_some(),
         }
     }
+}
+
+fn ensure_buffer(context: &AudioContext, source: &mut TrackSource) -> Result<AudioBuffer, JsValue> {
+    match source {
+        TrackSource::Failed { reason } => Err(JsValue::from_str(reason)),
+        TrackSource::Pcm {
+            samples,
+            sample_rate,
+            buffer,
+        } => {
+            if buffer.is_none() {
+                let created =
+                    context.create_buffer(1, samples.len() as u32, *sample_rate as f32)?;
+                created.copy_to_channel(samples, 0)?;
+                *buffer = Some(created);
+            }
+            Ok(buffer.clone().expect("AudioBuffer filled above"))
+        }
+    }
+}
+
+fn start_source(
+    context: &AudioContext,
+    buffer: &AudioBuffer,
+    gain: f32,
+    repeat: bool,
+    when: Option<f64>,
+    stop_at: Option<f64>,
+) -> Result<AudioBufferSourceNode, JsValue> {
+    let source = context.create_buffer_source()?;
+    source.set_buffer(Some(buffer));
+    source.set_loop(repeat);
+    let gain_node = context.create_gain()?;
+    gain_node.gain().set_value(gain.clamp(0.0, 1.0));
+    source.connect_with_audio_node(&gain_node)?;
+    gain_node.connect_with_audio_node(&context.destination())?;
+    match when {
+        Some(when) => source.start_with_when(when)?,
+        None => source.start()?,
+    }
+    if let Some(stop_at) = stop_at {
+        let scheduled: &web_sys::AudioScheduledSourceNode = source.as_ref();
+        scheduled.stop_with_when(stop_at)?;
+    }
+    Ok(source)
 }
 
 impl AudioSink for WebAudioSink {

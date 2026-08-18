@@ -42,6 +42,7 @@ use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use stalker_audio::director::{AudioSink, SinkOp, VibrationReport};
+use stalker_audio::easter_egg::{INTRO_MENU_LOOPS, SILENCE_AFTER_SECONDS, SILENCE_BEFORE_SECONDS};
 use stalker_audio::tracks::TrackId;
 use stalker_content::ContentDatabase;
 
@@ -57,18 +58,42 @@ struct PreparedTrack {
     duration_millis: u32,
 }
 
+enum ActivePlayback {
+    Track {
+        samples: Arc<[f32]>,
+        position: usize,
+        repeat: bool,
+    },
+    MenuSequence(MenuSequence),
+}
+
+struct MenuSequence {
+    menu: Arc<[f32]>,
+    clip: Arc<[f32]>,
+    phase: MenuPhase,
+    silence_before_samples: usize,
+    silence_after_samples: usize,
+}
+
+enum MenuPhase {
+    Intro { position: usize, loops_left: u32 },
+    SilenceBefore { samples_left: usize },
+    Clip { position: usize },
+    SilenceAfter { samples_left: usize },
+    FinalLoop { position: usize },
+}
+
 /// What the audio callback reads. Locked briefly; never allocated in.
 #[derive(Default)]
 struct Playback {
-    active: Option<Arc<[f32]>>,
-    position: usize,
+    active: Option<ActivePlayback>,
     gain: f32,
-    repeat: bool,
 }
 
 /// The desktop playback endpoint.
 pub struct NativeAudioSink {
     tracks: [Option<PreparedTrack>; 6],
+    easter_egg: Option<PreparedTrack>,
     playback: Arc<Mutex<Playback>>,
     /// Held only to keep the device open; dropping it stops playback.
     stream: Option<cpal::Stream>,
@@ -95,33 +120,95 @@ fn fill(playback: &Arc<Mutex<Playback>>, output: &mut [f32], channels: usize) {
         output.fill(0.0);
         return;
     };
-    let Playback {
-        active,
-        position,
-        gain,
-        repeat,
-    } = &mut *state;
+    let Playback { active, gain } = &mut *state;
     for frame in output.chunks_mut(channels.max(1)) {
-        let mut value = 0.0f32;
-        if let Some(samples) = active.as_ref() {
-            if *position < samples.len() {
-                // Clamped at the sink boundary. Nothing in the recovered
-                // content reaches full scale even after the resampler's
-                // overshoot, and the loudness test asserts that; this makes
-                // it impossible for anything to leave here distorted
-                // regardless.
-                value = (samples[*position] * *gain).clamp(-1.0, 1.0);
+        let (sample, finished) = active.as_mut().map(next_sample).unwrap_or((0.0, false));
+        if finished {
+            *active = None;
+        }
+        // Clamped at the sink boundary. Nothing in the recovered content
+        // reaches full scale even after the resampler's overshoot, and the
+        // loudness test asserts that; this makes it impossible for anything
+        // to leave here distorted regardless.
+        frame.fill((sample * *gain).clamp(-1.0, 1.0));
+    }
+}
+
+fn next_sample(active: &mut ActivePlayback) -> (f32, bool) {
+    match active {
+        ActivePlayback::Track {
+            samples,
+            position,
+            repeat,
+        } => {
+            if samples.is_empty() {
+                return (0.0, true);
+            }
+            let sample = samples[*position];
+            *position += 1;
+            let finished = *position == samples.len() && !*repeat;
+            if *position == samples.len() && *repeat {
+                *position = 0;
+            }
+            (sample, finished)
+        }
+        ActivePlayback::MenuSequence(sequence) => (sequence.next_sample(), false),
+    }
+}
+
+impl MenuSequence {
+    fn next_sample(&mut self) -> f32 {
+        match &mut self.phase {
+            MenuPhase::Intro {
+                position,
+                loops_left,
+            } => {
+                let sample = self.menu[*position];
                 *position += 1;
-                if *position >= samples.len() {
-                    if *repeat {
-                        *position = 0;
-                    } else {
-                        *active = None;
+                if *position == self.menu.len() {
+                    *position = 0;
+                    *loops_left -= 1;
+                    if *loops_left == 0 {
+                        self.phase = MenuPhase::SilenceBefore {
+                            samples_left: self.silence_before_samples,
+                        };
                     }
                 }
+                sample
+            }
+            MenuPhase::SilenceBefore { samples_left } => {
+                *samples_left -= 1;
+                if *samples_left == 0 {
+                    self.phase = MenuPhase::Clip { position: 0 };
+                }
+                0.0
+            }
+            MenuPhase::Clip { position } => {
+                let sample = self.clip[*position];
+                *position += 1;
+                if *position == self.clip.len() {
+                    self.phase = MenuPhase::SilenceAfter {
+                        samples_left: self.silence_after_samples,
+                    };
+                }
+                sample
+            }
+            MenuPhase::SilenceAfter { samples_left } => {
+                *samples_left -= 1;
+                if *samples_left == 0 {
+                    self.phase = MenuPhase::FinalLoop { position: 0 };
+                }
+                0.0
+            }
+            MenuPhase::FinalLoop { position } => {
+                let sample = self.menu[*position];
+                *position += 1;
+                if *position == self.menu.len() {
+                    *position = 0;
+                }
+                sample
             }
         }
-        frame.fill(value);
     }
 }
 
@@ -177,6 +264,7 @@ impl NativeAudioSink {
         eprintln!("{}", vibration.summary());
         let mut sink = Self {
             tracks: Default::default(),
+            easter_egg: None,
             playback,
             stream,
             output_rate,
@@ -193,6 +281,17 @@ impl NativeAudioSink {
                     track.engine_asset()
                 ),
             }
+        }
+        match stalker_audio::easter_egg::clip_samples() {
+            Ok((samples, source_rate)) => {
+                let samples =
+                    stalker_audio::resample::to_rate(&samples, source_rate, output_rate).into();
+                sink.easter_egg = Some(PreparedTrack {
+                    samples,
+                    duration_millis: 33_000,
+                });
+            }
+            Err(error) => eprintln!("warning: menu easter-egg clip is silent: {error}"),
         }
         Ok(sink)
     }
@@ -267,7 +366,6 @@ impl NativeAudioSink {
     fn stop_active(&mut self) {
         if let Ok(mut state) = self.playback.lock() {
             state.active = None;
-            state.position = 0;
         }
     }
 
@@ -285,10 +383,49 @@ impl NativeAudioSink {
         if let Ok(mut state) = self.playback.lock() {
             // Replacing the buffer *is* the recovered stop-before-start: the
             // previous track cannot keep sounding once this returns.
-            state.active = Some(samples);
-            state.position = 0;
+            state.active = Some(ActivePlayback::Track {
+                samples,
+                position: 0,
+                repeat,
+            });
             state.gain = gain;
-            state.repeat = repeat;
+        }
+    }
+
+    fn start_menu_sequence(&mut self, gain: f32) {
+        let Some(menu) = self.tracks[TrackId::MenuMusic.index()]
+            .as_ref()
+            .map(|track| Arc::clone(&track.samples))
+        else {
+            self.stop_active();
+            self.warn_once("menu music was not prepared; playing silently".to_owned());
+            return;
+        };
+        let Some(clip) = self
+            .easter_egg
+            .as_ref()
+            .map(|track| Arc::clone(&track.samples))
+        else {
+            self.warn_once(
+                "menu easter-egg clip was not prepared; using the ordinary menu loop".to_owned(),
+            );
+            self.start(TrackId::MenuMusic, gain, true);
+            return;
+        };
+        let silence_before_samples = self.output_rate as usize * SILENCE_BEFORE_SECONDS as usize;
+        let silence_after_samples = self.output_rate as usize * SILENCE_AFTER_SECONDS as usize;
+        if let Ok(mut state) = self.playback.lock() {
+            state.active = Some(ActivePlayback::MenuSequence(MenuSequence {
+                menu,
+                clip,
+                phase: MenuPhase::Intro {
+                    position: 0,
+                    loops_left: INTRO_MENU_LOOPS,
+                },
+                silence_before_samples,
+                silence_after_samples,
+            }));
+            state.gain = gain.clamp(0.0, 1.0);
         }
     }
 }
@@ -366,6 +503,11 @@ impl AudioSink for NativeAudioSink {
                 track,
                 gain,
                 repeat,
+            } if *track == TrackId::MenuMusic && *repeat => self.start_menu_sequence(*gain),
+            SinkOp::Start {
+                track,
+                gain,
+                repeat,
             } => self.start(*track, *gain, *repeat),
             SinkOp::Vibrate { millis } => {
                 self.vibration.requested += 1;
@@ -392,5 +534,35 @@ impl Drop for NativeAudioSink {
         // Dropping the stream closes the device; do it before the buffers
         // it reads from go away.
         self.stream = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_sequence_has_both_silences_and_only_the_final_theme_repeats() {
+        let mut sequence = MenuSequence {
+            menu: Arc::from([1.0, 2.0]),
+            clip: Arc::from([3.0, 4.0]),
+            phase: MenuPhase::Intro {
+                position: 0,
+                loops_left: 2,
+            },
+            silence_before_samples: 2,
+            silence_after_samples: 3,
+        };
+        let heard: Vec<_> = (0..15).map(|_| sequence.next_sample()).collect();
+        assert_eq!(
+            heard,
+            [
+                1.0, 2.0, 1.0, 2.0, // complete original-theme loops
+                0.0, 0.0, // first silence
+                3.0, 4.0, // easter-egg clip
+                0.0, 0.0, 0.0, // second silence
+                1.0, 2.0, 1.0, 2.0, // uninterrupted final loop
+            ]
+        );
     }
 }

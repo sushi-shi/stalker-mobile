@@ -65,6 +65,7 @@
 
 pub mod amr;
 pub mod director;
+pub mod easter_egg;
 pub mod midi;
 pub mod resample;
 pub mod synth;

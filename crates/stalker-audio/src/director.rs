@@ -182,10 +182,10 @@ pub struct AudioDirector {
     /// off mid-phrase and starts it again from the top, and after its ~29
     /// seconds elapse the menu is silent until some screen edge replays it.
     ///
-    /// With this set, the menu track instead loops and a re-entry into the
-    /// menu leaves it sounding. Both halves are needed together: without
-    /// the loop, not replaying would simply leave silence. Clear this to
-    /// restore the recovered behavior exactly.
+    /// With this set, a re-entry into the menu leaves its playback sounding.
+    /// The platform sink interprets the repeating menu start as the hidden
+    /// ten-play sequence and ultimately loops the recovered menu track
+    /// forever. Clear this to restore the recovered behavior exactly.
     pub continuous_menu_music: bool,
     active: Option<TrackId>,
     screen: Option<ScreenKind>,
