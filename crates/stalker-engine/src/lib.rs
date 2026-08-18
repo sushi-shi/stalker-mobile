@@ -26,12 +26,14 @@ pub use gameplay::{
     available_map_journal, carried_weight_tenths, has_alternative_map_location,
     is_map_location_available, AimState, ConnectionState, EncounterState, EndingState,
     GameplayState, InteractiveState, MuzzleFlash, PlayMode, PlayerCombat, ShopScreen, ShopState,
-    TransitionState, TravelState, DAMAGE_VIBRATION_MILLIS, DEATH_MODE_MILLIS, ENDING_MODE_MILLIS,
-    ENEMY_MOVEMENT_CYCLE_MILLIS, ENEMY_SPAWN_STANCE, MAX_SECTIONS,
+    TargetMarker, TransitionState, TravelState, DAMAGE_VIBRATION_MILLIS, DEATH_MODE_MILLIS,
+    ENDING_MODE_MILLIS, ENEMY_MOVEMENT_CYCLE_MILLIS, ENEMY_SPAWN_STANCE, MAX_SECTIONS,
 };
 pub use level::LevelWorld;
 pub use random::JavaRandom;
-pub use rig::{CharacterRig, CHARACTER_MODEL_ASSET, MUZZLE_FLASH_LIGHT_USER_ID};
+pub use rig::{
+    CharacterRig, CHARACTER_MODEL_ASSET, MUZZLE_FLASH_LIGHT_USER_ID, TARGET_ANCHOR_USER_IDS,
+};
 
 use gameplay::{FrameEffects, FrameInput};
 

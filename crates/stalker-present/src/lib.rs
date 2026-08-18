@@ -321,6 +321,9 @@ pub struct GameFrame {
     /// values -- see [`stalker_engine::MuzzleFlash`].
     #[serde(default)]
     pub muzzle_flash: stalker_engine::MuzzleFlash,
+    /// `World.enemyTargetMarkerSprite`: the blood billboard shown after a hit.
+    #[serde(default)]
+    pub target_marker: stalker_engine::TargetMarker,
 }
 
 /// The minimal honest HUD state of the gameplay slice: recovered player
@@ -459,6 +462,7 @@ impl Presentation {
             mode: gameplay.mode,
             paused: snapshot.paused,
             muzzle_flash: gameplay.enemies.muzzle_flash,
+            target_marker: gameplay.enemies.target_marker,
         })
     }
 
@@ -622,6 +626,7 @@ mod tests {
                     visible: true,
                     position: [1.5, 1.4, 3.2],
                 },
+                target_marker: stalker_engine::TargetMarker::default(),
                 motion_start_positions: vec![[0.0; 3]; 3],
                 damage_window_active: false,
                 movement_cycle_millis: ENEMY_MOVEMENT_CYCLE_MILLIS,

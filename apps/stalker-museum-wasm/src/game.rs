@@ -307,19 +307,28 @@ impl crate::App {
             if let Some(slot) = game.hidden_primitives.get_mut(pose.primitive_index) {
                 *slot = pose.hidden;
             }
-            let Some(live) = self
+            if let Some(live) = self
                 .live_primitives
                 .get_mut(pose.primitive_index)
                 .and_then(Option::as_mut)
-            else {
-                continue;
-            };
-            live.phase_offset_ms = pose.phase_offset_ms;
+            {
+                live.phase_offset_ms = pose.phase_offset_ms;
+            }
             if let Some(translation) = pose.translation {
-                live.placement.translation = translation;
+                stalker_gpu::set_live_translation(
+                    &mut self.live_primitives,
+                    &mut self.transforms,
+                    pose.primitive_index,
+                    translation,
+                );
             }
             if let Some(orientation) = pose.orientation {
-                live.placement.orientation = orientation;
+                stalker_gpu::set_live_orientation(
+                    &mut self.live_primitives,
+                    &mut self.transforms,
+                    pose.primitive_index,
+                    orientation,
+                );
             }
         }
         let bounds = self
@@ -1150,6 +1159,7 @@ impl ModernGame {
             assembled.enemy_primitives,
             assembled.character_primitives,
             assembled.player_primitives,
+            assembled.target_marker_primitives,
             base_phase_offsets_ms,
             &assembled.partitions,
             primitive_count,

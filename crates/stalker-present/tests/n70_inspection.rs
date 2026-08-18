@@ -42,3 +42,24 @@ fn third_person_locations_ship_the_scripted_player_group() {
         asset.model == "pers.m3g" && asset.texture.as_deref() == Some("pstalker.png")
     }));
 }
+
+#[test]
+fn m3g_levels_ship_one_resident_blood_marker_per_section() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar");
+    if !path.exists() {
+        return;
+    }
+    let content = Arc::new(ContentDatabase::import_jar(&fs::read(path).unwrap()).unwrap());
+    let level = LevelId::new("levels/l0").unwrap();
+    let session = InspectionSession::open_level(content, &level).unwrap();
+    let bundle = level_render_bundle(&session, LevelRuntimeProfile::M3g).unwrap();
+    assert!(bundle.manifest.sections.iter().all(|section| section
+        .target_marker
+        .as_ref()
+        .map(|marker| marker.name.as_str())
+        == Some("blood.png")));
+    assert!(bundle
+        .sprite_textures
+        .iter()
+        .any(|name| name == "blood.png"));
+}

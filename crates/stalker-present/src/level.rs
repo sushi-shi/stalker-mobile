@@ -441,6 +441,11 @@ pub fn world_render_bundle(
             .is_some_and(|asset| asset.kind == stalker_content::AssetKind::TexturePng)
     });
     let mut sprite_textures = BTreeMap::<String, ()>::new();
+    let target_marker =
+        (profile == LevelRuntimeProfile::M3g && content.asset("blood.png").is_some()).then(|| {
+            sprite_textures.insert("blood.png".to_owned(), ());
+            placement_resource("blood.png")
+        });
     let third_person_player = world
         .level_id()
         .as_str()
@@ -564,6 +569,7 @@ pub fn world_render_bundle(
                     transform: stalker_scene::NodeTransform::default(),
                     components: third_person_player_components(&mut asset_keys),
                 }),
+                target_marker: target_marker.clone(),
             })
         })
         .collect::<Result<Vec<_>, LevelBundleError>>()?;

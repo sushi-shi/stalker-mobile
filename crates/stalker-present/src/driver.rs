@@ -92,6 +92,7 @@ pub struct GamePresenter {
     enemy_primitives: Vec<Option<usize>>,
     character_primitives: Vec<bool>,
     player_primitives: Vec<bool>,
+    target_marker_primitives: Vec<bool>,
     base_phase_offsets_ms: Vec<f32>,
     primitive_slots: Vec<Option<usize>>,
     /// `LevelPartitions::sections[slot].index`.
@@ -106,6 +107,7 @@ impl GamePresenter {
         enemy_primitives: Vec<Option<usize>>,
         character_primitives: Vec<bool>,
         player_primitives: Vec<bool>,
+        target_marker_primitives: Vec<bool>,
         base_phase_offsets_ms: Vec<f32>,
         partitions: &LevelPartitions,
         primitive_count: usize,
@@ -114,6 +116,7 @@ impl GamePresenter {
             enemy_primitives,
             character_primitives,
             player_primitives,
+            target_marker_primitives,
             base_phase_offsets_ms,
             primitive_slots: partitions.primitive_slots(primitive_count),
             section_indices: partitions
@@ -165,6 +168,7 @@ impl GamePresenter {
             .len()
             .max(self.character_primitives.len())
             .max(self.player_primitives.len());
+        let count = count.max(self.target_marker_primitives.len());
         (0..count)
             .filter_map(|index| {
                 let enemy = self.enemy_primitives.get(index).copied().flatten();
@@ -174,7 +178,12 @@ impl GamePresenter {
                     .copied()
                     .unwrap_or(false);
                 let player = self.player_primitives.get(index).copied().unwrap_or(false);
-                if enemy.is_none() && !character && !player {
+                let target_marker = self
+                    .target_marker_primitives
+                    .get(index)
+                    .copied()
+                    .unwrap_or(false);
+                if enemy.is_none() && !character && !player && !target_marker {
                     return None;
                 }
                 // Source time is world time plus phase, so the phase pins the
@@ -192,7 +201,7 @@ impl GamePresenter {
                     translation: None,
                     orientation: None,
                     phase_offset_ms: target_ms - world_time_ms,
-                    hidden: player,
+                    hidden: player || target_marker,
                 })
             })
             .collect()
@@ -209,6 +218,7 @@ impl GamePresenter {
             .len()
             .max(self.character_primitives.len())
             .max(self.player_primitives.len());
+        let count = count.max(self.target_marker_primitives.len());
         for index in 0..count {
             let enemy = self.enemy_primitives.get(index).copied().flatten();
             let character = self
@@ -217,7 +227,12 @@ impl GamePresenter {
                 .copied()
                 .unwrap_or(false);
             let player = self.player_primitives.get(index).copied().unwrap_or(false);
-            if enemy.is_none() && !character && !player {
+            let target_marker = self
+                .target_marker_primitives
+                .get(index)
+                .copied()
+                .unwrap_or(false);
+            if enemy.is_none() && !character && !player && !target_marker {
                 continue;
             }
             // The composed loop is museum presentation; the recovered
@@ -246,6 +261,14 @@ impl GamePresenter {
                     pose.phase_offset_ms = player.pose_time_ms - world_time_ms;
                 } else {
                     pose.hidden = true;
+                }
+            }
+            if target_marker {
+                let in_active_slot =
+                    self.primitive_slots.get(index).copied().flatten() == active_slot;
+                pose.hidden = !in_active_slot || !frame.target_marker.visible;
+                if in_active_slot {
+                    pose.translation = Some(frame.target_marker.position);
                 }
             }
             if let Some(enemy_index) = enemy {
@@ -324,6 +347,7 @@ mod tests {
             animation_time_milliseconds: 1_000.0,
             mode: PlayMode::Playing,
             muzzle_flash: stalker_engine::MuzzleFlash::default(),
+            target_marker: stalker_engine::TargetMarker::default(),
             paused: false,
         }
     }
@@ -338,6 +362,7 @@ mod tests {
         let presenter = GamePresenter::new(
             vec![None, Some(0), Some(0), None],
             vec![true, false, false, false],
+            vec![false; 4],
             vec![false; 4],
             vec![250.0, 300.0, 500.0, 0.0],
             &partitions(),
@@ -387,6 +412,7 @@ mod tests {
             vec![None; 4],
             vec![false; 4],
             vec![true, false, true, false],
+            vec![false; 4],
             vec![0.0; 4],
             &partitions(),
             4,
@@ -415,6 +441,34 @@ mod tests {
             .all(|pose| pose.hidden));
     }
 
+    #[test]
+    fn the_blood_marker_uses_only_the_active_sections_resident_sprite() {
+        let presenter = GamePresenter::new(
+            vec![None; 4],
+            vec![false; 4],
+            vec![false; 4],
+            vec![false, true, false, true],
+            vec![0.0; 4],
+            &partitions(),
+            4,
+        );
+        let mut hit = frame(0, Vec::new());
+        hit.target_marker = stalker_engine::TargetMarker {
+            visible: true,
+            position: [2.0, 1.4, 6.0],
+            hide_after_millis: 1_200,
+        };
+        let poses = presenter.frame_poses(&hit);
+        assert_eq!(poses.len(), 2);
+        assert_eq!(poses[0].primitive_index, 1);
+        assert_eq!(poses[0].translation, Some([2.0, 1.4, 6.0]));
+        assert!(!poses[0].hidden);
+        assert!(poses[1].hidden);
+
+        hit.target_marker.visible = false;
+        assert!(presenter.frame_poses(&hit).iter().all(|pose| pose.hidden));
+    }
+
     /// An archival room plays its recovered clocks, not the authored clip.
     ///
     /// The failure this pins is the museum advancing `pers.m3g` straight
@@ -425,6 +479,7 @@ mod tests {
         let presenter = GamePresenter::new(
             vec![None, Some(0), Some(0), None],
             vec![true, false, false, false],
+            vec![false; 4],
             vec![false; 4],
             vec![250.0, 0.0, 0.0, 0.0],
             &partitions(),
@@ -476,6 +531,7 @@ mod tests {
     fn archival_enemy_poses_agree_with_the_stance_cycle_owner() {
         let presenter = GamePresenter::new(
             vec![Some(0)],
+            vec![false],
             vec![false],
             vec![false],
             vec![0.0],

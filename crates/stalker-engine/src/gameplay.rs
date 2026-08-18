@@ -258,6 +258,9 @@ pub struct EncounterState {
     /// The `Sprite3D` an enemy's shots strobe (`World.muzzleFlashSprite`).
     #[serde(default)]
     pub muzzle_flash: MuzzleFlash,
+    /// `World.enemyTargetMarkerSprite`, the blood billboard placed on a hit.
+    #[serde(default)]
+    pub target_marker: TargetMarker,
 }
 
 /// `World.muzzleFlashSprite`'s two recovered writes.
@@ -284,6 +287,17 @@ pub struct MuzzleFlash {
     /// half of the strobe, so while `visible` is false this is wherever the
     /// last shot was.
     pub position: [f32; 3],
+}
+
+/// The held scene state of `World.enemyTargetMarkerSprite`.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct TargetMarker {
+    pub visible: bool,
+    pub position: [f32; 3],
+    /// The recovered recoil camera hides the marker once elapsed is strictly
+    /// greater than 200 ms. Kept with the marker so a save cannot split the
+    /// visibility clock from the sprite it owns.
+    pub hide_after_millis: i32,
 }
 
 impl EncounterState {
@@ -340,6 +354,7 @@ impl EncounterState {
             pose_time_ms: Vec::new(),
             node_translations: Vec::new(),
             muzzle_flash: MuzzleFlash::default(),
+            target_marker: TargetMarker::default(),
         }
     }
 }
@@ -1728,6 +1743,7 @@ impl GameplayState {
     /// `fireWeapon(byte)`.
     fn fire_weapon(
         &mut self,
+        map: &LevelMap,
         context: &mut DialogueContext,
         random: &mut JavaRandom,
         effects: &mut FrameEffects,
@@ -1759,11 +1775,16 @@ impl GameplayState {
         {
             return;
         }
-        self.record_enemy_defeat(context, effects);
+        self.record_enemy_defeat(map, context, effects);
     }
 
     /// `recordEnemyDefeat()`.
-    fn record_enemy_defeat(&mut self, context: &mut DialogueContext, effects: &mut FrameEffects) {
+    fn record_enemy_defeat(
+        &mut self,
+        map: &LevelMap,
+        context: &mut DialogueContext,
+        effects: &mut FrameEffects,
+    ) {
         let aimed = self.enemies.aimed;
         debug_assert!(
             aimed >= 0,
@@ -1775,6 +1796,21 @@ impl GameplayState {
         // beginEnemyDeathAnimation.
         self.enemies.dying = aimed;
         self.enemies.death_ends_at_millis[slot] = self.simulation_time_millis as i32 + 500;
+        let stance = self.enemies.direction[slot];
+        let low_anchor = matches!(stance, 0 | 4);
+        if matches!(stance, 0..=4) {
+            let position = self.rig.target_anchor_world_position(
+                low_anchor,
+                map.sections[self.current_section].enemies[slot].yaw_degrees,
+                self.enemies.node_translations[slot],
+                self.enemies.pose_time_ms[slot] as f32,
+            );
+            self.enemies.target_marker.position = position;
+        }
+        // The original enables the sprite even if the stance switch matched
+        // no anchor, in which case it remains at its last position.
+        self.enemies.target_marker.visible = true;
+        self.enemies.target_marker.hide_after_millis = self.simulation_time_millis as i32 + 200;
         let variant = self.enemies.variants[slot];
         if let Some(experience) = kill_experience(variant) {
             let total = attribute(context, "experience").wrapping_add(experience);
@@ -2183,6 +2219,7 @@ impl GameplayState {
                 crate::enemy_pose::stance_death_pose_time_ms(stance, elapsed) as i32;
         } else {
             self.enemies.dying = -1;
+            self.enemies.target_marker.visible = false;
         }
     }
 
@@ -2741,6 +2778,10 @@ impl GameplayState {
             visible: false,
             position: self.enemies.muzzle_flash.position,
         };
+        let target_marker = TargetMarker {
+            visible: false,
+            ..self.enemies.target_marker
+        };
         self.enemies = EncounterState {
             count,
             aimed,
@@ -2781,6 +2822,7 @@ impl GameplayState {
                 .take(count.max(10))
                 .collect(),
             muzzle_flash,
+            target_marker,
             motion_start_positions: vec![[0.0; 3]; count.max(10)],
             weapon_types: section
                 .enemies
@@ -3726,6 +3768,12 @@ impl GameplayState {
             PlayMode::WorldMap | PlayMode::Dialogue => {}
         }
 
+        if self.enemies.target_marker.visible
+            && self.simulation_time_millis as i32 > self.enemies.target_marker.hide_after_millis
+        {
+            self.enemies.target_marker.visible = false;
+        }
+
         // Hud.drawWeaponAndMuzzleFlash's animation releases. The release
         // lives inside the weapon draw, which only `Hud.render`'s
         // fall-through reaches: not on a screen mode (the loads, the opening
@@ -3812,7 +3860,7 @@ impl GameplayState {
                 let entity = self.interactives.nearby_trigger;
                 self.dispatch_world_entity_interaction(context, entity, effects);
             } else {
-                self.fire_weapon(context, random, effects);
+                self.fire_weapon(map, context, random, effects);
             }
         }
         // The right soft key's recovered arm order: the radio broadcast
@@ -4365,6 +4413,34 @@ mod tests {
             position, state.enemies.node_translations[0],
             "the flash is at the barrel, not at the enemy's origin"
         );
+    }
+
+    #[test]
+    fn a_defeat_places_and_enables_the_blood_marker_at_the_stance_anchor() {
+        let map = one_enemy_map(0.0, [10.0, 0.0, -4.0], [14.0, 0.0, -4.0]);
+        let rig = crate::CharacterRig::from_target_anchor_transforms(
+            stalker_scene::NodeTransform {
+                translation: [0.0, 0.6, 0.2],
+                ..Default::default()
+            },
+            stalker_scene::NodeTransform {
+                translation: [0.0, 1.4, 0.2],
+                ..Default::default()
+            },
+        );
+        let mut state = firing_state(&map, rig);
+        state.enemies.aimed = 0;
+        state.enemies.direction[0] = ENEMY_SPAWN_STANCE;
+        state.enemies.node_translations[0] = [10.0, 0.0, -4.0];
+        state.simulation_time_millis = 1_000;
+        let mut context = DialogueContext::default();
+        let mut effects = FrameEffects::default();
+
+        state.record_enemy_defeat(&map, &mut context, &mut effects);
+
+        assert!(state.enemies.target_marker.visible);
+        assert_eq!(state.enemies.target_marker.position, [10.0, 1.4, -3.8]);
+        assert_eq!(state.enemies.target_marker.hide_after_millis, 1_200);
     }
 
     /// The walk moves the character group across the whole leg the rolled

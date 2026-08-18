@@ -4,6 +4,15 @@ Last updated: 2026-08-18
 
 ## Completed
 
+- Restored the enemy blood target marker in native and browser play
+  (2026-08-18). A successful shot now records the original held
+  `enemyTargetMarkerSprite` state, selects the low or high authored
+  `pers.m3g` anchor from the enemy stance, and keeps `blood.png` visible for
+  the recovered 200 ms recoil window. Every M3G room carries one hidden
+  resident marker; the shared presenter moves and enables only the active
+  room's billboard, so native and WASM cannot disagree or leave a marker at
+  another room's origin.
+
 - Restored the visible actor in third-person room transitions (2026-08-18).
   Locations 2, 3, 10, and 15 now assemble the recovered `pers.m3g` player
   body and attachment into each resident room, hidden until the engine's

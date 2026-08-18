@@ -372,6 +372,54 @@ pub fn frame_vertices(
     vertices
 }
 
+/// Applies a gameplay translation to either an animated placed primitive or
+/// a rigid resident primitive such as the blood Sprite3D. Both native and
+/// WASM hosts use this seam so a rigid effect cannot move in only one host.
+pub fn set_live_translation(
+    live_primitives: &mut [Option<LivePrimitive>],
+    transforms: &mut [stalker_scene::NodeTransform],
+    primitive_index: usize,
+    translation: [f32; 3],
+) -> bool {
+    if let Some(live) = live_primitives
+        .get_mut(primitive_index)
+        .and_then(Option::as_mut)
+    {
+        live.placement.translation = translation;
+        return true;
+    }
+    match transforms.get_mut(primitive_index) {
+        Some(transform) => {
+            transform.translation = translation;
+            true
+        }
+        None => false,
+    }
+}
+
+/// Orientation counterpart to [`set_live_translation`].
+pub fn set_live_orientation(
+    live_primitives: &mut [Option<LivePrimitive>],
+    transforms: &mut [stalker_scene::NodeTransform],
+    primitive_index: usize,
+    orientation: [f32; 4],
+) -> bool {
+    if let Some(live) = live_primitives
+        .get_mut(primitive_index)
+        .and_then(Option::as_mut)
+    {
+        live.placement.orientation = orientation;
+        return true;
+    }
+    match transforms.get_mut(primitive_index) {
+        Some(transform) => {
+            transform.orientation = orientation;
+            true
+        }
+        None => false,
+    }
+}
+
 /// Whether the instance-transform stream depends on the frame (node animation
 /// or camera-aligned sprites).
 pub fn needs_model_stream_update(scene: &Scene) -> bool {
@@ -998,36 +1046,25 @@ impl LevelSceneRenderer {
             .is_some_and(Option::is_some)
     }
 
-    /// Moves one live primitive's placement translation (an enemy's live
-    /// interpolated position). Returns `false` for non-live primitives.
+    /// Moves one gameplay-driven primitive, whether its source vertices are
+    /// animated or it is a rigid resident effect.
     pub fn set_live_translation(&mut self, primitive_index: usize, translation: [f32; 3]) -> bool {
-        match self
-            .live_primitives
-            .get_mut(primitive_index)
-            .and_then(Option::as_mut)
-        {
-            Some(live) => {
-                live.placement.translation = translation;
-                true
-            }
-            None => false,
-        }
+        set_live_translation(
+            &mut self.live_primitives,
+            &mut self.transforms,
+            primitive_index,
+            translation,
+        )
     }
 
-    /// Rotates one live primitive's placement. Returns `false` for a
-    /// non-live primitive.
+    /// Rotates one gameplay-driven primitive, animated or rigid.
     pub fn set_live_orientation(&mut self, primitive_index: usize, orientation: [f32; 4]) -> bool {
-        match self
-            .live_primitives
-            .get_mut(primitive_index)
-            .and_then(Option::as_mut)
-        {
-            Some(live) => {
-                live.placement.orientation = orientation;
-                true
-            }
-            None => false,
-        }
+        set_live_orientation(
+            &mut self.live_primitives,
+            &mut self.transforms,
+            primitive_index,
+            orientation,
+        )
     }
 
     /// Pins one live primitive's source-time phase (the recovered pose
@@ -1847,5 +1884,18 @@ mod tests {
         );
         assert_eq!(RenderScope::Section.far_clip_radius(9.0), None);
         assert_eq!(RenderScope::Level.far_clip_radius(9.0), Some(9.0));
+    }
+
+    #[test]
+    fn a_rigid_gameplay_effect_uses_the_resident_transform_slot() {
+        let mut live = vec![None];
+        let mut transforms = vec![stalker_scene::NodeTransform::default()];
+        assert!(set_live_translation(
+            &mut live,
+            &mut transforms,
+            0,
+            [2.0, 1.4, 6.0]
+        ));
+        assert_eq!(transforms[0].translation, [2.0, 1.4, 6.0]);
     }
 }

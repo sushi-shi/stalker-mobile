@@ -399,6 +399,7 @@ fn level_presenter(assembled: &AssembledLevelScene<TextureHandle>) -> GamePresen
         assembled.enemy_primitives.clone(),
         assembled.character_primitives.clone(),
         assembled.player_primitives.clone(),
+        assembled.target_marker_primitives.clone(),
         base_phase_offsets,
         &assembled.partitions,
         assembled.scene.primitives.len(),

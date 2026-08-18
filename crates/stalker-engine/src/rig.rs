@@ -1,5 +1,4 @@
-//! The shared character rig's one runtime-queried node: the muzzle-flash
-//! locator.
+//! The shared character rig's runtime-queried effect locators.
 //!
 //! `CharacterModelFactory.loadEnemyCharacterModel` duplicates `pers.m3g`'s
 //! user id 50 into every enemy `Group` **with rendering disabled**, and
@@ -30,6 +29,8 @@ use stalker_content::ContentDatabase;
 /// `CharacterNodeId.MUZZLE_FLASH_LIGHT`: the `Object3D.setUserID` value
 /// `Group.find(int)` matches inside `pers.m3g`.
 pub const MUZZLE_FLASH_LIGHT_USER_ID: u32 = 50;
+/// `CharacterNodeId.TARGET_ANCHOR_FIRST` and `TARGET_ANCHOR_SECOND`.
+pub const TARGET_ANCHOR_USER_IDS: [u32; 2] = [30, 31];
 
 /// The archive name of the shared character model every group duplicates.
 pub const CHARACTER_MODEL_ASSET: &str = "pers.m3g";
@@ -155,6 +156,7 @@ pub struct CharacterRig {
     /// build, and a caller in that state simply has no flash to place rather
     /// than a reason to guess one.
     muzzle_flash: Option<stalker_scene::NodeTransform>,
+    target_anchors: [Option<stalker_scene::NodeTransform>; 2],
 }
 
 impl CharacterRig {
@@ -166,8 +168,16 @@ impl CharacterRig {
             .lights
             .iter()
             .find(|light| light.user_id == MUZZLE_FLASH_LIGHT_USER_ID)?;
+        let target_anchors = TARGET_ANCHOR_USER_IDS.map(|user_id| {
+            scene
+                .primitives
+                .iter()
+                .find(|primitive| primitive.source_user_id == Some(user_id))
+                .map(|primitive| primitive.transform.clone())
+        });
         Some(Self {
             muzzle_flash: Some(light.transform.clone()),
+            target_anchors,
         })
     }
 
@@ -176,6 +186,18 @@ impl CharacterRig {
     pub fn from_muzzle_flash_transform(transform: stalker_scene::NodeTransform) -> Self {
         Self {
             muzzle_flash: Some(transform),
+            ..Self::default()
+        }
+    }
+
+    /// Builds a rig carrying the two target-marker anchors for focused tests.
+    pub fn from_target_anchor_transforms(
+        first: stalker_scene::NodeTransform,
+        second: stalker_scene::NodeTransform,
+    ) -> Self {
+        Self {
+            target_anchors: [Some(first), Some(second)],
+            ..Self::default()
         }
     }
 
@@ -186,8 +208,11 @@ impl CharacterRig {
 
     /// The locator's own composite transform at clip time `pose_time_ms`,
     /// row-major.
-    fn muzzle_flash_composite(&self, pose_time_ms: f32) -> Matrix {
-        let Some(transform) = self.muzzle_flash.as_ref() else {
+    fn locator_composite(
+        transform: Option<&stalker_scene::NodeTransform>,
+        pose_time_ms: f32,
+    ) -> Matrix {
+        let Some(transform) = transform else {
             return IDENTITY;
         };
         let translation = transform
@@ -225,7 +250,29 @@ impl CharacterRig {
         group_translation: [f32; 3],
         pose_time_ms: f32,
     ) -> [f32; 3] {
-        let local = self.muzzle_flash_composite(pose_time_ms);
+        let local = Self::locator_composite(self.muzzle_flash.as_ref(), pose_time_ms);
+        self.locator_world_position(local, yaw_degrees, group_translation)
+    }
+
+    /// `updateEnemyTargetMarker`'s selected anchor translation.
+    pub fn target_anchor_world_position(
+        &self,
+        low_anchor: bool,
+        yaw_degrees: f32,
+        group_translation: [f32; 3],
+        pose_time_ms: f32,
+    ) -> [f32; 3] {
+        let slot = usize::from(!low_anchor);
+        let local = Self::locator_composite(self.target_anchors[slot].as_ref(), pose_time_ms);
+        self.locator_world_position(local, yaw_degrees, group_translation)
+    }
+
+    fn locator_world_position(
+        &self,
+        local: Matrix,
+        yaw_degrees: f32,
+        group_translation: [f32; 3],
+    ) -> [f32; 3] {
         let [x, y, z, w] = axis_angle_to_quaternion(yaw_degrees, 0.0, 1.0, 0.0);
         let mut group = translation_matrix(
             group_translation[0],
@@ -300,6 +347,28 @@ mod tests {
         assert_eq!(
             rig.muzzle_flash_world_position(45.0, [3.0, 1.0, -2.0], 900.0),
             [3.0, 1.0, -2.0]
+        );
+    }
+
+    #[test]
+    fn target_marker_selects_the_stance_anchor_and_follows_the_group() {
+        let rig = CharacterRig::from_target_anchor_transforms(
+            stalker_scene::NodeTransform {
+                translation: [0.0, 0.6, 0.2],
+                ..Default::default()
+            },
+            stalker_scene::NodeTransform {
+                translation: [0.0, 1.4, 0.2],
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            rig.target_anchor_world_position(true, 0.0, [2.0, 0.0, 3.0], 0.0),
+            [2.0, 0.6, 3.2]
+        );
+        assert_eq!(
+            rig.target_anchor_world_position(false, 0.0, [2.0, 0.0, 3.0], 0.0),
+            [2.0, 1.4, 3.2]
         );
     }
 

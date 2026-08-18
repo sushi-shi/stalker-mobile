@@ -2259,6 +2259,7 @@ fn assemble_level_builds(
         assembled.enemy_primitives,
         assembled.character_primitives,
         assembled.player_primitives,
+        assembled.target_marker_primitives,
         base_phase_offsets_ms,
         &assembled.partitions,
         assembled.scene.primitives.len(),
