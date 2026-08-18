@@ -656,10 +656,7 @@ fn encode_audio(
         let samples = track
             .decode()
             .map_err(|error| format!("{}: {error}", input.display()))?;
-        fs::write(
-            &wav,
-            wav_bytes(&samples, stalker_audio::amr::SAMPLE_RATE),
-        )?;
+        fs::write(&wav, wav_bytes(&samples, stalker_audio::amr::SAMPLE_RATE))?;
     }
 
     let ogg = directory.join("preview.ogg");
