@@ -862,8 +862,9 @@ fn native_play_loot_pickup_opens_and_closes_the_recovered_transfer_screen() {
 
 /// The pause menu's Inventory and Character rows, driven for real.
 ///
-/// Both screens are recovered `InventoryController` children: row 3 opens
-/// `EquipmentScreen` (context 3), row 4 `CharacterScreen` (context 5). This
+/// Both screens are recovered `InventoryController` children: after the
+/// modern Save Game / Load Game pair, Inventory opens `EquipmentScreen`
+/// (context 3) and Character opens `CharacterScreen` (context 5). This
 /// opens each through the recovered key model and performs one real
 /// state-changing flow on each -- equipping an item and spending an upgrade
 /// point -- asserting the engine state and the pixels together.
@@ -891,11 +892,12 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
         "the pistol, then the two grants, in recovered slot order"
     );
 
-    // Pause, then row 3. The recovered list skips the blank row 2.
+    // Pause, then walk through Main menu, Save Game and Load Game to Inventory.
     harness.chrome_input(ChromeInput::SoftLeft);
     assert_eq!(harness.play.screen_name(), "list");
-    harness.chrome_input(ChromeInput::Down);
-    harness.chrome_input(ChromeInput::Down);
+    for _ in 0..4 {
+        harness.chrome_input(ChromeInput::Down);
+    }
     harness.chrome_input(ChromeInput::Fire);
     assert_eq!(harness.play.screen_name(), "inventory");
     let inventory_frame = harness.capture();
@@ -1008,7 +1010,7 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
     save_png("native-play-inventory-consumed.png", &harness.capture());
 
     // Right soft restores the exact pause-menu window that opened Inventory,
-    // including its row-3 cursor. Character is the next selectable row.
+    // including its Inventory cursor. Character is the next row.
     harness.chrome_input(ChromeInput::SoftRight);
     assert_eq!(harness.play.screen_name(), "list");
     harness.chrome_input(ChromeInput::Down);
@@ -1144,8 +1146,9 @@ fn native_play_honors_a_carousel_key_that_beats_the_first_equipment_paint() {
     // recovered right arrow in the same event batch: no frame runs between
     // the activation and the key, exactly as it does under host load.
     harness.chrome_input(ChromeInput::SoftLeft);
-    harness.chrome_input(ChromeInput::Down);
-    harness.chrome_input(ChromeInput::Down);
+    for _ in 0..4 {
+        harness.chrome_input(ChromeInput::Down);
+    }
     let queued = harness.chrome_input_without_frame(ChromeInput::Fire);
     assert_eq!(harness.play.screen_name(), "inventory");
     assert_eq!(

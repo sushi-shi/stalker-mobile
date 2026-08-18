@@ -128,6 +128,9 @@ pub struct Language {
     /// bindings themselves belong to the shared Help binding table; these are
     /// only the words drawn beside them.
     pub help: HelpLabels,
+    /// Localized labels for the modern single-slot save rows added to the
+    /// in-game pause menu.
+    pub saves: SaveLabels,
     /// The two-letter code the settings row draws.
     ///
     /// Deliberately lowercase ASCII: the row is painted in whichever face is
@@ -187,6 +190,21 @@ pub struct HelpLabels {
     pub first_aid: String,
     pub return_through_door: String,
     pub pause: String,
+}
+
+/// The symmetrical actions for the game's one save slot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveLabels {
+    pub save_game: String,
+    pub load_game: String,
+}
+
+impl SaveLabels {
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        [&self.save_game, &self.load_game]
+            .into_iter()
+            .map(String::as_str)
+    }
 }
 
 impl HelpLabels {
@@ -266,6 +284,7 @@ struct LanguageFile {
     pack: Option<String>,
     settings: SettingsLabels,
     help: HelpLabels,
+    saves: SaveLabels,
     text: LanguageText,
     font: FontFile,
 }
@@ -320,6 +339,13 @@ pub fn parse_language(
     {
         return Err(LanguageError::HelpLabel(tag.to_owned(), label.to_owned()));
     }
+    if let Some(label) = file
+        .saves
+        .iter()
+        .find(|label| label.trim().is_empty() || label.trim() != *label)
+    {
+        return Err(LanguageError::SaveLabel(tag.to_owned(), label.to_owned()));
+    }
     if let Some(correction) = file.text.overrides.iter().find(|correction| {
         correction.slot >= crate::N70_TEXT_SLOT_COUNT
             || correction.value.trim().is_empty()
@@ -335,6 +361,7 @@ pub fn parse_language(
         tag: tag.to_owned(),
         settings: file.settings,
         help: file.help,
+        saves: file.saves,
         code: file.code,
         order: file.order,
         default: file.default,
@@ -361,6 +388,7 @@ pub fn shipped_manifest(language: &Language) -> String {
             .then(|| language.pack.clone()),
         settings: language.settings.clone(),
         help: language.help.clone(),
+        saves: language.saves.clone(),
         text: LanguageText {
             catalog: None,
             ..language.text.clone()
@@ -759,6 +787,7 @@ pub enum LanguageError {
     MissingCatalog(String),
     SettingsLabel(String, String),
     HelpLabel(String, String),
+    SaveLabel(String, String),
     TextOverride(String, usize, String),
     Code(String, String),
     DuplicateTag(String),
@@ -799,6 +828,10 @@ impl fmt::Display for LanguageError {
             Self::HelpLabel(tag, label) => write!(
                 formatter,
                 "{tag}: the Help description {label:?} must be nonempty with no edge whitespace"
+            ),
+            Self::SaveLabel(tag, label) => write!(
+                formatter,
+                "{tag}: the save-row label {label:?} must be nonempty with no edge whitespace"
             ),
             Self::TextOverride(tag, slot, text) => write!(
                 formatter,
@@ -849,6 +882,10 @@ first_aid = "first aid xx"
 return_through_door = "return xx"
 pause = "pause xx"
 
+[saves]
+save_game = "save game xx"
+load_game = "load game xx"
+
 [text]
 source = "recovered"
 archive = "some.jar"
@@ -877,6 +914,10 @@ reload = "reload yy"
 first_aid = "first aid yy"
 return_through_door = "return yy"
 pause = "pause yy"
+
+[saves]
+save_game = "save game yy"
+load_game = "load game yy"
 
 [text]
 source = "translated"

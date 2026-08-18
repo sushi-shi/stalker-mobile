@@ -20,6 +20,10 @@ first_aid = "выкарыстаць аптэчку"
 return_through_door = "вярнуцца праз дзверы"
 pause = "паўза"
 
+[saves]
+save_game = "захаваць гульню"
+load_game = "загрузіць гульню"
+
 [text]
 source = "translated"
 catalog = "be.ftl"

@@ -18,6 +18,10 @@ first_aid = "použít lékárničku"
 return_through_door = "vrátit se dveřmi"
 pause = "pauza"
 
+[saves]
+save_game = "uložit hru"
+load_game = "načíst hru"
+
 [text]
 source = "recovered"
 archive = "nokia-n70_cz.jar"

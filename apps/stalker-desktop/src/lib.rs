@@ -334,6 +334,8 @@ pub enum PlayHostAction {
     OpenUrl { url: &'static str },
     /// Restore the host-persisted save, if one exists.
     RestoreSave,
+    /// Persist the current session into the host's single save slot.
+    PersistSave,
     /// Erase the host-persisted save: the recovered ending clears the player
     /// profile, which is what the main menu's Continue row is read from.
     DiscardSave,
@@ -639,6 +641,7 @@ impl NativePlay {
                 ChromeAction::Engine(command) => pending.push(command),
                 ChromeAction::StartNewGame => self.reset_session()?,
                 ChromeAction::RestoreSave => host_actions.push(PlayHostAction::RestoreSave),
+                ChromeAction::PersistSave => host_actions.push(PlayHostAction::PersistSave),
                 ChromeAction::OpenUrl { url } => host_actions.push(PlayHostAction::OpenUrl { url }),
                 ChromeAction::ApplySettings { sound, vibration } => {
                     let mut ops = Vec::new();

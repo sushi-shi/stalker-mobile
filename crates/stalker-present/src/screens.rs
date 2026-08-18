@@ -73,8 +73,54 @@ const MAIN_MENU_WITH_LOAD: [usize; 8] = [20, 21, 22, 23, 24, 25, 26, 27];
 /// Modern destination for the recovered `OPEN_SITE_THEN_EXIT` menu row.
 pub const MORE_GAMES_URL: &str = "https://www.stalker2.com/";
 
-/// `ListMenuScreen.pauseMenuItemTextIds`.
-const PAUSE_MENU_ITEMS: [usize; 7] = [57, 58, 0, 50, 51, 56, 367];
+/// The in-game list is one semantic table: recovered rows keep their text
+/// slots, while the two modern single-slot save rows read localized labels
+/// from the active language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PauseMenuRow {
+    Resume,
+    ToMainMenu,
+    SaveGame,
+    LoadGame,
+    Inventory,
+    Character,
+    Map,
+    Journal,
+}
+
+const PAUSE_MENU_ROWS: [PauseMenuRow; 8] = [
+    PauseMenuRow::Resume,
+    PauseMenuRow::ToMainMenu,
+    PauseMenuRow::SaveGame,
+    PauseMenuRow::LoadGame,
+    PauseMenuRow::Inventory,
+    PauseMenuRow::Character,
+    PauseMenuRow::Map,
+    PauseMenuRow::Journal,
+];
+
+impl PauseMenuRow {
+    fn legacy_text_id(self) -> Option<usize> {
+        Some(match self {
+            Self::Resume => 57,
+            Self::ToMainMenu => 58,
+            Self::Inventory => 50,
+            Self::Character => 51,
+            Self::Map => 56,
+            Self::Journal => 367,
+            Self::SaveGame | Self::LoadGame => return None,
+        })
+    }
+
+    fn enabled(self, snapshot: &stalker_engine::GameSnapshot, save_available: bool) -> bool {
+        match self {
+            Self::LoadGame => save_available,
+            Self::Map => snapshot.flags.contains("map-available"),
+            Self::Journal => !ListChrome::journal_items(snapshot).is_empty(),
+            _ => true,
+        }
+    }
+}
 
 /// What one selected main-menu row asks the host to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -358,6 +404,8 @@ pub enum ListContext {
 pub enum ListEntryAction {
     Resume,
     ToMainMenu,
+    SaveGame,
+    LoadGame,
     OpenMap,
     OpenJournal,
     /// Row 3: `showScreen(inventoryController, 3)` — the equipment screen.
@@ -436,12 +484,12 @@ impl ListChrome {
 
     fn item_count(&self, snapshot: &stalker_engine::GameSnapshot) -> usize {
         match self.context {
-            ListContext::PauseMenu => PAUSE_MENU_ITEMS.len(),
+            ListContext::PauseMenu => PAUSE_MENU_ROWS.len(),
             ListContext::Journal => Self::journal_items(snapshot).len(),
         }
     }
 
-    /// `keyPressed` UP with the pause menu's blank-row skip.
+    /// `keyPressed` UP, wrapping through every visible row.
     pub fn move_up(&mut self, snapshot: &stalker_engine::GameSnapshot) {
         let count = self.item_count(snapshot);
         if count == 0 {
@@ -449,15 +497,12 @@ impl ListChrome {
         }
         if self.selected != 0 {
             self.selected -= 1;
-            if self.context == ListContext::PauseMenu && self.selected == 2 {
-                self.selected -= 1;
-            }
         } else {
             self.selected = count - 1;
         }
     }
 
-    /// `keyPressed` DOWN with the blank-row skip.
+    /// `keyPressed` DOWN, wrapping through every visible row.
     pub fn move_down(&mut self, snapshot: &stalker_engine::GameSnapshot) {
         let count = self.item_count(snapshot);
         if count == 0 {
@@ -465,39 +510,32 @@ impl ListChrome {
         }
         if self.selected != count - 1 {
             self.selected += 1;
-            if self.context == ListContext::PauseMenu && self.selected == 2 {
-                self.selected += 1;
-            }
         } else {
             self.selected = 0;
         }
     }
 
     /// The recovered fire action of the current row.
-    pub fn confirm(&self, snapshot: &stalker_engine::GameSnapshot) -> ListEntryAction {
+    pub fn confirm(
+        &self,
+        snapshot: &stalker_engine::GameSnapshot,
+        save_available: bool,
+    ) -> ListEntryAction {
         match self.context {
             ListContext::Journal => ListEntryAction::None,
-            ListContext::PauseMenu => match self.selected {
-                0 => ListEntryAction::Resume,
-                1 => ListEntryAction::ToMainMenu,
-                3 => ListEntryAction::OpenInventory,
-                4 => ListEntryAction::OpenCharacter,
-                5 => {
-                    if snapshot.flags.contains("map-available") {
-                        ListEntryAction::OpenMap
-                    } else {
-                        ListEntryAction::None
-                    }
-                }
-                6 => {
-                    if Self::journal_items(snapshot).is_empty() {
-                        ListEntryAction::None
-                    } else {
-                        ListEntryAction::OpenJournal
-                    }
-                }
-                _ => ListEntryAction::None,
-            },
+            ListContext::PauseMenu => PAUSE_MENU_ROWS
+                .get(self.selected)
+                .filter(|row| row.enabled(snapshot, save_available))
+                .map_or(ListEntryAction::None, |row| match row {
+                    PauseMenuRow::Resume => ListEntryAction::Resume,
+                    PauseMenuRow::ToMainMenu => ListEntryAction::ToMainMenu,
+                    PauseMenuRow::SaveGame => ListEntryAction::SaveGame,
+                    PauseMenuRow::LoadGame => ListEntryAction::LoadGame,
+                    PauseMenuRow::Inventory => ListEntryAction::OpenInventory,
+                    PauseMenuRow::Character => ListEntryAction::OpenCharacter,
+                    PauseMenuRow::Map => ListEntryAction::OpenMap,
+                    PauseMenuRow::Journal => ListEntryAction::OpenJournal,
+                }),
         }
     }
 
@@ -507,6 +545,7 @@ impl ListChrome {
         surface: &mut Surface,
         pack: &ChromePack,
         snapshot: &stalker_engine::GameSnapshot,
+        save_available: bool,
         wall_now: i64,
     ) {
         surface.reset_clip();
@@ -560,7 +599,7 @@ impl ListChrome {
             Vec::new()
         };
         let row_layout = match self.context {
-            ListContext::PauseMenu => (0..PAUSE_MENU_ITEMS.len())
+            ListContext::PauseMenu => (0..PAUSE_MENU_ROWS.len())
                 .map(|index| (LIST_ROW_HEIGHT * index as i32, LIST_ROW_HEIGHT))
                 .collect::<Vec<_>>(),
             ListContext::Journal => {
@@ -583,23 +622,41 @@ impl ListChrome {
         let mut cursor_extra_y = 0;
         match self.context {
             ListContext::PauseMenu => {
-                let map_available = snapshot.flags.contains("map-available");
-                let journal_empty = Self::journal_items(snapshot).is_empty();
-                for (index, &item) in PAUSE_MENU_ITEMS.iter().enumerate() {
-                    let style = if (index == 5 && !map_available) || (index == 6 && journal_empty) {
-                        1
+                for (index, &row) in PAUSE_MENU_ROWS.iter().enumerate() {
+                    let style = usize::from(!row.enabled(snapshot, save_available));
+                    let x = list_text_x + 2;
+                    let y = CONTENT_Y + scroll_offset_y + (LIST_ROW_HEIGHT * index as i32) + 3;
+                    if let Some(item) = row.legacy_text_id() {
+                        draw_text(surface, &pack.data.text, pack.font(style), item, x, y, 0);
+                    } else if let Some(language) = pack.language() {
+                        let label = match row {
+                            PauseMenuRow::SaveGame => &language.saves.save_game,
+                            PauseMenuRow::LoadGame => &language.saves.load_game,
+                            _ => unreachable!("legacy rows returned their text id"),
+                        };
+                        if let Ok(glyphs) = pack.encode(label) {
+                            draw_glyph_run(surface, pack.font(style), &glyphs, x, y, 0);
+                        }
                     } else {
-                        0
-                    };
-                    draw_text(
-                        surface,
-                        &pack.data.text,
-                        pack.font(style),
-                        item,
-                        list_text_x + 2,
-                        CONTENT_Y + scroll_offset_y + (LIST_ROW_HEIGHT * index as i32) + 3,
-                        0,
-                    );
+                        // A raw research JAR carries no language manifest.
+                        // Its own SAVING_36 / LOADING_22 slots are the only
+                        // locale-correct fallback available; shipped play
+                        // trees use the symmetrical authored labels above.
+                        let fallback = match row {
+                            PauseMenuRow::SaveGame => 36,
+                            PauseMenuRow::LoadGame => 22,
+                            _ => unreachable!("legacy rows returned their text id"),
+                        };
+                        draw_text(
+                            surface,
+                            &pack.data.text,
+                            pack.font(style),
+                            fallback,
+                            x,
+                            y,
+                            0,
+                        );
+                    }
                 }
             }
             ListContext::Journal => {
@@ -1302,6 +1359,8 @@ pub enum ChromeAction {
     StartNewGame,
     /// Restore the host-persisted save and enter play.
     RestoreSave,
+    /// Persist the live session into the host's single save slot.
+    PersistSave,
     /// Open an external URL through the host platform.
     OpenUrl { url: &'static str },
     /// Apply the recovered settings live: the audio director's
@@ -1740,6 +1799,7 @@ impl PlayChrome {
         let mode = snapshot
             .and_then(|snapshot| snapshot.gameplay.as_ref())
             .map(|gameplay| gameplay.mode);
+        let save_available = self.save_available;
         // A screen the world opened since the last paint takes this key.
         self.sync_exchange_screen(snapshot, pack, wall_now);
         match &mut self.screen {
@@ -1969,48 +2029,63 @@ impl PlayChrome {
                         self.close_window(ChromeScreen::List(ListChrome::pause_menu(wall_now)));
                         Vec::new()
                     }
-                    ChromeInput::Fire | ChromeInput::SoftRight => match list.confirm(snapshot) {
-                        ListEntryAction::Resume => {
-                            self.show_screen(ChromeScreen::Playing);
-                            vec![ChromeAction::Engine(InputCommand::Pause { paused: false })]
-                        }
-                        ListEntryAction::ToMainMenu => {
-                            self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new(false)));
-                            Vec::new()
-                        }
-                        ListEntryAction::OpenMap => {
-                            self.show_screen(ChromeScreen::Playing);
-                            vec![
-                                ChromeAction::Engine(InputCommand::Pause { paused: false }),
-                                ChromeAction::Engine(InputCommand::OpenMap),
-                            ]
-                        }
-                        ListEntryAction::OpenJournal => {
-                            self.open_window(ChromeScreen::List(ListChrome::journal(wall_now)));
-                            Vec::new()
-                        }
-                        ListEntryAction::OpenInventory => {
-                            if let (Some(pack), Some(_)) = (pack, snapshot.gameplay.as_ref()) {
-                                self.open_window(ChromeScreen::Inventory(EquipmentChrome::open(
-                                    pack,
-                                    &snapshot.inventory,
+                    ChromeInput::Fire | ChromeInput::SoftRight => {
+                        match list.confirm(snapshot, save_available) {
+                            ListEntryAction::Resume => {
+                                self.show_screen(ChromeScreen::Playing);
+                                vec![ChromeAction::Engine(InputCommand::Pause { paused: false })]
+                            }
+                            ListEntryAction::ToMainMenu => {
+                                self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new(
+                                    false,
+                                )));
+                                Vec::new()
+                            }
+                            ListEntryAction::SaveGame => {
+                                self.set_save_available(true);
+                                vec![ChromeAction::PersistSave]
+                            }
+                            ListEntryAction::LoadGame => {
+                                self.show_screen(ChromeScreen::Playing);
+                                vec![
+                                    ChromeAction::Engine(InputCommand::Pause { paused: false }),
+                                    ChromeAction::RestoreSave,
+                                ]
+                            }
+                            ListEntryAction::OpenMap => {
+                                self.show_screen(ChromeScreen::Playing);
+                                vec![
+                                    ChromeAction::Engine(InputCommand::Pause { paused: false }),
+                                    ChromeAction::Engine(InputCommand::OpenMap),
+                                ]
+                            }
+                            ListEntryAction::OpenJournal => {
+                                self.open_window(ChromeScreen::List(ListChrome::journal(wall_now)));
+                                Vec::new()
+                            }
+                            ListEntryAction::OpenInventory => {
+                                if let (Some(pack), Some(_)) = (pack, snapshot.gameplay.as_ref()) {
+                                    self.open_window(ChromeScreen::Inventory(
+                                        EquipmentChrome::open(pack, &snapshot.inventory, wall_now),
+                                    ));
+                                }
+                                Vec::new()
+                            }
+                            ListEntryAction::OpenCharacter => {
+                                // `CharacterScreen.activate` is `return true;`;
+                                // the flow-owned cursor persists.
+                                self.open_window(ChromeScreen::Character);
+                                Vec::new()
+                            }
+                            ListEntryAction::None if list.context == ListContext::Journal => {
+                                self.close_window(ChromeScreen::List(ListChrome::pause_menu(
                                     wall_now,
                                 )));
+                                Vec::new()
                             }
-                            Vec::new()
+                            _ => Vec::new(),
                         }
-                        ListEntryAction::OpenCharacter => {
-                            // `CharacterScreen.activate` is `return true;`;
-                            // the flow-owned cursor persists.
-                            self.open_window(ChromeScreen::Character);
-                            Vec::new()
-                        }
-                        ListEntryAction::None if list.context == ListContext::Journal => {
-                            self.close_window(ChromeScreen::List(ListChrome::pause_menu(wall_now)));
-                            Vec::new()
-                        }
-                        _ => Vec::new(),
-                    },
+                    }
                     _ => Vec::new(),
                 }
             }
@@ -2101,6 +2176,7 @@ impl PlayChrome {
     ) -> bool {
         // A screen the world opened during this frame's update paints now.
         self.sync_exchange_screen(snapshot, Some(pack), wall_now);
+        let save_available = self.save_available;
         match &mut self.screen {
             ChromeScreen::MainMenu(menu) => {
                 menu.render(surface, pack);
@@ -2125,7 +2201,7 @@ impl PlayChrome {
             }
             ChromeScreen::List(list) => {
                 if let Some(snapshot) = snapshot {
-                    list.render(surface, pack, snapshot, wall_now);
+                    list.render(surface, pack, snapshot, save_available, wall_now);
                 }
                 true
             }
@@ -2433,41 +2509,80 @@ mod tests {
     }
 
     #[test]
-    fn pause_menu_skips_the_blank_row() {
+    fn pause_menu_fills_the_old_hole_with_the_save_pair() {
         let snapshot = empty_snapshot();
         let mut list = ListChrome::pause_menu(0);
         list.move_down(&snapshot);
         assert_eq!(list.selected, 1);
         list.move_down(&snapshot);
-        assert_eq!(list.selected, 3, "row 2 is the recovered blank row");
-        list.move_up(&snapshot);
-        assert_eq!(list.selected, 1);
-        assert_eq!(list.confirm(&snapshot), ListEntryAction::ToMainMenu);
-        list.move_up(&snapshot);
-        assert_eq!(list.confirm(&snapshot), ListEntryAction::Resume);
+        assert_eq!(list.selected, 2);
+        assert_eq!(list.confirm(&snapshot, false), ListEntryAction::SaveGame);
+        list.move_down(&snapshot);
+        assert_eq!(
+            list.confirm(&snapshot, false),
+            ListEntryAction::None,
+            "Load Game is disabled until the one slot exists"
+        );
+        assert_eq!(list.confirm(&snapshot, true), ListEntryAction::LoadGame);
+    }
+
+    #[test]
+    fn pause_save_rows_operate_the_hosts_single_slot() {
+        let snapshot = empty_snapshot();
+        let mut dialogue = crate::hud::DialogueChromeState::default();
+        let mut flow = PlayChrome::new(false);
+        flow.screen = ChromeScreen::List(ListChrome::pause_menu(0));
+        let ChromeScreen::List(list) = &mut flow.screen else {
+            unreachable!()
+        };
+        list.selected = 2;
+        assert_eq!(
+            flow.handle_input(ChromeInput::Fire, Some(&snapshot), None, &mut dialogue, 0,),
+            vec![ChromeAction::PersistSave]
+        );
+        assert!(flow.save_available);
+
+        let ChromeScreen::List(list) = &mut flow.screen else {
+            panic!("saving keeps the pause list open")
+        };
+        list.selected = 3;
+        assert_eq!(
+            flow.handle_input(ChromeInput::Fire, Some(&snapshot), None, &mut dialogue, 0,),
+            vec![
+                ChromeAction::Engine(InputCommand::Pause { paused: false }),
+                ChromeAction::RestoreSave,
+            ]
+        );
+        assert!(matches!(flow.screen, ChromeScreen::Playing));
     }
 
     #[test]
     fn list_viewport_scrolls_the_selected_pause_row_into_view() {
-        let rows = (0..PAUSE_MENU_ITEMS.len())
+        let rows = (0..PAUSE_MENU_ROWS.len())
             .map(|index| (LIST_ROW_HEIGHT * index as i32, LIST_ROW_HEIGHT))
             .collect::<Vec<_>>();
-        let map_offset = selected_row_scroll_offset(5, &rows, CONTENT_HEIGHT);
-        let journal_offset = selected_row_scroll_offset(6, &rows, CONTENT_HEIGHT);
+        let map_offset = selected_row_scroll_offset(6, &rows, CONTENT_HEIGHT);
+        let journal_offset = selected_row_scroll_offset(7, &rows, CONTENT_HEIGHT);
         assert!(journal_offset < map_offset);
-        let (top, height) = rows[6];
+        let (top, height) = rows[7];
         assert_eq!(top + height + journal_offset, CONTENT_HEIGHT);
     }
 
-    /// The recovered pause rows 3 and 4 confirm into the inventory screens.
+    /// The recovered inventory pair follows the two modern save rows.
     #[test]
     fn pause_rows_route_to_the_recovered_inventory_screens() {
         let snapshot = empty_snapshot();
         let mut list = ListChrome::pause_menu(0);
-        list.selected = 3;
-        assert_eq!(list.confirm(&snapshot), ListEntryAction::OpenInventory);
         list.selected = 4;
-        assert_eq!(list.confirm(&snapshot), ListEntryAction::OpenCharacter);
+        assert_eq!(
+            list.confirm(&snapshot, false),
+            ListEntryAction::OpenInventory
+        );
+        list.selected = 5;
+        assert_eq!(
+            list.confirm(&snapshot, false),
+            ListEntryAction::OpenCharacter
+        );
     }
 
     /// The character cursor persists across opens: Java constructs the
@@ -2480,7 +2595,7 @@ mod tests {
         let snapshot = empty_snapshot();
         flow.screen = ChromeScreen::List(ListChrome::pause_menu(0));
         if let ChromeScreen::List(list) = &mut flow.screen {
-            list.selected = 4;
+            list.selected = 5;
         }
         flow.handle_input(ChromeInput::Fire, Some(&snapshot), None, &mut dialogue, 0);
         assert!(matches!(flow.screen, ChromeScreen::Character));
@@ -2509,7 +2624,7 @@ mod tests {
         );
         assert!(matches!(
             &flow.screen,
-            ChromeScreen::List(list) if list.selected == 4
+            ChromeScreen::List(list) if list.selected == 5
         ));
         flow.screen = ChromeScreen::Character;
         assert_eq!(

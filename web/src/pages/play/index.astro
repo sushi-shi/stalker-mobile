@@ -304,6 +304,9 @@ const base = import.meta.env.BASE_URL;
         }
         break;
       }
+      case "persist_save":
+        saveButton.click();
+        break;
       case "discard_save":
         await discardSave();
         saveStatus.value = "The campaign ended; the saved profile was erased.";

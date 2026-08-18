@@ -607,6 +607,18 @@ impl PlayApp {
                         Err(error) => eprintln!("warning: restore failed: {error}"),
                     }
                 }
+                PlayHostAction::PersistSave => {
+                    let Some(gpu) = self.gpu.as_mut() else {
+                        continue;
+                    };
+                    match gpu.play.session.save().to_bytes().and_then(|bytes| {
+                        std::fs::write(&self.save_file, bytes)
+                            .map_err(|error| stalker_engine::EngineError::Save(error.to_string()))
+                    }) {
+                        Ok(()) => println!("saved {}", self.save_file.display()),
+                        Err(error) => eprintln!("warning: save failed: {error}"),
+                    }
+                }
                 // The recovered ending clears the player profile, so the
                 // stored save goes with it and the menu stops offering
                 // Continue on the next boot too.

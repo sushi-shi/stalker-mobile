@@ -328,7 +328,7 @@ fn a_language_added_to_the_tree_is_offered() {
     std::fs::write(
         root.join("zz").join("language.toml"),
         format!(
-            "code = \"zz\"\norder = 99\n\n[settings]\nsound = {:?}\nvibration = {:?}\nlanguage = {:?}\n\n[help]\naim = {:?}\nfire = {:?}\nmenu = {:?}\naction = {:?}\nreload = {:?}\nfirst_aid = {:?}\nreturn_through_door = {:?}\npause = {:?}\n\n[text]\nsource = \"recovered\"\narchive = \
+            "code = \"zz\"\norder = 99\n\n[settings]\nsound = {:?}\nvibration = {:?}\nlanguage = {:?}\n\n[help]\naim = {:?}\nfire = {:?}\nmenu = {:?}\naction = {:?}\nreload = {:?}\nfirst_aid = {:?}\nreturn_through_door = {:?}\npause = {:?}\n\n[saves]\nsave_game = {:?}\nload_game = {:?}\n\n[text]\nsource = \"recovered\"\narchive = \
              \"{}\"\n\n[font]\narchive = \"{}\"\npage = \"{}\"\n",
             donor.settings.sound,
             donor.settings.vibration,
@@ -341,6 +341,8 @@ fn a_language_added_to_the_tree_is_offered() {
             donor.help.first_aid,
             donor.help.return_through_door,
             donor.help.pause,
+            donor.saves.save_game,
+            donor.saves.load_game,
             donor.text_archive().expect("a recovered build"),
             donor.font.archive,
             donor.font.page_name,

@@ -20,6 +20,10 @@ first_aid = "use first aid"
 return_through_door = "return through door"
 pause = "pause"
 
+[saves]
+save_game = "Save Game"
+load_game = "Load Game"
+
 [text]
 source = "recovered"
 archive = "nokia-6630_en.jar"

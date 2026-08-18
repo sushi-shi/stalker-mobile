@@ -617,7 +617,7 @@ impl ModernGame {
     }
 
     /// Routes one keyboard code through the recovered chrome flow. Returns
-    /// `{"handled": bool, "action": "none"|"new_game"|"restore_save"|"exit"}`;
+    /// `{"handled": bool, "action": "none"|"new_game"|"persist_save"|"restore_save"|"exit"}`;
     /// unhandled keys stay with the page's aim/command mapping.
     pub fn chrome_key(&self, code: String) -> Result<String, JsValue> {
         // Every key is a user gesture: resume the autoplay-gated context
@@ -677,6 +677,7 @@ impl ModernGame {
                     page_action = "new_game".to_owned();
                 }
                 ChromeAction::RestoreSave => page_action = "restore_save".to_owned(),
+                ChromeAction::PersistSave => page_action = "persist_save".to_owned(),
                 ChromeAction::OpenUrl { url } => page_action = format!("open_url:{url}"),
                 ChromeAction::ApplySettings { sound, vibration } => {
                     settings_change = Some((sound, vibration, false));
