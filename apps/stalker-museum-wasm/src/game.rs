@@ -395,13 +395,35 @@ pub struct ModernGame {
 
 #[wasm_bindgen]
 impl ModernGame {
-    /// Imports the play bundle and starts a fresh campaign through the
+    /// Imports the play content and starts a fresh campaign through the
     /// recovered new-game path (`resetForNewGame` + `loadLocation`), which
     /// opens in l0s0 — the page has no say in where a campaign begins.
+    ///
+    /// `members` maps a member name to its bytes: the page fetched them out
+    /// of the unpacked tree, one file per member, so nothing here unpacks an
+    /// archive. The language tree rides along inside it, which is how the
+    /// engine comes to know which languages exist.
     #[wasm_bindgen(constructor)]
-    pub fn new(bundle_bytes: Vec<u8>) -> Result<ModernGame, JsValue> {
+    pub fn new(members: js_sys::Map) -> Result<ModernGame, JsValue> {
+        let mut files = std::collections::BTreeMap::new();
+        let entries = members.entries();
+        loop {
+            let step = entries
+                .next()
+                .map_err(|_| JsValue::from_str("the member map is not iterable"))?;
+            if step.done() {
+                break;
+            }
+            let pair = js_sys::Array::from(&step.value());
+            let name = pair
+                .get(0)
+                .as_string()
+                .ok_or_else(|| JsValue::from_str("a member name is not a string"))?;
+            let body = js_sys::Uint8Array::new(&pair.get(1));
+            files.insert(name, body.to_vec());
+        }
         let content = Arc::new(
-            ContentDatabase::import_jar(&bundle_bytes)
+            ContentDatabase::import_members(files)
                 .map_err(|error| JsValue::from_str(&error.to_string()))?,
         );
         let level = stalker_engine::locations::new_game_level();
@@ -440,13 +462,24 @@ impl ModernGame {
             })),
             discard_save: Rc::new(std::cell::Cell::new(false)),
         };
-        // The pack loads as the bundle's root `d`, which is the Russian
-        // baseline; the flow opens on the player-facing default. Reconciling
-        // the two here, through the very path the settings row uses, is what
-        // keeps the row and the pixels from disagreeing before the page has
-        // restored anything. A bundle without the default keeps the language
-        // it did load and the row follows it.
-        let _ = game.set_locale(stalker_content::DEFAULT_LOCALE.to_owned());
+        // The languages the row offers come from the content's own tree, and
+        // the flow's list is a derived view of it rather than a second list.
+        // The pack loads holding the tree's baseline pack while the flow opens
+        // on the tree's default; reconciling the two here, through the very
+        // path the settings row uses, is what keeps the row and the pixels
+        // from disagreeing before the page has restored anything. Content
+        // without the default keeps the language it did load, and the row
+        // follows it.
+        {
+            let mut chrome = game.chrome.borrow_mut();
+            let tags = chrome.pack.languages().tags();
+            chrome.flow.set_languages(tags);
+            let seeded = chrome.pack.locale_tag().to_owned();
+            chrome.flow.set_locale(&seeded);
+        }
+        if let Some(default) = game.content.languages().default_language() {
+            let _ = game.set_locale(default.tag.clone());
+        }
         Ok(game)
     }
 
@@ -481,23 +514,27 @@ impl ModernGame {
             .unwrap_or_default()
     }
 
-    /// Every language the bundle carries a pack for, as
-    /// `[{"tag","code","source_archive","reviewed"},…]` in the order the
-    /// settings row cycles them.
+    /// Every language the content offers, as
+    /// `[{"tag","code","source_archive","recovered","reviewed"},…]` in the
+    /// order the settings row cycles them.
     ///
-    /// `reviewed` is carried because being offered and being reviewed are
-    /// separate facts: Belarusian, Polish and Ukrainian are offered to the
-    /// player and are still unreviewed machine translations.
+    /// Provenance is carried because offered, recovered and reviewed are
+    /// three separate facts: a translated language is offered to the player
+    /// while still being an unreviewed machine translation, and the page has
+    /// no business inferring that from a tag.
     pub fn locales_json(&self) -> String {
-        let entries: Vec<String> = stalker_content::FONT_LOCALES
+        let entries: Vec<String> = self
+            .content
+            .languages()
             .iter()
-            .map(|locale| {
+            .map(|language| {
                 format!(
-                    r#"{{"tag":"{}","code":"{}","source_archive":"{}","reviewed":{}}}"#,
-                    locale.tag,
-                    locale.code,
-                    locale.source_archive,
-                    locale.reviewed()
+                    r#"{{"tag":"{}","code":"{}","source_archive":"{}","recovered":{},"reviewed":{}}}"#,
+                    language.tag,
+                    language.code,
+                    language.source_archive(),
+                    language.is_recovered(),
+                    language.reviewed()
                 )
             })
             .collect();
@@ -505,12 +542,16 @@ impl ModernGame {
     }
 
     /// The language a fresh profile opens in, for a page that has no
-    /// persisted record to restore.
+    /// persisted record to restore. The content tree names it.
     pub fn default_locale(&self) -> String {
-        stalker_content::DEFAULT_LOCALE.to_owned()
+        self.content
+            .languages()
+            .default_language()
+            .map(|language| language.tag.clone())
+            .unwrap_or_default()
     }
 
-    /// The recovered language currently drawn.
+    /// The language currently drawn.
     pub fn locale(&self) -> String {
         self.chrome.borrow().flow.locale().to_owned()
     }
@@ -528,7 +569,7 @@ impl ModernGame {
         let outcome = pack
             .set_locale_from_content(&self.content, &tag)
             .map_err(|error| JsValue::from_str(&error.to_string()));
-        flow.set_locale(pack.locale().tag);
+        flow.set_locale(pack.locale_tag());
         chrome.overlay_dirty = true;
         outcome
     }
@@ -639,14 +680,15 @@ impl ModernGame {
                 // archive.
                 ChromeAction::SelectLocale { tag } => {
                     let ChromeContext { pack, flow, .. } = &mut *chrome;
-                    if let Err(error) = pack.set_locale_from_content(&self.content, tag) {
+                    if let Err(error) = pack.set_locale_from_content(&self.content, &tag) {
                         web_sys::console::error_1(&JsValue::from_str(&format!(
                             "language change failed: {error}"
                         )));
                     }
                     // The row follows the pack either way: a refused load
                     // leaves it where the pixels actually are.
-                    flow.set_locale(pack.locale().tag);
+                    let seeded = pack.locale_tag().to_owned();
+                    flow.set_locale(&seeded);
                     chrome.overlay_dirty = true;
                 }
                 ChromeAction::DiscardSave => page_action = "discard_save".to_owned(),

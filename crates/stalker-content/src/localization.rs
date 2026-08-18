@@ -316,10 +316,10 @@ impl LocalizationSet {
     ///
     /// This reports review state and nothing else. It is deliberately not the
     /// list the settings row offers: the player asked for the draft machine
-    /// translations to be selectable, so `stalker_content::FONT_LOCALES` is
-    /// what the row cycles and `FontLocale::reviewed` is what carries this
-    /// distinction to a caller that needs it. Keeping the two apart is the
-    /// point — "offered" must never quietly come to mean "reviewed".
+    /// translations to be selectable, so the content tree is what the row
+    /// cycles and `Language::reviewed` is what carries this distinction to a
+    /// caller that needs it. Keeping the two apart is the point — "offered"
+    /// must never quietly come to mean "reviewed".
     pub fn reviewed_locales<'a>(
         &'a self,
         registry: &'a LocalizationRegistry,
@@ -645,7 +645,7 @@ mod tests {
 
     #[test]
     fn draft_catalog_may_be_incomplete_but_reports_it() {
-        let draft = LocaleCatalog::parse_ftl("pl", CatalogState::Draft, "").unwrap();
+        let draft = LocaleCatalog::parse_ftl("xh", CatalogState::Draft, "").unwrap();
         let report = draft.verify_release(&registry()).unwrap();
         assert_eq!(report.missing.len(), 1);
     }
@@ -674,7 +674,7 @@ mod tests {
             )
             .unwrap();
         catalogs
-            .insert(LocaleCatalog::parse_ftl("pl", CatalogState::Draft, "").unwrap())
+            .insert(LocaleCatalog::parse_ftl("xh", CatalogState::Draft, "").unwrap())
             .unwrap();
         assert_eq!(
             catalogs.reviewed_locales(&registry()).collect::<Vec<_>>(),

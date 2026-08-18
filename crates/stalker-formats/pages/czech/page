@@ -1,0 +1,126 @@
+# The recovered reading of the Czech atlas.
+#
+# Read off the atlas bitmaps of `nokia-n70_cz.jar` and confirmed by decoding
+# that build's whole 395-slot table into fluent Czech. Unlike the Russian
+# table this is not the basic page plus an appendix: the accented letters sit
+# in alphabetical position (`A A B C C ...`), so every cell from 10 onwards
+# reads differently from the Russian and English atlases. Only the digits and
+# the trailing punctuation coincide. The atlas ships one further cell, 108,
+# which no text slot of any Czech build references.
+#
+# One `<cell>\t<character>` per line. A cell's first line is its primary
+# reading, which is what a decode reports for it; later lines for the same
+# cell are further readings, which spell but never come back out of a decode.
+# The primary run is contiguous from cell 0 and is the number of cells the
+# atlas is read as having. Space and newline are text-table sentinels rather
+# than cells and appear nowhere here.
+0	o
+1	1
+2	2
+3	3
+4	4
+5	s
+6	6
+7	7
+8	8
+9	9
+10	A
+11	Á
+12	B
+13	C
+14	Č
+15	D
+16	Ď
+17	E
+18	É
+19	Ě
+20	F
+21	G
+22	H
+23	I
+24	Í
+25	J
+26	K
+27	L
+28	M
+29	N
+30	Ň
+31	O
+32	Ó
+33	P
+34	Q
+35	R
+36	Ř
+37	S
+38	Š
+39	T
+40	Ť
+41	U
+42	Ú
+43	Ů
+44	V
+45	W
+46	X
+47	Y
+48	Ý
+49	Z
+50	Ž
+51	a
+52	á
+53	b
+54	c
+55	č
+56	d
+57	ď
+58	e
+59	é
+60	ě
+61	f
+62	g
+63	h
+64	i
+65	í
+66	j
+67	k
+68	l
+69	m
+70	n
+71	ň
+72	ó
+73	p
+74	q
+75	r
+76	ř
+77	š
+78	t
+79	ť
+80	u
+81	ú
+82	ů
+83	v
+84	w
+85	x
+86	y
+87	ý
+88	z
+89	ž
+90	=
+91	:
+92	.
+93	,
+94	!
+95	?
+96	+
+97	-
+98	#
+99	/
+100	\
+101	'
+102	"
+103	(
+104	)
+105	$
+106	&
+107	%
+0	0
+5	5

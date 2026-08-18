@@ -1,0 +1,503 @@
+//! Corpus evidence for the play packaging profile.
+//!
+//! The profile's rule is that the tree carries exactly the members the engine
+//! reads to run the game. That is two claims and both need proving: nothing
+//! the engine needs is missing (or the site ships a page that cannot start),
+//! and nothing else is present (or the site ships the research corpus and the
+//! 2007 program under a different name).
+//!
+//! The second thing proved here is that the languages are content. The tree
+//! the exporter reads decides what the game offers; nothing in this file names
+//! a language, and the last two gates add one and take one away to show that
+//! the offer follows the directory rather than a list in Rust.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use stalker_content::{AuthoredLanguages, CodePages};
+use stalker_play_export::{build_tree, build_tree_from, is_runtime_member, PlayTree};
+
+fn authored() -> AuthoredLanguages {
+    AuthoredLanguages::shipped().expect("the authored language tree reads")
+}
+
+fn originals() -> Option<PathBuf> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals");
+    let archive = stalker_play_export::baseline_archive(authored().set())
+        .expect("the tree names a baseline")
+        .to_owned();
+    path.join(archive).is_file().then_some(path)
+}
+
+/// The tree runs the game: the browser's own import path, the presentation
+/// pack, and a real campaign built on the level the recovered new-game flow
+/// opens.
+#[test]
+fn the_tree_boots_a_campaign_in_l0s0() {
+    let Some(originals) = originals() else {
+        return; // original archives are intentionally not distributed
+    };
+    let built = build_tree(&originals).expect("the tree builds");
+    let content = std::sync::Arc::new(
+        stalker_content::ContentDatabase::import_members(built.members.clone())
+            .expect("the tree imports"),
+    );
+    assert_eq!(
+        content.level_ids().count(),
+        17,
+        "every recovered level ships"
+    );
+    stalker_present::pack::ChromePack::from_content(&content).expect("the chrome pack loads");
+
+    let level = stalker_engine::locations::new_game_level();
+    assert_eq!(
+        level.as_str(),
+        "levels/l0",
+        "l0s0 is where a campaign opens"
+    );
+    assert_eq!(built.manifest.new_game_level, level.as_str());
+    let mut session = stalker_engine::GameSession::new(
+        std::sync::Arc::clone(&content),
+        stalker_engine::GameConfig::default(),
+    )
+    .expect("the session starts");
+    session.load_level(&level).expect("l0 loads from the tree");
+    let snapshot = session.snapshot();
+    assert!(
+        snapshot.gameplay.is_some(),
+        "a fresh campaign has a live world"
+    );
+}
+
+/// Nothing is packed. Every member is a file the page can fetch on its own,
+/// and the manifest is the listing that tells it what is there.
+///
+/// This is the whole point of the profile's shape: the game is not shipped as
+/// a renamed archive that something has to unpack in memory before the first
+/// frame.
+#[test]
+fn the_tree_is_loose_files_and_a_listing() {
+    let Some(originals) = originals() else {
+        return;
+    };
+    let built = build_tree(&originals).expect("the tree builds");
+    assert_eq!(built.manifest.members.len(), built.members.len());
+    for member in &built.manifest.members {
+        let bytes = built
+            .members
+            .get(&member.path)
+            .unwrap_or_else(|| panic!("the listing names {} and the tree has it", member.path));
+        assert_eq!(bytes.len(), member.bytes, "{} size", member.path);
+        assert_eq!(
+            stalker_play_export::digest(bytes),
+            member.sha256,
+            "{} digest",
+            member.path
+        );
+        assert!(
+            !member.path.starts_with('/') && !member.path.contains(".."),
+            "{} is not a safe relative path",
+            member.path
+        );
+    }
+    for name in built.members.keys() {
+        assert!(
+            !name.ends_with(".zip") && !name.ends_with(".jar"),
+            "{name} is an archive, and the tree is meant to be unpacked"
+        );
+    }
+    // The fingerprint the listing carries is the engine's own, so a page that
+    // checked it would be checking the same thing the engine does.
+    let content = stalker_content::ContentDatabase::import_members(built.members.clone())
+        .expect("the tree imports");
+    assert_eq!(
+        content.fingerprint().to_string(),
+        built.manifest.content_sha256
+    );
+}
+
+/// The tree is game data. The 2007 Java program and the MIDlet manifest stay
+/// in the research corpus, and that is most of what the profile drops.
+#[test]
+fn the_tree_leaves_the_original_program_behind() {
+    let Some(originals) = originals() else {
+        return;
+    };
+    let built = build_tree(&originals).expect("the tree builds");
+    assert!(
+        !built
+            .members
+            .keys()
+            .any(|name| name.ends_with(".class") || name.to_uppercase().starts_with("META-INF/")),
+        "the tree must not ship the original program"
+    );
+    assert!(
+        built
+            .dropped
+            .iter()
+            .filter(|name| name.ends_with(".class"))
+            .count()
+            >= 30,
+        "the baseline archive's classes must be among the dropped members: {:?}",
+        built.dropped
+    );
+    // Every dropped member is one the allowlist refuses, not an accident.
+    for name in &built.dropped {
+        assert!(
+            !is_runtime_member(name),
+            "{name} was dropped but is allowed"
+        );
+    }
+    // And every member that shipped is one the allowlist admits, or one the
+    // language tree accounts for: a language's pack, a language's manifest, or
+    // a reading table those manifests resolve against.
+    let authored = authored();
+    let mut expected: Vec<String> = Vec::new();
+    for language in authored.set().iter() {
+        expected.push(language.pack.clone());
+        expected.push(language.manifest_member());
+    }
+    for (name, _) in authored.pages().iter() {
+        expected.push(CodePages::member(name));
+    }
+    for name in built.members.keys() {
+        assert!(
+            is_runtime_member(name) || expected.contains(name),
+            "{name} shipped but is neither a runtime member nor part of the language tree"
+        );
+    }
+    for name in &expected {
+        assert!(built.members.contains_key(name), "{name} did not ship");
+    }
+}
+
+/// A recovered language rides along as its build's `d` pack, byte-exact.
+///
+/// "Recovered" is a fact in the manifest rather than a property of a tag, so
+/// this walks the tree and holds every language that claims it.
+#[test]
+fn the_tree_carries_every_recovered_language_verbatim() {
+    let Some(originals) = originals() else {
+        return;
+    };
+    let built = build_tree(&originals).expect("the tree builds");
+    let mut checked = 0;
+    for language in &built.manifest.languages {
+        if language.generated {
+            continue;
+        }
+        let bytes = built
+            .members
+            .get(&language.pack)
+            .unwrap_or_else(|| panic!("the tree carries {}", language.pack));
+        assert_eq!(bytes.len(), language.bytes, "{} size", language.tag);
+        assert_eq!(
+            stalker_play_export::digest(bytes),
+            language.sha256,
+            "{} digest",
+            language.tag
+        );
+        // The pack the source archive actually ships, unaltered.
+        let source = std::fs::read(originals.join(&language.source_archive)).unwrap();
+        let mut source_zip = zip::ZipArchive::new(std::io::Cursor::new(source)).unwrap();
+        let mut original = Vec::new();
+        std::io::Read::read_to_end(&mut source_zip.by_name("d").unwrap(), &mut original).unwrap();
+        assert_eq!(
+            bytes, &original,
+            "{} must ship its build's `d` verbatim",
+            language.tag
+        );
+        assert!(
+            language.reviewed,
+            "{}: the original build's own words are reviewed by provenance",
+            language.tag
+        );
+        checked += 1;
+    }
+    assert!(checked > 0, "the tree carries no recovered language");
+}
+
+/// A translated language rides along as a generated font resource, and every
+/// one of them loads out of the finished tree.
+///
+/// No recovered atlas has a cell for the letters a translation needs, so the
+/// pack is cut at build time rather than copied. What this holds is the part a
+/// member list cannot see: the bytes that shipped are the bytes the cutter
+/// produced, they parse, and `ChromePack` loads them through the same path a
+/// recovered pack goes through.
+#[test]
+fn the_tree_carries_a_generated_font_for_every_translated_language() {
+    let Some(originals) = originals() else {
+        return;
+    };
+    let built = build_tree(&originals).expect("the tree builds");
+    let content = stalker_content::ContentDatabase::import_members(built.members.clone())
+        .expect("the tree imports");
+    let mut chrome =
+        stalker_present::pack::ChromePack::from_content(&content).expect("the chrome pack loads");
+    let mut checked = 0;
+    for language in &built.manifest.languages {
+        if !language.generated {
+            continue;
+        }
+        let bytes = built
+            .members
+            .get(&language.pack)
+            .unwrap_or_else(|| panic!("the tree carries {}", language.pack));
+        assert_eq!(bytes.len(), language.bytes, "{} size", language.tag);
+        assert_eq!(
+            stalker_play_export::digest(bytes),
+            language.sha256,
+            "{} digest",
+            language.tag
+        );
+        // A generated face is new artwork over recovered pixels, so both
+        // counts have to be real: cells that draw something, and among them
+        // the letters no recovered atlas has.
+        let glyphs = language.glyphs.expect("a cut face reports its cells");
+        let new_artwork = language
+            .new_artwork
+            .expect("a cut face reports its artwork");
+        assert!(glyphs > 78, "{} has only {glyphs} cells", language.tag);
+        assert!(
+            new_artwork > 0 && new_artwork < glyphs,
+            "{}: {new_artwork} of {glyphs} cells are new artwork",
+            language.tag
+        );
+        chrome
+            .set_locale_from_content(&content, &language.tag)
+            .unwrap_or_else(|error| panic!("{} does not load: {error}", language.tag));
+        assert_eq!(chrome.locale_tag(), language.tag);
+        assert_eq!(
+            chrome.data.text.entry_count(),
+            stalker_content::N70_TEXT_SLOT_COUNT
+        );
+        checked += 1;
+    }
+    assert!(checked > 0, "the tree carries no translated language");
+}
+
+/// The payload stays honest about its size.
+///
+/// A ceiling rather than a golden number: the point is that the profile does
+/// not quietly grow into a second copy of the research corpus. The tree is
+/// loose files, so this measures the members rather than a container.
+#[test]
+fn the_tree_stays_within_its_size_budget() {
+    /// Three quarters of a megabyte of loose, uncompressed members. The
+    /// baseline archive is 345,588 bytes *compressed* and carries one
+    /// language; this carries six and the whole engine's content unpacked.
+    const CEILING: u64 = 768 * 1024;
+
+    let Some(originals) = originals() else {
+        return;
+    };
+    let built = build_tree(&originals).expect("the tree builds");
+    assert!(
+        built.manifest.content_bytes < CEILING,
+        "the play tree is {} bytes, over the {CEILING}-byte budget. If a new \
+         language pushes it over, the honest fix is to drop what the engine \
+         does not read - not to raise this bound",
+        built.manifest.content_bytes
+    );
+}
+
+/// The build is reproducible: two runs produce the same members.
+#[test]
+fn the_tree_is_reproducible() {
+    let Some(originals) = originals() else {
+        return;
+    };
+    let first = build_tree(&originals).expect("the tree builds");
+    let second = build_tree(&originals).expect("the tree builds");
+    assert_eq!(first.members, second.members);
+    assert_eq!(
+        first.manifest.content_sha256,
+        second.manifest.content_sha256
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The languages are content
+// ---------------------------------------------------------------------------
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("the destination is creatable");
+    for entry in std::fs::read_dir(from).expect("the source is readable") {
+        let entry = entry.expect("a readable entry");
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).expect("the file copies");
+        }
+    }
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("stalker-play-languages-{name}"));
+    let _ = std::fs::remove_dir_all(&root);
+    copy_tree(&stalker_content::authored_languages_dir(), &root);
+    root
+}
+
+/// Every language the tree offers, loaded out of the finished members through
+/// the very path the settings row uses.
+fn offered(built: &PlayTree) -> Vec<String> {
+    let content = stalker_content::ContentDatabase::import_members(built.members.clone())
+        .expect("the tree imports");
+    let mut chrome =
+        stalker_present::pack::ChromePack::from_content(&content).expect("the chrome pack loads");
+    let tags = content.languages().tags();
+    for tag in &tags {
+        chrome
+            .set_locale_from_content(&content, tag)
+            .unwrap_or_else(|error| panic!("{tag} does not load: {error}"));
+        assert_eq!(chrome.locale_tag(), tag);
+    }
+    tags
+}
+
+/// A language added to the authored tree reaches the player, with no code
+/// change anywhere.
+///
+/// The fixture is a second reading of a build the tree already carries rather
+/// than a real translation: inventing words would prove nothing this gate is
+/// about. What it proves is that the same binary, over a tree with one more
+/// directory in it, ships one more language, the engine discovers it, and the
+/// selector loads it.
+#[test]
+fn a_language_added_to_the_tree_reaches_the_player() {
+    let Some(originals) = originals() else {
+        return;
+    };
+    let pages = CodePages::recovered().expect("the reading tables read");
+    let root = scratch("added");
+    let before = AuthoredLanguages::read(&root, &pages).expect("the tree reads");
+    let donor = before
+        .set()
+        .iter()
+        .find(|language| language.is_recovered())
+        .expect("the tree has a recovered language to point at")
+        .clone();
+
+    let built = build_tree_from(&originals, &before).expect("the tree builds");
+    let was = offered(&built);
+    assert!(!was.contains(&"zz".to_owned()));
+
+    std::fs::create_dir_all(root.join("zz")).expect("the directory is creatable");
+    std::fs::write(
+        root.join("zz").join("language.toml"),
+        format!(
+            "code = \"zz\"\norder = 99\n\n[text]\nsource = \"recovered\"\narchive = \
+             \"{}\"\n\n[font]\narchive = \"{}\"\npage = \"{}\"\n",
+            donor.text_archive().expect("a recovered build"),
+            donor.font.archive,
+            donor.font.page_name,
+        ),
+    )
+    .expect("the manifest writes");
+
+    let after = AuthoredLanguages::read(&root, &pages).expect("the tree reads");
+    let rebuilt = build_tree_from(&originals, &after).expect("the tree builds");
+    let now = offered(&rebuilt);
+    assert_eq!(now.len(), was.len() + 1);
+    assert!(
+        now.contains(&"zz".to_owned()),
+        "the added language is offered"
+    );
+    assert!(rebuilt.members.contains_key("languages/zz/d"));
+    assert!(rebuilt.members.contains_key("languages/zz/language.toml"));
+    // It carries the donor build's own pack, so it draws real text rather
+    // than an empty face.
+    assert_eq!(
+        rebuilt.members.get("languages/zz/d"),
+        rebuilt.members.get(&donor.pack),
+        "the fixture reads the same build's pack"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A language taken out of the authored tree stops being offered, and nothing
+/// panics on the way.
+#[test]
+fn a_language_removed_from_the_tree_stops_reaching_the_player() {
+    let Some(originals) = originals() else {
+        return;
+    };
+    let pages = CodePages::recovered().expect("the reading tables read");
+    let root = scratch("removed");
+    let before = AuthoredLanguages::read(&root, &pages).expect("the tree reads");
+    let victim = before
+        .set()
+        .iter()
+        .find(|language| !language.baseline && !language.default)
+        .expect("the tree has an ordinary language in it")
+        .clone();
+    let built = build_tree_from(&originals, &before).expect("the tree builds");
+    assert!(offered(&built).contains(&victim.tag));
+
+    std::fs::remove_dir_all(root.join(&victim.tag)).expect("the directory goes");
+    let after = AuthoredLanguages::read(&root, &pages).expect("the tree still reads");
+    let rebuilt = build_tree_from(&originals, &after).expect("the tree still builds");
+    let now = offered(&rebuilt);
+    assert!(
+        !now.contains(&victim.tag),
+        "{} is still offered after its directory went",
+        victim.tag
+    );
+    assert!(!rebuilt.members.contains_key(&victim.manifest_member()));
+    if victim.pack != "d" {
+        assert!(!rebuilt.members.contains_key(&victim.pack));
+    }
+    // Asking for it is refused rather than fatal.
+    let content = stalker_content::ContentDatabase::import_members(rebuilt.members.clone())
+        .expect("the tree imports");
+    let mut chrome =
+        stalker_present::pack::ChromePack::from_content(&content).expect("the chrome pack loads");
+    let error = chrome
+        .set_locale_from_content(&content, &victim.tag)
+        .expect_err("a language the tree does not hold cannot be loaded");
+    assert!(error.to_string().contains(&victim.tag), "{error}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The tree, written to disk, is the tree in memory.
+#[test]
+fn the_written_tree_is_the_built_tree() {
+    let Some(originals) = originals() else {
+        return;
+    };
+    let built = build_tree(&originals).expect("the tree builds");
+    let output = std::env::temp_dir().join("stalker-play-written");
+    let _ = std::fs::remove_dir_all(&output);
+    stalker_play_export::write_tree(&built, &output).expect("the tree writes");
+
+    let mut read = BTreeMap::new();
+    let root = output.join(stalker_play_export::CONTENT_DIR);
+    let mut stack = vec![root.clone()];
+    while let Some(directory) = stack.pop() {
+        for entry in std::fs::read_dir(&directory).expect("readable") {
+            let entry = entry.expect("a readable entry");
+            if entry.path().is_dir() {
+                stack.push(entry.path());
+                continue;
+            }
+            let name = entry
+                .path()
+                .strip_prefix(&root)
+                .expect("inside the tree")
+                .to_string_lossy()
+                .into_owned();
+            read.insert(name, std::fs::read(entry.path()).expect("readable"));
+        }
+    }
+    assert_eq!(read, built.members);
+    // And it imports off the disk exactly as it does in memory.
+    let content = stalker_content::ContentDatabase::import_members(read).expect("the tree imports");
+    assert_eq!(
+        content.fingerprint().to_string(),
+        built.manifest.content_sha256
+    );
+    let _ = std::fs::remove_dir_all(&output);
+}

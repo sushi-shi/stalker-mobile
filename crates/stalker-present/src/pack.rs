@@ -58,9 +58,16 @@ pub struct ChromePack {
     pub muzzle_flash: ChromeImage,
     /// `antirad.png`.
     pub radiation_icon: ChromeImage,
+    /// Every language this content offers, discovered from its own tree.
+    /// The settings row cycles this and nothing else.
+    languages: stalker_content::LanguageSet,
     /// The language currently loaded into [`Self::data`]`.text` and
     /// [`Self::fonts`].
-    locale: &'static stalker_content::FontLocale,
+    ///
+    /// `None` when the content carries no language tree at all, which is what
+    /// a raw research archive is: one language, and no way for it to say
+    /// which. The row is then not drawn, exactly as the original had none.
+    language: Option<stalker_content::Language>,
 }
 
 fn decode(name: &str, bytes: &[u8]) -> Result<ChromeImage, ChromeError> {
@@ -88,8 +95,12 @@ fn font_faces(data: &DataPack) -> Result<Vec<FontFace>, ChromeError> {
 
 impl ChromePack {
     /// Loads and decodes the presentation assets through `asset`, which
-    /// resolves an exact archive member name to its bytes.
-    pub fn load(asset: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Self, ChromeError> {
+    /// resolves an exact archive member name to its bytes. `languages` is the
+    /// set the content's own tree declares.
+    pub fn load(
+        asset: &dyn Fn(&str) -> Option<Vec<u8>>,
+        languages: stalker_content::LanguageSet,
+    ) -> Result<Self, ChromeError> {
         let required = |name: &str| {
             asset(name).ok_or_else(|| ChromeError(format!("archive member {name} is absent")))
         };
@@ -138,20 +149,37 @@ impl ChromePack {
             damage_overlay: decode("dmgL.png", &required("dmgL.png")?)?,
             muzzle_flash: decode("wm.png", &required("wm.png")?)?,
             radiation_icon: decode("antirad.png", &required("antirad.png")?)?,
-            // The pack the archive ships under `d` is the build's own
-            // language, which for the play bundle is the Russian baseline.
-            locale: stalker_content::font_locale("ru").expect("ru is a shipped language"),
+            // The pack just loaded is the archive's own `d`, so the language
+            // showing is whichever one the tree says ships under that name.
+            // Nothing here picks a language; the tree does.
+            language: languages.by_pack("d").cloned(),
+            languages,
         })
     }
 
-    /// Loads from an imported content database (the shared archive owner).
+    /// Loads from an imported content database (the shared archive owner),
+    /// over the language tree that content carries.
     pub fn from_content(content: &stalker_content::ContentDatabase) -> Result<Self, ChromeError> {
-        Self::load(&|name| content.asset(name).map(|asset| asset.bytes().to_vec()))
+        Self::load(
+            &|name| content.asset(name).map(|asset| asset.bytes().to_vec()),
+            content.languages().clone(),
+        )
     }
 
-    /// The language currently drawn.
-    pub fn locale(&self) -> &'static stalker_content::FontLocale {
-        self.locale
+    /// Every language this content offers.
+    pub fn languages(&self) -> &stalker_content::LanguageSet {
+        &self.languages
+    }
+
+    /// The language currently drawn, or `None` when the content declares no
+    /// language tree.
+    pub fn language(&self) -> Option<&stalker_content::Language> {
+        self.language.as_ref()
+    }
+
+    /// The tag of the language currently drawn, empty when there is none.
+    pub fn locale_tag(&self) -> &str {
+        self.language.as_ref().map_or("", |language| &language.tag)
     }
 
     /// Loads another language's text table and font faces.
@@ -174,16 +202,18 @@ impl ChromePack {
         tag: &str,
         asset: &dyn Fn(&str) -> Option<Vec<u8>>,
     ) -> Result<(), ChromeError> {
-        let locale = stalker_content::font_locale(tag)
-            .ok_or_else(|| ChromeError(format!("{tag} is not a shipped language")))?;
-        let bytes = asset(locale.data_pack).ok_or_else(|| {
+        let language =
+            self.languages.get(tag).cloned().ok_or_else(|| {
+                ChromeError(format!("{tag} is not a language this content offers"))
+            })?;
+        let bytes = asset(&language.pack).ok_or_else(|| {
             ChromeError(format!(
-                "archive member {} is absent; the play bundle carries every language's pack",
-                locale.data_pack
+                "member {} is absent; every language the tree declares must carry its pack",
+                language.pack
             ))
         })?;
         let pack = data_pack::parse(&bytes)
-            .map_err(|error| ChromeError(format!("data pack {}: {error}", locale.data_pack)))?;
+            .map_err(|error| ChromeError(format!("data pack {}: {error}", language.pack)))?;
         if pack.text.entry_count() != self.data.text.entry_count() {
             return Err(ChromeError(format!(
                 "{tag} has {} text slots, not the {} this build draws",
@@ -198,11 +228,11 @@ impl ChromePack {
         self.fonts = font_faces(&pack)?;
         self.data.fonts = pack.fonts;
         self.data.text = pack.text;
-        self.locale = locale;
+        self.language = Some(language);
         Ok(())
     }
 
-    /// Loads another recovered language from an imported content database.
+    /// Loads another language from an imported content database.
     pub fn set_locale_from_content(
         &mut self,
         content: &stalker_content::ContentDatabase,
@@ -221,7 +251,14 @@ impl ChromePack {
     /// character the loaded atlas cannot draw gets that character back, not a
     /// stripped-down lookalike.
     pub fn encode(&self, text: &str) -> Result<Vec<i8>, char> {
-        self.locale
+        let Some(language) = &self.language else {
+            // No tree, no reading table, nothing this pack can promise about
+            // the cells it would be addressing. It refuses rather than
+            // guessing, and the caller draws nothing.
+            return Err(text.chars().next().unwrap_or('\0'));
+        };
+        language
+            .font
             .page
             .encode(text)
             .map(|glyphs| glyphs.into_iter().map(|glyph| glyph as i8).collect())

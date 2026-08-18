@@ -1,8 +1,8 @@
-//! CLI over [`stalker_play_export::build_bundle`].
+//! CLI over [`stalker_play_export::build_tree`].
 
 use std::path::PathBuf;
 
-use stalker_play_export::{build_bundle, digest, Result, BUNDLE_FILE};
+use stalker_play_export::{build_tree, write_tree, Result};
 
 fn usage() -> String {
     "usage: stalker-play-export --originals <directory> --output <directory>".to_owned()
@@ -32,20 +32,20 @@ fn run() -> Result<()> {
     let originals = originals.ok_or_else(usage)?;
     let output = output.ok_or_else(usage)?;
 
-    let mut built = build_bundle(&originals)?;
-    built.manifest.bundle_bytes = built.bytes.len() as u64;
-    built.manifest.bundle_sha256 = digest(&built.bytes);
-
-    std::fs::create_dir_all(&output)?;
-    std::fs::write(output.join(BUNDLE_FILE), &built.bytes)?;
-    let mut json = serde_json::to_string_pretty(&built.manifest)?;
-    json.push('\n');
-    std::fs::write(output.join("manifest.json"), json)?;
+    let tree = build_tree(&originals)?;
+    write_tree(&tree, &output)?;
     println!(
-        "play bundle: {} members, {} bytes ({} archive members left behind)",
-        built.manifest.members,
-        built.bytes.len(),
-        built.dropped.len()
+        "play tree: {} members, {} bytes, {} languages ({}) ({} archive members left behind)",
+        tree.manifest.members.len(),
+        tree.manifest.content_bytes,
+        tree.manifest.languages.len(),
+        tree.manifest
+            .languages
+            .iter()
+            .map(|language| language.tag.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+        tree.dropped.len()
     );
     Ok(())
 }

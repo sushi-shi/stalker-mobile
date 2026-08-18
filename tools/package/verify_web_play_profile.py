@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Verify a built site tree is a deployable safe-profile play bundle.
+"""Verify a built site tree is a deployable safe-profile play tree.
 
 Three packaging profiles meet in a built site tree and each has its own rule:
 
   * `full` is the local research export - source blobs, derived museum media,
     placement manifests. None of it may appear here.
   * `safe` is the deployable encyclopedia: metadata and provenance only.
-  * `play` is the game the visitor actually runs. It carries exactly the
-    archive members the engine reads (`apps/stalker-play-export` owns that
-    allowlist) and nothing else - no original archive, no research artifact,
-    and none of the 2007 Java program.
+  * `play` is the game the visitor actually runs. It is an unpacked tree of
+    exactly the members the engine reads (`apps/stalker-play-export` owns that
+    allowlist) and nothing else - no archive, no research artifact, and none
+    of the 2007 Java program.
 
 So this checks two things at once: that the research corpus is absent, and
 that the playable content *is* present, because a site that ships the page
@@ -24,7 +24,6 @@ import hashlib
 import json
 import pathlib
 import sys
-import zipfile
 
 
 def fail(message: str) -> None:
@@ -52,69 +51,97 @@ def main() -> None:
     if not wasm:
         fail("no WASM engine bundle under wasm/")
 
-    # The play content itself. Without it the page cannot start a game.
+    # The play content itself. Without it the page cannot start a game. It is
+    # an unpacked tree of loose files rather than an archive, so this walks the
+    # listing beside it and checks the files it names.
     manifest_path = dist / "play" / "manifest.json"
     if not manifest_path.is_file():
-        fail(f"the play bundle manifest is missing ({manifest_path})")
+        fail(f"the play content manifest is missing ({manifest_path})")
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as error:
         fail(f"{manifest_path} is not valid JSON: {error}")
-    bundle = manifest_path.parent / manifest.get("bundle", "")
-    if not bundle.is_file():
-        fail(f"the play bundle is missing ({bundle})")
-    if bundle.stat().st_size != manifest.get("bundle_bytes"):
-        fail(
-            f"{bundle} is {bundle.stat().st_size} bytes, "
-            f"manifest says {manifest.get('bundle_bytes')}"
-        )
-    digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
-    if digest != manifest.get("bundle_sha256"):
-        fail(f"{bundle} hashes to {digest}, manifest says {manifest.get('bundle_sha256')}")
-    locales = [entry.get("tag") for entry in manifest.get("locales", [])]
-    if sorted(locales) != ["cz", "en", "ru"]:
-        fail(f"the play bundle must carry the three recovered languages, not {locales}")
-    # The bundle is game data, not the original program: no Java classes and
-    # no MIDlet manifest may ride along inside it.
-    with zipfile.ZipFile(bundle) as archive:
-        members = archive.namelist()
-        # The languages the original never shipped ride along as generated
-        # font resources, built from `_originals` at export time. They are the
-        # one part of the bundle with no recovered counterpart to compare
-        # against, so check that what the manifest claims is what shipped.
-        fonts = manifest.get("fonts", [])
-        if sorted(entry.get("tag") for entry in fonts) != ["be", "pl", "uk"]:
+    root = manifest_path.parent / manifest.get("content", "")
+    if not root.is_dir():
+        fail(f"the play content directory is missing ({root})")
+    entries = manifest.get("members", [])
+    if not entries:
+        fail("the play manifest lists no members")
+    members = [entry.get("path", "") for entry in entries]
+    for entry in entries:
+        member = root / entry.get("path", "")
+        if not member.is_file():
+            fail(f"the manifest names {entry.get('path')} but no such file shipped")
+        payload = member.read_bytes()
+        if len(payload) != entry.get("bytes"):
             fail(
-                "the play bundle must carry a generated font for each language "
-                f"the original lacked, not {[entry.get('tag') for entry in fonts]}"
+                f"{member} is {len(payload)} bytes, "
+                f"manifest says {entry.get('bytes')}"
             )
-        for entry in fonts:
-            member = entry.get("data_pack", "")
-            if member not in members:
-                fail(f"the manifest names {member} but the bundle has no such member")
-            payload = archive.read(member)
-            if len(payload) != entry.get("bytes"):
-                fail(
-                    f"{member} is {len(payload)} bytes, "
-                    f"manifest says {entry.get('bytes')}"
-                )
-            font_digest = hashlib.sha256(payload).hexdigest()
-            if font_digest != entry.get("sha256"):
-                fail(f"{member} hashes to {font_digest}, manifest says {entry.get('sha256')}")
-            if not 0 < entry.get("new_artwork", 0) < entry.get("glyphs", 0):
-                fail(
-                    f"{member} claims {entry.get('new_artwork')} new cells of "
-                    f"{entry.get('glyphs')}, which cannot be a cut face"
-                )
+        digest = hashlib.sha256(payload).hexdigest()
+        if digest != entry.get("sha256"):
+            fail(f"{member} hashes to {digest}, manifest says {entry.get('sha256')}")
+
+    # Every file under the tree is one the listing names. A stray file here is
+    # content shipped without provenance, which is the shape a research leak
+    # takes.
+    shipped = sorted(
+        str(path.relative_to(root)) for path in root.rglob("*") if path.is_file()
+    )
+    if shipped != sorted(members):
+        unlisted = sorted(set(shipped) - set(members))
+        fail(f"the play tree ships files the manifest does not name: {unlisted[:5]}")
+
+    # The languages are content, so this checks the shape of the record rather
+    # than which languages there are: every one names its provenance, the
+    # translated ones ship a cut face whose counts are real, and the tree has
+    # at least one of each kind.
+    languages = manifest.get("languages", [])
+    if len(languages) < 2:
+        fail(f"the play tree must offer more than one language, not {len(languages)}")
+    recovered = [entry for entry in languages if entry.get("text") == "recovered"]
+    translated = [entry for entry in languages if entry.get("text") == "translated"]
+    if not recovered:
+        fail("the play tree carries no recovered language")
+    for entry in languages:
+        tag = entry.get("tag", "")
+        for field in ("code", "pack", "page", "source_archive"):
+            if not entry.get(field):
+                fail(f"the {tag} language record has no {field}")
+        if entry.get("pack") not in members:
+            fail(f"the {tag} language names the pack {entry.get('pack')}, which did not ship")
+        if f"languages/{tag}/language.toml" not in members:
+            fail(f"the {tag} language shipped no manifest of its own")
+        if entry.get("text") == "recovered" and not entry.get("reviewed"):
+            fail(f"{tag} carries a build's own words and must be reviewed by provenance")
+    for entry in translated:
+        # A translated language has no recovered counterpart to compare
+        # against, so check that what the manifest claims is what a cut face
+        # can be.
+        if not 0 < entry.get("new_artwork", 0) < entry.get("glyphs", 0):
+            fail(
+                f"{entry.get('tag')} claims {entry.get('new_artwork')} new cells of "
+                f"{entry.get('glyphs')}, which cannot be a cut face"
+            )
+    for name in manifest.get("pages", []):
+        if f"pages/{name}/page" not in members:
+            fail(f"the manifest names the {name} reading table, which did not ship")
+
+    # The tree is game data, not the original program: no Java classes and no
+    # MIDlet manifest may ride along in it.
     program = [
         name
         for name in members
         if name.endswith(".class") or name.upper().startswith("META-INF/")
     ]
     if program:
-        fail(f"the play bundle must not ship the original program (found {program[0]})")
+        fail(f"the play tree must not ship the original program (found {program[0]})")
     if "d" not in members:
-        fail("the play bundle has no bootstrap data pack `d`")
+        fail("the play tree has no bootstrap data pack `d`")
+    packed = [name for name in members if name.endswith((".zip", ".jar"))]
+    if packed:
+        fail(f"the play tree must be unpacked (found {packed[0]})")
+
 
     for forbidden in ["generated/blobs", "generated/derived"]:
         path = dist / forbidden
@@ -136,12 +163,12 @@ def main() -> None:
     if placements:
         fail(f"safe output must not ship placement manifests (found {placements[0]})")
 
-    generated = sorted(entry.get("tag") for entry in manifest.get("fonts", []))
     print(
-        f"ok: {dist} is a safe-profile play bundle "
+        f"ok: {dist} is a safe-profile play tree "
         f"({len(wasm)} wasm module(s), {len(members)} content members, "
-        f"{bundle.stat().st_size} bytes, recovered languages "
-        f"{'/'.join(sorted(locales))}, generated faces {'/'.join(generated)})"
+        f"{manifest.get('content_bytes')} bytes, languages "
+        f"{'/'.join(entry.get('tag', '?') for entry in languages)}, of which "
+        f"{len(recovered)} recovered and {len(translated)} translated)"
     )
 
 

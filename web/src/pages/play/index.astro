@@ -136,11 +136,22 @@ const base = import.meta.env.BASE_URL;
     paused: boolean;
   } | null;
 
+  // The listing beside the unpacked content tree. There is no archive: the
+  // page fetches the members it is told about, one file each, and hands them
+  // to the engine as they are.
   type Manifest = {
-    bundle: string;
-    bundle_bytes: number;
+    content: string;
+    content_sha256: string;
+    content_bytes: number;
     new_game_level: string;
-    locales: Array<{ tag: string; source_archive: string }>;
+    members: Array<{ path: string; bytes: number; sha256: string }>;
+    languages: Array<{
+      tag: string;
+      code: string;
+      source_archive: string;
+      text: "recovered" | "translated";
+      reviewed: boolean;
+    }>;
   };
 
   const host = document.querySelector<HTMLElement>("[data-play]")!;
@@ -161,7 +172,7 @@ const base = import.meta.env.BASE_URL;
 
   const testHooks = new URL(window.location.href).searchParams.get("test") === "1";
   let wasm: any;
-  let bundleBytes: Uint8Array | null = null;
+  let members: Map<string, Uint8Array> | null = null;
   let game: any = null;
   let viewer: any = null;
   let lastSave: Uint8Array | null = null;
@@ -490,25 +501,43 @@ const base = import.meta.env.BASE_URL;
   const decodeArchiveImage = (name: string): Promise<ImageBitmap> =>
     createImageBitmap(new Blob([game.asset_bytes(name)], { type: "image/png" }));
 
-  /// Fetches the shipped play bundle once and starts the WASM engine.
+  /// Fetches the unpacked content tree once and starts the WASM engine.
+  ///
+  /// The manifest is the directory listing HTTP does not give us; everything
+  /// else is a plain file under it. Nothing is unpacked here, which is the
+  /// point: the game is not shipped as an archive under another name.
   const loadContent = async () => {
-    if (bundleBytes) return;
+    if (members) return;
     setStatus("Loading the recovered game…");
     wasm ??= await import(/* @vite-ignore */ host.dataset.wasm!);
     await wasm.default();
-    const manifestResponse = await fetch(host.dataset.manifest!);
+    const manifestUrl = new URL(host.dataset.manifest!, window.location.href);
+    const manifestResponse = await fetch(manifestUrl);
     if (!manifestResponse.ok) {
       throw new Error(
-        `the play bundle manifest is missing (${manifestResponse.status}); run \`pnpm data:play\``,
+        `the play content manifest is missing (${manifestResponse.status}); run \`pnpm data:play\``,
       );
     }
     const manifest = (await manifestResponse.json()) as Manifest;
-    const bundleUrl = new URL(manifest.bundle, new URL(host.dataset.manifest!, window.location.href));
-    const bundleResponse = await fetch(bundleUrl);
-    if (!bundleResponse.ok) {
-      throw new Error(`the play bundle is missing (${bundleResponse.status})`);
-    }
-    bundleBytes = new Uint8Array(await bundleResponse.arrayBuffer());
+    const root = new URL(`${manifest.content}/`, manifestUrl);
+    const fetched = new Map<string, Uint8Array>();
+    let done = 0;
+    // A handful at a time: the tree is a few hundred small files, and a page
+    // that opened all of them at once would stall behind its own queue.
+    const queue = [...manifest.members];
+    const worker = async () => {
+      for (let entry = queue.shift(); entry; entry = queue.shift()) {
+        const response = await fetch(new URL(entry.path, root));
+        if (!response.ok) {
+          throw new Error(`${entry.path} is missing (${response.status})`);
+        }
+        fetched.set(entry.path, new Uint8Array(await response.arrayBuffer()));
+        done += 1;
+        setStatus(`Loading the recovered game… ${done}/${manifest.members.length}`);
+      }
+    };
+    await Promise.all(Array.from({ length: 8 }, worker));
+    members = fetched;
   };
 
   /// Decodes the level the session currently holds and starts the shared
@@ -605,7 +634,7 @@ const base = import.meta.env.BASE_URL;
       running = false;
       recentEvents = [];
       eventsOutput.textContent = "";
-      game = new wasm.ModernGame(bundleBytes);
+      game = new wasm.ModernGame(members!);
       game.set_save_available(Boolean(lastSave ?? (await loadPersistedSave())));
       {
         const [sound, vibration, locale] = loadSettings();

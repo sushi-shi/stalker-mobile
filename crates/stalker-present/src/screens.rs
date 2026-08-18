@@ -631,10 +631,13 @@ const SETTINGS_ITEMS: [usize; 2] = [42, 43];
 /// than the two above it.
 pub const LANGUAGE_ROW_LABEL: &str = "language";
 
-/// The settings rows, in the order the cursor walks them.
-pub const SETTINGS_ROW_COUNT: usize = SETTINGS_ITEMS.len() + 1;
-/// The index of the language row.
-pub const LANGUAGE_ROW: usize = SETTINGS_ITEMS.len();
+/// Where the language row sits when there is one.
+///
+/// Whether there *is* one is not a constant: the row exists only when the
+/// content offers more than one language to cycle between, which is a fact
+/// about the tree rather than about this file. See
+/// [`PlayChrome::language_row`].
+pub const LANGUAGE_ROW_INDEX: usize = SETTINGS_ITEMS.len();
 
 impl SettingsChrome {
     pub fn open(wall_now: i64) -> Self {
@@ -647,7 +650,14 @@ impl SettingsChrome {
     /// `FramedScreen.render` (settings kind) + the two rows, the recovered
     /// on/off glyphs, and the animated cursor. `values` are the flow-owned
     /// `settingValues` (`[sound, vibration]`, 0/1).
-    pub fn render(&self, surface: &mut Surface, pack: &ChromePack, values: [i8; 2], wall_now: i64) {
+    pub fn render(
+        &self,
+        surface: &mut Surface,
+        pack: &ChromePack,
+        values: [i8; 2],
+        language_row: bool,
+        wall_now: i64,
+    ) {
         surface.reset_clip();
         surface.set_color(0);
         surface.fill_rect(0, 0, WIDTH, HEIGHT);
@@ -715,20 +725,27 @@ impl SettingsChrome {
             }
         }
         // The language row, drawn the same way but from encoded glyphs: it
-        // has no recovered text slot because the original had no such row.
-        let language_y = CONTENT_Y + (LIST_ROW_HEIGHT * LANGUAGE_ROW as i32) + 3;
-        if let Ok(label) = pack.encode(LANGUAGE_ROW_LABEL) {
-            draw_glyph_run(surface, font0, &label, list_text_x + 2, language_y, 0);
-        }
-        if let Ok(code) = pack.encode(pack.locale().code) {
-            draw_glyph_run(
-                surface,
-                pack.font(1),
-                &code,
-                CONTENT_X + CONTENT_WIDTH,
-                language_y,
-                2,
-            );
+        // has no recovered text slot because the original had no such row,
+        // and it is drawn only when the content has more than one language to
+        // move between. A tree with one language is what the original was.
+        if language_row {
+            let language_y = CONTENT_Y + (LIST_ROW_HEIGHT * LANGUAGE_ROW_INDEX as i32) + 3;
+            if let Ok(label) = pack.encode(LANGUAGE_ROW_LABEL) {
+                draw_glyph_run(surface, font0, &label, list_text_x + 2, language_y, 0);
+            }
+            if let Ok(code) = pack
+                .language()
+                .map_or(Err('?'), |language| pack.encode(&language.code))
+            {
+                draw_glyph_run(
+                    surface,
+                    pack.font(1),
+                    &code,
+                    CONTENT_X + CONTENT_WIDTH,
+                    language_y,
+                    2,
+                );
+            }
         }
         // `renderSelectionCursor`: sprite frames 131..=137 on a 100 ms clock.
         let frames = sprite_id::LIST_CURSOR_LAST - sprite_id::LIST_CURSOR_FIRST + 1;
@@ -1073,7 +1090,7 @@ pub enum ChromeAction {
     PersistSettings {
         sound: bool,
         vibration: bool,
-        locale: &'static str,
+        locale: String,
     },
     /// Erase the host's stored save.
     ///
@@ -1085,7 +1102,7 @@ pub enum ChromeAction {
     /// Load another language into the running `ChromePack`
     /// (`ChromePack::set_locale`). The host owns the archive, so it performs
     /// the swap; the flow only decides which language is next.
-    SelectLocale { tag: &'static str },
+    SelectLocale { tag: String },
     /// The equipment toggle's equip half: apply the recovered
     /// `activateInventoryItem` to the engine session.
     ActivateItem { raw_item_id: i16 },
@@ -1103,12 +1120,14 @@ pub struct PlayChrome {
     /// The flow-owned `settingValues`: `[sound, vibration]`, 0/1, seeded
     /// from the host's persisted record via [`Self::set_settings`].
     pub settings: [i8; 2],
-    /// The chosen language, seeded from the host's persisted record via
-    /// [`Self::set_locale`] and defaulting to
-    /// [`stalker_content::DEFAULT_LOCALE`]. The flow owns the choice; the
-    /// host owns the archive it is loaded from, and resyncs this to whatever
-    /// its pack actually holds when a load fails.
-    locale: &'static str,
+    /// The chosen language. The flow owns the choice; the host owns the
+    /// content it is loaded from, seeds this from the tree's own default and
+    /// resyncs it to whatever its pack actually holds when a load fails.
+    locale: String,
+    /// The tags the language row cycles, in the order the content tree
+    /// declares. Seeded by the host from the pack, which is the one owner:
+    /// this is a derived view of it, never a second list.
+    languages: Vec<String>,
     /// Whether the host has a persisted save (the "Loading" row gate).
     save_available: bool,
     /// The character screen's cursor: Java constructs the screen once and
@@ -1151,7 +1170,8 @@ impl PlayChrome {
         let mut flow = Self {
             screen: ChromeScreen::SoundConfirm,
             settings: [1, 1],
-            locale: stalker_content::DEFAULT_LOCALE,
+            locale: String::new(),
+            languages: Vec::new(),
             save_available: with_load,
             character: CharacterChrome::default(),
             carousel_context: 0,
@@ -1203,22 +1223,64 @@ impl PlayChrome {
         });
     }
 
-    /// The chosen language.
-    pub fn locale(&self) -> &'static str {
-        self.locale
+    /// The chosen language, empty until the host has seeded one.
+    pub fn locale(&self) -> &str {
+        &self.locale
+    }
+
+    /// The languages the row cycles, in tree order.
+    pub fn languages(&self) -> &[String] {
+        &self.languages
+    }
+
+    /// Seeds the languages the row offers. Call right after construction,
+    /// from the pack: the content tree is the one owner of which languages
+    /// exist, and this is the flow's derived view of it.
+    pub fn set_languages(&mut self, tags: Vec<String>) {
+        self.languages = tags;
+        let last = SETTINGS_ITEMS.len() + usize::from(self.languages.len() > 1) - 1;
+        if let ChromeScreen::Settings(settings) = &mut self.screen {
+            settings.selected = settings.selected.min(last);
+        }
+    }
+
+    /// Where the language row sits, when the content gives it anything to do.
+    ///
+    /// One language is not a choice, and no language is a raw research
+    /// archive; in either case the row is absent and the screen is the two
+    /// recovered rows the original had.
+    pub fn language_row(&self) -> Option<usize> {
+        (self.languages.len() > 1).then_some(LANGUAGE_ROW_INDEX)
+    }
+
+    /// How many rows the settings cursor walks.
+    pub fn settings_row_count(&self) -> usize {
+        SETTINGS_ITEMS.len() + usize::from(self.language_row().is_some())
+    }
+
+    /// The language the row moves to after the current one, wrapping round.
+    fn next_locale(&self) -> Option<&str> {
+        if self.languages.is_empty() {
+            return None;
+        }
+        let index = self
+            .languages
+            .iter()
+            .position(|tag| tag == &self.locale)
+            .map_or(0, |index| (index + 1) % self.languages.len());
+        self.languages.get(index).map(String::as_str)
     }
 
     /// Seeds the persisted language. Call right after construction, beside
     /// [`Self::set_settings`]; the host must load the same language into its
     /// `ChromePack`, which is what actually changes the pixels.
     ///
-    /// Any language the bundle carries a pack for is accepted: a host that
-    /// loaded one into its `ChromePack` has to be able to say so, or the row
-    /// would show one language over another language's pixels.
+    /// Whatever the host says is accepted verbatim: the host loaded the pack
+    /// and is the only one who knows which language actually reached the
+    /// screen, and a row that disagreed with the pixels would be worse than
+    /// no row at all.
     pub fn set_locale(&mut self, tag: &str) {
-        if let Some(locale) = stalker_content::font_locale(tag) {
-            self.locale = locale.tag;
-        }
+        self.locale = tag.to_owned();
     }
 
     /// Seeds the persisted settings record. Call right after construction,
@@ -1528,19 +1590,20 @@ impl PlayChrome {
                     vec![ChromeAction::PersistSettings {
                         sound: false,
                         vibration: self.settings[1] == 1,
-                        locale: self.locale,
+                        locale: self.locale.clone(),
                     }]
                 }
                 _ => Vec::new(),
             },
             ChromeScreen::Settings(settings) => match input {
                 ChromeInput::Up => {
-                    settings.selected =
-                        (settings.selected + SETTINGS_ROW_COUNT - 1) % SETTINGS_ROW_COUNT;
+                    let rows = SETTINGS_ITEMS.len() + usize::from(self.languages.len() > 1);
+                    settings.selected = (settings.selected + rows - 1) % rows;
                     Vec::new()
                 }
                 ChromeInput::Down => {
-                    settings.selected = (settings.selected + 1) % SETTINGS_ROW_COUNT;
+                    let rows = SETTINGS_ITEMS.len() + usize::from(self.languages.len() > 1);
+                    settings.selected = (settings.selected + 1) % rows;
                     Vec::new()
                 }
                 // `SettingsScreen.keyPressed`: FIRE or the right soft key
@@ -1549,9 +1612,12 @@ impl PlayChrome {
                 // reloads the text table and font faces under it.
                 ChromeInput::Fire | ChromeInput::SoftRight => {
                     let row = settings.selected;
-                    if row == LANGUAGE_ROW {
-                        self.locale = stalker_content::next_player_locale(self.locale).tag;
-                        vec![ChromeAction::SelectLocale { tag: self.locale }]
+                    if row == LANGUAGE_ROW_INDEX && self.languages.len() > 1 {
+                        let Some(next) = self.next_locale().map(str::to_owned) else {
+                            return Vec::new();
+                        };
+                        self.locale = next.clone();
+                        vec![ChromeAction::SelectLocale { tag: next }]
                     } else {
                         self.settings[row] = if self.settings[row] == 0 { 1 } else { 0 };
                         vec![ChromeAction::ApplySettings {
@@ -1569,7 +1635,7 @@ impl PlayChrome {
                     vec![ChromeAction::PersistSettings {
                         sound: self.settings[0] == 1,
                         vibration: self.settings[1] == 1,
-                        locale: self.locale,
+                        locale: self.locale.clone(),
                     }]
                 }
                 _ => Vec::new(),
@@ -1763,7 +1829,8 @@ impl PlayChrome {
                 true
             }
             ChromeScreen::Settings(settings) => {
-                settings.render(surface, pack, self.settings, wall_now);
+                let language_row = self.languages.len() > 1;
+                settings.render(surface, pack, self.settings, language_row, wall_now);
                 true
             }
             ChromeScreen::Information(information) => {
@@ -1944,7 +2011,7 @@ mod tests {
             vec![ChromeAction::PersistSettings {
                 sound: false,
                 vibration: true,
-                locale: stalker_content::DEFAULT_LOCALE
+                locale: String::new()
             }]
         );
         assert!(matches!(flow.screen, ChromeScreen::MainMenu(_)));
@@ -2010,7 +2077,7 @@ mod tests {
             vec![ChromeAction::PersistSettings {
                 sound: false,
                 vibration: false,
-                locale: stalker_content::DEFAULT_LOCALE
+                locale: String::new()
             }]
         );
         assert!(matches!(flow.screen, ChromeScreen::MainMenu(_)));

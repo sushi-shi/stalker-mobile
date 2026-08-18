@@ -32,7 +32,7 @@ use flate2::write::ZlibEncoder;
 use flate2::{Compression, Crc};
 
 use crate::data_pack::{BitmapFont, DataPack, SpriteTable, TextTable};
-use crate::text::{GlyphPage, BASIC_GLYPHS, NEWLINE_GLYPH, SPACE_GLYPH};
+use crate::text::{CodePage, BASIC_GLYPHS, NEWLINE_GLYPH, SPACE_GLYPH};
 use crate::PackedPng;
 
 /// The prefix of every recovered page that a generated face keeps intact.
@@ -431,7 +431,7 @@ pub enum Donor {
 /// faces disagreed could not be represented by one generated cell table.
 #[derive(Debug, Clone)]
 pub struct GlyphDonor {
-    page: GlyphPage,
+    page: CodePage,
     cells: Vec<GlyphCell>,
     /// `(PLTE, tRNS)` per face, in pack order.
     palettes: Vec<(Vec<u8>, Vec<u8>)>,
@@ -442,7 +442,7 @@ pub struct GlyphDonor {
 
 impl GlyphDonor {
     /// Decodes the cells of `pack`, read through `page`.
-    pub fn new(pack: &DataPack, page: GlyphPage) -> Result<Self, FontError> {
+    pub fn new(pack: &DataPack, page: &CodePage) -> Result<Self, FontError> {
         let first = pack
             .fonts
             .first()
@@ -505,7 +505,7 @@ impl GlyphDonor {
             cells.push(cell);
         }
         Ok(Self {
-            page,
+            page: page.clone(),
             cells,
             palettes,
             height: first.height,
@@ -514,8 +514,8 @@ impl GlyphDonor {
         })
     }
 
-    pub fn page(&self) -> GlyphPage {
-        self.page
+    pub fn page(&self) -> &CodePage {
+        &self.page
     }
 
     pub fn glyph_count(&self) -> usize {
@@ -952,7 +952,7 @@ impl GeneratedFont {
     /// Every run is remapped cell by cell through `from`'s reading, so the
     /// same pixels are blitted in the same order; the sentinels pass through
     /// untouched.
-    pub fn remap(&self, table: &TextTable, from: GlyphPage) -> Result<TextTable, FontError> {
+    pub fn remap(&self, table: &TextTable, from: &CodePage) -> Result<TextTable, FontError> {
         let mut offsets = Vec::with_capacity(table.offsets.len());
         let mut glyph_indices = Vec::with_capacity(table.glyph_indices.len());
         offsets.push(0i16);

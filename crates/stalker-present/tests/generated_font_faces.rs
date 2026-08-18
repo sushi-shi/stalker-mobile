@@ -2,8 +2,8 @@
 //!
 //! `stalker-content` cuts a whole new font resource per language, the
 //! recovered ones included. The property that makes that safe rather than
-//! reckless is this: the generated Russian, English and Czech faces draw every
-//! recovered text slot pixel for pixel like the recovered face they replace.
+//! reckless is this: the generated face of a *recovered* language draws every
+//! recovered text slot pixel for pixel like the recovered face it replaces.
 //! A new atlas may lay its cells out wherever it likes and number them however
 //! it likes, but what reaches the screen has to be the same picture.
 //!
@@ -11,10 +11,18 @@
 //! `ChromePack::set_locale` loads the generated pack exactly as it loads a
 //! recovered one, and the comparison is over rasterized pixels rather than
 //! over metric tables that only imply pixels.
+//!
+//! Which languages are recovered is a fact about the authored tree, so both
+//! gates walk it and neither names one. A recovered build added to the tree is
+//! held to this rule without an edit here.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
-use stalker_content::{font_locale, generate_font_pack, FontDonors};
+use stalker_content::{
+    generate_font_pack, AuthoredLanguages, CodePages, FontDonors, GeneratedFontPack, Language,
+};
 use stalker_present::pack::ChromePack;
 use stalker_present::screens::MainMenuChrome;
 use stalker_present::surface::Surface;
@@ -32,37 +40,103 @@ fn member(archive: &str, name: &str) -> Option<Vec<u8>> {
     Some(data)
 }
 
-/// The recovered archives resolved as the play bundle names them, the same
-/// mapping `stalker-play-export` performs when it writes the bundle.
-fn bundle_asset(name: &str) -> Option<Vec<u8>> {
-    match name {
-        "locales/en/d" => member("nokia-6630_en.jar", "d"),
-        "locales/cz/d" => member("nokia-n70_cz.jar", "d"),
-        other => member("nokia-n70_ru.jar", other),
-    }
+/// The authored language tree: the one owner of which languages exist.
+fn tree() -> &'static AuthoredLanguages {
+    static TREE: OnceLock<AuthoredLanguages> = OnceLock::new();
+    TREE.get_or_init(|| AuthoredLanguages::shipped().expect("the authored language tree reads"))
 }
 
-fn donors() -> Option<FontDonors> {
-    member("nokia-n70_ru.jar", "d")?;
-    member("nokia-6630_en.jar", "d")?;
-    member("nokia-n70_cz.jar", "d")?;
-    Some(
-        FontDonors::read(&|archive| member(archive, "d")).expect("the recovered donor packs parse"),
-    )
+/// The language the shipped tree is built from.
+fn baseline() -> &'static Language {
+    tree()
+        .set()
+        .baseline()
+        .expect("the tree names a content baseline")
+}
+
+/// The recovered `d` packs the cutter reads, or nothing when the original
+/// archives are absent - they are intentionally not distributed.
+fn donors() -> Option<&'static FontDonors> {
+    static DONORS: OnceLock<Option<FontDonors>> = OnceLock::new();
+    DONORS
+        .get_or_init(|| {
+            let archives = FontDonors::required_archives(tree().set());
+            for archive in &archives {
+                member(archive, "d")?;
+            }
+            Some(
+                FontDonors::read(&archives, &|archive| member(archive, "d"))
+                    .expect("the recovered donor packs parse"),
+            )
+        })
+        .as_ref()
+}
+
+/// The language-shaped members of the play bundle, built once: every
+/// language's pack and manifest, plus the reading tables the manifests resolve
+/// against. This is the mapping `stalker-play-export::build_tree_from`
+/// performs when it writes the bundle.
+fn bundle() -> Option<&'static BTreeMap<String, Vec<u8>>> {
+    static BUNDLE: OnceLock<Option<BTreeMap<String, Vec<u8>>>> = OnceLock::new();
+    BUNDLE
+        .get_or_init(|| {
+            let authored = tree();
+            let donors = donors()?;
+            let mut members = BTreeMap::new();
+            for (name, page) in authored.pages().iter() {
+                members.insert(CodePages::member(name), page.write().into_bytes());
+            }
+            for language in authored.set().iter() {
+                let pack = if language.is_generated() {
+                    cut(language, donors).bytes
+                } else {
+                    let archive = language
+                        .text_archive()
+                        .expect("recovered words name the build they came from");
+                    member(archive, "d").expect("the donors read, so the archive is here")
+                };
+                members.insert(language.pack.clone(), pack);
+                members.insert(
+                    language.manifest_member(),
+                    stalker_content::shipped_manifest(language).into_bytes(),
+                );
+            }
+            Some(members)
+        })
+        .as_ref()
+}
+
+/// One language's face, cut through the very function the exporter calls.
+fn cut(language: &Language, donors: &FontDonors) -> GeneratedFontPack {
+    let catalog = tree()
+        .catalog(&language.tag)
+        .unwrap_or_else(|error| panic!("{}: {error}", language.tag));
+    generate_font_pack(language, catalog.as_ref(), donors, tree().pages())
+        .unwrap_or_else(|error| panic!("{}: {error}", language.tag))
+}
+
+/// The play bundle: the language members above, and everything else out of the
+/// baseline build's own archive.
+fn bundle_asset(name: &str) -> Option<Vec<u8>> {
+    if let Some(bytes) = bundle()?.get(name) {
+        return Some(bytes.clone());
+    }
+    member(baseline().source_archive(), name)
 }
 
 /// The bundle with one language's `d` pack replaced by its generated one.
-fn with_generated(tag: &'static str, generated: Vec<u8>) -> impl Fn(&str) -> Option<Vec<u8>> {
-    let member_name = stalker_content::recovered_locale(tag)
-        .expect("a recovered language")
-        .data_pack;
+fn with_generated(pack_member: String, generated: Vec<u8>) -> impl Fn(&str) -> Option<Vec<u8>> {
     move |name: &str| {
-        if name == member_name {
+        if name == pack_member {
             Some(generated.clone())
         } else {
             bundle_asset(name)
         }
     }
+}
+
+fn loaded() -> ChromePack {
+    ChromePack::load(&bundle_asset, tree().set().clone()).expect("the archive loads")
 }
 
 /// Every recovered text slot, drawn by both faces of both packs.
@@ -76,6 +150,11 @@ fn assert_slots_render_identically(tag: &str, recovered: &ChromePack, generated:
         recovered.data.text.entry_count(),
         generated.data.text.entry_count(),
         "{tag}: slot count"
+    );
+    assert_eq!(
+        recovered.data.text.entry_count(),
+        stalker_content::N70_TEXT_SLOT_COUNT,
+        "{tag}: the pack does not hold the whole recovered table"
     );
     assert_eq!(
         recovered.fonts.len(),
@@ -140,28 +219,37 @@ fn render(
     surface.rgba().to_vec()
 }
 
-/// Gate 1, exhaustively: every recovered slot, in every recovered language.
+/// Gate 1, exhaustively: every recovered slot, in every recovered language the
+/// tree holds.
 #[test]
 fn the_generated_faces_redraw_every_recovered_slot_identically() {
     let Some(donors) = donors() else {
         return; // original archives are intentionally not distributed
     };
-    for tag in ["ru", "en", "cz"] {
-        let locale = font_locale(tag).expect("a face is cut for this language");
-        let generated = generate_font_pack(locale, &donors).expect("the face cuts");
+    let mut checked = 0;
+    for language in tree()
+        .set()
+        .iter()
+        .filter(|language| language.is_recovered())
+    {
+        let tag = language.tag.as_str();
+        let generated = cut(language, donors);
         assert_eq!(
             generated.font.new_artwork(),
             0,
             "{tag} is a recovered language and needs no artwork"
         );
 
-        let mut recovered_pack = ChromePack::load(&bundle_asset).expect("the archive loads");
+        let mut recovered_pack = loaded();
         recovered_pack
             .set_locale(tag, &bundle_asset)
             .expect("the recovered pack loads");
-        let mut generated_pack = ChromePack::load(&bundle_asset).expect("the archive loads");
+        let mut generated_pack = loaded();
         generated_pack
-            .set_locale(tag, &with_generated(tag, generated.bytes.clone()))
+            .set_locale(
+                tag,
+                &with_generated(language.pack.clone(), generated.bytes.clone()),
+            )
             .expect("the generated pack loads through the very same path");
 
         // The claim is only worth making because the two really are different
@@ -172,7 +260,12 @@ fn the_generated_faces_redraw_every_recovered_slot_identically() {
             "{tag}: the generated pack shipped the recovered atlas, so this gate proves nothing"
         );
         assert_slots_render_identically(tag, &recovered_pack, &generated_pack);
+        checked += 1;
     }
+    assert!(
+        checked > 0,
+        "the tree holds no recovered language, so this gate proved nothing"
+    );
 }
 
 /// The same claim on a real screen, through the flow the player drives.
@@ -181,19 +274,34 @@ fn the_generated_faces_redraw_the_recovered_menu_identically() {
     let Some(donors) = donors() else {
         return; // original archives are intentionally not distributed
     };
-    for tag in ["ru", "en", "cz"] {
-        let locale = font_locale(tag).expect("a face is cut for this language");
-        let generated = generate_font_pack(locale, &donors).expect("the face cuts");
+    let mut checked = 0;
+    for language in tree()
+        .set()
+        .iter()
+        .filter(|language| language.is_recovered())
+    {
+        let tag = language.tag.as_str();
+        let generated = cut(language, donors);
+        // The frame and the atlas it was drawn from: the atlas is carried out
+        // so the comparison below can be shown to be between two different
+        // resources rather than between a pack and itself.
         let frame = |asset: &dyn Fn(&str) -> Option<Vec<u8>>| {
-            let mut pack = ChromePack::load(&bundle_asset).expect("the archive loads");
+            let mut pack = loaded();
             pack.set_locale(tag, asset).expect("the pack loads");
             let mut surface = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
             surface.begin_frame();
             MainMenuChrome::new(true).render(&mut surface, &pack);
-            surface.rgba().to_vec()
+            (surface.rgba().to_vec(), pack.data.fonts[0].atlas.to_png())
         };
-        let recovered = frame(&bundle_asset);
-        let rebuilt = frame(&with_generated(tag, generated.bytes.clone()));
+        let (recovered, recovered_atlas) = frame(&bundle_asset);
+        let (rebuilt, rebuilt_atlas) = frame(&with_generated(
+            language.pack.clone(),
+            generated.bytes.clone(),
+        ));
+        assert_ne!(
+            rebuilt_atlas, recovered_atlas,
+            "{tag}: the generated pack shipped the recovered atlas, so this gate proves nothing"
+        );
         assert!(
             recovered.iter().any(|&channel| channel != 0),
             "{tag}: the menu drew nothing, so comparing it proves nothing"
@@ -208,5 +316,10 @@ fn the_generated_faces_redraw_the_recovered_menu_identically() {
             "{tag}: the generated face changes {differing} channels of the \
              recovered main menu"
         );
+        checked += 1;
     }
+    assert!(
+        checked > 0,
+        "the tree holds no recovered language, so this gate proved nothing"
+    );
 }

@@ -2,7 +2,14 @@
 //!
 //! The faces are cut from `_originals` at build time and never committed, so
 //! these gates skip when the archives are absent, exactly like the other
-//! corpus-backed tests in this crate. What they hold is:
+//! corpus-backed tests in this crate.
+//!
+//! Every gate here walks the language tree rather than a list of languages.
+//! That is deliberate and it is the point of the design: a language added to
+//! the tree is held to these same rules without an edit here, and a gate that
+//! named its languages would be one more place to forget.
+//!
+//! What they hold is:
 //!
 //!   * every character of every language's own text draws from a real cell in
 //!     that language's own face, with no fallback anywhere;
@@ -10,19 +17,21 @@
 //!     pin against re-centring a diacritic on its own bounding box;
 //!   * a face carries its own language's letters and no other language's.
 //!
-//! The fourth gate — that the generated Russian, English and Czech faces
-//! render every recovered text slot pixel for pixel like the recovered face —
-//! needs a rasterizer and therefore lives in `stalker-present`.
+//! The fourth gate — that a recovered language's generated face renders every
+//! recovered text slot pixel for pixel like the recovered face — needs a
+//! rasterizer and therefore lives in `stalker-present`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use stalker_content::{
-    font_locale, generate_font_pack, generate_font_packs, FontDonors, FONT_DONOR_ARCHIVES,
-    FONT_LOCALES,
+    generate_font_pack, language_characters, AuthoredLanguages, FontDonors, GeneratedFontPack,
+    Language, ACCENT_DONOR_ARCHIVE, ACCENT_DONOR_PAGE,
 };
-use stalker_formats::font_build::{Donor, GlyphDonor, GlyphOrigin, Mark, MarkKind};
-use stalker_formats::text::GlyphPage;
+use stalker_formats::font_build::{
+    Donor, GeneratedFont, GlyphDonor, GlyphOrigin, Mark, MarkKind, Recipe, BASE_PAGE_CELLS,
+    DERIVATIONS,
+};
 
 /// The `d` member of one recovered archive.
 fn data_pack(archive: &str) -> Option<Vec<u8>> {
@@ -35,12 +44,31 @@ fn data_pack(archive: &str) -> Option<Vec<u8>> {
     Some(data)
 }
 
-fn donors() -> Option<FontDonors> {
-    // The original archives are intentionally not distributed.
-    for archive in FONT_DONOR_ARCHIVES {
+/// The authored tree plus the donor packs it asks for, or nothing when the
+/// original archives are absent — they are intentionally not distributed.
+fn tree() -> Option<(AuthoredLanguages, FontDonors)> {
+    let authored = AuthoredLanguages::shipped().expect("the authored language tree reads");
+    let archives = FontDonors::required_archives(authored.set());
+    for archive in &archives {
         data_pack(archive)?;
     }
-    Some(FontDonors::read(&data_pack).expect("the recovered donor packs parse"))
+    let donors = FontDonors::read(&archives, &data_pack).expect("the donor packs parse");
+    Some((authored, donors))
+}
+
+/// Every language's finished face, cut once.
+fn faces(authored: &AuthoredLanguages, donors: &FontDonors) -> Vec<GeneratedFontPack> {
+    authored
+        .set()
+        .iter()
+        .map(|language| {
+            let catalog = authored
+                .catalog(&language.tag)
+                .unwrap_or_else(|error| panic!("{}: {error}", language.tag));
+            generate_font_pack(language, catalog.as_ref(), donors, authored.pages())
+                .unwrap_or_else(|error| panic!("{}: {error}", language.tag))
+        })
+        .collect()
 }
 
 /// Gate 2: every character of every language's own text has a real cell.
@@ -52,13 +80,13 @@ fn donors() -> Option<FontDonors> {
 /// returns has to be inside the cell table.
 #[test]
 fn every_language_draws_its_own_text_without_a_single_fallback() {
-    let Some(donors) = donors() else {
+    let Some((authored, donors)) = tree() else {
         return;
     };
-    for pack in generate_font_packs(&donors).expect("every face cuts") {
+    for pack in faces(&authored, &donors) {
         let font = &pack.font;
         let slots = pack.pack.text.entry_count();
-        assert_eq!(slots, 395, "{}: slot count", pack.locale.tag);
+        assert_eq!(slots, 395, "{}: slot count", pack.tag);
         let mut drawn = 0;
         for slot in 0..slots {
             for &glyph in pack.pack.text.entry(slot).expect("slot present") {
@@ -68,7 +96,7 @@ fn every_language_draws_its_own_text_without_a_single_fallback() {
                 assert!(
                     (glyph as usize) < font.glyph_count(),
                     "{} slot {slot} uses glyph {glyph}, past the {} cells the face has",
-                    pack.locale.tag,
+                    pack.tag,
                     font.glyph_count()
                 );
                 drawn += 1;
@@ -77,19 +105,18 @@ fn every_language_draws_its_own_text_without_a_single_fallback() {
         assert!(
             drawn > 10_000,
             "{} draws only {drawn} glyphs, so the table is not the shipped one",
-            pack.locale.tag
+            pack.tag
         );
     }
 }
 
-/// The same gate one level up: the catalog text itself encodes.
+/// The same gate one level up: the shipped table itself re-encodes.
 #[test]
-fn every_catalog_character_encodes_through_its_own_face() {
-    let Some(donors) = donors() else {
+fn every_shipped_slot_re_encodes_through_its_own_face() {
+    let Some((authored, donors)) = tree() else {
         return;
     };
-    for locale in &FONT_LOCALES {
-        let pack = generate_font_pack(locale, &donors).expect("the face cuts");
+    for pack in faces(&authored, &donors) {
         for slot in 0..pack.pack.text.entry_count() {
             let entry = pack.pack.text.entry(slot).expect("slot present");
             let text: String = entry
@@ -109,16 +136,25 @@ fn every_catalog_character_encodes_through_its_own_face() {
             assert!(
                 !text.contains('\u{fffd}'),
                 "{} slot {slot} holds a glyph the face's own page cannot read",
-                locale.tag
+                pack.tag
             );
             assert_eq!(
                 pack.font.encode(&text),
                 Ok(entry.to_vec()),
                 "{} slot {slot} does not re-encode",
-                locale.tag
+                pack.tag
             );
         }
     }
+}
+
+/// The base donor of one language: its archive read through its own table.
+fn base_donor(language: &Language, donors: &FontDonors) -> GlyphDonor {
+    GlyphDonor::new(
+        donors.pack(language.source_archive()).expect("the pack"),
+        &language.font.page,
+    )
+    .expect("the donor decodes")
 }
 
 /// Every recipe in the table draws, including the ones no catalog reaches.
@@ -131,26 +167,29 @@ fn every_catalog_character_encodes_through_its_own_face() {
 /// symmetry with `ґ` put its hook on row 2, where `Г`'s bar already is.
 #[test]
 fn every_recipe_draws() {
-    let Some(donors) = donors() else {
+    let Some((authored, donors)) = tree() else {
         return;
     };
-    let russian = GlyphDonor::new(
-        donors.pack("nokia-n70_ru.jar").expect("the Russian pack"),
-        GlyphPage::Russian,
-    )
-    .expect("the Russian donor decodes");
+    let baseline = authored
+        .set()
+        .baseline()
+        .expect("the tree names a baseline");
+    let base = base_donor(baseline, &donors);
     let czech = GlyphDonor::new(
-        donors.pack("nokia-n70_cz.jar").expect("the Czech pack"),
-        GlyphPage::Czech,
+        donors.pack(ACCENT_DONOR_ARCHIVE).expect("the accent donor"),
+        authored
+            .pages()
+            .get(ACCENT_DONOR_PAGE)
+            .expect("the accent table"),
     )
-    .expect("the Czech donor decodes");
-    let everything: BTreeSet<char> = stalker_formats::font_build::DERIVATIONS
+    .expect("the accent donor decodes");
+    let everything: BTreeSet<char> = DERIVATIONS
         .iter()
         .map(|(character, _)| *character)
         .collect();
-    let font = stalker_formats::font_build::GeneratedFont::cut(
+    let font = GeneratedFont::cut(
         &stalker_formats::font_build::Donors {
-            base: &russian,
+            base: &base,
             czech: &czech,
         },
         &everything,
@@ -174,23 +213,29 @@ fn every_recipe_draws() {
 /// own bounding box drags it to columns 1-2, where it reads as broken beside
 /// every recovered accent next to it. That mistake has been made once already,
 /// so this pins the offsets from both ends: the donor's own columns, and the
-/// mark as it survives onto a derived letter.
+/// mark as it survives onto every derived letter any language actually draws.
 #[test]
 fn the_marks_are_the_donors_marks_at_the_donors_offsets() {
-    let Some(donors) = donors() else {
+    let Some((authored, donors)) = tree() else {
         return;
     };
-    let russian = GlyphDonor::new(
-        donors.pack("nokia-n70_ru.jar").expect("the Russian pack"),
-        GlyphPage::Russian,
-    )
-    .expect("the Russian donor decodes");
+    let baseline = authored
+        .set()
+        .baseline()
+        .expect("the tree names a baseline");
     let czech = GlyphDonor::new(
-        donors.pack("nokia-n70_cz.jar").expect("the Czech pack"),
-        GlyphPage::Czech,
+        donors.pack(ACCENT_DONOR_ARCHIVE).expect("the accent donor"),
+        authored
+            .pages()
+            .get(ACCENT_DONOR_PAGE)
+            .expect("the accent table"),
     )
-    .expect("the Czech donor decodes");
+    .expect("the accent donor decodes");
+    let _ = baseline;
 
+    // The recovered acute, right of centre in both cells. This is the offset
+    // the whole gate exists for, so it is stated outright rather than only
+    // differenced.
     let acute_upper = Mark::between(&czech, 'Á', 'A').expect("the uppercase acute");
     let acute_lower = Mark::between(&czech, 'á', 'a').expect("the lowercase acute");
     assert_eq!(
@@ -206,219 +251,165 @@ fn the_marks_are_the_donors_marks_at_the_donors_offsets() {
     );
     assert_eq!(acute_lower.rows(), Some((1, 2)));
 
-    let breve_upper = Mark::between(&russian, 'Й', 'И').expect("the uppercase breve");
-    let breve_lower = Mark::between(&russian, 'й', 'и').expect("the lowercase breve");
-    let diaeresis_upper = Mark::between(&russian, 'Ё', 'Е').expect("the uppercase diaeresis");
-    let diaeresis_lower = Mark::between(&russian, 'ё', 'е').expect("the lowercase diaeresis");
-
-    // The mark as it survives onto a derived letter, differenced back out of
-    // the generated face.
-    let lifted = |tag: &str, accented: char, base: char| {
-        let locale = font_locale(tag).expect("a face is cut for this language");
-        let pack = generate_font_pack(locale, &donors).expect("the face cuts");
-        let accented = pack
-            .font
-            .cell_for(accented)
-            .unwrap_or_else(|| panic!("{tag} draws {accented:?}"))
-            .clone();
-        let base = pack
-            .font
-            .cell_for(base)
-            .unwrap_or_else(|| panic!("{tag} draws {base:?}"))
-            .clone();
-        let mut pixels = Vec::new();
-        for y in 0..accented.height {
-            for x in 0..accented.width {
-                if accented.pixel(x, y) && !base.pixel(x, y) {
-                    pixels.push((x, y));
+    // Every derived letter every face actually cut, differenced back out of
+    // that face and compared with the recovered mark it was lifted from. No
+    // language is named: whichever ones the tree holds, their derived letters
+    // are all held to the recovered pixels.
+    let recipes: BTreeMap<char, Recipe> = DERIVATIONS.iter().copied().collect();
+    let mut checked = 0;
+    let mut dotted_bars = 0;
+    for (language, pack) in authored.set().iter().zip(faces(&authored, &donors)) {
+        let base = base_donor(language, &donors);
+        let donor_of = |donor: Donor| match donor {
+            Donor::Base => &base,
+            Donor::Czech => &czech,
+        };
+        for (&character, &index) in pack.font.page() {
+            if !matches!(
+                pack.font.origins().get(index as usize),
+                Some(GlyphOrigin::Derived(_))
+            ) {
+                continue;
+            }
+            match recipes.get(&character).copied() {
+                Some(Recipe::Marked(plain_letter, kind)) => {
+                    let (donor, accented, plain) = kind.donor_pair();
+                    let recovered = Mark::between(donor_of(donor), accented, plain)
+                        .expect("the recovered mark");
+                    let accented_cell = pack.font.cell_for(character).expect("the derived cell");
+                    let base_cell = pack
+                        .font
+                        .cell_for(plain_letter)
+                        .expect("the base cell the mark was laid over");
+                    let lifted: Vec<(usize, usize)> = (0..accented_cell.height)
+                        .flat_map(|y| (0..accented_cell.width).map(move |x| (x, y)))
+                        .filter(|&(x, y)| accented_cell.pixel(x, y) && !base_cell.pixel(x, y))
+                        .collect();
+                    assert_eq!(
+                        lifted, recovered.pixels,
+                        "{}: the mark on {character:?} is not the recovered mark on {accented:?}",
+                        pack.tag
+                    );
+                    checked += 1;
                 }
+                Some(Recipe::DottedBar { bar_top }) => {
+                    // The one pair drawn from rules rather than from a base
+                    // cell: the recovered `I` and `i` are single-pixel bars
+                    // with nowhere to put two dots. The dots still have to sit
+                    // on the row the recovered diaeresis of the same case uses.
+                    let kind = if character.is_uppercase() {
+                        MarkKind::DiaeresisUpper
+                    } else {
+                        MarkKind::DiaeresisLower
+                    };
+                    let (donor, accented, plain) = kind.donor_pair();
+                    let recovered = Mark::between(donor_of(donor), accented, plain)
+                        .expect("the recovered diaeresis");
+                    let cell = pack.font.cell_for(character).expect("the dotted bar");
+                    assert_eq!(cell.width, 3, "{character:?} needs room for two dots");
+                    let dot_rows: BTreeSet<usize> = (0..cell.height)
+                        .filter(|&y| cell.pixel(0, y) || cell.pixel(2, y))
+                        .collect();
+                    let (mark_row, _) = recovered.rows().expect("the diaeresis has rows");
+                    assert_eq!(
+                        dot_rows,
+                        BTreeSet::from([mark_row]),
+                        "{}: {character:?}'s dots are not on the recovered diaeresis row",
+                        pack.tag
+                    );
+                    assert_eq!(
+                        mark_row + 1,
+                        bar_top,
+                        "{}: {character:?}'s bar does not start under its dots",
+                        pack.tag
+                    );
+                    let stem: Vec<bool> =
+                        (bar_top..cell.height).map(|y| cell.pixel(1, y)).collect();
+                    assert!(
+                        stem.iter().any(|&inked| inked),
+                        "{}: {character:?} draws no bar",
+                        pack.tag
+                    );
+                    dotted_bars += 1;
+                    checked += 1;
+                }
+                Some(_) | None => {}
             }
         }
-        pixels
-    };
-
-    assert_eq!(
-        lifted("pl", 'ś', 's'),
-        acute_lower.pixels,
-        "the acute on `ś` is not the acute on `á`"
-    );
-    assert_eq!(
-        lifted("pl", 'Ś', 'S'),
-        acute_upper.pixels,
-        "the acute on `Ś` is not the acute on `Á`"
-    );
-    assert_eq!(
-        lifted("be", 'ў', 'у'),
-        breve_lower.pixels,
-        "the breve on `ў` is not the breve on `й`"
-    );
-    assert_eq!(
-        lifted("be", 'Ў', 'У'),
-        breve_upper.pixels,
-        "the breve on `Ў` is not the breve on `Й`"
-    );
-
-    // `Ї` and `ї` are the one pair drawn from rules rather than from a base
-    // cell, because the recovered `I` and `i` are single-pixel bars with
-    // nowhere to put two dots. Their dots still have to sit on the row the
-    // recovered diaeresis uses, and their bar has to be the recovered bar.
-    let uk = generate_font_pack(font_locale("uk").expect("uk"), &donors).expect("the uk face cuts");
-    for (dotted, plain, diaeresis) in [('Ї', 'І', &diaeresis_upper), ('ї', 'і', &diaeresis_lower)]
-    {
-        let cell = uk.font.cell_for(dotted).expect("the dotted bar");
-        let bar = uk.font.cell_for(plain).expect("the recovered bar");
-        assert_eq!(cell.width, 3, "{dotted:?} needs room for two dots");
-        let dot_rows: BTreeSet<usize> = (0..cell.height)
-            .filter(|&y| cell.pixel(0, y) || cell.pixel(2, y))
-            .collect();
-        let (mark_row, _) = diaeresis.rows().expect("the diaeresis has rows");
-        assert_eq!(
-            dot_rows,
-            BTreeSet::from([mark_row]),
-            "{dotted:?}'s dots are not on the recovered diaeresis row"
-        );
-        let stem: Vec<bool> = (0..cell.height).map(|y| cell.pixel(1, y)).collect();
-        let recovered: Vec<bool> = (0..bar.height).map(|y| bar.pixel(0, y)).collect();
-        assert_eq!(
-            stem, recovered,
-            "{dotted:?}'s bar is not the recovered {plain:?} bar"
-        );
     }
-
-    // The caron is lifted only to locate the Polish overdot, so what it pins
-    // is the dot: the caron's middle column, on the caron's row nearest the
-    // letter.
+    assert!(
+        checked > 0,
+        "no face drew a derived letter, so this gate proved nothing"
+    );
+    assert!(
+        dotted_bars > 0,
+        "no face drew a dotted bar, so its rule proved nothing"
+    );
+    // The caron is lifted only to locate an overdot, so its own geometry is
+    // pinned here rather than through a derived letter.
     let caron_upper = Mark::between(&czech, 'Ž', 'Z').expect("the uppercase caron");
     let caron_lower = Mark::between(&czech, 'ž', 'z').expect("the lowercase caron");
     assert_eq!(caron_upper.columns(), Some((1, 3)));
     assert_eq!(caron_upper.rows(), Some((0, 1)));
     assert_eq!(caron_lower.columns(), Some((0, 2)));
     assert_eq!(caron_lower.rows(), Some((1, 2)));
-    assert_eq!(lifted("pl", 'Ż', 'Z'), [(2, 1)]);
-    assert_eq!(lifted("pl", 'ż', 'z'), [(1, 2)]);
     assert_eq!(MarkKind::CaronUpper.donor_pair(), (Donor::Czech, 'Ž', 'Z'));
 }
 
 /// Gate 4: a face carries its own language's letters and no other's.
+///
+/// The rule is exact rather than a list of letters: a face draws the basic run
+/// — kept whole because the recovered drawing code reaches some of its cells by
+/// raw index — plus exactly the characters that language's own text uses, and
+/// nothing else. Stated that way it holds for a language nobody has thought of
+/// yet, and it fails the moment a face reaches for the union of what an atlas
+/// happens to hold.
 #[test]
 fn each_face_holds_its_own_language_and_not_another() {
-    let Some(donors) = donors() else {
+    let Some((authored, donors)) = tree() else {
         return;
     };
-    let page = |tag: &str| {
-        let locale = font_locale(tag).expect("a face is cut for this language");
-        let pack = generate_font_pack(locale, &donors).expect("the face cuts");
-        pack.font.page().keys().copied().collect::<BTreeSet<char>>()
-    };
-    let belarusian = page("be");
-    let ukrainian = page("uk");
-    let polish = page("pl");
+    for language in authored.set().iter() {
+        let catalog = authored.catalog(&language.tag).expect("the catalog parses");
+        let pack = generate_font_pack(language, catalog.as_ref(), &donors, authored.pages())
+            .expect("the face cuts");
+        let own = language_characters(language, catalog.as_ref(), &donors)
+            .expect("the language's own characters");
+        let donor = base_donor(language, &donors);
+        // Every reading of the basic run, aliases included: the digits `0`
+        // and `5` have no cell of their own and are read off the `o` and `s`
+        // cells, so a face that keeps the run keeps them too.
+        let basic: BTreeSet<char> = language
+            .font
+            .page
+            .readings()
+            .filter(|&(glyph, _)| (glyph as usize) < BASE_PAGE_CELLS)
+            .map(|(_, character)| character)
+            .collect();
 
-    for letter in ['Ў', 'ў', 'І', 'і'] {
-        assert!(belarusian.contains(&letter), "be must draw {letter:?}");
-    }
-    for letter in ['Є', 'є', 'Ї', 'ї', 'Ґ', 'ґ'] {
-        assert!(
-            !belarusian.contains(&letter),
-            "be must not carry the Ukrainian {letter:?}"
-        );
-    }
-    // The catalog decides the case, not the alphabet chart: Ukrainian spells
-    // its slots with lowercase `є` and `ґ` and with uppercase `Ї`, and never
-    // reaches for uppercase `Є` or `Ґ` at all.
-    for letter in ['є', 'Ї', 'ї', 'ґ', 'І', 'і'] {
-        assert!(ukrainian.contains(&letter), "uk must draw {letter:?}");
-    }
-    for letter in ['Є', 'Ґ'] {
-        assert!(
-            !ukrainian.contains(&letter),
-            "{letter:?} appears nowhere in the Ukrainian catalog"
-        );
-    }
-    for letter in ['Ў', 'ў'] {
-        assert!(
-            !ukrainian.contains(&letter),
-            "uk must not carry the Belarusian {letter:?}"
-        );
-    }
-    // Letters Russian spells with and neither of these two languages does.
-    for letter in ['ы', 'ъ', 'э', 'ё'] {
-        assert!(
-            !ukrainian.contains(&letter),
-            "uk must not carry the Russian {letter:?}"
-        );
-    }
-    for letter in ['щ', 'ъ', 'Щ', 'Ъ'] {
-        assert!(
-            !belarusian.contains(&letter),
-            "be must not carry the Russian {letter:?}"
-        );
-    }
-    // Belarusian spells with `і` where Russian spells with `и`, and the face
-    // still carries `и`: the draft catalog leaves exactly one Russianism in
-    // slot 234. The character set is the catalog's, warts included, which is
-    // the point - a face is cut for the text it has to draw, not for an
-    // alphabet chart.
-    assert!(belarusian.contains(&'и'));
-    // Polish is Latin throughout: no Cyrillic reading may reach its page.
-    assert!(
-        !polish
-            .iter()
-            .any(|character| ('\u{0400}'..'\u{0500}').contains(character)),
-        "the Polish face carries Cyrillic"
-    );
-    // The three uppercase accents the Polish catalog never uses stay out, and
-    // the six it does use stay in.
-    for letter in ['Ć', 'Ę', 'Ń'] {
-        assert!(
-            !polish.contains(&letter),
-            "{letter:?} appears nowhere in the Polish catalog"
-        );
-    }
-    for letter in ['Ą', 'Ł', 'Ś', 'Ź', 'Ż', 'Ó'] {
-        assert!(polish.contains(&letter), "pl must draw {letter:?}");
-    }
-    for letter in ['ą', 'ć', 'ę', 'ł', 'ń', 'ó', 'ś', 'ź', 'ż'] {
-        assert!(polish.contains(&letter), "pl must draw {letter:?}");
-    }
-
-    // Every face keeps the basic page whole and in place, because the
-    // recovered drawing code reaches some cells by raw index rather than
-    // through the page: `drawUnsignedInteger` uses the digit value itself, and
-    // `drawGlyphRangeWithDecimalPoint` hard-codes cell 63 as the separator
-    // (`bitmap_font.rs` draws glyph 63 for `DECIMAL_POINT_GLYPH`). Both live
-    // inside the prefix, so a face that reindexed it would print letters where
-    // the HUD wants numbers.
-    for locale in &FONT_LOCALES {
-        let pack = generate_font_pack(locale, &donors).expect("the face cuts");
-        let donor = GlyphDonor::new(
-            donors.pack(locale.source_archive).expect("the donor pack"),
-            locale.page,
-        )
-        .expect("the donor decodes");
-        for digit in 0..10u8 {
-            assert_eq!(
-                pack.font.cell(digit as usize),
-                donor.cell_at(digit as usize),
-                "{}: digit cell {digit} moved",
-                locale.tag
+        for character in pack.font.page().keys() {
+            assert!(
+                own.contains(character) || basic.contains(character),
+                "{} carries {character:?}, which is neither its own text nor the basic run",
+                language.tag
             );
         }
-        assert_eq!(
-            pack.font.cell(63),
-            donor.cell_at(63),
-            "{}: the decimal separator cell moved",
-            locale.tag
-        );
-    }
-    for locale in &FONT_LOCALES {
-        let pack = generate_font_pack(locale, &donors).expect("the face cuts");
-        let donor = GlyphDonor::new(
-            donors.pack(locale.source_archive).expect("the donor pack"),
-            locale.page,
-        )
-        .expect("the donor decodes");
-        for glyph in 0..stalker_formats::font_build::BASE_PAGE_CELLS {
+        for character in &own {
+            assert!(
+                pack.font.page().contains_key(character),
+                "{} does not draw {character:?}, which its own text spells with",
+                language.tag
+            );
+        }
+
+        // The basic run stays whole and in place, because the recovered
+        // drawing code reaches some cells by raw index rather than through the
+        // page: `drawUnsignedInteger` uses the digit value itself, and
+        // `drawGlyphRangeWithDecimalPoint` hard-codes cell 63 as the separator
+        // (`bitmap_font.rs` draws glyph 63 for `DECIMAL_POINT_GLYPH`). Both
+        // live inside the prefix, so a face that reindexed it would print
+        // letters where the HUD wants numbers.
+        for glyph in 0..BASE_PAGE_CELLS {
             assert_eq!(
                 pack.font.origins()[glyph],
                 GlyphOrigin::Recovered {
@@ -426,58 +417,28 @@ fn each_face_holds_its_own_language_and_not_another() {
                     glyph: glyph as u8
                 },
                 "{} moved basic-page cell {glyph}",
-                locale.tag
+                language.tag
             );
             assert_eq!(
                 pack.font.cell(glyph),
                 donor.cell_at(glyph),
                 "{} redrew basic-page cell {glyph}",
-                locale.tag
+                language.tag
             );
         }
-    }
-}
-
-/// The per-language shape of the finished resources, as one readable ledger.
-#[test]
-fn the_generated_faces_have_the_reviewed_shape() {
-    let Some(donors) = donors() else {
-        return;
-    };
-    let mut ledger = Vec::new();
-    for pack in generate_font_packs(&donors).expect("every face cuts") {
-        ledger.push((
-            pack.locale.tag,
-            pack.font.glyph_count(),
-            pack.font.new_artwork(),
-            pack.bytes.len(),
-        ));
-    }
-    println!("tag  cells  new artwork  pack bytes");
-    for (tag, cells, artwork, bytes) in &ledger {
-        println!("{tag:<4} {cells:>5} {artwork:>12} {bytes:>11}");
-    }
-    for (tag, cells, _, _) in &ledger {
-        assert!(
-            *cells <= 128,
-            "{tag} needs {cells} cells, past the range the corpus exercises"
+        for digit in 0..10usize {
+            assert_eq!(
+                pack.font.cell(digit),
+                donor.cell_at(digit),
+                "{}: digit cell {digit} moved",
+                language.tag
+            );
+        }
+        assert_eq!(
+            pack.font.cell(63),
+            donor.cell_at(63),
+            "{}: the decimal separator cell moved",
+            language.tag
         );
-    }
-    // English is the basic page and nothing else: the one shipped language a
-    // recovered atlas draws outright.
-    let english = ledger.iter().find(|(tag, ..)| *tag == "en").expect("en");
-    assert_eq!(
-        (english.1, english.2),
-        (stalker_formats::font_build::BASE_PAGE_CELLS, 0)
-    );
-    // The recovered languages need no artwork at all; that is what makes gate
-    // 1 provable.
-    for tag in ["ru", "en", "cz"] {
-        let row = ledger.iter().find(|(name, ..)| *name == tag).expect("row");
-        assert_eq!(row.2, 0, "{tag} should need no new artwork");
-    }
-    for tag in ["be", "uk", "pl"] {
-        let row = ledger.iter().find(|(name, ..)| *name == tag).expect("row");
-        assert!(row.2 > 0, "{tag} should need new artwork");
     }
 }

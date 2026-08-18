@@ -1,0 +1,15 @@
+# Polish: a machine translation of the recovered Russian baseline. The face is
+# cut from the Russian build's atlas but read through the English page — the
+# two builds ship identical pixels and Polish has no use for the Cyrillic
+# readings — with the acute and the caron coming off the Czech page.
+code = "pl"
+order = 50
+
+[text]
+source = "translated"
+catalog = "pl.ftl"
+state = "draft"
+
+[font]
+archive = "nokia-n70_ru.jar"
+page = "english"

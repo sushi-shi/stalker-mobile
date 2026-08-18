@@ -17,7 +17,7 @@ Two ambiguities are inherent to the format and are resolved from context:
   * the compact font has no cells for digits `0` and `5`, reusing `o` and `s`,
     so a digit neighbour decides which reading applies.
 
-`--emit-ftl` regenerates `crates/stalker-content/locales/ru.ftl`, and `--check`
+`--emit-ftl` regenerates `crates/stalker-content/languages/ru/ru.ftl`, and `--check`
 verifies the checked-in catalog still reproduces from the extract.
 """
 
@@ -32,7 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 EXTRACT = ROOT / "_reference/localization"
-CATALOG = ROOT / "crates/stalker-content/locales/ru.ftl"
+CATALOG = ROOT / "crates/stalker-content/languages/ru/ru.ftl"
 
 BASIC_GLYPHS = (
     "o1234s6789ABCDEFGHIJKLMNOPQRSTUVWXYZ"

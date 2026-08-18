@@ -2,10 +2,16 @@
 //!
 //! The original had no such switch: a build was one language, its text stored
 //! in that build's `d` pack as glyph indices into that build's own font atlas.
-//! The play bundle carries all three recovered packs, and picking one swaps
-//! the text table and the font faces together while everything else - sprite
-//! and composite tables, HUD images, the packed `g2d` stream - stays the
-//! running build's.
+//! The play bundle carries a pack per language the authored tree holds, and
+//! picking one swaps the text table and the font faces together while
+//! everything else - sprite and composite tables, HUD images, the packed `g2d`
+//! stream - stays the running build's.
+//!
+//! No language is named here. Which languages exist is a fact about the
+//! authored tree, so every gate below walks it: a language added to the tree
+//! is held to these same rules without an edit here, and one removed stops
+//! being held to them because it is gone rather than because a list was
+//! updated.
 //!
 //! These tests drive that through real archives and assert on *pixels*, not on
 //! the tag the flow is holding. A selector that records a choice and draws the
@@ -16,9 +22,11 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+use stalker_content::{AuthoredLanguages, CodePages, FontDonors, Language};
 use stalker_present::pack::ChromePack;
 use stalker_present::screens::{
-    ChromeAction, ChromeInput, ChromeScreen, MainMenuChrome, PlayChrome,
+    ChromeAction, ChromeInput, ChromeScreen, MainMenuChrome, PlayChrome, LANGUAGE_ROW_INDEX,
+    LANGUAGE_ROW_LABEL,
 };
 use stalker_present::surface::Surface;
 use stalker_present::{FAITHFUL_LOGICAL_HEIGHT, FAITHFUL_LOGICAL_WIDTH};
@@ -34,79 +42,125 @@ fn member(archive: &str, name: &str) -> Option<Vec<u8>> {
     Some(data)
 }
 
+/// The authored language tree, read once. It is the one owner of which
+/// languages exist, so every gate below reads its languages out of here.
+fn tree() -> &'static AuthoredLanguages {
+    static TREE: OnceLock<AuthoredLanguages> = OnceLock::new();
+    TREE.get_or_init(|| AuthoredLanguages::shipped().expect("the authored language tree reads"))
+}
+
+/// The language the shipped tree is built from: its pack is the bundle's root
+/// `d` and every non-language member comes out of its archive.
+fn baseline() -> &'static Language {
+    tree()
+        .set()
+        .baseline()
+        .expect("the tree names a content baseline")
+}
+
 /// The `d` packs the cutter reads, parsed once.
-fn donors() -> Option<&'static stalker_content::FontDonors> {
-    static DONORS: OnceLock<Option<stalker_content::FontDonors>> = OnceLock::new();
+fn donors() -> Option<&'static FontDonors> {
+    static DONORS: OnceLock<Option<FontDonors>> = OnceLock::new();
     DONORS
         .get_or_init(|| {
-            for archive in stalker_content::FONT_DONOR_ARCHIVES {
+            let archives = FontDonors::required_archives(tree().set());
+            for archive in &archives {
                 member(archive, "d")?;
             }
             Some(
-                stalker_content::FontDonors::read(&|archive| member(archive, "d"))
+                FontDonors::read(&archives, &|archive| member(archive, "d"))
                     .expect("the recovered donor packs parse"),
             )
         })
         .as_ref()
 }
 
-/// One language's generated `d` pack, cut once and kept.
+/// One language's `d` pack: the one its own build shipped, or the face the
+/// exporter cuts for a language the original never had.
 ///
-/// Cutting them here rather than reading a written bundle keeps the test on
-/// the code the exporter calls: `stalker-play-export` builds these packs with
-/// this very function and writes the bytes it returns.
-fn generated_pack(tag: &str) -> Option<Vec<u8>> {
-    static PACKS: OnceLock<Option<BTreeMap<&'static str, Vec<u8>>>> = OnceLock::new();
-    PACKS
-        .get_or_init(|| {
-            let donors = donors()?;
-            let mut packs = BTreeMap::new();
-            for locale in stalker_content::FONT_LOCALES.iter().filter(|l| l.generated) {
-                let pack = stalker_content::generate_font_pack(locale, donors)
-                    .unwrap_or_else(|error| panic!("{}: {error}", locale.tag));
-                packs.insert(locale.tag, pack.bytes);
-            }
-            Some(packs)
-        })
-        .as_ref()?
-        .get(tag)
-        .cloned()
+/// Cutting it here rather than reading a written bundle keeps the test on the
+/// code the exporter calls: `stalker-play-export` builds these packs with this
+/// very function and writes the bytes it returns.
+fn language_pack(language: &Language, donors: &FontDonors) -> Vec<u8> {
+    if language.is_generated() {
+        let catalog = tree()
+            .catalog(&language.tag)
+            .unwrap_or_else(|error| panic!("{}: {error}", language.tag));
+        stalker_content::generate_font_pack(language, catalog.as_ref(), donors, tree().pages())
+            .unwrap_or_else(|error| panic!("{}: {error}", language.tag))
+            .bytes
+    } else {
+        let archive = language
+            .text_archive()
+            .expect("recovered words name the build they came from");
+        member(archive, "d").expect("the donors read, so the archive is here")
+    }
 }
 
-/// The play bundle as `stalker-play-export` writes it: the baseline build's
-/// own members, the other two recovered languages' `d` packs, and a generated
-/// pack for every language the original never shipped.
+/// The language-shaped members of the play bundle, built once.
 ///
-/// `stalker-play-export` performs this same mapping when it writes the
-/// bundle, so a test that resolves the members this way is exercising the
-/// shipped layout rather than inventing one.
+/// `stalker-play-export::build_tree_from` performs exactly this mapping when
+/// it writes the bundle - every language's pack and manifest, plus the reading
+/// tables the manifests resolve against - so a test that resolves the members
+/// this way is exercising the shipped layout rather than inventing one.
+fn bundle() -> Option<&'static BTreeMap<String, Vec<u8>>> {
+    static BUNDLE: OnceLock<Option<BTreeMap<String, Vec<u8>>>> = OnceLock::new();
+    BUNDLE
+        .get_or_init(|| {
+            let authored = tree();
+            let donors = donors()?;
+            let mut members = BTreeMap::new();
+            for (name, page) in authored.pages().iter() {
+                members.insert(CodePages::member(name), page.write().into_bytes());
+            }
+            for language in authored.set().iter() {
+                members.insert(language.pack.clone(), language_pack(language, donors));
+                members.insert(
+                    language.manifest_member(),
+                    stalker_content::shipped_manifest(language).into_bytes(),
+                );
+            }
+            Some(members)
+        })
+        .as_ref()
+}
+
+/// The play bundle as `stalker-play-export` writes it: the language members
+/// above, and everything else out of the baseline build's own archive.
 fn bundle_asset(name: &str) -> Option<Vec<u8>> {
-    if let Some(locale) = stalker_content::FONT_LOCALES
-        .iter()
-        .find(|locale| locale.generated && locale.data_pack == name)
-    {
-        return generated_pack(locale.tag);
+    if let Some(bytes) = bundle()?.get(name) {
+        return Some(bytes.clone());
     }
-    match name {
-        "locales/en/d" => member("nokia-6630_en.jar", "d"),
-        "locales/cz/d" => member("nokia-n70_cz.jar", "d"),
-        other => member("nokia-n70_ru.jar", other),
-    }
+    member(baseline().source_archive(), name)
 }
 
 fn pack() -> Option<ChromePack> {
     // The archives are intentionally not distributed; skip without them.
     bundle_asset("d")?;
-    ChromePack::load(&bundle_asset).ok()
+    ChromePack::load(&bundle_asset, tree().set().clone()).ok()
+}
+
+/// A flow seeded the way both hosts seed one at construction: the languages
+/// the content offers, and the language the freshly loaded pack is holding.
+///
+/// The flow opens with neither, on purpose - the content tree is the one owner
+/// of which languages exist - so a test that skipped this would be driving a
+/// screen with no language row on it at all.
+fn seeded_flow(pack: &ChromePack) -> PlayChrome {
+    let mut flow = PlayChrome::new(false);
+    flow.set_languages(pack.languages().tags());
+    flow.set_locale(pack.locale_tag());
+    flow
 }
 
 fn settings_pixels(pack: &ChromePack, flow: &PlayChrome) -> Vec<u8> {
+    let language_row = flow.language_row().is_some();
     let ChromeScreen::Settings(settings) = &flow.screen else {
         panic!("expected the settings screen, got {:?}", flow.screen);
     };
     let mut surface = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
     surface.begin_frame();
-    settings.render(&mut surface, pack, flow.settings, 0);
+    settings.render(&mut surface, pack, flow.settings, language_row, 0);
     surface.rgba().to_vec()
 }
 
@@ -136,7 +190,7 @@ const ROW_TEXT_X: usize = 58;
 /// each can be required independently. An earlier version counted alpha over
 /// the whole band and passed with the label deleted.
 fn language_row_glyph_pixels(frame: &[u8], half: Half) -> usize {
-    let top = CONTENT_Y + LIST_ROW_HEIGHT * stalker_present::screens::LANGUAGE_ROW + 3;
+    let top = CONTENT_Y + LIST_ROW_HEIGHT * LANGUAGE_ROW_INDEX + 3;
     let (first, last) = half.columns();
     let width = FAITHFUL_LOGICAL_WIDTH as usize;
     (top..top + LINE_HEIGHT)
@@ -172,7 +226,7 @@ impl Half {
 
 /// The raw pixels of one half of the language row's band.
 fn language_row_band(frame: &[u8], half: Half) -> Vec<u8> {
-    let top = CONTENT_Y + LIST_ROW_HEIGHT * stalker_present::screens::LANGUAGE_ROW + 3;
+    let top = CONTENT_Y + LIST_ROW_HEIGHT * LANGUAGE_ROW_INDEX + 3;
     let (first, last) = half.columns();
     let width = FAITHFUL_LOGICAL_WIDTH as usize;
     (top..top + LINE_HEIGHT)
@@ -186,11 +240,12 @@ fn language_row_band(frame: &[u8], half: Half) -> Vec<u8> {
 /// This is the row's *size*, measured off the pixels: how tall the text in it
 /// stands and where it sits. Two thresholds had to be separated to make it
 /// mean anything. The recovered value glyphs are drawn in grey - exactly
-/// `128` per channel, summing to `384`, and `127` in the Czech pack - while
-/// the framed background's brightest texture inside these columns sums to
-/// `97`, so `> 200` admits every drawn glyph and no background. And the
-/// columns start past the animated cursor, which is a 9-pixel sprite that
-/// would otherwise set the extent of whichever row happens to be selected.
+/// `128` per channel, summing to `384`, and `127` in one of the recovered
+/// packs - while the framed background's brightest texture inside these
+/// columns sums to `97`, so `> 200` admits every drawn glyph and no
+/// background. And the columns start past the animated cursor, which is a
+/// 9-pixel sprite that would otherwise set the extent of whichever row happens
+/// to be selected.
 fn row_text_rows(frame: &[u8], row: usize) -> Vec<usize> {
     let width = FAITHFUL_LOGICAL_WIDTH as usize;
     let top = CONTENT_Y + LIST_ROW_HEIGHT * row + 3;
@@ -207,10 +262,13 @@ fn row_text_rows(frame: &[u8], row: usize) -> Vec<usize> {
 /// The settings screen with the cursor resting on the language row, drawn in
 /// whichever language the pack is currently holding.
 fn settings_on_language_row(pack: &ChromePack) -> Vec<u8> {
-    let mut flow = PlayChrome::new(false);
+    let mut flow = seeded_flow(pack);
     let mut dialogue = stalker_present::hud::DialogueChromeState::default();
     open_settings(&mut flow, pack);
-    for _ in 0..stalker_present::screens::LANGUAGE_ROW {
+    let row = flow
+        .language_row()
+        .expect("the tree offers more than one language, so the row is there");
+    for _ in 0..row {
         flow.handle_input(ChromeInput::Down, None, Some(pack), &mut dialogue, 0);
     }
     settings_pixels(pack, &flow)
@@ -253,46 +311,71 @@ fn settings_row(flow: &PlayChrome) -> usize {
 /// recovered text table drawn in the recovered font, and nothing on it is a
 /// modern addition. An earlier version of this test rendered the settings
 /// screen instead and passed with the pack swap removed entirely, because the
-/// added `RU`/`EN`/`CZ` value changed on its own - a selector that records a
-/// choice and translates nothing would have shipped.
+/// added language code changed on its own - a selector that records a choice
+/// and translates nothing would have shipped.
 #[test]
 fn every_recovered_language_redraws_the_recovered_text() {
     let Some(mut pack) = pack() else {
         return; // original archives are intentionally not distributed
     };
-    let mut frames: Vec<(&str, Vec<u8>)> = Vec::new();
-    let mut labels: Vec<(&str, Vec<u8>)> = Vec::new();
-    let mut atlases: Vec<(&str, Vec<u8>)> = Vec::new();
-    let mut raw_atlases: Vec<(&str, Vec<u8>)> = Vec::new();
-    for locale in stalker_content::RECOVERED_LOCALES {
-        pack.set_locale(locale.tag, &bundle_asset)
-            .unwrap_or_else(|error| panic!("{}: {error}", locale.tag));
-        assert_eq!(pack.locale().tag, locale.tag);
+    let mut frames: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut labels: Vec<(String, Vec<u8>)> = Vec::new();
+    // Both views of the fonts, side by side: the decoded drawing form and the
+    // parsed pack the metric and atlas accessors read. A swap that moved one
+    // and not the other shipped once already - the browser gate caught
+    // `font_atlas_png` still serving the archive's own atlas after a language
+    // change.
+    let mut views: Vec<(String, Vec<u8>, Vec<u8>)> = Vec::new();
+    for language in tree()
+        .set()
+        .iter()
+        .filter(|language| language.is_recovered())
+    {
+        pack.set_locale(&language.tag, &bundle_asset)
+            .unwrap_or_else(|error| panic!("{}: {error}", language.tag));
+        assert_eq!(pack.locale_tag(), language.tag);
         let mut surface = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
         surface.begin_frame();
         MainMenuChrome::new(false).render(&mut surface, &pack);
-        frames.push((locale.tag, surface.rgba().to_vec()));
-        // Slot 42 is the recovered "sounds" label: three different words in
-        // three different code pages.
+        frames.push((language.tag.clone(), surface.rgba().to_vec()));
+        // Slot 42 is the recovered "sounds" label: a different word in every
+        // recovered build, spelled out of a different code page.
         labels.push((
-            locale.tag,
+            language.tag.clone(),
             pack.data.text.entry(42).expect("slot 42").to_vec(),
         ));
-        // Both views of the fonts: the decoded drawing form and the parsed
-        // pack the metric and atlas accessors read. A swap that moved one
-        // and not the other shipped once already - the browser gate caught
-        // `font_atlas_png` still serving the archive's own atlas after a
-        // language change.
-        atlases.push((locale.tag, pack.fonts[0].atlas.rgba.clone()));
-        raw_atlases.push((locale.tag, pack.data.fonts[0].atlas.to_png()));
+        // The atlas on the pack has to be the atlas of the build this language
+        // says its pixels come from. Stated that way it holds for whichever
+        // builds the tree carries, and it is the general form of the fact that
+        // used to be written down as a pair of tags.
+        let own = stalker_formats::data_pack::parse(
+            &member(language.source_archive(), "d")
+                .expect("the donors read, so the archive is here"),
+        )
+        .expect("the recovered pack parses");
+        assert_eq!(
+            pack.data.fonts[0].atlas, own.fonts[0].atlas,
+            "{} draws another build's atlas",
+            language.tag
+        );
+        views.push((
+            language.tag.clone(),
+            pack.fonts[0].atlas.rgba.clone(),
+            pack.data.fonts[0].atlas.to_png(),
+        ));
         assert_eq!(
             pack.data.fonts[0].glyph_width.len(),
             pack.fonts[0].glyph_width.len(),
             "{}: the two font views disagree on the glyph count",
-            locale.tag
+            language.tag
         );
     }
-    let distinct = |what: &str, values: &[(&str, Vec<u8>)]| {
+    assert!(
+        frames.len() > 1,
+        "the tree carries fewer than two recovered languages, so nothing here \
+         is being compared"
+    );
+    let distinct = |what: &str, values: &[(String, Vec<u8>)]| {
         for (index, (tag, value)) in values.iter().enumerate() {
             for (other_tag, other) in &values[index + 1..] {
                 assert_ne!(
@@ -305,57 +388,39 @@ fn every_recovered_language_redraws_the_recovered_text() {
     };
     distinct("main menu", &frames);
     distinct("recovered text", &labels);
-    // The Russian and English builds ship a byte-identical atlas - the very
-    // fact `GlyphPage` documents - so only Czech can differ here.
-    let czech = atlases
-        .iter()
-        .find(|(tag, _)| *tag == "cz")
-        .expect("the Czech pack");
-    let russian = atlases
-        .iter()
-        .find(|(tag, _)| *tag == "ru")
-        .expect("the Russian pack");
-    assert_ne!(
-        czech.1, russian.1,
-        "the Czech pack must bring its own font atlas, not borrow the Russian one"
+    // Some pairs of recovered builds ship byte-identical atlases and some do
+    // not; which pairs is content rather than policy. What both views have to
+    // agree on is *which* - a decoded face that moved while the parsed pack
+    // stayed behind is exactly the shipped defect, and it shows up here as the
+    // two views disagreeing about a pair.
+    for (index, (tag, decoded, raw)) in views.iter().enumerate() {
+        for (other_tag, other_decoded, other_raw) in views.iter().skip(index + 1) {
+            assert_eq!(
+                decoded == other_decoded,
+                raw == other_raw,
+                "{tag} and {other_tag}: the decoded faces and the parsed pack \
+                 disagree about whether the two builds ship the same atlas"
+            );
+        }
+    }
+    assert!(
+        views.iter().any(|(_, decoded, _)| decoded != &views[0].1),
+        "every recovered build ships the same atlas, so a pack that borrowed \
+         another build's would be invisible here"
     );
-    assert_eq!(
-        atlases
-            .iter()
-            .find(|(tag, _)| *tag == "en")
-            .expect("the English pack")
-            .1,
-        russian.1,
-        "the Russian and English builds ship a byte-identical font atlas"
-    );
-    let raw = |tag: &str| {
-        raw_atlases
-            .iter()
-            .find(|(name, _)| *name == tag)
-            .expect("the pack")
-            .1
-            .clone()
-    };
-    assert_ne!(
-        raw("cz"),
-        raw("ru"),
-        "the parsed pack must carry the Czech atlas too, not only the decoded \
-         faces: `font_atlas_png` and `font_metrics_json` read this one"
-    );
-    assert_eq!(raw("en"), raw("ru"));
 }
 
-/// A fresh profile opens in English, in pixels.
+/// A fresh profile opens on the language the tree names, in pixels.
 ///
-/// The player asked for English; the Russian N70 build stays the code and
-/// content baseline. Those are separate facts and this holds both apart. The
-/// tag alone would prove neither, because the flow can name a language its
-/// pack never loaded - that is the exact disagreement
+/// The player asked for a language other than the baseline; the baseline stays
+/// the code and content baseline. Those are separate facts and this holds both
+/// apart. The tag alone would prove neither, because the flow can name a
+/// language its pack never loaded - that is the exact disagreement
 /// `a_failed_load_leaves_the_row_where_the_pack_is` exists to catch - so the
 /// subject here is the drawn menu, every word of which is recovered text in
 /// the recovered font.
 #[test]
-fn a_fresh_profile_opens_in_english() {
+fn a_fresh_profile_opens_on_the_language_the_tree_names() {
     let Some(mut pack) = pack() else {
         return; // original archives are intentionally not distributed
     };
@@ -365,35 +430,63 @@ fn a_fresh_profile_opens_in_english() {
         MainMenuChrome::new(false).render(&mut surface, pack);
         surface.rgba().to_vec()
     };
+    let set = tree().set();
+    let default = set
+        .default_language()
+        .expect("a tree with languages in it opens in one of them");
     // The pack a host has just loaded holds the bundle's root `d`, which is
-    // the Russian baseline; the host then moves it to whatever language the
-    // flow opens on. That pair is what a player actually meets.
-    let flow = PlayChrome::new(false);
-    assert_eq!(pack.locale().tag, "ru", "the root `d` is the Russian pack");
-    pack.set_locale(flow.locale(), &bundle_asset)
-        .unwrap_or_else(|error| panic!("{}: {error}", flow.locale()));
+    // the tree's baseline; the host then moves it to whatever language the
+    // tree opens on. That pair is what a player actually meets, and the
+    // bundle above is built on the same fact.
+    assert_eq!(
+        baseline().pack,
+        "d",
+        "the baseline's pack is the archive's own `d`"
+    );
+    assert!(
+        baseline().is_recovered(),
+        "the baseline is a recovered build"
+    );
+    assert_eq!(
+        pack.locale_tag(),
+        baseline().tag,
+        "the root `d` is the baseline pack"
+    );
+    let mut flow = seeded_flow(&pack);
+    assert_eq!(flow.locale(), baseline().tag);
+
+    // The rest of what both hosts do: move the pack to the tree's default and
+    // put the row where the pack is.
+    pack.set_locale(&default.tag, &bundle_asset)
+        .unwrap_or_else(|error| panic!("{}: {error}", default.tag));
+    flow.set_locale(pack.locale_tag());
+    assert_eq!(flow.locale(), default.tag);
     let opened = menu(&pack);
 
-    pack.set_locale("en", &bundle_asset).unwrap();
-    let english = menu(&pack);
-    pack.set_locale("ru", &bundle_asset).unwrap();
-    let russian = menu(&pack);
+    // The claim is only worth making because the packs draw different menus.
+    // The neighbour in the cycle is whichever language the tree puts next, so
+    // this is a comparison the tree can never make vacuous while it holds more
+    // than one language.
+    let neighbour = set
+        .next_after(&default.tag)
+        .expect("the cycle closes over the tree");
     assert_ne!(
-        english, russian,
+        neighbour.tag, default.tag,
+        "the tree holds one language, so a selector cannot be tested at all"
+    );
+    pack.set_locale(&neighbour.tag, &bundle_asset)
+        .unwrap_or_else(|error| panic!("{}: {error}", neighbour.tag));
+    assert_ne!(
+        opened,
+        menu(&pack),
         "the two packs draw the same menu, so this test cannot tell them apart"
     );
+    pack.set_locale(&default.tag, &bundle_asset)
+        .unwrap_or_else(|error| panic!("{}: {error}", default.tag));
     assert_eq!(
-        opened, english,
-        "a fresh profile must open on English pixels"
-    );
-    // And the baseline is where it was: the bundle is still built from the
-    // Russian archive, whose pack is still the root `d` this test loaded.
-    assert_eq!(
-        (
-            stalker_content::RECOVERED_LOCALES[0].tag,
-            stalker_content::RECOVERED_LOCALES[0].data_pack
-        ),
-        ("ru", "d")
+        opened,
+        menu(&pack),
+        "a fresh profile must open on the pixels of the language the tree names"
     );
 }
 
@@ -402,16 +495,16 @@ fn a_fresh_profile_opens_in_english() {
 /// A player reported this one and the picture is unambiguous. Every recovered
 /// atlas draws its lowercase run as small capitals - they are the same cells
 /// the digits `0` and `5` come from - and every recovered settings row is
-/// spelled in it: `звуки` / `sounds` / `zvuk` over `вкл.` / `on` / `zap.`. An
-/// uppercase `LANGUAGE` / `RU` reaches for the full-height capital cells
-/// instead and stands a pixel taller than both rows above it. Nothing in the
-/// model says so - the row's y, its font, its anchor and its column were all
-/// already the recovered ones - so the gate has to be on the pixels.
+/// spelled in it, label over value. An uppercase `LANGUAGE` / code reaches for
+/// the full-height capital cells instead and stands a pixel taller than both
+/// rows above it. Nothing in the model says so - the row's y, its font, its
+/// anchor and its column were all already the recovered ones - so the gate has
+/// to be on the pixels.
 ///
 /// The band is measured rather than written down: the recovered rows of the
 /// recovered languages define it, and the language row has to occupy exactly
-/// it in every language the row can reach. The draft languages' own rows
-/// cannot serve as a reference - Polish spells slot 42 `dźwięki`, an acute
+/// it in every language the row can reach. The translated languages' own rows
+/// cannot serve as a reference - one of them spells slot 42 with an acute
 /// above the band and an ogonek below it - but the language row is ASCII in
 /// every face, so it is held to the recovered band there too.
 #[test]
@@ -421,21 +514,27 @@ fn the_language_row_is_drawn_at_the_size_of_the_rows_beside_it() {
     };
     // What the recovered rows measure, in every recovered language.
     let mut recovered: Option<Vec<usize>> = None;
-    for locale in stalker_content::RECOVERED_LOCALES {
-        pack.set_locale(locale.tag, &bundle_asset).unwrap();
+    let mut measured = 0;
+    for language in tree()
+        .set()
+        .iter()
+        .filter(|language| language.is_recovered())
+    {
+        pack.set_locale(&language.tag, &bundle_asset)
+            .unwrap_or_else(|error| panic!("{}: {error}", language.tag));
         let frame = settings_on_language_row(&pack);
-        for row in 0..stalker_present::screens::LANGUAGE_ROW {
+        for row in 0..LANGUAGE_ROW_INDEX {
             let band = row_text_rows(&frame, row);
             assert!(
                 !band.is_empty(),
                 "{} row {row} drew nothing, so it cannot say what a row's \
                  size is",
-                locale.tag
+                language.tag
             );
             assert!(
                 band.windows(2).all(|pair| pair[1] == pair[0] + 1),
                 "{} row {row} is not one contiguous band of text: {band:?}",
-                locale.tag
+                language.tag
             );
             match &recovered {
                 None => recovered = Some(band),
@@ -444,25 +543,33 @@ fn the_language_row_is_drawn_at_the_size_of_the_rows_beside_it() {
                     "{} row {row} disagrees with the recovered rows measured \
                      before it, so there is no single size to hold the \
                      language row to",
-                    locale.tag
+                    language.tag
                 ),
             }
+            measured += 1;
         }
     }
     let recovered = recovered.expect("the recovered rows");
+    assert!(
+        measured > 0,
+        "no recovered row was measured, so there is no size to hold anything to"
+    );
     // And the language row, in every language it can be showing.
-    for locale in stalker_content::FONT_LOCALES {
-        pack.set_locale(locale.tag, &bundle_asset)
-            .unwrap_or_else(|error| panic!("{}: {error}", locale.tag));
+    let mut held = 0;
+    for language in tree().set().iter() {
+        pack.set_locale(&language.tag, &bundle_asset)
+            .unwrap_or_else(|error| panic!("{}: {error}", language.tag));
         let frame = settings_on_language_row(&pack);
-        let band = row_text_rows(&frame, stalker_present::screens::LANGUAGE_ROW);
+        let band = row_text_rows(&frame, LANGUAGE_ROW_INDEX);
         assert_eq!(
             band, recovered,
             "the language row occupies rows {band:?} of its band in {} while \
              the recovered rows occupy {recovered:?}",
-            locale.tag
+            language.tag
         );
+        held += 1;
     }
+    assert!(held > 0, "the tree offers no language to hold the row to");
 }
 
 /// The language row cycles every offered language and asks the host to load
@@ -472,38 +579,49 @@ fn the_language_row_cycles_and_asks_the_host_to_load() {
     let Some(mut pack) = pack() else {
         return; // original archives are intentionally not distributed
     };
-    let mut flow = PlayChrome::new(false);
-    let mut dialogue = stalker_present::hud::DialogueChromeState::default();
+    let set = tree().set();
+    let default = set
+        .default_language()
+        .expect("a tree with languages in it opens in one of them");
     // What both hosts do at construction: the pack loads holding the bundle's
-    // root `d`, and is then moved to the language a fresh profile opens on.
-    // Skipping it would leave the row naming one language over another
-    // language's pixels, which is the very thing the row must never do.
-    pack.set_locale(flow.locale(), &bundle_asset).unwrap();
+    // root `d`, the flow is given the tree's languages, and the pair is then
+    // moved to the language a fresh profile opens on. Skipping it would leave
+    // the row naming one language over another language's pixels, which is the
+    // very thing the row must never do.
+    let mut flow = seeded_flow(&pack);
+    let mut dialogue = stalker_present::hud::DialogueChromeState::default();
+    pack.set_locale(&default.tag, &bundle_asset)
+        .unwrap_or_else(|error| panic!("{}: {error}", default.tag));
+    flow.set_locale(pack.locale_tag());
     open_settings(&mut flow, &pack);
 
-    // Walk the cursor to the language row: the recovered two rows first.
-    for _ in 0..stalker_present::screens::LANGUAGE_ROW {
+    // Walk the cursor to the language row: the recovered rows first.
+    let row = flow
+        .language_row()
+        .expect("the tree offers more than one language, so the row is there");
+    for _ in 0..row {
         flow.handle_input(ChromeInput::Down, None, Some(&pack), &mut dialogue, 0);
     }
     let ChromeScreen::Settings(settings) = &flow.screen else {
         panic!("expected the settings screen");
     };
-    assert_eq!(settings.selected, stalker_present::screens::LANGUAGE_ROW);
+    assert_eq!(settings.selected, row);
+    assert_eq!(flow.settings_row_count(), row + 1);
 
     // One full cycle: every offered language once, in order, back to the
-    // start, with a host load asked for at every step. The drafts are in the
-    // cycle because the player asked for them; the pack the host loads for
+    // start, with a host load asked for at every step. The translations are in
+    // the cycle because the player asked for them; the pack the host loads for
     // each is the generated one the bundle carries.
-    let offered = stalker_content::FONT_LOCALES.len();
-    let mut seen = vec![flow.locale()];
+    let offered = set.len();
+    let mut seen = vec![flow.locale().to_owned()];
     let mut frames = vec![settings_pixels(&pack, &flow)];
     for _ in 0..offered {
         let actions = flow.handle_input(ChromeInput::Fire, None, Some(&pack), &mut dialogue, 0);
         let tag = match actions.as_slice() {
-            [ChromeAction::SelectLocale { tag }] => *tag,
+            [ChromeAction::SelectLocale { tag }] => tag.clone(),
             other => panic!("the language row must ask the host to load, got {other:?}"),
         };
-        pack.set_locale(tag, &bundle_asset)
+        pack.set_locale(&tag, &bundle_asset)
             .unwrap_or_else(|error| panic!("{tag}: {error}"));
         seen.push(tag);
         frames.push(settings_pixels(&pack, &flow));
@@ -520,8 +638,8 @@ fn the_language_row_cycles_and_asks_the_host_to_load() {
     }
     // The value half is checked by what it says rather than by how much ink
     // it has: the label's tail crosses into that half, so a count cannot tell
-    // `ru` from an empty row, but no two of the six codes can paint the same
-    // pixels.
+    // a code from an empty row, but no two of the offered codes can paint the
+    // same pixels.
     let value_half = |frame: &Vec<u8>| language_row_band(frame, Half::Value);
     for (index, frame) in frames.iter().enumerate().take(offered) {
         for (other_index, other) in frames.iter().enumerate().take(offered).skip(index + 1) {
@@ -540,19 +658,22 @@ fn the_language_row_cycles_and_asks_the_host_to_load() {
         "the cycle returns to the value it started on"
     );
     // The cycle starts wherever a fresh profile opens and visits every
-    // offered language exactly once before coming home.
-    let start = stalker_content::FONT_LOCALES
-        .iter()
-        .position(|locale| locale.tag == stalker_content::DEFAULT_LOCALE)
-        .expect("the default is an offered language");
-    let expected: Vec<&str> = (0..=offered)
-        .map(|step| stalker_content::FONT_LOCALES[(start + step) % offered].tag)
-        .collect();
+    // offered language exactly once before coming home, in the order the tree
+    // puts them in.
+    let mut expected = vec![default.tag.clone()];
+    let mut tag = default.tag.clone();
+    for _ in 0..offered {
+        tag = set
+            .next_after(&tag)
+            .expect("the cycle closes over the tree")
+            .tag
+            .clone();
+        expected.push(tag.clone());
+    }
     assert_eq!(seen, expected, "the row must cycle every offered language");
     assert_eq!(
-        seen[0],
-        stalker_content::DEFAULT_LOCALE,
-        "a fresh profile opens on the default language"
+        seen[0], default.tag,
+        "a fresh profile opens on the language the tree names"
     );
     // The first and last frames are the same language, so they must match;
     // every neighbouring pair in between must not.
@@ -572,39 +693,49 @@ fn the_language_row_cycles_and_asks_the_host_to_load() {
 /// Only the text table and the fonts move; the sprite and composite tables
 /// stay the running build's.
 ///
-/// The Czech pack is the sharp case: its `d` carries a *different* sprite
-/// table, so a swap that took the whole pack would relayout the screen rather
-/// than translate it.
+/// The claim is only worth making because the recovered builds genuinely
+/// disagree about layout: at least one of them lays its 2D chrome out
+/// differently from the baseline, so a swap that took the whole pack would
+/// relayout the screen rather than translate it. Which build that is, is
+/// content; that some build is, is what this looks for first.
 #[test]
 fn a_language_change_leaves_the_recovered_layout_alone() {
     let Some(mut pack) = pack() else {
         return; // original archives are intentionally not distributed
     };
-    let baseline = pack.data.sprites.clone();
-    // The claim is only worth making because the packs genuinely disagree:
-    // the Czech build lays its 2D chrome out differently, so a swap that took
-    // the whole pack would relayout the screen rather than translate it.
-    let czech =
-        stalker_formats::data_pack::parse(&bundle_asset("locales/cz/d").expect("the Czech pack"))
-            .expect("the Czech pack parses");
-    assert_ne!(
-        czech.sprites, baseline,
-        "the Czech and Russian sprite tables are identical, so this test \
+    let baseline_sprites = pack.data.sprites.clone();
+    let mut divergent = 0;
+    for language in tree()
+        .set()
+        .iter()
+        .filter(|language| language.is_recovered())
+    {
+        let other = stalker_formats::data_pack::parse(
+            &bundle_asset(&language.pack).expect("every language carries its pack"),
+        )
+        .expect("the recovered pack parses");
+        if other.sprites != baseline_sprites {
+            divergent += 1;
+        }
+    }
+    assert!(
+        divergent > 0,
+        "every recovered build ships the baseline's sprite table, so this test \
          cannot tell a text swap from a whole-pack swap"
     );
-    for locale in stalker_content::FONT_LOCALES {
-        pack.set_locale(locale.tag, &bundle_asset)
-            .unwrap_or_else(|error| panic!("{}: {error}", locale.tag));
+    for language in tree().set().iter() {
+        pack.set_locale(&language.tag, &bundle_asset)
+            .unwrap_or_else(|error| panic!("{}: {error}", language.tag));
         assert_eq!(
-            pack.data.sprites, baseline,
+            pack.data.sprites, baseline_sprites,
             "{} moved the sprite table, which is layout rather than language",
-            locale.tag
+            language.tag
         );
         assert_eq!(
             pack.data.text.entry_count(),
             stalker_content::N70_TEXT_SLOT_COUNT,
             "{} changed the slot count",
-            locale.tag
+            language.tag
         );
     }
 }
@@ -628,57 +759,67 @@ fn the_language_row_is_spellable_in_every_offered_font() {
     // Everything the row can ever be asked to draw: its label, and every
     // offered code - the row shows the *next* code before the host has
     // swapped the face under it.
-    let drawn: Vec<&str> = std::iter::once(stalker_present::screens::LANGUAGE_ROW_LABEL)
-        .chain(
-            stalker_content::FONT_LOCALES
-                .iter()
-                .map(|locale| locale.code),
-        )
+    let drawn: Vec<String> = std::iter::once(LANGUAGE_ROW_LABEL.to_owned())
+        .chain(tree().set().iter().map(|language| language.code.clone()))
         .collect();
-    for locale in stalker_content::FONT_LOCALES.iter() {
-        pack.set_locale(locale.tag, &bundle_asset)
-            .unwrap_or_else(|error| panic!("{}: {error}", locale.tag));
-        let cut = locale.generated.then(|| {
-            stalker_content::generate_font_pack(locale, donors)
-                .unwrap_or_else(|error| panic!("{}: {error}", locale.tag))
+    let mut cut_faces = 0;
+    for language in tree().set().iter() {
+        pack.set_locale(&language.tag, &bundle_asset)
+            .unwrap_or_else(|error| panic!("{}: {error}", language.tag));
+        let catalog = tree()
+            .catalog(&language.tag)
+            .unwrap_or_else(|error| panic!("{}: {error}", language.tag));
+        let cut = language.is_generated().then(|| {
+            stalker_content::generate_font_pack(language, catalog.as_ref(), donors, tree().pages())
+                .unwrap_or_else(|error| panic!("{}: {error}", language.tag))
         });
+        cut_faces += usize::from(cut.is_some());
         for text in &drawn {
             let glyphs = pack
                 .encode(text)
-                .unwrap_or_else(|missing| panic!("{}: cannot draw {missing:?}", locale.tag));
+                .unwrap_or_else(|missing| panic!("{}: cannot draw {missing:?}", language.tag));
             assert_eq!(glyphs.len(), text.chars().count());
             if let Some(cut) = &cut {
                 let own = cut
                     .font
                     .encode(text)
-                    .unwrap_or_else(|missing| panic!("{}: cannot cut {missing:?}", locale.tag));
+                    .unwrap_or_else(|missing| panic!("{}: cannot cut {missing:?}", language.tag));
                 assert_eq!(
                     glyphs,
                     own.iter().map(|&glyph| glyph as i8).collect::<Vec<_>>(),
                     "{}: the recovered page and the cut face disagree on \
                      {text:?}, so the row would draw the wrong cells",
-                    locale.tag
+                    language.tag
                 );
             }
         }
     }
+    assert!(
+        cut_faces > 0,
+        "no cut face was compared, so the half of this gate that matters ran \
+         on nothing"
+    );
 }
 
 /// A host that cannot load the asked-for language puts the row back.
 ///
 /// The native `--jar` route carries only its own build's language, so this is
-/// the ordinary case there rather than an edge one. A row left showing `en`
-/// over Russian pixels is worse than a row that refuses to move.
+/// the ordinary case there rather than an edge one. A row naming a language
+/// over another language's pixels is worse than a row that refuses to move.
 #[test]
 fn a_failed_load_leaves_the_row_where_the_pack_is() {
     let Some(mut pack) = pack() else {
         return; // original archives are intentionally not distributed
     };
-    let only_baseline = |name: &str| (name == "d").then(|| bundle_asset("d")).flatten();
-    let mut flow = PlayChrome::new(false);
+    let root = baseline().pack.clone();
+    let only_baseline = move |name: &str| (root == name).then(|| bundle_asset(&root)).flatten();
+    let mut flow = seeded_flow(&pack);
     let mut dialogue = stalker_present::hud::DialogueChromeState::default();
     open_settings(&mut flow, &pack);
-    for _ in 0..stalker_present::screens::LANGUAGE_ROW {
+    let row = flow
+        .language_row()
+        .expect("the tree offers more than one language, so the row is there");
+    for _ in 0..row {
         flow.handle_input(ChromeInput::Down, None, Some(&pack), &mut dialogue, 0);
     }
     let actions = flow.handle_input(ChromeInput::Fire, None, Some(&pack), &mut dialogue, 0);
@@ -688,39 +829,71 @@ fn a_failed_load_leaves_the_row_where_the_pack_is() {
     // The host tries and fails, then resyncs the row exactly as the two
     // frontends do.
     assert!(pack.set_locale(tag, &only_baseline).is_err());
-    flow.set_locale(pack.locale().tag);
+    let seeded = pack.locale_tag().to_owned();
+    flow.set_locale(&seeded);
     assert_eq!(
         flow.locale(),
-        pack.locale().tag,
+        pack.locale_tag(),
         "the row and the pixels must agree after a refused load"
     );
 }
 
-/// A bundle without a locale pack says so instead of drawing blanks.
+/// A bundle without a language's pack says so instead of drawing blanks.
 #[test]
 fn a_missing_locale_pack_is_an_error_not_a_silent_fallback() {
     let Some(mut pack) = pack() else {
         return; // original archives are intentionally not distributed
     };
-    let only_baseline = |name: &str| (name == "d").then(|| bundle_asset("d")).flatten();
-    let error = pack.set_locale("cz", &only_baseline).unwrap_err();
+    let root = baseline().pack.clone();
+    let only_baseline = move |name: &str| (root == name).then(|| bundle_asset(&root)).flatten();
+    let set = tree().set();
+    // A recovered language that is not the one the root `d` already is: its
+    // pack is a member of its own, and a host that does not carry it has to
+    // be told which member it went looking for.
+    let carried = set
+        .iter()
+        .find(|language| language.is_recovered() && language.pack != baseline().pack)
+        .expect("the tree carries a recovered language beside the baseline");
+    let error = pack.set_locale(&carried.tag, &only_baseline).unwrap_err();
     assert!(
-        error.to_string().contains("locales/cz/d"),
+        error.to_string().contains(&carried.pack),
         "the error must name the absent member: {error}"
     );
-    assert_eq!(pack.locale().tag, "ru", "a failed swap changes nothing");
-    // Polish is an offered language, and the bundle carries a generated pack
-    // for it; a host whose archive does not is the case that matters here,
-    // and the error has to name the member it went looking for.
-    let error = pack.set_locale("pl", &only_baseline).unwrap_err();
+    assert_eq!(
+        pack.locale_tag(),
+        baseline().tag,
+        "a failed swap changes nothing"
+    );
+    // And a translated language, whose pack the bundle generates: a host whose
+    // archive does not carry it is the case that matters here, and the error
+    // has to name the member it went looking for.
+    let generated = set
+        .iter()
+        .find(|language| language.is_generated())
+        .expect("the tree carries a language the original never shipped");
+    let error = pack.set_locale(&generated.tag, &only_baseline).unwrap_err();
     assert!(
-        error.to_string().contains("locales/pl/d"),
+        error.to_string().contains(&generated.pack),
         "the error must name the absent member: {error}"
     );
-    assert_eq!(pack.locale().tag, "ru", "a failed swap changes nothing");
-    let error = pack.set_locale("de", &bundle_asset).unwrap_err();
-    assert!(
-        error.to_string().contains("not a shipped language"),
-        "a language the project cuts no face for is refused by name: {error}"
+    assert_eq!(
+        pack.locale_tag(),
+        baseline().tag,
+        "a failed swap changes nothing"
     );
+    // A tag the tree does not hold is refused by name rather than falling back
+    // to whatever is resident.
+    let absent = "zz";
+    assert!(
+        set.get(absent).is_none(),
+        "the fixture tag must not be a language the tree holds"
+    );
+    let error = pack.set_locale(absent, &bundle_asset).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("not a language this content offers"),
+        "a language the tree does not hold is refused by name: {error}"
+    );
+    assert_eq!(pack.locale_tag(), baseline().tag);
 }

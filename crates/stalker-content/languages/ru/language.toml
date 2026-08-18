@@ -1,0 +1,20 @@
+# Russian: the content baseline.
+#
+# The shipped tree is built from this build's archive, so its pack is that
+# archive's own `d` rather than a second copy under this directory. The
+# catalog beside this file is the reviewed reading of that very text table,
+# and the re-encode gate holds the two to each other slot for slot.
+code = "ru"
+order = 10
+baseline = true
+pack = "d"
+
+[text]
+source = "recovered"
+archive = "nokia-n70_ru.jar"
+catalog = "ru.ftl"
+state = "release"
+
+[font]
+archive = "nokia-n70_ru.jar"
+page = "russian"

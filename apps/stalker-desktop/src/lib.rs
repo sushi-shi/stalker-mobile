@@ -66,6 +66,40 @@ pub fn import_content(jar_bytes: &[u8]) -> Result<Arc<ContentDatabase>, DesktopE
         .map_err(|error| DesktopError(format!("cannot import JAR: {error}")))
 }
 
+/// Imports an unpacked content tree — the directory the play exporter writes.
+///
+/// The members are the paths under the tree root, so the language tree inside
+/// it arrives as members too and the engine discovers the languages from it
+/// exactly as the browser does.
+pub fn import_content_tree(root: &std::path::Path) -> Result<Arc<ContentDatabase>, DesktopError> {
+    let mut members = std::collections::BTreeMap::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(directory) = stack.pop() {
+        let entries = std::fs::read_dir(&directory)
+            .map_err(|error| DesktopError(format!("{}: {error}", directory.display())))?;
+        for entry in entries {
+            let entry =
+                entry.map_err(|error| DesktopError(format!("{}: {error}", directory.display())))?;
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let name = path
+                .strip_prefix(root)
+                .map_err(|_| DesktopError(format!("{} is outside the tree", path.display())))?
+                .to_string_lossy()
+                .replace('\\', "/");
+            let bytes = std::fs::read(&path)
+                .map_err(|error| DesktopError(format!("{}: {error}", path.display())))?;
+            members.insert(name, bytes);
+        }
+    }
+    ContentDatabase::import_members(members)
+        .map(Arc::new)
+        .map_err(|error| DesktopError(format!("cannot import the content tree: {error}")))
+}
+
 /// The recovered level IDs of an imported archive, in play order.
 ///
 /// `ContentDatabase` keys levels by their stable string ID, so iterating it
@@ -292,7 +326,7 @@ use stalker_present::surface::Surface;
 use stalker_present::{GameFrame, Presentation};
 
 /// What the host must do in response to routed chrome input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlayHostAction {
     /// Leave the game (close the window / end the test).
     Exit,
@@ -306,7 +340,7 @@ pub enum PlayHostAction {
     PersistSettings {
         sound: bool,
         vibration: bool,
-        locale: &'static str,
+        locale: String,
     },
 }
 
@@ -406,13 +440,22 @@ impl NativePlay {
             host_commands: Vec::new(),
             pending_host_actions: Vec::new(),
         };
-        // The pack loads as the archive's own language; the flow opens on the
-        // player-facing default. Reconciling the two here, through the very
-        // path the settings row uses, is what keeps the row and the pixels
-        // from disagreeing before anyone has pressed a key. A content set
-        // without the default keeps its own language and says so through the
-        // row rather than through a lie.
-        let _ = play.set_locale(stalker_content::DEFAULT_LOCALE);
+        // The languages the row offers are the content's own tree; the flow's
+        // list is a derived view of it. The pack loads holding the tree's
+        // baseline pack while the flow opens on the tree's default, and
+        // reconciling the two here — through the very path the settings row
+        // uses — is what keeps the row and the pixels from disagreeing before
+        // anyone has pressed a key. Content without a language tree keeps its
+        // own single language and draws no row, exactly as the original had
+        // none.
+        let tags = play.pack.languages().tags();
+        play.flow.set_languages(tags);
+        let seeded = play.pack.locale_tag().to_owned();
+        play.flow.set_locale(&seeded);
+        if let Some(default) = play.content.languages().default_language() {
+            let tag = default.tag.clone();
+            let _ = play.set_locale(&tag);
+        }
         Ok(play)
     }
 
@@ -538,12 +581,13 @@ impl NativePlay {
             .pack
             .set_locale_from_content(&self.content, tag)
             .map_err(|error| DesktopError(error.to_string()));
-        self.flow.set_locale(self.pack.locale().tag);
+        let seeded = self.pack.locale_tag().to_owned();
+        self.flow.set_locale(&seeded);
         outcome
     }
 
-    /// The recovered language currently drawn.
-    pub fn locale(&self) -> &'static str {
+    /// The language currently drawn.
+    pub fn locale(&self) -> &str {
         self.flow.locale()
     }
 
@@ -602,7 +646,7 @@ impl NativePlay {
                 // row that disagrees with the screen is worse than one that
                 // refuses to move.
                 ChromeAction::SelectLocale { tag } => {
-                    if let Err(error) = self.set_locale(tag) {
+                    if let Err(error) = self.set_locale(&tag) {
                         eprintln!("warning: {error}");
                     }
                 }

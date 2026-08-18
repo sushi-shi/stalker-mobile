@@ -532,7 +532,7 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
     // owns and `locale_switch` gates, and restating it here would only give it
     // a second owner to drift from.
     chrome.handle_input(ChromeInput::Fire, None, None, &mut dialogue, 10_050);
-    let chosen_locale = chrome.locale();
+    let chosen_locale = chrome.locale().to_owned();
     let actions = chrome.handle_input(ChromeInput::SoftLeft, None, None, &mut dialogue, 10_050);
     assert_eq!(
         actions,

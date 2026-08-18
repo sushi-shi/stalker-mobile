@@ -1,0 +1,95 @@
+# The recovered reading of the English atlas.
+#
+# Cells 0-77, the shared basic page. The compact font deliberately reuses
+# lowercase `o` for digit `0` and lowercase `s` for digit `5`, so those two
+# digits have no cell of their own and appear as further readings below.
+# Cell 77 draws a percent sign - a dot, a rising diagonal, a dot - and every
+# recovered stat line spells percent with it; cell 76 is the 3x3 mark above
+# the baseline that no text slot of any surviving build references.
+#
+# One `<cell>\t<character>` per line. A cell's first line is its primary
+# reading, which is what a decode reports for it; later lines for the same
+# cell are further readings, which spell but never come back out of a decode.
+# The primary run is contiguous from cell 0 and is the number of cells the
+# atlas is read as having. Space and newline are text-table sentinels rather
+# than cells and appear nowhere here.
+0	o
+1	1
+2	2
+3	3
+4	4
+5	s
+6	6
+7	7
+8	8
+9	9
+10	A
+11	B
+12	C
+13	D
+14	E
+15	F
+16	G
+17	H
+18	I
+19	J
+20	K
+21	L
+22	M
+23	N
+24	O
+25	P
+26	Q
+27	R
+28	S
+29	T
+30	U
+31	V
+32	W
+33	X
+34	Y
+35	Z
+36	a
+37	b
+38	c
+39	d
+40	e
+41	f
+42	g
+43	h
+44	i
+45	j
+46	k
+47	l
+48	m
+49	n
+50	p
+51	q
+52	r
+53	t
+54	u
+55	v
+56	w
+57	x
+58	y
+59	z
+60	=
+61	:
+62	.
+63	,
+64	!
+65	?
+66	+
+67	-
+68	#
+69	/
+70	\
+71	'
+72	"
+73	(
+74	)
+75	$
+76	&
+77	%
+0	0
+5	5

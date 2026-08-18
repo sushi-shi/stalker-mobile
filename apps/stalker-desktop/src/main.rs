@@ -35,10 +35,16 @@ use stalker_scene::Bounds;
 
 const USAGE: &str = "\
 USAGE:
-    stalker-desktop --jar <path> [--level <id>] [--list-levels] [--play]
+    stalker-desktop (--jar <path> | --content <dir>) [--level <id>]
+                    [--list-levels] [--play]
 
 OPTIONS:
-    --jar <path>     original N70 game archive (imported automatically)
+    --jar <path>     original N70 game archive (imported automatically). A raw
+                     archive carries one language and no way to say which, so
+                     the settings screen has no language row on this route.
+    --content <dir>  unpacked content tree as `stalker-play-export` writes it
+                     (its `content/` directory). This is what the website
+                     ships, language tree included.
     --level <id>     recovered level to open (default: levels/l0)
     --list-levels    print the archive's recovered level IDs and exit
     --play           play the recovered game slice (176x208 logical canvas,
@@ -66,7 +72,7 @@ CONTROLS:
 ";
 
 struct Args {
-    jar: PathBuf,
+    source: ContentSource,
     level: String,
     list_levels: bool,
     play: bool,
@@ -74,8 +80,16 @@ struct Args {
     exit_after: Option<std::time::Duration>,
 }
 
+/// Where the game's content comes from.
+enum ContentSource {
+    /// An original archive, imported whole.
+    Jar(PathBuf),
+    /// An unpacked tree of members, read file by file.
+    Tree(PathBuf),
+}
+
 fn parse_args() -> Result<Args, String> {
-    let mut jar = None;
+    let mut source = None;
     let mut level = "levels/l0".to_owned();
     let mut list_levels = false;
     let mut play = false;
@@ -85,7 +99,14 @@ fn parse_args() -> Result<Args, String> {
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--jar" => {
-                jar = Some(PathBuf::from(arguments.next().ok_or("--jar needs a path")?));
+                source = Some(ContentSource::Jar(PathBuf::from(
+                    arguments.next().ok_or("--jar needs a path")?,
+                )));
+            }
+            "--content" => {
+                source = Some(ContentSource::Tree(PathBuf::from(
+                    arguments.next().ok_or("--content needs a directory")?,
+                )));
             }
             "--level" => {
                 level = arguments.next().ok_or("--level needs a level id")?;
@@ -111,7 +132,7 @@ fn parse_args() -> Result<Args, String> {
         }
     }
     Ok(Args {
-        jar: jar.ok_or("--jar <path> is required")?,
+        source: source.ok_or("--jar <path> or --content <dir> is required")?,
         level,
         list_levels,
         play,
@@ -131,14 +152,17 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let jar_bytes = match std::fs::read(&args.jar) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            eprintln!("error: cannot read {}: {error}", args.jar.display());
-            return ExitCode::FAILURE;
-        }
+    let content = match &args.source {
+        ContentSource::Jar(path) => match std::fs::read(path) {
+            Ok(bytes) => import_content(&bytes),
+            Err(error) => {
+                eprintln!("error: cannot read {}: {error}", path.display());
+                return ExitCode::FAILURE;
+            }
+        },
+        ContentSource::Tree(path) => stalker_desktop::import_content_tree(path),
     };
-    let content = match import_content(&jar_bytes) {
+    let content = match content {
         Ok(content) => content,
         Err(error) => {
             eprintln!("error: {error}");

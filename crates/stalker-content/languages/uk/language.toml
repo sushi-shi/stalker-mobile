@@ -1,0 +1,14 @@
+# Ukrainian: a machine translation of the recovered Russian baseline. `Є`/`є`
+# are `Э`/`э` mirrored and `Ї`/`ї` are the one pair drawn from rules, the
+# recovered `I` and `i` being single-pixel bars with nowhere to put two dots.
+code = "uk"
+order = 60
+
+[text]
+source = "translated"
+catalog = "uk.ftl"
+state = "draft"
+
+[font]
+archive = "nokia-n70_ru.jar"
+page = "russian"

@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "tools/corpus"))
 import decode_localization as decoder  # noqa: E402
 
 EXTRACT = ROOT / "_reference/localization"
-CATALOG = ROOT / "crates/stalker-content/locales/ru.ftl"
+CATALOG = ROOT / "crates/stalker-content/languages/ru/ru.ftl"
 
 
 class CodePageTest(unittest.TestCase):
@@ -144,69 +144,109 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class RustPageMirrorTest(unittest.TestCase):
+class ShippedPageMirrorTest(unittest.TestCase):
     """The Russian page exists twice; this is the seam that keeps it one page.
 
-    `stalker_formats::text::GlyphPage` owns the readings the *encoder* uses
-    (the settings row, any generated locale) and this module owns the ones the
+    The reading tables the runtime uses are content now: one
+    `crates/stalker-formats/pages/<name>/page` file per recovered atlas, shipped
+    into the tree the game runs on and parsed back by
+    `stalker_formats::text::CodePage`. This module owns the readings the
     readable catalog is decoded with. They are the same recovered fact, so a
     change to either must be a change to both, and a mismatch here is the only
     thing that would say so.
     """
 
-    RUST = ROOT / "crates/stalker-formats/src/text.rs"
+    PAGES = ROOT / "crates/stalker-formats/pages"
 
-    def rust_constant(self, name: str) -> str:
-        """The string literal of a `pub const <name>: &str = "…";`."""
-        import re
+    def shipped_page(self, name: str) -> tuple[list[str], list[tuple[int, str]]]:
+        """One reading table: the primary run in cell order, then the aliases."""
+        primary: list[str] = []
+        aliases: list[tuple[int, str]] = []
+        path = self.PAGES / name / "page"
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.rstrip()
+            if not line or line.startswith("#"):
+                continue
+            cell, character = line.split("\t", 1)
+            cell = int(cell)
+            if cell == len(primary):
+                primary.append(character)
+            else:
+                aliases.append((cell, character))
+        return primary, aliases
 
-        source = self.RUST.read_text(encoding="utf-8")
-        match = re.search(
-            rf'pub const {name}: &str =\s*"((?:[^"\\]|\\.)*)"', source
-        )
-        self.assertIsNotNone(match, f"{name} is not a plain string constant")
-        # Only Rust's two source escapes; a `unicode_escape` decode would
-        # mangle the Cyrillic the constant is mostly made of.
-        return match.group(1).replace('\\\\', '\\').replace('\\"', '"')
-
-    def rust_pairs(self, name: str) -> dict[int, str]:
-        """The `(glyph, 'char')` pairs of a `pub const <name>: &[(u8, char)]`."""
-        import re
-
-        source = self.RUST.read_text(encoding="utf-8")
-        start = source.index(f"const {name}: &[(u8, char)] = &[")
-        end = source.index("];", start)
-        body = source[start:end]
-        return {
-            int(glyph): character
-            for glyph, character in re.findall(r"\((\d+), '(.)'\)", body)
-        }
+    #: The one cell the two owners deliberately label differently. Its atlas
+    #: bitmap is a 3x3 mark above the baseline that no text slot of any
+    #: surviving build references, so nothing is decoded or encoded through it.
+    #: The shipped table needs distinct readings and gives it the `&` that cell
+    #: 77 - the real percent sign - gives up; this module leaves both at `%`
+    #: because it only ever decodes.
+    UNREFERENCED_CELL = 76
 
     def test_the_basic_page_matches(self):
-        self.assertEqual(self.rust_constant("BASIC_GLYPHS_TEXT"), decoder.BASIC_GLYPHS)
+        """The shipped table carries the reviewed readings, not the labels.
+
+        `decoder.BASIC_GLYPHS` is the historical label run, which `decode_lossy`
+        still emits because `_reference/localization/` is hash-locked to its
+        output; `decoder.LATIN_PAGE` is the same run with the reviewed percent
+        cell corrected, and that is what a shipped table has to be.
+        """
+        primary, _ = self.shipped_page("english")
+        self.assertEqual(len(primary), len(decoder.BASIC_GLYPHS))
+        self.assertEqual(
+            [
+                character
+                for cell, character in enumerate(primary)
+                if cell != self.UNREFERENCED_CELL
+            ],
+            [
+                decoder.LATIN_PAGE[cell]
+                for cell in range(len(primary))
+                if cell != self.UNREFERENCED_CELL
+            ],
+        )
+        self.assertEqual(primary[self.UNREFERENCED_CELL], "&")
+        self.assertEqual(decoder.LATIN_PAGE[self.UNREFERENCED_CELL], "%")
 
     def test_the_cyrillic_page_matches(self):
+        primary, _ = self.shipped_page("russian")
+        basic = len(decoder.BASIC_GLYPHS)
+        self.assertEqual("".join(primary[basic:]), decoder.CYRILLIC_PAGE)
+        english, _ = self.shipped_page("english")
         self.assertEqual(
-            self.rust_constant("RUSSIAN_EXTRA_GLYPHS"), decoder.CYRILLIC_PAGE
+            primary[:basic],
+            english,
+            "the Russian and English tables share the basic run",
         )
 
     def test_the_homoglyph_readings_match(self):
-        self.assertEqual(
-            self.rust_pairs("RUSSIAN_HOMOGLYPHS"), decoder.CYRILLIC_HOMOGLYPHS
-        )
+        _, aliases = self.shipped_page("russian")
+        shared = {glyph for glyph, _ in aliases if not _.isascii()}
+        cyrillic = {
+            glyph: character for glyph, character in aliases if not character.isascii()
+        }
+        self.assertEqual(cyrillic, decoder.CYRILLIC_HOMOGLYPHS)
+        self.assertTrue(shared)
+
+    def test_the_digits_share_their_cells(self):
+        """`0` and `5` have no cell of their own, on every recovered atlas."""
+        for name in sorted(path.name for path in self.PAGES.iterdir() if path.is_dir()):
+            primary, aliases = self.shipped_page(name)
+            digits = {character: glyph for glyph, character in aliases}
+            self.assertEqual(primary[digits["0"]], "o", name)
+            self.assertEqual(primary[digits["5"]], "s", name)
 
     def test_the_percent_reading_matches(self):
-        """Glyph 77 draws a percent sign; both sides carry that as an override.
+        """Glyph 77 draws a percent sign, and the table records that reading.
 
-        `BASIC_GLYPHS` still labels it `&`, because `_reference/localization/`
-        is hash-locked to `decode_lossy`'s output, so each side records the
-        reviewed reading beside the historical label instead.
+        `decode_lossy`'s own basic table still labels it `&`, because
+        `_reference/localization/` is hash-locked to that output, so each side
+        records the reviewed reading beside the historical label instead.
         """
-        overrides = self.rust_pairs("BASIC_PAGE_OVERRIDES")
-        self.assertEqual(overrides[77], "%")
+        primary, _ = self.shipped_page("russian")
+        self.assertEqual(primary[77], "%")
         self.assertEqual(decoder.LATIN_PAGE[77], "%")
         self.assertEqual(decoder.RUSSIAN_PAGE[77], "%")
-        # Glyph 76 gives up the `%` label the corrected cell takes. No text
-        # slot of any surviving build references it, so it constrains nothing
-        # beyond staying distinct.
-        self.assertEqual(overrides[76], "&")
+        # Cell 76 gives up the `%` label the corrected cell takes, so the two
+        # readings stay distinct and the encoder cannot address the wrong one.
+        self.assertEqual(primary[self.UNREFERENCED_CELL], "&")

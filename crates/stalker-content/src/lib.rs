@@ -9,7 +9,7 @@ mod dialogue;
 mod fonts;
 mod id;
 mod import;
-mod locales;
+mod languages;
 mod localization;
 mod n70;
 
@@ -22,18 +22,18 @@ pub use dialogue::{
     DialogueGraph, DialogueNode, DialoguePhase, Speech, Transition,
 };
 pub use fonts::{
-    font_locale, generate_font_pack, generate_font_packs, next_player_locale, FontDonors,
-    FontLocale, FontPackError, GeneratedFontPack, SlotText, ACCENT_DONOR_ARCHIVE, DEFAULT_LOCALE,
-    FONT_DONOR_ARCHIVES, FONT_LOCALES,
+    generate_font_pack, language_characters, FontDonors, FontPackError, GeneratedFontPack,
+    ACCENT_DONOR_ARCHIVE, ACCENT_DONOR_PAGE,
 };
 pub use id::{DialogueId, EntityId, ItemId, LevelId, StableIdError, TextKey};
 pub use import::{
     AssetKind, AssetRecord, ContentDatabase, ContentError, ContentFingerprint, ContentProfile,
     ImportError, ImportedLevel,
 };
-pub use locales::{
-    locale_catalog, n70_locale_catalogs, recovered_locale, LocaleSource, RecoveredLocale,
-    LOCALE_SOURCES, RECOVERED_LOCALES,
+pub use languages::{
+    authored_languages_dir, manifest_tag, page_member_name, parse_language, shipped_manifest,
+    AuthoredLanguages, CodePages, Language, LanguageError, LanguageFont, LanguageSet, LanguageText,
+    TextSource, LANGUAGES_DIR, LANGUAGE_MANIFEST, LANGUAGE_PACK, PAGES_DIR,
 };
 pub use localization::{
     legacy_slot, n70_legacy_text_map, pseudo_localize, CatalogState, LegacyTextClass,

@@ -1,0 +1,15 @@
+# Belarusian: a machine translation of the recovered Russian baseline, drawn
+# by a face cut from the Russian build's recovered pixels. `Ў`/`ў` are the
+# only cells with no recovered original, and they are `У`/`у` under the breve
+# the atlas already draws on `Й`/`й`.
+code = "be"
+order = 40
+
+[text]
+source = "translated"
+catalog = "be.ftl"
+state = "draft"
+
+[font]
+archive = "nokia-n70_ru.jar"
+page = "russian"

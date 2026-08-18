@@ -1,0 +1,162 @@
+# The recovered reading of the Russian atlas.
+#
+# The Russian and English builds ship byte-identical font data and this table
+# reads the same cells differently: cells 0-77 are the shared basic page, read
+# as Latin, and cells 78-117 are the Cyrillic letters with no Latin-shaped cell
+# to share. The asymmetry is real - uppercase `P` needs its own cell while
+# lowercase `p` reuses Latin `n`, and lowercase `t` needs its own while
+# uppercase `T` reuses Latin `T`. The Cyrillic readings of the Latin-shaped
+# cells are the further readings at the end.
+#
+# One `<cell>\t<character>` per line. A cell's first line is its primary
+# reading, which is what a decode reports for it; later lines for the same
+# cell are further readings, which spell but never come back out of a decode.
+# The primary run is contiguous from cell 0 and is the number of cells the
+# atlas is read as having. Space and newline are text-table sentinels rather
+# than cells and appear nowhere here.
+0	o
+1	1
+2	2
+3	3
+4	4
+5	s
+6	6
+7	7
+8	8
+9	9
+10	A
+11	B
+12	C
+13	D
+14	E
+15	F
+16	G
+17	H
+18	I
+19	J
+20	K
+21	L
+22	M
+23	N
+24	O
+25	P
+26	Q
+27	R
+28	S
+29	T
+30	U
+31	V
+32	W
+33	X
+34	Y
+35	Z
+36	a
+37	b
+38	c
+39	d
+40	e
+41	f
+42	g
+43	h
+44	i
+45	j
+46	k
+47	l
+48	m
+49	n
+50	p
+51	q
+52	r
+53	t
+54	u
+55	v
+56	w
+57	x
+58	y
+59	z
+60	=
+61	:
+62	.
+63	,
+64	!
+65	?
+66	+
+67	-
+68	#
+69	/
+70	\
+71	'
+72	"
+73	(
+74	)
+75	$
+76	&
+77	%
+78	Б
+79	Г
+80	Д
+81	Ё
+82	Ж
+83	З
+84	И
+85	Й
+86	Л
+87	П
+88	Ф
+89	Ц
+90	Ч
+91	Щ
+92	Ъ
+93	Ы
+94	Ь
+95	Э
+96	Ю
+97	Я
+98	б
+99	г
+100	д
+101	ё
+102	ж
+103	з
+104	и
+105	й
+106	л
+107	т
+108	ф
+109	ц
+110	ч
+111	щ
+112	ъ
+113	ы
+114	ь
+115	э
+116	ю
+117	я
+0	о
+10	А
+11	В
+12	С
+14	Е
+17	Н
+20	К
+22	М
+24	О
+25	Р
+29	Т
+32	Ш
+33	Х
+34	У
+36	а
+37	в
+38	с
+40	е
+43	н
+46	к
+48	м
+49	п
+50	р
+56	ш
+57	х
+58	у
+0	0
+5	5

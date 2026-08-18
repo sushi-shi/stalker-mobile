@@ -1,0 +1,12 @@
+# Czech: the surviving Nokia N70 Czech build's own words. Its page is also
+# where the acute, the caron and `Ó`/`ó` are recovered from for the cut faces.
+code = "cz"
+order = 30
+
+[text]
+source = "recovered"
+archive = "nokia-n70_cz.jar"
+
+[font]
+archive = "nokia-n70_cz.jar"
+page = "czech"

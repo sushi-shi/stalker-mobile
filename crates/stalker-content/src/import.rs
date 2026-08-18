@@ -1,3 +1,4 @@
+use crate::languages::LanguageSet;
 use crate::{
     compile_dialogue, Diagnostic, DialogueGraph, DialogueId, LevelId, LocalizationRegistry,
 };
@@ -83,10 +84,16 @@ pub struct ContentDatabase {
     levels: SlotMap<LevelKey, ImportedLevel>,
     level_by_id: BTreeMap<LevelId, LevelKey>,
     legacy_text_count: usize,
+    languages: LanguageSet,
 }
 
 impl ContentDatabase {
     /// Imports a complete game archive directly from memory.
+    ///
+    /// This is the zip front end: it unpacks the archive and hands the
+    /// members to [`Self::import_members`], which is where every rule about
+    /// what content *is* lives. A tree of loose files and a zip of the same
+    /// files therefore import identically, fingerprint included.
     pub fn import_jar(bytes: &[u8]) -> Result<Self, ImportError> {
         if bytes.len() > MAX_JAR_BYTES {
             return Err(ImportError::one(
@@ -94,7 +101,6 @@ impl ContentDatabase {
                 format!("JAR is {} bytes; limit is {MAX_JAR_BYTES}", bytes.len()),
             ));
         }
-        let fingerprint = ContentFingerprint(Sha256::digest(bytes).into());
         let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|error| {
             ImportError::one("jar.invalid", format!("cannot read JAR: {error}"))
         })?;
@@ -107,7 +113,7 @@ impl ContentDatabase {
                 ),
             ));
         }
-        let mut files = BTreeMap::<String, Arc<[u8]>>::new();
+        let mut files = BTreeMap::<String, Vec<u8>>::new();
         let mut diagnostics = Vec::new();
         let mut expanded_bytes = 0u64;
         for index in 0..archive.len() {
@@ -152,13 +158,57 @@ impl ContentDatabase {
                     format!("cannot read JAR entry {name}: {error}"),
                 )
             })?;
-            if files.insert(name.clone(), Arc::from(data)).is_some() {
+            if files.insert(name.clone(), data).is_some() {
                 diagnostics.push(Diagnostic::new(
                     "jar.duplicate-entry",
                     format!("JAR contains duplicate entry {name}"),
                 ));
             }
         }
+        if !diagnostics.is_empty() {
+            return Err(ImportError { diagnostics });
+        }
+        Self::import_members(files)
+    }
+
+    /// Imports a complete game from its members, whatever carried them.
+    ///
+    /// The fingerprint is over the members rather than over a container, so
+    /// the same content identifies itself the same way whether it arrived as
+    /// an archive or as a directory tree the page fetched file by file — a
+    /// save made under one still fits the other.
+    pub fn import_members(files: BTreeMap<String, Vec<u8>>) -> Result<Self, ImportError> {
+        let mut diagnostics = Vec::new();
+        let mut expanded_bytes = 0u64;
+        for (name, data) in &files {
+            if !safe_archive_name(name) {
+                return Err(ImportError::one(
+                    "content.unsafe-member",
+                    format!("member {name:?} is not a safe relative path"),
+                ));
+            }
+            if data.len() as u64 > MAX_ENTRY_BYTES {
+                return Err(ImportError::one(
+                    "content.member-size-limit",
+                    format!(
+                        "member {name} is {} bytes; limit is {MAX_ENTRY_BYTES}",
+                        data.len()
+                    ),
+                ));
+            }
+            expanded_bytes = expanded_bytes.saturating_add(data.len() as u64);
+        }
+        if expanded_bytes > MAX_EXPANDED_BYTES {
+            return Err(ImportError::one(
+                "content.size-limit",
+                format!("the content exceeds {MAX_EXPANDED_BYTES} bytes"),
+            ));
+        }
+        let fingerprint = ContentFingerprint(member_digest(&files));
+        let files: BTreeMap<String, Arc<[u8]>> = files
+            .into_iter()
+            .map(|(name, data)| (name, Arc::from(data)))
+            .collect();
 
         let data_pack = files.get("d").ok_or_else(|| {
             ImportError::one("jar.missing-data", "JAR has no bootstrap data pack 'd'")
@@ -179,6 +229,14 @@ impl ContentDatabase {
         let object_data = files.get("objects").ok_or_else(|| {
             ImportError::one("jar.missing-objects", "JAR has no 'objects' registry")
         })?;
+
+        // The languages this content offers are whatever its tree holds. No
+        // list in code decides it, so a tree with a language added offers it
+        // and a tree with one removed does not.
+        let languages = LanguageSet::discover(files.keys().map(String::as_str), &|name| {
+            files.get(name).map(|bytes| bytes.to_vec())
+        })
+        .map_err(|error| ImportError::one("content.languages", error.to_string()))?;
 
         for required in ["pers.m3g", "ForestDecors.m3g", "Lights.m3g"] {
             if !files.contains_key(required) {
@@ -239,6 +297,7 @@ impl ContentDatabase {
             levels,
             level_by_id,
             legacy_text_count,
+            languages,
         };
         // The recovered conversation graphs are part of the N70 profile, not
         // of the archive bytes; every successful import carries them.
@@ -261,6 +320,17 @@ impl ContentDatabase {
 
     pub fn legacy_text_count(&self) -> usize {
         self.legacy_text_count
+    }
+
+    /// Every language this content offers, in the order the selector cycles
+    /// them.
+    pub fn languages(&self) -> &LanguageSet {
+        &self.languages
+    }
+
+    /// Every member name, in order.
+    pub fn asset_names(&self) -> impl Iterator<Item = &str> {
+        self.asset_by_name.keys().map(String::as_str)
     }
 
     pub fn asset(&self, name: &str) -> Option<&AssetRecord> {
@@ -350,6 +420,20 @@ impl fmt::Display for ImportError {
 
 impl std::error::Error for ImportError {}
 
+/// The fingerprint of a member set: every name and every byte, in name order,
+/// length-prefixed so no two different sets can hash alike.
+fn member_digest(files: &BTreeMap<String, Vec<u8>>) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update((files.len() as u64).to_le_bytes());
+    for (name, data) in files {
+        hasher.update((name.len() as u64).to_le_bytes());
+        hasher.update(name.as_bytes());
+        hasher.update((data.len() as u64).to_le_bytes());
+        hasher.update(data);
+    }
+    hasher.finalize().into()
+}
+
 fn is_level_name(name: &str) -> bool {
     name.strip_prefix('l').is_some_and(|suffix| {
         !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
@@ -405,9 +489,24 @@ mod tests {
     }
 
     #[test]
-    fn fingerprint_is_stable_and_order_sensitive() {
-        let fingerprint = |bytes: &[u8]| ContentFingerprint(Sha256::digest(bytes).into());
-        assert_eq!(fingerprint(b"abc"), fingerprint(b"abc"));
-        assert_ne!(fingerprint(b"abc"), fingerprint(b"acb"));
+    fn the_fingerprint_follows_the_members_not_the_container() {
+        let members = |body: &[u8]| {
+            BTreeMap::from([("d".to_owned(), body.to_vec()), ("g2d".to_owned(), vec![1])])
+        };
+        assert_eq!(
+            member_digest(&members(b"abc")),
+            member_digest(&members(b"abc"))
+        );
+        assert_ne!(
+            member_digest(&members(b"abc")),
+            member_digest(&members(b"acb"))
+        );
+        // A name moving between members has to change it too, or two
+        // different trees would claim to be the same content.
+        let moved = BTreeMap::from([
+            ("d".to_owned(), vec![1]),
+            ("g2d".to_owned(), b"abc".to_vec()),
+        ]);
+        assert_ne!(member_digest(&members(b"abc")), member_digest(&moved));
     }
 }

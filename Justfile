@@ -332,9 +332,11 @@ site-data-full:
 site-data-safe:
     cd web && pnpm data:safe
 
-# Build the deployable play-content bundle: exactly the archive members the
-# engine reads to run the game, plus one `d` pack per language - recovered
-# where the original shipped one, cut from recovered pixels where it did not.
+# Write the deployable play content as an unpacked tree: exactly the members
+# the engine reads to run the game, plus one directory per language holding
+# its manifest and its `d` pack - recovered where the original shipped one,
+# cut from recovered pixels where it did not. Which languages there are comes
+# from the authored tree in `crates/stalker-content/languages/`.
 site-data-play:
     cd web && pnpm data:play
 
@@ -385,21 +387,24 @@ package-desktop:
         '    ./stalker-desktop --jar <path-to-original-archive>' \
         'Play the recovered campaign:' \
         '    ./stalker-desktop --jar <path-to-original-archive> --play' \
+        'Play over an unpacked content tree, languages included:' \
+        '    ./stalker-desktop --content <play-export>/content --play' \
         '' \
         'The original game archive is not included; supply your own copy.' \
-        'An archive carries one language, so the settings screen can only' \
-        'offer the one it was built with. The web build ships all three' \
-        'recovered languages because its content bundle carries all three' \
-        'text packs.' \
+        'A raw archive carries one language and no way to say which, so the' \
+        'settings screen has no language row on the --jar route. An unpacked' \
+        'content tree carries a languages/ directory, and the row then offers' \
+        'whatever that directory holds - which is what the website ships.' \
         > target/package/stalker-desktop/README.txt
     tar -C target/package -czf target/package/stalker-desktop-linux-x86_64.tar.gz stalker-desktop
     @echo "packaged target/package/stalker-desktop-linux-x86_64.tar.gz"
 
-# Build and verify the deployable web play bundle on the safe profile:
-# the play page and WASM engine ship, the research corpus does not.
+# Build and verify the deployable web play tree on the safe profile: the play
+# page, the WASM engine and the unpacked content ship; the research corpus
+# does not.
 package-web-play: site-build-safe
     python3 tools/package/verify_web_play_profile.py web/_dist
-    @echo "deployable safe play bundle: web/_dist"
+    @echo "deployable safe play tree: web/_dist"
 
 # Run the native Linux game with the canonical N70 archive by default.
 game jar="_originals/nokia-n70_ru.jar":

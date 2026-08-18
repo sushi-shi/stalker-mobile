@@ -1,0 +1,14 @@
+# English: the surviving Nokia 6630 build's own words, and the language a
+# fresh profile opens in. That is a presentation decision and nothing more —
+# the baseline above is still what the tree is built from.
+code = "en"
+order = 20
+default = true
+
+[text]
+source = "recovered"
+archive = "nokia-6630_en.jar"
+
+[font]
+archive = "nokia-6630_en.jar"
+page = "english"

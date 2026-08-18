@@ -1,12 +1,12 @@
-//! Builds the deployable play-content bundle.
+//! Builds the deployable play content: an unpacked directory tree.
 //!
 //! The website's `/play/` page runs the recovered game, so the content has to
 //! ship with the site rather than being uploaded by the visitor. That makes
-//! the bundle a *third* packaging profile beside the encyclopedia's `full`
-//! and `safe`, with its own rule about what may go in:
+//! this a *third* packaging profile beside the encyclopedia's `full` and
+//! `safe`, with its own rule about what may go in:
 //!
-//! > The play profile carries exactly the archive members the engine reads to
-//! > run the game, and nothing else.
+//! > The play profile carries exactly the members the engine reads to run the
+//! > game, and nothing else.
 //!
 //! That rule is an allowlist, not a subtraction, and it is enforced here by
 //! [`RUNTIME_MEMBERS`] plus a load check over the result. Two consequences are
@@ -21,30 +21,36 @@
 //!     `full` profile, which the safe-profile verifier already keeps out of a
 //!     deployable tree.
 //!
-//! Beside the game data the bundle carries the recovered text of the other two
-//! surviving languages, as their build's `d` pack verbatim
-//! (`java/reconstruction/content/localization.toml` is the provenance record).
-//! Russian needs no copy: it is the archive the bundle is built from, so the
-//! root `d` is already its pack.
+//! The result is a plain tree of files, not an archive. The page fetches the
+//! members it needs out of it; nothing unpacks anything at run time, and the
+//! game is not shipped as a renamed JAR.
 //!
-//! It also carries a `d` pack for each language the original never shipped.
-//! Those are *generated here, at build time*, out of `_originals`: the
-//! recovered atlas has no cell for the letters Belarusian, Ukrainian and
-//! Polish need, so `stalker_content::generate_font_pack` cuts a whole new font
-//! resource per language from recovered pixels and encodes that language's
-//! catalog against it. The faces contain recovered pixels, which is exactly
-//! why they are built rather than committed.
+//! Beside the game data the tree carries a `languages/` directory — one
+//! subdirectory per language, holding that language's manifest and its `d`
+//! pack — and a `pages/` directory of the reading tables those manifests
+//! resolve against. Which languages there are is decided by the authored tree
+//! in `stalker-content`, discovered by reading it; this file names none.
+//!
+//! The packs of the languages the original never shipped are *generated here,
+//! at build time*, out of `_originals`: the recovered atlas has no cell for
+//! the letters a translated language needs, so
+//! `stalker_content::generate_font_pack` cuts a whole new font resource per
+//! language from recovered pixels and encodes that language's catalog against
+//! it. The faces contain recovered pixels, which is exactly why they are
+//! built rather than committed.
 
 use std::collections::BTreeMap;
-use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, Read};
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
-use stalker_content::{ContentDatabase, FontDonors, FONT_LOCALES, RECOVERED_LOCALES};
+use stalker_content::{
+    AuthoredLanguages, CodePages, ContentDatabase, FontDonors, Language, LanguageSet,
+};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-/// Every archive member class the engine reads to run the game.
+/// Every member class the engine reads to run the game.
 ///
 /// `d` is the bootstrap data pack (fonts, text, sprite and composite tables),
 /// `g2d` the packed HUD image stream, `objects` the level object registry,
@@ -90,52 +96,75 @@ pub fn is_runtime_member(name: &str) -> bool {
     RUNTIME_MEMBERS.iter().any(|rule| rule.matches(name))
 }
 
-/// The archive the bundle is built from. Russian N70 is the canonical
-/// baseline, and [`RECOVERED_LOCALES`] pins Russian to the root `d`, so this
-/// is not a default but a requirement the run asserts.
-pub const BASELINE_ARCHIVE: &str = "nokia-n70_ru.jar";
+/// The directory the members live in, under the output root. The manifest
+/// sits beside it, so the page has one file to fetch before it knows the rest.
+pub const CONTENT_DIR: &str = "content";
+/// The manifest the page fetches first.
+pub const MANIFEST_FILE: &str = "manifest.json";
 
-/// The name the page fetches the bundle under.
-pub const BUNDLE_FILE: &str = "stalker-n70.zip";
+/// The archive the tree is built from: the language the authored tree calls
+/// the baseline reads its pixels out of it.
+pub fn baseline_archive(languages: &LanguageSet) -> Result<&str> {
+    Ok(languages
+        .baseline()
+        .ok_or("the authored language tree names no baseline")?
+        .source_archive())
+}
 
 #[derive(serde::Serialize)]
-pub struct BundleManifest {
-    /// The bundle file the page fetches, relative to the manifest.
-    pub bundle: String,
-    pub bundle_bytes: u64,
-    pub bundle_sha256: String,
-    /// The archive every game member came from.
+pub struct PlayManifest {
+    /// The directory the members live in, relative to this manifest.
+    pub content: String,
+    /// The fingerprint of the whole member set, as the engine computes it.
+    pub content_sha256: String,
+    pub content_bytes: u64,
+    /// The archive the game members came from.
     pub source_archive: String,
     /// The level a fresh campaign opens, in the recovered new-game flow.
     pub new_game_level: String,
-    pub members: usize,
-    pub locales: Vec<ManifestLocale>,
-    /// The languages whose font resource is generated rather than recovered.
-    pub fonts: Vec<ManifestFont>,
+    /// Every member, in the order the page may fetch them.
+    pub members: Vec<ManifestMember>,
+    /// The languages the tree offers, in the order the selector cycles them.
+    pub languages: Vec<ManifestLanguage>,
+    /// The reading tables the manifests resolve against.
+    pub pages: Vec<String>,
 }
 
 #[derive(serde::Serialize)]
-pub struct ManifestLocale {
-    pub tag: String,
-    pub data_pack: String,
-    pub source_archive: String,
+pub struct ManifestMember {
+    pub path: String,
     pub bytes: usize,
     pub sha256: String,
 }
 
-/// One generated font resource, with the shape that makes it reviewable: how
-/// many cells the face has and how many of them are new artwork rather than
-/// recovered pixels.
+/// One language as the page sees it.
+///
+/// Provenance rides along rather than being inferred from the tag: `text` says
+/// whether the words are the original build's own or a translation of them,
+/// `reviewed` says whether anyone has signed the translation off, and
+/// `source_archive` names the build the pixels came from.
 #[derive(serde::Serialize)]
-pub struct ManifestFont {
+pub struct ManifestLanguage {
     pub tag: String,
-    pub data_pack: String,
-    /// The recovered archive the face's cells were cut from.
+    pub code: String,
+    pub order: i64,
+    pub default: bool,
+    pub baseline: bool,
+    pub pack: String,
+    pub page: String,
+    pub text: String,
     pub source_archive: String,
+    pub reviewed: bool,
+    /// Whether the shipped pack is a cut face rather than a recovered one.
+    pub generated: bool,
     pub bytes: usize,
     pub sha256: String,
-    pub glyphs: usize,
-    pub new_artwork: usize,
+    /// How many cells the cut face has, and how many are new artwork rather
+    /// than recovered pixels. Absent for a carried pack.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glyphs: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_artwork: Option<usize>,
 }
 
 fn read_archive(originals: &Path, archive: &str) -> Result<BTreeMap<String, Vec<u8>>> {
@@ -163,150 +192,153 @@ pub fn digest(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// The finished bundle: the zip the page fetches and the manifest beside it.
-pub struct PlayBundle {
-    pub bytes: Vec<u8>,
-    pub manifest: BundleManifest,
+/// The finished tree: the members the page fetches and the manifest beside
+/// them.
+pub struct PlayTree {
+    /// Member name to bytes. The names are exactly what the engine asks for,
+    /// and the paths under [`CONTENT_DIR`] are exactly the names.
+    pub members: BTreeMap<String, Vec<u8>>,
+    pub manifest: PlayManifest,
     /// Members of the source archive the allowlist left behind.
     pub dropped: Vec<String>,
 }
 
-/// Builds the play bundle from the recovered archives in `originals`.
+/// Builds the play tree from the recovered archives in `originals`.
 ///
-/// Every check the deployable content has to pass runs here rather than in
-/// the CLI, so the gate beside this crate exercises the same path the site
-/// build does.
-pub fn build_bundle(originals: &Path) -> Result<PlayBundle> {
-    let source = read_archive(originals, BASELINE_ARCHIVE)?;
-    let mut bundle_members: BTreeMap<String, Vec<u8>> = source
+/// Every check the deployable content has to pass runs here rather than in the
+/// CLI, so the gate beside this crate exercises the same path the site build
+/// does.
+pub fn build_tree(originals: &Path) -> Result<PlayTree> {
+    let pages = CodePages::recovered()?;
+    let authored = AuthoredLanguages::read(&stalker_content::authored_languages_dir(), &pages)?;
+    build_tree_from(originals, &authored)
+}
+
+/// Builds the play tree from a named authored language tree.
+///
+/// The tree is a parameter rather than a constant so a gate can hand it a
+/// directory with a language added or removed and watch the offer follow,
+/// which is the whole claim this design makes.
+pub fn build_tree_from(originals: &Path, authored: &AuthoredLanguages) -> Result<PlayTree> {
+    let languages = authored.set();
+    let baseline = baseline_archive(languages)?.to_owned();
+    let source = read_archive(originals, &baseline)?;
+    let mut members: BTreeMap<String, Vec<u8>> = source
         .iter()
         .filter(|(name, _)| is_runtime_member(name))
         .map(|(name, data)| (name.clone(), data.clone()))
         .collect();
-    if bundle_members.is_empty() {
-        return Err(format!("{BASELINE_ARCHIVE} holds no runtime members").into());
+    if members.is_empty() {
+        return Err(format!("{baseline} holds no runtime members").into());
     }
 
-    // The recovered locale packs. Russian must already be the root `d`: the
-    // bundle is the Russian archive, and the sprite tables the chrome draws
-    // come from that same pack.
-    let mut manifest_locales = Vec::new();
+    // The reading tables. They travel with the content because the runtime
+    // resolves a language's manifest against them, and a compiled-in copy
+    // would be a second owner of the same fact.
+    for (name, page) in authored.pages().iter() {
+        members.insert(CodePages::member(name), page.write().into_bytes());
+    }
+
+    // The recovered `d` packs every language reads its cells out of, keyed by
+    // archive so the cutter and the carried packs share one read.
     let mut donor_data_packs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    for locale in RECOVERED_LOCALES {
-        let pack = if locale.data_pack == "d" {
-            if locale.source_archive != BASELINE_ARCHIVE {
-                return Err(format!(
-                    "{} claims the root data pack but comes from {}",
-                    locale.tag, locale.source_archive
-                )
-                .into());
-            }
+    for archive in FontDonors::required_archives(languages) {
+        let pack = if archive == baseline {
             source
                 .get("d")
-                .ok_or_else(|| format!("{BASELINE_ARCHIVE} has no `d`"))?
+                .ok_or_else(|| format!("{baseline} has no `d`"))?
                 .clone()
         } else {
-            let other = read_archive(originals, locale.source_archive)?;
-            let pack = other
+            read_archive(originals, &archive)?
                 .get("d")
-                .ok_or_else(|| format!("{} has no `d`", locale.source_archive))?
-                .clone();
-            bundle_members.insert(locale.data_pack.to_owned(), pack.clone());
-            pack
+                .ok_or_else(|| format!("{archive} has no `d`"))?
+                .clone()
         };
-        // Every shipped pack must parse, hold the whole 395-slot table, and
-        // agree with the code page the runtime will read it through.
-        let parsed = stalker_formats::data_pack::parse(&pack)
-            .map_err(|error| format!("{}: {error}", locale.source_archive))?;
-        if parsed.text.entry_count() != stalker_content::N70_TEXT_SLOT_COUNT {
-            return Err(format!(
-                "{} has {} text slots, not {}",
-                locale.tag,
-                parsed.text.entry_count(),
-                stalker_content::N70_TEXT_SLOT_COUNT
+        donor_data_packs.insert(archive, pack);
+    }
+    let donors = FontDonors::read(&FontDonors::required_archives(languages), &|archive| {
+        donor_data_packs.get(archive).cloned()
+    })?;
+
+    let mut manifest_languages = Vec::new();
+    for language in languages.iter() {
+        let (pack, glyphs, new_artwork) = if language.is_generated() {
+            let catalog = authored.catalog(&language.tag)?.ok_or_else(|| {
+                format!("{}: a translated language needs a catalog", language.tag)
+            })?;
+            let generated = stalker_content::generate_font_pack(
+                language,
+                Some(&catalog),
+                &donors,
+                authored.pages(),
+            )?;
+            (
+                generated.bytes,
+                Some(generated.font.glyph_count()),
+                Some(generated.font.new_artwork()),
             )
-            .into());
-        }
-        for slot in 0..parsed.text.entry_count() {
-            for &glyph in parsed.text.entry(slot).unwrap() {
-                if matches!(
-                    glyph,
-                    stalker_formats::text::NEWLINE_GLYPH | stalker_formats::text::SPACE_GLYPH
-                ) {
-                    continue;
-                }
-                if locale.page.character(glyph).is_none() {
-                    return Err(format!(
-                        "{} slot {slot} uses glyph {glyph}, which {:?} cannot read",
-                        locale.tag, locale.page
-                    )
-                    .into());
-                }
-            }
-        }
-        manifest_locales.push(ManifestLocale {
-            tag: locale.tag.to_owned(),
-            data_pack: locale.data_pack.to_owned(),
-            source_archive: locale.source_archive.to_owned(),
+        } else {
+            let archive = language
+                .text_archive()
+                .ok_or_else(|| format!("{}: recovered words need an archive", language.tag))?;
+            let pack = donor_data_packs
+                .get(archive)
+                .ok_or_else(|| format!("{archive}: no `d` was read"))?
+                .clone();
+            check_recovered_pack(language, &pack)?;
+            (pack, None, None)
+        };
+        manifest_languages.push(ManifestLanguage {
+            tag: language.tag.clone(),
+            code: language.code.clone(),
+            order: language.order,
+            default: language.default,
+            baseline: language.baseline,
+            pack: language.pack.clone(),
+            page: language.font.page_name.clone(),
+            text: if language.is_recovered() {
+                "recovered".to_owned()
+            } else {
+                "translated".to_owned()
+            },
+            source_archive: language.source_archive().to_owned(),
+            reviewed: language.reviewed(),
+            generated: language.is_generated(),
             bytes: pack.len(),
             sha256: digest(&pack),
+            glyphs,
+            new_artwork,
         });
-        donor_data_packs.insert(locale.source_archive.to_owned(), pack);
+        members.insert(language.pack.clone(), pack);
+        members.insert(
+            language.manifest_member(),
+            stalker_content::shipped_manifest(language).into_bytes(),
+        );
     }
 
-    // The generated font resources. The recovered atlas has no cell for the
-    // letters Belarusian, Ukrainian and Polish need, so each of those gets a
-    // whole new face cut from recovered pixels and its catalog encoded against
-    // it. Russian, English and Czech get a generated face too, but the bundle
-    // keeps carrying their recovered packs: their faces are the control that
-    // proves the cutter faithful, and `stalker-present` renders every
-    // recovered slot through both to hold it to that.
-    let donors = FontDonors::read(&|archive| donor_data_packs.get(archive).cloned())?;
-    let mut manifest_fonts = Vec::new();
-    for locale in FONT_LOCALES.iter().filter(|locale| locale.generated) {
-        let generated = stalker_content::generate_font_pack(locale, &donors)?;
-        manifest_fonts.push(ManifestFont {
-            tag: locale.tag.to_owned(),
-            data_pack: locale.data_pack.to_owned(),
-            source_archive: locale.source_archive.to_owned(),
-            bytes: generated.bytes.len(),
-            sha256: digest(&generated.bytes),
-            glyphs: generated.font.glyph_count(),
-            new_artwork: generated.font.new_artwork(),
-        });
-        bundle_members.insert(locale.data_pack.to_owned(), generated.bytes);
-    }
-
-    // Write the bundle as a zip so the existing importer reads it unchanged.
-    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated)
-        // A reproducible build needs a fixed timestamp; the zip epoch is the
-        // earliest the format can express.
-        .last_modified_time(zip::DateTime::default());
-    for (name, data) in &bundle_members {
-        writer.start_file(name, options)?;
-        writer.write_all(data)?;
-    }
-    let bundle = writer.finish()?.into_inner();
-
-    // Prove the bundle is playable before writing it: the same import the
+    // Prove the tree runs the game before writing it: the same import the
     // browser runs, plus the presentation pack the chrome draws from. An
     // allowlist that drops something the engine needs fails here.
-    let content = ContentDatabase::import_jar(&bundle)
-        .map_err(|error| format!("the bundle does not import: {error}"))?;
+    let content = ContentDatabase::import_members(members.clone())
+        .map_err(|error| format!("the tree does not import: {error}"))?;
     let mut chrome = stalker_present::pack::ChromePack::from_content(&content)
-        .map_err(|error| format!("the bundle has no complete chrome pack: {error}"))?;
-    // Every language the runtime can ask for has to load out of the finished
-    // bundle, generated ones included. A pack that ships but does not load is
-    // exactly the failure a member list cannot see.
-    for locale in FONT_LOCALES {
-        if content.asset(locale.data_pack).is_none() {
-            return Err(format!("the bundle lost {}", locale.data_pack).into());
-        }
+        .map_err(|error| format!("the tree has no complete chrome pack: {error}"))?;
+    // The languages the runtime discovers must be exactly the ones the
+    // authored tree declares, and every one of them has to load out of the
+    // finished tree. A pack that ships but does not load is exactly the
+    // failure a member list cannot see.
+    if content.languages().tags() != languages.tags() {
+        return Err(format!(
+            "the tree offers {:?} but the authored languages are {:?}",
+            content.languages().tags(),
+            languages.tags()
+        )
+        .into());
+    }
+    for language in languages.iter() {
         chrome
-            .set_locale_from_content(&content, locale.tag)
-            .map_err(|error| format!("the bundle's {} pack does not load: {error}", locale.tag))?;
+            .set_locale_from_content(&content, &language.tag)
+            .map_err(|error| format!("the {} pack does not load: {error}", language.tag))?;
     }
 
     let dropped = source
@@ -314,22 +346,90 @@ pub fn build_bundle(originals: &Path) -> Result<PlayBundle> {
         .filter(|name| !is_runtime_member(name))
         .cloned()
         .collect();
-    Ok(PlayBundle {
-        bytes: bundle,
-        manifest: BundleManifest {
-            bundle: BUNDLE_FILE.to_owned(),
-            bundle_bytes: 0,
-            bundle_sha256: String::new(),
-            source_archive: BASELINE_ARCHIVE.to_owned(),
+    let manifest_members: Vec<ManifestMember> = members
+        .iter()
+        .map(|(path, data)| ManifestMember {
+            path: path.clone(),
+            bytes: data.len(),
+            sha256: digest(data),
+        })
+        .collect();
+    let content_bytes = manifest_members.iter().map(|m| m.bytes as u64).sum();
+    Ok(PlayTree {
+        manifest: PlayManifest {
+            content: CONTENT_DIR.to_owned(),
+            content_sha256: content.fingerprint().to_string(),
+            content_bytes,
+            source_archive: baseline,
             new_game_level: stalker_engine::locations::new_game_level()
                 .as_str()
                 .to_owned(),
-            members: bundle_members.len(),
-            locales: manifest_locales,
-            fonts: manifest_fonts,
+            members: manifest_members,
+            languages: manifest_languages,
+            pages: authored
+                .pages()
+                .iter()
+                .map(|(name, _)| name.to_owned())
+                .collect(),
         },
+        members,
         dropped,
     })
+}
+
+/// A carried pack must parse, hold the whole 395-slot table, and agree with
+/// the reading table the runtime will read it through.
+fn check_recovered_pack(language: &Language, pack: &[u8]) -> Result<()> {
+    let parsed = stalker_formats::data_pack::parse(pack)
+        .map_err(|error| format!("{}: {error}", language.tag))?;
+    if parsed.text.entry_count() != stalker_content::N70_TEXT_SLOT_COUNT {
+        return Err(format!(
+            "{} has {} text slots, not {}",
+            language.tag,
+            parsed.text.entry_count(),
+            stalker_content::N70_TEXT_SLOT_COUNT
+        )
+        .into());
+    }
+    for slot in 0..parsed.text.entry_count() {
+        for &glyph in parsed.text.entry(slot).unwrap() {
+            if matches!(
+                glyph,
+                stalker_formats::text::NEWLINE_GLYPH | stalker_formats::text::SPACE_GLYPH
+            ) {
+                continue;
+            }
+            if language.font.page.character(glyph).is_none() {
+                return Err(format!(
+                    "{} slot {slot} uses glyph {glyph}, which the {} table cannot read",
+                    language.tag, language.font.page_name
+                )
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Writes the tree to disk: the members under [`CONTENT_DIR`], the manifest
+/// beside it.
+pub fn write_tree(tree: &PlayTree, output: &Path) -> Result<()> {
+    let root = output.join(CONTENT_DIR);
+    if root.exists() {
+        std::fs::remove_dir_all(&root)?;
+    }
+    for (name, data) in &tree.members {
+        let path = root.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, data)?;
+    }
+    let mut json = serde_json::to_string_pretty(&tree.manifest)?;
+    json.push('\n');
+    std::fs::create_dir_all(output)?;
+    std::fs::write(output.join(MANIFEST_FILE), json)?;
+    Ok(())
 }
 
 #[cfg(test)]

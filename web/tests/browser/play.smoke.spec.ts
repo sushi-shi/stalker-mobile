@@ -79,13 +79,22 @@ test("the game starts from bundled content, with no upload and no location list"
     const response = await fetch("/play/manifest.json");
     return response.ok ? await response.json() : null;
   });
-  expect(manifest, "the play bundle manifest must ship with the site").not.toBeNull();
+  expect(manifest, "the play content manifest must ship with the site").not.toBeNull();
   expect(manifest.new_game_level).toBe("levels/l0");
-  expect(manifest.locales.map((entry: { tag: string }) => entry.tag).sort()).toEqual([
-    "cz",
-    "en",
-    "ru",
-  ]);
+  // The content is an unpacked tree of loose files, not an archive under
+  // another name, and the languages are part of that tree rather than a list
+  // in the engine. So this checks the shape rather than the names: more than
+  // one language, each naming its own pack, each pack among the members.
+  const paths: string[] = manifest.members.map((entry: { path: string }) => entry.path);
+  expect(paths).toContain("d");
+  expect(paths.some((path) => path.endsWith(".zip") || path.endsWith(".jar"))).toBe(false);
+  expect(manifest.languages.length).toBeGreaterThan(1);
+  for (const language of manifest.languages) {
+    expect(paths, `${language.tag} pack`).toContain(language.pack);
+    expect(paths, `${language.tag} manifest`).toContain(
+      `languages/${language.tag}/language.toml`,
+    );
+  }
 
   await page.locator("[data-play-start]").click();
   const canvas = page.locator("[data-play-canvas]");
@@ -117,30 +126,50 @@ test("the recovered new-game flow starts the campaign in l0s0", async ({
   expect(level, "a fresh campaign opens in l0s0").toBe("levels/l0");
 });
 
-test("the language row reaches the recovered text and the recovered font", async ({
+test("the language row reaches every language the tree ships", async ({
   page,
   browserErrors: _browserErrors,
 }) => {
   await openPlay(page);
 
+  // The offer comes from the shipped content tree, so this test names no
+  // language either. It reads what the engine discovered and holds it to the
+  // rules that must be true of any tree: more than one language, provenance on
+  // each, and pixels that actually change.
   const locales = JSON.parse(await game(page, (handle) => handle.locales_json())) as Array<{
     tag: string;
     code: string;
+    source_archive: string;
+    recovered: boolean;
     reviewed: boolean;
   }>;
-  // Every language the bundle carries a pack for is offered, the three
-  // generated drafts included, and each still carries its review state.
-  expect(locales.map((locale) => locale.tag)).toEqual(["ru", "en", "cz", "be", "pl", "uk"]);
-  expect(locales.filter((locale) => !locale.reviewed).map((locale) => locale.tag)).toEqual([
-    "be",
-    "pl",
-    "uk",
-  ]);
-  // A fresh profile opens in English, over English pixels: the readout is the
-  // flow's answer and the atlas is the pack's, so a default that moved only
-  // one of them would show here.
+  expect(locales.length).toBeGreaterThan(1);
+  for (const locale of locales) {
+    expect(locale.code, `${locale.tag} code`).toMatch(/^[a-z]{2}$/);
+    expect(locale.source_archive, `${locale.tag} provenance`).not.toBe("");
+    if (locale.recovered) {
+      expect(locale.reviewed, `${locale.tag} carries a build's own words`).toBe(true);
+    }
+  }
+  // Offered is not reviewed: the tree ships translations that no native
+  // speaker has signed off, and they are selectable all the same.
+  const drafts = locales.filter((locale) => !locale.reviewed);
+  expect(drafts.length, "the tree ships an unreviewed translation").toBeGreaterThan(0);
+  for (const draft of drafts) {
+    expect(draft.recovered).toBe(false);
+  }
+
+  // A fresh profile opens in the language the tree calls the default, over
+  // that language's pixels: the readout is the flow's answer and the atlas is
+  // the pack's, so a default that moved only one of them would show here.
+  const manifest = await page.evaluate(async () => {
+    const response = await fetch("/play/manifest.json");
+    return await response.json();
+  });
+  const declared = manifest.languages.find((entry: { default: boolean }) => entry.default);
+  expect(declared, "the tree names the language a fresh profile opens in").toBeTruthy();
   const fresh = await game(page, (handle) => handle.default_locale());
-  expect(fresh).toBe("en");
+  expect(fresh).toBe(declared.tag);
   expect(await game(page, (handle) => handle.locale())).toBe(fresh);
 
   // A frame of the recovered chrome, plus the atlas it was drawn with, per
@@ -168,36 +197,36 @@ test("the language row reaches the recovered text and the recovered font", async
       };
     }, tag);
 
-  const russian = await sample("ru");
-  const english = await sample("en");
-  const czech = await sample("cz");
-  // A draft: offered to the player, so the bundle has to carry its generated
-  // pack and the browser has to be able to load it.
-  const polish = await sample("pl");
-
-  expect(russian.locale).toBe("ru");
-  expect(english.locale).toBe("en");
-  expect(czech.locale).toBe("cz");
-  expect(polish.locale).toBe("pl");
-  expect(polish.chrome).not.toBe(english.chrome);
-  expect(polish.atlas).not.toBe(english.atlas);
-  // The screen is not blank in any language: a swap that emptied the text
-  // table would still "differ".
-  for (const sampled of [russian, english, czech, polish]) {
-    expect(sampled.inked, `${sampled.locale} draws chrome`).toBeGreaterThan(1_000);
+  const sampled = new Map<string, Awaited<ReturnType<typeof sample>>>();
+  for (const locale of locales) {
+    const frame = await sample(locale.tag);
+    expect(frame.locale, `${locale.tag} loads`).toBe(locale.tag);
+    // The screen is not blank in any language: a swap that emptied the text
+    // table would still "differ".
+    expect(frame.inked, `${locale.tag} draws chrome`).toBeGreaterThan(1_000);
+    sampled.set(locale.tag, frame);
   }
-  // Different recovered text in every language.
-  expect(english.chrome).not.toBe(russian.chrome);
-  expect(czech.chrome).not.toBe(russian.chrome);
-  expect(czech.chrome).not.toBe(english.chrome);
-  // The Russian and English builds ship a byte-identical atlas; Czech does
-  // not, and the font has to travel with the text.
-  expect(english.atlas).toBe(russian.atlas);
-  expect(czech.atlas).not.toBe(russian.atlas);
+  // Every language draws a different screen. A selector that recorded a choice
+  // and painted the same pixels is exactly the defect this file exists for.
+  const screens = new Set([...sampled.values()].map((frame) => frame.chrome));
+  expect(screens.size, "every language draws its own text").toBe(locales.length);
+  // The font travels with the text: at least two atlases among them, and no
+  // cut face is byte-identical to a recovered one.
+  const atlases = new Set([...sampled.values()].map((frame) => frame.atlas));
+  expect(atlases.size, "the font travels with the text").toBeGreaterThan(1);
+  const recoveredAtlases = new Set(
+    locales.filter((locale) => locale.recovered).map((locale) => sampled.get(locale.tag)!.atlas),
+  );
+  for (const draft of locales.filter((locale) => !locale.recovered)) {
+    expect(
+      recoveredAtlases.has(sampled.get(draft.tag)!.atlas),
+      `${draft.tag} is drawn by a face cut for it, not by a recovered one`,
+    ).toBe(false);
+  }
 
   // Back where we started, and the page's own readout agrees.
-  await sample("en");
-  await expect(page.locator("[data-play-locale]")).toHaveText("en");
+  await sample(fresh);
+  await expect(page.locator("[data-play-locale]")).toHaveText(fresh);
 });
 
 // Primitives the section-scoped pass issues draws for, measured from the N70
