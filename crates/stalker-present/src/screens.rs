@@ -65,6 +65,7 @@ const CONTENT_X: i32 = 35;
 const CONTENT_Y: i32 = 45;
 const CONTENT_WIDTH: i32 = 105;
 const CONTENT_HEIGHT: i32 = 125;
+const SCROLLBAR_TRACK_HEIGHT: i32 = 148;
 
 /// `UiLayout.mainMenuTextIdsWithoutLoad` / `WithLoad`.
 const MAIN_MENU_WITHOUT_LOAD: [usize; 7] = [20, 21, 23, 24, 25, 26, 27];
@@ -444,6 +445,34 @@ fn selected_row_scroll_offset(
     }
 }
 
+fn list_scrollbar_thumb(total_height: i32, viewport_height: i32, scrolled: i32) -> (i32, i32) {
+    if total_height <= viewport_height || total_height <= 0 {
+        return (0, SCROLLBAR_TRACK_HEIGHT);
+    }
+    let thumb_height = ((SCROLLBAR_TRACK_HEIGHT * viewport_height) / total_height)
+        .clamp(5, SCROLLBAR_TRACK_HEIGHT);
+    let maximum_scroll = total_height - viewport_height;
+    let thumb_offset = ((SCROLLBAR_TRACK_HEIGHT - thumb_height)
+        * scrolled.clamp(0, maximum_scroll))
+        / maximum_scroll;
+    (thumb_offset, thumb_height)
+}
+
+fn draw_list_scrollbar(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    total_height: i32,
+    scroll_offset_y: i32,
+) {
+    let track_x = CONTENT_X + CONTENT_WIDTH + 10;
+    let track_y = composite_part_bounds(pack, composite_id::CONTENT_FRAME, 4, 0)[1] + 5;
+    let (thumb_offset, thumb_height) =
+        list_scrollbar_thumb(total_height, CONTENT_HEIGHT, -scroll_offset_y);
+    surface.set_color(8_421_504);
+    surface.draw_rect(track_x, track_y, 5, SCROLLBAR_TRACK_HEIGHT);
+    surface.fill_rect(track_x, track_y + thumb_offset, 5, thumb_height);
+}
+
 impl ListChrome {
     pub fn pause_menu(wall_now: i64) -> Self {
         Self {
@@ -699,6 +728,10 @@ impl ListChrome {
             17,
         );
         surface.reset_clip();
+        let total_height = row_layout
+            .last()
+            .map_or(0, |&(top, height)| top + height.max(1));
+        draw_list_scrollbar(surface, pack, total_height, scroll_offset_y);
     }
 }
 
@@ -2566,6 +2599,22 @@ mod tests {
         assert!(journal_offset < map_offset);
         let (top, height) = rows[7];
         assert_eq!(top + height + journal_offset, CONTENT_HEIGHT);
+    }
+
+    #[test]
+    fn list_scrollbar_thumb_tracks_the_same_viewport_offset() {
+        assert_eq!(
+            list_scrollbar_thumb(120, CONTENT_HEIGHT, 0),
+            (0, SCROLLBAR_TRACK_HEIGHT),
+            "a fully visible pause list fills its scrollbar track"
+        );
+        let total = CONTENT_HEIGHT * 2;
+        let half = SCROLLBAR_TRACK_HEIGHT / 2;
+        assert_eq!(list_scrollbar_thumb(total, CONTENT_HEIGHT, 0), (0, half));
+        assert_eq!(
+            list_scrollbar_thumb(total, CONTENT_HEIGHT, CONTENT_HEIGHT),
+            (SCROLLBAR_TRACK_HEIGHT - half, half)
+        );
     }
 
     /// The recovered inventory pair follows the two modern save rows.
