@@ -634,6 +634,40 @@ const bandit0Observation = (page: Page, slot: string) =>
     return { distinctColors: histogram.size, differing, png: canvas.toDataURL("image/png") };
   }, { slot });
 
+test("uploading a save installs the startup Load Game row without loading it", async ({ page, browserErrors: _browserErrors }) => {
+  test.setTimeout(180_000);
+  const jar = path.resolve("../_originals/nokia-n70_ru.jar");
+  test.skip(!existsSync(jar), "original archives are intentionally not distributed");
+
+  await page.goto("/play/?test=1", { waitUntil: "networkidle" });
+  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
+  await expect.poll(() => chromeScreen(page)).toBe("sound_confirm");
+  await pressKey(page, "KeyE");
+  await expect.poll(() => chromeScreen(page)).toBe("main_menu");
+
+  const bytes = Buffer.from(await page.evaluate(() =>
+    Array.from((window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.save_bytes())
+  ));
+  await page.locator("[data-play-load]").setInputFiles({
+    name: "startup-save.json",
+    mimeType: "application/json",
+    buffer: bytes,
+  });
+
+  await expect(page.locator("[data-play-download]")).toBeEnabled();
+  await expect.poll(() => chromeScreen(page)).toBe("main_menu");
+  await expect.poll(() => page.locator("[data-play-status]").evaluate((output) =>
+    (output as HTMLOutputElement).value
+  )).toBe("Uploaded the save. Load Game is now available.");
+
+  await pressKey(page, "ArrowRight");
+  await pressKey(page, "Enter");
+  await expect.poll(() => chromeScreen(page)).toBe("playing");
+  await expect.poll(() => page.locator("[data-play-status]").evaluate((output) =>
+    (output as HTMLOutputElement).value
+  )).toBe("Loaded the saved game.");
+});
+
 test("WebGPU plays the live gameplay slice on the play page", async ({ page, browserErrors: _browserErrors }, testInfo) => {
   test.setTimeout(300_000);
   const jar = path.resolve("../_originals/nokia-n70_ru.jar");

@@ -1730,9 +1730,12 @@ impl PlayChrome {
     }
 
     /// Marks whether a persisted save exists (the original's player-profile
-    /// gate for the "Loading" row).
+    /// gate for the "Load Game" row).
     pub fn set_save_available(&mut self, available: bool) {
         let previous = self.save_available;
+        if previous == available {
+            return;
+        }
         self.save_available = available;
         if let ChromeScreen::MainMenu(menu) = &mut self.screen {
             menu.set_with_load(available);
@@ -1750,6 +1753,7 @@ impl PlayChrome {
                     });
             }
         }
+        self.repaint_pending = true;
     }
 
     /// Consumes one frame's engine events: the terminal expiries the world
@@ -2475,6 +2479,22 @@ mod tests {
             "the outgoing Settings row moves too"
         );
         assert_eq!(menu.animation, 2, "the in-flight carousel is not reset");
+    }
+
+    #[test]
+    fn inserting_load_repaints_the_active_startup_menu() {
+        let mut flow = PlayChrome::new(false);
+        flow.show_main_menu();
+        flow.repaint_pending = false;
+
+        flow.set_save_available(true);
+
+        assert!(flow.repaint_pending());
+        let ChromeScreen::MainMenu(menu) = &flow.screen else {
+            panic!("save availability left the startup menu");
+        };
+        assert_eq!(menu.selected_action(), MenuEntryAction::NewGame);
+        assert_eq!(menu.items()[2], 22, "Load Game was inserted after New Game");
     }
 
     #[test]

@@ -722,13 +722,10 @@ const base = import.meta.env.BASE_URL;
     if (!file) return;
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      // A save restores into a running session, so boot one first. The
-      // campaign it belongs to is the only campaign there is.
       if (!game || !viewer) await startGame();
-      game.restore_save_bytes(bytes);
-      game.chrome_skip_to_play();
+      game.validate_save_bytes(bytes);
       setSaveSlot(bytes);
-      setStatus("Uploaded and loaded the saved game.");
+      setStatus("Uploaded the save. Load Game is now available.");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error), true);
     } finally {

@@ -599,7 +599,7 @@ impl ModernGame {
     }
 
     /// Marks whether a persisted save exists, which adds the recovered
-    /// "Loading" main-menu row (the original's player-profile gate).
+    /// "Load Game" main-menu row (the original's player-profile gate).
     pub fn set_save_available(&self, available: bool) {
         self.chrome.borrow_mut().flow.set_save_available(available);
     }
@@ -1020,6 +1020,18 @@ impl ModernGame {
             .borrow_mut()
             .save()
             .to_bytes()
+            .map_err(|error| JsValue::from_str(&error.to_string()))
+    }
+
+    /// Checks an uploaded save against this game's content without changing
+    /// the live campaign. Loading remains a separate menu action.
+    pub fn validate_save_bytes(&self, bytes: Vec<u8>) -> Result<(), JsValue> {
+        let save =
+            SaveGame::from_bytes(&bytes).map_err(|error| JsValue::from_str(&error.to_string()))?;
+        let mut probe = GameSession::new(Arc::clone(&self.content), GameConfig::default())
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        probe
+            .restore(save)
             .map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
