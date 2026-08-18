@@ -431,6 +431,11 @@ pub struct GameConfig {
     /// `GameplayState` it builds or restores, so a save can never carry a
     /// rule; the gameplay oracle constructs its candidate with it cleared.
     pub slot_accurate_item_selection: bool,
+    /// See [`GameplayState::preserve_shop_selection`], the deliberate
+    /// divergence this seeds. The shipped game keeps the cursor on the item
+    /// just transacted; the gameplay oracle clears it to recover the Java
+    /// relatch-to-zero behavior.
+    pub preserve_shop_selection: bool,
 }
 
 impl Default for GameConfig {
@@ -439,6 +444,7 @@ impl Default for GameConfig {
             profile: BehaviorProfile::FaithfulN70,
             random_seed: 0x0053_5441_4c4b_4552,
             slot_accurate_item_selection: true,
+            preserve_shop_selection: true,
         }
     }
 }
@@ -471,6 +477,9 @@ pub struct GameSession {
     /// the rig is: it is policy, not campaign state, so a record must not be
     /// able to carry it.
     slot_accurate_item_selection: bool,
+    /// [`GameConfig::preserve_shop_selection`], likewise installed into every
+    /// gameplay state as session policy rather than persisted campaign state.
+    preserve_shop_selection: bool,
 }
 
 impl GameSession {
@@ -509,6 +518,7 @@ impl GameSession {
             key_aim: KeyAimState::default(),
             rig,
             slot_accurate_item_selection: config.slot_accurate_item_selection,
+            preserve_shop_selection: config.preserve_shop_selection,
         })
     }
 
@@ -1680,14 +1690,16 @@ impl GameSession {
 
     /// Stamps this session's policy onto the loaded gameplay state.
     ///
-    /// [`GameplayState::slot_accurate_item_selection`] is a rule the session
-    /// chose, not campaign state a record earned, so — exactly like the
-    /// character rig — every construction and every restore re-installs it
-    /// rather than trusting whatever a save was written against.
+    /// The gameplay policies are rules the session chose, not campaign state
+    /// a record earned, so — exactly like the character rig — every
+    /// construction and every restore re-installs them rather than trusting
+    /// whatever a save was written against.
     fn install_session_policy(&mut self) {
         let slot_accurate = self.slot_accurate_item_selection;
+        let preserve_shop_selection = self.preserve_shop_selection;
         if let Some(gameplay) = self.gameplay.as_mut() {
             gameplay.slot_accurate_item_selection = slot_accurate;
+            gameplay.preserve_shop_selection = preserve_shop_selection;
         }
     }
 

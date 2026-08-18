@@ -524,6 +524,21 @@ pub struct GameplayState {
     /// it does the character rig, so no save can carry a rule.
     #[serde(skip, default = "slot_accurate_item_selection_default")]
     pub slot_accurate_item_selection: bool,
+    /// **Deliberate divergence, on by default.** Exchange-screen cursors stay
+    /// on their selected items after a transaction.
+    ///
+    /// The recovered screens reactivate both `ItemCarousel`s after every
+    /// buy, sale, take, or give. Reactivation refreshes the item counts but
+    /// also resets both selections to zero, making repeated purchases from
+    /// anywhere but the first stock slot needlessly laborious. With this set,
+    /// relatching refreshes the counts while preserving each valid selection;
+    /// a selection is clamped only when removing an item made it fall past
+    /// the end of a shrinking list. Clear it to restore the recovered reset.
+    ///
+    /// Policy, not campaign state: [`crate::GameConfig`] installs it on every
+    /// construction and restore, so no save can carry a rule.
+    #[serde(skip, default = "preserve_shop_selection_default")]
+    pub preserve_shop_selection: bool,
     /// The live merchant or item-transfer screen, when one is up. While a
     /// screen is open the gameplay canvas is not painted at all, so the whole
     /// per-frame update — input, clocks, world — is skipped, exactly as the
@@ -662,6 +677,11 @@ pub const QUEST_ITEM_SLOTS: usize = 5;
 
 /// The shipped value of [`GameplayState::slot_accurate_item_selection`].
 fn slot_accurate_item_selection_default() -> bool {
+    true
+}
+
+/// The shipped value of [`GameplayState::preserve_shop_selection`].
+fn preserve_shop_selection_default() -> bool {
     true
 }
 
@@ -872,6 +892,7 @@ impl GameplayState {
             ending: EndingState::default(),
             active_dialogue_interactive: None,
             slot_accurate_item_selection: slot_accurate_item_selection_default(),
+            preserve_shop_selection: preserve_shop_selection_default(),
             shop: None,
             world_unloaded: true,
             third_person_transition_active: false,
@@ -1430,15 +1451,26 @@ impl GameplayState {
         self.remove_selected_item(context, raw, slot);
     }
 
-    /// `ItemCarousel.activate` for both panels: selections reset to zero and
-    /// the item counts latch.
+    /// `ItemCarousel.activate` for both panels: the item counts latch and,
+    /// under recovered policy, both selections reset to zero. The modern
+    /// policy keeps a selection when it remains valid and clamps it only
+    /// after a shrinking list removes its tail.
     fn relatch_shop_carousels(&mut self, context: &DialogueContext) {
         let carried = context.inventory.len() as i32;
         if let Some(shop) = self.shop.as_mut() {
-            shop.player_selected = 0;
             shop.player_count = carried;
-            shop.counterparty_selected = 0;
             shop.counterparty_count = shop.counterparty_items.len() as i32;
+            if self.preserve_shop_selection {
+                shop.player_selected = shop
+                    .player_selected
+                    .clamp(0, shop.player_count.saturating_sub(1).max(0));
+                shop.counterparty_selected = shop
+                    .counterparty_selected
+                    .clamp(0, shop.counterparty_count.saturating_sub(1).max(0));
+            } else {
+                shop.player_selected = 0;
+                shop.counterparty_selected = 0;
+            }
         }
     }
 
@@ -3251,6 +3283,7 @@ impl GameplayState {
             ending: EndingState::default(),
             active_dialogue_interactive: None,
             slot_accurate_item_selection: saved.slot_accurate_item_selection,
+            preserve_shop_selection: saved.preserve_shop_selection,
             shop: None,
             world_unloaded: true,
             third_person_transition_active: false,
@@ -4885,9 +4918,9 @@ mod tests {
         map
     }
 
-    /// Trigger code 1 opens the basic six-line merchant; buying and selling
-    /// relatch both carousels, and the right-soft exit leaves the merchant's
-    /// trigger armed for the next visit.
+    /// Trigger code 1 opens the basic six-line merchant; under recovered
+    /// policy buying and selling relatch both carousels to zero, and the
+    /// right-soft exit leaves the merchant's trigger armed for the next visit.
     #[test]
     fn a_merchant_trigger_opens_the_trade_screen_and_trades() {
         let map = map_with_interactive(1);
@@ -4903,6 +4936,7 @@ mod tests {
             &BTreeMap::new(),
             &mut effects,
         );
+        state.preserve_shop_selection = false;
         context.money = 500;
         state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
         let shop = state.shop.as_ref().expect("the trade screen is up");
@@ -4961,6 +4995,76 @@ mod tests {
         state.handle_shop_input(&mut context, &input, &mut effects);
         assert!(state.shop.is_none());
         assert_eq!(state.interactive_trigger_codes[0][0], 1);
+    }
+
+    /// The shipped exchange policy refreshes carousel counts without making
+    /// the player navigate back to the item after every purchase. Shrinking
+    /// lists retain the cursor too, except when their tail moves before it.
+    #[test]
+    fn the_modern_exchange_policy_preserves_and_clamps_cursors() {
+        let map = map_with_interactive(1);
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            crate::CharacterRig::default(),
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        assert!(state.preserve_shop_selection);
+        context.money = 1_000;
+        state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
+
+        state.handle_shop_input(
+            &mut context,
+            &FrameInput {
+                shop_switch_panel: true,
+                ..FrameInput::default()
+            },
+            &mut effects,
+        );
+        state.handle_shop_input(
+            &mut context,
+            &FrameInput {
+                shop_next: true,
+                ..FrameInput::default()
+            },
+            &mut effects,
+        );
+        state.handle_shop_input(
+            &mut context,
+            &FrameInput {
+                shop_next: true,
+                ..FrameInput::default()
+            },
+            &mut effects,
+        );
+        state.handle_shop_input(
+            &mut context,
+            &FrameInput {
+                shop_confirm: true,
+                ..FrameInput::default()
+            },
+            &mut effects,
+        );
+        let shop = state.shop.as_ref().unwrap();
+        assert_eq!(shop.counterparty_selected, 2);
+        assert_eq!(shop.player_count, 2, "the bought magazine relatched");
+
+        // A relatch after a shrinking transfer list never leaves a cursor
+        // indexing beyond its new tail.
+        let shop = state.shop.as_mut().unwrap();
+        shop.counterparty_items.truncate(2);
+        shop.counterparty_selected = 5;
+        state.relatch_shop_carousels(&context);
+        assert_eq!(state.shop.as_ref().unwrap().counterparty_selected, 1);
+        state.shop.as_mut().unwrap().counterparty_items.clear();
+        state.relatch_shop_carousels(&context);
+        assert_eq!(state.shop.as_ref().unwrap().counterparty_selected, 0);
     }
 
     /// An ordinary item code opens the one-item transfer screen; taking the

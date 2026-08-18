@@ -1240,6 +1240,7 @@ fn native_play_merchant_opens_the_recovered_trade_screen() {
         2,
         "the right arrow walked the merchant strip"
     );
+    let selected_stock = harness.capture();
     harness.chrome_input(ChromeInput::Fire);
     harness.step(Vec::new());
     let snapshot = harness.play.session.snapshot();
@@ -1262,6 +1263,32 @@ fn native_play_merchant_opens_the_recovered_trade_screen() {
         harness.gameplay().shop.is_some(),
         "the recovered merchant list does not empty"
     );
+    assert_eq!(
+        harness
+            .gameplay()
+            .shop
+            .as_ref()
+            .expect("still open")
+            .counterparty_selected,
+        2,
+        "the shipped cursor stays on the bought stock item"
+    );
+    let bought = harness.capture();
+    let pack = stalker_present::pack::ChromePack::from_content(&content).unwrap();
+    let panel = stalker_present::sprites::composite_id::INVENTORY_PANEL;
+    let strip_left = stalker_present::sprites::composite_part_x(&pack, panel, 0).max(0) as u32;
+    let strip_right = stalker_present::sprites::composite_part_x(&pack, panel, 1).max(0) as u32;
+    let strip_top = stalker_present::sprites::composite_part_y(&pack, panel, 0).max(0) as u32;
+    let strip_bottom = stalker_present::sprites::composite_part_y(&pack, panel, 1).max(0) as u32;
+    for y in strip_top..strip_bottom.min(HEIGHT) {
+        for x in strip_left..strip_right.min(WIDTH) {
+            assert_eq!(
+                pixel(&selected_stock, x, y),
+                pixel(&bought, x, y),
+                "the merchant carousel moved visually at ({x}, {y}) while its selection stayed put"
+            );
+        }
+    }
 
     // The right soft key leaves, and the world resumes.
     harness.chrome_input(ChromeInput::SoftRight);

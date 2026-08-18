@@ -584,6 +584,7 @@ mod tests {
             ending: stalker_engine::EndingState::default(),
             active_dialogue_interactive: None,
             slot_accurate_item_selection: true,
+            preserve_shop_selection: true,
             shop: None,
             world_unloaded: false,
             third_person_transition_active: false,

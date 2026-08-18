@@ -288,24 +288,18 @@ impl DescriptionPanel {
 // `ItemCarousel` — the equipment strip.
 // ---------------------------------------------------------------------------
 
-/// The strip's geometry and scroll state (`ItemCarousel`'s instance fields)
-/// plus the player-side statics its equipment context owns
-/// (`playerSelectedIndex`, `playerItemCount` — reset by every activation,
-/// so per-open storage is faithful).
+/// The strip's presentation-only geometry and viewport state. It deliberately
+/// has no cursor or count: its owning screen supplies those logical values.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ItemCarouselChrome {
     bounds_x: i32,
     bounds_y: i32,
     visible_width: i32,
     visible_height: i32,
-    selected_item_offset_x: i32,
     scroll_offset_x: i32,
     content_width: i32,
     equipment_slot_x: [i32; PANEL_ANCHOR_COUNT],
     equipment_slot_y: [i32; PANEL_ANCHOR_COUNT],
-    player_item_count: i32,
-    /// `ItemCarousel.playerSelectedIndex`.
-    pub selected_index: i32,
 }
 
 /// A carousel arrow direction (`ScreenAction.LEFT` / `RIGHT` forwarded as
@@ -332,15 +326,37 @@ impl ItemCarouselChrome {
         }
     }
 
-    /// `ItemCarousel.activate(byte)`'s offset half for an exchange context:
-    /// the three scroll fields reset and `contentWidth` is re-accumulated
-    /// over the whole list. The cursor and count halves belong to the
-    /// engine's `ShopState` (`relatchShopCarousels`), which resets them in
-    /// the same places.
+    /// `ItemCarousel.activate(byte)`'s viewport half: scroll resets and
+    /// `contentWidth` is re-accumulated over the whole list. Selection is not
+    /// stored here: exchange selection belongs to the engine's `ShopState`,
+    /// and equipment selection belongs directly to [`EquipmentChrome`].
     fn activate_offsets(&mut self, pack: &ChromePack, items: &[i16]) {
         self.scroll_offset_x = 0;
-        self.selected_item_offset_x = 0;
         self.content_width = items.iter().map(|&raw| item_width(pack, raw)).sum();
+    }
+
+    /// The selected item's horizontal position in the unscrolled content.
+    /// This used to be mutable state alongside the logical cursor, which let
+    /// a relatch reset the pixels without resetting the engine selection.
+    /// It is purely derived from the one cursor now.
+    fn item_offset(pack: &ChromePack, items: &[i16], selected: i32) -> i32 {
+        items
+            .iter()
+            .take(selected.max(0) as usize)
+            .map(|&raw| item_width(pack, raw))
+            .sum()
+    }
+
+    /// Rebuilds a newly activated viewport around its owning logical cursor.
+    /// No cursor is copied into chrome state: replaying the recovered RIGHT
+    /// scroll arithmetic derives only the viewport offset.
+    fn activate_offsets_at(&mut self, pack: &ChromePack, items: &[i16], selected: i32) {
+        self.activate_offsets(pack, items);
+        let count = items.len() as i32;
+        let selected = selected.clamp(0, count.saturating_sub(1).max(0));
+        for cursor in 0..selected {
+            self.step_offsets(CarouselDirection::Right, cursor, count, items, pack);
+        }
     }
 
     /// `ItemCarousel.keyPressed(int)`'s LEFT/RIGHT offset arithmetic for a
@@ -355,7 +371,7 @@ impl ItemCarouselChrome {
         count: i32,
         items: &[i16],
         pack: &ChromePack,
-    ) {
+    ) -> i32 {
         let width_of = |index: i32| -> i32 {
             items
                 .get(index.max(0) as usize)
@@ -366,35 +382,39 @@ impl ItemCarouselChrome {
             CarouselDirection::Left => {
                 let moved = cursor - 1;
                 if moved >= 0 {
-                    self.selected_item_offset_x -= width_of(moved);
-                    if -self.scroll_offset_x > self.selected_item_offset_x {
-                        self.scroll_offset_x = -self.selected_item_offset_x;
+                    let moved_offset = Self::item_offset(pack, items, moved);
+                    if -self.scroll_offset_x > moved_offset {
+                        self.scroll_offset_x = -moved_offset;
                     }
-                } else if count - 1 > 0 {
+                    moved
+                } else {
                     // Only when there is more than one item: a single-item
                     // strip keeps its stale scroll position.
-                    self.selected_item_offset_x = self.content_width - width_of(count - 1);
-                    self.scroll_offset_x = if self.content_width < self.visible_width {
-                        0
-                    } else {
-                        self.visible_width - self.content_width
-                    };
+                    if count - 1 > 0 {
+                        self.scroll_offset_x = if self.content_width < self.visible_width {
+                            0
+                        } else {
+                            self.visible_width - self.content_width
+                        };
+                    }
+                    count - 1
                 }
             }
             CarouselDirection::Right => {
-                if cursor < items.len() as i32 {
-                    self.selected_item_offset_x += width_of(cursor);
-                }
                 let moved = cursor + 1;
                 if moved >= count {
                     self.scroll_offset_x = 0;
-                    self.selected_item_offset_x = 0;
-                } else if moved < items.len() as i32
-                    && (-self.scroll_offset_x + self.visible_width)
-                        < self.selected_item_offset_x + width_of(moved)
-                {
-                    self.scroll_offset_x =
-                        (-self.selected_item_offset_x - width_of(moved)) + self.visible_width;
+                    0
+                } else {
+                    let moved_offset = Self::item_offset(pack, items, moved);
+                    if moved < items.len() as i32
+                        && (-self.scroll_offset_x + self.visible_width)
+                            < moved_offset + width_of(moved)
+                    {
+                        self.scroll_offset_x =
+                            (-moved_offset - width_of(moved)) + self.visible_width;
+                    }
+                    moved
                 }
             }
         }
@@ -439,14 +459,21 @@ impl ItemCarouselChrome {
     /// `drawSelectionOutline(Graphics)` for the four exchange contexts,
     /// whose outline is always the amber one and which never draw the
     /// equipped-slot boxes.
-    fn draw_exchange_outline(&self, surface: &mut Surface, pack: &ChromePack, selected_item: i16) {
+    fn draw_exchange_outline(
+        &self,
+        surface: &mut Surface,
+        pack: &ChromePack,
+        items: &[i16],
+        selected: i32,
+        selected_item: i16,
+    ) {
         surface.set_color(EQUIPPED_OUTLINE_COLOR);
         let outline_width = item_width(pack, selected_item);
         let outline_height = item_height(pack, selected_item)
             .min(composite_height(pack, composite_id::ITEM_SELECTION_OUTLINE) - 10);
         surface.set_clip(self.bounds_x, 0, WIDTH, HEIGHT);
         surface.draw_rect(
-            (self.bounds_x + self.selected_item_offset_x) + self.scroll_offset_x,
+            (self.bounds_x + Self::item_offset(pack, items, selected)) + self.scroll_offset_x,
             self.bounds_y,
             outline_width,
             outline_height,
@@ -487,6 +514,11 @@ pub enum EquipmentOutcome {
 pub struct EquipmentChrome {
     pub carousel: ItemCarouselChrome,
     pub description: DescriptionPanel,
+    /// The equipment screen is not an engine mode, so it owns its one logical
+    /// `ItemCarousel.playerSelectedIndex` here.
+    selected_index: i32,
+    /// `ItemCarousel.playerItemCount`, latched with the equipment cursor.
+    item_count: i32,
     /// The pending `playerItemsCarousel.activate((byte) 1)` after an equip
     /// toggle; consumed at the next chrome entry with the fresh snapshot.
     pending_reactivate: bool,
@@ -508,6 +540,8 @@ impl EquipmentChrome {
                 ..ItemCarouselChrome::default()
             },
             description: DescriptionPanel::default(),
+            selected_index: 0,
+            item_count: 0,
             pending_reactivate: false,
         };
         chrome.activate(pack, carried, wall_now);
@@ -534,16 +568,15 @@ impl EquipmentChrome {
         // `ItemCarousel.activate((byte) 1)`.
         self.description.reset_auto_scroll(wall_now);
         self.carousel.scroll_offset_x = 0;
-        self.carousel.selected_item_offset_x = 0;
         self.carousel.content_width = 0;
         for anchor in 0..PANEL_ANCHOR_COUNT {
             self.carousel.equipment_slot_x[anchor] = composite_part_x(pack, panel, anchor as i32);
             self.carousel.equipment_slot_y[anchor] = composite_part_y(pack, panel, anchor as i32);
         }
-        self.carousel.selected_index = 0;
-        self.carousel.player_item_count = 0;
+        self.selected_index = 0;
+        self.item_count = 0;
         for &raw in carried {
-            self.carousel.player_item_count += 1;
+            self.item_count += 1;
             self.carousel.content_width += item_width(pack, raw);
         }
     }
@@ -568,7 +601,7 @@ impl EquipmentChrome {
 
     /// `ItemCarousel.playerSelectedIndex` as a carried-slot index.
     pub fn selected_slot(&self) -> usize {
-        self.carousel.selected_index.max(0) as usize
+        self.selected_index.max(0) as usize
     }
 
     /// `EquipmentScreen.keyPressed(int)`. `carousel_context` is the
@@ -642,69 +675,16 @@ impl EquipmentChrome {
         // branch (cursor and count both zero, no write-back).
         let player_pair = matches!(carousel_context, 1 | 3 | 5);
         let (mut cursor, count) = if player_pair {
-            (
-                self.carousel.selected_index,
-                self.carousel.player_item_count,
-            )
+            (self.selected_index, self.item_count)
         } else {
             (0, 0)
         };
-        let items = carried;
-        let width_of = |index: i32| -> i32 {
-            items
-                .get(index.max(0) as usize)
-                .map(|&raw| item_width(pack, raw))
-                .unwrap_or(0)
-        };
-        match direction {
-            CarouselDirection::Left => {
-                cursor -= 1;
-                if cursor >= 0 {
-                    self.carousel.selected_item_offset_x -= width_of(cursor);
-                    if -self.carousel.scroll_offset_x > self.carousel.selected_item_offset_x {
-                        self.carousel.scroll_offset_x = -self.carousel.selected_item_offset_x;
-                    }
-                } else {
-                    cursor = count - 1;
-                    // Only when there is more than one item: a single-item
-                    // strip keeps its stale scroll position.
-                    if count - 1 > 0 {
-                        self.carousel.selected_item_offset_x =
-                            self.carousel.content_width - width_of(count - 1);
-                        self.carousel.scroll_offset_x =
-                            if self.carousel.content_width < self.carousel.visible_width {
-                                0
-                            } else {
-                                self.carousel.visible_width - self.carousel.content_width
-                            };
-                    }
-                }
-            }
-            CarouselDirection::Right => {
-                // The original bounds this lookup by the fixed array length,
-                // not the live count; the engine's list is exactly the live
-                // prefix, so the two bounds coincide.
-                if cursor < items.len() as i32 {
-                    self.carousel.selected_item_offset_x += width_of(cursor);
-                }
-                cursor += 1;
-                if cursor >= count {
-                    cursor = 0;
-                    self.carousel.scroll_offset_x = 0;
-                    self.carousel.selected_item_offset_x = 0;
-                } else if cursor < items.len() as i32
-                    && (-self.carousel.scroll_offset_x + self.carousel.visible_width)
-                        < self.carousel.selected_item_offset_x + width_of(cursor)
-                {
-                    self.carousel.scroll_offset_x = (-self.carousel.selected_item_offset_x
-                        - width_of(cursor))
-                        + self.carousel.visible_width;
-                }
-            }
-        }
+        cursor = self
+            .carousel
+            .step_offsets(direction, cursor, count, carried, pack);
         if player_pair {
-            self.carousel.selected_index = cursor;
-            self.carousel.player_item_count = count;
+            self.selected_index = cursor;
+            self.item_count = count;
         }
     }
 
@@ -858,7 +838,7 @@ impl EquipmentChrome {
             );
             horizontal_offset += item_width(pack, raw);
             item_index += 1;
-            if !(item_index < carousel.player_item_count.max(0) as usize
+            if !(item_index < self.item_count.max(0) as usize
                 && horizontal_offset + carousel.scroll_offset_x < carousel.visible_width)
                 || item_index >= items.len()
             {
@@ -903,7 +883,9 @@ impl EquipmentChrome {
             .min(composite_height(pack, composite_id::ITEM_SELECTION_OUTLINE) - 10);
         surface.set_clip(carousel.bounds_x, 0, WIDTH, HEIGHT);
         surface.draw_rect(
-            (carousel.bounds_x + carousel.selected_item_offset_x) + carousel.scroll_offset_x,
+            (carousel.bounds_x
+                + ItemCarouselChrome::item_offset(pack, carried, self.selected_index))
+                + carousel.scroll_offset_x,
             carousel.bounds_y,
             outline_width,
             outline_height,
@@ -945,9 +927,9 @@ pub struct ExchangeChrome {
     player: ItemCarouselChrome,
     counterparty: ItemCarouselChrome,
     description: DescriptionPanel,
-    /// The list lengths the last activation counted. The engine relatches
-    /// both cursors to zero whenever an item moves; observing the same edge
-    /// re-runs the recovered `activate` on this side's scroll offsets.
+    /// The list lengths the last activation counted. Observing a relatch
+    /// rebuilds each viewport from the engine-owned cursor; chrome never
+    /// stores another selection index.
     counted_player: usize,
     counted_counterparty: usize,
 }
@@ -1002,23 +984,31 @@ impl ExchangeChrome {
             content_bottom - header_top,
         );
         self.description.reset_auto_scroll(wall_now);
-        self.player.activate_offsets(pack, carried);
-        self.counterparty
-            .activate_offsets(pack, &shop.counterparty_items);
+        self.player
+            .activate_offsets_at(pack, carried, shop.player_selected);
+        self.counterparty.activate_offsets_at(
+            pack,
+            &shop.counterparty_items,
+            shop.counterparty_selected,
+        );
         self.counted_player = carried.len();
         self.counted_counterparty = shop.counterparty_items.len();
     }
 
-    /// Re-runs the recovered `activate` on both strips whenever the engine
-    /// has relatched them (an item moved), so the scroll offsets follow the
-    /// cursors the engine reset to zero.
+    /// Rebuilds both viewports whenever the engine has relatched them (an
+    /// item moved). Their geometry is derived from the engine's current
+    /// cursors, so preserving a selection cannot reset only the icons.
     fn sync(&mut self, pack: &ChromePack, shop: &ShopState, carried: &[i16]) {
         if self.counted_player != carried.len()
             || self.counted_counterparty != shop.counterparty_items.len()
         {
-            self.player.activate_offsets(pack, carried);
-            self.counterparty
-                .activate_offsets(pack, &shop.counterparty_items);
+            self.player
+                .activate_offsets_at(pack, carried, shop.player_selected);
+            self.counterparty.activate_offsets_at(
+                pack,
+                &shop.counterparty_items,
+                shop.counterparty_selected,
+            );
             self.counted_player = carried.len();
             self.counted_counterparty = shop.counterparty_items.len();
         }
@@ -1233,7 +1223,8 @@ impl ExchangeChrome {
                 .get(shop.player_selected.max(0) as usize)
                 .copied()
                 .unwrap_or(-1);
-            self.player.draw_exchange_outline(surface, pack, item);
+            self.player
+                .draw_exchange_outline(surface, pack, carried, shop.player_selected, item);
         }
         self.counterparty.render_run(
             surface,
@@ -1247,7 +1238,13 @@ impl ExchangeChrome {
                 .get(shop.counterparty_selected.max(0) as usize)
                 .copied()
                 .unwrap_or(-1);
-            self.counterparty.draw_exchange_outline(surface, pack, item);
+            self.counterparty.draw_exchange_outline(
+                surface,
+                pack,
+                &shop.counterparty_items,
+                shop.counterparty_selected,
+                item,
+            );
         }
         surface.reset_clip();
     }

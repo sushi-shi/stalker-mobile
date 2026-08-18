@@ -1,8 +1,19 @@
 # Status
 
-Last updated: 2026-08-13
+Last updated: 2026-08-18
 
 ## Completed
+
+- Kept exchange-screen cursors on the selected item after a transaction
+  (2026-08-18). The recovered `ItemCarousel.activate` relatch remains
+  available as policy and in the live gameplay oracle, where it resets both
+  linked carousels to zero. The shipped policy now refreshes their counts
+  without moving a still-valid selection and clamps only when a shrinking
+  player or transfer list removes the selected tail, so repeated purchases
+  no longer force a walk back through merchant stock. `ShopState` is the one
+  cursor owner; chrome stores only viewport scroll and derives the selected
+  item's pixel position from that cursor, preventing the icons and selection
+  outline from drifting apart after a relatch.
 
 - Fixed the Mascot colour key in generated previews, natural level ordering,
   and two character-exhibit defects (2026-08-16). The magenta in level

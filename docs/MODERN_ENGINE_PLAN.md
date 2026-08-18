@@ -345,3 +345,16 @@ loops the menu track and leaves it sounding across a menu re-entry. The two
 halves are inseparable: without the loop, declining to replay would only
 produce silence. Clearing the flag restores the recovered policy exactly, and
 `clearing_the_modernization_restores_the_recovered_rewind` pins it.
+
+**Stable exchange cursors.** `GameConfig::preserve_shop_selection`, on by
+default. The recovered trade and transfer screens reactivate both linked
+`ItemCarousel`s after every transaction. That refreshes their counts, but
+also resets both cursors to slot zero, so buying several copies of a stock
+item requires navigating back to it after every purchase. The modern game
+retains each selection while it remains valid and clamps it only when a sale,
+give, or take shrinks a list past the selected tail. `ShopState` is the sole
+cursor owner: presentation retains only viewport scroll and derives the
+selected item's pixel offset from that cursor and the item widths, so a relatch
+cannot move the icons independently. Clearing the flag restores the recovered
+relatch-to-zero behavior; the engine and native-play tests pin the shipped
+behavior.

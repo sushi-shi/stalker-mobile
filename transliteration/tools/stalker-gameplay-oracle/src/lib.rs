@@ -135,20 +135,19 @@ pub fn content() -> Arc<ContentDatabase> {
 
 /// The candidate configuration every comparison runs under.
 ///
-/// `slot_accurate_item_selection` is the modern game's shipped default and a
-/// deliberate divergence: a use or a sale takes the slot the cursor is on,
-/// where the recovered `removeInventoryItem(short)` takes the first copy at
-/// or after slot 1. Nothing in the reference can answer what the divergent
-/// game would do, so the oracle drives the recovered half — clearing the
-/// flag — and the compared slot sequence stays the reference's, element for
-/// element. Weakening `compare_items` or `compare_shop` to tolerate the
-/// difference would trade a fact for a shrug; the modernization is proved
-/// instead by `the_modernization_takes_the_selected_slot_and_nothing_else`,
-/// which drives the same route with the flag set and states exactly which
-/// slot moves.
+/// The modern game's shipped inventory policies are deliberate divergences.
+/// A use or a sale takes the slot the cursor is on, where the recovered
+/// `removeInventoryItem(short)` takes the first copy at or after slot 1; and
+/// a transaction retains the carousel selection, where recovered
+/// `ItemCarousel.activate` resets both cursors to zero. Nothing in the
+/// reference can answer what the divergent game would do, so the oracle
+/// drives the recovered halves by clearing both flags. Weakening
+/// `compare_items` or `compare_shop` to tolerate either difference would
+/// trade a fact for a shrug; the modernizations are pinned separately.
 pub fn oracle_config() -> GameConfig {
     GameConfig {
         slot_accurate_item_selection: false,
+        preserve_shop_selection: false,
         ..GameConfig::default()
     }
 }
