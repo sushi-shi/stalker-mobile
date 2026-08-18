@@ -704,6 +704,25 @@ test("saving then returning to the main menu exposes the same slot", async ({ pa
   )).toBe("Loaded the saved game.");
 });
 
+test("typing letov on the main menu schedules the hidden track", async ({ page, browserErrors: _browserErrors }) => {
+  test.setTimeout(180_000);
+  const jar = path.resolve("../_originals/nokia-n70_ru.jar");
+  test.skip(!existsSync(jar), "original archives are intentionally not distributed");
+
+  await page.goto("/play/?test=1", { waitUntil: "networkidle" });
+  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
+  if ((await chromeScreen(page)) === "sound_confirm") await pressKey(page, "KeyE");
+  await expect.poll(() => chromeScreen(page)).toBe("main_menu");
+
+  await page.keyboard.type("letov");
+  await expect.poll(() => chromeScreen(page)).toBe("main_menu");
+  const audio = await page.evaluate(() => JSON.parse(
+    (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.audio_stats_json(),
+  ));
+  expect(audio.director.started["menu-easter-egg"]).toBe(1);
+  expect(audio.sink.easter_egg).toContain("buffered");
+});
+
 test("WebGPU plays the live gameplay slice on the play page", async ({ page, browserErrors: _browserErrors }, testInfo) => {
   test.setTimeout(300_000);
   const jar = path.resolve("../_originals/nokia-n70_ru.jar");

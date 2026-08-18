@@ -432,6 +432,9 @@ impl CandidateRun {
                     });
                     self.latched = Some(*track);
                 }
+                SinkOp::StartMenuEasterEgg { .. } => {
+                    panic!("the recovered menu route triggered the modern hidden track")
+                }
                 SinkOp::Vibrate { millis } => {
                     panic!("the menu route asked for a {millis} ms vibration")
                 }

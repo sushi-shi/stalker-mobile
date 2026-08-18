@@ -64,6 +64,9 @@ pub enum SinkOp {
         gain: f32,
         repeat: bool,
     },
+    /// Start the hidden menu excerpt after an exact silent delay. The
+    /// preceding [`SinkOp::StopActive`] begins that silence immediately.
+    StartMenuEasterEgg { gain: f32, delay_seconds: u32 },
     /// Vibrate for the given duration.
     Vibrate { millis: u32 },
 }
@@ -129,6 +132,7 @@ pub struct CountingSink {
     pub vibrations: u32,
     pub vibration_millis: u64,
     pub last_started: Option<TrackId>,
+    pub menu_easter_eggs: u32,
 }
 
 impl AudioSink for CountingSink {
@@ -139,6 +143,7 @@ impl AudioSink for CountingSink {
                 *self.starts.entry(*track).or_default() += 1;
                 self.last_started = Some(*track);
             }
+            SinkOp::StartMenuEasterEgg { .. } => self.menu_easter_eggs += 1,
             SinkOp::Vibrate { millis } => {
                 self.vibrations += 1;
                 self.vibration_millis += u64::from(*millis);
@@ -196,6 +201,7 @@ pub struct AudioDirector {
     unknown_assets: BTreeMap<String, u32>,
     suppressed_plays: u32,
     suppressed_vibrations: u32,
+    menu_code_position: usize,
 }
 
 impl Default for AudioDirector {
@@ -213,6 +219,7 @@ impl Default for AudioDirector {
             unknown_assets: BTreeMap::new(),
             suppressed_plays: 0,
             suppressed_vibrations: 0,
+            menu_code_position: 0,
         }
     }
 }
@@ -273,6 +280,9 @@ impl AudioDirector {
     /// menu-music edges (see the module note).
     pub fn observe_screen(&mut self, screen: ScreenKind, ops: &mut Vec<SinkOp>) {
         let previous = self.screen.replace(screen);
+        if screen != ScreenKind::MainMenu {
+            self.menu_code_position = 0;
+        }
         if previous == Some(screen) {
             return;
         }
@@ -298,6 +308,55 @@ impl AudioDirector {
             // toggle itself silences the track.
             self.stop(ops);
         }
+    }
+
+    /// Feeds text typed while the actual main menu is active into the hidden
+    /// `letov` trigger. A matching prefix is consumed so its `e` cannot also
+    /// act as the ordinary right soft key and leave the menu.
+    pub fn menu_text_input(&mut self, text: &str, ops: &mut Vec<SinkOp>) -> bool {
+        if self.screen != Some(ScreenKind::MainMenu) {
+            self.menu_code_position = 0;
+            return false;
+        }
+        let mut consumed = false;
+        for character in text.chars() {
+            let character = character.to_ascii_lowercase();
+            let expected = "letov"
+                .as_bytes()
+                .get(self.menu_code_position)
+                .copied()
+                .map(char::from);
+            if expected == Some(character) {
+                self.menu_code_position += 1;
+                consumed = true;
+            } else if character == 'l' {
+                self.menu_code_position = 1;
+                consumed = true;
+            } else {
+                self.menu_code_position = 0;
+                consumed = false;
+            }
+
+            if self.menu_code_position == "letov".len() {
+                self.menu_code_position = 0;
+                if self.sound_enabled {
+                    ops.push(SinkOp::StopActive);
+                    ops.push(SinkOp::StartMenuEasterEgg {
+                        gain: gain_for_level(MENU_MUSIC_LEVEL),
+                        delay_seconds: 3,
+                    });
+                    *self
+                        .started
+                        .entry("menu-easter-egg".to_owned())
+                        .or_default() += 1;
+                    self.active = Some(TrackId::MenuMusic);
+                } else {
+                    self.suppressed_plays += 1;
+                }
+                consumed = true;
+            }
+        }
+        consumed
     }
 
     /// The recovered settings application (`SettingsScreen.keyPressed`'s
@@ -530,6 +589,36 @@ mod tests {
         };
         let mut ops = Vec::new();
         director.observe_screen(ScreenKind::MainMenu, &mut ops);
+        assert!(ops.is_empty());
+    }
+
+    #[test]
+    fn typing_letov_on_the_main_menu_stops_then_delays_the_excerpt() {
+        let mut director = AudioDirector::default();
+        let mut ops = Vec::new();
+        director.observe_screen(ScreenKind::MainMenu, &mut ops);
+        ops.clear();
+
+        for character in ["l", "e", "t", "o"] {
+            assert!(director.menu_text_input(character, &mut ops));
+            assert!(ops.is_empty());
+        }
+        assert!(director.menu_text_input("v", &mut ops));
+        assert_eq!(
+            ops,
+            [
+                SinkOp::StopActive,
+                SinkOp::StartMenuEasterEgg {
+                    gain: 0.6,
+                    delay_seconds: 3,
+                },
+            ]
+        );
+        assert_eq!(director.stats().started.get("menu-easter-egg"), Some(&1));
+
+        ops.clear();
+        director.observe_screen(ScreenKind::Settings, &mut ops);
+        assert!(!director.menu_text_input("letov", &mut ops));
         assert!(ops.is_empty());
     }
 

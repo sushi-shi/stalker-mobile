@@ -625,6 +625,17 @@ impl ModernGame {
         audio.apply(&ops);
     }
 
+    /// Feeds actual typed text to the shared main-menu hidden-code detector.
+    /// A matching prefix is consumed before its letters reach menu bindings.
+    pub fn menu_text(&self, text: String) -> bool {
+        let mut audio = self.audio.borrow_mut();
+        audio.sink.resume_from_gesture();
+        let mut ops = Vec::new();
+        let consumed = audio.director.menu_text_input(&text, &mut ops);
+        audio.apply(&ops);
+        consumed
+    }
+
     /// Routes one keyboard code through the recovered chrome flow. Returns
     /// `{"handled": bool, "action": "none"|"new_game"|"persist_save"|"restore_save"|"exit"}`;
     /// unhandled keys stay with the page's aim/command mapping.

@@ -65,6 +65,11 @@ enum ActivePlayback {
         repeat: bool,
     },
     MenuSequence(MenuSequence),
+    DelayedClip {
+        clip: Arc<[f32]>,
+        silence_samples_left: usize,
+        position: usize,
+    },
 }
 
 struct MenuSequence {
@@ -153,6 +158,22 @@ fn next_sample(active: &mut ActivePlayback) -> (f32, bool) {
             (sample, finished)
         }
         ActivePlayback::MenuSequence(sequence) => (sequence.next_sample(), false),
+        ActivePlayback::DelayedClip {
+            clip,
+            silence_samples_left,
+            position,
+        } => {
+            if *silence_samples_left > 0 {
+                *silence_samples_left -= 1;
+                return (0.0, false);
+            }
+            if clip.is_empty() {
+                return (0.0, true);
+            }
+            let sample = clip[*position];
+            *position += 1;
+            (sample, *position == clip.len())
+        }
     }
 }
 
@@ -428,6 +449,26 @@ impl NativeAudioSink {
             state.gain = gain.clamp(0.0, 1.0);
         }
     }
+
+    fn start_menu_easter_egg(&mut self, gain: f32, delay_seconds: u32) {
+        let Some(clip) = self
+            .easter_egg
+            .as_ref()
+            .map(|track| Arc::clone(&track.samples))
+        else {
+            self.stop_active();
+            self.warn_once("menu easter-egg clip was not prepared; playing silently".to_owned());
+            return;
+        };
+        if let Ok(mut state) = self.playback.lock() {
+            state.active = Some(ActivePlayback::DelayedClip {
+                clip,
+                silence_samples_left: self.output_rate as usize * delay_seconds as usize,
+                position: 0,
+            });
+            state.gain = gain.clamp(0.0, 1.0);
+        }
+    }
 }
 
 /// Opens the default output device and starts its stream.
@@ -509,6 +550,10 @@ impl AudioSink for NativeAudioSink {
                 gain,
                 repeat,
             } => self.start(*track, *gain, *repeat),
+            SinkOp::StartMenuEasterEgg {
+                gain,
+                delay_seconds,
+            } => self.start_menu_easter_egg(*gain, *delay_seconds),
             SinkOp::Vibrate { millis } => {
                 self.vibration.requested += 1;
                 self.vibration.requested_millis += u64::from(*millis);
@@ -564,5 +609,21 @@ mod tests {
                 1.0, 2.0, 1.0, 2.0, // uninterrupted final loop
             ]
         );
+    }
+
+    #[test]
+    fn direct_easter_egg_waits_before_playing_once() {
+        let playback = Arc::new(Mutex::new(Playback {
+            active: Some(ActivePlayback::DelayedClip {
+                clip: Arc::from([0.3, 0.4]),
+                silence_samples_left: 3,
+                position: 0,
+            }),
+            gain: 1.0,
+        }));
+        let mut output = [9.0; 6];
+        fill(&playback, &mut output, 1);
+        assert_eq!(output, [0.0, 0.0, 0.0, 0.3, 0.4, 0.0]);
+        assert!(playback.lock().unwrap().active.is_none());
     }
 }

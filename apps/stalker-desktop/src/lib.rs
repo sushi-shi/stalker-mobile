@@ -719,6 +719,15 @@ impl NativePlay {
         Ok(host_actions)
     }
 
+    /// Routes text typed on the main menu through the shared hidden-code
+    /// detector before ordinary key bindings can consume its letters.
+    pub fn menu_text_input(&mut self, text: &str) -> bool {
+        let mut ops = Vec::new();
+        let consumed = self.audio.menu_text_input(text, &mut ops);
+        self.apply_audio_ops(&ops);
+        consumed
+    }
+
     /// One chrome paint (`GameCanvas.paint`) into the CPU surface.
     fn paint(&mut self, snapshot: &stalker_engine::GameSnapshot, wall_now: i64) {
         let save_available = self.save_slot.is_some();

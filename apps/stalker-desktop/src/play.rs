@@ -751,6 +751,13 @@ impl ApplicationHandler for PlayApp {
                         if event.repeat {
                             return;
                         }
+                        if event
+                            .text
+                            .as_deref()
+                            .is_some_and(|text| gpu.play.menu_text_input(text))
+                        {
+                            return;
+                        }
                         let wall_now = gpu.wall_now();
                         if let Some(input) = chrome_input_for(code) {
                             // The chrome flow first; in free play the

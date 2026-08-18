@@ -82,6 +82,11 @@ enum TrackSource {
     Failed { reason: String },
 }
 
+enum PendingAudio {
+    Track(TrackId, f32, bool),
+    MenuEasterEgg { gain: f32, delay_seconds: u32 },
+}
+
 /// The browser playback endpoint.
 pub struct WebAudioSink {
     context: Option<AudioContext>,
@@ -90,7 +95,7 @@ pub struct WebAudioSink {
     /// Includes sources scheduled for later phases of the menu sequence.
     active: Vec<AudioBufferSourceNode>,
     /// A music start retained while the context is suspended.
-    pending_music: Option<(TrackId, f32, bool)>,
+    pending_audio: Option<PendingAudio>,
     logged: BTreeSet<String>,
     vibrations_attempted: u32,
     vibrations_delivered: u32,
@@ -161,7 +166,7 @@ impl WebAudioSink {
             tracks,
             easter_egg,
             active: Vec::new(),
-            pending_music: None,
+            pending_audio: None,
             logged: BTreeSet::new(),
             vibrations_attempted: 0,
             vibrations_delivered: 0,
@@ -226,13 +231,18 @@ impl WebAudioSink {
                 let _ = context.resume();
             }
         }
-        if let Some((track, gain, repeat)) = self.pending_music.take() {
-            self.start(track, gain, repeat);
+        match self.pending_audio.take() {
+            Some(PendingAudio::Track(track, gain, repeat)) => self.start(track, gain, repeat),
+            Some(PendingAudio::MenuEasterEgg {
+                gain,
+                delay_seconds,
+            }) => self.start_menu_easter_egg(gain, delay_seconds),
+            None => {}
         }
     }
 
     fn stop_active(&mut self) {
-        self.pending_music = None;
+        self.pending_audio = None;
         for source in self.active.drain(..) {
             // The subclass duplicates of `stop` are deprecated in web-sys;
             // the base `AudioScheduledSourceNode::stop` is the live binding.
@@ -261,7 +271,7 @@ impl WebAudioSink {
             // Autoplay policy: effects would be stale after the gesture;
             // only the music is worth parking.
             if track.is_midi() {
-                self.pending_music = Some((track, gain, repeat));
+                self.pending_audio = Some(PendingAudio::Track(track, gain, repeat));
                 self.warn_once(
                     "audio: context is suspended until the first input; menu music is parked"
                         .into(),
@@ -308,6 +318,36 @@ impl WebAudioSink {
         let final_loop = start_source(context, &menu, gain, true, Some(final_start), None)?;
         self.active.extend([intro, excerpt, final_loop]);
         Ok(())
+    }
+
+    fn start_menu_easter_egg(&mut self, gain: f32, delay_seconds: u32) {
+        let Some(context) = self.context.clone() else {
+            self.warn_once("audio: no AudioContext; easter egg is silent".into());
+            return;
+        };
+        if self.suspended() {
+            self.pending_audio = Some(PendingAudio::MenuEasterEgg {
+                gain,
+                delay_seconds,
+            });
+            return;
+        }
+        let clip = match ensure_buffer(&context, &mut self.easter_egg) {
+            Ok(buffer) => buffer,
+            Err(error) => {
+                self.warn_once(format!(
+                    "audio: menu easter-egg AudioBuffer creation failed: {error:?}"
+                ));
+                return;
+            }
+        };
+        let when = context.current_time() + f64::from(delay_seconds);
+        match start_source(&context, &clip, gain, false, Some(when), None) {
+            Ok(source) => self.active.push(source),
+            Err(error) => {
+                self.warn_once(format!("audio: starting menu easter egg failed: {error:?}"))
+            }
+        }
     }
 
     fn vibrate(&mut self, millis: u32) {
@@ -378,7 +418,7 @@ impl WebAudioSink {
             easter_egg,
             vibrations_attempted: self.vibrations_attempted,
             vibrations_delivered: self.vibrations_delivered,
-            pending_music: self.pending_music.is_some(),
+            pending_music: self.pending_audio.is_some(),
         }
     }
 }
@@ -459,6 +499,10 @@ impl AudioSink for WebAudioSink {
                 gain,
                 repeat,
             } => self.start(*track, *gain, *repeat),
+            SinkOp::StartMenuEasterEgg {
+                gain,
+                delay_seconds,
+            } => self.start_menu_easter_egg(*gain, *delay_seconds),
             SinkOp::Vibrate { millis } => self.vibrate(*millis),
         }
     }
