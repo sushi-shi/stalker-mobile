@@ -615,18 +615,34 @@ impl PlayApp {
                         std::fs::write(&self.save_file, bytes)
                             .map_err(|error| stalker_engine::EngineError::Save(error.to_string()))
                     }) {
-                        Ok(()) => println!("saved {}", self.save_file.display()),
+                        Ok(()) => {
+                            gpu.play.flow.set_save_available(true);
+                            println!("saved {}", self.save_file.display());
+                        }
                         Err(error) => eprintln!("warning: save failed: {error}"),
                     }
                 }
                 // The recovered ending clears the player profile, so the
                 // stored save goes with it and the menu stops offering
                 // Continue on the next boot too.
-                PlayHostAction::DiscardSave => match std::fs::remove_file(&self.save_file) {
-                    Ok(()) => println!("erased {}", self.save_file.display()),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => eprintln!("warning: save erase failed: {error}"),
-                },
+                PlayHostAction::DiscardSave => {
+                    let discarded = match std::fs::remove_file(&self.save_file) {
+                        Ok(()) => {
+                            println!("erased {}", self.save_file.display());
+                            true
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+                        Err(error) => {
+                            eprintln!("warning: save erase failed: {error}");
+                            false
+                        }
+                    };
+                    if discarded {
+                        if let Some(gpu) = self.gpu.as_mut() {
+                            gpu.play.flow.set_save_available(false);
+                        }
+                    }
+                }
                 PlayHostAction::PersistSettings {
                     sound,
                     vibration,

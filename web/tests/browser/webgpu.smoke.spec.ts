@@ -709,14 +709,15 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
 
   // The pause menu's Inventory row (recovered InventoryController context 3)
   // through the real key model: grant something equippable, pause, step past
-  // Main menu and the modern Save Game / Load Game pair, and confirm into the
-  // equipment screen. Then equip with the recovered fire toggle and check the engine.
+  // Main menu and Save Game (Load Game is absent while the slot is empty),
+  // and confirm into the equipment screen. Then equip with the recovered
+  // fire toggle and check the engine.
   await page.evaluate(() => {
     (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.give_item(110);
   });
   await pressKey(page, "Escape");
   await expect.poll(() => chromeScreen(page)).toBe("list");
-  for (let row = 0; row < 4; row += 1) await pressKey(page, "ArrowDown");
+  for (let row = 0; row < 3; row += 1) await pressKey(page, "ArrowDown");
   // The activation and the very first carousel key, inside one synchronous
   // block so no `requestAnimationFrame` can run between them -- exactly what
   // a loaded machine, a background tab, or a heavy first frame produces.
@@ -779,10 +780,10 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
 
   // Back out through the recovered right soft key. The generic window stack
   // restores the Inventory row rather than resetting the list, so walk back
-  // through Load Game, Save Game and Main menu to Resume.
+  // through Save Game and Main menu to Resume.
   await pressKey(page, "KeyE");
   await expect.poll(() => chromeScreen(page)).toBe("list");
-  for (let row = 0; row < 4; row += 1) await pressKey(page, "ArrowUp");
+  for (let row = 0; row < 3; row += 1) await pressKey(page, "ArrowUp");
   await pressKey(page, "Enter");
   await expect.poll(() => chromeScreen(page)).toBe("playing");
 

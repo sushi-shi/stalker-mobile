@@ -163,7 +163,7 @@ const base = import.meta.env.BASE_URL;
   let members: Map<string, Uint8Array> | null = null;
   let game: any = null;
   let viewer: any = null;
-  let lastSave: Uint8Array | null = null;
+  let saveSlot: Uint8Array | null = null;
   let paused = false;
   let running = false;
   let recentEvents: string[] = [];
@@ -173,51 +173,20 @@ const base = import.meta.env.BASE_URL;
     status.classList.toggle("error", error);
   };
 
-  // ------------------------------------------------------------------
-  // Save persistence: engine SaveGame bytes in IndexedDB. There is one
-  // campaign, so there is one entry; the engine's own content fingerprint
-  // decides whether a save still fits the shipped content.
-  // ------------------------------------------------------------------
-  const SAVE_KEY = "campaign";
-  const openSaveDb = () =>
-    new Promise<IDBDatabase | null>((resolve) => {
-      const request = indexedDB.open("stalker-play", 1);
-      request.onupgradeneeded = () => request.result.createObjectStore("saves");
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => resolve(null);
-    });
-  const persistSave = async (bytes: Uint8Array) => {
-    const db = await openSaveDb();
-    if (!db) return;
-    db.transaction("saves", "readwrite").objectStore("saves").put(bytes, SAVE_KEY);
+  // One optional save owns availability everywhere. The outer download
+  // button and both recovered menus are derived views of this slot.
+  const setSaveSlot = (save: Uint8Array | null) => {
+    saveSlot = save;
+    const available = saveSlot !== null;
+    downloadButton.disabled = !available;
+    game?.set_save_available(available);
   };
-  const loadPersistedSave = async () =>
-    new Promise<Uint8Array | null>((resolve) => {
-      openSaveDb().then((db) => {
-        if (!db) return resolve(null);
-        const request = db.transaction("saves", "readonly").objectStore("saves").get(SAVE_KEY);
-        request.onsuccess = () => resolve(request.result instanceof Uint8Array ? request.result : null);
-        request.onerror = () => resolve(null);
-      });
-    });
-  // The recovered ending runs `playerCount = 0`, and `selectMenuVariant`
-  // reads that for the Continue row. The stored save has to go with it, or
-  // the row returns on the next reload.
-  const discardSave = async () => {
-    lastSave = null;
-    downloadButton.disabled = true;
-    const db = await openSaveDb();
-    if (!db) return;
-    db.transaction("saves", "readwrite").objectStore("saves").delete(SAVE_KEY);
-  };
-  const saveCurrentGame = async () => {
+  const discardSave = () => setSaveSlot(null);
+  const saveCurrentGame = () => {
     if (!game) return;
     try {
       const bytes = new Uint8Array(game.save_bytes());
-      lastSave = bytes;
-      downloadButton.disabled = false;
-      game.set_save_available(true);
-      await persistSave(bytes);
+      setSaveSlot(bytes);
       setStatus(`Saved ${bytes.length} bytes.`);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error), true);
@@ -306,16 +275,14 @@ const base = import.meta.env.BASE_URL;
   const applyChromeAction = async (action: string) => {
     switch (action) {
       case "new_game":
+        discardSave();
         recentEvents = [];
         eventsOutput.textContent = "";
         break;
       case "restore_save": {
-        const persisted = lastSave ?? (await loadPersistedSave());
-        if (persisted && game) {
+        if (saveSlot && game) {
           try {
-            game.restore_save_bytes(persisted);
-            lastSave = persisted;
-            downloadButton.disabled = false;
+            game.restore_save_bytes(saveSlot);
             setStatus("Loaded the saved game.");
           } catch (error) {
             setStatus(error instanceof Error ? error.message : String(error), true);
@@ -324,10 +291,10 @@ const base = import.meta.env.BASE_URL;
         break;
       }
       case "persist_save":
-        await saveCurrentGame();
+        saveCurrentGame();
         break;
       case "discard_save":
-        await discardSave();
+        discardSave();
         setStatus("The campaign ended; the saved game was erased.");
         break;
       case "exit":
@@ -510,7 +477,7 @@ const base = import.meta.env.BASE_URL;
       }
       // The recovered ending erased the player profile this frame.
       if (game.take_discard_save()) {
-        void discardSave();
+        discardSave();
         setStatus("The campaign ended; the saved game was erased.");
       }
       const hud: Hud = JSON.parse(game.hud_json());
@@ -699,9 +666,7 @@ const base = import.meta.env.BASE_URL;
       recentEvents = [];
       eventsOutput.textContent = "";
       game = new wasm.ModernGame(members!);
-      lastSave ??= await loadPersistedSave();
-      downloadButton.disabled = !lastSave;
-      game.set_save_available(Boolean(lastSave));
+      game.set_save_available(saveSlot !== null);
       {
         const [sound, vibration, locale] = loadSettings();
         game.configure_settings(sound, vibration);
@@ -744,10 +709,10 @@ const base = import.meta.env.BASE_URL;
 
   uploadButton.addEventListener("click", () => loadInput.click());
   downloadButton.addEventListener("click", () => {
-    if (!lastSave) return;
+    if (!saveSlot) return;
     const link = document.createElement("a");
     link.download = "stalker-save.json";
-    const bytes = new Uint8Array(lastSave);
+    const bytes = new Uint8Array(saveSlot);
     link.href = URL.createObjectURL(new Blob([bytes.buffer as ArrayBuffer], { type: "application/json" }));
     link.click();
     URL.revokeObjectURL(link.href);
@@ -762,10 +727,7 @@ const base = import.meta.env.BASE_URL;
       if (!game || !viewer) await startGame();
       game.restore_save_bytes(bytes);
       game.chrome_skip_to_play();
-      lastSave = bytes;
-      downloadButton.disabled = false;
-      game.set_save_available(true);
-      await persistSave(bytes);
+      setSaveSlot(bytes);
       setStatus("Uploaded and loaded the saved game.");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error), true);

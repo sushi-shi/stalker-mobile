@@ -100,6 +100,12 @@ const PAUSE_MENU_ROWS: [PauseMenuRow; 8] = [
     PauseMenuRow::Journal,
 ];
 
+fn visible_pause_menu_rows(save_available: bool) -> impl Iterator<Item = PauseMenuRow> {
+    PAUSE_MENU_ROWS
+        .into_iter()
+        .filter(move |row| save_available || *row != PauseMenuRow::LoadGame)
+}
+
 impl PauseMenuRow {
     fn legacy_text_id(self) -> Option<usize> {
         Some(match self {
@@ -177,6 +183,28 @@ impl MainMenuChrome {
         } else {
             &MAIN_MENU_WITHOUT_LOAD
         }
+    }
+
+    /// Changes the save-dependent variant without changing what the cursor
+    /// means. Loading is inserted between New Game and Settings, so retaining
+    /// the raw index would move every later selection to a different action.
+    fn set_with_load(&mut self, with_load: bool) {
+        if self.with_load == with_load {
+            return;
+        }
+        let selected_text = self.items()[self.selected];
+        let previous_text = self.items()[self.previous_selected];
+        self.with_load = with_load;
+        self.selected = self
+            .items()
+            .iter()
+            .position(|&text| text == selected_text)
+            .unwrap_or(1);
+        self.previous_selected = self
+            .items()
+            .iter()
+            .position(|&text| text == previous_text)
+            .unwrap_or(self.selected);
     }
 
     /// `moveNext`, first selectable index 1 preserved (the recovered menu
@@ -511,16 +539,16 @@ impl ListChrome {
         items
     }
 
-    fn item_count(&self, snapshot: &stalker_engine::GameSnapshot) -> usize {
+    fn item_count(&self, snapshot: &stalker_engine::GameSnapshot, save_available: bool) -> usize {
         match self.context {
-            ListContext::PauseMenu => PAUSE_MENU_ROWS.len(),
+            ListContext::PauseMenu => visible_pause_menu_rows(save_available).count(),
             ListContext::Journal => Self::journal_items(snapshot).len(),
         }
     }
 
     /// `keyPressed` UP, wrapping through every visible row.
-    pub fn move_up(&mut self, snapshot: &stalker_engine::GameSnapshot) {
-        let count = self.item_count(snapshot);
+    pub fn move_up(&mut self, snapshot: &stalker_engine::GameSnapshot, save_available: bool) {
+        let count = self.item_count(snapshot, save_available);
         if count == 0 {
             return;
         }
@@ -532,8 +560,8 @@ impl ListChrome {
     }
 
     /// `keyPressed` DOWN, wrapping through every visible row.
-    pub fn move_down(&mut self, snapshot: &stalker_engine::GameSnapshot) {
-        let count = self.item_count(snapshot);
+    pub fn move_down(&mut self, snapshot: &stalker_engine::GameSnapshot, save_available: bool) {
+        let count = self.item_count(snapshot, save_available);
         if count == 0 {
             return;
         }
@@ -552,8 +580,8 @@ impl ListChrome {
     ) -> ListEntryAction {
         match self.context {
             ListContext::Journal => ListEntryAction::None,
-            ListContext::PauseMenu => PAUSE_MENU_ROWS
-                .get(self.selected)
+            ListContext::PauseMenu => visible_pause_menu_rows(save_available)
+                .nth(self.selected)
                 .filter(|row| row.enabled(snapshot, save_available))
                 .map_or(ListEntryAction::None, |row| match row {
                     PauseMenuRow::Resume => ListEntryAction::Resume,
@@ -628,7 +656,7 @@ impl ListChrome {
             Vec::new()
         };
         let row_layout = match self.context {
-            ListContext::PauseMenu => (0..PAUSE_MENU_ROWS.len())
+            ListContext::PauseMenu => (0..visible_pause_menu_rows(save_available).count())
                 .map(|index| (LIST_ROW_HEIGHT * index as i32, LIST_ROW_HEIGHT))
                 .collect::<Vec<_>>(),
             ListContext::Journal => {
@@ -651,7 +679,7 @@ impl ListChrome {
         let mut cursor_extra_y = 0;
         match self.context {
             ListContext::PauseMenu => {
-                for (index, &row) in PAUSE_MENU_ROWS.iter().enumerate() {
+                for (index, row) in visible_pause_menu_rows(save_available).enumerate() {
                     let style = usize::from(!row.enabled(snapshot, save_available));
                     let x = list_text_x + 2;
                     let y = CONTENT_Y + scroll_offset_y + (LIST_ROW_HEIGHT * index as i32) + 3;
@@ -1687,10 +1715,22 @@ impl PlayChrome {
     /// Marks whether a persisted save exists (the original's player-profile
     /// gate for the "Loading" row).
     pub fn set_save_available(&mut self, available: bool) {
+        let previous = self.save_available;
         self.save_available = available;
         if let ChromeScreen::MainMenu(menu) = &mut self.screen {
-            if menu.with_load != available {
-                *menu = MainMenuChrome::new(available);
+            menu.set_with_load(available);
+        } else if let ChromeScreen::List(list) = &mut self.screen {
+            if list.context == ListContext::PauseMenu {
+                let selected_row = visible_pause_menu_rows(previous).nth(list.selected);
+                list.selected = selected_row
+                    .and_then(|selected| {
+                        visible_pause_menu_rows(available).position(|row| row == selected)
+                    })
+                    .unwrap_or_else(|| {
+                        visible_pause_menu_rows(available)
+                            .position(|row| row == PauseMenuRow::SaveGame)
+                            .unwrap_or(0)
+                    });
             }
         }
     }
@@ -2063,11 +2103,11 @@ impl PlayChrome {
                 };
                 match input {
                     ChromeInput::Up => {
-                        list.move_up(snapshot);
+                        list.move_up(snapshot, save_available);
                         Vec::new()
                     }
                     ChromeInput::Down => {
-                        list.move_down(snapshot);
+                        list.move_down(snapshot, save_available);
                         Vec::new()
                     }
                     ChromeInput::SoftLeft if list.context == ListContext::Journal => {
@@ -2087,7 +2127,6 @@ impl PlayChrome {
                                 Vec::new()
                             }
                             ListEntryAction::SaveGame => {
-                                self.set_save_available(true);
                                 vec![ChromeAction::PersistSave]
                             }
                             ListEntryAction::LoadGame => {
@@ -2403,6 +2442,25 @@ mod tests {
     }
 
     #[test]
+    fn inserting_load_preserves_the_startup_menu_action_and_animation() {
+        let mut menu = MainMenuChrome::new(false);
+        menu.selected = 3;
+        menu.previous_selected = 2;
+        menu.animation = 2;
+        assert_eq!(menu.selected_action(), MenuEntryAction::Help);
+
+        menu.set_with_load(true);
+
+        assert_eq!(menu.selected_action(), MenuEntryAction::Help);
+        assert_eq!(menu.selected, 4, "Help moves past the inserted Load row");
+        assert_eq!(
+            menu.previous_selected, 3,
+            "the outgoing Settings row moves too"
+        );
+        assert_eq!(menu.animation, 2, "the in-flight carousel is not reset");
+    }
+
+    #[test]
     fn play_more_games_asks_the_host_to_open_the_modern_site() {
         for (with_load, selected) in [(false, 5), (true, 6)] {
             let mut flow = PlayChrome::new(with_load);
@@ -2554,20 +2612,21 @@ mod tests {
     }
 
     #[test]
-    fn pause_menu_fills_the_old_hole_with_the_save_pair() {
+    fn pause_menu_only_inserts_load_when_the_slot_exists() {
         let snapshot = empty_snapshot();
         let mut list = ListChrome::pause_menu(0);
-        list.move_down(&snapshot);
+        list.move_down(&snapshot, false);
         assert_eq!(list.selected, 1);
-        list.move_down(&snapshot);
+        list.move_down(&snapshot, false);
         assert_eq!(list.selected, 2);
         assert_eq!(list.confirm(&snapshot, false), ListEntryAction::SaveGame);
-        list.move_down(&snapshot);
+        list.move_down(&snapshot, false);
         assert_eq!(
             list.confirm(&snapshot, false),
-            ListEntryAction::None,
-            "Load Game is disabled until the one slot exists"
+            ListEntryAction::OpenInventory,
+            "Load Game is absent until the one slot exists"
         );
+        list.selected = 3;
         assert_eq!(list.confirm(&snapshot, true), ListEntryAction::LoadGame);
     }
 
@@ -2585,12 +2644,17 @@ mod tests {
             flow.handle_input(ChromeInput::Fire, Some(&snapshot), None, &mut dialogue, 0,),
             vec![ChromeAction::PersistSave]
         );
-        assert!(flow.save_available);
+        assert!(
+            !flow.save_available,
+            "requesting persistence does not create the host's slot"
+        );
+        flow.set_save_available(true);
 
         let ChromeScreen::List(list) = &mut flow.screen else {
             panic!("saving keeps the pause list open")
         };
-        list.selected = 3;
+        assert_eq!(list.selected, 2, "inserting Load keeps Save selected");
+        list.move_down(&snapshot, true);
         assert_eq!(
             flow.handle_input(ChromeInput::Fire, Some(&snapshot), None, &mut dialogue, 0,),
             vec![
@@ -2599,6 +2663,34 @@ mod tests {
             ]
         );
         assert!(matches!(flow.screen, ChromeScreen::Playing));
+    }
+
+    #[test]
+    fn inserting_load_preserves_the_pause_menu_action() {
+        let mut flow = PlayChrome::new(false);
+        flow.screen = ChromeScreen::List(ListChrome::pause_menu(0));
+        let ChromeScreen::List(list) = &mut flow.screen else {
+            unreachable!()
+        };
+        list.selected = 3;
+        assert_eq!(
+            visible_pause_menu_rows(false).nth(list.selected),
+            Some(PauseMenuRow::Inventory)
+        );
+
+        flow.set_save_available(true);
+
+        let ChromeScreen::List(list) = &flow.screen else {
+            unreachable!()
+        };
+        assert_eq!(
+            visible_pause_menu_rows(true).nth(list.selected),
+            Some(PauseMenuRow::Inventory)
+        );
+        assert_eq!(
+            list.selected, 4,
+            "Inventory moves past the inserted Load row"
+        );
     }
 
     #[test]
@@ -2629,17 +2721,17 @@ mod tests {
         );
     }
 
-    /// The recovered inventory pair follows the two modern save rows.
+    /// Without a save, the recovered inventory pair follows Save Game.
     #[test]
     fn pause_rows_route_to_the_recovered_inventory_screens() {
         let snapshot = empty_snapshot();
         let mut list = ListChrome::pause_menu(0);
-        list.selected = 4;
+        list.selected = 3;
         assert_eq!(
             list.confirm(&snapshot, false),
             ListEntryAction::OpenInventory
         );
-        list.selected = 5;
+        list.selected = 4;
         assert_eq!(
             list.confirm(&snapshot, false),
             ListEntryAction::OpenCharacter
@@ -2656,7 +2748,7 @@ mod tests {
         let snapshot = empty_snapshot();
         flow.screen = ChromeScreen::List(ListChrome::pause_menu(0));
         if let ChromeScreen::List(list) = &mut flow.screen {
-            list.selected = 5;
+            list.selected = 4;
         }
         flow.handle_input(ChromeInput::Fire, Some(&snapshot), None, &mut dialogue, 0);
         assert!(matches!(flow.screen, ChromeScreen::Character));
@@ -2685,7 +2777,7 @@ mod tests {
         );
         assert!(matches!(
             &flow.screen,
-            ChromeScreen::List(list) if list.selected == 5
+            ChromeScreen::List(list) if list.selected == 4
         ));
         flow.screen = ChromeScreen::Character;
         assert_eq!(
