@@ -435,6 +435,9 @@ impl CandidateRun {
                 SinkOp::StartMenuEasterEgg { .. } => {
                     panic!("the recovered menu route triggered the modern hidden track")
                 }
+                SinkOp::StartCampMusic { .. } | SinkOp::StopCampMusic => {
+                    panic!("the recovered menu route changed the modern first-camp track")
+                }
                 SinkOp::Vibrate { millis } => {
                     panic!("the menu route asked for a {millis} ms vibration")
                 }

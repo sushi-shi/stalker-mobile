@@ -72,6 +72,14 @@ enum ActivePlayback {
     },
 }
 
+struct BackgroundPlayback {
+    samples: Arc<[f32]>,
+    position: usize,
+    played_samples: usize,
+    fade_samples: usize,
+    gain: f32,
+}
+
 struct MenuSequence {
     menu: Arc<[f32]>,
     clip: Arc<[f32]>,
@@ -92,6 +100,7 @@ enum MenuPhase {
 #[derive(Default)]
 struct Playback {
     active: Option<ActivePlayback>,
+    background: Option<BackgroundPlayback>,
     gain: f32,
 }
 
@@ -99,6 +108,7 @@ struct Playback {
 pub struct NativeAudioSink {
     tracks: [Option<PreparedTrack>; 6],
     easter_egg: Option<PreparedTrack>,
+    camp_music: Option<PreparedTrack>,
     playback: Arc<Mutex<Playback>>,
     /// Held only to keep the device open; dropping it stops playback.
     stream: Option<cpal::Stream>,
@@ -125,17 +135,42 @@ fn fill(playback: &Arc<Mutex<Playback>>, output: &mut [f32], channels: usize) {
         output.fill(0.0);
         return;
     };
-    let Playback { active, gain } = &mut *state;
+    let Playback {
+        active,
+        background,
+        gain,
+    } = &mut *state;
     for frame in output.chunks_mut(channels.max(1)) {
         let (sample, finished) = active.as_mut().map(next_sample).unwrap_or((0.0, false));
         if finished {
             *active = None;
         }
+        let background_sample = background
+            .as_mut()
+            .map(BackgroundPlayback::next_sample)
+            .unwrap_or(0.0);
         // Clamped at the sink boundary. Nothing in the recovered content
         // reaches full scale even after the resampler's overshoot, and the
         // loudness test asserts that; this makes it impossible for anything
         // to leave here distorted regardless.
-        frame.fill((sample * *gain).clamp(-1.0, 1.0));
+        frame.fill((sample * *gain + background_sample).clamp(-1.0, 1.0));
+    }
+}
+
+impl BackgroundPlayback {
+    fn next_sample(&mut self) -> f32 {
+        if self.samples.is_empty() {
+            return 0.0;
+        }
+        let sample = self.samples[self.position];
+        self.position = (self.position + 1) % self.samples.len();
+        let fade = if self.fade_samples == 0 {
+            1.0
+        } else {
+            (self.played_samples as f32 / self.fade_samples as f32).min(1.0)
+        };
+        self.played_samples = self.played_samples.saturating_add(1);
+        sample * self.gain * fade
     }
 }
 
@@ -286,6 +321,7 @@ impl NativeAudioSink {
         let mut sink = Self {
             tracks: Default::default(),
             easter_egg: None,
+            camp_music: None,
             playback,
             stream,
             output_rate,
@@ -469,6 +505,51 @@ impl NativeAudioSink {
             state.gain = gain.clamp(0.0, 1.0);
         }
     }
+
+    fn start_camp_music(&mut self, gain: f32, fade_in_seconds: u32) {
+        if self.camp_music.is_none() {
+            match stalker_audio::camp_music::samples() {
+                Ok((samples, source_rate)) => {
+                    let duration_millis =
+                        (samples.len() as u64 * 1_000 / u64::from(source_rate)) as u32;
+                    let samples =
+                        stalker_audio::resample::to_rate(&samples, source_rate, self.output_rate)
+                            .into();
+                    self.camp_music = Some(PreparedTrack {
+                        samples,
+                        duration_millis,
+                    });
+                }
+                Err(error) => {
+                    self.warn_once(format!("first-camp music is silent: {error}"));
+                    return;
+                }
+            }
+        }
+        let Some(samples) = self
+            .camp_music
+            .as_ref()
+            .map(|track| Arc::clone(&track.samples))
+        else {
+            self.warn_once("first-camp music was not prepared; playing silently".to_owned());
+            return;
+        };
+        if let Ok(mut state) = self.playback.lock() {
+            state.background = Some(BackgroundPlayback {
+                samples,
+                position: 0,
+                played_samples: 0,
+                fade_samples: self.output_rate as usize * fade_in_seconds as usize,
+                gain: gain.clamp(0.0, 1.0),
+            });
+        }
+    }
+
+    fn stop_camp_music(&mut self) {
+        if let Ok(mut state) = self.playback.lock() {
+            state.background = None;
+        }
+    }
 }
 
 /// Opens the default output device and starts its stream.
@@ -554,6 +635,11 @@ impl AudioSink for NativeAudioSink {
                 gain,
                 delay_seconds,
             } => self.start_menu_easter_egg(*gain, *delay_seconds),
+            SinkOp::StartCampMusic {
+                gain,
+                fade_in_seconds,
+            } => self.start_camp_music(*gain, *fade_in_seconds),
+            SinkOp::StopCampMusic => self.stop_camp_music(),
             SinkOp::Vibrate { millis } => {
                 self.vibration.requested += 1;
                 self.vibration.requested_millis += u64::from(*millis);
@@ -576,6 +662,7 @@ impl AudioSink for NativeAudioSink {
 impl Drop for NativeAudioSink {
     fn drop(&mut self) {
         self.stop_active();
+        self.stop_camp_music();
         // Dropping the stream closes the device; do it before the buffers
         // it reads from go away.
         self.stream = None;
@@ -619,11 +706,30 @@ mod tests {
                 silence_samples_left: 3,
                 position: 0,
             }),
+            background: None,
             gain: 1.0,
         }));
         let mut output = [9.0; 6];
         fill(&playback, &mut output, 1);
         assert_eq!(output, [0.0, 0.0, 0.0, 0.3, 0.4, 0.0]);
         assert!(playback.lock().unwrap().active.is_none());
+    }
+
+    #[test]
+    fn camp_background_fades_once_then_loops_at_full_gain() {
+        let playback = Arc::new(Mutex::new(Playback {
+            active: None,
+            background: Some(BackgroundPlayback {
+                samples: Arc::from([1.0, 1.0]),
+                position: 0,
+                played_samples: 0,
+                fade_samples: 2,
+                gain: 0.5,
+            }),
+            gain: 1.0,
+        }));
+        let mut output = [9.0; 5];
+        fill(&playback, &mut output, 1);
+        assert_eq!(output, [0.0, 0.25, 0.5, 0.5, 0.5]);
     }
 }

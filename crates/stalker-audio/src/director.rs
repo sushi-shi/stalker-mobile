@@ -25,6 +25,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::camp_music::{FADE_IN_SECONDS, FIRST_CAMP_LOCATION};
 use crate::tracks::{gain_for_level, TrackId, MENU_MUSIC_LEVEL};
 
 /// The chrome screen the host currently shows, for the menu-music edge.
@@ -67,6 +68,12 @@ pub enum SinkOp {
     /// Start the hidden menu excerpt after an exact silent delay. The
     /// preceding [`SinkOp::StopActive`] begins that silence immediately.
     StartMenuEasterEgg { gain: f32, delay_seconds: u32 },
+    /// Start the optional first-camp background loop. It has its own channel
+    /// so recovered one-shot effects can interrupt one another without
+    /// permanently silencing the camp music.
+    StartCampMusic { gain: f32, fade_in_seconds: u32 },
+    /// Stop and rewind only the optional first-camp background loop.
+    StopCampMusic,
     /// Vibrate for the given duration.
     Vibrate { millis: u32 },
 }
@@ -133,6 +140,8 @@ pub struct CountingSink {
     pub vibration_millis: u64,
     pub last_started: Option<TrackId>,
     pub menu_easter_eggs: u32,
+    pub camp_music_starts: u32,
+    pub camp_music_stops: u32,
 }
 
 impl AudioSink for CountingSink {
@@ -144,6 +153,8 @@ impl AudioSink for CountingSink {
                 self.last_started = Some(*track);
             }
             SinkOp::StartMenuEasterEgg { .. } => self.menu_easter_eggs += 1,
+            SinkOp::StartCampMusic { .. } => self.camp_music_starts += 1,
+            SinkOp::StopCampMusic => self.camp_music_stops += 1,
             SinkOp::Vibrate { millis } => {
                 self.vibrations += 1;
                 self.vibration_millis += u64::from(*millis);
@@ -172,6 +183,8 @@ pub struct AudioStats {
     pub suppressed_vibrations: u32,
     /// The hidden main-menu code's one session-wide latch.
     pub letov_easter_egg: bool,
+    /// Whether the optional first-camp background channel is sounding.
+    pub camp_music: bool,
 }
 
 /// The shared playback policy state.
@@ -205,6 +218,7 @@ pub struct AudioDirector {
     suppressed_vibrations: u32,
     menu_code_position: usize,
     letov_easter_egg: bool,
+    camp_music: bool,
 }
 
 impl Default for AudioDirector {
@@ -224,6 +238,7 @@ impl Default for AudioDirector {
             suppressed_vibrations: 0,
             menu_code_position: 0,
             letov_easter_egg: false,
+            camp_music: false,
         }
     }
 }
@@ -266,6 +281,16 @@ impl AudioDirector {
         ops.push(SinkOp::StopActive);
         self.stop_commands += 1;
         self.active = None;
+    }
+
+    /// A host-level stop (`hideNotify`/`pauseApp`) silences both the
+    /// recovered channel and the optional background channel.
+    pub fn stop_all(&mut self, ops: &mut Vec<SinkOp>) {
+        self.stop(ops);
+        if self.camp_music {
+            ops.push(SinkOp::StopCampMusic);
+            self.camp_music = false;
+        }
     }
 
     /// One engine `Vibrate { milliseconds }`; the zero-duration and
@@ -311,6 +336,45 @@ impl AudioDirector {
             // the recovered routes carry no stop call, and only the sound
             // toggle itself silences the track.
             self.stop(ops);
+        }
+    }
+
+    /// Observes the complete presentation context. Camp music is a derived
+    /// view of the one `letov` latch, the current screen, and the campaign's
+    /// authoritative location; no parallel activation flag is supplied by a
+    /// host or persisted in a save.
+    pub fn observe_context(
+        &mut self,
+        screen: ScreenKind,
+        current_location: Option<i32>,
+        ops: &mut Vec<SinkOp>,
+    ) {
+        self.observe_screen(screen, ops);
+        let campaign_visible = matches!(
+            screen,
+            ScreenKind::Narrative | ScreenKind::Playing | ScreenKind::List
+        );
+        let should_play = self.sound_enabled
+            && self.letov_easter_egg
+            && campaign_visible
+            && current_location == Some(FIRST_CAMP_LOCATION);
+        match (self.camp_music, should_play) {
+            (false, true) => {
+                ops.push(SinkOp::StartCampMusic {
+                    gain: gain_for_level(MENU_MUSIC_LEVEL),
+                    fade_in_seconds: FADE_IN_SECONDS,
+                });
+                self.camp_music = true;
+                *self
+                    .started
+                    .entry("camp-1-easter-egg".to_owned())
+                    .or_default() += 1;
+            }
+            (true, false) => {
+                ops.push(SinkOp::StopCampMusic);
+                self.camp_music = false;
+            }
+            _ => {}
         }
     }
 
@@ -372,7 +436,7 @@ impl AudioDirector {
         self.sound_enabled = sound;
         self.vibration_enabled = vibration;
         if !sound {
-            self.stop(ops);
+            self.stop_all(ops);
         }
     }
 
@@ -399,6 +463,7 @@ impl AudioDirector {
             suppressed_plays: self.suppressed_plays,
             suppressed_vibrations: self.suppressed_vibrations,
             letov_easter_egg: self.letov_easter_egg,
+            camp_music: self.camp_music,
         }
     }
 }
@@ -647,6 +712,48 @@ mod tests {
         assert!(director.menu_text_input("letov", &mut ops));
         assert!(ops.is_empty());
         assert!(director.letov_easter_egg_active());
+    }
+
+    #[test]
+    fn letov_camp_music_derives_from_screen_location_and_sound() {
+        let mut director = AudioDirector::default();
+        let mut ops = Vec::new();
+        director.observe_context(ScreenKind::MainMenu, None, &mut ops);
+        ops.clear();
+        assert!(director.menu_text_input("letov", &mut ops));
+        ops.clear();
+
+        director.observe_context(ScreenKind::Playing, Some(1), &mut ops);
+        assert_eq!(
+            ops,
+            [
+                SinkOp::StopActive,
+                SinkOp::StartCampMusic {
+                    gain: 0.6,
+                    fade_in_seconds: 3,
+                },
+            ]
+        );
+        assert!(director.stats().camp_music);
+
+        ops.clear();
+        director.observe_context(ScreenKind::List, Some(1), &mut ops);
+        assert!(ops.is_empty(), "a camp menu must not restart the loop");
+        director.play("pistol-fire", 0.8, &mut ops);
+        assert_eq!(ops.len(), 2, "effects use only the recovered channel");
+        assert!(director.stats().camp_music);
+
+        ops.clear();
+        director.observe_context(ScreenKind::Playing, Some(2), &mut ops);
+        assert_eq!(ops, [SinkOp::StopCampMusic]);
+        assert!(!director.stats().camp_music);
+
+        ops.clear();
+        director.observe_context(ScreenKind::Playing, Some(1), &mut ops);
+        assert!(matches!(ops.as_slice(), [SinkOp::StartCampMusic { .. }]));
+        ops.clear();
+        director.apply_settings(false, true, &mut ops);
+        assert_eq!(ops, [SinkOp::StopActive, SinkOp::StopCampMusic]);
     }
 
     /// The recovered settings application: turning sound off stops the

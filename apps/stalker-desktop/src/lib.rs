@@ -546,7 +546,7 @@ impl NativePlay {
     /// stops whatever is sounding.
     pub fn host_focus_lost(&mut self) {
         let mut ops = Vec::new();
-        self.audio.stop(&mut ops);
+        self.audio.stop_all(&mut ops);
         self.apply_audio_ops(&ops);
     }
 
@@ -715,7 +715,15 @@ impl NativePlay {
         // entered and left between two frames, so the edge is taken here as
         // well; the director ignores a repeated screen.
         let mut ops = Vec::new();
-        self.audio.observe_screen(self.screen_kind(), &mut ops);
+        let screen = self.screen_kind();
+        let current_location = self
+            .session
+            .snapshot()
+            .gameplay
+            .as_ref()
+            .map(|gameplay| gameplay.current_location);
+        self.audio
+            .observe_context(screen, current_location, &mut ops);
         self.apply_audio_ops(&ops);
         Ok(host_actions)
     }
@@ -848,11 +856,7 @@ impl NativePlay {
         // latch is consumed by the next update.
         let mut commands = commands;
         commands.extend(self.flow.take_engine_commands());
-        // The menu-music edge runs on every host frame, engine active or
-        // not — the menu itself never advances the session.
         let mut audio_ops = Vec::new();
-        let screen = self.screen_kind();
-        self.audio.observe_screen(screen, &mut audio_ops);
         if self.gameplay_active() {
             let events = self
                 .session
@@ -884,8 +888,16 @@ impl NativePlay {
             }
             self.events.extend(events.game);
         }
-        self.apply_audio_ops(&audio_ops);
+        // Screen music and the optional first-camp loop are derived after
+        // the advance so a map arrival changes audio in this same frame.
         let snapshot = self.session.snapshot();
+        let current_location = snapshot
+            .gameplay
+            .as_ref()
+            .map(|gameplay| gameplay.current_location);
+        self.audio
+            .observe_context(self.screen_kind(), current_location, &mut audio_ops);
+        self.apply_audio_ops(&audio_ops);
         self.paint(&snapshot, wall_now);
         // The campaign may have crossed into another level inside the advance
         // above. Nothing after this point may touch the resident scene until

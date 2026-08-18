@@ -221,14 +221,7 @@ impl crate::App {
         chrome.wall_now_ms = wall_now;
         let commands: Vec<InputCommand> = game.pending.borrow_mut().drain(..).collect();
         let advance = chrome.gameplay_active();
-        // The menu-music edge runs every frame, engine active or not — the
-        // menu itself never advances the session.
         let mut audio_ops = Vec::new();
-        {
-            let screen = chrome.screen_kind();
-            let mut audio = game.audio.borrow_mut();
-            audio.director.observe_screen(screen, &mut audio_ops);
-        }
         let snapshot = {
             let mut session = game.session.borrow_mut();
             if advance {
@@ -279,6 +272,19 @@ impl crate::App {
             }
             session.snapshot()
         };
+        // Observe after the engine advance so arriving at or leaving the
+        // first camp changes its background loop in this same frame.
+        {
+            let screen = chrome.screen_kind();
+            let current_location = snapshot
+                .gameplay
+                .as_ref()
+                .map(|gameplay| gameplay.current_location);
+            let mut audio = game.audio.borrow_mut();
+            audio
+                .director
+                .observe_context(screen, current_location, &mut audio_ops);
+        }
         // The sink reaches into browser APIs, and a JavaScript exception
         // raised inside a wasm import traps the module without unwinding a
         // single Rust destructor. A `RefMut` held across that call would stay
@@ -788,7 +794,16 @@ impl ModernGame {
         {
             let mut audio = self.audio.borrow_mut();
             let mut ops = Vec::new();
-            audio.director.observe_screen(screen, &mut ops);
+            let current_location = self
+                .session
+                .borrow_mut()
+                .snapshot()
+                .gameplay
+                .as_ref()
+                .map(|gameplay| gameplay.current_location);
+            audio
+                .director
+                .observe_context(screen, current_location, &mut ops);
             audio.apply(&ops);
         }
         if let Some((sound, vibration, _persist)) = settings_change {
@@ -928,7 +943,7 @@ impl ModernGame {
     pub fn host_hidden(&self) {
         let mut audio = self.audio.borrow_mut();
         let mut ops = Vec::new();
-        audio.director.stop(&mut ops);
+        audio.director.stop_all(&mut ops);
         audio.apply(&ops);
     }
 

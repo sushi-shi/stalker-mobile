@@ -181,7 +181,7 @@ const MAKHNO_LINES: [&str; 4] = [
 ];
 
 const SELIVANOV_LINES: [&str; 8] = [
-    "lying home, flying home",
+    "Flying home, flying home",
     "To the land that you once have known",
     "To the peace that once was true",
     "For a little girl like you",
@@ -1420,11 +1420,7 @@ mod tests {
         state.begin_easter_monologue(4, 11);
         assert_eq!(state.easter_line, 0, "a different speaker starts over");
         for line in 1..SELIVANOV_LINES.len() {
-            assert!(!state.advance_easter_monologue(
-                4,
-                SELIVANOV_LINES.len(),
-                11 + line as i64
-            ));
+            assert!(!state.advance_easter_monologue(4, SELIVANOV_LINES.len(), 11 + line as i64));
         }
         assert!(state.advance_easter_monologue(4, SELIVANOV_LINES.len(), 30));
     }

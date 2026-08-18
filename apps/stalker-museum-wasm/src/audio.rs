@@ -87,8 +87,12 @@ pub struct WebAudioSink {
     context: Option<AudioContext>,
     tracks: [TrackSource; 6],
     easter_egg: TrackSource,
+    /// Lazily decoded: an undiscovered easter egg must not tax ordinary page
+    /// startup with seven minutes of PCM allocation.
+    camp_music: Option<TrackSource>,
     /// Includes sources scheduled for later phases of the menu sequence.
     active: Vec<AudioBufferSourceNode>,
+    camp_music_source: Option<AudioBufferSourceNode>,
     logged: BTreeSet<String>,
     vibrations_attempted: u32,
     vibrations_delivered: u32,
@@ -121,6 +125,8 @@ pub struct SinkStats {
     pub buffered: Vec<String>,
     /// Preparation state for the hidden main-menu excerpt.
     pub easter_egg: String,
+    /// Preparation state for the optional first-camp loop.
+    pub camp_music: String,
     pub vibrations_attempted: u32,
     pub vibrations_delivered: u32,
 }
@@ -163,7 +169,9 @@ impl WebAudioSink {
             context,
             tracks,
             easter_egg,
+            camp_music: None,
             active: Vec::new(),
+            camp_music_source: None,
             logged: BTreeSet::new(),
             vibrations_attempted: 0,
             vibrations_delivered: 0,
@@ -324,6 +332,66 @@ impl WebAudioSink {
         }
     }
 
+    fn start_camp_music(&mut self, gain: f32, fade_in_seconds: u32) {
+        let Some(context) = self.context.clone() else {
+            self.warn_once("audio: no AudioContext; first-camp music is silent".into());
+            return;
+        };
+        if self.camp_music.is_none() {
+            self.camp_music = Some(match stalker_audio::camp_music::samples() {
+                Ok((samples, sample_rate)) => TrackSource::Pcm {
+                    samples,
+                    sample_rate,
+                    buffer: None,
+                },
+                Err(reason) => TrackSource::Failed { reason },
+            });
+        }
+        let buffer = match ensure_buffer(
+            &context,
+            self.camp_music
+                .as_mut()
+                .expect("camp music initialized above"),
+        ) {
+            Ok(buffer) => buffer,
+            Err(error) => {
+                self.warn_once(format!(
+                    "audio: first-camp music AudioBuffer creation failed: {error:?}"
+                ));
+                return;
+            }
+        };
+        let result = (|| {
+            let source = context.create_buffer_source()?;
+            source.set_buffer(Some(&buffer));
+            source.set_loop(true);
+            let gain_node = context.create_gain()?;
+            let now = context.current_time();
+            gain_node.gain().set_value_at_time(0.0, now)?;
+            gain_node.gain().linear_ramp_to_value_at_time(
+                gain.clamp(0.0, 1.0),
+                now + f64::from(fade_in_seconds),
+            )?;
+            source.connect_with_audio_node(&gain_node)?;
+            gain_node.connect_with_audio_node(&context.destination())?;
+            source.start()?;
+            Ok::<_, JsValue>(source)
+        })();
+        match result {
+            Ok(source) => self.camp_music_source = Some(source),
+            Err(error) => self.warn_once(format!(
+                "audio: starting first-camp music failed: {error:?}"
+            )),
+        }
+    }
+
+    fn stop_camp_music(&mut self) {
+        if let Some(source) = self.camp_music_source.take() {
+            let scheduled: &web_sys::AudioScheduledSourceNode = source.as_ref();
+            let _ = scheduled.stop();
+        }
+    }
+
     fn vibrate(&mut self, millis: u32) {
         self.vibrations_attempted += 1;
         self.vibration_millis += u64::from(millis);
@@ -385,11 +453,29 @@ impl WebAudioSink {
             ),
             TrackSource::Failed { reason } => format!("failed: {reason}"),
         };
+        let camp_music = match &self.camp_music {
+            None => "not decoded".to_owned(),
+            Some(TrackSource::Pcm {
+                samples,
+                sample_rate,
+                buffer,
+            }) => format!(
+                "ready: {} at {sample_rate} Hz ({})",
+                samples.len(),
+                if buffer.is_some() {
+                    "buffered"
+                } else {
+                    "not buffered"
+                }
+            ),
+            Some(TrackSource::Failed { reason }) => format!("failed: {reason}"),
+        };
         SinkStats {
             context,
             tracks,
             buffered,
             easter_egg,
+            camp_music,
             vibrations_attempted: self.vibrations_attempted,
             vibrations_delivered: self.vibrations_delivered,
         }
@@ -476,6 +562,11 @@ impl AudioSink for WebAudioSink {
                 gain,
                 delay_seconds,
             } => self.start_menu_easter_egg(*gain, *delay_seconds),
+            SinkOp::StartCampMusic {
+                gain,
+                fade_in_seconds,
+            } => self.start_camp_music(*gain, *fade_in_seconds),
+            SinkOp::StopCampMusic => self.stop_camp_music(),
             SinkOp::Vibrate { millis } => self.vibrate(*millis),
         }
     }
