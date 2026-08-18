@@ -14,6 +14,16 @@ sound = "звуки"
 vibration = "вибра"
 language = "язык"
 
+[help]
+aim = "двигать прицел"
+fire = "огонь / подтвердить"
+menu = "меню / назад"
+action = "радио / карта / оружие"
+reload = "перезарядить оружие"
+first_aid = "использовать аптечку"
+return_through_door = "вернуться через дверь"
+pause = "пауза"
+
 [text]
 source = "recovered"
 archive = "nokia-n70_ru.jar"

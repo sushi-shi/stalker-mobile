@@ -10,6 +10,16 @@ sound = "sounds"
 vibration = "vibra"
 language = "language"
 
+[help]
+aim = "aim"
+fire = "fire / confirm"
+menu = "menu / back"
+action = "radio / map / weapon"
+reload = "reload weapon"
+first_aid = "use first aid"
+return_through_door = "return through door"
+pause = "pause"
+
 [text]
 source = "recovered"
 archive = "nokia-6630_en.jar"

@@ -44,7 +44,8 @@ use crate::sprites::{
 };
 use crate::surface::Surface;
 use crate::text::{
-    draw_glyph_run, draw_text, draw_wrapped_text, measure_text_with_cell_spacing, wrap_text,
+    draw_glyph_run, draw_text, draw_wrapped_text, measure_glyphs, measure_text_with_cell_spacing,
+    wrap_text,
 };
 use crate::{FAITHFUL_LOGICAL_HEIGHT as HEIGHT_U32, FAITHFUL_LOGICAL_WIDTH as WIDTH_U32};
 
@@ -117,13 +118,6 @@ impl MainMenuChrome {
             incoming_x: 0,
             outgoing_x: MENU_CENTER_X,
         }
-    }
-
-    fn returning(with_load: bool, selected: usize) -> Self {
-        let mut menu = Self::new(with_load);
-        menu.selected = selected.clamp(1, menu.items().len() - 1);
-        menu.previous_selected = menu.selected;
-        menu
     }
 
     fn items(&self) -> &'static [usize] {
@@ -608,7 +602,6 @@ impl ListChrome {
 pub struct SettingsChrome {
     pub selected: usize,
     entered_at: i64,
-    return_menu_selected: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -651,14 +644,9 @@ fn visible_settings_rows(language_row: bool) -> usize {
 
 impl SettingsChrome {
     pub fn open(wall_now: i64) -> Self {
-        Self::open_from_menu(wall_now, 1)
-    }
-
-    fn open_from_menu(wall_now: i64, return_menu_selected: usize) -> Self {
         Self {
             selected: 0,
             entered_at: wall_now,
-            return_menu_selected,
         }
     }
 
@@ -818,6 +806,94 @@ fn information_title_and_body(context: usize) -> (usize, usize) {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+enum HelpAction {
+    Aim,
+    Fire,
+    Menu,
+    Action,
+    Reload,
+    FirstAid,
+    ReturnThroughDoor,
+    Pause,
+}
+
+impl HelpAction {
+    fn description(self, labels: &stalker_content::HelpLabels) -> &str {
+        match self {
+            Self::Aim => &labels.aim,
+            Self::Fire => &labels.fire,
+            Self::Menu => &labels.menu,
+            Self::Action => &labels.action,
+            Self::Reload => &labels.reload,
+            Self::FirstAid => &labels.first_aid,
+            Self::ReturnThroughDoor => &labels.return_through_door,
+            Self::Pause => &labels.pause,
+        }
+    }
+}
+
+/// The primary PC bindings shown by Help. Compatibility aliases such as the
+/// old number keys and F1/F2 remain accepted by the hosts but do not belong in
+/// the concise desktop instructions.
+const HELP_BINDINGS: [(&str, HelpAction); 8] = [
+    ("wasd / arrows", HelpAction::Aim),
+    ("space / enter", HelpAction::Fire),
+    ("q / esc", HelpAction::Menu),
+    ("e / m", HelpAction::Action),
+    ("r", HelpAction::Reload),
+    ("h", HelpAction::FirstAid),
+    ("b", HelpAction::ReturnThroughDoor),
+    ("p", HelpAction::Pause),
+];
+
+const HELP_TEXT_X: i32 = CONTENT_X + 5;
+const HELP_TEXT_WIDTH: i32 = CONTENT_WIDTH - 10;
+const HELP_CONTINUATION_INDENT: i32 = 7;
+
+/// Wraps words into a narrow first line and full-width continuation lines.
+/// Keeping this on authored strings, before encoding, means a translated
+/// description can never split in the middle of a glyph.
+fn wrap_help_description(
+    pack: &ChromePack,
+    description: &str,
+    first_width: i32,
+    continuation_width: i32,
+) -> Vec<Vec<i8>> {
+    let font = pack.font(1);
+    let mut lines: Vec<Vec<i8>> = Vec::new();
+    let mut current = String::new();
+    for word in description.split_whitespace() {
+        let candidate = if current.is_empty() {
+            word.to_owned()
+        } else {
+            format!("{current} {word}")
+        };
+        let Ok(candidate_glyphs) = pack.encode(&candidate) else {
+            continue;
+        };
+        let width = if lines.is_empty() {
+            first_width
+        } else {
+            continuation_width
+        };
+        if !current.is_empty() && measure_glyphs(font, &candidate_glyphs) > width {
+            if let Ok(glyphs) = pack.encode(&current) {
+                lines.push(glyphs);
+            }
+            current = word.to_owned();
+        } else {
+            current = candidate;
+        }
+    }
+    if !current.is_empty() {
+        if let Ok(glyphs) = pack.encode(&current) {
+            lines.push(glyphs);
+        }
+    }
+    lines
+}
+
 /// `InformationScreen` — the help page's scrolling body and the About
 /// credits, over the framed chrome.
 #[derive(Debug, Clone)]
@@ -912,6 +988,10 @@ impl InformationChrome {
             self.render_credits(surface, pack);
             return;
         }
+        if pack.language().is_some() {
+            self.render_keyboard_help(surface, pack);
+            return;
+        }
         // The wrap width is contentWidth + 15 while the frame is drawn at
         // the plain content bounds, so the body deliberately overhangs the
         // frame by fifteen pixels.
@@ -931,6 +1011,69 @@ impl InformationChrome {
             0,
             -1,
         );
+        surface.set_clip(0, 0, WIDTH, HEIGHT);
+        self.render_scrollbar(surface, pack);
+    }
+
+    /// The modern Help page: one shared binding table, with each localized
+    /// description wrapped independently. Keys use face 0 (yellow) and prose
+    /// uses face 1, so color does not depend on parsing punctuation out of a
+    /// translated paragraph.
+    fn render_keyboard_help(&mut self, surface: &mut Surface, pack: &ChromePack) {
+        let key_font = pack.font(0);
+        let text_font = pack.font(1);
+        let separator = pack.encode(" - ").unwrap_or_default();
+        let separator_width = measure_glyphs(text_font, &separator);
+        let mut row = 0;
+        surface.set_clip(CONTENT_X, CONTENT_Y, CONTENT_WIDTH, CONTENT_HEIGHT);
+        let Some(language) = pack.language() else {
+            return;
+        };
+        for (keys, action) in HELP_BINDINGS {
+            let key_glyphs = pack.encode(keys).unwrap_or_default();
+            let key_width = measure_glyphs(key_font, &key_glyphs);
+            let description = wrap_help_description(
+                pack,
+                action.description(&language.help),
+                (HELP_TEXT_WIDTH - key_width - separator_width).max(1),
+                HELP_TEXT_WIDTH - HELP_CONTINUATION_INDENT,
+            );
+            let line_y = self.text_top_y + row * text_font.height();
+            draw_glyph_run(surface, key_font, &key_glyphs, HELP_TEXT_X, line_y, 0);
+            draw_glyph_run(
+                surface,
+                text_font,
+                &separator,
+                HELP_TEXT_X + key_width,
+                line_y,
+                0,
+            );
+            if let Some(first) = description.first() {
+                draw_glyph_run(
+                    surface,
+                    text_font,
+                    first,
+                    HELP_TEXT_X + key_width + separator_width,
+                    line_y,
+                    0,
+                );
+            }
+            row += 1;
+            for line in description.iter().skip(1) {
+                draw_glyph_run(
+                    surface,
+                    text_font,
+                    line,
+                    HELP_TEXT_X + HELP_CONTINUATION_INDENT,
+                    self.text_top_y + row * text_font.height(),
+                    0,
+                );
+                row += 1;
+            }
+            // One blank line keeps adjacent bindings visually separate.
+            row += 1;
+        }
+        self.wrapped_line_count = row;
         surface.set_clip(0, 0, WIDTH, HEIGHT);
         self.render_scrollbar(surface, pack);
     }
@@ -1153,9 +1296,47 @@ pub enum ChromeAction {
     Exit,
 }
 
+/// Generic parent-window ownership for chrome with child windows.
+///
+/// The active window lives outside the stack; opening moves that exact value
+/// into `parents`, and closing moves it back. No child has to know the type or
+/// cursor model of the window it returns to.
+#[derive(Debug, Clone)]
+struct WindowStack<T> {
+    parents: Vec<T>,
+}
+
+impl<T> Default for WindowStack<T> {
+    fn default() -> Self {
+        Self {
+            parents: Vec::new(),
+        }
+    }
+}
+
+impl<T> WindowStack<T> {
+    fn open(&mut self, active: &mut T, child: T) {
+        self.parents.push(std::mem::replace(active, child));
+    }
+
+    fn close(&mut self, active: &mut T, fallback: T) {
+        *active = self.parents.pop().unwrap_or(fallback);
+    }
+
+    fn clear(&mut self) {
+        self.parents.clear();
+    }
+}
+
 /// The shared play flow (`PlayChrome`).
 pub struct PlayChrome {
     pub screen: ChromeScreen,
+    /// Inactive parent windows retained while a child window is open.
+    ///
+    /// This is the single owner of return state for every chrome window:
+    /// children carry no copied cursor, and closing one restores the exact
+    /// screen instance that opened it.
+    window_stack: WindowStack<ChromeScreen>,
     /// The flow-owned `settingValues`: `[sound, vibration]`, 0/1, seeded
     /// from the host's persisted record via [`Self::set_settings`].
     pub settings: [i8; 2],
@@ -1208,6 +1389,7 @@ impl PlayChrome {
     pub fn new(with_load: bool) -> Self {
         let mut flow = Self {
             screen: ChromeScreen::SoundConfirm,
+            window_stack: WindowStack::default(),
             settings: [1, 1],
             locale: String::new(),
             languages: Vec::new(),
@@ -1227,6 +1409,22 @@ impl PlayChrome {
     /// change goes through here so no activation can lose its paint.
     fn show_screen(&mut self, screen: ChromeScreen) {
         self.screen = screen;
+        self.window_stack.clear();
+        self.repaint_pending = true;
+    }
+
+    /// Open a child window while retaining its exact parent. Child windows
+    /// use this common path regardless of whether the parent is the main menu
+    /// or the pause menu.
+    fn open_window(&mut self, screen: ChromeScreen) {
+        self.window_stack.open(&mut self.screen, screen);
+        self.repaint_pending = true;
+    }
+
+    /// Close a child window and restore its exact parent. `fallback` serves
+    /// direct test/debug activations which did not enter through a parent.
+    fn close_window(&mut self, fallback: ChromeScreen) {
+        self.window_stack.close(&mut self.screen, fallback);
         self.repaint_pending = true;
     }
 
@@ -1518,20 +1716,17 @@ impl PlayChrome {
                         vec![ChromeAction::RestoreSave]
                     }
                     MenuEntryAction::Settings => {
-                        let selected = menu.selected;
-                        self.show_screen(ChromeScreen::Settings(SettingsChrome::open_from_menu(
-                            wall_now, selected,
-                        )));
+                        self.open_window(ChromeScreen::Settings(SettingsChrome::open(wall_now)));
                         Vec::new()
                     }
                     MenuEntryAction::Help => {
-                        self.show_screen(ChromeScreen::Information(InformationChrome::open(
+                        self.open_window(ChromeScreen::Information(InformationChrome::open(
                             information_context::HELP,
                         )));
                         Vec::new()
                     }
                     MenuEntryAction::About => {
-                        self.show_screen(ChromeScreen::Information(InformationChrome::open(
+                        self.open_window(ChromeScreen::Information(InformationChrome::open(
                             information_context::ABOUT,
                         )));
                         Vec::new()
@@ -1551,7 +1746,7 @@ impl PlayChrome {
                 if back {
                     // The recovered MENU_1 route: back to the menu with
                     // music (the host's menu edge replays the track).
-                    self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new(
+                    self.close_window(ChromeScreen::MainMenu(MainMenuChrome::new(
                         self.save_available,
                     )));
                 }
@@ -1574,7 +1769,7 @@ impl PlayChrome {
                 ) {
                     EquipmentOutcome::None => Vec::new(),
                     EquipmentOutcome::BackToPauseMenu => {
-                        self.show_screen(ChromeScreen::List(ListChrome::pause_menu(wall_now)));
+                        self.close_window(ChromeScreen::List(ListChrome::pause_menu(wall_now)));
                         Vec::new()
                     }
                     EquipmentOutcome::ActivateItem { slot } => {
@@ -1611,7 +1806,7 @@ impl PlayChrome {
             ChromeScreen::Character => match self.character.key_pressed(input) {
                 CharacterOutcome::None => Vec::new(),
                 CharacterOutcome::BackToPauseMenu => {
-                    self.show_screen(ChromeScreen::List(ListChrome::pause_menu(wall_now)));
+                    self.close_window(ChromeScreen::List(ListChrome::pause_menu(wall_now)));
                     Vec::new()
                 }
                 CharacterOutcome::UpgradeAttribute(index) => {
@@ -1683,10 +1878,8 @@ impl PlayChrome {
                 // The left soft key: the recovered SAVE_SETTINGS route back
                 // to the menu (which replays the music — MainMenuWithMusic).
                 ChromeInput::SoftLeft => {
-                    let selected = settings.return_menu_selected;
-                    self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::returning(
+                    self.close_window(ChromeScreen::MainMenu(MainMenuChrome::new(
                         self.save_available,
-                        selected,
                     )));
                     vec![ChromeAction::PersistSettings {
                         sound: self.settings[0] == 1,
@@ -1718,7 +1911,7 @@ impl PlayChrome {
                         Vec::new()
                     }
                     ChromeInput::SoftLeft if list.context == ListContext::Journal => {
-                        self.show_screen(ChromeScreen::List(ListChrome::pause_menu(wall_now)));
+                        self.close_window(ChromeScreen::List(ListChrome::pause_menu(wall_now)));
                         Vec::new()
                     }
                     ChromeInput::Fire | ChromeInput::SoftRight => match list.confirm(snapshot) {
@@ -1738,12 +1931,12 @@ impl PlayChrome {
                             ]
                         }
                         ListEntryAction::OpenJournal => {
-                            self.show_screen(ChromeScreen::List(ListChrome::journal(wall_now)));
+                            self.open_window(ChromeScreen::List(ListChrome::journal(wall_now)));
                             Vec::new()
                         }
                         ListEntryAction::OpenInventory => {
                             if let (Some(pack), Some(_)) = (pack, snapshot.gameplay.as_ref()) {
-                                self.show_screen(ChromeScreen::Inventory(EquipmentChrome::open(
+                                self.open_window(ChromeScreen::Inventory(EquipmentChrome::open(
                                     pack,
                                     &snapshot.inventory,
                                     wall_now,
@@ -1754,11 +1947,11 @@ impl PlayChrome {
                         ListEntryAction::OpenCharacter => {
                             // `CharacterScreen.activate` is `return true;`;
                             // the flow-owned cursor persists.
-                            self.show_screen(ChromeScreen::Character);
+                            self.open_window(ChromeScreen::Character);
                             Vec::new()
                         }
                         ListEntryAction::None if list.context == ListContext::Journal => {
-                            self.show_screen(ChromeScreen::List(ListChrome::pause_menu(wall_now)));
+                            self.close_window(ChromeScreen::List(ListChrome::pause_menu(wall_now)));
                             Vec::new()
                         }
                         _ => Vec::new(),
@@ -2001,6 +2194,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_window_stack_restores_exact_nested_parents() {
+        let mut stack = WindowStack::default();
+        let mut active = "root";
+        stack.open(&mut active, "child");
+        stack.open(&mut active, "grandchild");
+        assert_eq!(active, "grandchild");
+        stack.close(&mut active, "fallback");
+        assert_eq!(active, "child");
+        stack.close(&mut active, "fallback");
+        assert_eq!(active, "root");
+        stack.close(&mut active, "fallback");
+        assert_eq!(active, "fallback");
+    }
+
+    #[test]
     fn main_menu_navigation_wraps_and_skips_continue() {
         let mut menu = MainMenuChrome::new(false);
         assert_eq!(menu.selected, 1);
@@ -2201,8 +2409,9 @@ mod tests {
             actions,
             vec![ChromeAction::UpgradeAttribute { attribute_index: 1 }]
         );
-        // Back to the pause menu (a fresh list, selected 0, as `activate`
-        // resets it) and re-open the character screen.
+        // Back restores the exact pause window that opened Character, so its
+        // cursor remains on the Character row, and the character window's own
+        // attribute cursor survives too.
         flow.handle_input(
             ChromeInput::SoftRight,
             Some(&snapshot),
@@ -2210,7 +2419,10 @@ mod tests {
             &mut dialogue,
             0,
         );
-        assert!(matches!(&flow.screen, ChromeScreen::List(list) if list.selected == 0));
+        assert!(matches!(
+            &flow.screen,
+            ChromeScreen::List(list) if list.selected == 4
+        ));
         flow.screen = ChromeScreen::Character;
         assert_eq!(
             flow.character.selected_attribute_index, 1,
@@ -2248,7 +2460,14 @@ mod tests {
         );
         // MENU_1 (right soft) returns to the menu; About sits one row on.
         flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
-        assert!(matches!(flow.screen, ChromeScreen::MainMenu(_)));
+        let ChromeScreen::MainMenu(menu) = &flow.screen else {
+            panic!("Help did not return to the menu");
+        };
+        assert_eq!(
+            menu.selected_action(),
+            MenuEntryAction::Help,
+            "leaving Help returns to the Help row"
+        );
         {
             let ChromeScreen::MainMenu(menu) = &mut flow.screen else {
                 panic!("the information screen returned to the menu");
@@ -2262,6 +2481,15 @@ mod tests {
             ChromeScreen::Information(information)
                 if information.context == information_context::ABOUT
         ));
+        flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
+        let ChromeScreen::MainMenu(menu) = &flow.screen else {
+            panic!("About did not return to the menu");
+        };
+        assert_eq!(
+            menu.selected_action(),
+            MenuEntryAction::About,
+            "leaving About returns to the About row"
+        );
     }
 
     fn empty_snapshot() -> stalker_engine::GameSnapshot {

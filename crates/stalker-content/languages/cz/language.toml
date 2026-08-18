@@ -8,6 +8,16 @@ sound = "zvuk"
 vibration = "vibrace"
 language = "jazyk"
 
+[help]
+aim = "míření"
+fire = "střelba / potvrdit"
+menu = "menu / zpět"
+action = "rádio / mapa / zbraň"
+reload = "přebít zbraň"
+first_aid = "použít lékárničku"
+return_through_door = "vrátit se dveřmi"
+pause = "pauza"
+
 [text]
 source = "recovered"
 archive = "nokia-n70_cz.jar"

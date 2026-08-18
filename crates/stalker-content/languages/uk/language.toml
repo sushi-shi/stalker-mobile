@@ -9,6 +9,16 @@ sound = "звуки"
 vibration = "вібро"
 language = "мова"
 
+[help]
+aim = "рухати приціл"
+fire = "вогонь / підтвердити"
+menu = "меню / назад"
+action = "радіо / мапа / зброя"
+reload = "перезарядити зброю"
+first_aid = "використати аптечку"
+return_through_door = "повернутися через двері"
+pause = "пауза"
+
 [text]
 source = "translated"
 catalog = "uk.ftl"

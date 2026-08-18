@@ -25,7 +25,8 @@ use std::sync::OnceLock;
 use stalker_content::{AuthoredLanguages, CodePages, FontDonors, Language, LanguageSet};
 use stalker_present::pack::ChromePack;
 use stalker_present::screens::{
-    ChromeAction, ChromeInput, ChromeScreen, MainMenuChrome, PlayChrome, LANGUAGE_ROW_INDEX,
+    information_context, ChromeAction, ChromeInput, ChromeScreen, InformationChrome,
+    MainMenuChrome, PlayChrome, LANGUAGE_ROW_INDEX,
 };
 use stalker_present::surface::Surface;
 use stalker_present::{FAITHFUL_LOGICAL_HEIGHT, FAITHFUL_LOGICAL_WIDTH};
@@ -285,6 +286,65 @@ fn settings_on_language_row(pack: &ChromePack) -> Vec<u8> {
         flow.handle_input(ChromeInput::Down, None, Some(pack), &mut dialogue, 0);
     }
     settings_pixels(pack, &flow)
+}
+
+/// Help is authored as binding/description rows rather than one legacy phone
+/// paragraph. Every locale must draw both faces: yellow face 0 for keys and
+/// regular face 1 for the localized explanation, with enough rows to scroll.
+#[test]
+fn keyboard_help_draws_highlighted_keys_in_every_language() {
+    let Some(mut pack) = pack() else {
+        return; // original archives are intentionally not distributed
+    };
+    for language in tree().set().iter() {
+        pack.set_locale(&language.tag, &bundle_asset)
+            .unwrap_or_else(|error| panic!("{}: {error}", language.tag));
+        let mut help = InformationChrome::open(information_context::HELP);
+        let mut first = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
+        first.begin_frame();
+        help.render(&mut first, &pack);
+        let content = first
+            .rgba()
+            .chunks_exact(4)
+            .enumerate()
+            .filter_map(|(index, pixel)| {
+                let x = index % FAITHFUL_LOGICAL_WIDTH as usize;
+                let y = index / FAITHFUL_LOGICAL_WIDTH as usize;
+                ((CONTENT_X..CONTENT_X + CONTENT_WIDTH).contains(&x)
+                    && (CONTENT_Y..CONTENT_Y + 125).contains(&y))
+                .then_some(pixel)
+            });
+        let pixels: Vec<&[u8]> = content.collect();
+        assert!(
+            pixels
+                .iter()
+                .any(|pixel| pixel[0] > 100 && pixel[1] > 100 && pixel[2] < 90),
+            "{} Help has no yellow key pixels",
+            language.tag
+        );
+        assert!(
+            pixels.iter().any(|pixel| {
+                pixel[0] > 100
+                    && pixel[1] > 100
+                    && pixel[2] > 100
+                    && pixel[0].abs_diff(pixel[1]) < 30
+                    && pixel[1].abs_diff(pixel[2]) < 30
+            }),
+            "{} Help has no regular description pixels",
+            language.tag
+        );
+
+        help.key_pressed(ChromeInput::Down, &pack);
+        let mut scrolled = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
+        scrolled.begin_frame();
+        help.render(&mut scrolled, &pack);
+        assert_ne!(
+            first.rgba(),
+            scrolled.rgba(),
+            "{} Help did not expose its remaining bindings by scrolling",
+            language.tag
+        );
+    }
 }
 
 fn open_settings(flow: &mut PlayChrome, pack: &ChromePack) {
@@ -781,15 +841,14 @@ fn a_language_change_leaves_the_recovered_layout_alone() {
     }
 }
 
-/// Every settings label and language value is drawable in the face in which
-/// it is shown.
+/// Every runtime-authored label is drawable in the face in which it is shown.
 ///
 /// Encoding is not the whole claim, because a generated face numbers its cells
 /// itself. The shipped language must therefore point at the finished face's
 /// page, and its authored Sound/Vibra labels must still encode to the exact
 /// legacy runs in slots 42/43.
 #[test]
-fn the_language_row_is_spellable_in_every_offered_font() {
+fn runtime_authored_text_is_spellable_in_every_offered_font() {
     let Some(mut pack) = pack() else {
         return; // original archives are intentionally not distributed
     };
@@ -810,6 +869,7 @@ fn the_language_row_is_spellable_in_every_offered_font() {
             .settings
             .iter()
             .chain(std::iter::once(language.code.as_str()))
+            .chain(language.help.iter())
             .collect();
         for text in &drawn {
             let glyphs = pack

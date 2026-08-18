@@ -110,6 +110,10 @@ pub struct Language {
     /// The localized labels for every settings row, kept together so the
     /// modern language row cannot drift away from sound and vibration.
     pub settings: SettingsLabels,
+    /// Localized descriptions for the modern keyboard help page. The key
+    /// bindings themselves belong to the shared Help binding table; these are
+    /// only the words drawn beside them.
+    pub help: HelpLabels,
     /// The two-letter code the settings row draws.
     ///
     /// Deliberately lowercase ASCII: the row is painted in whichever face is
@@ -151,6 +155,40 @@ impl SettingsLabels {
         [&self.sound, &self.vibration, &self.language]
             .into_iter()
             .map(String::as_str)
+    }
+}
+
+/// The descriptions beside each group of keyboard bindings on Help.
+///
+/// Keeping semantic descriptions here lets every language use the same
+/// renderer and the same binding table. No locale carries a pre-wrapped copy
+/// of the page, so line breaks cannot drift when a binding is added.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HelpLabels {
+    pub aim: String,
+    pub fire: String,
+    pub menu: String,
+    pub action: String,
+    pub reload: String,
+    pub first_aid: String,
+    pub return_through_door: String,
+    pub pause: String,
+}
+
+impl HelpLabels {
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        [
+            &self.aim,
+            &self.fire,
+            &self.menu,
+            &self.action,
+            &self.reload,
+            &self.first_aid,
+            &self.return_through_door,
+            &self.pause,
+        ]
+        .into_iter()
+        .map(String::as_str)
     }
 }
 
@@ -213,6 +251,7 @@ struct LanguageFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pack: Option<String>,
     settings: SettingsLabels,
+    help: HelpLabels,
     text: LanguageText,
     font: FontFile,
 }
@@ -260,9 +299,17 @@ pub fn parse_language(
             label.to_owned(),
         ));
     }
+    if let Some(label) = file
+        .help
+        .iter()
+        .find(|label| label.trim().is_empty() || label.trim() != *label)
+    {
+        return Err(LanguageError::HelpLabel(tag.to_owned(), label.to_owned()));
+    }
     Ok(Language {
         tag: tag.to_owned(),
         settings: file.settings,
+        help: file.help,
         code: file.code,
         order: file.order,
         default: file.default,
@@ -288,6 +335,7 @@ pub fn shipped_manifest(language: &Language) -> String {
         pack: (language.pack != Language::default_pack(&language.tag))
             .then(|| language.pack.clone()),
         settings: language.settings.clone(),
+        help: language.help.clone(),
         text: LanguageText {
             catalog: None,
             ..language.text.clone()
@@ -685,6 +733,7 @@ pub enum LanguageError {
     TranslatedArchive(String),
     MissingCatalog(String),
     SettingsLabel(String, String),
+    HelpLabel(String, String),
     Code(String, String),
     DuplicateTag(String),
     Ambiguous(&'static str, Vec<String>),
@@ -721,6 +770,10 @@ impl fmt::Display for LanguageError {
                 formatter,
                 "{tag}: the settings-row label {label:?} must be nonempty with no edge whitespace"
             ),
+            Self::HelpLabel(tag, label) => write!(
+                formatter,
+                "{tag}: the Help description {label:?} must be nonempty with no edge whitespace"
+            ),
             Self::Code(tag, code) => write!(
                 formatter,
                 "{tag}: the row code {code:?} must be two lowercase ASCII letters"
@@ -756,6 +809,16 @@ sound = "sounds xx"
 vibration = "vibra xx"
 language = "language xx"
 
+[help]
+aim = "aim xx"
+fire = "fire xx"
+menu = "menu xx"
+action = "action xx"
+reload = "reload xx"
+first_aid = "first aid xx"
+return_through_door = "return xx"
+pause = "pause xx"
+
 [text]
 source = "recovered"
 archive = "some.jar"
@@ -774,6 +837,16 @@ default = true
 sound = "sounds yy"
 vibration = "vibra yy"
 language = "language yy"
+
+[help]
+aim = "aim yy"
+fire = "fire yy"
+menu = "menu yy"
+action = "action yy"
+reload = "reload yy"
+first_aid = "first aid yy"
+return_through_door = "return yy"
+pause = "pause yy"
 
 [text]
 source = "translated"

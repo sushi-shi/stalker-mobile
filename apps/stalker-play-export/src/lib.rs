@@ -147,6 +147,7 @@ pub struct ManifestMember {
 pub struct ManifestLanguage {
     pub tag: String,
     pub settings: stalker_content::SettingsLabels,
+    pub help: stalker_content::HelpLabels,
     pub code: String,
     pub order: i64,
     pub default: bool,
@@ -298,6 +299,7 @@ pub fn build_tree_from(originals: &Path, authored: &AuthoredLanguages) -> Result
         manifest_languages.push(ManifestLanguage {
             tag: shipped_language.tag.clone(),
             settings: shipped_language.settings.clone(),
+            help: shipped_language.help.clone(),
             code: shipped_language.code.clone(),
             order: shipped_language.order,
             default: shipped_language.default,

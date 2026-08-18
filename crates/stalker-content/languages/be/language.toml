@@ -10,6 +10,16 @@ sound = "гукі"
 vibration = "вібра"
 language = "мова"
 
+[help]
+aim = "рухаць прыцэл"
+fire = "агонь / пацвердзіць"
+menu = "меню / назад"
+action = "радыё / карта / зброя"
+reload = "перазарадзіць зброю"
+first_aid = "выкарыстаць аптэчку"
+return_through_door = "вярнуцца праз дзверы"
+pause = "паўза"
+
 [text]
 source = "translated"
 catalog = "be.ftl"

@@ -10,6 +10,16 @@ sound = "dźwięki"
 vibration = "wibra"
 language = "język"
 
+[help]
+aim = "celowanie"
+fire = "strzał / potwierdzenie"
+menu = "menu / wstecz"
+action = "radio / mapa / broń"
+reload = "przeładuj broń"
+first_aid = "użyj apteczki"
+return_through_door = "wróć przez drzwi"
+pause = "pauza"
+
 [text]
 source = "translated"
 catalog = "pl.ftl"

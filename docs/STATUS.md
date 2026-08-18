@@ -4,6 +4,23 @@ Last updated: 2026-08-18
 
 ## Completed
 
+- Replaced the phone-era Help paragraph with localized PC control rows
+  (2026-08-18). Help now lists the shared WASD/arrows, Space/Enter, Q/E, R, H,
+  B, and P bindings instead of Soft key 1/2 and numeric-phone instructions.
+  Each row owns its key run separately from its translated description: keys
+  draw through the yellow highlight face, prose through the regular face,
+  wrapped continuations use a stable hanging indent, and a blank line separates
+  bindings. Every language manifest carries the same semantic Help fields, and
+  generated faces include those runtime-authored strings in their character
+  set, so no locale needs a unique renderer or pre-wrapped paragraph.
+
+- Centralized child-window return state and preserved every parent cursor
+  (2026-08-18). `PlayChrome` now owns one window stack: opening Settings,
+  Help, About, Journal, Inventory, or Character retains the exact parent
+  window, and closing restores it. Child screens no longer carry bespoke menu
+  cursor fields or reconstruct fresh parent windows, so main-menu returns do
+  not jump to New Game and pause-menu returns do not jump to Resume.
+
 - Unified and localized the three Settings rows, preserved the menu cursor on
   return, and refined Polish lowercase `ł` (2026-08-18). Every language now
   owns one `[settings]` record containing Sound, Vibra, and Language; one row
