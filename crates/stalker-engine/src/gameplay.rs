@@ -4053,6 +4053,57 @@ mod tests {
         assert_eq!(cycle, 2_000);
     }
 
+    /// The ending cutscene shortens the movement cycle to 500 ms, and the
+    /// firing window is written in absolute milliseconds either side of the
+    /// half -- so at that cycle it becomes `(-500, 1,000)` and swallows the
+    /// whole cycle. The tableau's enemy therefore never walks and never
+    /// leaves the window: it stands there strobing for as long as the
+    /// cutscene runs.
+    ///
+    /// Java's remainder keeps the sign of its dividend, so the negative half
+    /// of that window is *lit* rather than dark. Rust's `%` agrees, and this
+    /// pins that they do.
+    #[test]
+    fn the_ending_cutscenes_short_cycle_leaves_the_flash_permanently_striking() {
+        let map = one_enemy_map(0.0, [0.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
+        let mut state = firing_state(&map, crate::CharacterRig::default());
+        // `beginEndingCutscene`: the cycle accelerates and nothing resets the
+        // deadline, so the whole cycle sits inside the firing window.
+        state.enemies.movement_cycle_millis = 500;
+        state.enemies.cycle_ends_at_millis[0] = 500;
+
+        let mut lit = 0usize;
+        let mut dark = 0usize;
+        let mut walked = false;
+        for now in 0..500 {
+            state.simulation_time_millis = now as i64;
+            state.animate_enemy_movement(&map, 0, ENEMY_SPAWN_STANCE);
+            assert!(
+                state.enemies.damage_window_active,
+                "the whole 500 ms cycle is inside the firing window at {now}"
+            );
+            if state.enemies.muzzle_flash.visible {
+                lit += 1;
+            } else {
+                dark += 1;
+            }
+            walked |= state.enemies.node_translations[0] != [0.0, 0.0, 0.0];
+        }
+        assert!(!walked, "the tableau's enemy never walks");
+        assert!(lit > 100 && dark > 100, "{lit} lit, {dark} dark");
+
+        // A negative elapsed -- the cycle deadline still ahead -- is inside
+        // the window and on the lit half of Java's signed remainder.
+        state.simulation_time_millis = 0;
+        state.enemies.cycle_ends_at_millis[0] = 700;
+        state.animate_enemy_movement(&map, 0, ENEMY_SPAWN_STANCE);
+        assert!(
+            state.enemies.muzzle_flash.visible,
+            "elapsed is -200, and -200 % 300 is -200 -- at most 150, so lit. \
+             An unsigned remainder would read 200 here and go dark."
+        );
+    }
+
     /// The strobe places the sprite at the *firing enemy's barrel*, which is
     /// the group's own translation plus the rig's yawed muzzle offset -- not
     /// at the enemy's feet and not at the walk destination.
