@@ -861,9 +861,20 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   expect(audio.director.started["pistol-fire"] ?? 0).toBeGreaterThanOrEqual(1);
   expect(audio.director.unknown_assets).toEqual({});
   expect(audio.director.suppressed_plays).toBe(0);
-  expect(audio.sink.tracks["menu-music"]).toBe("ready");
-  for (const effect of ["rifle-fire", "weapon-reload", "weapon-switch", "pistol-fire", "footstep"]) {
-    expect(audio.sink.tracks[effect], effect).toBe("ready");
+  // The sample counts are the evidence that the decoders ran *in the
+  // browser*, not merely that a track was labelled ready: each effect is its
+  // recovered frame count times the 160 samples an AMR-NB frame carries, at
+  // the codec's own 8 kHz. A `ready` label alone would also be printed for an
+  // empty buffer.
+  expect(audio.sink.tracks["menu-music"]).toMatch(/^ready: \d{6,} at 44100 Hz$/);
+  for (const [effect, samples] of [
+    ["rifle-fire", 27 * 160],
+    ["weapon-reload", 16 * 160],
+    ["weapon-switch", 5 * 160],
+    ["pistol-fire", 19 * 160],
+    ["footstep", 54 * 160],
+  ] as const) {
+    expect(audio.sink.tracks[effect], effect).toBe(`ready: ${samples} at 8000 Hz`);
   }
   expect(["running", "suspended"], "the context resumed or awaits a gesture").toContain(audio.sink.context);
   await expect(page.locator("[data-play-audio]")).toContainText("ctx");

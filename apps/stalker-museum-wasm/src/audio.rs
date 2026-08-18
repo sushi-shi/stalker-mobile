@@ -101,7 +101,13 @@ pub struct SinkStats {
     /// `running` / `suspended` / `closed`, or `unavailable` when the
     /// context could not be created.
     pub context: String,
-    /// Per engine asset name: `ready` or `failed: ...`.
+    /// Per engine asset name: `ready: <samples> at <rate> Hz`, or
+    /// `failed: ...`.
+    ///
+    /// The sample count is reported rather than a bare `ready` so a browser
+    /// test can check that the shared decoders actually ran in the browser
+    /// and produced the expected amount of PCM. `ready` alone would still be
+    /// printed by a sink that prepared an empty buffer.
     pub tracks: std::collections::BTreeMap<String, String>,
     pub vibrations_attempted: u32,
     pub vibrations_delivered: u32,
@@ -312,7 +318,11 @@ impl WebAudioSink {
             .into_iter()
             .map(|track| {
                 let state = match &self.tracks[track.index()] {
-                    TrackSource::Pcm { .. } => "ready".to_owned(),
+                    TrackSource::Pcm {
+                        samples,
+                        sample_rate,
+                        ..
+                    } => format!("ready: {} at {sample_rate} Hz", samples.len()),
                     TrackSource::Failed { reason } => format!("failed: {reason}"),
                 };
                 (track.engine_asset().to_owned(), state)

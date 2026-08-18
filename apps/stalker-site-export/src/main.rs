@@ -598,6 +598,32 @@ fn run(command: &mut Command, description: &str) -> Result<()> {
     Ok(())
 }
 
+/// A minimal RIFF/WAVE container for mono 16-bit PCM.
+///
+/// Written here rather than handed to a converter because the samples are
+/// already exactly what should be encoded; anything in between could only
+/// change them.
+fn wav_bytes(samples: &[i16], sample_rate: u32) -> Vec<u8> {
+    let data_length = (samples.len() * 2) as u32;
+    let mut bytes = Vec::with_capacity(44 + samples.len() * 2);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_length).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    bytes.extend_from_slice(&1u16.to_le_bytes()); // mono
+    bytes.extend_from_slice(&sample_rate.to_le_bytes());
+    bytes.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_length.to_le_bytes());
+    for &sample in samples {
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    bytes
+}
+
 fn encode_audio(
     input: &Path,
     output: &Path,
@@ -617,13 +643,22 @@ fn encode_audio(
             "MIDI synthesis",
         )?;
     } else {
-        run(
-            Command::new("ffmpeg")
-                .args(["-y", "-v", "error", "-i"])
-                .arg(input)
-                .args(["-map_metadata", "-1", "-fflags", "+bitexact"])
-                .arg(&wav),
-            "audio decoding",
+        // The port's own AMR-NB decoder, not ffmpeg's. The encyclopedia
+        // should preview the samples the game plays, and those two are not
+        // the same audio: ffmpeg's decoder is floating-point and drifts from
+        // the 3GPP fixed-point reference by up to 1.4% of peak, while this
+        // one is bit-exact against it. It also means the exporter no longer
+        // needs ffmpeg to understand AMR at all -- only to encode Opus and
+        // MP3 from the PCM below.
+        let bytes = fs::read(input)?;
+        let track = stalker_audio::amr::parse(&bytes)
+            .map_err(|error| format!("{}: {error}", input.display()))?;
+        let samples = track
+            .decode()
+            .map_err(|error| format!("{}: {error}", input.display()))?;
+        fs::write(
+            &wav,
+            wav_bytes(&samples, stalker_audio::amr::SAMPLE_RATE),
         )?;
     }
 

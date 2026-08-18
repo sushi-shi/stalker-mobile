@@ -465,7 +465,7 @@ const base = import.meta.env.BASE_URL;
         sink: { context: string; tracks: Record<string, string> };
       };
       const startedTotal = Object.values(audio.director.started).reduce((sum, count) => sum + count, 0);
-      const unready = Object.values(audio.sink.tracks).filter((state) => state !== "ready").length;
+      const unready = Object.values(audio.sink.tracks).filter((state) => !state.startsWith("ready")).length;
       const audioParts = [`ctx ${audio.sink.context}`, `starts ${startedTotal}`];
       if (unready > 0) audioParts.push(`${unready} tracks silent (failed to prepare)`);
       if (audio.director.vibrations > 0) audioParts.push(`vibrations ${audio.director.vibrations}`);
