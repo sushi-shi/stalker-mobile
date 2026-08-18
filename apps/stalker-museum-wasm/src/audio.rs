@@ -7,11 +7,11 @@
 //! - **Menu music** (`0.mid`) plays for real: the shared placeholder
 //!   synthesizer renders the parsed SMF once at import (exact notes and
 //!   timing, documented approximate timbre) into an `AudioBuffer`.
-//! - **The five AMR effects** are validated by the shared RFC 4867 parser,
-//!   but AMR-NB ACELP decode to PCM is deferred (no browser API decodes
-//!   AMR, and the normative 3GPP tables exist in no repository source), so
-//!   their starts are counted, logged once, and silent. The stats surface
-//!   labels them `deferred` rather than pretending.
+//! - **The five AMR effects** decode for real, through the shared 3GPP
+//!   decoder in `stalker_audio::amr`. No browser API decodes AMR-NB, so
+//!   this is the port's own decoder — the same integer code the desktop
+//!   host runs, producing the same samples — handed to WebAudio as an 8 kHz
+//!   `AudioBuffer` for the browser to resample on playback.
 //! - **Autoplay**: the context starts suspended until a user gesture. The
 //!   page routes its first gesture to [`WebAudioSink::resume_from_gesture`];
 //!   a menu-music start that arrives while suspended is retained and
@@ -77,8 +77,6 @@ enum TrackSource {
         sample_rate: u32,
         buffer: Option<AudioBuffer>,
     },
-    /// Container parsed, PCM decode deferred (the AMR five).
-    Deferred { duration_millis: u32 },
     /// The asset is absent or failed its parser.
     Failed { reason: String },
 }
@@ -103,8 +101,7 @@ pub struct SinkStats {
     /// `running` / `suspended` / `closed`, or `unavailable` when the
     /// context could not be created.
     pub context: String,
-    /// Per engine asset name: `ready`, `deferred (amr pcm)`, or
-    /// `failed: ...`.
+    /// Per engine asset name: `ready` or `failed: ...`.
     pub tracks: std::collections::BTreeMap<String, String>,
     pub vibrations_attempted: u32,
     pub vibrations_delivered: u32,
@@ -163,9 +160,14 @@ impl WebAudioSink {
                 },
             }
         } else {
-            match stalker_audio::amr::parse(bytes) {
-                Ok(parsed) => TrackSource::Deferred {
-                    duration_millis: parsed.duration_millis(),
+            // AMR-NB decodes at 8 kHz; WebAudio accepts that rate directly
+            // and resamples on playback, so the host does no conversion of
+            // its own.
+            match stalker_audio::amr::parse(bytes).and_then(|parsed| parsed.decode_f32()) {
+                Ok(samples) => TrackSource::Pcm {
+                    samples,
+                    sample_rate: stalker_audio::amr::SAMPLE_RATE,
+                    buffer: None,
                 },
                 Err(error) => TrackSource::Failed {
                     reason: error.to_string(),
@@ -216,13 +218,6 @@ impl WebAudioSink {
             return;
         };
         match &self.tracks[track.index()] {
-            TrackSource::Deferred { .. } => {
-                self.warn_once(format!(
-                    "audio: {} is AMR-NB; PCM decode is deferred, the start is counted but silent",
-                    track.engine_asset()
-                ));
-                return;
-            }
             TrackSource::Failed { reason } => {
                 let reason = reason.clone();
                 self.warn_once(format!(
@@ -318,9 +313,6 @@ impl WebAudioSink {
             .map(|track| {
                 let state = match &self.tracks[track.index()] {
                     TrackSource::Pcm { .. } => "ready".to_owned(),
-                    TrackSource::Deferred { duration_millis } => {
-                        format!("deferred (amr pcm, {duration_millis} ms)")
-                    }
                     TrackSource::Failed { reason } => format!("failed: {reason}"),
                 };
                 (track.engine_asset().to_owned(), state)

@@ -112,10 +112,11 @@ pub fn run(
             eprintln!("warning: {error}; staying on {}", play.locale());
         }
     }
-    // The audible endpoint: the five AMR effects byte-exact through ffplay's
-    // proven AMR-NB decoder, the menu music through the shared placeholder
-    // synthesizer (exact notes/timing, documented approximate timbre). A
-    // preparation failure degrades to counted-but-silent playback.
+    // The audible endpoint: every track is PCM this project decoded, played
+    // in-process through the sound card. The five effects come from the
+    // shared 3GPP AMR-NB decoder and the menu music from the shared
+    // synthesizer, which is the same code the browser host runs. A missing
+    // device or a preparation failure degrades to counted-but-silent.
     match stalker_desktop::audio::NativeAudioSink::new(&content) {
         Ok(sink) => play.set_audio_sink(Box::new(sink)),
         Err(error) => eprintln!("warning: audio is silent (counting only): {error}"),

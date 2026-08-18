@@ -847,8 +847,9 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   // the shared director. The menu edge started the menu music (rendered by
   // the shared placeholder synth), entering play latched the weapon-switch
   // midpoint cue, and every trusted fire key above started the pistol
-  // track. The five AMR effects stay honestly deferred (no AMR PCM decoder
-  // ships yet): counted and labeled, never silently faked. The keyboard
+  // track. All five AMR effects now decode in the browser through the
+  // port's own 3GPP decoder, so every track reports `ready` rather than the
+  // deferred label they carried while no AMR decoder shipped. The keyboard
   // gestures resumed the autoplay-gated context.
   const audio = await page.evaluate(() => {
     const game = (window as unknown as { __stalkerPlayGame?: { audio_stats_json(): string } }).__stalkerPlayGame;
@@ -862,7 +863,7 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   expect(audio.director.suppressed_plays).toBe(0);
   expect(audio.sink.tracks["menu-music"]).toBe("ready");
   for (const effect of ["rifle-fire", "weapon-reload", "weapon-switch", "pistol-fire", "footstep"]) {
-    expect(audio.sink.tracks[effect], effect).toMatch(/^deferred \(amr pcm/);
+    expect(audio.sink.tracks[effect], effect).toBe("ready");
   }
   expect(["running", "suspended"], "the context resumed or awaits a gesture").toContain(audio.sink.context);
   await expect(page.locator("[data-play-audio]")).toContainText("ctx");

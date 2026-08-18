@@ -1,11 +1,22 @@
 //! Headless native evidence for the desktop audio endpoint.
 //!
 //! Prepares the six recovered tracks from the real archive and drives the
-//! sink through start/stop/vibrate operations with SDL's dummy audio
-//! driver, proving the external-decoder path runs and drains without a
-//! device or a panic. What this cannot prove is audibility: no sound
-//! hardware exists here, so the windowed listening check stays a manual
-//! step on a desktop with speakers.
+//! sink through start/stop/vibrate operations. Since playback is in-process
+//! now, these tests can do more than watch operations drain: they render
+//! the audio callback's own output and assert on the samples, so "the track
+//! played" is checked rather than assumed.
+//!
+//! Vibration is checked the same way, at the other end: the requests the
+//! recovered gates let through must arrive at the platform endpoint with
+//! their duration intact and be accounted for as delivered or refused. The
+//! two halves fail independently, which is the point — a machine with no
+//! sound card must still rumble, and one whose login cannot open an event
+//! device must still play.
+//!
+//! What no test here can settle is whether it sounds *right* to a listener
+//! — the samples are pinned against the reference decoder in
+//! `stalker-audio`, but timbre judgement on the synthesized menu music
+//! stays a manual step on a desktop with speakers.
 
 use std::path::PathBuf;
 
@@ -24,8 +35,6 @@ fn the_native_sink_prepares_every_recovered_track_and_drains_without_a_device() 
     if !jar_path().exists() {
         return; // original archives are intentionally not distributed
     }
-    // Keep any spawned decoder off real audio hardware.
-    std::env::set_var("SDL_AUDIODRIVER", "dummy");
     let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
     let mut sink = NativeAudioSink::new(&content).expect("sink prepares");
 
@@ -92,8 +101,7 @@ fn the_native_sink_prepares_every_recovered_track_and_drains_without_a_device() 
     assert_eq!(stats.started.get("menu-music"), Some(&1));
     assert_eq!(stats.started.get("pistol-fire"), Some(&1));
     assert_eq!(stats.vibrations, 1);
-    // Dropping the sink kills any live decoder process and removes the
-    // extraction directory.
+    // Dropping the sink closes the output device.
     drop(sink);
 }
 
@@ -102,11 +110,11 @@ fn a_start_for_an_unprepared_track_degrades_to_silence_not_a_panic() {
     if !jar_path().exists() {
         return;
     }
-    std::env::set_var("SDL_AUDIODRIVER", "dummy");
     let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
     let mut sink = NativeAudioSink::new(&content).expect("sink prepares");
     // Simulate a start after preparation was lost: the op must drain
-    // silently (warn-once) rather than crash the host.
+    // silently (warn-once) rather than crash the host, and must still stop
+    // whatever was playing, since the recovered `play` stops first.
     sink.apply(&SinkOp::StopActive);
     sink.apply(&SinkOp::Start {
         track: TrackId::Footstep,
@@ -286,4 +294,144 @@ fn stand_in_the_bandit_room(play: &mut NativePlay) -> Option<usize> {
         }
     }
     None
+}
+
+/// The sink actually produces sound, not just counters.
+///
+/// The host this replaced spawned `ffplay` and reported success whether or
+/// not that process existed, so every gate stayed green on a machine where
+/// the game was silent. Nothing here can be satisfied by a sink that only
+/// counts: the assertions are on the samples the audio callback would hand
+/// the sound card.
+#[test]
+fn starting_a_track_puts_real_samples_through_the_callbacks_mixer() {
+    if !jar_path().exists() {
+        eprintln!("corpus absent; skipping the native audibility check");
+        return;
+    }
+    let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
+    let mut sink = NativeAudioSink::new(&content).expect("sink prepares");
+    let rate = sink.output_rate() as usize;
+
+    // Silence before anything starts.
+    assert_eq!(rms(&sink.render(rate / 10, 2)), 0.0);
+
+    // The rifle: an AMR track, so this is the shared 3GPP decoder's output
+    // arriving at the device.
+    sink.apply(&SinkOp::Start {
+        track: TrackId::RifleFire,
+        gain: 0.8,
+        repeat: false,
+    });
+    let loud = sink.render(rate / 10, 2);
+    assert!(
+        rms(&loud) > 0.01,
+        "the rifle track rendered at RMS {}, which is silence",
+        rms(&loud)
+    );
+
+    // The recovered ducked level is quieter by exactly its ratio. Rendering
+    // the same leading tenth of a second at both levels isolates the gain.
+    sink.apply(&SinkOp::Start {
+        track: TrackId::RifleFire,
+        gain: 0.5,
+        repeat: false,
+    });
+    let ducked = rms(&sink.render(rate / 10, 2));
+    let ratio = ducked / rms(&loud);
+    assert!(
+        (ratio - 0.625).abs() < 0.01,
+        "ducked/normal was {ratio}, expected 0.5/0.8"
+    );
+
+    // An explicit stop silences the channel immediately.
+    sink.apply(&SinkOp::StopActive);
+    assert_eq!(rms(&sink.render(rate / 10, 2)), 0.0);
+
+    // Starting a second track replaces the first: the recovered single
+    // channel, observed in the samples rather than assumed.
+    sink.apply(&SinkOp::Start {
+        track: TrackId::Footstep,
+        gain: 0.8,
+        repeat: false,
+    });
+    let footstep = sink.render(rate / 20, 1);
+    sink.apply(&SinkOp::Start {
+        track: TrackId::PistolFire,
+        gain: 0.8,
+        repeat: false,
+    });
+    let pistol = sink.render(rate / 20, 1);
+    assert!(rms(&footstep) > 0.0 && rms(&pistol) > 0.0);
+    assert_ne!(footstep, pistol, "the second start did not take over");
+
+    // A one-shot ends by itself. The pistol track is 380 ms; two seconds
+    // later the channel must be quiet without anyone having stopped it.
+    let _ = sink.render(rate * 2, 1);
+    assert_eq!(rms(&sink.render(rate / 10, 1)), 0.0, "the one-shot looped");
+}
+
+/// Every recovered track reaches the device at its recovered loudness.
+///
+/// The bands are measured through the shipped decoders at level 80, and they
+/// are two-sided on purpose: a track that goes silent and a track that
+/// doubles in level are both regressions, and only a two-sided band catches
+/// the second.
+///
+/// The spread across tracks is not a defect to fix. The reload and switch
+/// cues really are recorded some 26 dB below the rifle in the surviving
+/// blobs, and reproducing that faithfully is the point; a host that
+/// normalised them would be inventing content. The band is wide enough to
+/// absorb the resampling difference between a 44.1 kHz and a 48 kHz output
+/// device, since the rate here is whatever the machine offers.
+#[test]
+fn all_six_recovered_tracks_reach_the_device_at_their_recovered_loudness() {
+    if !jar_path().exists() {
+        eprintln!("corpus absent; skipping the per-track loudness check");
+        return;
+    }
+    let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
+    let mut sink = NativeAudioSink::new(&content).expect("sink prepares");
+    let rate = sink.output_rate() as usize;
+
+    // `(track, RMS, peak)` at gain 0.8, measured over the whole track.
+    let measured = [
+        (TrackId::MenuMusic, 0.121_058, 0.805_333),
+        (TrackId::RifleFire, 0.062_797, 0.749_286),
+        (TrackId::WeaponReload, 0.002_653, 0.035_555),
+        (TrackId::WeaponSwitch, 0.003_943, 0.049_590),
+        (TrackId::PistolFire, 0.035_007, 0.324_219),
+        (TrackId::Footstep, 0.006_081, 0.105_658),
+    ];
+    for (track, expected_rms, expected_peak) in measured {
+        sink.apply(&SinkOp::Start {
+            track,
+            gain: 0.8,
+            repeat: false,
+        });
+        let millis = sink.track_duration_millis(track).expect("prepared");
+        let frames = (rate * millis as usize) / 1000;
+        let rendered = sink.render(frames, 1);
+        let measured_rms = rms(&rendered);
+        let measured_peak = rendered.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
+        let name = track.engine_asset();
+        assert!(
+            (expected_rms * 0.8..=expected_rms * 1.2).contains(&measured_rms),
+            "{name} RMS {measured_rms:.6} left the band around {expected_rms:.6}"
+        );
+        assert!(
+            (expected_peak * 0.8..=expected_peak * 1.2).contains(&measured_peak),
+            "{name} peak {measured_peak:.6} left the band around {expected_peak:.6}"
+        );
+        // Nothing clips at the recovered level, on any track.
+        assert!(measured_peak <= 1.0, "{name} clips at level 80");
+        sink.apply(&SinkOp::StopActive);
+    }
+}
+
+fn rms(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt()
 }

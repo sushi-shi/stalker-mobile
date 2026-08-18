@@ -5,6 +5,7 @@ edition = "2021"
 description = "Native Linux/Windows desktop frontend for the shared Stalker level inspection path"
 
 [dependencies]
+cpal = { version = "0.18.2", default-features = false }
 glam = "0.30"
 image = { version = "0.25", default-features = false, features = ["bmp", "png"] }
 libc = "0.2"

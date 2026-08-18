@@ -1,91 +1,135 @@
 //! Audible native endpoint for the shared audio director.
 //!
 //! Policy (which track, when, at what gain) lives in
-//! `stalker_audio::director`; this module only executes [`SinkOp`]s. The
-//! dev shell provides no ALSA pkg-config for an in-process cpal/rodio
-//! output, so playback follows the pattern the transliteration runner
-//! established: one external `ffplay` process per start, killed by the next
-//! start or stop — exactly the recovered stop-before-start single channel.
+//! `stalker_audio::director`; this module only executes [`SinkOp`]s.
 //!
-//! Per track:
-//! - the five AMR effects are validated by the shared RFC 4867 parser and
-//!   extracted byte-exact; `ffplay` (the dev shell's ffmpeg lineage)
-//!   carries the proven AMR-NB ACELP decoder;
-//! - the MIDI menu track is rendered by the shared placeholder synthesizer
-//!   to a WAV once at load, so both hosts sound the same documented
-//!   approximation (exact notes and timing, placeholder timbre).
+//! # One decoder for both hosts
+//!
+//! Every track is PCM this project produced: the five AMR effects come from
+//! the shared 3GPP decoder in `stalker_audio::amr`, and the menu music from
+//! the shared synthesizer. The browser decodes the same bytes with the same
+//! code and hands the result to WebAudio; this host hands it to the sound
+//! card. Nothing is shelled out to, so there is no external program to be
+//! missing and no second decoder to disagree with the first — which is what
+//! the previous `ffplay` subprocess left open, since a machine without
+//! ffmpeg simply played nothing.
+//!
+//! Preparation resamples each track to the device's rate once, up front,
+//! through `stalker_audio::resample`. The audio callback then only reads,
+//! scales, and advances: no allocation, no decoding, no file I/O.
+//!
+//! # The recovered single channel
+//!
+//! `AudioManager.play` stops whatever was playing before it starts anything,
+//! so at most one track sounds at a time. That is enforced here by the shape
+//! of the shared state: there is one active buffer, and starting a track
+//! replaces it. The director decides *when*; this only obeys.
 //!
 //! Vibration goes to a real Linux evdev force-feedback device when the
 //! machine has one and this login may open it (see [`crate::haptics`]), and
 //! is otherwise a *counted, explained* refusal rather than silence. Either
 //! way the endpoint's own [`VibrationReport`] says what happened, beside the
-//! director's count of what the recovered gates let through.
+//! director's count of what the recovered gates let through. Playback and
+//! haptics fail independently: a machine with no sound card still vibrates,
+//! and a machine whose login cannot open an event device still plays.
 //!
-//! Any preparation or spawn failure degrades to counted-but-silent with a
-//! one-time warning; the director's stats stay honest either way.
+//! A missing or unopenable audio device degrades to counted-but-silent with
+//! a one-time warning, so the director's statistics stay honest on a machine
+//! with neither.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use stalker_audio::director::{AudioSink, SinkOp, VibrationReport};
 use stalker_audio::tracks::TrackId;
 use stalker_content::ContentDatabase;
 
-static NEXT_AUDIO_DIRECTORY: AtomicU64 = AtomicU64::new(0);
+/// The rate tracks are prepared at when no device could be opened.
+///
+/// Nothing plays in that case; the rate only has to be a legal divisor for
+/// the reported durations.
+const SILENT_RATE: u32 = 44_100;
 
 struct PreparedTrack {
-    file: PathBuf,
+    /// Samples at the output device's rate, shared with the audio callback.
+    samples: Arc<[f32]>,
     duration_millis: u32,
+}
+
+/// What the audio callback reads. Locked briefly; never allocated in.
+#[derive(Default)]
+struct Playback {
+    active: Option<Arc<[f32]>>,
+    position: usize,
+    gain: f32,
+    repeat: bool,
 }
 
 /// The desktop playback endpoint.
 pub struct NativeAudioSink {
-    directory: PathBuf,
     tracks: [Option<PreparedTrack>; 6],
-    active: Option<Child>,
+    playback: Arc<Mutex<Playback>>,
+    /// Held only to keep the device open; dropping it stops playback.
+    stream: Option<cpal::Stream>,
+    output_rate: u32,
     warned: BTreeSet<String>,
     /// The force-feedback endpoint, or the reason there is none.
     vibrator: crate::haptics::Vibrator,
     vibration: VibrationReport,
 }
 
-/// Minimal RIFF/WAVE wrapper for mono 16-bit PCM.
-fn wav_bytes(samples: &[f32], sample_rate: u32) -> Vec<u8> {
-    let data_len = (samples.len() * 2) as u32;
-    let mut bytes = Vec::with_capacity(44 + samples.len() * 2);
-    bytes.extend_from_slice(b"RIFF");
-    bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
-    bytes.extend_from_slice(b"WAVEfmt ");
-    bytes.extend_from_slice(&16u32.to_le_bytes());
-    bytes.extend_from_slice(&1u16.to_le_bytes()); // PCM
-    bytes.extend_from_slice(&1u16.to_le_bytes()); // mono
-    bytes.extend_from_slice(&sample_rate.to_le_bytes());
-    bytes.extend_from_slice(&(sample_rate * 2).to_le_bytes());
-    bytes.extend_from_slice(&2u16.to_le_bytes());
-    bytes.extend_from_slice(&16u16.to_le_bytes());
-    bytes.extend_from_slice(b"data");
-    bytes.extend_from_slice(&data_len.to_le_bytes());
-    for &sample in samples {
-        let value = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;
-        bytes.extend_from_slice(&value.to_le_bytes());
+/// Fills one output buffer from the active track.
+///
+/// Mono content is written to every channel. Running past the end clears the
+/// active track, which is how a one-shot effect stops itself without the
+/// host having to poll for it.
+fn fill(playback: &Arc<Mutex<Playback>>, output: &mut [f32], channels: usize) {
+    let Ok(mut state) = playback.lock() else {
+        output.fill(0.0);
+        return;
+    };
+    let Playback {
+        active,
+        position,
+        gain,
+        repeat,
+    } = &mut *state;
+    for frame in output.chunks_mut(channels.max(1)) {
+        let mut value = 0.0f32;
+        if let Some(samples) = active.as_ref() {
+            if *position < samples.len() {
+                value = samples[*position] * *gain;
+                *position += 1;
+                if *position >= samples.len() {
+                    if *repeat {
+                        *position = 0;
+                    } else {
+                        *active = None;
+                    }
+                }
+            }
+        }
+        frame.fill(value);
     }
-    bytes
 }
 
 impl NativeAudioSink {
     /// Prepares the six recovered tracks from an imported archive.
+    ///
     /// Preparation failures are per-track warnings, not errors: the game
-    /// keeps running with the remaining tracks (or none).
+    /// keeps running with the remaining tracks (or none). A missing audio
+    /// device is likewise a warning, so headless runs still exercise this
+    /// path.
     pub fn new(content: &ContentDatabase) -> Result<Self, String> {
-        let serial = NEXT_AUDIO_DIRECTORY.fetch_add(1, Ordering::Relaxed);
-        let directory = std::env::temp_dir().join(format!(
-            "stalker-play-audio-{}-{serial}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&directory)
-            .map_err(|error| format!("{}: {error}", directory.display()))?;
+        let playback = Arc::new(Mutex::new(Playback::default()));
+        let (stream, output_rate) = match open_output(&playback) {
+            Ok((stream, rate)) => (Some(stream), rate),
+            Err(error) => {
+                eprintln!("warning: no audio output ({error}); tracks are counted but silent");
+                (None, SILENT_RATE)
+            }
+        };
         let vibrator = crate::haptics::Vibrator::open();
         let vibration = VibrationReport {
             endpoint: vibrator.endpoint().to_owned(),
@@ -94,9 +138,10 @@ impl NativeAudioSink {
         };
         eprintln!("{}", vibration.summary());
         let mut sink = Self {
-            directory,
             tracks: Default::default(),
-            active: None,
+            playback,
+            stream,
+            output_rate,
             warned: BTreeSet::new(),
             vibrator,
             vibration,
@@ -120,28 +165,22 @@ impl NativeAudioSink {
             .asset(name)
             .ok_or_else(|| format!("archive asset {name} is absent"))?
             .bytes();
-        if track.is_midi() {
+        let (samples, source_rate, duration_millis) = if track.is_midi() {
             let song = stalker_audio::midi::parse(bytes).map_err(|error| error.to_string())?;
             let rendered = stalker_audio::synth::render(&song);
-            let file = self.directory.join(format!("{}.wav", track.index()));
-            std::fs::write(
-                &file,
-                wav_bytes(&rendered, stalker_audio::synth::SAMPLE_RATE),
-            )
-            .map_err(|error| format!("{}: {error}", file.display()))?;
-            Ok(PreparedTrack {
-                file,
-                duration_millis: (song.duration_us / 1_000) as u32,
-            })
+            let duration = (song.duration_us / 1_000) as u32;
+            (rendered, stalker_audio::synth::SAMPLE_RATE, duration)
         } else {
             let parsed = stalker_audio::amr::parse(bytes).map_err(|error| error.to_string())?;
-            let file = self.directory.join(name);
-            std::fs::write(&file, bytes).map_err(|error| format!("{}: {error}", file.display()))?;
-            Ok(PreparedTrack {
-                file,
-                duration_millis: parsed.duration_millis(),
-            })
-        }
+            let duration = parsed.duration_millis();
+            let decoded = parsed.decode_f32().map_err(|error| error.to_string())?;
+            (decoded, stalker_audio::amr::SAMPLE_RATE, duration)
+        };
+        let resampled = stalker_audio::resample::to_rate(&samples, source_rate, self.output_rate);
+        Ok(PreparedTrack {
+            samples: resampled.into(),
+            duration_millis,
+        })
     }
 
     /// What this endpoint did with the vibration requests it was handed.
@@ -156,6 +195,31 @@ impl NativeAudioSink {
             .map(|prepared| prepared.duration_millis)
     }
 
+    /// The rate tracks were prepared at: the device's, or [`SILENT_RATE`].
+    pub fn output_rate(&self) -> u32 {
+        self.output_rate
+    }
+
+    /// Whether a real output device is open.
+    pub fn is_audible(&self) -> bool {
+        self.stream.is_some()
+    }
+
+    /// Renders `frames` of interleaved output through the audio callback's
+    /// own mixer.
+    ///
+    /// This is not a test double: it calls the same [`fill`] the device
+    /// callback calls, against the same shared state, so a headless test
+    /// hears exactly what a sound card would. Without it nothing could
+    /// distinguish "the sink played the shot" from "the sink counted the
+    /// shot and stayed silent", which is the defect this host used to have.
+    pub fn render(&self, frames: usize, channels: usize) -> Vec<f32> {
+        let channels = channels.max(1);
+        let mut output = vec![0.0f32; frames * channels];
+        fill(&self.playback, &mut output, channels);
+        output
+    }
+
     fn warn_once(&mut self, key: String) {
         if self.warned.insert(key.clone()) {
             eprintln!("warning: {key}");
@@ -163,43 +227,93 @@ impl NativeAudioSink {
     }
 
     fn stop_active(&mut self) {
-        if let Some(mut child) = self.active.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Ok(mut state) = self.playback.lock() {
+            state.active = None;
+            state.position = 0;
         }
     }
 
     fn start(&mut self, track: TrackId, gain: f32, repeat: bool) {
-        self.stop_active();
         let Some(prepared) = &self.tracks[track.index()] else {
+            self.stop_active();
             self.warn_once(format!(
                 "audio track {} was not prepared; playing silently",
                 track.engine_asset()
             ));
             return;
         };
-        let volume = (gain.clamp(0.0, 1.0) * 100.0).round() as i32;
-        match Command::new("ffplay")
-            .args([
-                "-nodisp",
-                "-autoexit",
-                "-loglevel",
-                "quiet",
-                "-volume",
-                &volume.to_string(),
-            ])
-            // ffplay's `-loop 0` is its forever loop.
-            .args(if repeat { &["-loop", "0"][..] } else { &[][..] })
-            .arg(&prepared.file)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
-            Ok(child) => self.active = Some(child),
-            Err(error) => self.warn_once(format!("ffplay unavailable, audio is silent: {error}")),
+        let samples = Arc::clone(&prepared.samples);
+        let gain = gain.clamp(0.0, 1.0);
+        if let Ok(mut state) = self.playback.lock() {
+            // Replacing the buffer *is* the recovered stop-before-start: the
+            // previous track cannot keep sounding once this returns.
+            state.active = Some(samples);
+            state.position = 0;
+            state.gain = gain;
+            state.repeat = repeat;
         }
     }
+}
+
+/// Opens the default output device and starts its stream.
+fn open_output(playback: &Arc<Mutex<Playback>>) -> Result<(cpal::Stream, u32), String> {
+    let host = cpal::default_host();
+    let device = host
+        .default_output_device()
+        .ok_or_else(|| "no default output device".to_string())?;
+    let config = device
+        .default_output_config()
+        .map_err(|error| error.to_string())?;
+    let rate = config.sample_rate();
+    let channels = config.channels() as usize;
+    let format = config.sample_format();
+    let stream_config: cpal::StreamConfig = config.into();
+
+    let error_callback = |error| eprintln!("warning: audio stream error: {error}");
+    let shared = Arc::clone(playback);
+    let stream = match format {
+        cpal::SampleFormat::F32 => device.build_output_stream(
+            stream_config,
+            move |output: &mut [f32], _| fill(&shared, output, channels),
+            error_callback,
+            None,
+        ),
+        cpal::SampleFormat::I16 => {
+            let mut scratch = Vec::new();
+            device.build_output_stream(
+                stream_config,
+                move |output: &mut [i16], _| {
+                    scratch.resize(output.len(), 0.0);
+                    fill(&shared, &mut scratch, channels);
+                    for (slot, &value) in output.iter_mut().zip(scratch.iter()) {
+                        *slot = (value.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;
+                    }
+                },
+                error_callback,
+                None,
+            )
+        }
+        cpal::SampleFormat::U16 => {
+            let mut scratch = Vec::new();
+            device.build_output_stream(
+                stream_config,
+                move |output: &mut [u16], _| {
+                    scratch.resize(output.len(), 0.0);
+                    fill(&shared, &mut scratch, channels);
+                    for (slot, &value) in output.iter_mut().zip(scratch.iter()) {
+                        let scaled = (value.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i32;
+                        *slot = (scaled + 32768) as u16;
+                    }
+                },
+                error_callback,
+                None,
+            )
+        }
+        other => return Err(format!("unsupported sample format {other}")),
+    }
+    .map_err(|error| error.to_string())?;
+    stream.play().map_err(|error| error.to_string())?;
+    Ok((stream, rate))
 }
 
 impl AudioSink for NativeAudioSink {
@@ -237,6 +351,8 @@ impl AudioSink for NativeAudioSink {
 impl Drop for NativeAudioSink {
     fn drop(&mut self) {
         self.stop_active();
-        let _ = std::fs::remove_dir_all(&self.directory);
+        // Dropping the stream closes the device; do it before the buffers
+        // it reads from go away.
+        self.stream = None;
     }
 }
