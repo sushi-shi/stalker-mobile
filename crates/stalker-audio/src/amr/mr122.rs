@@ -197,8 +197,11 @@ impl Mr122Decoder {
             let mut code = decode_10i40_35bits(&parameters[cursor..cursor + 10]);
             cursor += 10;
 
-            // Pitch sharpening: 2 * gain_pit, saturated.
-            let pit_sharp = saturate_double(gain_pit);
+            // Pitch sharpening at twice the pitch gain, saturated. The
+            // reference open-codes this shift here and calls `shl` for the
+            // same value a few lines below; the two are identical for every
+            // 16-bit input, so it is spelled once.
+            let pit_sharp = shl(gain_pit, 1);
             let lag = t0 as usize;
             for i in lag..L_SUBFR {
                 let temp = mult(code[i - lag], pit_sharp);
@@ -581,20 +584,6 @@ fn double_product(var1: i16, var2: i16) -> Option<i32> {
         Some(product << 1)
     } else {
         None
-    }
-}
-
-/// `2 * value` saturated into 16 bits, as the reference open-codes it.
-fn saturate_double(value: i16) -> i16 {
-    let doubled = i32::from(value) << 1;
-    if doubled != i32::from(doubled as i16) {
-        if value > 0 {
-            i16::MAX
-        } else {
-            i16::MIN
-        }
-    } else {
-        doubled as i16
     }
 }
 
