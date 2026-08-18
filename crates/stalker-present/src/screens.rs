@@ -119,6 +119,13 @@ impl MainMenuChrome {
         }
     }
 
+    fn returning(with_load: bool, selected: usize) -> Self {
+        let mut menu = Self::new(with_load);
+        menu.selected = selected.clamp(1, menu.items().len() - 1);
+        menu.previous_selected = menu.selected;
+        menu
+    }
+
     fn items(&self) -> &'static [usize] {
         if self.with_load {
             &MAIN_MENU_WITH_LOAD
@@ -593,43 +600,42 @@ impl ListChrome {
     }
 }
 
-/// `SettingsScreen`: the recovered two-row sound/vibration list over the
-/// framed base. Rows are `settingsItemTextIds` [42, 43]; the value glyph is
-/// text 61 (on) / 62 (off) stamped right-aligned with font 1; the toggle is
-/// FIRE or the right soft key, applied to the audio gates immediately; the
-/// left soft key persists the record (the recovered SAVE_SETTINGS route) and
-/// returns to the menu through `MainMenuWithMusic`.
+/// `SettingsScreen`: the settings list over the framed base. The recovered
+/// sound/vibration behavior is joined by the modern language selector; all
+/// three rows are described by [`SETTINGS_ROWS`] and all three localized
+/// labels come from one `Language.settings` record.
 #[derive(Debug, Clone)]
 pub struct SettingsChrome {
     pub selected: usize,
     entered_at: i64,
+    return_menu_selected: usize,
 }
 
-/// `SettingsScreen.settingValues` row labels: text slots 42 and 43.
-const SETTINGS_ITEMS: [usize; 2] = [42, 43];
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettingsRowKind {
+    Toggle {
+        setting: usize,
+        recovered_label_slot: usize,
+    },
+    Language,
+}
 
-/// The language row's label.
+/// The settings rows' single order and behavior definition.
 ///
-/// A deliberate divergence, and the one screen addition the modern game
-/// makes: the recovered settings screen has two rows because a build was one
-/// language, its text baked into that build's own font atlas as glyph
-/// indices. The play bundle carries a pack for every language a face is cut
-/// for, so the choice a player would look for in settings exists again.
-///
-/// The label and the values are ASCII on purpose. The row is painted in
-/// whichever atlas is currently loaded and the code pages agree on nothing but
-/// the basic Latin letters and digits, so an endonym would be undrawable in
-/// most languages and a translated label would need a text slot the original
-/// never had.
-///
-/// They are *lowercase* on purpose too, and that is a size decision rather
-/// than a spelling one. Every recovered atlas draws its lowercase run as small
-/// capitals — the same cells the digits `0` and `5` are drawn from — and every
-/// recovered settings row is spelled in it: slot 42 is `звуки`, `sounds`,
-/// `zvuk`, and the values are `вкл.`, `on`, `zap.`. Reaching for the
-/// full-height capital cells instead is what made this row stand a head taller
-/// than the two above it.
-pub const LANGUAGE_ROW_LABEL: &str = "language";
+/// Slots 42/43 are retained only as a fallback for opening an unlabelled raw
+/// research pack. Production packs always carry `Language.settings`, so every
+/// label follows the same authored and rendered path.
+const SETTINGS_ROWS: [SettingsRowKind; 3] = [
+    SettingsRowKind::Toggle {
+        setting: 0,
+        recovered_label_slot: 42,
+    },
+    SettingsRowKind::Toggle {
+        setting: 1,
+        recovered_label_slot: 43,
+    },
+    SettingsRowKind::Language,
+];
 
 /// Where the language row sits when there is one.
 ///
@@ -637,13 +643,22 @@ pub const LANGUAGE_ROW_LABEL: &str = "language";
 /// content offers more than one language to cycle between, which is a fact
 /// about the tree rather than about this file. See
 /// [`PlayChrome::language_row`].
-pub const LANGUAGE_ROW_INDEX: usize = SETTINGS_ITEMS.len();
+pub const LANGUAGE_ROW_INDEX: usize = SETTINGS_ROWS.len() - 1;
+
+fn visible_settings_rows(language_row: bool) -> usize {
+    SETTINGS_ROWS.len() - usize::from(!language_row)
+}
 
 impl SettingsChrome {
     pub fn open(wall_now: i64) -> Self {
+        Self::open_from_menu(wall_now, 1)
+    }
+
+    fn open_from_menu(wall_now: i64, return_menu_selected: usize) -> Self {
         Self {
             selected: 0,
             entered_at: wall_now,
+            return_menu_selected,
         }
     }
 
@@ -698,53 +713,71 @@ impl SettingsChrome {
         );
         let list_text_x = composite_part_x(pack, composite_id::LIST_FRAME, 0);
         surface.set_clip(CONTENT_X, CONTENT_Y, CONTENT_WIDTH, CONTENT_HEIGHT);
-        for (index, &item) in SETTINGS_ITEMS.iter().enumerate() {
+        for (index, row) in SETTINGS_ROWS
+            .iter()
+            .copied()
+            .take(visible_settings_rows(language_row))
+            .enumerate()
+        {
             let row_y = CONTENT_Y + (LIST_ROW_HEIGHT * index as i32) + 3;
-            draw_text(
-                surface,
-                &pack.data.text,
-                font0,
-                item,
-                list_text_x + 2,
-                row_y,
-                0,
-            );
-            // `SettingsScreen.renderItemRow`: the on/off glyph at the
-            // content's right edge, font 1, anchor 2.
-            let value = values.get(index).copied().unwrap_or(0);
-            if value != -1 {
+            let language = pack.language();
+            let label = language.map(|language| match row {
+                SettingsRowKind::Toggle { setting: 0, .. } => language.settings.sound.as_str(),
+                SettingsRowKind::Toggle { setting: 1, .. } => language.settings.vibration.as_str(),
+                SettingsRowKind::Language => language.settings.language.as_str(),
+                SettingsRowKind::Toggle { .. } => unreachable!("settings table owns its indices"),
+            });
+            if let Some(label) = label {
+                if let Ok(glyphs) = pack.encode(label) {
+                    draw_glyph_run(surface, font0, &glyphs, list_text_x + 2, row_y, 0);
+                }
+            } else if let SettingsRowKind::Toggle {
+                recovered_label_slot,
+                ..
+            } = row
+            {
                 draw_text(
                     surface,
                     &pack.data.text,
-                    pack.font(1),
-                    if value == 0 { 62 } else { 61 },
-                    CONTENT_X + CONTENT_WIDTH,
+                    font0,
+                    recovered_label_slot,
+                    list_text_x + 2,
                     row_y,
-                    2,
+                    0,
                 );
             }
-        }
-        // The language row, drawn the same way but from encoded glyphs: it
-        // has no recovered text slot because the original had no such row,
-        // and it is drawn only when the content has more than one language to
-        // move between. A tree with one language is what the original was.
-        if language_row {
-            let language_y = CONTENT_Y + (LIST_ROW_HEIGHT * LANGUAGE_ROW_INDEX as i32) + 3;
-            if let Ok(label) = pack.encode(LANGUAGE_ROW_LABEL) {
-                draw_glyph_run(surface, font0, &label, list_text_x + 2, language_y, 0);
-            }
-            if let Ok(code) = pack
-                .language()
-                .map_or(Err('?'), |language| pack.encode(&language.code))
-            {
-                draw_glyph_run(
-                    surface,
-                    pack.font(1),
-                    &code,
-                    CONTENT_X + CONTENT_WIDTH,
-                    language_y,
-                    2,
-                );
+
+            match row {
+                // `SettingsScreen.renderItemRow`: the on/off glyph at the
+                // content's right edge, font 1, anchor 2.
+                SettingsRowKind::Toggle { setting, .. } => {
+                    let value = values.get(setting).copied().unwrap_or(0);
+                    if value != -1 {
+                        draw_text(
+                            surface,
+                            &pack.data.text,
+                            pack.font(1),
+                            if value == 0 { 62 } else { 61 },
+                            CONTENT_X + CONTENT_WIDTH,
+                            row_y,
+                            2,
+                        );
+                    }
+                }
+                SettingsRowKind::Language => {
+                    if let Some(code) =
+                        language.and_then(|language| pack.encode(&language.code).ok())
+                    {
+                        draw_glyph_run(
+                            surface,
+                            pack.font(1),
+                            &code,
+                            CONTENT_X + CONTENT_WIDTH,
+                            row_y,
+                            2,
+                        );
+                    }
+                }
             }
         }
         // `renderSelectionCursor`: sprite frames 131..=137 on a 100 ms clock.
@@ -1244,7 +1277,7 @@ impl PlayChrome {
     /// exist, and this is the flow's derived view of it.
     pub fn set_languages(&mut self, tags: Vec<String>) {
         self.languages = tags;
-        let last = SETTINGS_ITEMS.len() + usize::from(self.languages.len() > 1) - 1;
+        let last = visible_settings_rows(self.languages.len() > 1) - 1;
         if let ChromeScreen::Settings(settings) = &mut self.screen {
             settings.selected = settings.selected.min(last);
         }
@@ -1261,7 +1294,7 @@ impl PlayChrome {
 
     /// How many rows the settings cursor walks.
     pub fn settings_row_count(&self) -> usize {
-        SETTINGS_ITEMS.len() + usize::from(self.language_row().is_some())
+        visible_settings_rows(self.language_row().is_some())
     }
 
     /// The language the row moves to after the current one, wrapping round.
@@ -1485,7 +1518,10 @@ impl PlayChrome {
                         vec![ChromeAction::RestoreSave]
                     }
                     MenuEntryAction::Settings => {
-                        self.show_screen(ChromeScreen::Settings(SettingsChrome::open(wall_now)));
+                        let selected = menu.selected;
+                        self.show_screen(ChromeScreen::Settings(SettingsChrome::open_from_menu(
+                            wall_now, selected,
+                        )));
                         Vec::new()
                     }
                     MenuEntryAction::Help => {
@@ -1610,12 +1646,12 @@ impl PlayChrome {
             },
             ChromeScreen::Settings(settings) => match input {
                 ChromeInput::Up => {
-                    let rows = SETTINGS_ITEMS.len() + usize::from(self.languages.len() > 1);
+                    let rows = visible_settings_rows(self.languages.len() > 1);
                     settings.selected = (settings.selected + rows - 1) % rows;
                     Vec::new()
                 }
                 ChromeInput::Down => {
-                    let rows = SETTINGS_ITEMS.len() + usize::from(self.languages.len() > 1);
+                    let rows = visible_settings_rows(self.languages.len() > 1);
                     settings.selected = (settings.selected + 1) % rows;
                     Vec::new()
                 }
@@ -1625,25 +1661,32 @@ impl PlayChrome {
                 // reloads the text table and font faces under it.
                 ChromeInput::Fire | ChromeInput::SoftRight => {
                     let row = settings.selected;
-                    if row == LANGUAGE_ROW_INDEX && self.languages.len() > 1 {
-                        let Some(next) = self.next_locale().map(str::to_owned) else {
-                            return Vec::new();
-                        };
-                        self.locale = next.clone();
-                        vec![ChromeAction::SelectLocale { tag: next }]
-                    } else {
-                        self.settings[row] = if self.settings[row] == 0 { 1 } else { 0 };
-                        vec![ChromeAction::ApplySettings {
-                            sound: self.settings[0] == 1,
-                            vibration: self.settings[1] == 1,
-                        }]
+                    match SETTINGS_ROWS.get(row).copied() {
+                        Some(SettingsRowKind::Language) if self.languages.len() > 1 => {
+                            let Some(next) = self.next_locale().map(str::to_owned) else {
+                                return Vec::new();
+                            };
+                            self.locale = next.clone();
+                            vec![ChromeAction::SelectLocale { tag: next }]
+                        }
+                        Some(SettingsRowKind::Toggle { setting, .. }) => {
+                            self.settings[setting] =
+                                if self.settings[setting] == 0 { 1 } else { 0 };
+                            vec![ChromeAction::ApplySettings {
+                                sound: self.settings[0] == 1,
+                                vibration: self.settings[1] == 1,
+                            }]
+                        }
+                        _ => Vec::new(),
                     }
                 }
                 // The left soft key: the recovered SAVE_SETTINGS route back
                 // to the menu (which replays the music — MainMenuWithMusic).
                 ChromeInput::SoftLeft => {
-                    self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new(
+                    let selected = settings.return_menu_selected;
+                    self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::returning(
                         self.save_available,
+                        selected,
                     )));
                     vec![ChromeAction::PersistSettings {
                         sound: self.settings[0] == 1,
@@ -2094,7 +2137,14 @@ mod tests {
                 locale: String::new()
             }]
         );
-        assert!(matches!(flow.screen, ChromeScreen::MainMenu(_)));
+        let ChromeScreen::MainMenu(menu) = &flow.screen else {
+            panic!("settings did not return to the menu");
+        };
+        assert_eq!(
+            menu.selected_action(),
+            MenuEntryAction::Settings,
+            "leaving settings returns to the menu row that opened it"
+        );
         assert_eq!(flow.settings, [0, 0]);
     }
 

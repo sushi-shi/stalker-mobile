@@ -9,6 +9,11 @@ order = 10
 baseline = true
 pack = "d"
 
+[settings]
+sound = "звуки"
+vibration = "вибра"
+language = "язык"
+
 [text]
 source = "recovered"
 archive = "nokia-n70_ru.jar"

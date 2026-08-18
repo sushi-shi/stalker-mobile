@@ -157,8 +157,16 @@ fn the_tree_leaves_the_original_program_behind() {
         expected.push(language.pack.clone());
         expected.push(language.manifest_member());
     }
-    for (name, _) in authored.pages().iter() {
+    for name in &built.manifest.pages {
         expected.push(CodePages::member(name));
+    }
+    for language in &built.manifest.languages {
+        assert!(
+            built.manifest.pages.contains(&language.page),
+            "{} names an unshipped reading table {}",
+            language.tag,
+            language.page
+        );
     }
     for name in built.members.keys() {
         assert!(
@@ -389,8 +397,11 @@ fn a_language_added_to_the_tree_reaches_the_player() {
     std::fs::write(
         root.join("zz").join("language.toml"),
         format!(
-            "code = \"zz\"\norder = 99\n\n[text]\nsource = \"recovered\"\narchive = \
+            "code = \"zz\"\norder = 99\n\n[settings]\nsound = {:?}\nvibration = {:?}\nlanguage = {:?}\n\n[text]\nsource = \"recovered\"\narchive = \
              \"{}\"\n\n[font]\narchive = \"{}\"\npage = \"{}\"\n",
+            donor.settings.sound,
+            donor.settings.vibration,
+            donor.settings.language,
             donor.text_archive().expect("a recovered build"),
             donor.font.archive,
             donor.font.page_name,

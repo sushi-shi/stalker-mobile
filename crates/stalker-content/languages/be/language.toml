@@ -5,6 +5,11 @@
 code = "be"
 order = 40
 
+[settings]
+sound = "гукі"
+vibration = "вібра"
+language = "мова"
+
 [text]
 source = "translated"
 catalog = "be.ftl"

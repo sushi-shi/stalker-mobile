@@ -244,8 +244,8 @@ impl ChromePack {
     }
 
     /// Encodes `text` into glyph indices through the active language's code
-    /// page, for the few labels the modern game draws that the recovered text
-    /// table has no slot for.
+    /// page, for runtime-authored text such as the unified settings labels and
+    /// the language code.
     ///
     /// It refuses rather than approximating: a caller that hands it a
     /// character the loaded atlas cannot draw gets that character back, not a

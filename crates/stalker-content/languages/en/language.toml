@@ -5,6 +5,11 @@ code = "en"
 order = 20
 default = true
 
+[settings]
+sound = "sounds"
+vibration = "vibra"
+language = "language"
+
 [text]
 source = "recovered"
 archive = "nokia-6630_en.jar"

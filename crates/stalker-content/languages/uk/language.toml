@@ -4,6 +4,11 @@
 code = "uk"
 order = 60
 
+[settings]
+sound = "звуки"
+vibration = "вібро"
+language = "мова"
+
 [text]
 source = "translated"
 catalog = "uk.ftl"

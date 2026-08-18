@@ -4,6 +4,18 @@ Last updated: 2026-08-18
 
 ## Completed
 
+- Unified and localized the three Settings rows, preserved the menu cursor on
+  return, and refined Polish lowercase `ł` (2026-08-18). Every language now
+  owns one `[settings]` record containing Sound, Vibra, and Language; one row
+  table drives their order, rendering, navigation, and actions, so Language
+  no longer follows a hard-coded English-only path. Generated faces ship the
+  reading table of the finished face rather than reusing their donor's page,
+  which lets runtime-authored labels use the same added Cyrillic and accented
+  glyphs as translated legacy text. Leaving Settings transfers the menu row
+  that opened it into the reconstructed main menu instead of resetting to New
+  Game. The lowercase Polish `ł` stroke still rises to the right, but its right
+  endpoint is one pixel lower (row 4 instead of row 3).
+
 - Kept exchange-screen cursors on the selected item after a transaction
   (2026-08-18). The recovered `ItemCarousel.activate` relatch remains
   available as policy and in the live gameplay oracle, where it resets both

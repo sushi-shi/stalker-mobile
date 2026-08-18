@@ -231,6 +231,10 @@ pub fn language_characters(
     donors: &FontDonors,
 ) -> Result<BTreeSet<char>, FontPackError> {
     let mut characters = BTreeSet::new();
+    // The settings labels are one authored set. Two duplicate recovered text
+    // slots, while the modern language label has no slot; including all three
+    // here keeps the screen independent of that historical distinction.
+    characters.extend(language.settings.iter().flat_map(str::chars));
     let mut found = false;
     if let Some(archive) = language.text_archive() {
         let pack = donors.pack(archive)?;
@@ -266,6 +270,15 @@ pub struct GeneratedFontPack {
     pub pack: DataPack,
     /// The encoded pack, ready to be written into the tree.
     pub bytes: Vec<u8>,
+}
+
+/// A generated pack's runtime language record, with the finished face's own
+/// reading table replacing the donor table used while cutting it.
+pub fn with_generated_font_page(language: &Language, font: &GeneratedFont) -> Language {
+    let mut shipped = language.clone();
+    shipped.font.page_name = format!("generated-{}", language.tag);
+    shipped.font.page = font.code_page();
+    shipped
 }
 
 /// Cuts the face for one language and wraps it in a `d` pack.

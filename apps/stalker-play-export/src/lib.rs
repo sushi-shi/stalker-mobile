@@ -146,6 +146,7 @@ pub struct ManifestMember {
 #[derive(serde::Serialize)]
 pub struct ManifestLanguage {
     pub tag: String,
+    pub settings: stalker_content::SettingsLabels,
     pub code: String,
     pub order: i64,
     pub default: bool,
@@ -262,6 +263,7 @@ pub fn build_tree_from(originals: &Path, authored: &AuthoredLanguages) -> Result
 
     let mut manifest_languages = Vec::new();
     for language in languages.iter() {
+        let mut shipped_language = language.clone();
         let (pack, glyphs, new_artwork) = if language.is_generated() {
             let catalog = authored.catalog(&language.tag)?.ok_or_else(|| {
                 format!("{}: a translated language needs a catalog", language.tag)
@@ -272,6 +274,11 @@ pub fn build_tree_from(originals: &Path, authored: &AuthoredLanguages) -> Result
                 &donors,
                 authored.pages(),
             )?;
+            shipped_language = stalker_content::with_generated_font_page(language, &generated.font);
+            members.insert(
+                CodePages::member(&shipped_language.font.page_name),
+                shipped_language.font.page.write().into_bytes(),
+            );
             (
                 generated.bytes,
                 Some(generated.font.glyph_count()),
@@ -289,30 +296,31 @@ pub fn build_tree_from(originals: &Path, authored: &AuthoredLanguages) -> Result
             (pack, None, None)
         };
         manifest_languages.push(ManifestLanguage {
-            tag: language.tag.clone(),
-            code: language.code.clone(),
-            order: language.order,
-            default: language.default,
-            baseline: language.baseline,
-            pack: language.pack.clone(),
-            page: language.font.page_name.clone(),
-            text: if language.is_recovered() {
+            tag: shipped_language.tag.clone(),
+            settings: shipped_language.settings.clone(),
+            code: shipped_language.code.clone(),
+            order: shipped_language.order,
+            default: shipped_language.default,
+            baseline: shipped_language.baseline,
+            pack: shipped_language.pack.clone(),
+            page: shipped_language.font.page_name.clone(),
+            text: if shipped_language.is_recovered() {
                 "recovered".to_owned()
             } else {
                 "translated".to_owned()
             },
-            source_archive: language.source_archive().to_owned(),
-            reviewed: language.reviewed(),
-            generated: language.is_generated(),
+            source_archive: shipped_language.source_archive().to_owned(),
+            reviewed: shipped_language.reviewed(),
+            generated: shipped_language.is_generated(),
             bytes: pack.len(),
             sha256: digest(&pack),
             glyphs,
             new_artwork,
         });
-        members.insert(language.pack.clone(), pack);
+        members.insert(shipped_language.pack.clone(), pack);
         members.insert(
-            language.manifest_member(),
-            stalker_content::shipped_manifest(language).into_bytes(),
+            shipped_language.manifest_member(),
+            stalker_content::shipped_manifest(&shipped_language).into_bytes(),
         );
     }
 
@@ -366,10 +374,10 @@ pub fn build_tree_from(originals: &Path, authored: &AuthoredLanguages) -> Result
                 .to_owned(),
             members: manifest_members,
             languages: manifest_languages,
-            pages: authored
-                .pages()
-                .iter()
-                .map(|(name, _)| name.to_owned())
+            pages: members
+                .keys()
+                .filter_map(|member| stalker_content::page_member_name(member))
+                .map(str::to_owned)
                 .collect(),
         },
         members,

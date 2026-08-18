@@ -3,6 +3,11 @@
 code = "cz"
 order = 30
 
+[settings]
+sound = "zvuk"
+vibration = "vibrace"
+language = "jazyk"
+
 [text]
 source = "recovered"
 archive = "nokia-n70_cz.jar"

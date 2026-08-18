@@ -16,7 +16,9 @@ use stalker_content::{ContentDatabase, LevelId};
 use stalker_engine::{GameConfig, GameEvent, GameSession};
 use stalker_present::hud::{render_hud, ChromeFrame, HudState};
 use stalker_present::pack::ChromePack;
-use stalker_present::screens::{ChromeInput, ChromeScreen, MainMenuChrome, PlayChrome};
+use stalker_present::screens::{
+    ChromeInput, ChromeScreen, MainMenuChrome, MenuEntryAction, PlayChrome,
+};
 use stalker_present::sprites::{composite_height, composite_id, composite_part_bounds};
 use stalker_present::surface::Surface;
 use stalker_present::{FAITHFUL_LOGICAL_HEIGHT, FAITHFUL_LOGICAL_WIDTH};
@@ -542,10 +544,18 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
             locale: chosen_locale
         }]
     );
-    assert!(matches!(chrome.screen, ChromeScreen::MainMenu(_)));
+    let ChromeScreen::MainMenu(menu) = &chrome.screen else {
+        panic!("settings did not return to the menu");
+    };
+    assert_eq!(
+        menu.selected_action(),
+        MenuEntryAction::Settings,
+        "the returning menu keeps the row that opened settings"
+    );
 
-    // Fire on "New game" enters the narrative, whose frame draws the
-    // CONTENT_FRAME composite and the wrapped intro text.
+    // Move back to "New game" and fire to enter the narrative, whose frame
+    // draws the CONTENT_FRAME composite and the wrapped intro text.
+    chrome.handle_input(ChromeInput::Left, None, None, &mut dialogue, 10_000);
     let actions = chrome.handle_input(ChromeInput::Fire, None, None, &mut dialogue, 10_000);
     assert_eq!(
         actions,

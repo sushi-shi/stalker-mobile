@@ -22,11 +22,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use stalker_content::{AuthoredLanguages, CodePages, FontDonors, Language};
+use stalker_content::{AuthoredLanguages, CodePages, FontDonors, Language, LanguageSet};
 use stalker_present::pack::ChromePack;
 use stalker_present::screens::{
     ChromeAction, ChromeInput, ChromeScreen, MainMenuChrome, PlayChrome, LANGUAGE_ROW_INDEX,
-    LANGUAGE_ROW_LABEL,
 };
 use stalker_present::surface::Surface;
 use stalker_present::{FAITHFUL_LOGICAL_HEIGHT, FAITHFUL_LOGICAL_WIDTH};
@@ -81,19 +80,24 @@ fn donors() -> Option<&'static FontDonors> {
 /// Cutting it here rather than reading a written bundle keeps the test on the
 /// code the exporter calls: `stalker-play-export` builds these packs with this
 /// very function and writes the bytes it returns.
-fn language_pack(language: &Language, donors: &FontDonors) -> Vec<u8> {
+fn language_pack(language: &Language, donors: &FontDonors) -> (Vec<u8>, Language) {
     if language.is_generated() {
         let catalog = tree()
             .catalog(&language.tag)
             .unwrap_or_else(|error| panic!("{}: {error}", language.tag));
-        stalker_content::generate_font_pack(language, catalog.as_ref(), donors, tree().pages())
-            .unwrap_or_else(|error| panic!("{}: {error}", language.tag))
-            .bytes
+        let generated =
+            stalker_content::generate_font_pack(language, catalog.as_ref(), donors, tree().pages())
+                .unwrap_or_else(|error| panic!("{}: {error}", language.tag));
+        let shipped = stalker_content::with_generated_font_page(language, &generated.font);
+        (generated.bytes, shipped)
     } else {
         let archive = language
             .text_archive()
             .expect("recovered words name the build they came from");
-        member(archive, "d").expect("the donors read, so the archive is here")
+        (
+            member(archive, "d").expect("the donors read, so the archive is here"),
+            language.clone(),
+        )
     }
 }
 
@@ -114,10 +118,15 @@ fn bundle() -> Option<&'static BTreeMap<String, Vec<u8>>> {
                 members.insert(CodePages::member(name), page.write().into_bytes());
             }
             for language in authored.set().iter() {
-                members.insert(language.pack.clone(), language_pack(language, donors));
+                let (pack, shipped) = language_pack(language, donors);
                 members.insert(
-                    language.manifest_member(),
-                    stalker_content::shipped_manifest(language).into_bytes(),
+                    CodePages::member(&shipped.font.page_name),
+                    shipped.font.page.write().into_bytes(),
+                );
+                members.insert(shipped.pack.clone(), pack);
+                members.insert(
+                    shipped.manifest_member(),
+                    stalker_content::shipped_manifest(&shipped).into_bytes(),
                 );
             }
             Some(members)
@@ -137,7 +146,11 @@ fn bundle_asset(name: &str) -> Option<Vec<u8>> {
 fn pack() -> Option<ChromePack> {
     // The archives are intentionally not distributed; skip without them.
     bundle_asset("d")?;
-    ChromePack::load(&bundle_asset, tree().set().clone()).ok()
+    let members = bundle()?;
+    let names: Vec<&str> = members.keys().map(String::as_str).collect();
+    let languages =
+        LanguageSet::discover(names.iter().copied(), &|name| members.get(name).cloned()).ok()?;
+    ChromePack::load(&bundle_asset, languages).ok()
 }
 
 /// A flow seeded the way both hosts seed one at construction: the languages
@@ -213,8 +226,8 @@ impl Half {
     /// The columns this half covers. The label starts past the cursor sprite
     /// so that half measures the label and nothing else; the split itself is
     /// the middle of the content box, which the label's tail crosses. That is
-    /// harmless where the split is used - the label reads the same in every
-    /// language, so only the value can make two bands differ.
+    /// harmless where the split is used: label comparisons use the left half,
+    /// while code comparisons use the right half.
     fn columns(self) -> (usize, usize) {
         let middle = CONTENT_X + CONTENT_WIDTH / 2;
         match self {
@@ -490,7 +503,8 @@ fn a_fresh_profile_opens_on_the_language_the_tree_names() {
     );
 }
 
-/// The language row is drawn at the size of the rows it sits beside.
+/// The language row uses the recovered small-cap row geometry without
+/// clipping localized marks.
 ///
 /// A player reported this one and the picture is unambiguous. Every recovered
 /// atlas draws its lowercase run as small capitals - they are the same cells
@@ -501,12 +515,10 @@ fn a_fresh_profile_opens_on_the_language_the_tree_names() {
 /// anchor and its column were all already the recovered ones - so the gate has
 /// to be on the pixels.
 ///
-/// The band is measured rather than written down: the recovered rows of the
-/// recovered languages define it, and the language row has to occupy exactly
-/// it in every language the row can reach. The translated languages' own rows
-/// cannot serve as a reference - one of them spells slot 42 with an acute
-/// above the band and an ogonek below it - but the language row is ASCII in
-/// every face, so it is held to the recovered band there too.
+/// The band is measured rather than written down. Recovered languages must
+/// match their recovered neighbours exactly. Translations may add a recovered
+/// accent or a derived descender (Polish `język` does), but the result must
+/// remain one contiguous run inside the same row box.
 #[test]
 fn the_language_row_is_drawn_at_the_size_of_the_rows_beside_it() {
     let Some(mut pack) = pack() else {
@@ -561,12 +573,26 @@ fn the_language_row_is_drawn_at_the_size_of_the_rows_beside_it() {
             .unwrap_or_else(|error| panic!("{}: {error}", language.tag));
         let frame = settings_on_language_row(&pack);
         let band = row_text_rows(&frame, LANGUAGE_ROW_INDEX);
-        assert_eq!(
-            band, recovered,
-            "the language row occupies rows {band:?} of its band in {} while \
-             the recovered rows occupy {recovered:?}",
-            language.tag
-        );
+        if language.is_recovered() {
+            assert_eq!(
+                band, recovered,
+                "the recovered language row occupies rows {band:?} of its band in {} while \
+                 the neighbouring recovered rows occupy {recovered:?}",
+                language.tag
+            );
+        } else {
+            assert!(!band.is_empty(), "{} draws no language label", language.tag);
+            assert!(
+                band.windows(2).all(|pair| pair[1] == pair[0] + 1),
+                "{} draws a disconnected language label band: {band:?}",
+                language.tag
+            );
+            assert!(
+                band.last().is_some_and(|&row| row < LINE_HEIGHT),
+                "{} clips its language label outside the row: {band:?}",
+                language.tag
+            );
+        }
         held += 1;
     }
     assert!(held > 0, "the tree offers no language to hold the row to");
@@ -626,8 +652,9 @@ fn the_language_row_cycles_and_asks_the_host_to_load() {
         seen.push(tag);
         frames.push(settings_pixels(&pack, &flow));
     }
-    // The row itself is drawn, in every language, rather than merely present
-    // in the model: its own band of the screen carries ink each time.
+    // The row itself is drawn in every language, and every non-default label
+    // is actually translated rather than retaining the English pixels.
+    let default_label = language_row_band(&frames[0], Half::Label);
     for (index, frame) in frames.iter().enumerate() {
         assert!(
             language_row_glyph_pixels(frame, Half::Label) > 20,
@@ -635,6 +662,20 @@ fn the_language_row_cycles_and_asks_the_host_to_load() {
             seen[index],
             language_row_glyph_pixels(frame, Half::Label)
         );
+        let language = set.get(&seen[index]).expect("the cycle stays in the tree");
+        if language.tag != default.tag {
+            assert_ne!(
+                language.settings.language, default.settings.language,
+                "{} still authors the default language-row label",
+                language.tag
+            );
+            assert_ne!(
+                language_row_band(frame, Half::Label),
+                default_label,
+                "{} still draws the default language-row label",
+                language.tag
+            );
+        }
     }
     // The value half is checked by what it says rather than by how much ink
     // it has: the label's tail crosses into that half, so a count cannot tell
@@ -740,28 +781,19 @@ fn a_language_change_leaves_the_recovered_layout_alone() {
     }
 }
 
-/// The language row's own label and value are drawable in every face the row
-/// can be showing, which is why they are ASCII.
+/// Every settings label and language value is drawable in the face in which
+/// it is shown.
 ///
 /// Encoding is not the whole claim, because a generated face numbers its cells
-/// itself: `ChromePack::encode` reaches for the recovered code page, so for a
-/// cut face the question is whether the two still agree on the characters this
-/// row draws. They do, and for a stated reason - `font_build` keeps the basic
-/// page whole and in its recovered order - but the row is where that promise
-/// is cashed, so it is checked against the cut face's own page rather than
-/// trusted.
+/// itself. The shipped language must therefore point at the finished face's
+/// page, and its authored Sound/Vibra labels must still encode to the exact
+/// legacy runs in slots 42/43.
 #[test]
 fn the_language_row_is_spellable_in_every_offered_font() {
     let Some(mut pack) = pack() else {
         return; // original archives are intentionally not distributed
     };
     let donors = donors().expect("the donor packs, since the archives are here");
-    // Everything the row can ever be asked to draw: its label, and every
-    // offered code - the row shows the *next* code before the host has
-    // swapped the face under it.
-    let drawn: Vec<String> = std::iter::once(LANGUAGE_ROW_LABEL.to_owned())
-        .chain(tree().set().iter().map(|language| language.code.clone()))
-        .collect();
     let mut cut_faces = 0;
     for language in tree().set().iter() {
         pack.set_locale(&language.tag, &bundle_asset)
@@ -774,6 +806,11 @@ fn the_language_row_is_spellable_in_every_offered_font() {
                 .unwrap_or_else(|error| panic!("{}: {error}", language.tag))
         });
         cut_faces += usize::from(cut.is_some());
+        let drawn: Vec<&str> = language
+            .settings
+            .iter()
+            .chain(std::iter::once(language.code.as_str()))
+            .collect();
         for text in &drawn {
             let glyphs = pack
                 .encode(text)
@@ -792,6 +829,27 @@ fn the_language_row_is_spellable_in_every_offered_font() {
                     language.tag
                 );
             }
+        }
+        for (label, slot) in [
+            (language.settings.sound.as_str(), 42),
+            (language.settings.vibration.as_str(), 43),
+        ] {
+            let authored = pack
+                .encode(label)
+                .unwrap_or_else(|missing| panic!("{}: cannot draw {missing:?}", language.tag));
+            let legacy = pack
+                .data
+                .text
+                .entry(slot)
+                .expect("the recovered settings slot")
+                .iter()
+                .map(|&glyph| glyph as i8)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                authored, legacy,
+                "{} settings label {label:?} drifted from legacy slot {slot}",
+                language.tag
+            );
         }
     }
     assert!(

@@ -640,7 +640,7 @@ pub const DERIVATIONS: &[(char, Recipe)] = &[
     ('Ę', Recipe::Ogonek('E')),
     ('ę', Recipe::Ogonek('e')),
     ('Ł', Recipe::Widened('L', &[(0, 5), (2, 3)])),
-    ('ł', Recipe::Widened('l', &[(0, 5), (2, 3)])),
+    ('ł', Recipe::Widened('l', &[(0, 5), (2, 4)])),
     ('Ń', Recipe::Marked('N', MarkKind::AcuteUpper)),
     ('ń', Recipe::Marked('n', MarkKind::AcuteLower)),
     ('Ó', Recipe::Recovered(Donor::Czech, 'Ó')),
@@ -914,6 +914,30 @@ impl GeneratedFont {
     /// Every character this face draws, with the cell that draws it.
     pub fn page(&self) -> &BTreeMap<char, u8> {
         &self.page
+    }
+
+    /// The reading table for this finished face.
+    ///
+    /// A cut face can append characters its donor never had, so its runtime
+    /// page is derived from the finished character-to-cell map rather than
+    /// inherited from that donor. Multiple readings of one recovered cell
+    /// remain aliases of the same primary cell.
+    pub fn code_page(&self) -> CodePage {
+        let mut readings = vec![Vec::new(); self.cells.len()];
+        for (&character, &glyph) in &self.page {
+            readings[usize::from(glyph)].push(character);
+        }
+        let mut primary = Vec::with_capacity(readings.len());
+        let mut aliases = Vec::new();
+        for (glyph, characters) in readings.into_iter().enumerate() {
+            let mut characters = characters.into_iter();
+            let first = characters
+                .next()
+                .expect("every generated cell has a reading");
+            primary.push(first);
+            aliases.extend(characters.map(|character| (glyph as u8, character)));
+        }
+        CodePage::new(primary, aliases)
     }
 
     /// The cell at `index`.
@@ -1209,5 +1233,18 @@ mod tests {
         for (character, _) in DERIVATIONS {
             assert!(seen.insert(*character), "{character:?} appears twice");
         }
+    }
+
+    #[test]
+    fn the_lowercase_polish_l_stroke_rises_one_pixel_to_the_right() {
+        let recipe = DERIVATIONS
+            .iter()
+            .find_map(|(character, recipe)| (*character == 'ł').then_some(*recipe))
+            .expect("the Polish lowercase l has a derivation");
+        assert_eq!(
+            recipe,
+            Recipe::Widened('l', &[(0, 5), (2, 4)]),
+            "the right half stays above the left, but is one pixel below its old row"
+        );
     }
 }

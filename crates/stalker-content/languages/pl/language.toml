@@ -5,6 +5,11 @@
 code = "pl"
 order = 50
 
+[settings]
+sound = "dźwięki"
+vibration = "wibra"
+language = "język"
+
 [text]
 source = "translated"
 catalog = "pl.ftl"

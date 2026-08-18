@@ -107,6 +107,9 @@ pub struct LanguageFont {
 pub struct Language {
     /// BCP-47 tag; the directory name.
     pub tag: String,
+    /// The localized labels for every settings row, kept together so the
+    /// modern language row cannot drift away from sound and vibration.
+    pub settings: SettingsLabels,
     /// The two-letter code the settings row draws.
     ///
     /// Deliberately lowercase ASCII: the row is painted in whichever face is
@@ -128,6 +131,27 @@ pub struct Language {
     pub pack: String,
     pub text: LanguageText,
     pub font: LanguageFont,
+}
+
+/// The three settings-row labels, in semantic rather than screen order.
+///
+/// Recovered languages copy `sound` and `vibration` exactly from legacy text
+/// slots 42 and 43. `language` is new because a 2007 build offered only one
+/// language, but it is authored and consumed through the same object as its
+/// neighbours.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettingsLabels {
+    pub sound: String,
+    pub vibration: String,
+    pub language: String,
+}
+
+impl SettingsLabels {
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        [&self.sound, &self.vibration, &self.language]
+            .into_iter()
+            .map(String::as_str)
+    }
 }
 
 impl Language {
@@ -188,6 +212,7 @@ struct LanguageFile {
     baseline: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pack: Option<String>,
+    settings: SettingsLabels,
     text: LanguageText,
     font: FontFile,
 }
@@ -225,8 +250,19 @@ pub fn parse_language(
     {
         return Err(LanguageError::Code(tag.to_owned(), file.code));
     }
+    if let Some(label) = file
+        .settings
+        .iter()
+        .find(|label| label.trim().is_empty() || label.trim() != *label)
+    {
+        return Err(LanguageError::SettingsLabel(
+            tag.to_owned(),
+            label.to_owned(),
+        ));
+    }
     Ok(Language {
         tag: tag.to_owned(),
+        settings: file.settings,
         code: file.code,
         order: file.order,
         default: file.default,
@@ -251,6 +287,7 @@ pub fn shipped_manifest(language: &Language) -> String {
         baseline: language.baseline,
         pack: (language.pack != Language::default_pack(&language.tag))
             .then(|| language.pack.clone()),
+        settings: language.settings.clone(),
         text: LanguageText {
             catalog: None,
             ..language.text.clone()
@@ -647,6 +684,7 @@ pub enum LanguageError {
     MissingArchive(String),
     TranslatedArchive(String),
     MissingCatalog(String),
+    SettingsLabel(String, String),
     Code(String, String),
     DuplicateTag(String),
     Ambiguous(&'static str, Vec<String>),
@@ -679,6 +717,10 @@ impl fmt::Display for LanguageError {
             Self::MissingCatalog(tag) => {
                 write!(formatter, "{tag}: translated words need a catalog")
             }
+            Self::SettingsLabel(tag, label) => write!(
+                formatter,
+                "{tag}: the settings-row label {label:?} must be nonempty with no edge whitespace"
+            ),
             Self::Code(tag, code) => write!(
                 formatter,
                 "{tag}: the row code {code:?} must be two lowercase ASCII letters"
@@ -709,6 +751,11 @@ order = 10
 baseline = true
 pack = "d"
 
+[settings]
+sound = "sounds xx"
+vibration = "vibra xx"
+language = "language xx"
+
 [text]
 source = "recovered"
 archive = "some.jar"
@@ -722,6 +769,11 @@ page = "one"
 code = "yy"
 order = 20
 default = true
+
+[settings]
+sound = "sounds yy"
+vibration = "vibra yy"
+language = "language yy"
 
 [text]
 source = "translated"

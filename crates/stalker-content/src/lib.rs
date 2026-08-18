@@ -22,8 +22,8 @@ pub use dialogue::{
     DialogueGraph, DialogueNode, DialoguePhase, Speech, Transition,
 };
 pub use fonts::{
-    generate_font_pack, language_characters, FontDonors, FontPackError, GeneratedFontPack,
-    ACCENT_DONOR_ARCHIVE, ACCENT_DONOR_PAGE,
+    generate_font_pack, language_characters, with_generated_font_page, FontDonors, FontPackError,
+    GeneratedFontPack, ACCENT_DONOR_ARCHIVE, ACCENT_DONOR_PAGE,
 };
 pub use id::{DialogueId, EntityId, ItemId, LevelId, StableIdError, TextKey};
 pub use import::{
@@ -33,7 +33,7 @@ pub use import::{
 pub use languages::{
     authored_languages_dir, manifest_tag, page_member_name, parse_language, shipped_manifest,
     AuthoredLanguages, CodePages, Language, LanguageError, LanguageFont, LanguageSet, LanguageText,
-    TextSource, LANGUAGES_DIR, LANGUAGE_MANIFEST, LANGUAGE_PACK, PAGES_DIR,
+    SettingsLabels, TextSource, LANGUAGES_DIR, LANGUAGE_MANIFEST, LANGUAGE_PACK, PAGES_DIR,
 };
 pub use localization::{
     legacy_slot, n70_legacy_text_map, pseudo_localize, CatalogState, LegacyTextClass,
