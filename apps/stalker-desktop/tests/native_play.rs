@@ -1263,16 +1263,26 @@ fn native_play_merchant_opens_the_recovered_trade_screen() {
         "the trade screen composites byte-identically"
     );
 
-    // The screen opens on the player's strip, so the price readout shows the
-    // halved sell value; focusing the merchant redraws it at full price.
-    assert!(shop.player_panel_active);
+    // Modern browsing opens on the top merchant strip. Down/wheel advances
+    // that strip before it ever crosses into the player's inventory.
+    assert!(!shop.player_panel_active);
     harness.chrome_input(ChromeInput::Down);
     let merchant_focused = harness.capture();
     save_png("native-play-trade-merchant.png", &merchant_focused);
+    assert_eq!(
+        harness
+            .gameplay()
+            .shop
+            .as_ref()
+            .expect("still open")
+            .counterparty_selected,
+        1
+    );
     assert_ne!(
         trade, merchant_focused,
-        "the sell margin and the prompts redraw with the focus"
+        "the next merchant item redraws the information and outline"
     );
+    harness.chrome_input(ChromeInput::Up);
 
     // Buy the magazine: stock index 2, price 60 against the recovered 100.
     for _ in 0..2 {

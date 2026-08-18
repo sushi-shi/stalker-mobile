@@ -1851,6 +1851,8 @@ impl PlayChrome {
                         ExchangeOutcome::SwitchPanel => InputCommand::ShopSwitchPanel,
                         ExchangeOutcome::Previous => InputCommand::ShopPrevious,
                         ExchangeOutcome::Next => InputCommand::ShopNext,
+                        ExchangeOutcome::BrowseNext => InputCommand::ShopBrowseNext,
+                        ExchangeOutcome::BrowsePrevious => InputCommand::ShopBrowsePrevious,
                         ExchangeOutcome::Confirm => InputCommand::ShopConfirm,
                         ExchangeOutcome::Close => InputCommand::ShopClose,
                     };

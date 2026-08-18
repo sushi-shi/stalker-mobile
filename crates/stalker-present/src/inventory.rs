@@ -35,6 +35,10 @@
 //!   at the next chrome entry (input or paint) instead of synchronously
 //!   inside the key handler; no paint can occur in between, so the pixels
 //!   cannot differ.
+//! - Exchange Up/Down (including browser wheel input) walks counterparty
+//!   stock followed by player inventory instead of blindly toggling panels.
+//! - Item-information rows retain localized legacy wording but add spacing at
+//!   authored row boundaries and draw numeric values with the highlight face.
 
 use stalker_engine::items::item_weight_tenths;
 use stalker_engine::{GameSnapshot, GameplayState, ShopScreen, ShopState};
@@ -48,8 +52,9 @@ use crate::sprites::{
 };
 use crate::surface::Surface;
 use crate::text::{
-    concat_glyphs, draw_glyph_run, draw_glyph_run_with_decimal_point, draw_text, draw_wrapped_text,
+    concat_glyphs, draw_glyph_run, draw_glyph_run_with_decimal_point, draw_text, glyph_advance,
     tenths_decimal_glyphs, text_glyphs_signed, unsigned_decimal_glyphs, wrap_text,
+    DECIMAL_POINT_GLYPH, NEWLINE_GLYPH,
 };
 use crate::{FAITHFUL_LOGICAL_HEIGHT as HEIGHT_U32, FAITHFUL_LOGICAL_WIDTH as WIDTH_U32};
 
@@ -159,6 +164,139 @@ pub fn carried_weight_tenths(carried: &[i16]) -> i32 {
     carried.iter().map(|&raw| item_weight_tenths(raw)).sum()
 }
 
+const DESCRIPTION_ROW_GAP: i32 = 2;
+
+fn glyph_is_digit(glyph: i8) -> bool {
+    (0..=9).contains(&glyph)
+}
+
+fn glyph_is_numeric(
+    pack: &ChromePack,
+    glyphs: &[i8],
+    index: usize,
+    decimal_sentinel: bool,
+) -> bool {
+    let glyph = glyphs[index];
+    if glyph_is_digit(glyph) {
+        return true;
+    }
+    let between_digits = index > 0
+        && index + 1 < glyphs.len()
+        && glyph_is_digit(glyphs[index - 1])
+        && glyph_is_digit(glyphs[index + 1]);
+    if !between_digits {
+        return false;
+    }
+    if decimal_sentinel && glyph == DECIMAL_POINT_GLYPH {
+        return true;
+    }
+    (glyph >= 0)
+        && pack
+            .language()
+            .and_then(|language| language.font.page.character(glyph as u8))
+            .is_some_and(|character| matches!(character, '.' | ','))
+}
+
+/// Draws one glyph sequence through the regular face while switching only
+/// numeric runs to the highlight face. Generated decimal readouts use `-1`
+/// as a point sentinel; recovered prose instead reads punctuation through the
+/// active language's real code page.
+fn draw_number_highlighted_run(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    glyphs: &[i8],
+    mut x: i32,
+    mut y: i32,
+    anchor: i32,
+    decimal_sentinel: bool,
+) {
+    let glyph_for_draw = |index: usize| {
+        if decimal_sentinel
+            && glyphs[index] == DECIMAL_POINT_GLYPH
+            && glyph_is_numeric(pack, glyphs, index, true)
+        {
+            63
+        } else {
+            i32::from(glyphs[index])
+        }
+    };
+    let mut width: i32 = glyphs
+        .iter()
+        .enumerate()
+        .map(|(index, _)| {
+            let font = pack.font(usize::from(!glyph_is_numeric(
+                pack,
+                glyphs,
+                index,
+                decimal_sentinel,
+            )));
+            glyph_advance(font, glyph_for_draw(index))
+        })
+        .sum();
+    if let Some(last) = glyphs.len().checked_sub(1) {
+        let font = pack.font(usize::from(!glyph_is_numeric(
+            pack,
+            glyphs,
+            last,
+            decimal_sentinel,
+        )));
+        width -= i32::from(font.spacing);
+    }
+    if anchor & 1 != 0 {
+        x -= width / 2;
+    } else if anchor & 2 != 0 {
+        x -= width;
+    }
+    let height = pack.font(0).height().max(pack.font(1).height());
+    if anchor >> 2 == 1 {
+        y -= height / 2;
+    } else if anchor >> 2 >= 2 {
+        y -= height;
+    }
+    for (index, _) in glyphs.iter().enumerate() {
+        let highlighted = glyph_is_numeric(pack, glyphs, index, decimal_sentinel);
+        let font = pack.font(usize::from(!highlighted));
+        let glyph = glyph_for_draw(index);
+        draw_glyph_run(surface, font, &[glyph as i8], x, y, 0);
+        x += glyph_advance(font, glyph);
+    }
+}
+
+/// The item-information counterpart to the structured keyboard Help rows.
+/// Authored sentence/stat boundaries receive a small gap, natural wrapping
+/// remains locale-driven, and numeric values use the yellow highlight face.
+fn draw_item_information(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    text_id: usize,
+    x: i32,
+    y: i32,
+    width: i32,
+) -> i32 {
+    let font = pack.font(1);
+    let lines = wrap_text(&pack.data.text, font, text_id, width);
+    let glyphs = text_glyphs_signed(&pack.data.text, text_id);
+    let mut pen_y = y;
+    for (line_index, &(start, count)) in lines.iter().enumerate() {
+        let first = start.max(0) as usize;
+        let last = (start + count).max(0) as usize;
+        let slice = glyphs.get(first..last.min(glyphs.len())).unwrap_or(&[]);
+        draw_number_highlighted_run(surface, pack, slice, x, pen_y, 0, false);
+        pen_y += font.height();
+        if let Some(&(next_start, _)) = lines.get(line_index + 1) {
+            let gap_end = next_start.max(0) as usize;
+            if glyphs
+                .get(last.min(glyphs.len())..gap_end.min(glyphs.len()))
+                .unwrap_or(&[])
+                .contains(&(NEWLINE_GLYPH as i8))
+            {
+                pen_y += DESCRIPTION_ROW_GAP;
+            }
+        }
+    }
+    pen_y - y
+}
+
 // ---------------------------------------------------------------------------
 // `ScrollableTextScreen` — the item-description panel (equipment-reachable
 // subset: the header id stays -1 and `attributeValues` is never set on N70,
@@ -239,12 +377,6 @@ impl DescriptionPanel {
             self.body_text_height = 0;
         } else {
             let font1 = pack.font(1);
-            let lines = wrap_text(
-                &pack.data.text,
-                font1,
-                self.body_text_id.max(0) as usize,
-                self.content_width,
-            );
             self.line_height = font1.height();
             surface.set_clip(
                 self.content_left_x,
@@ -252,22 +384,17 @@ impl DescriptionPanel {
                 self.content_width,
                 self.content_height,
             );
-            draw_wrapped_text(
+            self.body_text_height = draw_item_information(
                 surface,
-                &pack.data.text,
-                font1,
+                pack,
                 self.body_text_id.max(0) as usize,
                 self.content_left_x,
                 (self.content_top_y + attribute_height)
                     + (self.wrapped_line_count_scratch * self.line_height)
                     + self.text_y_offset
                     - self.scroll_offset_pixels,
-                0,
-                &lines,
-                0,
-                -1,
+                self.content_width,
             );
-            self.body_text_height = self.line_height * lines.len() as i32;
         }
         if self.body_text_height >= self.content_height {
             let elapsed = (wall_now - self.scroll_cycle_started_at_millis) as i32;
@@ -903,12 +1030,16 @@ impl EquipmentChrome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExchangeOutcome {
     None,
-    /// `switchActiveCarousel()` — UP and DOWN both toggle the panel.
+    /// Preserved `switchActiveCarousel()` command for strict recovered input.
     SwitchPanel,
     /// The active carousel's LEFT step.
     Previous,
     /// The active carousel's RIGHT step.
     Next,
+    /// Modern combined-list step through counterparty then player stock.
+    BrowseNext,
+    /// Reverse of [`Self::BrowseNext`].
+    BrowsePrevious,
     /// `SOFT_LEFT`/`FIRE`: take, give, buy, or sell the selection.
     Confirm,
     /// `SOFT_RIGHT`: leave. The transfer screen additionally spends the
@@ -927,11 +1058,6 @@ pub struct ExchangeChrome {
     player: ItemCarouselChrome,
     counterparty: ItemCarouselChrome,
     description: DescriptionPanel,
-    /// The list lengths the last activation counted. Observing a relatch
-    /// rebuilds each viewport from the engine-owned cursor; chrome never
-    /// stores another selection index.
-    counted_player: usize,
-    counted_counterparty: usize,
 }
 
 impl ExchangeChrome {
@@ -950,8 +1076,6 @@ impl ExchangeChrome {
             player: ItemCarouselChrome::from_panel_parts(pack, 14, 15, 2),
             counterparty: ItemCarouselChrome::from_panel_parts(pack, 0, 1, 0),
             description: DescriptionPanel::default(),
-            counted_player: usize::MAX,
-            counted_counterparty: usize::MAX,
         };
         chrome.activate(pack, shop, carried, wall_now);
         chrome
@@ -991,27 +1115,19 @@ impl ExchangeChrome {
             &shop.counterparty_items,
             shop.counterparty_selected,
         );
-        self.counted_player = carried.len();
-        self.counted_counterparty = shop.counterparty_items.len();
     }
 
-    /// Rebuilds both viewports whenever the engine has relatched them (an
-    /// item moved). Their geometry is derived from the engine's current
-    /// cursors, so preserving a selection cannot reset only the icons.
+    /// Rebuilds both viewports directly from the engine's current cursors.
+    /// The exchange chrome therefore has no second logical selection or
+    /// change-detection mirror that can drift away from the outlines.
     fn sync(&mut self, pack: &ChromePack, shop: &ShopState, carried: &[i16]) {
-        if self.counted_player != carried.len()
-            || self.counted_counterparty != shop.counterparty_items.len()
-        {
-            self.player
-                .activate_offsets_at(pack, carried, shop.player_selected);
-            self.counterparty.activate_offsets_at(
-                pack,
-                &shop.counterparty_items,
-                shop.counterparty_selected,
-            );
-            self.counted_player = carried.len();
-            self.counted_counterparty = shop.counterparty_items.len();
-        }
+        self.player
+            .activate_offsets_at(pack, carried, shop.player_selected);
+        self.counterparty.activate_offsets_at(
+            pack,
+            &shop.counterparty_items,
+            shop.counterparty_selected,
+        );
     }
 
     /// The list and cursor the focused panel selects.
@@ -1037,29 +1153,17 @@ impl ExchangeChrome {
         use crate::screens::ChromeInput;
         self.sync(pack, shop, carried);
         match input {
-            // Both arrows switch panels; the active panel is always a
-            // carousel here, so the recovered `instanceof` test that would
-            // forward to the description panel can never take its other arm.
-            ChromeInput::Up | ChromeInput::Down => {
+            ChromeInput::Up => {
                 self.description.reset_auto_scroll(wall_now);
-                ExchangeOutcome::SwitchPanel
+                ExchangeOutcome::BrowsePrevious
+            }
+            ChromeInput::Down => {
+                self.description.reset_auto_scroll(wall_now);
+                ExchangeOutcome::BrowseNext
             }
             ChromeInput::Left | ChromeInput::Right => {
                 self.description.reset_auto_scroll(wall_now);
-                let direction = if input == ChromeInput::Left {
-                    CarouselDirection::Left
-                } else {
-                    CarouselDirection::Right
-                };
-                let (items, cursor) = self.focused(shop, carried);
-                let (count, strip) = if shop.player_panel_active {
-                    (shop.player_count, &mut self.player)
-                } else {
-                    (shop.counterparty_count, &mut self.counterparty)
-                };
-                let items = items.to_vec();
-                strip.step_offsets(direction, cursor, count, &items, pack);
-                if direction == CarouselDirection::Left {
+                if input == ChromeInput::Left {
                     ExchangeOutcome::Previous
                 } else {
                     ExchangeOutcome::Next
@@ -1161,25 +1265,27 @@ impl ExchangeChrome {
         } else {
             10
         };
-        draw_glyph_run_with_decimal_point(
+        draw_number_highlighted_run(
             surface,
-            font1,
+            pack,
             &weight_glyphs,
             composite_part_x(pack, panel, carried_part),
             composite_part_y(pack, panel, carried_part),
             5,
+            true,
         );
         let item_weight = concat_glyphs(
             &tenths_decimal_glyphs(item_weight_tenths(selected)),
             &text_glyphs_signed(table, 64),
         );
-        draw_glyph_run_with_decimal_point(
+        draw_number_highlighted_run(
             surface,
-            font1,
+            pack,
             &item_weight,
             composite_part_x(pack, panel, 7),
             composite_part_y(pack, panel, 7),
             5,
+            true,
         );
 
         if self.screen == ShopScreen::Trade {
@@ -1194,13 +1300,14 @@ impl ExchangeChrome {
                 &unsigned_decimal_glyphs(shown),
                 &text_glyphs_signed(table, 66),
             );
-            draw_glyph_run(
+            draw_number_highlighted_run(
                 surface,
-                font1,
+                pack,
                 &price_glyphs,
                 composite_part_x(pack, panel, 11),
                 composite_part_y(pack, panel, 11),
                 5,
+                false,
             );
             let mut money = number_sprite_ids(snapshot.money, false);
             let last = money.len() - 1;

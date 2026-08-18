@@ -562,6 +562,11 @@ pub struct GameplayState {
     /// construction and restore, so no save can carry a rule.
     #[serde(skip, default = "preserve_shop_selection_default")]
     pub preserve_shop_selection: bool,
+    /// **Deliberate divergence, on by default.** Exchange screens initially
+    /// focus counterparty stock so modern browsing follows the visible
+    /// top-to-bottom order. The strict oracle restores player-first focus.
+    #[serde(skip, default = "counterparty_first_shop_default")]
+    pub counterparty_first_shop: bool,
     /// The live merchant or item-transfer screen, when one is up. While a
     /// screen is open the gameplay canvas is not painted at all, so the whole
     /// per-frame update — input, clocks, world — is skipped, exactly as the
@@ -624,8 +629,8 @@ pub struct ShopState {
     /// The merchant stock or pickup list. Merchant stock never shrinks; the
     /// pickup list loses each taken item.
     pub counterparty_items: Vec<i16>,
-    /// True while the player carousel is the active panel; both screens open
-    /// on the player panel.
+    /// True while the player carousel is active. Shipped play opens on the
+    /// counterparty; strict recovered policy opens on the player.
     pub player_panel_active: bool,
     /// `ItemCarousel.playerSelectedIndex`.
     pub player_selected: i32,
@@ -660,8 +665,12 @@ pub struct FrameInput {
     pub shop_previous: bool,
     /// RIGHT on an exchange screen: the next item of the active carousel.
     pub shop_next: bool,
-    /// UP/DOWN on an exchange screen: switch the active panel.
+    /// Recovered UP/DOWN behavior: switch the active panel directly.
     pub shop_switch_panel: bool,
+    /// Modern combined-list step: counterparty inventory, then player.
+    pub shop_browse_next: bool,
+    /// Reverse of [`Self::shop_browse_next`].
+    pub shop_browse_previous: bool,
     /// FIRE / left soft on an exchange screen: buy, sell, take, or give.
     pub shop_confirm: bool,
     /// Right soft on an exchange screen: leave it.
@@ -705,6 +714,11 @@ fn slot_accurate_item_selection_default() -> bool {
 
 /// The shipped value of [`GameplayState::preserve_shop_selection`].
 fn preserve_shop_selection_default() -> bool {
+    true
+}
+
+/// The shipped value of [`GameplayState::counterparty_first_shop`].
+fn counterparty_first_shop_default() -> bool {
     true
 }
 
@@ -924,6 +938,7 @@ impl GameplayState {
             active_dialogue_interactive: None,
             slot_accurate_item_selection: slot_accurate_item_selection_default(),
             preserve_shop_selection: preserve_shop_selection_default(),
+            counterparty_first_shop: counterparty_first_shop_default(),
             shop: None,
             world_unloaded: true,
             third_person_transition_active: false,
@@ -1518,7 +1533,7 @@ impl GameplayState {
         self.shop = Some(ShopState {
             screen,
             counterparty_items,
-            player_panel_active: true,
+            player_panel_active: !self.counterparty_first_shop,
             player_selected: 0,
             counterparty_selected: 0,
             player_count: 0,
@@ -1559,6 +1574,42 @@ impl GameplayState {
             if *selected < 0 {
                 *selected = count - 1;
             }
+        }
+    }
+
+    /// One modern exchange-list step. Transaction state remains owned by the
+    /// two real carousel cursors; this boundary only connects their ends into
+    /// the visible counterparty-then-player order.
+    fn browse_shop_selection(&mut self, forward: bool) {
+        let Some(shop) = self.shop.as_mut() else {
+            return;
+        };
+        if forward {
+            if !shop.player_panel_active {
+                if shop.counterparty_selected + 1 < shop.counterparty_count {
+                    shop.counterparty_selected += 1;
+                } else {
+                    shop.player_panel_active = true;
+                    shop.player_selected = 0;
+                }
+            } else if shop.player_selected + 1 < shop.player_count {
+                shop.player_selected += 1;
+            } else {
+                shop.player_panel_active = false;
+                shop.counterparty_selected = 0;
+            }
+        } else if shop.player_panel_active {
+            if shop.player_selected > 0 {
+                shop.player_selected -= 1;
+            } else {
+                shop.player_panel_active = false;
+                shop.counterparty_selected = shop.counterparty_count.saturating_sub(1);
+            }
+        } else if shop.counterparty_selected > 0 {
+            shop.counterparty_selected -= 1;
+        } else {
+            shop.player_panel_active = true;
+            shop.player_selected = shop.player_count.saturating_sub(1);
         }
     }
 
@@ -1669,6 +1720,12 @@ impl GameplayState {
         }
         if input.shop_next {
             self.move_shop_selection(true);
+        }
+        if input.shop_browse_previous {
+            self.browse_shop_selection(false);
+        }
+        if input.shop_browse_next {
+            self.browse_shop_selection(true);
         }
         if input.shop_confirm {
             self.shop_confirm(context, effects);
@@ -3351,6 +3408,7 @@ impl GameplayState {
             active_dialogue_interactive: None,
             slot_accurate_item_selection: saved.slot_accurate_item_selection,
             preserve_shop_selection: saved.preserve_shop_selection,
+            counterparty_first_shop: saved.counterparty_first_shop,
             shop: None,
             world_unloaded: true,
             third_person_transition_active: false,
@@ -5157,6 +5215,7 @@ mod tests {
             &mut effects,
         );
         state.preserve_shop_selection = false;
+        state.counterparty_first_shop = false;
         context.money = 500;
         state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
         let shop = state.shop.as_ref().expect("the trade screen is up");
@@ -5217,6 +5276,68 @@ mod tests {
         assert_eq!(state.interactive_trigger_codes[0][0], 1);
     }
 
+    #[test]
+    fn modern_shop_browsing_walks_counterparty_then_player_inventory() {
+        let map = map_with_interactive(1);
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            crate::CharacterRig::default(),
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
+        let shop = state.shop.as_ref().unwrap();
+        assert!(!shop.player_panel_active, "merchant stock owns first focus");
+        assert_eq!(shop.counterparty_selected, 0);
+
+        for expected in 1..shop.counterparty_count {
+            state.handle_shop_input(
+                &mut context,
+                &FrameInput {
+                    shop_browse_next: true,
+                    ..FrameInput::default()
+                },
+                &mut effects,
+            );
+            let shop = state.shop.as_ref().unwrap();
+            assert!(!shop.player_panel_active);
+            assert_eq!(shop.counterparty_selected, expected);
+        }
+        state.handle_shop_input(
+            &mut context,
+            &FrameInput {
+                shop_browse_next: true,
+                ..FrameInput::default()
+            },
+            &mut effects,
+        );
+        let shop = state.shop.as_ref().unwrap();
+        assert!(shop.player_panel_active);
+        assert_eq!(shop.player_selected, 0);
+
+        state.handle_shop_input(
+            &mut context,
+            &FrameInput {
+                shop_browse_previous: true,
+                ..FrameInput::default()
+            },
+            &mut effects,
+        );
+        let shop = state.shop.as_ref().unwrap();
+        assert!(!shop.player_panel_active);
+        assert_eq!(
+            shop.counterparty_selected,
+            shop.counterparty_count - 1,
+            "reverse crosses the same strip boundary"
+        );
+    }
+
     /// The shipped exchange policy refreshes carousel counts without making
     /// the player navigate back to the item after every purchase. Shrinking
     /// lists retain the cursor too, except when their tail moves before it.
@@ -5239,14 +5360,6 @@ mod tests {
         context.money = 1_000;
         state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
 
-        state.handle_shop_input(
-            &mut context,
-            &FrameInput {
-                shop_switch_panel: true,
-                ..FrameInput::default()
-            },
-            &mut effects,
-        );
         state.handle_shop_input(
             &mut context,
             &FrameInput {
@@ -5310,7 +5423,6 @@ mod tests {
         assert_eq!(shop.counterparty_items, vec![101]);
 
         let input = FrameInput {
-            shop_switch_panel: true,
             shop_confirm: true,
             ..FrameInput::default()
         };

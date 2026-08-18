@@ -127,6 +127,11 @@ pub enum InputCommand {
     ShopNext,
     /// UP/DOWN on a merchant/transfer screen: switch the active panel.
     ShopSwitchPanel,
+    /// Modern wheel/down navigation through counterparty stock, then player
+    /// inventory, as one ordered exchange list.
+    ShopBrowseNext,
+    /// Modern wheel/up navigation through that combined list in reverse.
+    ShopBrowsePrevious,
     /// FIRE / left soft on a merchant/transfer screen: buy, sell, take, or
     /// give the selected item.
     ShopConfirm,
@@ -483,6 +488,9 @@ pub struct GameConfig {
     /// just transacted; the gameplay oracle clears it to recover the Java
     /// relatch-to-zero behavior.
     pub preserve_shop_selection: bool,
+    /// Open exchange screens on counterparty stock. The strict oracle clears
+    /// this to retain the recovered player-first focus.
+    pub counterparty_first_shop: bool,
     /// Integrate held direction keys on every host frame using rates derived
     /// from the recovered 2/8/10-degree-per-100-ms steps. The strict oracle
     /// clears this to retain the original discrete paint-frame behavior.
@@ -496,6 +504,7 @@ impl Default for GameConfig {
             random_seed: 0x0053_5441_4c4b_4552,
             slot_accurate_item_selection: true,
             preserve_shop_selection: true,
+            counterparty_first_shop: true,
             continuous_key_aim: true,
         }
     }
@@ -532,6 +541,8 @@ pub struct GameSession {
     /// [`GameConfig::preserve_shop_selection`], likewise installed into every
     /// gameplay state as session policy rather than persisted campaign state.
     preserve_shop_selection: bool,
+    /// [`GameConfig::counterparty_first_shop`], retained as session policy.
+    counterparty_first_shop: bool,
     /// [`GameConfig::continuous_key_aim`], retained as session policy rather
     /// than save data just like the other deliberate modernizations.
     continuous_key_aim: bool,
@@ -574,6 +585,7 @@ impl GameSession {
             rig,
             slot_accurate_item_selection: config.slot_accurate_item_selection,
             preserve_shop_selection: config.preserve_shop_selection,
+            counterparty_first_shop: config.counterparty_first_shop,
             continuous_key_aim: config.continuous_key_aim,
         })
     }
@@ -1225,6 +1237,8 @@ impl GameSession {
                 InputCommand::ShopPrevious => input.shop_previous = true,
                 InputCommand::ShopNext => input.shop_next = true,
                 InputCommand::ShopSwitchPanel => input.shop_switch_panel = true,
+                InputCommand::ShopBrowseNext => input.shop_browse_next = true,
+                InputCommand::ShopBrowsePrevious => input.shop_browse_previous = true,
                 InputCommand::ShopConfirm => input.shop_confirm = true,
                 InputCommand::ShopClose => input.shop_close = true,
                 InputCommand::DismissNarrative => input.dismiss_narrative = true,
@@ -1675,6 +1689,8 @@ impl GameSession {
                 | InputCommand::ShopPrevious
                 | InputCommand::ShopNext
                 | InputCommand::ShopSwitchPanel
+                | InputCommand::ShopBrowseNext
+                | InputCommand::ShopBrowsePrevious
                 | InputCommand::ShopConfirm
                 | InputCommand::ShopClose
                 | InputCommand::DismissNarrative
@@ -1784,9 +1800,11 @@ impl GameSession {
     fn install_session_policy(&mut self) {
         let slot_accurate = self.slot_accurate_item_selection;
         let preserve_shop_selection = self.preserve_shop_selection;
+        let counterparty_first_shop = self.counterparty_first_shop;
         if let Some(gameplay) = self.gameplay.as_mut() {
             gameplay.slot_accurate_item_selection = slot_accurate;
             gameplay.preserve_shop_selection = preserve_shop_selection;
+            gameplay.counterparty_first_shop = counterparty_first_shop;
         }
     }
 

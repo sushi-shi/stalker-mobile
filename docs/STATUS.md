@@ -4,6 +4,18 @@ Last updated: 2026-08-18
 
 ## Completed
 
+- Made exchange browsing one counterparty-to-player sequence and reformatted
+  item information (2026-08-18). Trade and transfer screens now open on the
+  top counterparty strip; wheel/W/S input walks every counterparty item before
+  crossing into the player's inventory, and reverse input crosses the same
+  boundary backwards. The recovered direct panel toggle remains classified
+  for the strict path. Exchange chrome derives both viewport offsets from the
+  engine cursors on every frame and stores no shadow selection. Item text now
+  keeps localized authored row boundaries visibly separated and renders
+  numeric runs—including decimal points or commas—with the yellow highlight
+  face; the selected weight, carried weight, and price readouts use the same
+  number renderer, leaving their labels and units in the regular face.
+
 - Distinguished unavailable dialogue choices without duplicating campaign
   state (2026-08-18). The engine still resolves each logical row through the
   recovered condition branches, including the original self-loop when an item

@@ -1,9 +1,9 @@
 //! The engine-state <-> chrome coverage gate.
 //!
 //! A playtest froze on a corpse pickup: the engine had opened its transfer
-//! screen and was waiting for `ShopSwitchPanel`, `ShopPrevious`, `ShopNext`,
-//! `ShopConfirm` and `ShopClose`, and *nothing in the product could produce
-//! any of them*. Five engine commands had zero producers, and every gate in
+//! screen and was waiting for exchange-navigation, confirmation, and close
+//! commands, and *nothing in the product could produce any of them*. Five
+//! engine commands had zero producers, and every gate in
 //! the repository passed anyway: each half was tested against itself, so a
 //! command the engine consumed but no input path emitted was invisible.
 //!
@@ -86,6 +86,8 @@ fn command_name(command: &InputCommand) -> &'static str {
         InputCommand::ShopPrevious => "shop-previous",
         InputCommand::ShopNext => "shop-next",
         InputCommand::ShopSwitchPanel => "shop-switch-panel",
+        InputCommand::ShopBrowseNext => "shop-browse-next",
+        InputCommand::ShopBrowsePrevious => "shop-browse-previous",
         InputCommand::ShopConfirm => "shop-confirm",
         InputCommand::ShopClose => "shop-close",
         InputCommand::DismissNarrative => "dismiss-narrative",
@@ -126,7 +128,12 @@ const COMMAND_OWNERS: &[(&str, Option<&str>)] = &[
     ("map-previous", None),
     ("shop-previous", None),
     ("shop-next", None),
-    ("shop-switch-panel", None),
+    (
+        "shop-switch-panel",
+        Some("strict recovered/oracle panel toggle; shipped chrome browses the combined list"),
+    ),
+    ("shop-browse-next", None),
+    ("shop-browse-previous", None),
     ("shop-confirm", None),
     ("shop-close", None),
     ("dismiss-narrative", None),
@@ -297,7 +304,7 @@ fn every_engine_command_has_a_live_producer() {
     let named: Vec<&str> = COMMAND_OWNERS.iter().map(|(name, _)| *name).collect();
     assert_eq!(
         named.len(),
-        19,
+        21,
         "COMMAND_OWNERS must account for every InputCommand variant"
     );
     for (name, _) in COMMAND_OWNERS {
