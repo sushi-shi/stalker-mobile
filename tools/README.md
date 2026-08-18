@@ -4,6 +4,7 @@ Tools are grouped by the subsystem whose state they inspect or produce:
 
 ```text
 tools/
+  audio/             codec oracles for the recovered audio decoders
   corpus/            original-archive catalogs, decompilation, and variation
   java/              named Java build, generation, and validation
   transliteration/   Java↔Rust oracles, audits, and Java ME frame harness
