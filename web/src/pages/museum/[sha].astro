@@ -708,10 +708,33 @@ const playbackSpeeds = [
         const entry = levelNavigation.find((candidate) => candidate.name === levelSelector.value);
         if (!entry) return;
         const current = new URL(window.location.href);
-        const requestedBuild = current.searchParams.get("build");
-        const target = (requestedBuild && entry.byArchive[requestedBuild]) || entry.sha;
+        // The build the visitor is *in*, which is not always in the URL: an
+        // in-page build switch names its choice as `?objects=<payload>` and
+        // drops `?build=`, because a payload set is the exact thing on
+        // screen. A payload id does not survive a level change -- `set-4` is
+        // a different build in another level -- so the lens has to be
+        // resolved back to an archive, which is the one name that means the
+        // same thing everywhere: this level as that phone shipped it.
+        const lensArchive = (() => {
+          const named = current.searchParams.get("build");
+          if (named) return named;
+          // `?objects=` is the durable record of an in-page build switch, and
+          // it is written before the viewer finishes loading, so consult it
+          // ahead of the live selector.
+          const exhibit = document.querySelector("[data-level-exhibit]");
+          const chosen =
+            current.searchParams.get("objects")
+            || document.querySelector("[data-level-set]")?.value;
+          if (!exhibit || !chosen) return null;
+          const sets = JSON.parse(exhibit.dataset.placementSets || "[]");
+          const set = sets.find((candidate) => candidate.id === chosen);
+          // Sets list every archive that ships them; any one names the build,
+          // and the first keeps the choice deterministic.
+          return set?.archives?.[0] ?? null;
+        })();
+        const target = (lensArchive && entry.byArchive[lensArchive]) || entry.sha;
         const url = new URL(`museum/${target}/`, new URL(document.documentElement.dataset.base || "/", window.location.origin));
-        if (requestedBuild) url.searchParams.set("build", requestedBuild);
+        if (lensArchive) url.searchParams.set("build", lensArchive);
         // `test` is a property of the session, not of the level being left:
         // dropping it silently takes the viewer handle away from a visitor
         // who asked for it, and there is no way to ask again except by

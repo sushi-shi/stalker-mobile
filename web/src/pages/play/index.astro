@@ -51,7 +51,7 @@ const base = import.meta.env.BASE_URL;
       <div class="play-side">
         <dl class="metadata">
           <dt>renderer</dt><dd data-play-renderer></dd>
-          <dt>language</dt><dd data-play-locale></dd>
+          <dt>location</dt><dd data-play-location></dd>
           <dt>events</dt><dd data-play-events></dd>
           <dt>audio</dt><dd data-play-audio></dd>
         </dl>
@@ -162,7 +162,7 @@ const base = import.meta.env.BASE_URL;
   let canvas = host.querySelector<HTMLCanvasElement>("[data-play-canvas]")!;
   const hudOutput = host.querySelector<HTMLElement>("[data-play-hud]")!;
   const rendererOutput = host.querySelector<HTMLElement>("[data-play-renderer]")!;
-  const localeOutput = host.querySelector<HTMLElement>("[data-play-locale]")!;
+  const locationOutput = host.querySelector<HTMLElement>("[data-play-location]")!;
   const eventsOutput = host.querySelector<HTMLElement>("[data-play-events]")!;
   const audioOutput = host.querySelector<HTMLElement>("[data-play-audio]")!;
   const saveButton = host.querySelector<HTMLButtonElement>("[data-play-save]")!;
@@ -271,10 +271,32 @@ const base = import.meta.env.BASE_URL;
     }
   };
 
-  const showLocale = () => {
+  /// The place the player is standing, written the way this project names
+  /// one: level index then section index, both zero-based, as in `l2s3`.
+  /// The level comes from the resident scene rather than from the session,
+  /// so the line names what is on the canvas; the two disagree only while an
+  /// arrival is still assembling, which is exactly when saying so is useful.
+  const locationName = (section: number | null): string => {
+    const level = game.resident_level();
+    const index = /(\d+)$/.exec(level ?? "")?.[1];
+    if (index === undefined || section === null) return level || "—";
+    return `l${index}s${section}`;
+  };
+
+  let shownLocation = "";
+  const showLocationFrom = (section: number | null) => {
+    const name = locationName(section);
+    if (name === shownLocation) return;
+    shownLocation = name;
+    locationOutput.textContent = name;
+    hudOutput.dataset.location = name;
+  };
+
+  const showLocation = () => {
     if (!game) return;
     try {
-      localeOutput.textContent = game.locale();
+      const section = JSON.parse(game.hud_json())?.section_index;
+      showLocationFrom(typeof section === "number" ? section : null);
       hudOutput.dataset.locale = game.locale();
     } catch (error) {
       console.error(error);
@@ -315,7 +337,7 @@ const base = import.meta.env.BASE_URL;
         // stored, followed by the chosen recovered language.
         if (action.startsWith("persist_settings:")) {
           localStorage.setItem("stalker-play-settings", action.slice("persist_settings:".length));
-          showLocale();
+          showLocation();
         }
         break;
     }
@@ -344,7 +366,7 @@ const base = import.meta.env.BASE_URL;
         if (routed.handled) {
           event.preventDefault();
           if (routed.action !== "none") void applyChromeAction(routed.action);
-          showLocale();
+          showLocation();
           return;
         }
       } catch (error) {
@@ -408,7 +430,7 @@ const base = import.meta.env.BASE_URL;
         }
         const routed = JSON.parse(game.chrome_key("Enter")) as { handled: boolean; action: string };
         if (routed.handled && routed.action !== "none") void applyChromeAction(routed.action);
-        showLocale();
+        showLocation();
       } catch (error) {
         console.error(error);
       }
@@ -461,6 +483,10 @@ const base = import.meta.env.BASE_URL;
         hudOutput.dataset.health = String(hud.health);
         hudOutput.dataset.money = String(hud.money);
         hudOutput.dataset.mode = hud.mode;
+        // Walking a connection changes the section without a keystroke of
+        // its own, so the place is named from the frame rather than from the
+        // input handlers.
+        showLocationFrom(hud.section_index);
       }
       hudOutput.dataset.screen = game.chrome_screen();
       // The campaign crossed into a level whose geometry is not uploaded.
@@ -647,7 +673,7 @@ const base = import.meta.env.BASE_URL;
           }
         }
       }
-      showLocale();
+      showLocation();
       if (testHooks) {
         (window as typeof window & { __stalkerPlayGame?: unknown }).__stalkerPlayGame = game;
       }

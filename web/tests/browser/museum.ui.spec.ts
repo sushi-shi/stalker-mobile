@@ -543,3 +543,42 @@ test("the museum's level selector lands on the level it names", async ({
   // rather than plausible.
   await expect(page.locator("[data-level-section] option").first()).toHaveText(/^l1s/);
 });
+
+test("a build choice survives a level change", async ({ page, browserErrors: _browserErrors }) => {
+  // Picking a build is in-page state now, and it records itself in the URL as
+  // `?objects=<payload>` rather than `?build=`, because a payload set is the
+  // exact thing on screen. A payload id means nothing in another level, so the
+  // level selector has to resolve the lens back to an archive -- the one name
+  // that means the same in every level. Reading only `?build=` sent the visitor
+  // to the next level's default payload and silently dropped their choice.
+  //
+  // Driven through the URL rather than the viewer, so it holds without a GPU
+  // adapter: `?objects=` is exactly the state an in-page switch leaves behind.
+  await page.goto(`/museum/${twoRoomLevel}/`, { waitUntil: "networkidle" });
+  const sets = JSON.parse(
+    (await page.locator("[data-level-exhibit]").getAttribute("data-placement-sets")) || "[]",
+  ) as Array<{ id: string; archives: string[] }>;
+  const chosen = sets.find((set) => set.archives.length > 0);
+  test.skip(!chosen, "this level ships no archive-bound payload set");
+
+  await page.goto(`/museum/${twoRoomLevel}/?objects=${chosen!.id}`, { waitUntil: "networkidle" });
+  const levelSelector = page.locator("[data-level-select]");
+  const levels = await levelSelector.locator("option").evaluateAll((options) =>
+    options.map((option) => (option as HTMLOptionElement).value),
+  );
+  const current = await levelSelector.inputValue();
+  const next = levels.find((level) => level !== current)!;
+  // Wait for a *different* level page: the pattern every museum URL matches
+  // is satisfied by the page being left, so waiting on it alone measures the
+  // departure point rather than the arrival -- which is how an earlier version
+  // of this test reported a failure the page did not have.
+  await Promise.all([
+    page.waitForURL((url) => !url.href.includes(twoRoomLevel), { timeout: 30_000 }),
+    levelSelector.selectOption(next),
+  ]);
+
+  // The lens survived the level change, named as the archive that ships the
+  // payload the visitor had chosen.
+  expect(new URL(page.url()).searchParams.get("build")).toBe(chosen!.archives[0]);
+  await expect(page.locator("[data-museum-build]")).toHaveValue(chosen!.archives[0]);
+});
