@@ -8,7 +8,7 @@
 //   2. the recovered new-game flow decides where a campaign begins (l0s0),
 //      not the page;
 //   3. the in-game language row reaches the recovered text and the recovered
-//      font, not just a label;
+//      font, not just a label, in every language it offers;
 //   4. travelling to another *level* puts that level on the canvas. The
 //      engine changes level inside its own advance, so the page can only
 //      learn about it by being told; a page that is not told keeps drawing
@@ -29,6 +29,7 @@ import { expect, test } from "./helpers";
 type Game = {
   locale(): string;
   locales_json(): string;
+  default_locale(): string;
   set_locale(tag: string): void;
   chrome_rgba(): Uint8Array;
   chrome_screen(): string;
@@ -125,9 +126,22 @@ test("the language row reaches the recovered text and the recovered font", async
   const locales = JSON.parse(await game(page, (handle) => handle.locales_json())) as Array<{
     tag: string;
     code: string;
+    reviewed: boolean;
   }>;
-  expect(locales.map((locale) => locale.tag)).toEqual(["ru", "en", "cz"]);
-  expect(await game(page, (handle) => handle.locale())).toBe("ru");
+  // Every language the bundle carries a pack for is offered, the three
+  // generated drafts included, and each still carries its review state.
+  expect(locales.map((locale) => locale.tag)).toEqual(["ru", "en", "cz", "be", "pl", "uk"]);
+  expect(locales.filter((locale) => !locale.reviewed).map((locale) => locale.tag)).toEqual([
+    "be",
+    "pl",
+    "uk",
+  ]);
+  // A fresh profile opens in English, over English pixels: the readout is the
+  // flow's answer and the atlas is the pack's, so a default that moved only
+  // one of them would show here.
+  const fresh = await game(page, (handle) => handle.default_locale());
+  expect(fresh).toBe("en");
+  expect(await game(page, (handle) => handle.locale())).toBe(fresh);
 
   // A frame of the recovered chrome, plus the atlas it was drawn with, per
   // language. Reading both catches the two independent halves of the swap.
@@ -157,13 +171,19 @@ test("the language row reaches the recovered text and the recovered font", async
   const russian = await sample("ru");
   const english = await sample("en");
   const czech = await sample("cz");
+  // A draft: offered to the player, so the bundle has to carry its generated
+  // pack and the browser has to be able to load it.
+  const polish = await sample("pl");
 
   expect(russian.locale).toBe("ru");
   expect(english.locale).toBe("en");
   expect(czech.locale).toBe("cz");
+  expect(polish.locale).toBe("pl");
+  expect(polish.chrome).not.toBe(english.chrome);
+  expect(polish.atlas).not.toBe(english.atlas);
   // The screen is not blank in any language: a swap that emptied the text
   // table would still "differ".
-  for (const sampled of [russian, english, czech]) {
+  for (const sampled of [russian, english, czech, polish]) {
     expect(sampled.inked, `${sampled.locale} draws chrome`).toBeGreaterThan(1_000);
   }
   // Different recovered text in every language.
@@ -176,8 +196,8 @@ test("the language row reaches the recovered text and the recovered font", async
   expect(czech.atlas).not.toBe(russian.atlas);
 
   // Back where we started, and the page's own readout agrees.
-  await sample("ru");
-  await expect(page.locator("[data-play-locale]")).toHaveText("ru");
+  await sample("en");
+  await expect(page.locator("[data-play-locale]")).toHaveText("en");
 });
 
 // Primitives the section-scoped pass issues draws for, measured from the N70
@@ -267,6 +287,7 @@ test("travelling to l1 puts l1s0 on the canvas, not l0s0", async ({
       ?.simulation_time_millis ?? 0;
   const before = await clockAt();
   await expect.poll(clockAt, { timeout: 15_000, message: "the world clock resumes" }).toBeGreaterThan(before);
+});
 
 // The aim rate belongs to the recovered clock, not to the display.
 //

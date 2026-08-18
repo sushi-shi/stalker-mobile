@@ -384,7 +384,7 @@ impl NativePlay {
             ChromePack::from_content(&content).map_err(|error| DesktopError(error.to_string()))?;
         let presenter = level_presenter(assembled);
         let level_map = session.level_world().map(|world| Arc::clone(world.map()));
-        Ok(Self {
+        let mut play = Self {
             content,
             level_id: level_id.to_owned(),
             session,
@@ -404,7 +404,15 @@ impl NativePlay {
             audio_sink: Box::new(CountingSink::default()),
             host_commands: Vec::new(),
             pending_host_actions: Vec::new(),
-        })
+        };
+        // The pack loads as the archive's own language; the flow opens on the
+        // player-facing default. Reconciling the two here, through the very
+        // path the settings row uses, is what keeps the row and the pixels
+        // from disagreeing before anyone has pressed a key. A content set
+        // without the default keeps its own language and says so through the
+        // row rather than through a lie.
+        let _ = play.set_locale(stalker_content::DEFAULT_LOCALE);
+        Ok(play)
     }
 
     /// Installs the platform playback endpoint (the windowed host's audible
@@ -506,14 +514,21 @@ impl NativePlay {
         self.apply_audio_ops(&ops);
     }
 
-    /// Loads one recovered language into the presentation pack and records
-    /// the choice on the flow, so the settings row and the pixels agree.
+    /// Loads one language into the presentation pack and records the choice on
+    /// the flow, so the settings row and the pixels agree.
+    ///
+    /// The flow is resynced from the pack whether the load succeeded or not.
+    /// The `--jar` route carries only its own build's language, so a refused
+    /// load is the ordinary case there rather than an edge one, and a row left
+    /// naming a language the pack never loaded is worse than a row that
+    /// refuses to move.
     pub fn set_locale(&mut self, tag: &str) -> Result<(), DesktopError> {
-        self.pack
+        let outcome = self
+            .pack
             .set_locale_from_content(&self.content, tag)
-            .map_err(|error| DesktopError(error.to_string()))?;
-        self.flow.set_locale(tag);
-        Ok(())
+            .map_err(|error| DesktopError(error.to_string()));
+        self.flow.set_locale(self.pack.locale().tag);
+        outcome
     }
 
     /// The recovered language currently drawn.
@@ -578,7 +593,6 @@ impl NativePlay {
                 ChromeAction::SelectLocale { tag } => {
                     if let Err(error) = self.set_locale(tag) {
                         eprintln!("warning: {error}");
-                        self.flow.set_locale(self.pack.locale().tag);
                     }
                 }
                 // The recovered equipment toggle and attribute upgrade,

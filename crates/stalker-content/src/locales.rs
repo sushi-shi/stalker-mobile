@@ -10,9 +10,12 @@
 //! [`CatalogState`] records review state, not completeness: a draft catalog is
 //! expected to cover every key with compatible variable signatures, and the
 //! completeness gates below hold it to that. Draft simply means no native
-//! speaker has signed the text off yet, which is why
-//! [`crate::LocalizationSet::player_locales`] hides it from the player-facing
-//! selector.
+//! speaker has signed the text off yet, which is what
+//! [`crate::LocalizationSet::reviewed_locales`] reports. Being reviewed and
+//! being offered to the player are two separate facts: the settings row
+//! cycles every language a face is cut for ([`crate::FONT_LOCALES`]), drafts
+//! included, and [`crate::FontLocale::reviewed`] is where a caller asks which
+//! of those has been signed off.
 
 use crate::{CatalogState, LocaleCatalog, LocalizationError, LocalizationSet};
 
@@ -93,39 +96,47 @@ pub struct RecoveredLocale {
     pub data_pack: &'static str,
     /// The code page of that pack's font atlas.
     pub page: stalker_formats::text::GlyphPage,
-    /// The two-letter code the settings row draws. It is deliberately ASCII:
-    /// the row is painted in whichever font is currently loaded, and no
-    /// recovered atlas can spell every endonym.
+    /// The two-letter code the settings row draws.
+    ///
+    /// It is deliberately ASCII: the row is painted in whichever font is
+    /// currently loaded, and no recovered atlas can spell every endonym. It is
+    /// deliberately *lowercase* too, because the recovered rows are: every
+    /// recovered atlas draws its lowercase run as small capitals, so an
+    /// uppercase code stands a head taller than every other value on the
+    /// screen.
     pub code: &'static str,
     /// The archive the pack was read from, for provenance in exporters and
     /// diagnostics.
     pub source_archive: &'static str,
 }
 
-/// Every recovered language, in the order the settings row cycles them.
+/// Every recovered language, Russian first.
 ///
-/// Russian first: it is the canonical baseline the bundle is built from, so
-/// it is also what a fresh profile starts in.
+/// Russian leads because it is the canonical baseline the bundle is built
+/// from and the pack the bundle's root `d` carries. Which language a fresh
+/// profile *opens* in is a separate, presentation-side question that
+/// [`crate::DEFAULT_LOCALE`] answers, and which languages the settings row
+/// offers is [`crate::FONT_LOCALES`]; neither changes what this ledger is for.
 pub const RECOVERED_LOCALES: [RecoveredLocale; 3] = [
     RecoveredLocale {
         tag: "ru",
         data_pack: "d",
         page: stalker_formats::text::GlyphPage::Russian,
-        code: "RU",
+        code: "ru",
         source_archive: "nokia-n70_ru.jar",
     },
     RecoveredLocale {
         tag: "en",
         data_pack: "locales/en/d",
         page: stalker_formats::text::GlyphPage::English,
-        code: "EN",
+        code: "en",
         source_archive: "nokia-6630_en.jar",
     },
     RecoveredLocale {
         tag: "cz",
         data_pack: "locales/cz/d",
         page: stalker_formats::text::GlyphPage::Czech,
-        code: "CZ",
+        code: "cz",
         source_archive: "nokia-n70_cz.jar",
     },
 ];
@@ -133,23 +144,6 @@ pub const RECOVERED_LOCALES: [RecoveredLocale; 3] = [
 /// The recovered locale with this tag.
 pub fn recovered_locale(tag: &str) -> Option<&'static RecoveredLocale> {
     RECOVERED_LOCALES.iter().find(|locale| locale.tag == tag)
-}
-
-/// The recovered locale after `tag`, wrapping round. Used by the settings
-/// row, which cycles rather than opening a list.
-///
-/// The row cycles the *recovered* three, not every language the bundle
-/// carries a pack for. Belarusian, Polish and Ukrainian are unreviewed machine
-/// translations, and [`LocalizationSet::player_locales`] keeps drafts out of
-/// player-facing selectors on purpose; a host may still load one directly
-/// through `ChromePack::set_locale`. A tag outside the recovered three lands
-/// on the first, which is the baseline.
-pub fn next_recovered_locale(tag: &str) -> &'static RecoveredLocale {
-    let index = RECOVERED_LOCALES
-        .iter()
-        .position(|locale| locale.tag == tag)
-        .unwrap_or(0);
-    &RECOVERED_LOCALES[(index + 1) % RECOVERED_LOCALES.len()]
 }
 
 #[cfg(test)]
@@ -210,7 +204,7 @@ mod tests {
     }
 
     #[test]
-    fn the_release_catalog_verifies_and_drafts_stay_out_of_the_selector() {
+    fn the_release_catalog_verifies_and_the_drafts_stay_unreviewed() {
         let registry = n70_localization_registry();
         let catalogs = n70_locale_catalogs().unwrap();
         for source in &LOCALE_SOURCES {
@@ -219,10 +213,19 @@ mod tests {
             assert!(catalog.verify_release(&registry).unwrap().is_complete());
         }
         assert_eq!(
-            catalogs.player_locales(&registry).collect::<Vec<_>>(),
+            catalogs.reviewed_locales(&registry).collect::<Vec<_>>(),
             ["ru"],
-            "reviewed releases only; be and uk are drafts"
+            "reviewed releases only; be, pl and uk are drafts"
         );
+        // Offering a language to the player and having reviewed its text are
+        // separate facts, and the settings row now offers all three drafts.
+        // The distinction has to survive that, so it is asserted from both
+        // sides rather than left implied.
+        for tag in ["be", "pl", "uk"] {
+            let locale = crate::font_locale(tag).expect("a face is cut for this language");
+            assert!(!locale.reviewed(), "{tag} is an unreviewed draft");
+        }
+        assert!(crate::font_locale("ru").expect("the baseline").reviewed());
     }
 
     #[test]

@@ -311,9 +311,16 @@ impl LocalizationSet {
         self.catalogs.get(locale)
     }
 
-    /// Draft or incomplete catalogs remain available to translator tooling,
-    /// but never appear in normal player settings.
-    pub fn player_locales<'a>(
+    /// The catalogs a native speaker has signed off, and that cover the whole
+    /// ledger.
+    ///
+    /// This reports review state and nothing else. It is deliberately not the
+    /// list the settings row offers: the player asked for the draft machine
+    /// translations to be selectable, so `stalker_content::FONT_LOCALES` is
+    /// what the row cycles and `FontLocale::reviewed` is what carries this
+    /// distinction to a caller that needs it. Keeping the two apart is the
+    /// point — "offered" must never quietly come to mean "reviewed".
+    pub fn reviewed_locales<'a>(
         &'a self,
         registry: &'a LocalizationRegistry,
     ) -> impl Iterator<Item = &'a str> + 'a {
@@ -654,7 +661,7 @@ mod tests {
     }
 
     #[test]
-    fn player_selector_hides_drafts_and_incomplete_releases() {
+    fn the_reviewed_list_hides_drafts_and_incomplete_releases() {
         let mut catalogs = LocalizationSet::default();
         catalogs
             .insert(
@@ -670,7 +677,7 @@ mod tests {
             .insert(LocaleCatalog::parse_ftl("pl", CatalogState::Draft, "").unwrap())
             .unwrap();
         assert_eq!(
-            catalogs.player_locales(&registry()).collect::<Vec<_>>(),
+            catalogs.reviewed_locales(&registry()).collect::<Vec<_>>(),
             ["en"]
         );
         assert!(pseudo_localize("Inventory").len() > "Inventory".len());

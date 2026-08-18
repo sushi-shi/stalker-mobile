@@ -613,16 +613,23 @@ const SETTINGS_ITEMS: [usize; 2] = [42, 43];
 /// A deliberate divergence, and the one screen addition the modern game
 /// makes: the recovered settings screen has two rows because a build was one
 /// language, its text baked into that build's own font atlas as glyph
-/// indices. The play bundle carries all three recovered languages, so the
-/// choice a player would look for in settings exists again.
+/// indices. The play bundle carries a pack for every language a face is cut
+/// for, so the choice a player would look for in settings exists again.
 ///
 /// The label and the values are ASCII on purpose. The row is painted in
-/// whichever atlas is currently loaded and the three code pages agree on
-/// nothing but the basic Latin letters and digits, so an endonym would be
-/// undrawable in two languages out of three and a translated label would need
-/// a text slot the original never had. `LANGUAGE` / `RU EN CZ` is the widest
-/// set every recovered font can spell.
-const LANGUAGE_ROW_LABEL: &str = "LANGUAGE";
+/// whichever atlas is currently loaded and the code pages agree on nothing but
+/// the basic Latin letters and digits, so an endonym would be undrawable in
+/// most languages and a translated label would need a text slot the original
+/// never had.
+///
+/// They are *lowercase* on purpose too, and that is a size decision rather
+/// than a spelling one. Every recovered atlas draws its lowercase run as small
+/// capitals — the same cells the digits `0` and `5` are drawn from — and every
+/// recovered settings row is spelled in it: slot 42 is `звуки`, `sounds`,
+/// `zvuk`, and the values are `вкл.`, `on`, `zap.`. Reaching for the
+/// full-height capital cells instead is what made this row stand a head taller
+/// than the two above it.
+pub const LANGUAGE_ROW_LABEL: &str = "language";
 
 /// The settings rows, in the order the cursor walks them.
 pub const SETTINGS_ROW_COUNT: usize = SETTINGS_ITEMS.len() + 1;
@@ -1075,7 +1082,7 @@ pub enum ChromeAction {
     /// the save lives (IndexedDB in the browser, a file natively), so the
     /// flow asks rather than deletes.
     DiscardSave,
-    /// Load another recovered language into the running `ChromePack`
+    /// Load another language into the running `ChromePack`
     /// (`ChromePack::set_locale`). The host owns the archive, so it performs
     /// the swap; the flow only decides which language is next.
     SelectLocale { tag: &'static str },
@@ -1096,9 +1103,11 @@ pub struct PlayChrome {
     /// The flow-owned `settingValues`: `[sound, vibration]`, 0/1, seeded
     /// from the host's persisted record via [`Self::set_settings`].
     pub settings: [i8; 2],
-    /// The chosen recovered language, seeded from the host's persisted
-    /// record via [`Self::set_locale`]. The flow owns the choice; the host
-    /// owns the archive it is loaded from.
+    /// The chosen language, seeded from the host's persisted record via
+    /// [`Self::set_locale`] and defaulting to
+    /// [`stalker_content::DEFAULT_LOCALE`]. The flow owns the choice; the
+    /// host owns the archive it is loaded from, and resyncs this to whatever
+    /// its pack actually holds when a load fails.
     locale: &'static str,
     /// Whether the host has a persisted save (the "Loading" row gate).
     save_available: bool,
@@ -1142,7 +1151,7 @@ impl PlayChrome {
         let mut flow = Self {
             screen: ChromeScreen::SoundConfirm,
             settings: [1, 1],
-            locale: stalker_content::RECOVERED_LOCALES[0].tag,
+            locale: stalker_content::DEFAULT_LOCALE,
             save_available: with_load,
             character: CharacterChrome::default(),
             carousel_context: 0,
@@ -1194,7 +1203,7 @@ impl PlayChrome {
         });
     }
 
-    /// The chosen recovered language.
+    /// The chosen language.
     pub fn locale(&self) -> &'static str {
         self.locale
     }
@@ -1203,10 +1212,9 @@ impl PlayChrome {
     /// [`Self::set_settings`]; the host must load the same language into its
     /// `ChromePack`, which is what actually changes the pixels.
     ///
-    /// Any language the bundle carries a pack for is accepted, not only the
-    /// three the row cycles: a host that loaded one into its `ChromePack` has
-    /// to be able to say so, or the row would show one language over another
-    /// language's pixels.
+    /// Any language the bundle carries a pack for is accepted: a host that
+    /// loaded one into its `ChromePack` has to be able to say so, or the row
+    /// would show one language over another language's pixels.
     pub fn set_locale(&mut self, tag: &str) {
         if let Some(locale) = stalker_content::font_locale(tag) {
             self.locale = locale.tag;
@@ -1542,7 +1550,7 @@ impl PlayChrome {
                 ChromeInput::Fire | ChromeInput::SoftRight => {
                     let row = settings.selected;
                     if row == LANGUAGE_ROW {
-                        self.locale = stalker_content::next_recovered_locale(self.locale).tag;
+                        self.locale = stalker_content::next_player_locale(self.locale).tag;
                         vec![ChromeAction::SelectLocale { tag: self.locale }]
                     } else {
                         self.settings[row] = if self.settings[row] == 0 { 1 } else { 0 };
@@ -1936,7 +1944,7 @@ mod tests {
             vec![ChromeAction::PersistSettings {
                 sound: false,
                 vibration: true,
-                locale: "ru"
+                locale: stalker_content::DEFAULT_LOCALE
             }]
         );
         assert!(matches!(flow.screen, ChromeScreen::MainMenu(_)));
@@ -2002,7 +2010,7 @@ mod tests {
             vec![ChromeAction::PersistSettings {
                 sound: false,
                 vibration: false,
-                locale: "ru"
+                locale: stalker_content::DEFAULT_LOCALE
             }]
         );
         assert!(matches!(flow.screen, ChromeScreen::MainMenu(_)));

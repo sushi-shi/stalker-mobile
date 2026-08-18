@@ -31,7 +31,7 @@ use stalker_formats::data_pack::{self, DataPack, TextTable};
 use stalker_formats::font_build::{Donors, FontError, GeneratedFont, GlyphDonor};
 use stalker_formats::text::{GlyphPage, NEWLINE_GLYPH, SPACE_GLYPH};
 
-use crate::localization::{LocaleCatalog, LocalizationError};
+use crate::localization::{CatalogState, LocaleCatalog, LocalizationError};
 use crate::{
     locale_catalog, n70_legacy_text_map, LegacyTextClass, LOCALE_SOURCES, N70_TEXT_SLOT_COUNT,
     RECOVERED_LOCALES,
@@ -59,9 +59,14 @@ pub enum SlotText {
 pub struct FontLocale {
     /// BCP-47 tag, matching the catalog in `locales/` where there is one.
     pub tag: &'static str,
-    /// The two-letter code the settings row draws. It is deliberately ASCII:
-    /// the row is painted in whichever face is loaded, and the basic page is
-    /// the only span every face is guaranteed to share.
+    /// The two-letter code the settings row draws.
+    ///
+    /// It is deliberately ASCII: the row is painted in whichever face is
+    /// loaded, and the basic page is the only span every face is guaranteed to
+    /// share. It is deliberately lowercase, because every recovered atlas
+    /// draws its lowercase run as small capitals and the recovered rows beside
+    /// it are spelled that way; an uppercase code reaches for the full-height
+    /// capital cells and stands visibly taller than the rest of the screen.
     pub code: &'static str,
     /// The recovered archive whose `d` pack supplies the base cells, the
     /// metrics and the two palettes.
@@ -83,14 +88,17 @@ pub struct FontLocale {
     pub generated: bool,
 }
 
-/// Every language a face is cut for, in the order the packs are built.
+/// Every language a face is cut for, in the order the packs are built and the
+/// order the settings row cycles them.
 ///
-/// The first three are the recovered languages, in the order the settings row
-/// cycles them; the drafts follow.
+/// The first three are the recovered languages; the drafts follow. The row
+/// offers all six: the player asked for Belarusian, Polish and Ukrainian to be
+/// selectable, and the bundle already carries a complete generated pack for
+/// each. Offered is not reviewed — see [`FontLocale::reviewed`].
 pub const FONT_LOCALES: [FontLocale; 6] = [
     FontLocale {
         tag: "ru",
-        code: "RU",
+        code: "ru",
         source_archive: "nokia-n70_ru.jar",
         page: GlyphPage::Russian,
         slots: SlotText::Recovered,
@@ -99,7 +107,7 @@ pub const FONT_LOCALES: [FontLocale; 6] = [
     },
     FontLocale {
         tag: "en",
-        code: "EN",
+        code: "en",
         source_archive: "nokia-6630_en.jar",
         page: GlyphPage::English,
         slots: SlotText::Recovered,
@@ -108,7 +116,7 @@ pub const FONT_LOCALES: [FontLocale; 6] = [
     },
     FontLocale {
         tag: "cz",
-        code: "CZ",
+        code: "cz",
         source_archive: "nokia-n70_cz.jar",
         page: GlyphPage::Czech,
         slots: SlotText::Recovered,
@@ -117,7 +125,7 @@ pub const FONT_LOCALES: [FontLocale; 6] = [
     },
     FontLocale {
         tag: "be",
-        code: "BE",
+        code: "be",
         source_archive: "nokia-n70_ru.jar",
         page: GlyphPage::Russian,
         slots: SlotText::Catalog,
@@ -126,7 +134,7 @@ pub const FONT_LOCALES: [FontLocale; 6] = [
     },
     FontLocale {
         tag: "pl",
-        code: "PL",
+        code: "pl",
         source_archive: "nokia-n70_ru.jar",
         page: GlyphPage::English,
         slots: SlotText::Catalog,
@@ -135,7 +143,7 @@ pub const FONT_LOCALES: [FontLocale; 6] = [
     },
     FontLocale {
         tag: "uk",
-        code: "UK",
+        code: "uk",
         source_archive: "nokia-n70_ru.jar",
         page: GlyphPage::Russian,
         slots: SlotText::Catalog,
@@ -153,9 +161,55 @@ pub const FONT_DONOR_ARCHIVES: [&str; 3] =
 /// The archive whose page donates the acute, the caron and `Ó`/`ó`.
 pub const ACCENT_DONOR_ARCHIVE: &str = "nokia-n70_cz.jar";
 
+impl FontLocale {
+    /// Whether a native speaker has signed this language's text off.
+    ///
+    /// Two facts live side by side here and must not collapse into one.
+    /// *Offered* is [`FONT_LOCALES`]: every language the runtime can load and
+    /// the settings row can reach. *Reviewed* is this, and it reads the
+    /// catalogs' own [`CatalogState`] — the same state
+    /// `LocalizationSet::reviewed_locales` reports — so a draft that is offered
+    /// to the player is still recorded as a draft. A recovered language ships
+    /// the original build's own words rather than a translation of them, so it
+    /// is reviewed by provenance and has no catalog state to consult.
+    pub fn reviewed(&self) -> bool {
+        match self.slots {
+            SlotText::Recovered => true,
+            SlotText::Catalog => LOCALE_SOURCES
+                .iter()
+                .find(|source| source.locale == self.tag)
+                .is_some_and(|source| source.state == CatalogState::Release),
+        }
+    }
+}
+
+/// The language a fresh profile opens in.
+///
+/// English, because that is the language the most players can read and the one
+/// the player asked to land on. This is a presentation default and nothing
+/// more: the Russian N70 build remains the code and content baseline the whole
+/// project is recovered from, the play bundle is still built from it, and its
+/// pack is still the root `d`. A persisted choice always wins over this, and a
+/// bundle that cannot supply this language falls back to the pack it did load
+/// rather than showing one language's code over another language's pixels.
+pub const DEFAULT_LOCALE: &str = "en";
+
 /// The language with this tag, if a face is cut for it.
 pub fn font_locale(tag: &str) -> Option<&'static FontLocale> {
     FONT_LOCALES.iter().find(|locale| locale.tag == tag)
+}
+
+/// The language the settings row moves to after `tag`, wrapping round. The row
+/// cycles rather than opening a list, exactly as the recovered rows toggle.
+///
+/// Every language a face is cut for is offered, drafts included; a tag no face
+/// is cut for lands on the first entry.
+pub fn next_player_locale(tag: &str) -> &'static FontLocale {
+    let index = FONT_LOCALES
+        .iter()
+        .position(|locale| locale.tag == tag)
+        .unwrap_or(0);
+    &FONT_LOCALES[(index + 1) % FONT_LOCALES.len()]
 }
 
 // ---------------------------------------------------------------------------
@@ -481,14 +535,66 @@ mod tests {
         }
     }
 
-    /// Every code the row can draw is ASCII, because the row is painted in
-    /// whichever face happens to be loaded.
+    /// Every code the row can draw is lowercase ASCII, because the row is
+    /// painted in whichever face happens to be loaded and sits beside
+    /// recovered rows that are spelled in the atlas's small-capital run.
     #[test]
     fn every_language_code_is_drawable_by_every_face() {
         for locale in &FONT_LOCALES {
             assert!(locale.code.is_ascii(), "{}", locale.tag);
             assert_eq!(locale.code.len(), 2, "{}", locale.tag);
+            assert_eq!(
+                locale.code,
+                locale.code.to_ascii_lowercase(),
+                "{}: an uppercase code draws a head taller than the rows \
+                 beside it",
+                locale.tag
+            );
             assert!(font_locale(locale.tag).is_some());
         }
+    }
+
+    /// The row offers every language a face is cut for, and the cycle is a
+    /// cycle: it visits each one once and comes home.
+    #[test]
+    fn the_row_cycles_every_offered_language_once() {
+        let start = DEFAULT_LOCALE;
+        let mut seen = vec![start];
+        let mut tag = start;
+        for _ in 0..FONT_LOCALES.len() {
+            tag = next_player_locale(tag).tag;
+            seen.push(tag);
+        }
+        assert_eq!(seen.first(), seen.last(), "the cycle comes home");
+        let mut visited: Vec<&str> = seen[..FONT_LOCALES.len()].to_vec();
+        visited.sort_unstable();
+        let mut offered: Vec<&str> = FONT_LOCALES.iter().map(|locale| locale.tag).collect();
+        offered.sort_unstable();
+        assert_eq!(visited, offered, "every offered language is reachable");
+        // A tag no face is cut for lands on the first entry rather than
+        // wandering off the table.
+        assert_eq!(next_player_locale("de").tag, FONT_LOCALES[1].tag);
+    }
+
+    /// The player-facing default is English, and it names a language the
+    /// runtime can actually load.
+    ///
+    /// The value is pinned rather than merely checked for consistency: it is
+    /// a decision the player made, and a gate that read the constant back to
+    /// itself would let the decision be reversed silently. What it opens on
+    /// in *pixels* is a separate claim, gated beside the settings row in
+    /// `stalker-present`'s `locale_switch`.
+    #[test]
+    fn the_default_language_is_english_and_the_bundle_carries_it() {
+        assert_eq!(DEFAULT_LOCALE, "en");
+        let locale = font_locale(DEFAULT_LOCALE).expect("a face is cut for the default");
+        assert_eq!(locale.tag, DEFAULT_LOCALE);
+        // And the provenance baseline is untouched by it: the bundle is still
+        // built from the Russian archive and its pack is still the root `d`.
+        assert_eq!(
+            (RECOVERED_LOCALES[0].tag, RECOVERED_LOCALES[0].data_pack),
+            ("ru", "d"),
+            "the presentation default must not move the content baseline"
+        );
     }
 }

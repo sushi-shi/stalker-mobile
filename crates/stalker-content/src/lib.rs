@@ -22,8 +22,9 @@ pub use dialogue::{
     DialogueGraph, DialogueNode, DialoguePhase, Speech, Transition,
 };
 pub use fonts::{
-    font_locale, generate_font_pack, generate_font_packs, FontDonors, FontLocale, FontPackError,
-    GeneratedFontPack, SlotText, ACCENT_DONOR_ARCHIVE, FONT_DONOR_ARCHIVES, FONT_LOCALES,
+    font_locale, generate_font_pack, generate_font_packs, next_player_locale, FontDonors,
+    FontLocale, FontPackError, GeneratedFontPack, SlotText, ACCENT_DONOR_ARCHIVE, DEFAULT_LOCALE,
+    FONT_DONOR_ARCHIVES, FONT_LOCALES,
 };
 pub use id::{DialogueId, EntityId, ItemId, LevelId, StableIdError, TextKey};
 pub use import::{
@@ -31,8 +32,8 @@ pub use import::{
     ImportError, ImportedLevel,
 };
 pub use locales::{
-    locale_catalog, n70_locale_catalogs, next_recovered_locale, recovered_locale, LocaleSource,
-    RecoveredLocale, LOCALE_SOURCES, RECOVERED_LOCALES,
+    locale_catalog, n70_locale_catalogs, recovered_locale, LocaleSource, RecoveredLocale,
+    LOCALE_SOURCES, RECOVERED_LOCALES,
 };
 pub use localization::{
     legacy_slot, n70_legacy_text_map, pseudo_localize, CatalogState, LegacyTextClass,

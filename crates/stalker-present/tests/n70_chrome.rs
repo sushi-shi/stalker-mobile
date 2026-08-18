@@ -526,15 +526,20 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
         toggled_frame.rgba(),
         "the toggled value redraws"
     );
-    // Toggle back on and leave through the recovered save route.
+    // Toggle back on and leave through the recovered save route. The record
+    // carries whatever language the row is on rather than a language named
+    // here: which one a fresh profile opens in is a decision `stalker-content`
+    // owns and `locale_switch` gates, and restating it here would only give it
+    // a second owner to drift from.
     chrome.handle_input(ChromeInput::Fire, None, None, &mut dialogue, 10_050);
+    let chosen_locale = chrome.locale();
     let actions = chrome.handle_input(ChromeInput::SoftLeft, None, None, &mut dialogue, 10_050);
     assert_eq!(
         actions,
         vec![stalker_present::screens::ChromeAction::PersistSettings {
             sound: true,
             vibration: true,
-            locale: "ru"
+            locale: chosen_locale
         }]
     );
     assert!(matches!(chrome.screen, ChromeScreen::MainMenu(_)));

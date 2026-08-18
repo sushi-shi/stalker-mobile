@@ -44,11 +44,13 @@ fn settings_file(save_file: &Path) -> std::path::PathBuf {
 }
 
 /// The persisted profile record: the two recovered 0/1 digits (sound,
-/// vibration) followed by the chosen language tag. An older two-digit record
-/// still reads, and lands on the baseline language, as does a tag the project
-/// cuts no face for.
-fn read_settings(path: &Path) -> (bool, bool, String) {
-    let baseline = || stalker_content::RECOVERED_LOCALES[0].tag.to_owned();
+/// vibration) followed by the chosen language tag.
+///
+/// The language is returned only when the record actually names one the
+/// project cuts a face for. An older two-digit record, or a tag no face
+/// exists for, yields `None` and leaves the language where the driver's own
+/// default put it, rather than restating that default in a second place.
+fn read_settings(path: &Path) -> (bool, bool, Option<String>) {
     match std::fs::read_to_string(path) {
         Ok(text) => {
             let text = text.trim();
@@ -56,14 +58,10 @@ fn read_settings(path: &Path) -> (bool, bool, String) {
             let sound = digits.next() != Some('0');
             let vibration = digits.next() != Some('0');
             let tag = digits.as_str();
-            let tag = if stalker_content::font_locale(tag).is_some() {
-                tag.to_owned()
-            } else {
-                baseline()
-            };
+            let tag = stalker_content::font_locale(tag).map(|locale| locale.tag.to_owned());
             (sound, vibration, tag)
         }
-        Err(_) => (true, true, baseline()),
+        Err(_) => (true, true, None),
     }
 }
 
@@ -109,8 +107,10 @@ pub fn run(
     // confirmation exactly as the original asks.
     let (sound, vibration, locale) = read_settings(&settings_file(save_file));
     play.set_settings(sound, vibration);
-    if let Err(error) = play.set_locale(&locale) {
-        eprintln!("warning: {error}; staying on the baseline language");
+    if let Some(locale) = locale {
+        if let Err(error) = play.set_locale(&locale) {
+            eprintln!("warning: {error}; staying on {}", play.locale());
+        }
     }
     // The audible endpoint: the five AMR effects byte-exact through ffplay's
     // proven AMR-NB decoder, the menu music through the shared placeholder

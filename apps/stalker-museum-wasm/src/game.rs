@@ -426,7 +426,7 @@ impl ModernGame {
             overlay_dirty: false,
         }));
         let audio = Rc::new(RefCell::new(crate::audio::PlayAudio::new(&content)));
-        Ok(Self {
+        let game = Self {
             session: Rc::new(RefCell::new(session)),
             content,
             level,
@@ -439,7 +439,15 @@ impl ModernGame {
                 pending_reload: None,
             })),
             discard_save: Rc::new(std::cell::Cell::new(false)),
-        })
+        };
+        // The pack loads as the bundle's root `d`, which is the Russian
+        // baseline; the flow opens on the player-facing default. Reconciling
+        // the two here, through the very path the settings row uses, is what
+        // keeps the row and the pixels from disagreeing before the page has
+        // restored anything. A bundle without the default keeps the language
+        // it did load and the row follows it.
+        let _ = game.set_locale(stalker_content::DEFAULT_LOCALE.to_owned());
+        Ok(game)
     }
 
     /// The level the page's uploaded scene actually is, or an empty string
@@ -473,19 +481,33 @@ impl ModernGame {
             .unwrap_or_default()
     }
 
-    /// Every recovered language the bundle carries, as
-    /// `[{"tag","code"},…]` in the order the settings row cycles them.
+    /// Every language the bundle carries a pack for, as
+    /// `[{"tag","code","source_archive","reviewed"},…]` in the order the
+    /// settings row cycles them.
+    ///
+    /// `reviewed` is carried because being offered and being reviewed are
+    /// separate facts: Belarusian, Polish and Ukrainian are offered to the
+    /// player and are still unreviewed machine translations.
     pub fn locales_json(&self) -> String {
-        let entries: Vec<String> = stalker_content::RECOVERED_LOCALES
+        let entries: Vec<String> = stalker_content::FONT_LOCALES
             .iter()
             .map(|locale| {
                 format!(
-                    r#"{{"tag":"{}","code":"{}","source_archive":"{}"}}"#,
-                    locale.tag, locale.code, locale.source_archive
+                    r#"{{"tag":"{}","code":"{}","source_archive":"{}","reviewed":{}}}"#,
+                    locale.tag,
+                    locale.code,
+                    locale.source_archive,
+                    locale.reviewed()
                 )
             })
             .collect();
         format!("[{}]", entries.join(","))
+    }
+
+    /// The language a fresh profile opens in, for a page that has no
+    /// persisted record to restore.
+    pub fn default_locale(&self) -> String {
+        stalker_content::DEFAULT_LOCALE.to_owned()
     }
 
     /// The recovered language currently drawn.
@@ -493,17 +515,22 @@ impl ModernGame {
         self.chrome.borrow().flow.locale().to_owned()
     }
 
-    /// Loads one recovered language into the running pack and records the
-    /// choice on the flow, so the settings row and the pixels agree. Call
-    /// right after construction to restore a persisted choice.
+    /// Loads one language into the running pack and records the choice on the
+    /// flow, so the settings row and the pixels agree. Call right after
+    /// construction to restore a persisted choice.
+    ///
+    /// The flow is resynced from the pack whether the load succeeded or not:
+    /// a row naming a language the pack never loaded is worse than a row that
+    /// refuses to move.
     pub fn set_locale(&self, tag: String) -> Result<(), JsValue> {
         let mut chrome = self.chrome.borrow_mut();
         let ChromeContext { pack, flow, .. } = &mut *chrome;
-        pack.set_locale_from_content(&self.content, &tag)
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        flow.set_locale(&tag);
+        let outcome = pack
+            .set_locale_from_content(&self.content, &tag)
+            .map_err(|error| JsValue::from_str(&error.to_string()));
+        flow.set_locale(pack.locale().tag);
         chrome.overlay_dirty = true;
-        Ok(())
+        outcome
     }
 
     /// Whether the recovered ending erased the player profile since the last
@@ -612,16 +639,15 @@ impl ModernGame {
                 // archive.
                 ChromeAction::SelectLocale { tag } => {
                     let ChromeContext { pack, flow, .. } = &mut *chrome;
-                    match pack.set_locale_from_content(&self.content, tag) {
-                        Ok(()) => chrome.overlay_dirty = true,
-                        Err(error) => {
-                            web_sys::console::error_1(&JsValue::from_str(&format!(
-                                "language change failed: {error}"
-                            )));
-                            // Put the row back where the pack actually is.
-                            flow.set_locale(pack.locale().tag);
-                        }
+                    if let Err(error) = pack.set_locale_from_content(&self.content, tag) {
+                        web_sys::console::error_1(&JsValue::from_str(&format!(
+                            "language change failed: {error}"
+                        )));
                     }
+                    // The row follows the pack either way: a refused load
+                    // leaves it where the pixels actually are.
+                    flow.set_locale(pack.locale().tag);
+                    chrome.overlay_dirty = true;
                 }
                 ChromeAction::DiscardSave => page_action = "discard_save".to_owned(),
                 // The recovered equipment toggle and attribute upgrade,
