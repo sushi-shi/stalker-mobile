@@ -437,7 +437,7 @@ mod tests {
                 SinkOp::StopActive,
                 SinkOp::Start {
                     track: TrackId::MenuMusic,
-                    gain: 0.65,
+                    gain: 0.6,
                     repeat: true
                 }
             ]
@@ -471,7 +471,7 @@ mod tests {
                 ops.last(),
                 Some(&SinkOp::Start {
                     track: TrackId::MenuMusic,
-                    gain: 0.65,
+                    gain: 0.6,
                     repeat: true,
                 }),
                 "the modernized menu track loops"
@@ -499,7 +499,7 @@ mod tests {
             ops.last(),
             Some(&SinkOp::Start {
                 track: TrackId::MenuMusic,
-                gain: 0.65,
+                gain: 0.6,
                 repeat: false,
             }),
             "the recovered track plays once"
@@ -513,7 +513,7 @@ mod tests {
                 SinkOp::StopActive,
                 SinkOp::Start {
                     track: TrackId::MenuMusic,
-                    gain: 0.65,
+                    gain: 0.6,
                     repeat: false,
                 }
             ],

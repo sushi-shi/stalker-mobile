@@ -2441,7 +2441,7 @@ Last updated: 2026-08-18
   tracks and 696 notes, with a maximum polyphony of 4. The overdriven guitar
   alone carries 256 of those notes, which is why rendering it as a naive
   square wave dominated the result.
-- The browser and desktop hosts play that synthesized menu track at level 65
+- The browser and desktop hosts play that synthesized menu track at level 60
   while leaving the recovered 80-normal/50-ducked gameplay levels unchanged
   (2026-08-18). This is a reviewed presentation balance: equal linear peak
   gain made the continuous MIDI mix sound louder than the sparse AMR effects,
@@ -2478,7 +2478,7 @@ Last updated: 2026-08-18
   menu-audio oracle drives the transliteration and the modern chrome through
   boot, into the settings screen and back, and compares their MMAPI decisions:
   track choice, starts, and stop-and-rewind pairs. Its recovered baseline still
-  pins menu playback at level 80; the modern host's reviewed level-65 balance is
+  pins menu playback at level 80; the modern host's reviewed level-60 balance is
   now an intentional presentation divergence whose oracle reconciliation is
   deferred. Timbre is not comparable at all: the transliteration renders MIDI
   by spawning `timidity`, whose output belongs to the installed patch set
@@ -2535,7 +2535,7 @@ path.
 **Release-phase decisions pending** (see `docs/MODERN_ENGINE_PLAN.md`): glyph
 coverage for the Belarusian and Ukrainian drafts and for the Polish locale now
 being added, and native review of the drafts' 12 flagged messages. The
-menu-music curve is now a reviewed host policy: synthesized MIDI uses level 65
+menu-music curve is now a reviewed host policy: synthesized MIDI uses level 60
 and gameplay retains the recovered 80-normal/50-ducked levels.
 
 **The synth's timbre is no longer a placeholder (2026-08-17).** The

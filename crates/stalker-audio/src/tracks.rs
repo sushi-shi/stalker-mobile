@@ -108,7 +108,7 @@ pub const DUCKED_LEVEL: i32 = 50;
 /// continuous mix sounds louder than the sparse AMR effects at equal peak
 /// gain, so only this host-rendered track is attenuated below the recovered
 /// normal level.
-pub const MENU_MUSIC_LEVEL: i32 = 65;
+pub const MENU_MUSIC_LEVEL: i32 = 60;
 
 /// Maps an MMAPI `VolumeControl` level (0..=100) onto a linear host gain.
 /// MMAPI leaves the level-to-loudness curve to the device; linear is this
@@ -148,7 +148,7 @@ mod tests {
     fn the_volume_levels_hold_the_recovered_and_host_policies() {
         assert_eq!(NORMAL_LEVEL, 80);
         assert_eq!(DUCKED_LEVEL, 50);
-        assert_eq!(MENU_MUSIC_LEVEL, 65);
+        assert_eq!(MENU_MUSIC_LEVEL, 60);
         assert_eq!(gain_for_level(NORMAL_LEVEL), 0.8);
         assert_eq!(gain_for_level(DUCKED_LEVEL), 0.5);
         assert_eq!(gain_for_level(-5), 0.0);
