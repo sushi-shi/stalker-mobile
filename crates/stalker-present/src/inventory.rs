@@ -37,11 +37,14 @@
 //!   cannot differ.
 //! - Exchange Up/Down (including browser wheel input) walks counterparty
 //!   stock followed by player inventory instead of blindly toggling panels.
-//! - Item-information rows retain localized legacy wording but add spacing at
-//!   authored row boundaries and draw numeric values with the highlight face.
+//! - Item-information rows retain localized legacy wording but use Help's
+//!   authored-row spacing and hanging continuation indent. Complete numeric
+//!   tokens use the highlight face; atlas-cell numbers never stand in for
+//!   that classification because some Cyrillic letters share digit cells.
 
 use stalker_engine::items::item_weight_tenths;
 use stalker_engine::{GameSnapshot, GameplayState, ShopScreen, ShopState};
+use stalker_formats::text::CodePage;
 
 use crate::hud;
 use crate::pack::ChromePack;
@@ -52,9 +55,8 @@ use crate::sprites::{
 };
 use crate::surface::Surface;
 use crate::text::{
-    concat_glyphs, draw_glyph_run, draw_glyph_run_with_decimal_point, draw_text, glyph_advance,
-    tenths_decimal_glyphs, text_glyphs_signed, unsigned_decimal_glyphs, wrap_text,
-    DECIMAL_POINT_GLYPH, NEWLINE_GLYPH,
+    concat_glyphs, draw_glyph_run, draw_text, glyph_advance, tenths_decimal_glyphs,
+    text_glyphs_signed, unsigned_decimal_glyphs, DECIMAL_POINT_GLYPH, NEWLINE_GLYPH, SPACE_GLYPH,
 };
 use crate::{FAITHFUL_LOGICAL_HEIGHT as HEIGHT_U32, FAITHFUL_LOGICAL_WIDTH as WIDTH_U32};
 
@@ -164,84 +166,39 @@ pub fn carried_weight_tenths(carried: &[i16]) -> i32 {
     carried.iter().map(|&raw| item_weight_tenths(raw)).sum()
 }
 
-const DESCRIPTION_ROW_GAP: i32 = 2;
+const DESCRIPTION_CONTINUATION_INDENT: i32 = 7;
 
-fn glyph_is_digit(glyph: i8) -> bool {
-    (0..=9).contains(&glyph)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StyledGlyph {
+    glyph: i8,
+    highlighted: bool,
 }
 
-fn glyph_is_numeric(
-    pack: &ChromePack,
-    glyphs: &[i8],
-    index: usize,
-    decimal_sentinel: bool,
-) -> bool {
-    let glyph = glyphs[index];
-    if glyph_is_digit(glyph) {
-        return true;
+fn styled_width(pack: &ChromePack, glyphs: &[StyledGlyph]) -> i32 {
+    let mut width: i32 = glyphs
+        .iter()
+        .map(|styled| {
+            glyph_advance(
+                pack.font(usize::from(!styled.highlighted)),
+                i32::from(styled.glyph),
+            )
+        })
+        .sum();
+    if let Some(last) = glyphs.last() {
+        width -= i32::from(pack.font(usize::from(!last.highlighted)).spacing);
     }
-    let between_digits = index > 0
-        && index + 1 < glyphs.len()
-        && glyph_is_digit(glyphs[index - 1])
-        && glyph_is_digit(glyphs[index + 1]);
-    if !between_digits {
-        return false;
-    }
-    if decimal_sentinel && glyph == DECIMAL_POINT_GLYPH {
-        return true;
-    }
-    (glyph >= 0)
-        && pack
-            .language()
-            .and_then(|language| language.font.page.character(glyph as u8))
-            .is_some_and(|character| matches!(character, '.' | ','))
+    width
 }
 
-/// Draws one glyph sequence through the regular face while switching only
-/// numeric runs to the highlight face. Generated decimal readouts use `-1`
-/// as a point sentinel; recovered prose instead reads punctuation through the
-/// active language's real code page.
-fn draw_number_highlighted_run(
+fn draw_styled_run(
     surface: &mut Surface,
     pack: &ChromePack,
-    glyphs: &[i8],
+    glyphs: &[StyledGlyph],
     mut x: i32,
     mut y: i32,
     anchor: i32,
-    decimal_sentinel: bool,
 ) {
-    let glyph_for_draw = |index: usize| {
-        if decimal_sentinel
-            && glyphs[index] == DECIMAL_POINT_GLYPH
-            && glyph_is_numeric(pack, glyphs, index, true)
-        {
-            63
-        } else {
-            i32::from(glyphs[index])
-        }
-    };
-    let mut width: i32 = glyphs
-        .iter()
-        .enumerate()
-        .map(|(index, _)| {
-            let font = pack.font(usize::from(!glyph_is_numeric(
-                pack,
-                glyphs,
-                index,
-                decimal_sentinel,
-            )));
-            glyph_advance(font, glyph_for_draw(index))
-        })
-        .sum();
-    if let Some(last) = glyphs.len().checked_sub(1) {
-        let font = pack.font(usize::from(!glyph_is_numeric(
-            pack,
-            glyphs,
-            last,
-            decimal_sentinel,
-        )));
-        width -= i32::from(font.spacing);
-    }
+    let width = styled_width(pack, glyphs);
     if anchor & 1 != 0 {
         x -= width / 2;
     } else if anchor & 2 != 0 {
@@ -253,18 +210,174 @@ fn draw_number_highlighted_run(
     } else if anchor >> 2 >= 2 {
         y -= height;
     }
-    for (index, _) in glyphs.iter().enumerate() {
-        let highlighted = glyph_is_numeric(pack, glyphs, index, decimal_sentinel);
-        let font = pack.font(usize::from(!highlighted));
-        let glyph = glyph_for_draw(index);
+    for styled in glyphs {
+        let font = pack.font(usize::from(!styled.highlighted));
+        let glyph = i32::from(styled.glyph);
         draw_glyph_run(surface, font, &[glyph as i8], x, y, 0);
         x += glyph_advance(font, glyph);
     }
 }
 
+/// Styles a generated numeric value independently of its suffix. The decimal
+/// formatter uses the space sentinel as a point; converting it here is safe
+/// because only the caller-designated value reaches this function.
+fn generated_value(glyphs: &[i8]) -> Vec<StyledGlyph> {
+    glyphs
+        .iter()
+        .map(|&glyph| StyledGlyph {
+            glyph: if glyph == DECIMAL_POINT_GLYPH {
+                63
+            } else {
+                glyph
+            },
+            highlighted: true,
+        })
+        .collect()
+}
+
+fn regular_text(glyphs: &[i8]) -> Vec<StyledGlyph> {
+    glyphs
+        .iter()
+        .map(|&glyph| StyledGlyph {
+            glyph,
+            highlighted: false,
+        })
+        .collect()
+}
+
+fn append_styled(target: &mut Vec<StyledGlyph>, source: &[StyledGlyph]) {
+    target.extend_from_slice(source);
+}
+
+/// Finds complete numeric tokens in already-encoded legacy prose. This must
+/// use token context: on the Russian page, for example, lowercase Cyrillic
+/// `о` and digit `0` deliberately share cell zero. Runs containing an
+/// unambiguous digit are numbers; runs made only from ambiguous cells require
+/// numeric punctuation or a stat-label delimiter.
+fn numeric_token_mask(page: Option<&CodePage>, glyphs: &[i8]) -> Vec<bool> {
+    let Some(page) = page else {
+        return vec![false; glyphs.len()];
+    };
+    let digit_cells: Vec<u8> = ('0'..='9').filter_map(|digit| page.glyph(digit)).collect();
+    let punctuation_cells: Vec<u8> = ['.', ',']
+        .into_iter()
+        .filter_map(|punctuation| page.glyph(punctuation))
+        .collect();
+    let is_digit = |glyph: i8| glyph >= 0 && digit_cells.contains(&(glyph as u8));
+    let is_decimal = |glyph: i8| glyph >= 0 && punctuation_cells.contains(&(glyph as u8));
+    let has_alpha_reading = |glyph: i8| {
+        glyph >= 0
+            && page
+                .readings()
+                .any(|(cell, character)| cell == glyph as u8 && character.is_alphabetic())
+    };
+    let mut highlighted = vec![false; glyphs.len()];
+    let mut index = 0;
+    while index < glyphs.len() {
+        if !is_digit(glyphs[index]) {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        let mut has_unambiguous_digit = !has_alpha_reading(glyphs[index]);
+        index += 1;
+        while index < glyphs.len() {
+            if is_digit(glyphs[index]) {
+                has_unambiguous_digit |= !has_alpha_reading(glyphs[index]);
+                index += 1;
+                continue;
+            }
+            if is_decimal(glyphs[index]) && index + 1 < glyphs.len() && is_digit(glyphs[index + 1])
+            {
+                index += 1;
+                continue;
+            }
+            break;
+        }
+        let end = index;
+        let previous = glyphs[..start]
+            .iter()
+            .rev()
+            .copied()
+            .find(|&glyph| i32::from(glyph) != SPACE_GLYPH);
+        let next = glyphs[end..]
+            .iter()
+            .copied()
+            .find(|&glyph| i32::from(glyph) != SPACE_GLYPH);
+        let delimited_as_stat = previous.is_some_and(|glyph| {
+            glyph >= 0
+                && page
+                    .character(glyph as u8)
+                    .is_some_and(|character| matches!(character, ':' | '+' | '-'))
+        });
+        let followed_by_numeric_punctuation = next.is_some_and(|glyph| {
+            glyph >= 0
+                && page
+                    .character(glyph as u8)
+                    .is_some_and(|character| matches!(character, '.' | ',' | '%'))
+        });
+        if has_unambiguous_digit
+            || delimited_as_stat
+            || followed_by_numeric_punctuation
+            || glyphs[start..end].iter().any(|&glyph| is_decimal(glyph))
+        {
+            highlighted[start..end].fill(true);
+        }
+    }
+    highlighted
+}
+
+fn style_item_paragraph(pack: &ChromePack, glyphs: &[i8]) -> Vec<StyledGlyph> {
+    let highlighted =
+        numeric_token_mask(pack.language().map(|language| &language.font.page), glyphs);
+    glyphs
+        .iter()
+        .zip(highlighted)
+        .map(|(&glyph, highlighted)| StyledGlyph { glyph, highlighted })
+        .collect()
+}
+
+fn wrap_item_paragraph(
+    pack: &ChromePack,
+    glyphs: &[StyledGlyph],
+    first_width: i32,
+    continuation_width: i32,
+) -> Vec<Vec<StyledGlyph>> {
+    let mut lines = Vec::new();
+    let mut current = Vec::new();
+    for word in glyphs.split(|styled| i32::from(styled.glyph) == SPACE_GLYPH) {
+        if word.is_empty() {
+            continue;
+        }
+        let mut candidate = current.clone();
+        if !candidate.is_empty() {
+            candidate.push(StyledGlyph {
+                glyph: SPACE_GLYPH as i8,
+                highlighted: false,
+            });
+        }
+        candidate.extend_from_slice(word);
+        let available = if lines.is_empty() {
+            first_width
+        } else {
+            continuation_width
+        };
+        if !current.is_empty() && styled_width(pack, &candidate) > available {
+            lines.push(current);
+            current = word.to_vec();
+        } else {
+            current = candidate;
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    lines
+}
+
 /// The item-information counterpart to the structured keyboard Help rows.
-/// Authored sentence/stat boundaries receive a small gap, natural wrapping
-/// remains locale-driven, and numeric values use the yellow highlight face.
+/// Each authored row wraps independently, continuation lines use the same
+/// hanging indent as Help, and one empty line separates adjacent rows.
 fn draw_item_information(
     surface: &mut Surface,
     pack: &ChromePack,
@@ -273,25 +386,34 @@ fn draw_item_information(
     y: i32,
     width: i32,
 ) -> i32 {
-    let font = pack.font(1);
-    let lines = wrap_text(&pack.data.text, font, text_id, width);
     let glyphs = text_glyphs_signed(&pack.data.text, text_id);
+    let font = pack.font(1);
     let mut pen_y = y;
-    for (line_index, &(start, count)) in lines.iter().enumerate() {
-        let first = start.max(0) as usize;
-        let last = (start + count).max(0) as usize;
-        let slice = glyphs.get(first..last.min(glyphs.len())).unwrap_or(&[]);
-        draw_number_highlighted_run(surface, pack, slice, x, pen_y, 0, false);
-        pen_y += font.height();
-        if let Some(&(next_start, _)) = lines.get(line_index + 1) {
-            let gap_end = next_start.max(0) as usize;
-            if glyphs
-                .get(last.min(glyphs.len())..gap_end.min(glyphs.len()))
-                .unwrap_or(&[])
-                .contains(&(NEWLINE_GLYPH as i8))
-            {
-                pen_y += DESCRIPTION_ROW_GAP;
-            }
+    let paragraphs: Vec<&[i8]> = glyphs
+        .split(|&glyph| i32::from(glyph) == NEWLINE_GLYPH)
+        .filter(|paragraph| !paragraph.is_empty())
+        .collect();
+    for (paragraph_index, paragraph) in paragraphs.iter().enumerate() {
+        let styled = style_item_paragraph(pack, paragraph);
+        let lines = wrap_item_paragraph(
+            pack,
+            &styled,
+            width,
+            width - DESCRIPTION_CONTINUATION_INDENT,
+        );
+        for (line_index, line) in lines.iter().enumerate() {
+            draw_styled_run(
+                surface,
+                pack,
+                line,
+                x + i32::from(line_index > 0) * DESCRIPTION_CONTINUATION_INDENT,
+                pen_y,
+                0,
+            );
+            pen_y += font.height();
+        }
+        if paragraph_index + 1 < paragraphs.len() {
+            pen_y += font.height();
         }
     }
     pen_y - y
@@ -841,23 +963,28 @@ impl EquipmentChrome {
         }
 
         let panel = composite_id::EQUIPMENT_SLOT_PANEL;
-        let font1 = pack.font(1);
         let table = &pack.data.text;
         // Carried / maximum weight: "current<65>max<64>" with the recovered
-        // decimal-point run, font 1, anchor 5.
-        let weight_glyphs = concat_glyphs(
-            &concat_glyphs(
-                &tenths_decimal_glyphs(carried_weight_tenths(carried)),
-                &text_glyphs_signed(table, 65),
-            ),
-            &concat_glyphs(
-                &unsigned_decimal_glyphs(gameplay.player.maximum_carry_weight_tenths / 10),
-                &text_glyphs_signed(table, 64),
-            ),
+        // decimal-point run, highlighted values, and regular separators.
+        let mut weight_glyphs =
+            generated_value(&tenths_decimal_glyphs(carried_weight_tenths(carried)));
+        append_styled(
+            &mut weight_glyphs,
+            &regular_text(&text_glyphs_signed(table, 65)),
         );
-        draw_glyph_run_with_decimal_point(
+        append_styled(
+            &mut weight_glyphs,
+            &generated_value(&unsigned_decimal_glyphs(
+                gameplay.player.maximum_carry_weight_tenths / 10,
+            )),
+        );
+        append_styled(
+            &mut weight_glyphs,
+            &regular_text(&text_glyphs_signed(table, 64)),
+        );
+        draw_styled_run(
             surface,
-            font1,
+            pack,
             &weight_glyphs,
             composite_part_x(pack, panel, 20),
             composite_part_y(pack, panel, 20),
@@ -865,13 +992,15 @@ impl EquipmentChrome {
         );
         // The selected item's own weight.
         let selected = self.selected_item(carried);
-        let item_weight_glyphs = concat_glyphs(
-            &tenths_decimal_glyphs(item_weight_tenths(selected)),
-            &text_glyphs_signed(table, 64),
+        let mut item_weight_glyphs =
+            generated_value(&tenths_decimal_glyphs(item_weight_tenths(selected)));
+        append_styled(
+            &mut item_weight_glyphs,
+            &regular_text(&text_glyphs_signed(table, 64)),
         );
-        draw_glyph_run_with_decimal_point(
+        draw_styled_run(
             surface,
-            font1,
+            pack,
             &item_weight_glyphs,
             composite_part_x(pack, panel, 19),
             composite_part_y(pack, panel, 19),
@@ -1250,42 +1379,47 @@ impl ExchangeChrome {
         }
 
         // Carried / maximum weight, then the selected item's own weight.
-        let weight_glyphs = concat_glyphs(
-            &concat_glyphs(
-                &tenths_decimal_glyphs(carried_weight_tenths(carried)),
-                &text_glyphs_signed(table, 65),
-            ),
-            &concat_glyphs(
-                &unsigned_decimal_glyphs(gameplay.player.maximum_carry_weight_tenths / 10),
-                &text_glyphs_signed(table, 64),
-            ),
+        let mut weight_glyphs =
+            generated_value(&tenths_decimal_glyphs(carried_weight_tenths(carried)));
+        append_styled(
+            &mut weight_glyphs,
+            &regular_text(&text_glyphs_signed(table, 65)),
+        );
+        append_styled(
+            &mut weight_glyphs,
+            &generated_value(&unsigned_decimal_glyphs(
+                gameplay.player.maximum_carry_weight_tenths / 10,
+            )),
+        );
+        append_styled(
+            &mut weight_glyphs,
+            &regular_text(&text_glyphs_signed(table, 64)),
         );
         let carried_part = if self.screen == ShopScreen::Trade {
             12
         } else {
             10
         };
-        draw_number_highlighted_run(
+        draw_styled_run(
             surface,
             pack,
             &weight_glyphs,
             composite_part_x(pack, panel, carried_part),
             composite_part_y(pack, panel, carried_part),
             5,
-            true,
         );
-        let item_weight = concat_glyphs(
-            &tenths_decimal_glyphs(item_weight_tenths(selected)),
-            &text_glyphs_signed(table, 64),
+        let mut item_weight = generated_value(&tenths_decimal_glyphs(item_weight_tenths(selected)));
+        append_styled(
+            &mut item_weight,
+            &regular_text(&text_glyphs_signed(table, 64)),
         );
-        draw_number_highlighted_run(
+        draw_styled_run(
             surface,
             pack,
             &item_weight,
             composite_part_x(pack, panel, 7),
             composite_part_y(pack, panel, 7),
             5,
-            true,
         );
 
         if self.screen == ShopScreen::Trade {
@@ -1296,18 +1430,18 @@ impl ExchangeChrome {
             } else {
                 price
             };
-            let price_glyphs = concat_glyphs(
-                &unsigned_decimal_glyphs(shown),
-                &text_glyphs_signed(table, 66),
+            let mut price_glyphs = generated_value(&unsigned_decimal_glyphs(shown));
+            append_styled(
+                &mut price_glyphs,
+                &regular_text(&text_glyphs_signed(table, 66)),
             );
-            draw_number_highlighted_run(
+            draw_styled_run(
                 surface,
                 pack,
                 &price_glyphs,
                 composite_part_x(pack, panel, 11),
                 composite_part_y(pack, panel, 11),
                 5,
-                false,
             );
             let mut money = number_sprite_ids(snapshot.money, false);
             let last = money.len() - 1;
@@ -1521,25 +1655,29 @@ impl CharacterChrome {
         }
 
         // Unspent points and the carry-capacity readout.
-        let points_glyphs = concat_glyphs(
-            &text_glyphs_signed(table, 77),
-            &unsigned_decimal_glyphs(level - spent),
+        let mut points_glyphs = regular_text(&text_glyphs_signed(table, 77));
+        append_styled(
+            &mut points_glyphs,
+            &generated_value(&unsigned_decimal_glyphs(level - spent)),
         );
-        draw_glyph_run(
+        draw_styled_run(
             surface,
-            pack.font(1),
+            pack,
             &points_glyphs,
             composite_part_x(pack, rows, 12),
             composite_part_y(pack, rows, 12),
             4,
         );
-        let weight_glyphs = concat_glyphs(
-            &unsigned_decimal_glyphs(gameplay.player.maximum_carry_weight_tenths / 10),
-            &text_glyphs_signed(table, 64),
+        let mut weight_glyphs = generated_value(&unsigned_decimal_glyphs(
+            gameplay.player.maximum_carry_weight_tenths / 10,
+        ));
+        append_styled(
+            &mut weight_glyphs,
+            &regular_text(&text_glyphs_signed(table, 64)),
         );
-        draw_glyph_run(
+        draw_styled_run(
             surface,
-            pack.font(0),
+            pack,
             &weight_glyphs,
             composite_part_x(pack, rows, 13),
             composite_part_y(pack, rows, 13),
@@ -1575,6 +1713,40 @@ impl CharacterChrome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn shared_digit_page() -> CodePage {
+        CodePage::new(
+            vec![
+                'о', '1', '2', '3', '4', 's', '6', '7', '8', '9', ':', '.', ',', '%', 'а', 'ч',
+                'к', 'в',
+            ],
+            vec![(0, '0'), (5, '5')],
+        )
+    }
+
+    #[test]
+    fn numeric_tokens_do_not_turn_shared_letter_cells_yellow() {
+        let page = shared_digit_page();
+        // `очков`: both Cyrillic о letters share digit zero's atlas cell.
+        assert_eq!(
+            numeric_token_mask(Some(&page), &[0, 15, 16, 0, 17]),
+            vec![false; 5]
+        );
+        assert_eq!(numeric_token_mask(Some(&page), &[0]), vec![false]);
+
+        // Definite multi-digit and decimal values still include the shared
+        // zero/five cells once the complete token establishes their meaning.
+        assert_eq!(
+            numeric_token_mask(Some(&page), &[2, 5, -1, 1, 0, 0, -1, 0, 12, 5]),
+            vec![true, true, false, true, true, true, false, true, true, true]
+        );
+        // A single shared-cell zero is numeric after a stat delimiter, while
+        // the sentence-ending point remains regular text.
+        assert_eq!(
+            numeric_token_mask(Some(&page), &[10, -1, 0, 11]),
+            vec![false, false, true, false]
+        );
+    }
 
     #[test]
     fn item_sprites_map_the_recovered_table() {
