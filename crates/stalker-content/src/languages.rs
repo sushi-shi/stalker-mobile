@@ -885,6 +885,7 @@ pack = "d"
 [settings]
 sound = "sounds xx"
 vibration = "vibra xx"
+aim_assist = "aim assist xx"
 fullscreen = "fullscreen xx"
 language = "language xx"
 
@@ -921,6 +922,7 @@ default = true
 [settings]
 sound = "sounds yy"
 vibration = "vibra yy"
+aim_assist = "aim assist yy"
 fullscreen = "fullscreen yy"
 language = "language yy"
 
