@@ -3144,6 +3144,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "stalker-audio",
  "stalker-content",
  "stalker-engine",
  "stalker-formats",

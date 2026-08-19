@@ -59,11 +59,16 @@
 //! - [`synth`]: a deliberately small placeholder synthesizer that renders the
 //!   parsed SMF to PCM. Notes, timing, and tempo are exact; the timbre is an
 //!   honest approximation, not the original device's GM synthesizer.
+//! - [`browser`]: stable names and selection policy for compact Ogg derivatives
+//!   generated from the authoritative sources during site export. The browser
+//!   decodes these asynchronously instead of synthesizing 1.3 million menu
+//!   samples on its UI thread.
 //! - [`director`]: the shared playback policy both hosts drive: engine
 //!   `PlayAudio`/`StopAudio`/`Vibrate` commands in, single-channel sink
 //!   operations and honest counters out.
 
 pub mod amr;
+pub mod browser;
 pub mod death_music;
 pub mod director;
 pub mod easter_egg;

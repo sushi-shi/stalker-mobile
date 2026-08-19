@@ -16,6 +16,7 @@ png = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+stalker-audio = { path = "../../crates/stalker-audio" }
 stalker-content = { path = "../../crates/stalker-content" }
 stalker-engine = { path = "../../crates/stalker-engine" }
 stalker-formats = { path = "../../crates/stalker-formats" }

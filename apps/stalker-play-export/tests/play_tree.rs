@@ -259,9 +259,10 @@ fn the_tree_leaves_the_original_program_behind() {
             "{name} was dropped but is allowed"
         );
     }
-    // And every member that shipped is one the allowlist admits, or one the
-    // language tree accounts for: a language's pack, a language's manifest, or
-    // a reading table those manifests resolve against.
+    // And every member that shipped is one the allowlist admits, one of the
+    // two documented browser-ready menu renders, or one the language tree
+    // accounts for: a language's pack, a language's manifest, or a reading
+    // table those manifests resolve against.
     let authored = authored();
     let mut expected: Vec<String> = Vec::new();
     for language in authored.set().iter() {
@@ -281,13 +282,57 @@ fn the_tree_leaves_the_original_program_behind() {
     }
     for name in built.members.keys() {
         assert!(
-            is_runtime_member(name) || expected.contains(name),
-            "{name} shipped but is neither a runtime member nor part of the language tree"
+            is_runtime_member(name)
+                || stalker_play_export::is_preprocessed_audio_member(name)
+                || expected.contains(name),
+            "{name} shipped but is neither a runtime member, derived menu track, nor part of the language tree"
         );
     }
     for name in &expected {
         assert!(built.members.contains_key(name), "{name} did not ship");
     }
+}
+
+/// The browser receives both recovered menu compositions as compact, derived
+/// audio. They must remain distinct and boot-priority; random selection in the
+/// WebAudio endpoint is meaningful only if both actually reach it.
+#[test]
+fn the_tree_carries_both_preprocessed_menu_variants() {
+    let Some(originals) = originals() else {
+        return;
+    };
+    let built = build_tree(&originals).expect("the tree builds");
+    let n70 = built
+        .members
+        .get(stalker_play_export::MENU_AUDIO_MEMBERS[0])
+        .expect("the N70 menu render ships");
+    let sony = built
+        .members
+        .get(stalker_play_export::MENU_AUDIO_MEMBERS[1])
+        .expect("the Sony Ericsson menu render ships");
+    assert_ne!(n70, sony, "the recovered menu compositions differ");
+    for name in stalker_play_export::MENU_AUDIO_MEMBERS {
+        let member = built
+            .manifest
+            .members
+            .iter()
+            .find(|member| member.path == name)
+            .expect("derived menu member is listed");
+        assert!(member.boot, "{name} must reach the interactive menu");
+        assert!(member.bytes > 1_000, "{name} is not an empty Ogg shell");
+        assert!(
+            built.members[name].starts_with(b"OggS"),
+            "{name} is an Ogg stream"
+        );
+    }
+    let excerpt = built
+        .manifest
+        .members
+        .iter()
+        .find(|member| member.path == stalker_play_export::EASTER_EGG_AUDIO_MEMBER)
+        .expect("the preprocessed hidden excerpt ships");
+    assert!(excerpt.boot);
+    assert!(built.members[&excerpt.path].starts_with(b"OggS"));
 }
 
 /// A recovered language rides along as its build's `d` pack, with only its

@@ -199,7 +199,7 @@ pub struct AudioStats {
     pub suppressed_plays: u32,
     /// Vibrations refused by the enable/zero gates.
     pub suppressed_vibrations: u32,
-    /// The hidden main-menu code's one session-wide latch.
+    /// The hidden main-menu code's pending one-shot camp request.
     pub letov_easter_egg: bool,
     /// Whether the optional first-death background channel is sounding.
     pub death_music: bool,
@@ -220,10 +220,11 @@ pub struct AudioDirector {
     /// off mid-phrase and starts it again from the top, and after its ~29
     /// seconds elapse the menu is silent until some screen edge replays it.
     ///
-    /// With this set, a re-entry into the menu leaves its playback sounding.
-    /// The platform sink interprets the repeating menu start as the hidden
-    /// ten-play sequence and ultimately loops the recovered menu track
-    /// forever. Clear this to restore the recovered behavior exactly.
+    /// With this set, a re-entry into the menu leaves its playback sounding
+    /// and the platform sink loops the recovered menu track forever. The
+    /// hidden excerpt is triggered only by typing `letov`; elapsed loops have
+    /// no presentation meaning. Clear this to restore the recovered behavior
+    /// exactly.
     pub continuous_menu_music: bool,
     active: Option<TrackId>,
     screen: Option<ScreenKind>,
@@ -369,25 +370,23 @@ impl AudioDirector {
         ops: &mut Vec<SinkOp>,
     ) -> Option<AudioDirectorEvent> {
         self.observe_screen(screen, ops);
-        // `death_music` is the terminal half of the hidden campaign. Once it
-        // has finished and the recovered death screen returns to the main
-        // menu, the code has been consumed. Keeping the latch alive here made
-        // every later visit to l1 reload the same autumn camp, including a
-        // completely fresh game.
-        if screen == ScreenKind::MainMenu
-            && self.letov_easter_egg
-            && matches!(self.death_music, DeathMusicState::Finished)
-        {
+        // The code is a one-shot request to stage the next l1 resident scene,
+        // not campaign state. As soon as that autumn camp is actually on
+        // screen, consume it. The resident scene identity continues to drive
+        // its labels, terminal controls, and death music without allowing any
+        // Main Menu/Exit path to leak the request into another campaign.
+        if autumn_camp_visible && self.letov_easter_egg {
             self.letov_easter_egg = false;
             self.menu_code_position = 0;
+        }
+        if screen == ScreenKind::MainMenu && matches!(self.death_music, DeathMusicState::Finished) {
             self.death_music = DeathMusicState::Inactive;
         }
         let campaign_visible = matches!(
             screen,
             ScreenKind::Narrative | ScreenKind::Playing | ScreenKind::List
         );
-        let should_play =
-            self.sound_enabled && self.letov_easter_egg && campaign_visible && autumn_camp_visible;
+        let should_play = self.sound_enabled && campaign_visible && autumn_camp_visible;
         match (self.death_music, should_play) {
             (DeathMusicState::Inactive, true) => {
                 ops.push(SinkOp::StartDeathMusic {
@@ -482,9 +481,9 @@ impl AudioDirector {
         self.active
     }
 
-    /// Whether the main-menu hidden code has activated its session-wide
-    /// presentation changes. Audio and character labels derive from this
-    /// one latch; it is not save-game state.
+    /// Whether the main-menu hidden code has requested an autumn camp that is
+    /// not resident yet. Entering that camp consumes the request; it is never
+    /// save-game state.
     pub fn letov_easter_egg_active(&self) -> bool {
         self.letov_easter_egg
     }
@@ -761,6 +760,10 @@ mod tests {
         ops.clear();
 
         director.observe_context(ScreenKind::Playing, true, 100, &mut ops);
+        assert!(
+            !director.letov_easter_egg_active(),
+            "entering the staged camp consumes the one-shot request"
+        );
         assert_eq!(
             ops,
             [
@@ -791,6 +794,31 @@ mod tests {
         ops.clear();
         director.apply_settings(false, true, &mut ops);
         assert_eq!(ops, [SinkOp::StopActive, SinkOp::StopDeathMusic]);
+    }
+
+    #[test]
+    fn leaving_the_camp_through_the_main_menu_cannot_stage_it_again() {
+        let mut director = AudioDirector::default();
+        let mut ops = Vec::new();
+        director.observe_context(ScreenKind::MainMenu, false, 0, &mut ops);
+        ops.clear();
+        assert!(director.menu_text_input("letov", &mut ops));
+        ops.clear();
+
+        director.observe_context(ScreenKind::Playing, true, 100, &mut ops);
+        assert!(!director.letov_easter_egg_active());
+        ops.clear();
+        director.observe_context(ScreenKind::MainMenu, false, 200, &mut ops);
+        assert!(ops.iter().any(|op| matches!(op, SinkOp::StopDeathMusic)));
+        ops.clear();
+
+        director.observe_context(ScreenKind::Playing, false, 300, &mut ops);
+        assert!(!director.letov_easter_egg_active());
+        assert!(
+            !ops.iter()
+                .any(|op| matches!(op, SinkOp::StartDeathMusic { .. })),
+            "an ordinary later camp must remain ordinary"
+        );
     }
 
     #[test]

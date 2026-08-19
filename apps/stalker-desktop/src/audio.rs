@@ -3,16 +3,15 @@
 //! Policy (which track, when, at what gain) lives in
 //! `stalker_audio::director`; this module only executes [`SinkOp`]s.
 //!
-//! # One decoder for both hosts
+//! # Native decoding
 //!
-//! Every track is PCM this project produced: the five AMR effects come from
-//! the shared 3GPP decoder in `stalker_audio::amr`, and the menu music from
-//! the shared synthesizer. The browser decodes the same bytes with the same
-//! code and hands the result to WebAudio; this host hands it to the sound
-//! card. Nothing is shelled out to, so there is no external program to be
-//! missing and no second decoder to disagree with the first — which is what
-//! the previous `ffplay` subprocess left open, since a machine without
-//! ffmpeg simply played nothing.
+//! Every native track is PCM this project produced: the five AMR effects come
+//! from the shared 3GPP decoder in `stalker_audio::amr`, and the menu music
+//! from the shared synthesizer. This host hands that PCM to the sound card.
+//! Nothing is shelled out to, so there is no external player to be missing.
+//! The packaged browser build instead receives compact Ogg derivatives made
+//! from the same reviewed decoders at site-build time, then lets WebAudio
+//! decode them asynchronously without blocking its UI thread.
 //!
 //! Preparation resamples each track to the device's rate once, up front,
 //! through `stalker_audio::resample`. The audio callback then only reads,
@@ -42,7 +41,6 @@ use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use stalker_audio::director::{AudioSink, SinkOp, VibrationReport};
-use stalker_audio::easter_egg::{INTRO_MENU_LOOPS, SILENCE_AFTER_SECONDS, SILENCE_BEFORE_SECONDS};
 use stalker_audio::tracks::TrackId;
 use stalker_content::ContentDatabase;
 
@@ -64,7 +62,6 @@ enum ActivePlayback {
         position: usize,
         repeat: bool,
     },
-    MenuSequence(MenuSequence),
     DelayedClip {
         clip: Arc<[f32]>,
         silence_samples_left: usize,
@@ -78,22 +75,6 @@ struct BackgroundPlayback {
     played_samples: usize,
     fade_samples: usize,
     gain: f32,
-}
-
-struct MenuSequence {
-    menu: Arc<[f32]>,
-    clip: Arc<[f32]>,
-    phase: MenuPhase,
-    silence_before_samples: usize,
-    silence_after_samples: usize,
-}
-
-enum MenuPhase {
-    Intro { position: usize, loops_left: u32 },
-    SilenceBefore { samples_left: usize },
-    Clip { position: usize },
-    SilenceAfter { samples_left: usize },
-    FinalLoop { position: usize },
 }
 
 /// What the audio callback reads. Locked briefly; never allocated in.
@@ -192,7 +173,6 @@ fn next_sample(active: &mut ActivePlayback) -> (f32, bool) {
             }
             (sample, finished)
         }
-        ActivePlayback::MenuSequence(sequence) => (sequence.next_sample(), false),
         ActivePlayback::DelayedClip {
             clip,
             silence_samples_left,
@@ -208,62 +188,6 @@ fn next_sample(active: &mut ActivePlayback) -> (f32, bool) {
             let sample = clip[*position];
             *position += 1;
             (sample, *position == clip.len())
-        }
-    }
-}
-
-impl MenuSequence {
-    fn next_sample(&mut self) -> f32 {
-        match &mut self.phase {
-            MenuPhase::Intro {
-                position,
-                loops_left,
-            } => {
-                let sample = self.menu[*position];
-                *position += 1;
-                if *position == self.menu.len() {
-                    *position = 0;
-                    *loops_left -= 1;
-                    if *loops_left == 0 {
-                        self.phase = MenuPhase::SilenceBefore {
-                            samples_left: self.silence_before_samples,
-                        };
-                    }
-                }
-                sample
-            }
-            MenuPhase::SilenceBefore { samples_left } => {
-                *samples_left -= 1;
-                if *samples_left == 0 {
-                    self.phase = MenuPhase::Clip { position: 0 };
-                }
-                0.0
-            }
-            MenuPhase::Clip { position } => {
-                let sample = self.clip[*position];
-                *position += 1;
-                if *position == self.clip.len() {
-                    self.phase = MenuPhase::SilenceAfter {
-                        samples_left: self.silence_after_samples,
-                    };
-                }
-                sample
-            }
-            MenuPhase::SilenceAfter { samples_left } => {
-                *samples_left -= 1;
-                if *samples_left == 0 {
-                    self.phase = MenuPhase::FinalLoop { position: 0 };
-                }
-                0.0
-            }
-            MenuPhase::FinalLoop { position } => {
-                let sample = self.menu[*position];
-                *position += 1;
-                if *position == self.menu.len() {
-                    *position = 0;
-                }
-                sample
-            }
         }
     }
 }
@@ -449,43 +373,6 @@ impl NativeAudioSink {
         }
     }
 
-    fn start_menu_sequence(&mut self, gain: f32) {
-        let Some(menu) = self.tracks[TrackId::MenuMusic.index()]
-            .as_ref()
-            .map(|track| Arc::clone(&track.samples))
-        else {
-            self.stop_active();
-            self.warn_once("menu music was not prepared; playing silently".to_owned());
-            return;
-        };
-        let Some(clip) = self
-            .easter_egg
-            .as_ref()
-            .map(|track| Arc::clone(&track.samples))
-        else {
-            self.warn_once(
-                "menu easter-egg clip was not prepared; using the ordinary menu loop".to_owned(),
-            );
-            self.start(TrackId::MenuMusic, gain, true);
-            return;
-        };
-        let silence_before_samples = self.output_rate as usize * SILENCE_BEFORE_SECONDS as usize;
-        let silence_after_samples = self.output_rate as usize * SILENCE_AFTER_SECONDS as usize;
-        if let Ok(mut state) = self.playback.lock() {
-            state.active = Some(ActivePlayback::MenuSequence(MenuSequence {
-                menu,
-                clip,
-                phase: MenuPhase::Intro {
-                    position: 0,
-                    loops_left: INTRO_MENU_LOOPS,
-                },
-                silence_before_samples,
-                silence_after_samples,
-            }));
-            state.gain = gain.clamp(0.0, 1.0);
-        }
-    }
-
     fn start_menu_easter_egg(&mut self, gain: f32, delay_seconds: u32) {
         let Some(clip) = self
             .easter_egg
@@ -625,11 +512,6 @@ impl AudioSink for NativeAudioSink {
                 track,
                 gain,
                 repeat,
-            } if *track == TrackId::MenuMusic && *repeat => self.start_menu_sequence(*gain),
-            SinkOp::Start {
-                track,
-                gain,
-                repeat,
             } => self.start(*track, *gain, *repeat),
             SinkOp::StartMenuEasterEgg {
                 gain,
@@ -672,31 +554,6 @@ impl Drop for NativeAudioSink {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn menu_sequence_has_both_silences_and_only_the_final_theme_repeats() {
-        let mut sequence = MenuSequence {
-            menu: Arc::from([1.0, 2.0]),
-            clip: Arc::from([3.0, 4.0]),
-            phase: MenuPhase::Intro {
-                position: 0,
-                loops_left: 2,
-            },
-            silence_before_samples: 2,
-            silence_after_samples: 3,
-        };
-        let heard: Vec<_> = (0..15).map(|_| sequence.next_sample()).collect();
-        assert_eq!(
-            heard,
-            [
-                1.0, 2.0, 1.0, 2.0, // complete original-theme loops
-                0.0, 0.0, // first silence
-                3.0, 4.0, // easter-egg clip
-                0.0, 0.0, 0.0, // second silence
-                1.0, 2.0, 1.0, 2.0, // uninterrupted final loop
-            ]
-        );
-    }
 
     #[test]
     fn direct_easter_egg_waits_before_playing_once() {

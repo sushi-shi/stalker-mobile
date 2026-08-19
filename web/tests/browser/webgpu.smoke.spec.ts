@@ -1059,6 +1059,15 @@ test("sound confirmation paints the menu before preparing music", async ({ page,
   await expect.poll(() => chromeScreen(page)).toBe("sound_confirm");
   await page.evaluate(() => {
     let keyStarted = 0;
+    let previousFrame = performance.now();
+    const frameGaps: number[] = [];
+    const sampleFrame = (now: number) => {
+      frameGaps.push(now - previousFrame);
+      previousFrame = now;
+      if (frameGaps.length < 20) requestAnimationFrame(sampleFrame);
+      else (window as unknown as Record<string, unknown>).__stalkerAudioFrameGaps = frameGaps;
+    };
+    requestAnimationFrame(sampleFrame);
     window.addEventListener("keydown", () => {
       keyStarted = performance.now();
       requestAnimationFrame(() => {
@@ -1086,11 +1095,27 @@ test("sound confirmation paints the menu before preparing music", async ({ page,
   expect(await page.evaluate(() =>
     (window as unknown as Record<string, number>).__stalkerSoundConfirmHandlerMs
   )).toBeLessThan(100);
-  expect(painted.audio.sink.tracks["menu-music"]).toBe("pending");
+  expect(painted.audio.sink.tracks["menu-music"]).toMatch(/^(pending|ready:)/);
 
-  await expect.poll(() => page.evaluate(() => JSON.parse(
-    (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.audio_stats_json(),
-  ).sink.buffered.includes("menu-music"))).toBe(true);
+  await expect.poll(() => page.evaluate(() => {
+    const sink = JSON.parse(
+      (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.audio_stats_json(),
+    ).sink;
+    return {
+      buffered: sink.buffered.includes("menu-music"),
+      variant: sink.menu_variant,
+    };
+  })).toMatchObject({
+    buffered: true,
+    variant: expect.stringMatching(/^(Nokia N70|Sony Ericsson\/Samsung)$/),
+  });
+  await expect.poll(() => page.evaluate(() =>
+    (window as unknown as Record<string, number[]>).__stalkerAudioFrameGaps ?? null
+  )).not.toBeNull();
+  const frameGaps = await page.evaluate(() =>
+    (window as unknown as Record<string, number[]>).__stalkerAudioFrameGaps
+  );
+  expect(Math.max(...frameGaps)).toBeLessThan(100);
 });
 
 test("WebGPU plays the live gameplay slice on the play page", async ({ page, browserErrors: _browserErrors }, testInfo) => {

@@ -213,6 +213,12 @@ impl PlayResidency {
             .as_ref()
             .is_some_and(|resident| resident.autumn_camp_visible(snapshot))
     }
+
+    fn is_autumn_camp(&self) -> bool {
+        self.resident
+            .as_ref()
+            .is_some_and(stalker_present::driver::ResidentLevel::is_autumn_camp)
+    }
 }
 
 pub(crate) struct GameDriver {
@@ -410,7 +416,8 @@ impl crate::App {
         let mut chrome = game.chrome.borrow_mut();
         // Rasterize this frame's recovered chrome; the overlay pass picks it
         // up from `sync_chrome_overlay` before anything composites.
-        let letov_easter_egg = game.audio.borrow().director.letov_easter_egg_active();
+        let letov_easter_egg = game.audio.borrow().director.letov_easter_egg_active()
+            || game.residency.borrow().is_autumn_camp();
         chrome.paint(&snapshot, wall_now, letov_easter_egg);
         // The paint side's engine commands (the narrative scroll ran out)
         // queue for the next frame's advance, exactly as the original's
@@ -769,9 +776,9 @@ pub struct ModernGame {
     chrome: Rc<RefCell<ChromeContext>>,
     audio: Rc<RefCell<crate::audio::PlayAudio>>,
     /// Sink work inherited from the lightweight boot flow, or deliberately
-    /// held until the browser has painted the first main-menu frame. MIDI
-    /// synthesis is synchronous, so performing it in the sound-confirm key
-    /// handler would make the accepted key appear to do nothing.
+    /// held until the browser has painted the first main-menu frame. The
+    /// packaged tracks decode asynchronously, but deferring their start still
+    /// lets the accepted sound-confirm key paint before browser audio work.
     deferred_audio: Rc<RefCell<Vec<SinkOp>>>,
     /// The one record of what the page has uploaded, shared with the render
     /// loop. See [`PlayResidency`].
@@ -1075,7 +1082,8 @@ impl ModernGame {
         } else {
             boot_snapshot()
         };
-        let letov_easter_egg = self.audio.borrow().director.letov_easter_egg_active();
+        let letov_easter_egg = self.audio.borrow().director.letov_easter_egg_active()
+            || self.residency.borrow().is_autumn_camp();
         let mut chrome = self.chrome.borrow_mut();
         let previous_screen = chrome.screen_kind();
         // The device delivers `paint` and `keyPressed` through one
@@ -1321,7 +1329,9 @@ impl ModernGame {
             stalker_scene::LevelRuntimeProfile::M3g,
         )
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        if self.audio.borrow().director.letov_easter_egg_active() {
+        if self.audio.borrow().director.letov_easter_egg_active()
+            || self.residency.borrow().is_autumn_camp()
+        {
             if let Some(gameplay) = session.gameplay() {
                 stalker_present::stage_autumn_camp(
                     &mut bundle,
@@ -1374,9 +1384,9 @@ impl ModernGame {
         audio.apply(&ops);
     }
 
-    /// Performs audio preparation that was intentionally kept out of the
-    /// sound-confirm input handler. The page calls this after two animation
-    /// frames, so the main menu is visible before MIDI synthesis begins.
+    /// Applies audio starts after the sound-confirm input handler. The page
+    /// calls this after two animation frames; preprocessed menu audio is
+    /// decoded asynchronously and never synthesizes MIDI on this UI thread.
     pub fn has_deferred_audio(&self) -> bool {
         !self.deferred_audio.borrow().is_empty()
     }
@@ -1782,7 +1792,8 @@ impl ModernGame {
         // previous level's pistol and HUD for one browser animation frame.
         {
             let snapshot = self.session.borrow_mut().snapshot();
-            let letov_easter_egg = self.audio.borrow().director.letov_easter_egg_active();
+            let letov_easter_egg = self.audio.borrow().director.letov_easter_egg_active()
+                || self.residency.borrow().is_autumn_camp();
             let mut chrome = self.chrome.borrow_mut();
             let wall_now = chrome.wall_now_ms;
             chrome.paint(&snapshot, wall_now, letov_easter_egg);

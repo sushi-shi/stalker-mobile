@@ -1,15 +1,9 @@
 //! The deliberately hidden main-menu music sequence.
 //!
-//! The recovered menu MIDI remains the ordinary soundtrack. If one menu
-//! session lasts long enough, both hosts play the same sequence around a
-//! locally supplied guitar excerpt, then return to the MIDI forever.
+//! The recovered menu MIDI remains the ordinary soundtrack. Only the hidden
+//! `letov` phrase requests this locally supplied guitar excerpt; merely
+//! leaving the menu open never changes its music.
 
-/// Complete plays of the original menu track before the hidden sequence.
-pub const INTRO_MENU_LOOPS: u32 = 10;
-/// Silence between the tenth menu-track play and the guitar excerpt.
-pub const SILENCE_BEFORE_SECONDS: u32 = 20;
-/// Silence between the excerpt and the final uninterrupted menu loop.
-pub const SILENCE_AFTER_SECONDS: u32 = 30;
 /// Fade applied to the tail of the extracted recording so its cut does not
 /// produce an abrupt musical stop.
 pub const CLIP_FADE_OUT_SECONDS: u32 = 2;

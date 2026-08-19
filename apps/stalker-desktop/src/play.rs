@@ -134,8 +134,9 @@ pub fn run(
     // The audible endpoint: every track is PCM this project decoded, played
     // in-process through the sound card. The five effects come from the
     // shared 3GPP AMR-NB decoder and the menu music from the shared
-    // synthesizer, which is the same code the browser host runs. A missing
-    // device or a preparation failure degrades to counted-but-silent.
+    // synthesizer. The packaged browser derives compact audio from that code
+    // at build time instead. A missing device or a preparation failure
+    // degrades to counted-but-silent.
     match stalker_desktop::audio::NativeAudioSink::new(&content) {
         Ok(sink) => play.set_audio_sink(Box::new(sink)),
         Err(error) => eprintln!("warning: audio is silent (counting only): {error}"),
@@ -304,7 +305,7 @@ impl PlayGpu {
         let (bundle, assembled, warnings) = stalker_desktop::assemble_live_level_with_letov(
             &content,
             &self.play.session,
-            self.play.audio.letov_easter_egg_active(),
+            self.play.letov_presentation_active(),
         )
         .map_err(|error| error.to_string())?;
         for warning in warnings {

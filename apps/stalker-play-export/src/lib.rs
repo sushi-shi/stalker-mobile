@@ -40,8 +40,10 @@
 //! built rather than committed.
 
 use std::collections::BTreeMap;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Write};
 use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 
 use sha2::{Digest, Sha256};
 use stalker_content::{
@@ -68,6 +70,17 @@ pub const SONY_CHARACTER_MEMBERS: [&str; 11] = [
     "ported/sony-k750/t2.png",
     "ported/sony-k750/t3.png",
 ];
+
+/// Browser-ready renders of the two recovered menu themes. The source MIDI
+/// remains in the play tree as the authority; these derived files only move
+/// the shared synthesizer's expensive work from the browser UI thread to the
+/// site build.
+pub use stalker_audio::browser::{
+    is_preprocessed_audio_member, EASTER_EGG_AUDIO_MEMBER, MENU_AUDIO_MEMBERS,
+};
+
+const MENU_AUDIO_BITRATE: &str = "16k";
+const EASTER_EGG_AUDIO_BITRATE: &str = "10k";
 
 /// Every member class the engine reads to run the game.
 ///
@@ -165,7 +178,8 @@ pub fn is_boot_member(name: &str) -> bool {
     matches!(
         name,
         "d" | "g2d" | "fr_game.png" | "lock.png" | "dmgL.png" | "wm.png" | "antirad.png"
-    ) || name.ends_with(".amr")
+    ) || is_preprocessed_audio_member(name)
+        || name.ends_with(".amr")
         || name.ends_with(".mid")
         || name.ends_with(".mmf")
         || name
@@ -267,10 +281,9 @@ fn mascot_texture_png(data: &[u8], name: &str) -> Result<Vec<u8>> {
 }
 
 fn add_sony_character_port(
-    originals: &Path,
+    donor: &BTreeMap<String, Vec<u8>>,
     members: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<()> {
-    let donor = read_archive(originals, SONY_CHARACTER_ARCHIVE)?;
     for source_name in [
         "pers_bandit.mbac",
         "pers_killer.mbac",
@@ -300,6 +313,150 @@ fn add_sony_character_port(
             mascot_texture_png(bytes, source_name)?,
         );
     }
+    Ok(())
+}
+
+fn wav_bytes(samples: &[f32], sample_rate: u32) -> Vec<u8> {
+    let data_length = (samples.len() * 2) as u32;
+    let mut bytes = Vec::with_capacity(44 + samples.len() * 2);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_length).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&sample_rate.to_le_bytes());
+    bytes.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_length.to_le_bytes());
+    for sample in samples {
+        let pcm = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16;
+        bytes.extend_from_slice(&pcm.to_le_bytes());
+    }
+    bytes
+}
+
+fn encode_pcm_audio(
+    samples: Vec<f32>,
+    sample_rate: u32,
+    cache_key: String,
+    source: &str,
+    bitrate: &str,
+) -> Result<Vec<u8>> {
+    static CACHE: OnceLock<Mutex<BTreeMap<String, Vec<u8>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
+    // Corpus tests build the same tree in parallel. Keep the first render
+    // behind this process-local lock so they do not launch one synthesizer
+    // and encoder apiece for identical source bytes.
+    let mut cached = cache.lock().expect("menu cache lock");
+    if let Some(encoded) = cached.get(&cache_key).cloned() {
+        return Ok(encoded);
+    }
+    let wav = wav_bytes(&samples, sample_rate);
+    let mut child = Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-i",
+            "pipe:0",
+            "-map_metadata",
+            "-1",
+            "-c:a",
+            "libopus",
+            "-b:a",
+            bitrate,
+            "-fflags",
+            "+bitexact",
+            "-serial_offset",
+            "0",
+            "-f",
+            "ogg",
+            "pipe:1",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("{source}: cannot start ffmpeg: {error}"))?;
+    let mut stdin = child.stdin.take().expect("piped ffmpeg stdin");
+    // Read ffmpeg's stdout while its stdin is still being supplied. Waiting
+    // until the multi-megabyte WAV has been written can deadlock once the
+    // much smaller Ogg output fills the operating-system pipe.
+    let writer = std::thread::spawn(move || stdin.write_all(&wav));
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("{source}: cannot wait for ffmpeg: {error}"))?;
+    writer
+        .join()
+        .map_err(|_| format!("{source}: ffmpeg input writer panicked"))?
+        .map_err(|error| {
+            format!("{source}: cannot send synthesized menu audio to ffmpeg: {error}")
+        })?;
+    if !output.status.success() {
+        return Err(format!(
+            "{source}: Opus encoding failed with {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        )
+        .into());
+    }
+    if output.stdout.is_empty() {
+        return Err(format!("{source}: Opus encoding produced an empty file").into());
+    }
+    cached.insert(cache_key, output.stdout.clone());
+    Ok(output.stdout)
+}
+
+fn encode_menu_audio(midi: &[u8], source: &str) -> Result<Vec<u8>> {
+    let song = stalker_audio::midi::parse(midi)
+        .map_err(|error| format!("{source}: cannot parse menu MIDI: {error}"))?;
+    encode_pcm_audio(
+        stalker_audio::synth::render(&song),
+        stalker_audio::synth::SAMPLE_RATE,
+        format!("menu:{}", digest(midi)),
+        source,
+        MENU_AUDIO_BITRATE,
+    )
+}
+
+fn add_menu_audio(
+    baseline_archive: &str,
+    source: &BTreeMap<String, Vec<u8>>,
+    sony: &BTreeMap<String, Vec<u8>>,
+    members: &mut BTreeMap<String, Vec<u8>>,
+) -> Result<()> {
+    let variants = [
+        (
+            MENU_AUDIO_MEMBERS[0],
+            baseline_archive,
+            source
+                .get("0.mid")
+                .ok_or_else(|| format!("{baseline_archive} has no required `0.mid`"))?,
+        ),
+        (
+            MENU_AUDIO_MEMBERS[1],
+            SONY_CHARACTER_ARCHIVE,
+            sony.get("0.mid")
+                .ok_or_else(|| format!("{SONY_CHARACTER_ARCHIVE} has no required `0.mid`"))?,
+        ),
+    ];
+    for (target, archive, midi) in variants {
+        members.insert(target.to_owned(), encode_menu_audio(midi, archive)?);
+    }
+    let (clip, sample_rate) = stalker_audio::easter_egg::clip_samples()
+        .map_err(|error| format!("menu easter-egg WAV: {error}"))?;
+    members.insert(
+        EASTER_EGG_AUDIO_MEMBER.to_owned(),
+        encode_pcm_audio(
+            clip,
+            sample_rate,
+            "menu-easter-egg-v1".to_owned(),
+            "menu easter-egg WAV",
+            EASTER_EGG_AUDIO_BITRATE,
+        )?,
+    );
     Ok(())
 }
 
@@ -349,7 +506,9 @@ pub fn build_tree_from(originals: &Path, authored: &AuthoredLanguages) -> Result
     if members.is_empty() {
         return Err(format!("{baseline} holds no runtime members").into());
     }
-    add_sony_character_port(originals, &mut members)?;
+    let sony = read_archive(originals, SONY_CHARACTER_ARCHIVE)?;
+    add_sony_character_port(&sony, &mut members)?;
+    add_menu_audio(&baseline, &source, &sony, &mut members)?;
 
     // The reading tables. They travel with the content because the runtime
     // resolves a language's manifest against them, and a compiled-in copy
@@ -622,6 +781,9 @@ mod tests {
             "0.mid",
             "1.amr",
             "sound.mmf",
+            "ported/audio/menu-n70.ogg",
+            "ported/audio/menu-sony-ericsson.ogg",
+            "ported/audio/menu-easter-egg.ogg",
         ] {
             assert!(
                 is_boot_member(name),

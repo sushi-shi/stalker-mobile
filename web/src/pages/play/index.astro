@@ -180,9 +180,9 @@ const base = import.meta.env.BASE_URL;
   let restoreWhenReady = false;
   let audioPreparationScheduled = false;
 
-  // WebAudio must be resumed inside the trusted input gesture, but the
-  // recovered MIDI synthesizer is synchronous. Let the newly selected menu
-  // reach the screen before doing that CPU work.
+  // WebAudio must be resumed inside the trusted input gesture. Apply the
+  // director's queued start after the newly selected menu reaches the screen;
+  // the preprocessed track itself is decoded asynchronously by WebAudio.
   const scheduleDeferredAudio = () => {
     if (
       audioPreparationScheduled

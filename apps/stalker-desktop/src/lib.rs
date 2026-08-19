@@ -470,6 +470,12 @@ fn level_presenter(assembled: &AssembledLevelScene<TextureHandle>) -> GamePresen
 }
 
 impl NativePlay {
+    /// Whether either a pending hidden-code request or the already resident
+    /// autumn scene needs the alternate chrome/scene presentation.
+    pub fn letov_presentation_active(&self) -> bool {
+        self.audio.letov_easter_egg_active() || self.resident.is_autumn_camp()
+    }
+
     /// Builds the driver over an already-loaded game's assembly and its
     /// live session. `save_slot` is the one owner of the loadable campaign.
     ///
@@ -697,7 +703,7 @@ impl NativePlay {
         let actions = self.flow.handle_input_with_easter(
             input,
             self.save_slot.is_some(),
-            self.audio.letov_easter_egg_active(),
+            self.letov_presentation_active(),
             Some(&snapshot),
             Some(&self.pack),
             &mut self.hud.dialogue,
@@ -827,6 +833,7 @@ impl NativePlay {
     /// One chrome paint (`GameCanvas.paint`) into the CPU surface.
     fn paint(&mut self, snapshot: &stalker_engine::GameSnapshot, wall_now: i64) {
         let save_available = self.save_slot.is_some();
+        let letov_easter_egg = self.letov_presentation_active();
         stalker_present::screens::paint_chrome(
             &mut self.flow,
             &mut self.surface,
@@ -834,7 +841,7 @@ impl NativePlay {
             &mut self.hud,
             &stalker_present::screens::PlayChromeFrame {
                 save_available,
-                letov_easter_egg: self.audio.letov_easter_egg_active(),
+                letov_easter_egg,
                 snapshot,
                 level_map: self.level_map.as_deref(),
                 wall_now,
