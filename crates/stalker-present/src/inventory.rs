@@ -1624,7 +1624,7 @@ impl CharacterChrome {
                 CharacterOutcome::None
             }
             ChromeInput::SoftRight => CharacterOutcome::BackToPauseMenu,
-            ChromeInput::SoftLeft => {
+            ChromeInput::SoftLeft | ChromeInput::Right => {
                 CharacterOutcome::UpgradeAttribute(self.selected_attribute_index)
             }
             _ => CharacterOutcome::None,
@@ -1927,7 +1927,7 @@ mod tests {
     }
 
     #[test]
-    fn the_left_key_requests_the_selected_upgrade() {
+    fn the_left_soft_key_and_right_direction_request_the_selected_upgrade() {
         let mut screen = CharacterChrome::default();
         assert_eq!(
             screen.key_pressed(crate::screens::ChromeInput::SoftLeft),
@@ -1936,6 +1936,10 @@ mod tests {
         screen.key_pressed(crate::screens::ChromeInput::Down);
         assert_eq!(
             screen.key_pressed(crate::screens::ChromeInput::SoftLeft),
+            CharacterOutcome::UpgradeAttribute(1)
+        );
+        assert_eq!(
+            screen.key_pressed(crate::screens::ChromeInput::Right),
             CharacterOutcome::UpgradeAttribute(1)
         );
         assert_eq!(
