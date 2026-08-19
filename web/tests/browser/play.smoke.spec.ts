@@ -353,9 +353,11 @@ test("the language row reaches every language the tree ships", async ({
     ).toBe(false);
   }
 
-  // Back where we started, and the page's own readout agrees.
+  // Back where we started, and the page's nonvisual state carrier agrees.
+  // The visible language metadata row was intentionally removed; the canvas
+  // remains the authoritative user-facing chrome.
   await sample(fresh);
-  await expect(page.locator("[data-play-locale]")).toHaveText(fresh);
+  await expect(page.locator("[data-play-hud]")).toHaveAttribute("data-locale", fresh);
 });
 
 // Primitives the section-scoped pass issues draws for, measured from the N70
