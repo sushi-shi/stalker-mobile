@@ -32,33 +32,21 @@ const MEBIBYTE = 1024 * 1024;
 
 /// The exhibits measured, and what each one is here to catch.
 ///
-/// `l0-two-set` is the level the Firefox goldens already drive, so a texture
-/// regression shows up beside the pixels that prove the scene is still right.
-/// `l0-seven-set` is the widest variant set in the corpus and therefore the
-/// exhibit that a resident multi-build lens costs the most.
+/// The combined l0 exhibit is the level the Firefox goldens already drive and
+/// the widest resident variant family in the corpus. The old two-build and
+/// seven-build pages are now one nine-build node with one selector, so measuring
+/// either payload address exercises the same resident allocation.
 const exhibits = [
   {
-    name: "l0-two-set",
+    name: "l0-nine-set",
     sha: "b0ad2a3f56dc9c62d8491716822784e10b1f80181473b3b7e3a5100915fdf7b3",
     query: "objects=set-0&test=1",
-    builds: 2,
-    // Measured 1.2 MiB with both builds resident, against 4.0 MiB for a single
-    // build before uploads were shared. The ceiling is the measurement plus a
-    // little room for a texture the exporter might newly resolve.
-    textureCeilingMiB: 1.6,
-    // Non-vacuity: with 54 material slots and 6 distinct uploads, a ceiling
-    // alone could be met by an exhibit that simply stopped loading textures.
-    maximumDistinctTextures: 12,
-  },
-  {
-    name: "l0-seven-set",
-    sha: "dfd5a5dc87b5e89e6e6edf95cfc63928e34d066bb78a9d9f1a2ca1a92e5b44c9",
-    query: "objects=set-0&test=1",
-    builds: 7,
-    // The widest variant set in the corpus: seven builds, 1,519 material slots,
-    // 17 distinct uploads, 0.5 MiB. A single build cost 4.6 MiB before sharing.
-    textureCeilingMiB: 0.8,
-    maximumDistinctTextures: 30,
+    builds: 9,
+    // Measured 1.99 MiB for 1,577 material slots sharing 27 uploads across all
+    // nine builds. The ceiling leaves room for one newly resolved atlas while
+    // still catching a duplicate-upload regression.
+    textureCeilingMiB: 2.3,
+    maximumDistinctTextures: 32,
   },
 ];
 
