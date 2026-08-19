@@ -32,6 +32,15 @@ use crate::random::JavaRandom;
 use crate::{DialogueContext, GameEvent, HostCommand};
 use serde::{Deserialize, Serialize};
 use stalker_scene::{Bounds, LevelMap, LevelMapSection};
+
+/// Accepted gameplay aid: after the player leaves the one authored SEVA
+/// pickup location, the first camp trader carries a replacement indefinitely.
+/// This is campaign state rather than level state so save/continue cannot lose
+/// the fallback once it has been earned.
+pub(crate) const SEVA_TRADER_UNLOCKED_FLAG: &str = "seva-trader-unlocked";
+const SEVA_PICKUP_LOCATION: i32 = 15;
+const SEVA_FALLBACK_TRADER_LOCATION: i32 = 1;
+const SEVA_FALLBACK_TRADER_SECTION: usize = 0;
 use std::collections::BTreeMap;
 
 /// `World.enemyMovementCycleMillis` outside the ending cutscene.
@@ -880,6 +889,7 @@ impl GameplayState {
         context.flags.remove("ending-cutscene-active");
         context.flags.remove("gave-first-aid-to-whistler");
         context.flags.remove("chose-to-kill-manikovskiy");
+        context.flags.remove(SEVA_TRADER_UNLOCKED_FLAG);
         context.ending_triggered = false;
         context.pending_travel_location = None;
         // World.resetForNewGame's three location tables: everything locked
@@ -2508,13 +2518,15 @@ impl GameplayState {
         };
         if trigger == trigger_code::NONE || trigger <= trigger_code::SPEAKER_RANGE_LAST {
             if let Some(stock) = crate::items::merchant_stock(trigger) {
-                self.open_shop(
-                    context,
-                    ShopScreen::Trade,
-                    stock.to_vec(),
-                    entity_index,
-                    effects,
-                );
+                let mut stock = stock.to_vec();
+                if self.current_location == SEVA_FALLBACK_TRADER_LOCATION
+                    && self.current_section == SEVA_FALLBACK_TRADER_SECTION
+                    && context.flags.contains(SEVA_TRADER_UNLOCKED_FLAG)
+                    && !stock.contains(&item_id::SEVA_FLAK_JACKET)
+                {
+                    stock.push(item_id::SEVA_FLAK_JACKET);
+                }
+                self.open_shop(context, ShopScreen::Trade, stock, entity_index, effects);
                 return;
             }
             if trigger != trigger_code::NONE {
@@ -3174,6 +3186,11 @@ impl GameplayState {
             self.travel.start_location = self.current_location as i8;
             self.travel.active = true;
             self.map_travel_origin_section = self.current_section as i8;
+            if self.current_location == SEVA_PICKUP_LOCATION
+                && self.selected_location != self.current_location
+            {
+                context.flags.insert(SEVA_TRADER_UNLOCKED_FLAG.to_owned());
+            }
             self.current_location = self.selected_location;
             return;
         }
@@ -3364,6 +3381,9 @@ impl GameplayState {
     /// written on this path.
     pub(crate) fn travel_directly_to(&mut self, context: &mut DialogueContext, location: i32) {
         self.map_travel_origin_section = self.current_section as i8;
+        if self.current_location == SEVA_PICKUP_LOCATION && location != self.current_location {
+            context.flags.insert(SEVA_TRADER_UNLOCKED_FLAG.to_owned());
+        }
         self.current_location = location;
         let name = crate::locations::location_name(location);
         let repeatable = crate::locations::CAMP_LOCATIONS.contains(&location);
@@ -4964,6 +4984,10 @@ mod tests {
         let name = crate::locations::location_name(16);
         assert!(context.closed_locations.contains(&name));
         assert!(!context.repeatable_locations.contains(&name));
+        assert!(
+            context.flags.contains(SEVA_TRADER_UNLOCKED_FLAG),
+            "directly leaving l15 unlocks the same fallback"
+        );
     }
 
     /// Artifact equipping applies the recovered stat rows and deactivation
@@ -5380,6 +5404,75 @@ mod tests {
         state.handle_shop_input(&mut context, &input, &mut effects);
         assert!(state.shop.is_none());
         assert_eq!(state.interactive_trigger_codes[0][0], 1);
+    }
+
+    #[test]
+    fn leaving_l15_adds_seva_only_to_the_l1s0_trader() {
+        let map = map_with_interactive(1);
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            crate::CharacterRig::default(),
+            SEVA_FALLBACK_TRADER_LOCATION,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+
+        state.current_location = SEVA_FALLBACK_TRADER_LOCATION;
+        state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
+        assert!(
+            !state
+                .shop
+                .as_ref()
+                .unwrap()
+                .counterparty_items
+                .contains(&item_id::SEVA_FLAK_JACKET),
+            "the fallback is not available before leaving its authored location"
+        );
+
+        state.shop = None;
+        state.mode = PlayMode::WorldMap;
+        state.current_location = SEVA_PICKUP_LOCATION;
+        state.selected_location = SEVA_FALLBACK_TRADER_LOCATION;
+        context.flags.insert("map-available".to_owned());
+        state.handle_map_travel_input(
+            &mut context,
+            &FrameInput {
+                fire: true,
+                ..FrameInput::default()
+            },
+            1_000,
+            &mut effects,
+        );
+        assert!(context.flags.contains(SEVA_TRADER_UNLOCKED_FLAG));
+
+        state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
+        let stock = &state.shop.as_ref().unwrap().counterparty_items;
+        assert_eq!(
+            stock
+                .iter()
+                .filter(|item| **item == item_id::SEVA_FLAK_JACKET)
+                .count(),
+            1,
+            "l1s0 gains exactly one unlimited SEVA stock row"
+        );
+
+        state.shop = None;
+        state.current_location = 6;
+        state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
+        assert!(
+            !state
+                .shop
+                .as_ref()
+                .unwrap()
+                .counterparty_items
+                .contains(&item_id::SEVA_FLAK_JACKET),
+            "other traders keep the recovered stock"
+        );
     }
 
     #[test]
