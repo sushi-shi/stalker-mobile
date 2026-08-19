@@ -41,7 +41,9 @@ test("M3G connected grass plots have no raster seam", async ({
     nodes.forEach((node) => ((node as HTMLElement).style.visibility = "hidden"));
   });
   await page.evaluate(() => new Promise<void>((resolve) => {
-    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      requestAnimationFrame(() => resolve());
+    }));
   }));
   await expect(canvas).toHaveScreenshot("m3g-connected-grass.png");
 });
