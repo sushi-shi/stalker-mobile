@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use stalker_desktop::{import_content, initial_camera, load_level};
 use stalker_gpu::{CameraView, DepthTexture, LevelSceneRenderer, RgbaImage, SceneFrameParams};
@@ -33,6 +34,12 @@ struct Offscreen {
 // Non-sRGB, like the browser canvas and the windowed host: the shared shader's
 // output is already display-encoded, and an sRGB target would encode it twice.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+// llvmpipe can crash inside its Vulkan driver when two tests create and drive
+// independent wgpu devices concurrently in one process. Keep the two GPU
+// canaries serialized while leaving the data-only tests free to run in
+// parallel.
+static GPU_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 impl Offscreen {
     fn new(width: u32, height: u32) -> Self {
@@ -207,6 +214,9 @@ fn assert_diverse(label: &str, width: u32, height: u32, rgba: &[u8]) {
 
 #[test]
 fn real_n70_level_renders_natively_with_room_switching_and_animation() {
+    let _gpu_test = GPU_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let path = jar_path();
     if !path.exists() {
         eprintln!("original archives are intentionally not distributed; skipping");
@@ -533,6 +543,9 @@ fn real_n70_level_renders_natively_with_room_switching_and_animation() {
 /// entering a room restores the recovered slice.
 #[test]
 fn l5_arrangement_is_lit_while_the_camera_is_outside_every_room() {
+    let _gpu_test = GPU_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let path = jar_path();
     if !path.exists() {
         eprintln!("original archives are intentionally not distributed; skipping");

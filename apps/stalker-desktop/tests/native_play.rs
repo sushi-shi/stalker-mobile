@@ -12,7 +12,7 @@
 //! `CARGO_TARGET_TMPDIR`.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use stalker_desktop::{import_content, load_game, NativePlay};
 use stalker_engine::{InputCommand, InspectionCamera};
@@ -26,6 +26,18 @@ use stalker_present::{up_axis_vector, Camera, GameFrame};
 const WIDTH: u32 = 176;
 const HEIGHT: u32 = 208;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+// The llvmpipe Vulkan driver is not safe under several independent wgpu
+// devices driven concurrently by this test process. Each GPU-backed test owns
+// this guard for its full lifetime, which also permits one test to replace a
+// harness without trying to acquire the non-reentrant lock twice.
+static GPU_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+fn gpu_test_lock() -> MutexGuard<'static, ()> {
+    GPU_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 fn jar_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar")
@@ -384,6 +396,7 @@ fn opening_searchable_body_uses_its_posed_model_as_the_target() {
 
 #[test]
 fn native_play_mode_drives_the_recovered_slice_with_pixels() {
+    let _gpu_test = gpu_test_lock();
     if !jar_path().exists() {
         return; // original archives are intentionally not distributed
     }
@@ -657,6 +670,7 @@ fn native_play_mode_drives_the_recovered_slice_with_pixels() {
 /// one-item list is exhausted.
 #[test]
 fn native_play_loot_pickup_opens_and_closes_the_recovered_transfer_screen() {
+    let _gpu_test = gpu_test_lock();
     if !jar_path().exists() {
         return; // original archives are intentionally not distributed
     }
@@ -883,6 +897,7 @@ fn native_play_loot_pickup_opens_and_closes_the_recovered_transfer_screen() {
 /// point -- asserting the engine state and the pixels together.
 #[test]
 fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() {
+    let _gpu_test = gpu_test_lock();
     if !jar_path().exists() {
         return; // original archives are intentionally not distributed
     }
@@ -1091,6 +1106,7 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
 /// a new game.
 #[test]
 fn native_play_starts_the_menu_track_for_a_menu_that_never_saw_a_frame() {
+    let _gpu_test = gpu_test_lock();
     if !jar_path().exists() {
         return; // original archives are intentionally not distributed
     }
@@ -1134,6 +1150,7 @@ fn native_play_starts_the_menu_track_for_a_menu_that_never_saw_a_frame() {
 /// and the strip silently refuses to move.
 #[test]
 fn native_play_honors_a_carousel_key_that_beats_the_first_equipment_paint() {
+    let _gpu_test = gpu_test_lock();
     if !jar_path().exists() {
         return; // original archives are intentionally not distributed
     }
@@ -1203,6 +1220,7 @@ fn native_play_honors_a_carousel_key_that_beats_the_first_equipment_paint() {
 /// strip has focus -- the only place the recovered sell margin is visible.
 #[test]
 fn native_play_merchant_opens_the_recovered_trade_screen() {
+    let _gpu_test = gpu_test_lock();
     if !jar_path().exists() {
         return; // original archives are intentionally not distributed
     }
