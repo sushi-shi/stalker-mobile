@@ -3379,7 +3379,7 @@ impl BuildBoundLevelPlacementManifest {
                         .iter()
                         .map(|viewpoint| LevelPlacementViewpoint {
                             index: viewpoint.index,
-                            camera: viewpoint.camera.clone(),
+                            camera: viewpoint.camera,
                         })
                         .collect(),
                     instances: section
@@ -3394,7 +3394,7 @@ impl BuildBoundLevelPlacementManifest {
                             texture: resource(&instance.texture),
                             source_user_ids: instance.source_user_ids.clone(),
                             texture_override_user_ids: instance.texture_override_user_ids.clone(),
-                            sprite: instance.sprite.clone(),
+                            sprite: instance.sprite,
                             animation_time_ms: instance.animation_time_ms,
                             character_components: instance
                                 .character_components
