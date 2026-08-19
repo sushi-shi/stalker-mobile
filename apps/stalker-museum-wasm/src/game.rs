@@ -726,6 +726,11 @@ pub struct ModernGame {
     events: Rc<RefCell<Vec<GameEvent>>>,
     chrome: Rc<RefCell<ChromeContext>>,
     audio: Rc<RefCell<crate::audio::PlayAudio>>,
+    /// Sink work inherited from the lightweight boot flow, or deliberately
+    /// held until the browser has painted the first main-menu frame. MIDI
+    /// synthesis is synchronous, so performing it in the sound-confirm key
+    /// handler would make the accepted key appear to do nothing.
+    deferred_audio: Rc<RefCell<Vec<SinkOp>>>,
     /// The one record of what the page has uploaded, shared with the render
     /// loop. See [`PlayResidency`].
     residency: Rc<RefCell<PlayResidency>>,
@@ -754,15 +759,15 @@ fn build_modern_game(
     let level_map = session.level_world().map(|world| Arc::clone(world.map()));
     let inherited_boot = boot.is_some();
     let mut pending_engine = Vec::new();
-    let (chrome, audio) = if let Some(mut boot) = boot {
+    let (chrome, audio, deferred_audio) = if let Some(mut boot) = boot {
         boot.chrome.level_map = level_map;
         pending_engine = boot.pending_engine;
         let mut audio = crate::audio::PlayAudio::new(&content);
         audio.director = boot.director;
-        audio.apply(&boot.pending_audio);
         (
             Rc::new(RefCell::new(boot.chrome)),
             Rc::new(RefCell::new(audio)),
+            Rc::new(RefCell::new(boot.pending_audio)),
         )
     } else {
         let pack = ChromePack::from_content(&content)
@@ -784,6 +789,7 @@ fn build_modern_game(
                 overlay_dirty: false,
             })),
             Rc::new(RefCell::new(crate::audio::PlayAudio::new(&content))),
+            Rc::new(RefCell::new(Vec::new())),
         )
     };
     let game = ModernGame {
@@ -794,6 +800,7 @@ fn build_modern_game(
         events: Rc::new(RefCell::new(Vec::new())),
         chrome,
         audio,
+        deferred_audio,
         residency: Rc::new(RefCell::new(PlayResidency {
             resident: None,
             pending_reload: None,
@@ -1012,9 +1019,19 @@ impl ModernGame {
             "KeyE" | "KeyM" | "F2" => ChromeInput::SoftRight,
             _ => return Ok(r#"{"handled":false,"action":"none"}"#.to_owned()),
         };
-        let snapshot = self.session.borrow_mut().snapshot();
+        // Main-menu chrome never reads the live world. Building its complete
+        // gameplay snapshot here is both unnecessary and expensive once the
+        // background level import has finished; the lightweight boot flow
+        // already proves the menu can be driven from this empty snapshot.
+        let gameplay_active = self.chrome.borrow().flow.gameplay_active();
+        let snapshot = if gameplay_active {
+            self.session.borrow_mut().snapshot()
+        } else {
+            boot_snapshot()
+        };
         let letov_easter_egg = self.audio.borrow().director.letov_easter_egg_active();
         let mut chrome = self.chrome.borrow_mut();
+        let previous_screen = chrome.screen_kind();
         // The device delivers `paint` and `keyPressed` through one
         // serialized event queue, so the repaint `showScreen` posts at
         // activation always runs before the next key. `keydown` arrives here
@@ -1134,11 +1151,12 @@ impl ModernGame {
         // entered and left between two animation frames, so the edge is
         // taken here as well; the director ignores a repeated screen.
         let screen = chrome.screen_kind();
+        let defer_first_menu_audio =
+            previous_screen == ScreenKind::SoundConfirm && screen == ScreenKind::MainMenu;
         drop(chrome);
         {
             let mut audio = self.audio.borrow_mut();
             let mut ops = Vec::new();
-            let snapshot = self.session.borrow_mut().snapshot();
             let visible = self.residency.borrow().autumn_camp_visible(&snapshot);
             let audio_event = audio.director.observe_context(
                 screen,
@@ -1146,7 +1164,11 @@ impl ModernGame {
                 self.chrome.borrow().wall_now_ms.max(0) as u64,
                 &mut ops,
             );
-            audio.apply(&ops);
+            if defer_first_menu_audio {
+                self.deferred_audio.borrow_mut().extend(ops);
+            } else {
+                audio.apply(&ops);
+            }
             drop(audio);
             if audio_event == Some(AudioDirectorEvent::DeathMusicFinished) {
                 self.session.borrow_mut().trigger_death_music_game_over();
@@ -1290,10 +1312,25 @@ impl ModernGame {
     /// The recovered `hideNotify`/`pauseApp` behavior: a hidden page stops
     /// whatever is sounding.
     pub fn host_hidden(&self) {
+        self.deferred_audio.borrow_mut().clear();
         let mut audio = self.audio.borrow_mut();
         let mut ops = Vec::new();
         audio.director.stop(&mut ops);
         audio.apply(&ops);
+    }
+
+    /// Performs audio preparation that was intentionally kept out of the
+    /// sound-confirm input handler. The page calls this after two animation
+    /// frames, so the main menu is visible before MIDI synthesis begins.
+    pub fn has_deferred_audio(&self) -> bool {
+        !self.deferred_audio.borrow().is_empty()
+    }
+
+    pub fn flush_deferred_audio(&self) {
+        let ops = std::mem::take(&mut *self.deferred_audio.borrow_mut());
+        if !ops.is_empty() {
+            self.audio.borrow_mut().apply(&ops);
+        }
     }
 
     /// The honest audio state: the shared director's counters plus the

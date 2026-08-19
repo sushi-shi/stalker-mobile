@@ -178,6 +178,28 @@ const base = import.meta.env.BASE_URL;
   let recentEvents: string[] = [];
   let startup: Promise<void> | null = null;
   let restoreWhenReady = false;
+  let audioPreparationScheduled = false;
+
+  // WebAudio must be resumed inside the trusted input gesture, but the
+  // recovered MIDI synthesizer is synchronous. Let the newly selected menu
+  // reach the screen before doing that CPU work.
+  const scheduleDeferredAudio = () => {
+    if (
+      !gameReady
+      || audioPreparationScheduled
+      || !game?.flush_deferred_audio
+      || !game.has_deferred_audio?.()
+    ) return;
+    audioPreparationScheduled = true;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      audioPreparationScheduled = false;
+      try {
+        game?.flush_deferred_audio?.();
+      } catch (error) {
+        console.error(error);
+      }
+    }));
+  };
 
   const setStatus = (message: string, error = false) => {
     status.value = error ? message : "";
@@ -389,6 +411,7 @@ const base = import.meta.env.BASE_URL;
         if (routed.handled) {
           event.preventDefault();
           if (routed.action !== "none") void applyChromeAction(routed.action);
+          scheduleDeferredAudio();
           showLocation();
           return;
         }
@@ -448,6 +471,7 @@ const base = import.meta.env.BASE_URL;
           action: string;
         };
         if (routed.handled && routed.action !== "none") void applyChromeAction(routed.action);
+        if (routed.handled) scheduleDeferredAudio();
         showLocation();
       } catch (error) {
         console.error(error);
@@ -462,12 +486,14 @@ const base = import.meta.env.BASE_URL;
         if (event.button === 2) {
           const routed = JSON.parse(game.chrome_key("KeyE")) as { handled: boolean; action: string };
           if (routed.handled && routed.action !== "none") void applyChromeAction(routed.action);
+          if (routed.handled) scheduleDeferredAudio();
           showLocation();
           return;
         }
         if (event.button === 1) {
           const routed = JSON.parse(game.chrome_key("Escape")) as { handled: boolean; action: string };
           if (routed.handled && routed.action !== "none") void applyChromeAction(routed.action);
+          if (routed.handled) scheduleDeferredAudio();
           showLocation();
           return;
         }
@@ -763,6 +789,7 @@ const base = import.meta.env.BASE_URL;
         await attachViewer();
         bootCanvas.hidden = true;
         requestAnimationFrame(pump);
+        scheduleDeferredAudio();
       } catch (error) {
         if (document.fullscreenElement === playFrame) void document.exitFullscreen();
         setStatus(error instanceof Error ? error.message : String(error), true);

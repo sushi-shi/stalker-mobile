@@ -995,26 +995,49 @@ test("typing letov on the main menu schedules the hidden track", async ({ page, 
   expect(audio.sink.easter_egg).toContain("buffered");
 });
 
-test("main-menu music is scheduled without waiting for input", async ({ page, browserErrors: _browserErrors }) => {
+test("sound confirmation paints the menu before preparing music", async ({ page, browserErrors: _browserErrors }) => {
   test.setTimeout(180_000);
   const jar = path.resolve("../_originals/nokia-n70_ru.jar");
   test.skip(!existsSync(jar), "original archives are intentionally not distributed");
 
+  await page.addInitScript(() => localStorage.removeItem("stalker-play-settings"));
   await page.goto("/play/?test=1", { waitUntil: "networkidle" });
   await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
-  if ((await chromeScreen(page)) === "sound_confirm") {
-    await page.evaluate(() => {
-      const game = (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame;
-      game.chrome_key("KeyE");
-    });
-  }
-  await expect.poll(() => chromeScreen(page)).toBe("main_menu");
+  await expect.poll(() => chromeScreen(page)).toBe("sound_confirm");
+  await page.evaluate(() => {
+    let keyStarted = 0;
+    window.addEventListener("keydown", () => {
+      keyStarted = performance.now();
+      requestAnimationFrame(() => {
+        const game = (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame;
+        (window as unknown as Record<string, unknown>).__stalkerFirstMenuFrame = {
+          screen: game.chrome_screen(),
+          audio: JSON.parse(game.audio_stats_json()),
+        };
+      });
+    }, { capture: true, once: true });
+    window.addEventListener("keydown", () => {
+      (window as unknown as Record<string, unknown>).__stalkerSoundConfirmHandlerMs =
+        performance.now() - keyStarted;
+    }, { once: true });
+  });
+  await pressKey(page, "KeyE");
 
-  const audio = await page.evaluate(() => JSON.parse(
+  await expect.poll(() => page.evaluate(() =>
+    (window as unknown as Record<string, any>).__stalkerFirstMenuFrame ?? null
+  )).not.toBeNull();
+  const painted = await page.evaluate(() =>
+    (window as unknown as Record<string, any>).__stalkerFirstMenuFrame
+  );
+  expect(painted.screen).toBe("main_menu");
+  expect(await page.evaluate(() =>
+    (window as unknown as Record<string, number>).__stalkerSoundConfirmHandlerMs
+  )).toBeLessThan(100);
+  expect(painted.audio.sink.tracks["menu-music"]).toBe("pending");
+
+  await expect.poll(() => page.evaluate(() => JSON.parse(
     (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.audio_stats_json(),
-  ));
-  expect(audio.director.started["menu-music"]).toBe(1);
-  expect(audio.sink.buffered).toContain("menu-music");
+  ).sink.buffered.includes("menu-music"))).toBe(true);
 });
 
 test("WebGPU plays the live gameplay slice on the play page", async ({ page, browserErrors: _browserErrors }, testInfo) => {
