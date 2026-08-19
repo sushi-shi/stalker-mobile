@@ -239,6 +239,21 @@ pub(crate) struct GameDriver {
     discard_save: Rc<std::cell::Cell<bool>>,
 }
 
+#[derive(Serialize)]
+struct PlayAudioState {
+    director: stalker_audio::director::AudioStats,
+    sink: crate::audio::SinkStats,
+}
+
+#[derive(Serialize)]
+struct PlayPumpState {
+    hud: Option<stalker_present::GameHud>,
+    screen: String,
+    pending_level_reload: String,
+    audio: PlayAudioState,
+    events: Vec<GameEvent>,
+}
+
 impl GameDriver {
     pub(crate) fn section_index(&self) -> usize {
         self.frame
@@ -1284,17 +1299,37 @@ impl ModernGame {
     /// The honest audio state: the shared director's counters plus the
     /// WebAudio sink's readiness, for the page panel and the browser tests.
     pub fn audio_stats_json(&self) -> Result<String, JsValue> {
-        #[derive(Serialize)]
-        struct AudioState {
-            director: stalker_audio::director::AudioStats,
-            sink: crate::audio::SinkStats,
-        }
         let audio = self.audio.borrow();
-        serde_json::to_string(&AudioState {
+        serde_json::to_string(&PlayAudioState {
             director: audio.director.stats(),
             sink: audio.sink.stats(),
         })
         .map_err(|error| JsValue::from_str(&error.to_string()))
+    }
+
+    /// One browser-animation-frame transfer. Diagnostic methods remain
+    /// available independently, but the live page should not cross the WASM
+    /// boundary and parse a separate JSON document for each panel.
+    pub fn pump_state_json(&self) -> Result<String, JsValue> {
+        let snapshot = self.session.borrow_mut().snapshot();
+        let audio = self.audio.borrow();
+        let state = PlayPumpState {
+            hud: Presentation::extract_game_hud(&snapshot),
+            screen: chrome_screen_name(&self.chrome.borrow().flow).to_owned(),
+            pending_level_reload: self
+                .residency
+                .borrow()
+                .pending_reload
+                .as_ref()
+                .map(|level| level.as_str().to_owned())
+                .unwrap_or_default(),
+            audio: PlayAudioState {
+                director: audio.director.stats(),
+                sink: audio.sink.stats(),
+            },
+            events: self.events.borrow_mut().drain(..).collect(),
+        };
+        serde_json::to_string(&state).map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
     /// Drains the game events accumulated by simulated frames since the last

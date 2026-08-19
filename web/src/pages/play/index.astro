@@ -124,6 +124,17 @@ const base = import.meta.env.BASE_URL;
     paused: boolean;
   } | null;
 
+  type PumpState = {
+    hud: Hud;
+    screen: string;
+    pending_level_reload: string;
+    audio: {
+      director: { started: Record<string, number>; vibrations: number };
+      sink: { context: string; tracks: Record<string, string> };
+    };
+    events: Array<{ kind: string } & Record<string, unknown>>;
+  };
+
   // The listing beside the unpacked content tree. There is no archive: the
   // page fetches the members it is told about, one file each, and hands them
   // to the engine as they are.
@@ -523,7 +534,8 @@ const base = import.meta.env.BASE_URL;
       if (game.take_discard_save()) {
         discardSave();
       }
-      const hud: Hud = JSON.parse(game.hud_json());
+      const state = JSON.parse(game.pump_state_json()) as PumpState;
+      const hud = state.hud;
       if (hud) {
         hudOutput.dataset.ammo = String(hud.ammo);
         hudOutput.dataset.health = String(hud.health);
@@ -534,26 +546,23 @@ const base = import.meta.env.BASE_URL;
         // input handlers.
         showLocationFrom(hud.section_index);
       }
-      hudOutput.dataset.screen = game.chrome_screen();
+      hudOutput.dataset.screen = state.screen;
       // The campaign crossed into a level whose geometry is not uploaded.
       // The engine has already stopped applying frames to the resident
       // scene, so nothing is being drawn wrongly; what is owed is the
       // reload.
-      if (game.pending_level_reload()) void reloadArrivedLevel();
+      if (state.pending_level_reload) void reloadArrivedLevel();
       // The honest audio line: context state, starts, and actual preparation
       // failures. One-shot effects intentionally stay pending until first
       // use so they do not delay the recovered menu.
-      const audio = JSON.parse(game.audio_stats_json()) as {
-        director: { started: Record<string, number>; vibrations: number };
-        sink: { context: string; tracks: Record<string, string> };
-      };
+      const audio = state.audio;
       const startedTotal = Object.values(audio.director.started).reduce((sum, count) => sum + count, 0);
       const failed = Object.values(audio.sink.tracks).filter((state) => state.startsWith("failed")).length;
       const audioParts = [`ctx ${audio.sink.context}`, `starts ${startedTotal}`];
       if (failed > 0) audioParts.push(`${failed} tracks silent (failed to prepare)`);
       if (audio.director.vibrations > 0) audioParts.push(`vibrations ${audio.director.vibrations}`);
       audioOutput.textContent = audioParts.join(" · ");
-      const events: Array<{ kind: string } & Record<string, unknown>> = JSON.parse(game.drain_events_json());
+      const events = state.events;
       for (const event of events) recentEvents.push(event.kind);
       if (events.length) {
         recentEvents = recentEvents.slice(-6);
