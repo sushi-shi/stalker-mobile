@@ -8,6 +8,7 @@ order = 40
 [settings]
 sound = "гукі"
 vibration = "вібра"
+aim_assist = "дапамога прыцэлу"
 fullscreen = "поўны эк."
 language = "мова"
 

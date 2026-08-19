@@ -6,6 +6,7 @@ order = 30
 [settings]
 sound = "zvuk"
 vibration = "vibrace"
+aim_assist = "pomoc míření"
 fullscreen = "celá obraz."
 language = "jazyk"
 

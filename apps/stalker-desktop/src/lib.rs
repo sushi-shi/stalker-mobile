@@ -401,6 +401,7 @@ pub enum PlayHostAction {
     PersistSettings {
         sound: bool,
         vibration: bool,
+        aim_assist: bool,
         locale: String,
     },
 }
@@ -646,8 +647,9 @@ impl NativePlay {
 
     /// Seeds the persisted sound/vibration settings: the chrome boot screen
     /// and the audio director's recovered gates. Call before the first frame.
-    pub fn set_settings(&mut self, sound: bool, vibration: bool) {
-        self.flow.set_settings(sound, vibration);
+    pub fn set_settings(&mut self, sound: bool, vibration: bool, aim_assist: bool) {
+        self.flow.set_settings(sound, vibration, aim_assist);
+        self.session.set_aim_assist(aim_assist);
         let mut ops = Vec::new();
         self.audio.apply_settings(sound, vibration, &mut ops);
         self.apply_audio_ops(&ops);
@@ -725,22 +727,30 @@ impl NativePlay {
                 // platform file-picker contract equivalent to the browser.
                 ChromeAction::UploadSave | ChromeAction::DownloadSave => {}
                 ChromeAction::OpenUrl { url } => host_actions.push(PlayHostAction::OpenUrl { url }),
-                ChromeAction::ApplySettings { sound, vibration } => {
+                ChromeAction::ApplySettings {
+                    sound,
+                    vibration,
+                    aim_assist,
+                } => {
                     let mut ops = Vec::new();
                     self.audio.apply_settings(sound, vibration, &mut ops);
                     self.apply_audio_ops(&ops);
+                    self.session.set_aim_assist(aim_assist);
                 }
                 ChromeAction::PersistSettings {
                     sound,
                     vibration,
+                    aim_assist,
                     locale,
                 } => {
                     let mut ops = Vec::new();
                     self.audio.apply_settings(sound, vibration, &mut ops);
                     self.apply_audio_ops(&ops);
+                    self.session.set_aim_assist(aim_assist);
                     host_actions.push(PlayHostAction::PersistSettings {
                         sound,
                         vibration,
+                        aim_assist,
                         locale,
                     });
                 }
@@ -883,6 +893,7 @@ impl NativePlay {
         fresh
             .load_level(&level)
             .map_err(|error| DesktopError(error.to_string()))?;
+        fresh.set_aim_assist(self.flow.aim_assist_enabled());
         if self.resident.level() == &level {
             fresh.configure_interactive_visual_bounds(self.resident_interactive_bounds.clone());
         }

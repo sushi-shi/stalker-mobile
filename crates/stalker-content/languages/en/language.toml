@@ -8,6 +8,7 @@ default = true
 [settings]
 sound = "sounds"
 vibration = "vibra"
+aim_assist = "aim assist"
 fullscreen = "fullscreen"
 language = "language"
 

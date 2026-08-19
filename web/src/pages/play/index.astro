@@ -373,9 +373,9 @@ const base = import.meta.env.BASE_URL;
           window.open(action.slice("open_url:".length), "_blank", "noopener,noreferrer");
           break;
         }
-        // The persisted profile record: "persist_settings:SV<tag>" carries
-        // the two recovered 0/1 digits (sound, vibration) the RMS record
-        // stored, followed by the chosen recovered language.
+        // The persisted profile record: "persist_settings:SVA<tag>" carries
+        // sound, vibration, and modern aim assist followed by the chosen
+        // recovered language.
         if (action.startsWith("persist_settings:")) {
           localStorage.setItem("stalker-play-settings", action.slice("persist_settings:".length));
           showLocation();
@@ -384,15 +384,21 @@ const base = import.meta.env.BASE_URL;
     }
   };
 
-  // The persisted profile record: two 0/1 digits then a language tag. An
+  // The persisted profile record: three 0/1 digits then a language tag. An
   // absent record means the recovered defaults, which route the boot through
   // the ENABLE_SOUND confirmation exactly as the original asks. The language
   // is returned only when the record names one: the game already opens in the
   // default language, and restating that default here would give it a second
   // owner that could drift from the first.
-  const loadSettings = (): [boolean, boolean, string] => {
-    const record = localStorage.getItem("stalker-play-settings") ?? "11";
-    return [record[0] !== "0", record[1] !== "0", record.slice(2)];
+  const loadSettings = (): [boolean, boolean, boolean, string] => {
+    const record = localStorage.getItem("stalker-play-settings") ?? "110";
+    const hasAimAssist = record[2] === "0" || record[2] === "1";
+    return [
+      record[0] !== "0",
+      record[1] !== "0",
+      hasAimAssist && record[2] === "1",
+      record.slice(hasAimAssist ? 3 : 2),
+    ];
   };
 
   // Window listeners attach once; canvas listeners re-attach when a restart
@@ -753,8 +759,8 @@ const base = import.meta.env.BASE_URL;
         eventsOutput.textContent = "";
         game = new wasm.PlayBoot(bootMembers);
         {
-          const [sound, vibration, locale] = loadSettings();
-          game.configure_settings(sound, vibration);
+          const [sound, vibration, aimAssist, locale] = loadSettings();
+          game.configure_settings(sound, vibration, aimAssist);
           if (locale) {
             try {
               game.set_locale(locale);

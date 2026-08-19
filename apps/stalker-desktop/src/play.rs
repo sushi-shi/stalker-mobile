@@ -39,32 +39,35 @@ const LOGICAL_HEIGHT: u32 = stalker_present::FAITHFUL_LOGICAL_HEIGHT;
 /// The page's pointer-aim scale.
 const MOUSE_DEGREES_PER_PIXEL: f32 = 0.15;
 
-/// The settings record beside the save file: two ASCII digits
-/// (`sound``vibration`, each 0/1).
+/// The settings record beside the save file: three ASCII digits
+/// (`sound``vibration``aim assist`, each 0/1).
 fn settings_file(save_file: &Path) -> std::path::PathBuf {
     save_file.with_extension("settings")
 }
 
-/// The persisted profile record: the two recovered 0/1 digits (sound,
-/// vibration) followed by the chosen language tag.
+/// The persisted profile record: sound, vibration, and modern aim assist as
+/// 0/1 digits followed by the chosen language tag.
 ///
 /// The language is returned only when the record actually names one. An older
-/// two-digit record yields `None` and leaves the language where the content
-/// tree's own default put it, rather than restating that default in a second
-/// place. Whether the tag names a language this content offers is the
-/// content's question, not this file's, and the load answers it.
-fn read_settings(path: &Path) -> (bool, bool, Option<String>) {
+/// A legacy two-digit record has aim assist off and leaves its following
+/// language tag intact. Whether the tag names a language this content offers
+/// is the content's question, not this file's, and the load answers it.
+fn read_settings(path: &Path) -> (bool, bool, bool, Option<String>) {
     match std::fs::read_to_string(path) {
         Ok(text) => {
             let text = text.trim();
             let mut digits = text.chars();
             let sound = digits.next() != Some('0');
             let vibration = digits.next() != Some('0');
+            let aim_assist = matches!(digits.clone().next(), Some('1'));
+            if matches!(digits.clone().next(), Some('0' | '1')) {
+                digits.next();
+            }
             let tag = digits.as_str();
             let tag = (!tag.is_empty()).then(|| tag.to_owned());
-            (sound, vibration, tag)
+            (sound, vibration, aim_assist, tag)
         }
-        Err(_) => (true, true, None),
+        Err(_) => (true, true, false, None),
     }
 }
 
@@ -121,8 +124,8 @@ pub fn run(
     // two ASCII digits beside the save file. Absent means the recovered
     // defaults (both on), which routes the boot through the ENABLE_SOUND
     // confirmation exactly as the original asks.
-    let (sound, vibration, locale) = read_settings(&settings_file(save_file));
-    play.set_settings(sound, vibration);
+    let (sound, vibration, aim_assist, locale) = read_settings(&settings_file(save_file));
+    play.set_settings(sound, vibration, aim_assist);
     if let Some(locale) = locale {
         if let Err(error) = play.set_locale(&locale) {
             eprintln!("warning: {error}; staying on {}", play.locale());
@@ -661,10 +664,16 @@ impl PlayApp {
                 PlayHostAction::PersistSettings {
                     sound,
                     vibration,
+                    aim_assist,
                     locale,
                 } => {
                     let path = settings_file(&self.save_file);
-                    let record = format!("{}{}{locale}", i8::from(sound), i8::from(vibration));
+                    let record = format!(
+                        "{}{}{}{locale}",
+                        i8::from(sound),
+                        i8::from(vibration),
+                        i8::from(aim_assist)
+                    );
                     match std::fs::write(&path, record) {
                         Ok(()) => println!("saved settings {}", path.display()),
                         Err(error) => eprintln!("warning: settings save failed: {error}"),

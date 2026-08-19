@@ -672,6 +672,7 @@ mod tests {
             interactive_visual_bounds: Vec::new(),
             player_weapon_disabled: false,
             map_disabled: false,
+            aim_assist: true,
             transition: TransitionState::default(),
             interactive_trigger_codes: vec![Vec::new(), Vec::new()],
             clear_reward_items: vec![Vec::new(), Vec::new()],

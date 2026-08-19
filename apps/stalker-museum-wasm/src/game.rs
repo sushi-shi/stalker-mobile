@@ -581,8 +581,8 @@ impl PlayBoot {
         })
     }
 
-    pub fn configure_settings(&mut self, sound: bool, vibration: bool) {
-        self.chrome.flow.set_settings(sound, vibration);
+    pub fn configure_settings(&mut self, sound: bool, vibration: bool, aim_assist: bool) {
+        self.chrome.flow.set_settings(sound, vibration, aim_assist);
         self.director
             .apply_settings(sound, vibration, &mut self.pending_audio);
     }
@@ -632,21 +632,26 @@ impl PlayBoot {
                 ChromeAction::UploadSave => page_action = "upload_save".to_owned(),
                 ChromeAction::DownloadSave => page_action = "download_save".to_owned(),
                 ChromeAction::OpenUrl { url } => page_action = format!("open_url:{url}"),
-                ChromeAction::ApplySettings { sound, vibration } => {
-                    self.director
-                        .apply_settings(sound, vibration, &mut self.pending_audio)
-                }
+                ChromeAction::ApplySettings {
+                    sound,
+                    vibration,
+                    aim_assist: _,
+                } => self
+                    .director
+                    .apply_settings(sound, vibration, &mut self.pending_audio),
                 ChromeAction::PersistSettings {
                     sound,
                     vibration,
+                    aim_assist,
                     locale,
                 } => {
                     self.director
                         .apply_settings(sound, vibration, &mut self.pending_audio);
                     page_action = format!(
-                        r#"persist_settings:{}{}{locale}"#,
+                        r#"persist_settings:{}{}{}{locale}"#,
                         i8::from(sound),
-                        i8::from(vibration)
+                        i8::from(vibration),
+                        i8::from(aim_assist)
                     );
                 }
                 ChromeAction::SelectLocale { tag } => {
@@ -820,6 +825,8 @@ fn build_modern_game(
             let _ = game.set_locale(default.tag.clone());
         }
     }
+    let aim_assist = game.chrome.borrow().flow.aim_assist_enabled();
+    game.session.borrow_mut().set_aim_assist(aim_assist);
     Ok(game)
 }
 
@@ -965,8 +972,12 @@ impl ModernGame {
     /// (the ENABLE_SOUND confirmation when sound is on, exactly as the
     /// original asks on every such boot) and the audio director's recovered
     /// gates. Call right after construction, before the first frame.
-    pub fn configure_settings(&self, sound: bool, vibration: bool) {
-        self.chrome.borrow_mut().flow.set_settings(sound, vibration);
+    pub fn configure_settings(&self, sound: bool, vibration: bool, aim_assist: bool) {
+        self.chrome
+            .borrow_mut()
+            .flow
+            .set_settings(sound, vibration, aim_assist);
+        self.session.borrow_mut().set_aim_assist(aim_assist);
         let mut audio = self.audio.borrow_mut();
         let mut ops = Vec::new();
         audio.director.apply_settings(sound, vibration, &mut ops);
@@ -1069,7 +1080,7 @@ impl ModernGame {
         );
         let mut page_action = "none".to_owned();
         let mut reset = false;
-        let mut settings_change: Option<(bool, bool, bool)> = None;
+        let mut settings_change: Option<(bool, bool, bool, bool)> = None;
         for action in actions {
             match action {
                 ChromeAction::Engine(command) => self.pending.borrow_mut().push(command),
@@ -1085,19 +1096,25 @@ impl ModernGame {
                 ChromeAction::UploadSave => page_action = "upload_save".to_owned(),
                 ChromeAction::DownloadSave => page_action = "download_save".to_owned(),
                 ChromeAction::OpenUrl { url } => page_action = format!("open_url:{url}"),
-                ChromeAction::ApplySettings { sound, vibration } => {
-                    settings_change = Some((sound, vibration, false));
+                ChromeAction::ApplySettings {
+                    sound,
+                    vibration,
+                    aim_assist,
+                } => {
+                    settings_change = Some((sound, vibration, aim_assist, false));
                 }
                 ChromeAction::PersistSettings {
                     sound,
                     vibration,
+                    aim_assist,
                     locale,
                 } => {
-                    settings_change = Some((sound, vibration, true));
+                    settings_change = Some((sound, vibration, aim_assist, true));
                     page_action = format!(
-                        r#"persist_settings:{}{}{locale}"#,
+                        r#"persist_settings:{}{}{}{locale}"#,
                         i8::from(sound),
-                        i8::from(vibration)
+                        i8::from(vibration),
+                        i8::from(aim_assist)
                     );
                 }
                 // The language row: reload the text table and font faces of
@@ -1175,13 +1192,15 @@ impl ModernGame {
                 self.chrome.borrow_mut().flow.show_death_music_game_over();
             }
         }
-        if let Some((sound, vibration, _persist)) = settings_change {
+        if let Some((sound, vibration, aim_assist, _persist)) = settings_change {
             // The recovered live application: the gates flip immediately and
             // disabling sound stops the channel.
             let mut audio = self.audio.borrow_mut();
             let mut ops = Vec::new();
             audio.director.apply_settings(sound, vibration, &mut ops);
             audio.apply(&ops);
+            drop(audio);
+            self.session.borrow_mut().set_aim_assist(aim_assist);
         }
         if reset {
             // Reset the campaign in place through the recovered new-game
@@ -1197,6 +1216,7 @@ impl ModernGame {
         fresh
             .load_level(&self.level)
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        fresh.set_aim_assist(self.chrome.borrow().flow.aim_assist_enabled());
         let resident_matches = self
             .residency
             .borrow()

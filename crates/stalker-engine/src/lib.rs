@@ -479,6 +479,9 @@ pub struct GameConfig {
     /// from the recovered 2/8/10-degree-per-100-ms steps. The strict oracle
     /// clears this to retain the original discrete paint-frame behavior.
     pub continuous_key_aim: bool,
+    /// Whether the recovered 300 ms enemy target snap is active. Faithful
+    /// engine construction keeps it; modern hosts seed the user setting off.
+    pub aim_assist: bool,
 }
 
 impl Default for GameConfig {
@@ -490,6 +493,7 @@ impl Default for GameConfig {
             preserve_shop_selection: true,
             counterparty_first_shop: true,
             continuous_key_aim: true,
+            aim_assist: true,
         }
     }
 }
@@ -530,6 +534,8 @@ pub struct GameSession {
     /// [`GameConfig::continuous_key_aim`], retained as session policy rather
     /// than save data just like the other deliberate modernizations.
     continuous_key_aim: bool,
+    /// [`GameConfig::aim_assist`], retained across level loads and restores.
+    aim_assist: bool,
 }
 
 impl GameSession {
@@ -571,7 +577,23 @@ impl GameSession {
             preserve_shop_selection: config.preserve_shop_selection,
             counterparty_first_shop: config.counterparty_first_shop,
             continuous_key_aim: config.continuous_key_aim,
+            aim_assist: config.aim_assist,
         })
+    }
+
+    /// Applies the modern target-snap setting without changing target
+    /// acquisition: firing and the hostile crosshair still use the recovered
+    /// aim window, but manual mouse/key deltas are never locked out when the
+    /// assist is off.
+    pub fn set_aim_assist(&mut self, enabled: bool) {
+        self.aim_assist = enabled;
+        if let Some(gameplay) = self.gameplay.as_mut() {
+            gameplay.aim_assist = enabled;
+            if !enabled {
+                gameplay.aim.snap_active = false;
+                gameplay.aim.snap_started_at_millis = -1;
+            }
+        }
     }
 
     /// `InputState.clearMappedKeyFlags()`: the host lost the canvas (blur,
@@ -1867,10 +1889,12 @@ impl GameSession {
         let slot_accurate = self.slot_accurate_item_selection;
         let preserve_shop_selection = self.preserve_shop_selection;
         let counterparty_first_shop = self.counterparty_first_shop;
+        let aim_assist = self.aim_assist;
         if let Some(gameplay) = self.gameplay.as_mut() {
             gameplay.slot_accurate_item_selection = slot_accurate;
             gameplay.preserve_shop_selection = preserve_shop_selection;
             gameplay.counterparty_first_shop = counterparty_first_shop;
+            gameplay.aim_assist = aim_assist;
         }
     }
 

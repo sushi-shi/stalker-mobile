@@ -577,6 +577,11 @@ pub struct GameplayState {
     /// top-to-bottom order. The strict oracle restores player-first focus.
     #[serde(skip, default = "counterparty_first_shop_default")]
     pub counterparty_first_shop: bool,
+    /// Whether the recovered 300 ms enemy snap may steer free aim. This is
+    /// host-configured policy rather than campaign state, so saves never
+    /// carry it.
+    #[serde(skip, default = "aim_assist_default")]
+    pub aim_assist: bool,
     /// The live merchant or item-transfer screen, when one is up. While a
     /// screen is open the gameplay canvas is not painted at all, so the whole
     /// per-frame update — input, clocks, world — is skipped, exactly as the
@@ -733,6 +738,13 @@ fn preserve_shop_selection_default() -> bool {
 
 /// The shipped value of [`GameplayState::counterparty_first_shop`].
 fn counterparty_first_shop_default() -> bool {
+    true
+}
+
+/// The recovered game always enables its 300 ms target snap. Modern hosts
+/// seed the user-facing setting off, while strict construction keeps the
+/// recovered policy unless it explicitly opts out.
+fn aim_assist_default() -> bool {
     true
 }
 
@@ -955,6 +967,7 @@ impl GameplayState {
             slot_accurate_item_selection: slot_accurate_item_selection_default(),
             preserve_shop_selection: preserve_shop_selection_default(),
             counterparty_first_shop: counterparty_first_shop_default(),
+            aim_assist: aim_assist_default(),
             shop: None,
             world_unloaded: true,
             third_person_transition_active: false,
@@ -2329,7 +2342,7 @@ impl GameplayState {
             return false;
         }
         self.enemies.aimed = scan;
-        if !ending_cutscene_active {
+        if self.aim_assist && !ending_cutscene_active {
             if self.aim.snap_started_at_millis == -1 {
                 self.aim.snap_started_at_millis = self.simulation_time_millis as i32;
                 self.aim.snap_start_yaw_degrees = self.aim.yaw_degrees;
@@ -2353,7 +2366,10 @@ impl GameplayState {
                 self.aim.snap_started_at_millis = -1;
             }
         }
-        self.aim.snap_active = true;
+        self.aim.snap_active = self.aim_assist;
+        if !self.aim_assist {
+            self.aim.snap_started_at_millis = -1;
+        }
         true
     }
 
@@ -3442,6 +3458,7 @@ impl GameplayState {
             slot_accurate_item_selection: saved.slot_accurate_item_selection,
             preserve_shop_selection: saved.preserve_shop_selection,
             counterparty_first_shop: saved.counterparty_first_shop,
+            aim_assist: saved.aim_assist,
             shop: None,
             world_unloaded: true,
             third_person_transition_active: false,
@@ -4371,6 +4388,23 @@ mod tests {
         state.enemies.current_positions[0] = map.sections[0].enemies[0].alternate_positions[0];
         state.enemies.node_translations[0] = map.sections[0].enemies[0].position;
         state
+    }
+
+    #[test]
+    fn disabling_aim_assist_keeps_target_detection_without_locking_free_aim() {
+        let map = one_enemy_map(0.0, [0.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
+        let mut state = firing_state(&map, crate::CharacterRig::default());
+        state.enemies.inside_aim[0] = true;
+        state.enemies.visible[0] = true;
+        state.enemies.yaw_degrees[0] = 12.0;
+        state.aim.yaw_degrees = -4.0;
+        state.aim_assist = false;
+
+        assert!(state.acquire_enemy_aim(false));
+        assert_eq!(state.enemies.aimed, 0, "the firing target remains acquired");
+        assert_eq!(state.aim.yaw_degrees, -4.0, "the target may not steer aim");
+        assert!(!state.aim.snap_active, "manual aim must remain writable");
+        assert_eq!(state.aim.snap_started_at_millis, -1);
     }
 
     /// The recovered strobe: dark outside the firing window, and inside it a

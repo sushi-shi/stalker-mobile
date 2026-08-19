@@ -208,7 +208,7 @@ test("Play more games opens the modern site in a new tab", async ({
   await page.addInitScript(() => {
     // Sound off skips the recovered boot confirmation so the test starts on
     // the menu. Keep vibration enabled and leave locale at the content-owned
-    // default, preserving the real two-bit settings record shape.
+    // default, exercising compatibility with a legacy two-bit record.
     localStorage.setItem("stalker-play-settings", "01");
     window.open = ((url?: string | URL, target?: string, features?: string) => {
       (window as unknown as Record<string, unknown>).__stalkerOpenedUrl = {

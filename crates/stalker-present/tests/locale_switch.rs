@@ -382,7 +382,7 @@ fn open_settings(flow: &mut PlayChrome, pack: &ChromePack) {
     let mut dialogue = stalker_present::hud::DialogueChromeState::default();
     // Past the recovered ENABLE_SOUND confirmation, into the menu, down to
     // the settings row, and in.
-    flow.set_settings(false, true);
+    flow.set_settings(false, true, false);
     for _ in 0..8 {
         if matches!(flow.screen, ChromeScreen::Settings(_)) {
             return;
@@ -704,8 +704,8 @@ fn the_language_row_cycles_and_asks_the_host_to_load() {
     flow.set_locale(pack.locale_tag());
     open_settings(&mut flow, &pack);
 
-    // Walk the cursor to the language row: Sound and Fullscreen first, with
-    // no hidden Vibra stop.
+    // Walk the cursor to the language row: Sound, Aim Assist, and Fullscreen
+    // first, with no hidden Vibra stop.
     let row = flow
         .language_row()
         .expect("the tree offers more than one language, so the row is there");
@@ -812,7 +812,7 @@ fn the_language_row_cycles_and_asks_the_host_to_load() {
 
     // The row toggles nothing: the visible sound value and dormant vibration
     // value are exactly where they started.
-    assert_eq!(flow.settings, [0, 1]);
+    assert_eq!(flow.settings, [0, 1, 0]);
 }
 
 /// Only the text table and the fonts move; the sprite and composite tables

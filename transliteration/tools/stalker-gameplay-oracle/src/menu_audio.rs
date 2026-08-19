@@ -380,7 +380,7 @@ impl CandidateRun {
     /// with the recovered sound and vibration settings both enabled.
     pub fn open(continuous_menu_music: bool) -> Self {
         let mut chrome = PlayChrome::new();
-        chrome.set_settings(true, true);
+        chrome.set_settings(true, true, true);
         let mut director = AudioDirector::default();
         director.continuous_menu_music = continuous_menu_music;
         // `PlayApp::set_settings`: the host seeds the director's gates from
@@ -466,7 +466,9 @@ impl CandidateRun {
                 // The language rides along with the recovered two settings but
                 // is not an audio decision, so this route ignores it: the
                 // menu music is the same track in every language.
-                ChromeAction::ApplySettings { sound, vibration }
+                ChromeAction::ApplySettings {
+                    sound, vibration, ..
+                }
                 | ChromeAction::PersistSettings {
                     sound, vibration, ..
                 } => self.director.apply_settings(sound, vibration, &mut ops),

@@ -828,7 +828,7 @@ pub struct SettingsChrome {
 enum SettingsRowKind {
     Toggle {
         setting: usize,
-        recovered_label_slot: usize,
+        recovered_label_slot: Option<usize>,
     },
     Fullscreen,
     Language,
@@ -841,10 +841,14 @@ enum SettingsRowKind {
 /// Slot 42 is retained as a fallback for opening an unlabelled raw research
 /// pack. Slot 43 and its authored Vibra label remain in the content and can be
 /// put back into this table if touch controls make the option useful again.
-const SETTINGS_ROWS: [SettingsRowKind; 5] = [
+const SETTINGS_ROWS: [SettingsRowKind; 6] = [
     SettingsRowKind::Toggle {
         setting: 0,
-        recovered_label_slot: 42,
+        recovered_label_slot: Some(42),
+    },
+    SettingsRowKind::Toggle {
+        setting: 2,
+        recovered_label_slot: None,
     },
     SettingsRowKind::Fullscreen,
     SettingsRowKind::Language,
@@ -858,7 +862,7 @@ const SETTINGS_ROWS: [SettingsRowKind; 5] = [
 /// content offers more than one language to cycle between, which is a fact
 /// about the tree rather than about this file. See
 /// [`PlayChrome::language_row`].
-pub const LANGUAGE_ROW_INDEX: usize = 2;
+pub const LANGUAGE_ROW_INDEX: usize = 3;
 
 fn visible_settings_rows(
     language_row: bool,
@@ -892,14 +896,14 @@ impl SettingsChrome {
     }
 
     /// `FramedScreen.render` (settings kind) + the visible rows, the recovered
-    /// on/off glyph, and the animated cursor. `values` retain the complete
-    /// recovered `[sound, vibration]` state even though only sound is shown.
+    /// on/off glyph, and the animated cursor. `values` retain sound, the
+    /// recovered hidden vibration bit, and the modern aim-assist setting.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &self,
         surface: &mut Surface,
         pack: &ChromePack,
-        values: [i8; 2],
+        values: [i8; 3],
         fullscreen: bool,
         language_row: bool,
         save_transfer: bool,
@@ -952,6 +956,7 @@ impl SettingsChrome {
             let label = language.map(|language| match row {
                 SettingsRowKind::Toggle { setting: 0, .. } => language.settings.sound.as_str(),
                 SettingsRowKind::Toggle { setting: 1, .. } => language.settings.vibration.as_str(),
+                SettingsRowKind::Toggle { setting: 2, .. } => language.settings.aim_assist.as_str(),
                 SettingsRowKind::Fullscreen => language.settings.fullscreen.as_str(),
                 SettingsRowKind::Language => language.settings.language.as_str(),
                 SettingsRowKind::UploadSave => language.saves.upload_save.as_str(),
@@ -972,7 +977,7 @@ impl SettingsChrome {
                     );
                 }
             } else if let SettingsRowKind::Toggle {
-                recovered_label_slot,
+                recovered_label_slot: Some(recovered_label_slot),
                 ..
             } = row
             {
@@ -1541,7 +1546,11 @@ pub enum ChromeAction {
     OpenUrl { url: &'static str },
     /// Apply the recovered settings live: the audio director's
     /// sound/vibration gates, with the channel stopped when sound turns off.
-    ApplySettings { sound: bool, vibration: bool },
+    ApplySettings {
+        sound: bool,
+        vibration: bool,
+        aim_assist: bool,
+    },
     /// Persist the recovered settings record (the settings screen's Back
     /// key and the boot confirm's DISABLE_SOUND arm both save), applying
     /// them too. The language rides along: it is a modern setting, but it
@@ -1550,6 +1559,7 @@ pub enum ChromeAction {
     PersistSettings {
         sound: bool,
         vibration: bool,
+        aim_assist: bool,
         locale: String,
     },
     /// Erase the host's stored save.
@@ -1621,9 +1631,9 @@ pub struct PlayChrome {
     /// children carry no copied cursor, and closing one restores the exact
     /// screen instance that opened it.
     window_stack: WindowStack<ChromeScreen>,
-    /// The flow-owned `settingValues`: `[sound, vibration]`, 0/1, seeded
+    /// The flow-owned settings: `[sound, vibration, aim assist]`, 0/1, seeded
     /// from the host's persisted record via [`Self::set_settings`].
-    pub settings: [i8; 2],
+    pub settings: [i8; 3],
     /// Host presentation state displayed by the shared settings widget.
     fullscreen: bool,
     /// Whether this host can import/export save files. Browser play enables
@@ -1679,7 +1689,7 @@ impl PlayChrome {
         let mut flow = Self {
             screen: ChromeScreen::SoundConfirm,
             window_stack: WindowStack::default(),
-            settings: [1, 1],
+            settings: [1, 1, 0],
             fullscreen: false,
             save_transfer: false,
             locale: String::new(),
@@ -1851,14 +1861,18 @@ impl PlayChrome {
 
     /// Seeds the persisted settings record. Call right after construction,
     /// before the first input or paint: it re-decides the boot screen.
-    pub fn set_settings(&mut self, sound: bool, vibration: bool) {
-        self.settings = [i8::from(sound), i8::from(vibration)];
+    pub fn set_settings(&mut self, sound: bool, vibration: bool, aim_assist: bool) {
+        self.settings = [i8::from(sound), i8::from(vibration), i8::from(aim_assist)];
         if matches!(
             self.screen,
             ChromeScreen::SoundConfirm | ChromeScreen::MainMenu(_)
         ) {
             self.decide_boot_screen();
         }
+    }
+
+    pub fn aim_assist_enabled(&self) -> bool {
+        self.settings[2] == 1
     }
 
     /// Consumes one frame's engine events: the terminal expiries the world
@@ -2200,6 +2214,7 @@ impl PlayChrome {
                     vec![ChromeAction::PersistSettings {
                         sound: false,
                         vibration: self.settings[1] == 1,
+                        aim_assist: self.settings[2] == 1,
                         locale: self.locale.clone(),
                     }]
                 }
@@ -2239,6 +2254,7 @@ impl PlayChrome {
                             vec![ChromeAction::ApplySettings {
                                 sound: self.settings[0] == 1,
                                 vibration: self.settings[1] == 1,
+                                aim_assist: self.settings[2] == 1,
                             }]
                         }
                         Some(SettingsRowKind::Fullscreen) => {
@@ -2263,6 +2279,7 @@ impl PlayChrome {
                     vec![ChromeAction::PersistSettings {
                         sound: self.settings[0] == 1,
                         vibration: self.settings[1] == 1,
+                        aim_assist: self.settings[2] == 1,
                         locale: self.locale.clone(),
                     }]
                 }
@@ -2846,33 +2863,34 @@ mod tests {
             vec![ChromeAction::PersistSettings {
                 sound: false,
                 vibration: true,
+                aim_assist: false,
                 locale: String::new()
             }]
         );
         assert!(matches!(flow.screen, ChromeScreen::MainMenu(_)));
-        assert_eq!(flow.settings, [0, 1]);
+        assert_eq!(flow.settings, [0, 1, 0]);
 
         let mut silent = PlayChrome::new();
-        silent.set_settings(false, true);
+        silent.set_settings(false, true, false);
         assert!(
             matches!(&silent.screen, ChromeScreen::MainMenu(_)),
             "a persisted sound-off record boots straight to the menu"
         );
         let mut asking = PlayChrome::new();
-        asking.set_settings(true, false);
+        asking.set_settings(true, false, false);
         assert!(
             matches!(asking.screen, ChromeScreen::SoundConfirm),
             "a persisted sound-on record re-asks, as the original does"
         );
     }
 
-    /// The settings screen exposes Sound and host Fullscreen while keeping
-    /// the dormant vibration bit intact in the persisted record.
+    /// The settings screen exposes Sound, Aim Assist, and host Fullscreen
+    /// while keeping the dormant vibration bit intact in the persisted record.
     #[test]
     fn the_settings_screen_reuses_sound_and_fullscreen_without_exposing_vibra() {
         let mut flow = PlayChrome::new();
         let mut dialogue = crate::hud::DialogueChromeState::default();
-        flow.set_settings(true, false);
+        flow.set_settings(true, false, false);
         // Yes on the confirm; navigate New game -> Settings (text 23).
         flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
         flow.handle_input(ChromeInput::Right, None, None, &mut dialogue, 0);
@@ -2892,11 +2910,23 @@ mod tests {
             actions,
             vec![ChromeAction::ApplySettings {
                 sound: false,
-                vibration: false
+                vibration: false,
+                aim_assist: false,
             }]
         );
-        // With no language selector, DOWN reaches the host Fullscreen row.
-        // Vibra remains hidden and unchanged.
+        // Aim assist is a modern value row and starts off.
+        flow.handle_input(ChromeInput::Down, None, None, &mut dialogue, 0);
+        let actions = flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
+        assert_eq!(
+            actions,
+            vec![ChromeAction::ApplySettings {
+                sound: false,
+                vibration: false,
+                aim_assist: true,
+            }]
+        );
+        // With no language selector, the next row is host Fullscreen. Vibra
+        // remains hidden and unchanged.
         flow.handle_input(ChromeInput::Down, None, None, &mut dialogue, 0);
         let actions = flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
         assert_eq!(
@@ -2910,7 +2940,8 @@ mod tests {
             actions,
             vec![ChromeAction::ApplySettings {
                 sound: true,
-                vibration: false
+                vibration: false,
+                aim_assist: true,
             }]
         );
         // Back persists the record and returns to the menu.
@@ -2920,6 +2951,7 @@ mod tests {
             vec![ChromeAction::PersistSettings {
                 sound: true,
                 vibration: false,
+                aim_assist: true,
                 locale: String::new()
             }]
         );
@@ -2931,20 +2963,20 @@ mod tests {
             MenuEntryAction::Settings,
             "leaving settings returns to the menu row that opened it"
         );
-        assert_eq!(flow.settings, [1, 0]);
+        assert_eq!(flow.settings, [1, 0, 1]);
     }
 
     #[test]
     fn browser_save_transfer_is_a_separated_valueless_settings_group() {
         assert_eq!(
-            settings_row_y(2, SettingsRowKind::UploadSave)
-                - settings_row_y(1, SettingsRowKind::Fullscreen),
+            settings_row_y(3, SettingsRowKind::UploadSave)
+                - settings_row_y(2, SettingsRowKind::Fullscreen),
             LIST_ROW_HEIGHT * 2,
             "one empty row separates values from actions"
         );
 
         let mut flow = PlayChrome::new();
-        flow.set_settings(false, true);
+        flow.set_settings(false, true, false);
         flow.set_save_transfer(true);
         flow.show_main_menu();
         let ChromeScreen::MainMenu(menu) = &mut flow.screen else {
@@ -2955,10 +2987,10 @@ mod tests {
         assert!(flow
             .handle_input_with_save(ChromeInput::Fire, false, None, None, &mut dialogue, 0,)
             .is_empty());
-        assert_eq!(flow.settings_row_count(), 4);
+        assert_eq!(flow.settings_row_count(), 5);
 
-        // Sound, Fullscreen, then the separated Upload Save action.
-        for _ in 0..2 {
+        // Sound, Aim Assist, Fullscreen, then the separated Upload Save.
+        for _ in 0..3 {
             flow.handle_input_with_save(ChromeInput::Down, false, None, None, &mut dialogue, 0);
         }
         assert_eq!(
@@ -3238,8 +3270,9 @@ mod tests {
             .is_empty());
         assert!(matches!(flow.screen, ChromeScreen::Settings(_)));
 
-        // It is the same widget as the startup-menu path: Sound, then the
-        // host Fullscreen toggle.
+        // It is the same widget as the startup-menu path: Sound, Aim Assist,
+        // then the host Fullscreen toggle.
+        flow.handle_input(ChromeInput::Down, Some(&snapshot), None, &mut dialogue, 0);
         flow.handle_input(ChromeInput::Down, Some(&snapshot), None, &mut dialogue, 0);
         assert_eq!(
             flow.handle_input(ChromeInput::Fire, Some(&snapshot), None, &mut dialogue, 0),

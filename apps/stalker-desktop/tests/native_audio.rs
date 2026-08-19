@@ -212,7 +212,7 @@ fn the_recovered_vibration_setting_stops_the_request_before_the_endpoint() {
         NativeAudioSink::new(&content).expect("sink prepares"),
     ));
     // `SettingsScreen`: sound stays on, vibration off.
-    play.set_settings(true, false);
+    play.set_settings(true, false, false);
 
     assert!(
         stand_in_the_bandit_room(&mut play).is_some(),

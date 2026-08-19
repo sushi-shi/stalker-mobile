@@ -570,7 +570,8 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
         actions,
         vec![stalker_present::screens::ChromeAction::ApplySettings {
             sound: false,
-            vibration: true
+            vibration: true,
+            aim_assist: false,
         }]
     );
     let mut toggled_frame = surface();
@@ -594,6 +595,7 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
         vec![stalker_present::screens::ChromeAction::PersistSettings {
             sound: true,
             vibration: true,
+            aim_assist: false,
             locale: chosen_locale
         }]
     );

@@ -328,10 +328,11 @@ fn a_language_added_to_the_tree_is_offered() {
     std::fs::write(
         root.join("zz").join("language.toml"),
         format!(
-            "code = \"zz\"\norder = 99\n\n[settings]\nsound = {:?}\nvibration = {:?}\nfullscreen = {:?}\nlanguage = {:?}\n\n[help]\naim = {:?}\nfire = {:?}\nmenu = {:?}\naction = {:?}\nreload = {:?}\nfirst_aid = {:?}\nreturn_through_door = {:?}\npause = {:?}\n\n[saves]\nsave_game = {:?}\nload_game = {:?}\nupload_save = {:?}\ndownload_save = {:?}\n\n[text]\nsource = \"recovered\"\narchive = \
+            "code = \"zz\"\norder = 99\n\n[settings]\nsound = {:?}\nvibration = {:?}\naim_assist = {:?}\nfullscreen = {:?}\nlanguage = {:?}\n\n[help]\naim = {:?}\nfire = {:?}\nmenu = {:?}\naction = {:?}\nreload = {:?}\nfirst_aid = {:?}\nreturn_through_door = {:?}\npause = {:?}\n\n[saves]\nsave_game = {:?}\nload_game = {:?}\nupload_save = {:?}\ndownload_save = {:?}\n\n[text]\nsource = \"recovered\"\narchive = \
              \"{}\"\n\n[font]\narchive = \"{}\"\npage = \"{}\"\n",
             donor.settings.sound,
             donor.settings.vibration,
+            donor.settings.aim_assist,
             donor.settings.fullscreen,
             donor.settings.language,
             donor.help.aim,

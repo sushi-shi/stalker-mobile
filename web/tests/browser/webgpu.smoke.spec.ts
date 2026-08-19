@@ -847,6 +847,10 @@ test("main and in-game menus share fullscreen and save-transfer settings", async
   await pressKey(page, "ArrowRight");
   await pressKey(page, "Enter");
   await expect.poll(() => chromeScreen(page)).toBe("settings");
+  // Aim assist is the second value row and starts disabled. Enable it here;
+  // the same flow will persist its third settings bit when Settings closes.
+  await pressKey(page, "ArrowDown");
+  await pressKey(page, "Enter");
   await pressKey(page, "ArrowDown");
   await pressKey(page, "Enter");
   expect(await page.evaluate(() =>
@@ -879,6 +883,11 @@ test("main and in-game menus share fullscreen and save-transfer settings", async
   await expect.poll(() => page.evaluate(() =>
     (window as unknown as Record<string, string>).__stalkerDownloadName
   )).toBe("stalker-save.json");
+  await pressKey(page, "Escape");
+  await expect.poll(() => chromeScreen(page)).toBe("main_menu");
+  expect(await page.evaluate(() =>
+    localStorage.getItem("stalker-play-settings")?.[2]
+  )).toBe("1");
 
   // Reload to the default New Game cursor, enter play, and open the pause
   // menu's Settings row (Resume, Main Menu, Save Game, Settings). It must be

@@ -12,6 +12,7 @@ pack = "d"
 [settings]
 sound = "звуки"
 vibration = "вибра"
+aim_assist = "помощь прицела"
 fullscreen = "полный эк."
 language = "язык"
 

@@ -164,6 +164,7 @@ pub struct Language {
 pub struct SettingsLabels {
     pub sound: String,
     pub vibration: String,
+    pub aim_assist: String,
     pub fullscreen: String,
     pub language: String,
 }
@@ -173,6 +174,7 @@ impl SettingsLabels {
         [
             &self.sound,
             &self.vibration,
+            &self.aim_assist,
             &self.fullscreen,
             &self.language,
         ]

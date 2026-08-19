@@ -368,12 +368,20 @@ Last updated: 2026-08-19
   generic host boundary.
 
 - Hid the Vibra option while retaining the vibration implementation
-  (2026-08-18). Settings now exposes Sound, Fullscreen, and Language; the shared row
+  (2026-08-18). Settings exposes Sound, Fullscreen, and Language; the shared row
   table drives both rendering and navigation, so there is no invisible cursor
   stop where Vibra used to be. The recovered vibration bit, persisted record
   shape, damage trigger, audio-director gate, browser `navigator.vibrate`
   endpoint, native haptics endpoint, and their tests remain intact for a
   possible touch-control pass.
+
+- Made recovered target snapping an optional Aim Assist setting (2026-08-19).
+  Modern browser and native profiles default it off so mouse deltas remain
+  responsive after a target enters the crosshair; enabling it restores the
+  recovered 300 ms steering lock. Target acquisition, firing, and crosshair
+  feedback remain active in both modes. The shared Settings screen owns the
+  localized row, and both hosts persist the third settings bit while continuing
+  to accept legacy two-bit profiles.
 
 - Replaced the phone-era Help paragraph with localized PC control rows
   (2026-08-18). Help now lists the shared WASD/arrows, Space/Enter, Q/E, R, H,
