@@ -4,6 +4,16 @@ Last updated: 2026-08-19
 
 ## Completed
 
+- Removed the remaining visible M3G grass-tile joints (2026-08-19). Exact
+  cardinal placement had closed the geometry crack, but `GrassPlot1_00.z1`
+  and `GrassPlot2_00.z1` independently quantize their intended half-repeat
+  texture scale to `0.5005284` and `0.4982`, leaving a visible texel-grid
+  discontinuity. Placed upward-facing `texgr2.png` surfaces now derive the
+  nominal half-repeat grid from their world position; standalone Z1 scenes,
+  vertical edging, other materials and Mascot remain byte-faithful. The l2
+  grazing browser canary and a structural world-UV assertion cover both parts
+  of the join.
+
 - Kept separately placed M3G terrain tiles watertight (2026-08-19). Recovered
   quarter-turn level placements passed through quaternions and reached the GPU
   with roughly `1e-7` basis residue, so authored shared endpoints could differ

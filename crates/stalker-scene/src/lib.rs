@@ -2052,6 +2052,14 @@ fn placed_primitive_vertices_for_runtime(
         Some(LevelRuntimeProfile::M3g) => exact_m3g_cardinal_placement(placement, time_ms),
         None | Some(LevelRuntimeProfile::Mascot) => placement.matrix_at(time_ms),
     };
+    let exact_terrain_texcoords = runtime_profile == Some(LevelRuntimeProfile::M3g)
+        && scene.source_format == "z1"
+        && scene
+            .materials
+            .get(primitive.material_index)
+            .and_then(|material| material.texture.as_deref())
+            .and_then(|name| name.rsplit('/').next())
+            == Some("texgr2.png");
     let matrix = placement_matrix * source_matrix;
     let normal_matrix = matrix.inverse().transpose();
     primitive
@@ -2066,6 +2074,16 @@ fn placed_primitive_vertices_for_runtime(
                 .transform_vector3(glam::Vec3::from_array(vertex.normal))
                 .normalize_or_zero()
                 .to_array();
+            if exact_terrain_texcoords && vertex.normal[1] > 0.999 {
+                // GrassPlot1/2 encode their horizontal surface at a nominal
+                // half-repeat per level unit. The independent u8 + scale
+                // quantization makes that 0.5005284 for one tile and 0.4982
+                // for the other, so the same texel grid visibly breaks at an
+                // otherwise exact shared edge. Resolve only the placed,
+                // upward-facing grass surface in world space; the immutable
+                // Z1 scene and its vertical edging keep their recovered UVs.
+                vertex.texcoord = [vertex.position[0] * 0.5, vertex.position[2] * 0.5];
+            }
             vertex.bone_index = None;
             vertex
         })
@@ -4361,6 +4379,69 @@ mod tests {
             exact_m3g_cardinal_placement(&neighbour, 0.0).transform_point3(neighbour_corner),
             "the separately placed plots must submit the same shared endpoint"
         );
+    }
+
+    #[test]
+    fn placed_m3g_grass_uses_one_texel_grid_across_tile_rotations() {
+        let scene = Scene {
+            source_format: "z1".into(),
+            up_axis: UpAxis::Y,
+            primitives: Vec::new(),
+            materials: vec![Material {
+                name: "grass".into(),
+                texture: Some("texgr2.png".into()),
+                diffuse_color: [1.0; 4],
+                ambient_color: [0.2; 3],
+                emissive_color: [0.0; 3],
+                unlit: false,
+                linear_filtering: false,
+                alpha_threshold: 1.0,
+                blending_mode: 0,
+                render_flag: 0,
+                cull_back_faces: None,
+                two_sided_lighting: None,
+                use_texture_alpha: true,
+            }],
+            lights: Vec::new(),
+            cull_back_faces: true,
+            two_sided_lighting: false,
+            bounds: Bounds {
+                minimum: [0.0; 3],
+                maximum: [0.0; 3],
+                center: [0.0; 3],
+                radius: 0.0,
+            },
+            skeleton: None,
+            animation_duration_ms: None,
+        };
+        let primitive = Primitive {
+            source_user_id: None,
+            material_index: 0,
+            vertices: vec![Vertex {
+                position: [2.0, 0.2, 2.0],
+                normal: [0.0, 1.0, 0.0],
+                texcoord: [0.0, 0.0],
+                color: [1.0; 4],
+                bone_index: None,
+            }],
+            indices: vec![0],
+            transform: NodeTransform::default(),
+            pattern_index: None,
+            sprite: None,
+        };
+        let placement = NodeTransform {
+            translation: [-7.2, 0.0, -11.0],
+            ..NodeTransform::default()
+        };
+        let vertex = placed_level_primitive_vertices_at(
+            &scene,
+            &primitive,
+            &placement,
+            0.0,
+            LevelRuntimeProfile::M3g,
+        )[0];
+        assert_eq!(vertex.position, [-5.2, 0.2, -9.0]);
+        assert_eq!(vertex.texcoord, [-2.6, -4.5]);
     }
 
     #[test]
