@@ -340,9 +340,9 @@ rust_owner = "item_id"
 naming = "exact"
 java_count = 43
 rust_count = 43
-java_inventory_sha256 = "b54a3a5ffe83809f79e60439bdfac9917c91781af95046b9abc23b13cd6a8320"
-rust_inventory_sha256 = "325b4df75e5d8a4d1424bbc1f97627cbe8bdf1bfda8a767afb129ab16697681b"
-reason = "Manually compared the complete 43-member signed-short item namespace, including unresolved and quest IDs plus the inclusive artifact boundaries. Rust has one exact item_id owner and no extra member; complete inventories and every declaration AST are locked. Thirty-seven values already have individual semantic mappings, so this group contributes only the six previously uncovered declarations while still preventing namespace drift."
+java_inventory_sha256 = "f053ce540f247abde51cdc1b52e25a5841bf869428e5fb28060b494db1fa40a4"
+rust_inventory_sha256 = "686662e2348dadb29e5184f3dc452e4be447346bc00e3a333e821857dbbd3c0a"
+reason = "Manually compared the complete 43-member signed-short item namespace, including the recovered flashlight, remaining unresolved IDs, quest IDs, and inclusive artifact boundaries. Rust has one exact item_id owner and no extra member; complete inventories and every declaration AST are locked. Thirty-seven values already have individual semantic mappings, so this group contributes only the six previously uncovered declarations while still preventing namespace drift."
 exclude = [
   "MAP_UNLOCK",
   "ANTI_RADIATION_COMPLEX",
@@ -1491,7 +1491,7 @@ rust = [{ file = "transliteration/crates/stalker-game-xlat/src/dialogue.rs", ite
 id = "item-type-oracle-name"
 category = "oracle-infrastructure"
 reason = "Only the parse-oracle dump asks the typed ItemType enum for its canonical Java source name. Gameplay switches on the enum identity and never consumes these strings."
-rust = [{ file = "transliteration/crates/stalker-game-xlat/src/item_type.rs", item = "impl:ItemType::java_name", ast_sha256 = "e8b1ad04bbb13d2f9714cdbfe83b24eaf120cdd7b5caa71ea5f2e04c43570ae8" }]
+rust = [{ file = "transliteration/crates/stalker-game-xlat/src/item_type.rs", item = "impl:ItemType::java_name", ast_sha256 = "a117930759629c5d7ffec5b42fc56e684ca47800d7347c4fabc441ab728afbc2" }]
 
 [[rust_only]]
 id = "screen-reference-oracle-name"
@@ -13418,14 +13418,14 @@ rust = [{ file = "transliteration/crates/stalker-game-xlat/src/item_type.rs", it
 
 [[field]]
 java_class = "ItemType"
-java_item = "<field:UNRESOLVED_104>"
-java_ast_sha256 = "2ff896ed3071144c511695ac464830b8eebb7baf97812707b12a9d002e7a363d"
-reason = "Java's UNRESOLVED_104 enum constant and Rust's Unresolved104 discriminant have the exact serialized value 104; this explicit discriminant is the single ID owner."
+java_item = "<field:FLASHLIGHT>"
+java_ast_sha256 = "ab74a41f9eb6a3dbfba399d4e7f8fbda9e967189b03a120d5e397c991cdb7659"
+reason = "Java's FLASHLIGHT enum constant and Rust's Flashlight discriminant have the exact serialized value 104; the high-detail inventory composite identifies the otherwise blank-text item while this explicit discriminant remains the single ID owner."
 java_node_count = 6
 rust_node_counts = [1]
-operation = [{ semantic = "declare and construct UNRESOLVED_104 with exact serialized ID 104", java_nodes = [0, 2, 3, 4, 5], rust_nodes = ["0:0"] }]
+operation = [{ semantic = "declare and construct FLASHLIGHT with exact serialized ID 104", java_nodes = [0, 2, 3, 4, 5], rust_nodes = ["0:0"] }]
 adaptation = [{ side = "java", java_nodes = [1], reason = "Java enum-constant modifiers/constructor syntax becomes a Rust repr(i16) discriminant; the complete declarations are hash locked." }]
-rust = [{ file = "transliteration/crates/stalker-game-xlat/src/item_type.rs", item = "variant:ItemType::Unresolved104", ast_sha256 = "12885fcc5b8db9d42421e1b38a37c0173b853f525c534614d11930259c0ab5d9" }]
+rust = [{ file = "transliteration/crates/stalker-game-xlat/src/item_type.rs", item = "variant:ItemType::Flashlight", ast_sha256 = "cc0ecdb5664e903ce7e929f9b287b1930eeb5f241037e48ba1b15b15f26676a1" }]
 
 [[field]]
 java_class = "ItemType"
@@ -13695,13 +13695,13 @@ operation = [
 rust = [
   { file = "transliteration/crates/stalker-game-xlat/src/item_type.rs", item = "impl:ItemType::from_raw_id", ast_sha256 = "31a8784883616c71b7eb4a0721d96ee78ba39a80e7812fa10f598ee626160d0b" },
   { file = "transliteration/crates/stalker-game-xlat/src/item_type.rs", item = "impl:ItemType::raw_id", ast_sha256 = "52066e4befa7f3c38acff0079110280eae551a4e3472983cda13c1ba6589d9d0" },
-  { file = "transliteration/crates/stalker-game-xlat/src/item_type.rs", item = "const:ALL", ast_sha256 = "843d3ca79fa85887c83a0f9e9eeb4afeee3336c7ddcc633a894c979e68a30107" },
+  { file = "transliteration/crates/stalker-game-xlat/src/item_type.rs", item = "const:ALL", ast_sha256 = "18d3f65349f57e615bdae744d101d2d468b2943ef60edc455e111e673693eaed" },
 ]
 
 [[helper]]
 java_class = "GameState"
 java_item = "itemWeightTenths(ItemType)"
-java_ast_sha256 = "e90e7ed8728f4b91ce30e770f56b9f83e04b9788ec123e4f21576f26d868991b"
+java_ast_sha256 = "08f225551f082bcebaed729d4abec3ec946d8d5c1353ae5ae59787357e015a2c"
 reason = "The canonical reconstruction factors the original duplicated raw-ID weight switches into one typed source helper. Manually checked the null/None return, all 26 labels, the shared six-artifact weight arm, Moonlight's explicit zero, and every exact weight literal."
 java_node_count = 109
 rust_node_counts = [59]
@@ -13711,7 +13711,7 @@ operation = [
   { semantic = "FIELD_FIRST_AID_KIT weighs 5 tenths", java_node_ranges = [[12, 15]], rust_node_ranges = [{ target = 0, start = 12, end = 13 }] },
   { semantic = "MILITARY_FIRST_AID_KIT weighs 10 tenths", java_node_ranges = [[16, 19]], rust_node_ranges = [{ target = 0, start = 14, end = 15 }] },
   { semantic = "ANTI_RADIATION_COMPLEX weighs 3 tenths", java_node_ranges = [[20, 23]], rust_node_ranges = [{ target = 0, start = 16, end = 17 }] },
-  { semantic = "UNRESOLVED_104 weighs 4 tenths", java_node_ranges = [[24, 27]], rust_node_ranges = [{ target = 0, start = 18, end = 19 }] },
+  { semantic = "FLASHLIGHT weighs 4 tenths", java_node_ranges = [[24, 27]], rust_node_ranges = [{ target = 0, start = 18, end = 19 }] },
   { semantic = "UNRESOLVED_105 weighs 12 tenths", java_node_ranges = [[28, 31]], rust_node_ranges = [{ target = 0, start = 20, end = 21 }] },
   { semantic = "UNRESOLVED_106 weighs 3 tenths", java_node_ranges = [[32, 35]], rust_node_ranges = [{ target = 0, start = 22, end = 23 }] },
   { semantic = "AKS_74U_MAGAZINE weighs 3 tenths", java_node_ranges = [[36, 39]], rust_node_ranges = [{ target = 0, start = 24, end = 25 }] },
@@ -13731,7 +13731,7 @@ operation = [
   { semantic = "MOONLIGHT explicitly weighs zero", java_node_ranges = [[102, 105]], rust_node_ranges = [{ target = 0, start = 57, end = 58 }] },
 ]
 adaptation = [{ side = "java", java_node_ranges = [[106, 108]], reason = "Java enum switches require a compiler-safe default return; Rust's exhaustive ItemType match has no remaining variant and therefore needs no fallback arm." }]
-rust = [{ file = "transliteration/crates/stalker-game-xlat/src/game_state.rs", item = "fn:item_weight_tenths", ast_sha256 = "2dcf403de970310e11697091e07b37dbb120bda5a10f9780057f2af7360ec3b2" }]
+rust = [{ file = "transliteration/crates/stalker-game-xlat/src/game_state.rs", item = "fn:item_weight_tenths", ast_sha256 = "4c4822d5a3b4fd12ede946da218dc26020740eb8a5bff3f5ac600f0beebf5396" }]
 
 [[body]]
 java_class = "GameState"
@@ -13761,7 +13761,7 @@ java_method = "b"
 java_descriptor = "(S)Z"
 java_item = "tryApplyItemWeightDelta(short)"
 original_code_sha256 = "8523b48aec059c3441c17749cd537cabe323a7bba838c27da7f027eb92efb9e4"
-java_ast_sha256 = "522c9833a72d6fdd8ab0624e3288c45c9798429686751bc7de5c0b3df2fca78a"
+java_ast_sha256 = "9b4901adca16929f871ab4c43ffa186bc500dc7354115f4a71e5f383f2a0afa8"
 classification = "adapted"
 reason = "Manually checked previous-weight capture, signum narrowing, abs selection, all 26 item labels and exact weight literals, Java int multiply/add and short narrowing, the inclusive capacity test, rollback order, and boolean returns. Rust deliberately reuses the separately exhaustive single weight table rather than retaining Java's duplicate switch. This pass replaced position-derived ItemType IDs with explicit repr(i16) discriminants and removed an extra unchanged-field assignment for unknown IDs."
 semantic_status = "crosswalked"
@@ -13778,10 +13778,10 @@ operation = [
 ]
 rust = [
   { file = "transliteration/crates/stalker-game-xlat/src/inventory.rs", item = "fn:try_apply_item_weight_delta", ast_sha256 = "30da1fab3a46f710fccb91556eda75b15647573edce237bfffe6822e00bf14ab" },
-  { file = "transliteration/crates/stalker-game-xlat/src/game_state.rs", item = "fn:item_weight_tenths", ast_sha256 = "2dcf403de970310e11697091e07b37dbb120bda5a10f9780057f2af7360ec3b2" },
+  { file = "transliteration/crates/stalker-game-xlat/src/game_state.rs", item = "fn:item_weight_tenths", ast_sha256 = "4c4822d5a3b4fd12ede946da218dc26020740eb8a5bff3f5ac600f0beebf5396" },
   { file = "transliteration/crates/stalker-game-xlat/src/item_type.rs", item = "impl:ItemType::from_raw_id", ast_sha256 = "31a8784883616c71b7eb4a0721d96ee78ba39a80e7812fa10f598ee626160d0b" },
   { file = "transliteration/crates/stalker-game-xlat/src/item_type.rs", item = "impl:ItemType::raw_id", ast_sha256 = "52066e4befa7f3c38acff0079110280eae551a4e3472983cda13c1ba6589d9d0" },
-  { file = "transliteration/crates/stalker-game-xlat/src/item_type.rs", item = "const:ALL", ast_sha256 = "843d3ca79fa85887c83a0f9e9eeb4afeee3336c7ddcc633a894c979e68a30107" },
+  { file = "transliteration/crates/stalker-game-xlat/src/item_type.rs", item = "const:ALL", ast_sha256 = "18d3f65349f57e615bdae744d101d2d468b2943ef60edc455e111e673693eaed" },
   { file = "transliteration/crates/stalker-game-xlat/src/inventory.rs", item = "fn:remove_inventory_item", ast_sha256 = "4aa6b89e70c115237bea1cd87533010874f1f234fbedfb8d95799ef128ca85a8", role = "reachability" },
 ]
 
@@ -13821,7 +13821,7 @@ rust = [{ file = "transliteration/crates/stalker-game-xlat/src/inventory.rs", it
 [[helper]]
 java_class = "GameState"
 java_item = "itemPrice(ItemType)"
-java_ast_sha256 = "071a8781f2f3f3b798b1ae704b47994ce0f893ac1ca939e4f8acda682cb60ad6"
+java_ast_sha256 = "c5ed616fc39744272a320a49bd5cf8d29b9b478daf5c7e4f96c60f6728ebb3e3"
 reason = "The canonical reconstruction factors the original raw-ID price switch into one typed source helper. Manually checked the null/None return, all 26 labels, all six ArmorStats price reads, and every exact literal."
 java_node_count = 131
 rust_node_counts = [76]
@@ -13831,7 +13831,7 @@ operation = [
   { semantic = "FIELD_FIRST_AID_KIT costs 100", java_node_ranges = [[12, 15]], rust_node_ranges = [{ target = 0, start = 12, end = 13 }] },
   { semantic = "MILITARY_FIRST_AID_KIT costs 250", java_node_ranges = [[16, 19]], rust_node_ranges = [{ target = 0, start = 14, end = 15 }] },
   { semantic = "ANTI_RADIATION_COMPLEX costs 250", java_node_ranges = [[20, 23]], rust_node_ranges = [{ target = 0, start = 16, end = 17 }] },
-  { semantic = "UNRESOLVED_104 costs 50", java_node_ranges = [[24, 27]], rust_node_ranges = [{ target = 0, start = 18, end = 19 }] },
+  { semantic = "FLASHLIGHT costs 50", java_node_ranges = [[24, 27]], rust_node_ranges = [{ target = 0, start = 18, end = 19 }] },
   { semantic = "UNRESOLVED_105 costs 350", java_node_ranges = [[28, 31]], rust_node_ranges = [{ target = 0, start = 20, end = 21 }] },
   { semantic = "UNRESOLVED_106 costs zero", java_node_ranges = [[32, 35]], rust_node_ranges = [{ target = 0, start = 22, end = 23 }] },
   { semantic = "AKS_74U_MAGAZINE costs 60", java_node_ranges = [[36, 39]], rust_node_ranges = [{ target = 0, start = 24, end = 25 }] },
@@ -13856,7 +13856,7 @@ operation = [
   { semantic = "HOLLOW costs 500", java_node_ranges = [[124, 127]], rust_node_ranges = [{ target = 0, start = 74, end = 75 }] },
 ]
 adaptation = [{ side = "java", java_node_ranges = [[128, 130]], reason = "Java enum switches require a compiler-safe default return; Rust's exhaustive ItemType match has no remaining variant and therefore needs no fallback arm." }]
-rust = [{ file = "transliteration/crates/stalker-game-xlat/src/game_state.rs", item = "fn:item_price", ast_sha256 = "d4329a1ae1188723d3cbc8681876ff7e981baf9538e77317a5a45935e3103f3d" }]
+rust = [{ file = "transliteration/crates/stalker-game-xlat/src/game_state.rs", item = "fn:item_price", ast_sha256 = "679a13078d1ca007899570ea4e2fd23fa9280df64bf6a23c9dfe68e70ff15a12" }]
 
 [[body]]
 java_class = "GameState"
@@ -13884,7 +13884,7 @@ java_method = "c"
 java_descriptor = "(S)Z"
 java_item = "tryApplyTradeMoneyDelta(short)"
 original_code_sha256 = "3030b4ebd1d90fb2b78d7ea8a7edf39d68ea00cb131d4aaff0587055a4036b96"
-java_ast_sha256 = "17e0e753c28867f3ce36fd7eb5cae17b4ead79eba21ad20ded855cee9b564ee8"
+java_ast_sha256 = "acdf377205ba93742fc871433da46e7c7f45f1cb828d817cda27ced89b6df86d"
 classification = "adapted"
 reason = "Manually checked previous-balance capture, sign selection, the exact abs-int selector, the retail bytecode's explicit no-op labels 50 and 100, all 26 item labels and prices, multiply-before-divide Java int arithmetic, one short/i16 narrowing after addition, the affordability condition, rollback order, and returns. Rust deliberately derives the delta from the separately exhaustive single price table instead of retaining Java's duplicate switch."
 semantic_status = "crosswalked"
@@ -13900,10 +13900,10 @@ operation = [
 ]
 rust = [
   { file = "transliteration/crates/stalker-game-xlat/src/inventory.rs", item = "fn:try_apply_trade_money_delta", ast_sha256 = "b87c5fe28856520f6dbaa94771dce38e456ba9462088ca767af388ad61049f99" },
-  { file = "transliteration/crates/stalker-game-xlat/src/game_state.rs", item = "fn:item_price", ast_sha256 = "d4329a1ae1188723d3cbc8681876ff7e981baf9538e77317a5a45935e3103f3d" },
+  { file = "transliteration/crates/stalker-game-xlat/src/game_state.rs", item = "fn:item_price", ast_sha256 = "679a13078d1ca007899570ea4e2fd23fa9280df64bf6a23c9dfe68e70ff15a12" },
   { file = "transliteration/crates/stalker-game-xlat/src/item_type.rs", item = "impl:ItemType::from_raw_id", ast_sha256 = "31a8784883616c71b7eb4a0721d96ee78ba39a80e7812fa10f598ee626160d0b" },
   { file = "transliteration/crates/stalker-game-xlat/src/item_type.rs", item = "impl:ItemType::raw_id", ast_sha256 = "52066e4befa7f3c38acff0079110280eae551a4e3472983cda13c1ba6589d9d0" },
-  { file = "transliteration/crates/stalker-game-xlat/src/item_type.rs", item = "const:ALL", ast_sha256 = "843d3ca79fa85887c83a0f9e9eeb4afeee3336c7ddcc633a894c979e68a30107" },
+  { file = "transliteration/crates/stalker-game-xlat/src/item_type.rs", item = "const:ALL", ast_sha256 = "18d3f65349f57e615bdae744d101d2d468b2943ef60edc455e111e673693eaed" },
   { file = "transliteration/crates/stalker-game-xlat/src/inventory_screens.rs", item = "fn:trade_confirm", ast_sha256 = "2c3ebb4c04c3532131c70efd4495451019088be2171f0f9f94356e7d236ae041", role = "reachability" },
 ]
 
@@ -15996,7 +15996,7 @@ rust = [{ file = "transliteration/crates/stalker-game-xlat/src/item_carousel.rs"
 [[helper]]
 java_class = "ItemCarousel"
 java_item = "itemSpriteId(ItemType)"
-java_ast_sha256 = "3df9de73cf120b1e1b381e748a94162ad909cb138b96db4940bcd5f4f0241366"
+java_ast_sha256 = "9a4f2c9325678fc3096ef7cf22072a0a3bcaf9d3c846b500b096ea494fecbbec"
 reason = "The canonical reconstruction factors the original raw table switch into this source-only typed helper. Manually checked null, all 26 item labels, every exact sprite ID, UNRESOLVED_105, and the default -2 result against the direct Rust match."
 java_node_count = 122
 rust_node_counts = [33]

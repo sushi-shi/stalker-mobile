@@ -93,7 +93,7 @@ pub fn item_sprite_id(raw_item_id: i16) -> i32 {
         101 => 73, // FIELD_FIRST_AID_KIT
         102 => 74, // MILITARY_FIRST_AID_KIT
         103 => 65, // ANTI_RADIATION_COMPLEX
-        104 => 58, // UNRESOLVED_104
+        104 => 58, // FLASHLIGHT
         105 => -2, // UNRESOLVED_105 -> MISSING
         106 => 57, // UNRESOLVED_106
         107 => 54, // AKS_74U_MAGAZINE

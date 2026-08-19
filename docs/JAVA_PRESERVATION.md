@@ -466,8 +466,10 @@ The recovered `Screen` interface is the first source unit because its normalized
 shape is identical across all four lineages and call sites establish its four
 roles. The M3G/Mascot `GameState` item economy is the first executable behavior
 unit. A provenance-backed `ItemType` enum names IDs 101-103 and 107-126 from
-English text plus use/equip call sites; IDs 104-106 remain unresolved because
-their text records are blank. The six raw four-short armor arrays are recovered
+English text plus use/equip call sites. Item 104's text record is blank, but
+its dedicated inventory composite identifies it as a flashlight; it has weight
+and price entries but no recovered activation behavior. IDs 105-106 remain
+unresolved. The six raw four-short armor arrays are recovered
 as bullet/radiation/anomaly defense and price fields, supported independently by
 their consumer method and English records 320-325. `just
 java-check` compares every enum and boundary ID with the Russian

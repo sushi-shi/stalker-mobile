@@ -304,6 +304,12 @@ EXTRA_ITEM_IDS: tuple[tuple[int, str, str], ...] = (
     ),
 )
 
+# Blank localized records stay blank evidence, but a preserved inventory
+# composite can still establish presentation semantics independently.
+ITEM_NOTES: dict[int, str] = {
+    104: "Flashlight inventory art; inert in every recovered activation path.",
+}
+
 # Recovered from GameState.assignEquippedItemSlot: item IDs select a fixed slot
 # and artifacts fill the first free slot in the 3-6 range.
 EQUIPMENT_SLOTS: tuple[tuple[str, int, str], ...] = (
@@ -347,7 +353,8 @@ def item_id_source(table: dict[int, str], item_names: dict[int, str]) -> str:
     entries: list[tuple[int, str, str]] = []
     for raw_id, name in sorted(item_names.items()):
         description = table.get(raw_id + 210, "")
-        entries.append((raw_id, name, escape(description) or "(blank description record)"))
+        note = ITEM_NOTES.get(raw_id, escape(description) or "(blank description record)")
+        entries.append((raw_id, name, note))
     for raw_id, name, note in EXTRA_ITEM_IDS:
         entries.append((raw_id, name, note))
     for raw_id, name, note in sorted(entries):

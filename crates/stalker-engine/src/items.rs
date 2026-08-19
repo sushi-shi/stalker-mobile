@@ -14,7 +14,8 @@ pub mod item_id {
     pub const FIELD_FIRST_AID_KIT: i16 = 101;
     pub const MILITARY_FIRST_AID_KIT: i16 = 102;
     pub const ANTI_RADIATION_COMPLEX: i16 = 103;
-    pub const UNRESOLVED_104: i16 = 104;
+    /// Flashlight inventory art; inert in every recovered activation path.
+    pub const FLASHLIGHT: i16 = 104;
     pub const UNRESOLVED_105: i16 = 105;
     pub const UNRESOLVED_106: i16 = 106;
     pub const AKS_74U_MAGAZINE: i16 = 107;
@@ -103,13 +104,15 @@ pub const fn item_class(raw: i16) -> ItemClass {
 /// Raw ID to the stable name shared with the dialogue DSL.
 ///
 /// Unresolved and unnamed rows use `item-<id>` so no raw item can silently
-/// vanish from a count comparison.
+/// vanish from a count comparison. The blank-text item 104 is named from its
+/// dedicated flashlight inventory composite.
 pub fn item_name(raw: i16) -> String {
     let name = match raw {
         100 => "map-unlock",
         101 => "field-first-aid-kit",
         102 => "military-first-aid-kit",
         103 => "anti-radiation-complex",
+        104 => "flashlight",
         107 => "aks-74u-magazine",
         108 => "groza-oc-14-magazine",
         109 => "enfield-l85s-magazine",
@@ -150,6 +153,7 @@ pub fn item_raw_id(name: &str) -> Option<i16> {
         "field-first-aid-kit" => 101,
         "military-first-aid-kit" => 102,
         "anti-radiation-complex" => 103,
+        "flashlight" => 104,
         "aks-74u-magazine" => 107,
         "groza-oc-14-magazine" => 108,
         "enfield-l85s-magazine" => 109,
@@ -406,8 +410,8 @@ mod tests {
     #[test]
     fn names_round_trip_for_every_named_item() {
         for raw in [
-            100, 101, 102, 103, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119,
-            120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 131, 200,
+            100, 101, 102, 103, 104, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118,
+            119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 131, 200,
         ] {
             assert_eq!(item_raw_id(&item_name(raw)), Some(raw));
         }

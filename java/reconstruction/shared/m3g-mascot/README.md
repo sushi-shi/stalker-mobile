@@ -7,9 +7,11 @@ both software-renderer lineages. They are test-side conformance models, not a
 second application module and are not packaged by `just java-build`.
 
 `GameState` currently preserves the shared 101-126 item economy. `ItemType`
-replaces raw IDs with names recovered from English text records and equip/use
-call sites. IDs 104-106 remain explicitly unresolved because their three text
-records are blank. The six armor tables are represented as typed bullet,
+replaces raw IDs with names recovered from English text records, equip/use
+call sites, and preserved composites. Item 104 is the inert flashlight shown
+by its dedicated inventory composite; IDs 105-106 remain explicitly unresolved
+because their text records are blank and no consumer establishes their roles.
+The six armor tables are represented as typed bullet,
 radiation, anomaly, and price fields; those slot meanings agree between the
 consumer bytecode and English records 320-325.
 

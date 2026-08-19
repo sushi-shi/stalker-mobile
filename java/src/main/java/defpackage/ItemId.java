@@ -28,8 +28,8 @@ public final class ItemId {
     /** Anti-radiation complex. Removes the effect of radiation and anomalies. Price: 2so. Weight: o,3. */
     public static final short ANTI_RADIATION_COMPLEX = 103;
 
-    /** (blank description record) */
-    public static final short UNRESOLVED_104 = 104;
+    /** Flashlight inventory art; inert in every recovered activation path. */
+    public static final short FLASHLIGHT = 104;
 
     /** (blank description record) */
     public static final short UNRESOLVED_105 = 105;

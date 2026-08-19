@@ -32,7 +32,7 @@ pub mod item_id {
     pub const FIELD_FIRST_AID_KIT: i16 = 101;
     pub const MILITARY_FIRST_AID_KIT: i16 = 102;
     pub const ANTI_RADIATION_COMPLEX: i16 = 103;
-    pub const UNRESOLVED_104: i16 = 104;
+    pub const FLASHLIGHT: i16 = 104;
     pub const UNRESOLVED_105: i16 = 105;
     pub const AKS_74U_MAGAZINE: i16 = 107;
     pub const GROZA_OC_14_MAGAZINE: i16 = 108;

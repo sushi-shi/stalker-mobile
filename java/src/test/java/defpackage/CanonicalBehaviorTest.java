@@ -105,14 +105,14 @@ public final class CanonicalBehaviorTest {
         require(GameState.itemWeightTenths((short) 999) == 0,
                 "unknown item IDs must weigh nothing rather than throw");
 
-        // The three blank English records are deliberately unresolved and must
-        // keep their catalogue slots instead of being renumbered away.
-        require(ItemType.UNRESOLVED_104.rawId() == 104
+        // The blank English rows keep their catalogue slots. Composite 58
+        // identifies item 104 as the inert flashlight; 105-106 stay unresolved.
+        require(ItemType.FLASHLIGHT.rawId() == 104
                         && ItemType.UNRESOLVED_105.rawId() == 105
                         && ItemType.UNRESOLVED_106.rawId() == 106,
-                "unresolved item IDs must retain their original positions");
+                "blank-description item IDs must retain their original positions");
         require(EquipmentScreen.itemDescriptionTextId((short) 104) == 314,
-                "unresolved item 104 must still address its blank description record");
+                "flashlight item 104 must still address its blank description record");
 
         // Recovered quirk: the Moonlight artifact is the only weightless item.
         require(GameState.itemWeightTenths(ItemType.MOONLIGHT) == 0,

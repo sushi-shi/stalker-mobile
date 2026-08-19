@@ -186,7 +186,7 @@ public final class ItemCarousel implements Screen {
             case FIELD_FIRST_AID_KIT: return 73;
             case MILITARY_FIRST_AID_KIT: return 74;
             case ANTI_RADIATION_COMPLEX: return 65;
-            case UNRESOLVED_104: return 58;
+            case FLASHLIGHT: return 58;
             case UNRESOLVED_105: return SpriteId.MISSING;
             case UNRESOLVED_106: return 57;
             case AKS_74U_MAGAZINE: return 54;

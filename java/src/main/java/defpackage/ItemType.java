@@ -5,14 +5,15 @@ package defpackage;
  * implementations.
  *
  * <p>IDs 101-103 and 107-126 are supported by the English text table and
- * inventory/equipment call sites. English records 104-106 are blank, so their
- * meanings remain deliberately unresolved.</p>
+ * inventory/equipment call sites. Record 104 is blank, but its dedicated
+ * inventory composite depicts a flashlight. Records 105-106 remain
+ * deliberately unresolved.</p>
  */
 public enum ItemType {
     FIELD_FIRST_AID_KIT(101),
     MILITARY_FIRST_AID_KIT(102),
     ANTI_RADIATION_COMPLEX(103),
-    UNRESOLVED_104(104),
+    FLASHLIGHT(104),
     UNRESOLVED_105(105),
     UNRESOLVED_106(106),
     AKS_74U_MAGAZINE(107),

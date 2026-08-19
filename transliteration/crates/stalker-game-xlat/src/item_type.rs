@@ -1,8 +1,8 @@
 //! Transliterated from `java/src/main/java/defpackage/ItemType.java`.
 //!
 //! Stable semantic names for the serialized item IDs shared by the M3G and
-//! Mascot implementations. IDs 104-106 stay unresolved: their English text
-//! records are blank, so their meaning is deliberately not guessed.
+//! Mascot implementations. Item 104's English text record is blank, but its
+//! dedicated composite depicts a flashlight. IDs 105-106 stay unresolved.
 
 /// Serialized item IDs 101..=126.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -11,7 +11,7 @@ pub enum ItemType {
     FieldFirstAidKit = 101,
     MilitaryFirstAidKit = 102,
     AntiRadiationComplex = 103,
-    Unresolved104 = 104,
+    Flashlight = 104,
     Unresolved105 = 105,
     Unresolved106 = 106,
     Aks74uMagazine = 107,
@@ -41,7 +41,7 @@ pub const ALL: [ItemType; 26] = [
     ItemType::FieldFirstAidKit,
     ItemType::MilitaryFirstAidKit,
     ItemType::AntiRadiationComplex,
-    ItemType::Unresolved104,
+    ItemType::Flashlight,
     ItemType::Unresolved105,
     ItemType::Unresolved106,
     ItemType::Aks74uMagazine,
@@ -83,7 +83,7 @@ impl ItemType {
             Self::FieldFirstAidKit => "FIELD_FIRST_AID_KIT",
             Self::MilitaryFirstAidKit => "MILITARY_FIRST_AID_KIT",
             Self::AntiRadiationComplex => "ANTI_RADIATION_COMPLEX",
-            Self::Unresolved104 => "UNRESOLVED_104",
+            Self::Flashlight => "FLASHLIGHT",
             Self::Unresolved105 => "UNRESOLVED_105",
             Self::Unresolved106 => "UNRESOLVED_106",
             Self::Aks74uMagazine => "AKS_74U_MAGAZINE",

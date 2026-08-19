@@ -101,7 +101,7 @@ public final class GameState {
             case FIELD_FIRST_AID_KIT: return 5;
             case MILITARY_FIRST_AID_KIT: return 10;
             case ANTI_RADIATION_COMPLEX: return 3;
-            case UNRESOLVED_104: return 4;
+            case FLASHLIGHT: return 4;
             case UNRESOLVED_105: return 12;
             case UNRESOLVED_106: return 3;
             case AKS_74U_MAGAZINE: return 3;
@@ -151,7 +151,7 @@ public final class GameState {
             case FIELD_FIRST_AID_KIT: return 100;
             case MILITARY_FIRST_AID_KIT: return 250;
             case ANTI_RADIATION_COMPLEX: return 250;
-            case UNRESOLVED_104: return 50;
+            case FLASHLIGHT: return 50;
             case UNRESOLVED_105: return 350;
             case UNRESOLVED_106: return 0;
             case AKS_74U_MAGAZINE: return 60;
