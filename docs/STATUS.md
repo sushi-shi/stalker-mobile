@@ -2800,8 +2800,9 @@ Last updated: 2026-08-19
   boot, into the settings screen and back, and compares their MMAPI decisions:
   track choice, starts, and stop-and-rewind pairs. Its recovered baseline still
   pins menu playback at level 80; the modern host's reviewed level-60 balance is
-  now an intentional presentation divergence whose oracle reconciliation is
-  deferred. Timbre is not comparable at all: the transliteration renders MIDI
+  an intentional presentation divergence normalized only at the structural
+  comparison boundary, while independent assertions pin both raw levels and
+  the shipped looping/no-rewind policy. Timbre is not comparable at all: the transliteration renders MIDI
   by spawning `timidity`, whose output belongs to the installed patch set
   rather than to the game, so a PCM comparison would fail on a different
   soundfont and pass on a wrong melody.
