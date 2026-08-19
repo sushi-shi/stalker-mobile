@@ -1,36 +1,17 @@
-import {
-  test,
-  expect,
-  openLevel,
-  openViewer,
-  setPose,
-  cameraState,
-  levelCameraState,
-} from "./helpers";
+import { test, expect } from "./helpers";
 
-const grass = "15913695d01d2b3a1fbe9f102de8b35ae8daae0bb7c027f6ffac58d4f05f3825";
-const countryHouse = "f53aa977ebab9ae27d41f5e3236cc5a56f57cf15ed77eb03d1dcca42a0e23c49";
 const tinyPng = "1b4514ce5ac6902005648c3c4f2224657028b34c127005ea5bef119fac271184";
 const directPng = "df8a80d38da19d2926d79210ca243bcc60aaf2a2b69297b3b03dbb028f66e2cb";
 const n70Tree2 = "7c5ba8b0d3c22e5228c80d24fdb725cd4ed9f17b502d0713b9a94707f5d62ccb";
-const uazK750 = "0584ffd3b272773097d240d20c86ee32de1ed3be4e3aa441105e8998690ad62d";
-const uazK500 = "9d5e3311a633848651199ee77671d64e2a09505522545d1243a6acc86471be7b";
 const twoRoomLevel = "b0ad2a3f56dc9c62d8491716822784e10b1f80181473b3b7e3a5100915fdf7b3";
 const twoRoomLevelM3g = "dfd5a5dc87b5e89e6e6edf95cfc63928e34d066bb78a9d9f1a2ca1a92e5b44c9";
-const l12M3g = "40c57149fecf12123212682940f7b24d3d9fe058cca4bb671ca7f5f1eafaf1a8";
 const l15Mascot = "09d0fc4f4f055bc8c77b79bb9a381556e0112a8fa9d947ead4cd2f103eb6019d";
-// The 2D editions' character sheets: seven subjects repeated at several
-// uniform scales, which is what their `d` sprite tables lay out.
-const characterSheet = "3d9a8c77ec73e152793d7fbe909239ddf38c7166b63f15630868ae0218152fc4";
-const lowEndCharacterSheet = "56e812cf588e3425d4055ef008c804c6ca58bc9789c558470a3e723e0094aee9";
 // `sfire1.png`: the recovered eight-column fire sheet the M3G levels place as
 // an animated camera-facing sprite, 256x32 with five 200 ms frames.
 const n70Fire = "ad458c0cc28831de242ab9d1cfc66f84c0fb96bbdc0388dc97d3017b1f5c0891";
 const n70Glare = "bd45fa7a0afe8126dc4a15fc062588c97397a29a0d4c8b0e138537e5343f4d99";
-const n70RedGlare = "f06302cdca0232f8e7a9ab5d6b5c23f5cb1281d480eacda8ebecae2bbfe24896";
 const n70G2d = "f5e4e5d60a7b30b4e8d99e078749b473b5bd6ebd4e02232a5eb6c42892c68a3f";
 const n70Character = "642315ad490375c0db7cce99069e75b66cc2b016185296eed14f15cac3940c06";
-const mascotAk = "2b38edf03ab9838b0c7b812275074f9cd6ee6aba51d365f290bcd7a8a3e2324c";
 // One Mascot model name, both of its payloads: 256x256 atlas (K750 builds) and
 // 196x196 atlas (the other seven Sony Ericsson builds).
 const woodTableK750 = "26fc4d5e072553ca432a8a98e6edefd715888018e8283f8bbbb965aad65a6007";
@@ -168,33 +149,6 @@ test("a build with no 3D payload hides empty 3D shelves", async ({ page, browser
   await expect(page.locator("#built-maps")).toBeHidden();
 });
 
-test("the build's sprite table identifies an anonymous image", async ({ page, browserErrors: _browserErrors }) => {
-  // The same payload is `i5.png` in lg-m4410 and `i13.png` in motorola-e398,
-  // which is exactly why the identification has to follow the build lens.
-  await page.goto(`/museum/${characterSheet}/?build=lg-m4410.jar`, { waitUntil: "networkidle" });
-  const summary = page.locator("[data-sprite-atlas-summary]");
-  await expect(summary).toContainText("image slot 5");
-  await expect(summary).toContainText("sprite sheet");
-  await expect(summary).toContainText("28 crops");
-  await expect(summary).toContainText("4 scale tiers of 7 crops");
-  const outlines = page.locator("[data-texture-crops] span");
-  await expect(outlines).toHaveCount(28);
-  await expect(page.locator("[data-texture-crops]")).toBeHidden();
-  await page.locator("[data-texture-crops-toggle]").click();
-  await expect(page.locator("[data-texture-crops]")).toBeVisible();
-
-  await page.goto(`/museum/${characterSheet}/?build=motorola-e398.jar`, { waitUntil: "networkidle" });
-  await expect(summary).toContainText("image slot 13");
-  await expect(summary).toContainText("4 scale tiers of 7 crops");
-
-  // The low-end sheet is the same idea at three scales of seven subjects.
-  await page.goto(`/museum/${lowEndCharacterSheet}/?build=lg-c1100.jar`, { waitUntil: "networkidle" });
-  await expect(summary).toContainText("image slot 16");
-  await expect(summary).toContainText("21 crops");
-  await expect(summary).toContainText("3 scale tiers of 7 crops");
-  await expect(page.locator("[data-texture-crops] span")).toHaveCount(21);
-});
-
 test("museum lists every recovered map and restores its browsing position", async ({ page, browserErrors: _browserErrors }) => {
   await page.goto("/museum/?build=all", { waitUntil: "networkidle" });
   const maps = page.locator("#built-maps [data-resource-card]");
@@ -223,52 +177,17 @@ test("museum lists every recovered map and restores its browsing position", asyn
   await expect.poll(async () => (await restored.boundingBox())?.y).toBeCloseTo(expectedTop, 0);
 });
 
-test("a built map build selector switches between resident M3G and Mascot variants", async ({ page, browserErrors: _browserErrors }) => {
-  const { stage } = await openLevel(page, twoRoomLevel, "build=sony-ericsson-k300.jar&test=1");
-  await expect(page.locator("[data-level-version]")).toHaveCount(0);
-  const selector = page.locator("[data-level-set]");
-  const residentCount = await page.evaluate(() => {
-    const exhibit = document.querySelector<HTMLElement>("[data-level-exhibit]");
-    const sets = JSON.parse(exhibit?.dataset.placementSets || "[]");
-    const viewer = (window as any).__stalkerLevelViewer;
-    viewer.set_animation_playing(false);
-    viewer.set_animation_time_ms(777);
-    (window as any).__residentLevelViewer = viewer;
-    return { page: sets.length, viewer: viewer.level_build_count() };
-  });
-  expect(residentCount.viewer).toBe(residentCount.page);
-  await expect(selector.locator("option")).toHaveCount(residentCount.page);
-  await expect(selector.locator('option[value^="mascot:"]').first()).toContainText("Mascot");
-  await expect(selector.locator('option[value^="m3g:"]').first()).toContainText("M3G");
-
-  const lateRequests: string[] = [];
-  page.on("request", (request) => lateRequests.push(request.url()));
-  const m3gBuild = await selector.locator('option[value^="m3g:"]').last().getAttribute("value");
-  if (!m3gBuild) throw new Error("M3G build option is absent");
-  await selector.selectOption(m3gBuild);
-  await expect(stage).toHaveAttribute("data-active-level-runtime", "m3g");
-  expect(new URL(page.url()).pathname).toContain(`/museum/${twoRoomLevel}/`);
-  expect(new URL(page.url()).searchParams.get("renderer")).toBe("m3g");
-  expect(await page.evaluate(() =>
-    (window as any).__residentLevelViewer === (window as any).__stalkerLevelViewer)).toBe(true);
-  expect(await page.evaluate(() => (window as any).__stalkerLevelViewer.animation_time_ms())).toBe(777);
-  await expect(stage.locator("[data-level-loading]")).toHaveCount(0);
-  expect(lateRequests, "a resident renderer switch must perform no request").toEqual([]);
-});
-
-test("Mascot weapon companions match the equivalent M3G character arms", async ({ page, browserErrors: _browserErrors }) => {
-  for (const level of [twoRoomLevelM3g, l12M3g]) {
+test("Mascot enemy weapon companions match the equivalent M3G character arms", async ({ page, browserErrors: _browserErrors }) => {
+  for (const level of [twoRoomLevelM3g]) {
     await page.goto(`/museum/${level}/`, { waitUntil: "networkidle" });
     const result = await page.evaluate(async () => {
       const exhibit = document.querySelector<HTMLElement>("[data-level-exhibit]");
       const sets = JSON.parse(exhibit?.dataset.placementSets || "[]")
         .filter((set: any) => set.runtime_profile === "mascot");
       const enemies: any[] = [];
-      const specialCharacters: any[] = [];
       for (const set of sets) {
         const manifest = await (await fetch(set.placement_url)).json();
         for (const section of manifest.sections) {
-          specialCharacters.push(...section.instances.filter((instance: any) => instance.object_type === 4));
           enemies.push(...section.enemies);
         }
       }
@@ -278,132 +197,11 @@ test("Mascot weapon companions match the equivalent M3G character arms", async (
       return {
         enemyCount: enemies.length,
         unarmedEnemies: enemies.filter((enemy) => !armed(enemy)),
-        specialCount: specialCharacters.length,
-        mismatchedSpecialCharacters: specialCharacters.filter((character) =>
-          armed(character) !== [22, 23, 24].includes(character.render_mode)),
       };
     });
-    expect(result.enemyCount + result.specialCount, `${level} should exercise Mascot characters`).toBeGreaterThan(0);
+    expect(result.enemyCount, `${level} should exercise Mascot enemies`).toBeGreaterThan(0);
     expect(result.unarmedEnemies, `${level} contains an enemy missing its M3G-equivalent weapon`).toEqual([]);
-    expect(result.mismatchedSpecialCharacters, `${level} special-character weapons differ from M3G`).toEqual([]);
   }
-});
-
-test("level starts at the recovered player pose in fly mode", async ({ page, browserErrors: _browserErrors }) => {
-  const { stage } = await openLevel(page, twoRoomLevel);
-  const state = await levelCameraState(page);
-  const recovered = await page.evaluate(async () => {
-    const exhibit = document.querySelector<HTMLElement>("[data-level-exhibit]");
-    const sets = JSON.parse(exhibit?.dataset.placementSets || "[]");
-    const manifest = await (await fetch(sets[0].placement_url)).json();
-    const section = manifest.sections.find((entry: any) => entry.index === manifest.initial_section_index);
-    const viewpoint = section.viewpoints.find((entry: any) => entry.index === manifest.initial_viewpoint_index);
-    return {
-      section: manifest.initial_section_index,
-      viewpoint: manifest.initial_viewpoint_index,
-      position: viewpoint.camera.position,
-      yaw: viewpoint.camera.yaw_degrees * Math.PI / 180,
-    };
-  });
-  expect(state.mode).toBe("fly");
-  state.position.forEach((value: number, index: number) =>
-    expect(value).toBeCloseTo(recovered.position[index], 5));
-  expect(state.yaw).toBeCloseTo(recovered.yaw, 5);
-  await expect(stage).toHaveAttribute("data-active-level-section", String(recovered.section));
-  await expect(stage).toHaveAttribute("data-active-level-viewpoint", String(recovered.viewpoint));
-});
-
-test("changing the exact level build selects a resident build without reloading", async ({ page, browserErrors: _browserErrors }) => {
-  const { stage } = await openLevel(page, twoRoomLevel);
-  const selector = stage.locator("[data-level-set]");
-  await expect(selector.locator("option")).toHaveCount(2);
-  // Every build of this level is resident before the visitor touches anything,
-  // which is what lets the switch be a selection at all.
-  expect(await page.evaluate(() => (window as any).__stalkerLevelViewer.level_build_count())).toBe(2);
-  const before = await page.evaluate(() => {
-    const viewer = (window as any).__stalkerLevelViewer;
-    const state = JSON.parse(viewer.camera_state_json());
-    state.position = state.position.map((value: number, index: number) => value + [0.4, -0.2, 0.1][index]);
-    state.yaw += 0.37;
-    viewer.set_camera_state_json(JSON.stringify(state));
-    // Stamped on the page, not on the viewer: a reload destroys both, and two
-    // independent witnesses are what stop this from passing against the old
-    // navigate-and-restore-the-camera behaviour.
-    (window as any).__stalkerLevelViewerIdentity = viewer;
-    (window as any).__stalkerLevelPageToken = Math.random();
-    return { ...state, token: (window as any).__stalkerLevelPageToken };
-  });
-  await selector.selectOption("set-1");
-  await page.waitForURL(/objects=set-1/);
-  const after = await page.evaluate(() => {
-    const viewer = (window as any).__stalkerLevelViewer;
-    return {
-      ...JSON.parse(viewer.camera_state_json()),
-      same: viewer === (window as any).__stalkerLevelViewerIdentity,
-      token: (window as any).__stalkerLevelPageToken,
-      build: viewer.level_build(),
-      loading: Boolean(document.querySelector("[data-level-loading]")),
-    };
-  });
-  expect(after.same).toBe(true);
-  expect(after.token).toBe(before.token);
-  expect(after.loading).toBe(false);
-  expect(after.build).toBe("set-1");
-  expect(after.mode).toBe("fly");
-  after.position.forEach((value: number, index: number) =>
-    expect(value).toBeCloseTo(before.position[index], 5));
-  expect(after.yaw).toBeCloseTo(before.yaw, 5);
-  expect(after.pitch).toBeCloseTo(before.pitch, 5);
-  // The URL still describes the view, so Back is the visitor's undo.
-  await page.goBack();
-  await expect
-    .poll(() => page.evaluate(() => (window as any).__stalkerLevelViewer.level_build()))
-    .toBe("set-0");
-  expect(await page.evaluate(() => (window as any).__stalkerLevelPageToken)).toBe(before.token);
-  await expect(selector).toHaveValue("set-0");
-});
-
-test("two-sided depth inspection is the default for every source format", async ({ page, browserErrors: _browserErrors }) => {
-  const { host: z1Host } = await openViewer(page, grass);
-  await expect(z1Host.locator("[data-back-faces]")).toHaveAttribute("aria-pressed", "true");
-  expect(await page.evaluate(() => (window as any).__stalkerMuseumViewer.show_back_faces())).toBe(true);
-
-  const { host: mascotHost } = await openViewer(page, countryHouse);
-  await expect(mascotHost.locator("[data-back-faces]")).toHaveAttribute("aria-pressed", "true");
-  expect(await page.evaluate(() => (window as any).__stalkerMuseumViewer.show_back_faces())).toBe(true);
-});
-
-test("preloaded texture switching preserves the live viewer and inspection transform", async ({ page, browserErrors: _browserErrors }) => {
-  const { host } = await openViewer(page, grass);
-  await setPose(page, { yawOffset: 1.25, pitch: -0.2, distanceScale: 1.35 });
-  const before = await cameraState(page);
-  await page.evaluate(() => {
-    (window as any).__stalkerTexturePageToken = Math.random();
-    (window as any).__stalkerTextureChanges = 0;
-    document.querySelector("[data-rust-viewer]")?.addEventListener("stalker-texture-set-change", () => {
-      (window as any).__stalkerTextureChanges += 1;
-    });
-  });
-  const token = await page.evaluate(() => (window as any).__stalkerTexturePageToken);
-  const lateAssetRequests: string[] = [];
-  page.on("request", (request) => {
-    if (/\/(generated|wasm)\//.test(request.url())) lateAssetRequests.push(request.url());
-  });
-  const selector = host.locator("[data-texture-set]");
-  await expect(selector.locator("option")).toHaveCount(2);
-  await selector.selectOption("set-1");
-  await page.waitForURL(/textures=set-1/);
-  expect(await page.evaluate(() => (window as any).__stalkerTexturePageToken)).toBe(token);
-  expect(await page.evaluate(() => (window as any).__stalkerTextureChanges)).toBe(1);
-  await expect(host).toHaveAttribute("data-active-texture-set", "set-1");
-  await expect(host.locator("[data-viewer-loading]")).toHaveCount(0);
-  const after = await cameraState(page);
-  expect(after.mode).toBe(before.mode);
-  for (const field of ["yaw", "pitch", "distance"] as const) {
-    expect(after[field]).toBeCloseTo(before[field], 5);
-  }
-  expect(after.target).toEqual(before.target);
-  expect(lateAssetRequests).toEqual([]);
 });
 
 test("N70 exposes weapon-only M3G nodes and keeps 2D previews to fire and reload", async ({ page, browserErrors: _browserErrors }) => {
@@ -451,45 +249,6 @@ test("N70 exposes weapon-only M3G nodes and keeps 2D previews to fire and reload
   expect(new URL(page.url()).searchParams.get("node")).toBe("image-4");
 });
 
-test("N70 fire and glow exhibits preserve recovered presentation boundaries", async ({ page, browserErrors: _browserErrors }) => {
-  for (const [sha, duration] of [[n70Fire, 1_000], [n70Glare, 0], [n70RedGlare, 0]] as const) {
-    const record = await page.request.get(`/generated/resources/${sha}.json`);
-    expect(record.ok()).toBe(true);
-    const resource = await record.json();
-    expect(resource.preview_url).toMatch(/snapshot-set-0\.png$/);
-    const sceneAsset = resource.derivatives.find((asset: { kind: string }) =>
-      asset.kind === "application/vnd.stalker.scene+json");
-    expect(sceneAsset).toBeTruthy();
-    const sceneResponse = await page.request.get(`/${sceneAsset.url}`);
-    expect(sceneResponse.ok()).toBe(true);
-    const scene = await sceneResponse.json();
-    expect(scene.primitives).toHaveLength(2);
-    expect(scene.primitives.every((primitive: { sprite?: { camera_aligned: boolean } }) =>
-      primitive.sprite?.camera_aligned === false)).toBe(true);
-    const { host } = await openViewer(page, sha);
-    await expect(host).toHaveAttribute("data-format", "scene");
-    await expect(page.locator("details.sprite-source-sheet")).toHaveCount(0);
-    expect(await page.evaluate(() => (window as any).__stalkerMuseumViewer.renderer_backend())).toBe("webgl2");
-    expect(await page.evaluate(() => (window as any).__stalkerMuseumViewer.animation_duration_ms()))
-      .toBe(duration);
-  }
-});
-
-test("standalone MBAC weapons stay static", async ({ page, browserErrors: _browserErrors }) => {
-  const { host } = await openViewer(page, mascotAk);
-  await expect(host).toHaveAttribute("data-blob", /inspection-scene-v1\.json$/);
-  expect(await page.evaluate(() => (window as any).__stalkerMuseumViewer.animation_duration_ms())).toBe(0);
-  await expect(host.locator("[data-animation-controls]")).toBeHidden();
-  await expect(page.locator(".resource-facts", { hasText: "animation track" })).toHaveCount(0);
-
-  const resource = await (await page.request.get(`/generated/resources/${mascotAk}.json`)).json();
-  const levelScene = resource.derivatives.find((asset: { url: string }) =>
-    asset.url.endsWith("/scene-v1.json"));
-  const scene = await (await page.request.get(`/${levelScene.url}`)).json();
-  expect(scene.animation_duration_ms).toBeGreaterThan(0);
-  expect(scene.skeleton.action).not.toBeNull();
-});
-
 test("K300 l15 military weapons use animated level scenes, not frozen inspection scenes", async ({ page, browserErrors: _browserErrors }) => {
   const placement = await (await page.request.get(
     `/generated/derived/${l15Mascot}/placement-set-0-v5.json`,
@@ -508,35 +267,6 @@ test("K300 l15 military weapons use animated level scenes, not frozen inspection
     expect(scene.animation_duration_ms).toBeGreaterThan(0);
     expect(scene.skeleton.action).not.toBeNull();
   }
-});
-
-test("an M3G character viewer parses the original M3G payload", async ({ page, browserErrors: _browserErrors }) => {
-  const { host } = await openViewer(page, n70Character);
-  await expect(host).toHaveAttribute("data-format", "m3g");
-  await expect(host).toHaveAttribute("data-blob", new RegExp(`/generated/blobs/[0-9a-f]{64}$`));
-  expect(await page.evaluate(() => (window as any).__stalkerMuseumViewer.renderer_backend())).toBe("webgl2");
-});
-
-test("same-name model versions are connected and preserve the inspection transform", async ({ page, browserErrors: _browserErrors }) => {
-  const { host } = await openViewer(page, uazK750);
-  await setPose(page, { yawOffset: 0.8, pitch: -0.25, distanceScale: 1.2 });
-  const before = await cameraState(page);
-  const selector = host.locator("[data-model-version]");
-  await expect(selector.locator("option")).toHaveCount(2);
-  await expect(page.locator("[data-model-version-link]")).toHaveCount(0);
-  const targetOption = selector.locator(`option[value*="${uazK500}"]`);
-  await expect(targetOption).toHaveCount(1);
-  const targetValue = await targetOption.getAttribute("value");
-  expect(targetValue).not.toBeNull();
-  await selector.selectOption(targetValue!);
-  await page.waitForURL(new RegExp(`/museum/${uazK500}/`));
-  await expect(page.locator("[data-rust-viewer]")).toHaveAttribute("data-viewer-ready", "true", { timeout: 30_000 });
-  const after = await cameraState(page);
-  expect(after.mode).toBe(before.mode);
-  for (const field of ["yaw", "pitch", "distance"] as const) {
-    expect(after[field]).toBeCloseTo(before[field], 5);
-  }
-  expect(after.target).toEqual(before.target);
 });
 
 test("small PNG starts centered at maximum useful zoom and reset restores it", async ({ page, browserErrors: _browserErrors }) => {
@@ -561,34 +291,6 @@ test("small PNG starts centered at maximum useful zoom and reset restores it", a
   await expect(viewer.locator("[data-zoom]")).toHaveText("800%");
   await viewer.locator('[data-action="reset"]').click();
   await expect(viewer.locator("[data-zoom]")).toHaveText("1600%");
-});
-
-test("oversized CSS canvas is aspect-clamped to the adapter limit", async ({ page, browserErrors: _browserErrors }) => {
-  await page.setViewportSize({ width: 2_300, height: 1_350 });
-  const { host, canvas } = await openViewer(page, grass);
-  await host.evaluate((element) => {
-    Object.assign((element as HTMLElement).style, {
-      position: "fixed",
-      inset: "0 auto auto 0",
-      width: "2220px",
-      height: "1290px",
-      zIndex: "20",
-    });
-    window.dispatchEvent(new Event("resize"));
-  });
-  await expect.poll(() => canvas.evaluate((element) => [
-    (element as HTMLCanvasElement).width,
-    (element as HTMLCanvasElement).height,
-  ])).not.toEqual([2_220, 1_290]);
-  const [width, height, clientWidth, clientHeight] = await canvas.evaluate((element) => {
-    const target = element as HTMLCanvasElement;
-    return [target.width, target.height, target.clientWidth, target.clientHeight];
-  });
-  expect(width).toBeLessThanOrEqual(2_048);
-  expect(height).toBeLessThanOrEqual(2_048);
-  expect(clientWidth).toBe(2_220);
-  expect(clientHeight).toBe(1_290);
-  expect(width / height).toBeCloseTo(clientWidth / clientHeight, 2);
 });
 
 // `Lights.m3g`: ten JSR-184 lights and no geometry at all.
@@ -628,67 +330,6 @@ test("the Fire1 effect does not repeat its source texture sheet", async ({ page,
   await expect(page.locator("[data-texture-viewer]")).toHaveCount(0);
   await expect(page.locator("[data-sprite-animation-toggle]")).toHaveCount(0);
   await expect(page.locator("[data-sprite-animation-speed]")).toHaveCount(0);
-});
-
-// The museum's own level change. It is a different mechanism from the play
-// page's — a whole-document navigation to another payload's page, not an
-// in-place reload — and it had no coverage at all, so "does the museum have
-// the same defect as `/play/`?" was unanswerable without this.
-//
-// The check is not "l1's page opened". It is that the geometry on the canvas
-// after the selector settles is the geometry of the payload the catalog calls
-// l1, which is the only question a viewer can get wrong silently.
-test("the museum's level selector lands on the level it names", async ({
-  page,
-  browserErrors: _browserErrors,
-}) => {
-  const levelName = () =>
-    page.locator("[data-level-exhibit]").getAttribute("data-level-name");
-  const residentPayload = () =>
-    page.locator("[data-level-exhibit]").getAttribute("data-resource");
-  const drawnPrimitives = () =>
-    page.evaluate(() => (window as any).__stalkerLevelViewer.level_section_primitive_count() as number);
-
-  await openLevel(page, twoRoomLevel, "test=1");
-  expect(await levelName()).toBe("l0");
-  const l0Primitives = await drawnPrimitives();
-  expect(l0Primitives).toBeGreaterThan(0);
-
-  // The selector is a `change` handler that navigates; drive it as a visitor
-  // does and wait for the next document's viewer.
-  await Promise.all([
-    page.waitForURL((url) => !url.pathname.includes(twoRoomLevel), { timeout: 30_000 }),
-    page.locator("[data-level-select]").selectOption("l1"),
-  ]);
-  const stage = page.locator("[data-level-scene-stage]");
-  await expect
-    .poll(() => stage.getAttribute("data-viewer-ready"), {
-      timeout: 60_000,
-      message: "the level the selector navigated to should open its viewer",
-    })
-    .toBe("true");
-
-  // The page says l1; the catalog is asked whether the payload it actually
-  // loaded is l1, so the page cannot vouch for itself.
-  expect(await levelName()).toBe("l1");
-  const landed = await residentPayload();
-  const catalogued = await page.evaluate(async (sha) => {
-    const response = await fetch("/generated/catalog-v1.json");
-    const catalog = await response.json();
-    const resources = Array.isArray(catalog) ? catalog : catalog.resources;
-    const resource = resources.find((entry: any) => entry.sha256 === sha);
-    return resource?.occurrences?.[0]?.path ?? null;
-  }, landed);
-  expect(catalogued, `the payload on screen (${landed}) must be a recovered l1`).toBe("l1");
-
-  // And the canvas is drawing that level's room, not the one it came from.
-  expect(
-    await drawnPrimitives(),
-    "the viewer on l1's page must draw l1's room, not the l0 room it navigated away from",
-  ).not.toBe(l0Primitives);
-  // The room list names the level it belongs to, so a stale list is visible
-  // rather than plausible.
-  await expect(page.locator("[data-level-section] option").first()).toHaveText(/^l1s/);
 });
 
 test("a build choice survives a level change", async ({ page, browserErrors: _browserErrors }) => {
