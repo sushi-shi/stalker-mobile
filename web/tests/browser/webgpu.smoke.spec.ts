@@ -831,6 +831,7 @@ test("the Rust menu stays interactive while l0 loads in the background", async (
 
   let releaseLevel!: () => void;
   const levelGate = new Promise<void>((resolve) => { releaseLevel = resolve; });
+  await page.addInitScript(() => localStorage.removeItem("stalker-play-settings"));
   await page.route("**/play/content/l0", async (route) => {
     await levelGate;
     await route.continue();
@@ -842,8 +843,18 @@ test("the Rust menu stays interactive while l0 loads in the background", async (
   await expect(page.locator("[data-play-canvas]")).not.toHaveAttribute("data-render-ready", "true");
   await expect(page.locator("[data-play-boot-canvas]")).toBeVisible();
 
-  if ((await chromeScreen(page)) === "sound_confirm") await pressKey(page, "KeyE");
+  await expect.poll(() => chromeScreen(page)).toBe("sound_confirm");
+  await pressKey(page, "KeyE");
   await expect.poll(() => chromeScreen(page)).toBe("main_menu");
+  await expect.poll(() => page.evaluate(() => {
+    const boot = (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame;
+    const audio = JSON.parse(boot.audio_stats_json());
+    return {
+      context: audio.sink.context,
+      menuBuffered: audio.sink.buffered.includes("menu-music"),
+      menuStarts: audio.director.started["menu-music"] ?? 0,
+    };
+  }), { timeout: 30_000 }).toEqual({ context: "running", menuBuffered: true, menuStarts: 1 });
   await pressKey(page, "ArrowRight");
   await pressKey(page, "Enter");
   await expect.poll(() => chromeScreen(page)).toBe("settings");

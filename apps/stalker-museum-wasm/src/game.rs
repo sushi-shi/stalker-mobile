@@ -21,7 +21,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::HtmlCanvasElement;
 
-use stalker_audio::director::{AudioDirector, AudioDirectorEvent, ScreenKind, SinkOp};
+use stalker_audio::director::{AudioDirectorEvent, ScreenKind, SinkOp};
 use stalker_content::{ContentDatabase, ContentFingerprint, LanguageSet, LevelId};
 use stalker_engine::{
     GameConfig, GameEvent, GameSession, HostCommand, InputCommand, InspectionCamera, SaveGame,
@@ -533,8 +533,8 @@ fn dialogue_line(pack: &DataPack, font_index: usize, speaker: &str, key: &str) -
 pub struct PlayBoot {
     files: BTreeMap<String, Vec<u8>>,
     chrome: ChromeContext,
-    director: AudioDirector,
-    pending_audio: Vec<SinkOp>,
+    audio: crate::audio::PlayAudio,
+    deferred_audio: Vec<SinkOp>,
     /// Engine-bound actions selected before the full session exists. This is
     /// normally empty while browsing the main menu, but it matters when a
     /// player starts/skips the narrative before a slow level fetch finishes.
@@ -560,6 +560,7 @@ impl PlayBoot {
         flow.set_save_transfer(true);
         flow.set_languages(pack.languages().tags());
         flow.set_locale(pack.locale_tag());
+        let audio = crate::audio::PlayAudio::from_members(&files);
         Ok(Self {
             files,
             chrome: ChromeContext {
@@ -575,16 +576,17 @@ impl PlayBoot {
                 wall_now_ms: 0,
                 overlay_dirty: false,
             },
-            director: AudioDirector::default(),
-            pending_audio: Vec::new(),
+            audio,
+            deferred_audio: Vec::new(),
             pending_engine: Vec::new(),
         })
     }
 
     pub fn configure_settings(&mut self, sound: bool, vibration: bool, aim_assist: bool) {
         self.chrome.flow.set_settings(sound, vibration, aim_assist);
-        self.director
-            .apply_settings(sound, vibration, &mut self.pending_audio);
+        self.audio
+            .director
+            .apply_settings(sound, vibration, &mut self.deferred_audio);
     }
 
     pub fn set_locale(&mut self, tag: String) -> Result<(), JsValue> {
@@ -598,16 +600,19 @@ impl PlayBoot {
     }
 
     pub fn menu_text(&mut self, text: String) -> bool {
-        self.director
-            .menu_text_input(&text, &mut self.pending_audio)
+        self.audio.sink.resume_from_gesture();
+        self.audio
+            .director
+            .menu_text_input(&text, &mut self.deferred_audio)
     }
 
     pub fn chrome_key(&mut self, code: String) -> Result<String, JsValue> {
         let Some(input) = chrome_input(&code) else {
             return Ok(r#"{"handled":false,"action":"none"}"#.to_owned());
         };
+        self.audio.sink.resume_from_gesture();
         let snapshot = boot_snapshot();
-        let letov_easter_egg = self.director.letov_easter_egg_active();
+        let letov_easter_egg = self.audio.director.letov_easter_egg_active();
         self.chrome
             .service_repaint(&snapshot, self.chrome.wall_now_ms, letov_easter_egg);
         let actions = self.chrome.flow.handle_input_with_easter(
@@ -637,16 +642,18 @@ impl PlayBoot {
                     vibration,
                     aim_assist: _,
                 } => self
+                    .audio
                     .director
-                    .apply_settings(sound, vibration, &mut self.pending_audio),
+                    .apply_settings(sound, vibration, &mut self.deferred_audio),
                 ChromeAction::PersistSettings {
                     sound,
                     vibration,
                     aim_assist,
                     locale,
                 } => {
-                    self.director
-                        .apply_settings(sound, vibration, &mut self.pending_audio);
+                    self.audio
+                        .director
+                        .apply_settings(sound, vibration, &mut self.deferred_audio);
                     page_action = format!(
                         r#"persist_settings:{}{}{}{locale}"#,
                         i8::from(sound),
@@ -667,11 +674,11 @@ impl PlayBoot {
             }
         }
         let screen = self.chrome.screen_kind();
-        let _ = self.director.observe_context(
+        let _ = self.audio.director.observe_context(
             screen,
             false,
             self.chrome.wall_now_ms.max(0) as u64,
-            &mut self.pending_audio,
+            &mut self.deferred_audio,
         );
         Ok(format!(r#"{{"handled":true,"action":"{page_action}"}}"#))
     }
@@ -679,7 +686,7 @@ impl PlayBoot {
     pub fn frame_rgba(&mut self, wall_now_ms: f64) -> Vec<u8> {
         self.chrome.wall_now_ms = wall_now_ms.max(0.0) as i64;
         let snapshot = boot_snapshot();
-        let letov_easter_egg = self.director.letov_easter_egg_active();
+        let letov_easter_egg = self.audio.director.letov_easter_egg_active();
         self.chrome
             .paint(&snapshot, self.chrome.wall_now_ms, letov_easter_egg);
         self.pending_engine
@@ -714,6 +721,36 @@ impl PlayBoot {
     pub fn discard_save(&mut self) {
         let was_available = self.chrome.save_slot.take().is_some();
         self.chrome.flow.save_slot_changed(was_available, false);
+    }
+
+    /// Resumes the boot-owned context from a trusted pointer gesture. The
+    /// same context and scheduled sources transfer into [`ModernGame`].
+    pub fn resume_audio(&mut self) {
+        self.audio.sink.resume_from_gesture();
+    }
+
+    pub fn has_deferred_audio(&self) -> bool {
+        !self.deferred_audio.is_empty()
+    }
+
+    pub fn flush_deferred_audio(&mut self) {
+        let ops = std::mem::take(&mut self.deferred_audio);
+        self.audio.apply(&ops);
+    }
+
+    pub fn host_hidden(&mut self) {
+        self.deferred_audio.clear();
+        let mut ops = Vec::new();
+        self.audio.director.stop(&mut ops);
+        self.audio.apply(&ops);
+    }
+
+    pub fn audio_stats_json(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&PlayAudioState {
+            director: self.audio.director.stats(),
+            sink: self.audio.sink.stats(),
+        })
+        .map_err(|error| JsValue::from_str(&error.to_string()))
     }
 }
 
@@ -767,12 +804,10 @@ fn build_modern_game(
     let (chrome, audio, deferred_audio) = if let Some(mut boot) = boot {
         boot.chrome.level_map = level_map;
         pending_engine = boot.pending_engine;
-        let mut audio = crate::audio::PlayAudio::new(&content);
-        audio.director = boot.director;
         (
             Rc::new(RefCell::new(boot.chrome)),
-            Rc::new(RefCell::new(audio)),
-            Rc::new(RefCell::new(boot.pending_audio)),
+            Rc::new(RefCell::new(boot.audio)),
+            Rc::new(RefCell::new(boot.deferred_audio)),
         )
     } else {
         let pack = ChromePack::from_content(&content)

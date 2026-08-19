@@ -24,7 +24,7 @@
 //!   fatal to the whole page. The stats keep the outcome visible as
 //!   attempted-versus-delivered.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 use wasm_bindgen::{JsCast, JsValue};
@@ -146,6 +146,18 @@ impl WebAudioSink {
     /// Retains the six recovered sources for lazy preparation. Track failures
     /// degrade per-track; a missing WebAudio API degrades to counting-only.
     pub fn new(content: &ContentDatabase) -> Self {
+        Self::from_track_bytes(|name| content.asset(name).map(|record| record.bytes().to_vec()))
+    }
+
+    /// Constructs the same sink from the priority members owned by
+    /// [`crate::game::PlayBoot`]. Audio files are part of that small tree, so
+    /// accepting the sound prompt can begin playback while levels continue to
+    /// download rather than waiting for a complete [`ContentDatabase`].
+    pub fn from_members(files: &BTreeMap<String, Vec<u8>>) -> Self {
+        Self::from_track_bytes(|name| files.get(name).cloned())
+    }
+
+    fn from_track_bytes(mut load: impl FnMut(&str) -> Option<Vec<u8>>) -> Self {
         let context = match AudioContext::new() {
             Ok(context) => {
                 // Do not manufacture an input requirement of our own. Some
@@ -162,7 +174,7 @@ impl WebAudioSink {
                 None
             }
         };
-        let tracks = TrackId::ALL.map(|track| Self::defer(content, track));
+        let tracks = TrackId::ALL.map(|track| Self::defer(load(track.archive_asset()), track));
         let easter_egg = TrackSource::PendingEasterEgg;
         Self {
             context,
@@ -178,17 +190,14 @@ impl WebAudioSink {
         }
     }
 
-    fn defer(content: &ContentDatabase, track: TrackId) -> TrackSource {
+    fn defer(bytes: Option<Vec<u8>>, track: TrackId) -> TrackSource {
         let name = track.archive_asset();
-        let Some(record) = content.asset(name) else {
+        let Some(bytes) = bytes else {
             return TrackSource::Failed {
                 reason: format!("archive asset {name} is absent"),
             };
         };
-        TrackSource::PendingTrack {
-            track,
-            bytes: record.bytes().to_vec(),
-        }
+        TrackSource::PendingTrack { track, bytes }
     }
 
     fn decode_track(track: TrackId, bytes: &[u8]) -> TrackSource {
@@ -303,15 +312,30 @@ impl WebAudioSink {
 
     fn start_menu_sequence(&mut self, context: &AudioContext, gain: f32) -> Result<(), JsValue> {
         let menu = ensure_buffer(context, &mut self.tracks[TrackId::MenuMusic.index()])?;
-        let clip = ensure_buffer(context, &mut self.easter_egg)?;
         let now = context.current_time();
         let intro_end = now + menu.duration() * f64::from(INTRO_MENU_LOOPS);
+
+        // Sound the recovered menu as soon as its own MIDI buffer is ready.
+        // Decoding the much longer hidden excerpt is synchronous; doing that
+        // first made accepting the sound prompt look silent even though the
+        // menu frame had already painted. Start an unbounded intro loop, then
+        // bound and extend it only after the excerpt is available. If that
+        // optional decode fails, the ordinary menu loop keeps sounding.
+        let intro = start_source(context, &menu, gain, true, Some(now), None)?;
+        let clip = match ensure_buffer(context, &mut self.easter_egg) {
+            Ok(clip) => clip,
+            Err(error) => {
+                self.active.push(intro);
+                return Err(error);
+            }
+        };
         let clip_start = intro_end + f64::from(SILENCE_BEFORE_SECONDS);
         let final_start = clip_start + clip.duration() + f64::from(SILENCE_AFTER_SECONDS);
 
-        let intro = start_source(context, &menu, gain, true, Some(now), Some(intro_end))?;
         let excerpt = start_source(context, &clip, gain, false, Some(clip_start), None)?;
         let final_loop = start_source(context, &menu, gain, true, Some(final_start), None)?;
+        let scheduled: &web_sys::AudioScheduledSourceNode = intro.as_ref();
+        scheduled.stop_with_when(intro_end)?;
         self.active.extend([intro, excerpt, final_loop]);
         Ok(())
     }
@@ -620,6 +644,13 @@ impl PlayAudio {
         Self {
             director: AudioDirector::default(),
             sink: WebAudioSink::new(content),
+        }
+    }
+
+    pub fn from_members(files: &BTreeMap<String, Vec<u8>>) -> Self {
+        Self {
+            director: AudioDirector::default(),
+            sink: WebAudioSink::from_members(files),
         }
     }
 

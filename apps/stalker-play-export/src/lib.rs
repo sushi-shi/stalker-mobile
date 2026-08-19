@@ -165,12 +165,15 @@ pub fn is_boot_member(name: &str) -> bool {
     matches!(
         name,
         "d" | "g2d" | "fr_game.png" | "lock.png" | "dmgL.png" | "wm.png" | "antirad.png"
-    ) || name
-        .strip_prefix('i')
-        .and_then(|name| name.strip_suffix(".png"))
-        .is_some_and(|digits| {
-            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
-        })
+    ) || name.ends_with(".amr")
+        || name.ends_with(".mid")
+        || name.ends_with(".mmf")
+        || name
+            .strip_prefix('i')
+            .and_then(|name| name.strip_suffix(".png"))
+            .is_some_and(|digits| {
+                !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+            })
         || name.starts_with("languages/")
         || name.starts_with("pages/")
 }
@@ -602,7 +605,7 @@ mod tests {
     }
 
     #[test]
-    fn boot_priority_contains_only_the_complete_rust_chrome_pack() {
+    fn boot_priority_contains_the_chrome_pack_and_audio() {
         for name in [
             "d",
             "g2d",
@@ -616,10 +619,16 @@ mod tests {
             "languages/en/d",
             "languages/en/language.toml",
             "pages/english/page",
+            "0.mid",
+            "1.amr",
+            "sound.mmf",
         ] {
-            assert!(is_boot_member(name), "{name} is needed by ChromePack");
+            assert!(
+                is_boot_member(name),
+                "{name} is needed before background levels finish"
+            );
         }
-        for name in ["l0", "l16", "objects", "pers.m3g", "texobj1.png", "0.mid"] {
+        for name in ["l0", "l16", "objects", "pers.m3g", "texobj1.png"] {
             assert!(!is_boot_member(name), "{name} may load behind the menu");
         }
     }

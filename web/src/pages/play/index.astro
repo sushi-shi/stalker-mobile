@@ -185,8 +185,7 @@ const base = import.meta.env.BASE_URL;
   // reach the screen before doing that CPU work.
   const scheduleDeferredAudio = () => {
     if (
-      !gameReady
-      || audioPreparationScheduled
+      audioPreparationScheduled
       || !game?.flush_deferred_audio
       || !game.has_deferred_audio?.()
     ) return;
