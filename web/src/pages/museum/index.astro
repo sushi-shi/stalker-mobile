@@ -142,6 +142,7 @@ const defaultBuild = catalog.builds.some((build) => build.archive === BASELINE_B
   const kindLinks = new Map(
     [...document.querySelectorAll("[data-museum-kind-link]")].map((link) => [link.dataset.museumKindLink, link]),
   );
+  const buildSessionKey = "stalker-museum-build";
   let cardNavigationSaved = false;
   const scrollKey = (archive) => `stalker-museum-scroll:${window.location.pathname}:${archive || "all"}`;
   const scrollAnchor = (preferredCard = null) => preferredCard || cards
@@ -206,11 +207,24 @@ const defaultBuild = catalog.builds.some((build) => build.archive === BASELINE_B
   };
   const defaultBuild = selector.dataset.defaultBuild || "";
   const parameter = new URL(window.location.href).searchParams.get("build");
-  const requestedBuild = parameter === null ? defaultBuild : parameter === "all" ? "" : parameter;
+  let rememberedBuild = "";
+  try {
+    rememberedBuild = sessionStorage.getItem(buildSessionKey) || "";
+  } catch {
+    // Storage can be disabled; the quality baseline remains the entrance.
+  }
+  const requestedBuild = parameter === null
+    ? (rememberedBuild === "all" ? "" : rememberedBuild || defaultBuild)
+    : parameter === "all" ? "" : parameter;
   selector.value = [...selector.options].some((option) => option.value === requestedBuild)
     ? requestedBuild
     : defaultBuild;
   applyBuild(selector.value, false);
+  try {
+    sessionStorage.setItem(buildSessionKey, selector.value || "all");
+  } catch {
+    // The active lens still works for this page without persistence.
+  }
   if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   const restoreScroll = () => {
     try {
@@ -248,6 +262,11 @@ const defaultBuild = catalog.builds.some((build) => build.archive === BASELINE_B
   }));
   selector.addEventListener("change", () => {
     applyBuild(selector.value);
+    try {
+      sessionStorage.setItem(buildSessionKey, selector.value || "all");
+    } catch {
+      // The URL still preserves the active lens.
+    }
     window.scrollTo(0, 0);
   });
 </script>

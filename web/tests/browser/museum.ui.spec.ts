@@ -47,6 +47,18 @@ test("the museum opens on the baseline build and `all` asks for the corpus", asy
   await expect(selector).toHaveValue("nokia-n70.jar");
 });
 
+test("the Museum link returns to the build selected during this session", async ({ page, browserErrors: _browserErrors }) => {
+  await page.goto("/museum/", { waitUntil: "networkidle" });
+  const selector = page.locator("[data-museum-index-build]");
+  await selector.selectOption("sony-ericsson-k750.jar");
+  await expect.poll(() => new URL(page.url()).searchParams.get("build"))
+    .toBe("sony-ericsson-k750.jar");
+
+  await page.goto("/", { waitUntil: "networkidle" });
+  await page.getByRole("link", { name: "Open museum" }).click();
+  await expect(selector).toHaveValue("sony-ericsson-k750.jar");
+});
+
 test("a catalog PNG without a redundant derivative opens its source blob", async ({ page, browserErrors: _browserErrors }) => {
   await page.goto(`/museum/${directPng}/?build=nokia-n70.jar`, { waitUntil: "networkidle" });
   const viewer = page.locator("[data-texture-viewer]");

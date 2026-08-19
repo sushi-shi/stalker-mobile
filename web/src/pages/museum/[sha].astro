@@ -536,12 +536,20 @@ if (!hasRenderableExhibit) {
 
   const museumNavigation = document.querySelector("[data-museum-navigation]");
   if (museumNavigation) {
+    const buildSessionKey = "stalker-museum-build";
     const buildNavigation = JSON.parse(museumNavigation.dataset.buildNavigation || "[]");
     // Preserve an existing build lens in the bottom previous/next menu even
     // though the removed information plaque no longer owns a build selector.
     const applyBuildLens = () => {
       const parameter = new URL(window.location.href).searchParams.get("build") || "";
       const requestedBuild = parameter === "all" ? "" : parameter;
+      if (parameter) {
+        try {
+          sessionStorage.setItem(buildSessionKey, requestedBuild || "all");
+        } catch {
+          // The URL remains the durable lens when storage is unavailable.
+        }
+      }
       const selectedNavigation = buildNavigation.find((entry) => entry.archive === requestedBuild);
       const filter = museumNavigation.querySelector("[data-museum-filter]");
       if (filter) filter.textContent = selectedNavigation?.archive || "all builds";
@@ -953,7 +961,16 @@ if (!hasRenderableExhibit) {
           sceneStage.dataset.activeLevelBuild = build;
           sceneStage.dataset.activeLevelRuntime = runtime;
           const selected = placementSets.find((set) => set.id === build);
-          if (selected) sceneStage.dataset.activeLevelResource = selected.resource_sha256;
+          if (selected) {
+            sceneStage.dataset.activeLevelResource = selected.resource_sha256;
+            try {
+              const named = new URL(window.location.href).searchParams.get("build");
+              const archive = selected.archives.includes(named) ? named : selected.archives[0];
+              sessionStorage.setItem("stalker-museum-build", archive || "all");
+            } catch {
+              // The resident selector remains usable without persistence.
+            }
+          }
         };
         // Two ways of naming the same view, and the URL says which one the
         // visitor used. `?build=` is the archive lens -- the shared link then
