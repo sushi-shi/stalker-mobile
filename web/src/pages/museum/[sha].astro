@@ -792,11 +792,69 @@ if (!hasRenderableExhibit) {
             addModelAsset(component.model, component.texture_override, component.material_textures);
           }
         }
-        // The parser receives the annotated manifests, not the original fetch
-        // bytes, so its asset lookup uses the same full residency identity as
-        // the browser table above.
+        // Project the rich catalog payload onto the exact renderer contract.
+        // Serde used to receive the whole exporter object and silently ignore
+        // provenance/navigation fields, which let the two schemas drift.
+        const runtimeResource = (resource) => ({
+          name: resource.name,
+          sha256: resource.sha256,
+          asset_key: resource.asset_key || null,
+        });
+        const runtimeComponent = (component) => ({
+          role: component.role || null,
+          model: runtimeResource(component.model),
+          texture_override: component.texture_override
+            ? runtimeResource(component.texture_override)
+            : null,
+          source_user_ids: component.source_user_ids || [],
+          texture_override_user_ids: component.texture_override_user_ids || [],
+          animation_time_ms: component.animation_time_ms || 0,
+          initially_visible: component.initially_visible,
+        });
+        const runtimeManifest = (entry) => ({
+          runtime_profile: entry.runtime_profile,
+          initial_section_index: entry.initial_section_index,
+          initial_viewpoint_index: entry.initial_viewpoint_index,
+          sections: entry.sections.map((section) => ({
+            index: section.index,
+            ambient_light_color: section.ambient_light_color,
+            ambient_light_intensity: section.ambient_light_intensity,
+            background_color: section.background_color,
+            viewpoints: section.viewpoints.map((viewpoint) => ({
+              index: viewpoint.index,
+              camera: viewpoint.camera,
+            })),
+            instances: section.instances.map((instance) => ({
+              interactive_index: instance.interactive_index,
+              object_type: instance.object_type,
+              render_mode: instance.render_mode,
+              flags: instance.flags,
+              model: runtimeResource(instance.model),
+              texture: runtimeResource(instance.texture),
+              source_user_ids: instance.source_user_ids || [],
+              texture_override_user_ids: instance.texture_override_user_ids || [],
+              sprite: instance.sprite,
+              animation_time_ms: instance.animation_time_ms || 0,
+              character_components: (instance.character_components || []).map(runtimeComponent),
+              transform: instance.transform,
+            })),
+            enemies: section.enemies.map((enemy) => ({
+              transform: enemy.transform,
+              components: enemy.components.map(runtimeComponent),
+            })),
+            player: section.player
+              ? {
+                  transform: section.player.transform,
+                  components: section.player.components.map(runtimeComponent),
+                }
+              : null,
+            target_marker: section.target_marker
+              ? runtimeResource(section.target_marker)
+              : null,
+          })),
+        });
         manifestBuffers = manifests.map((entry) =>
-          new TextEncoder().encode(JSON.stringify(entry)));
+          new TextEncoder().encode(JSON.stringify(runtimeManifest(entry))));
         loading.textContent = `loading ${assets.size} exact model/texture pair${assets.size === 1 ? "" : "s"} and ${spriteTextures.size} sprite texture${spriteTextures.size === 1 ? "" : "s"}…`;
         const imageCache = new Map();
         const loadImage = (resource, label) => {

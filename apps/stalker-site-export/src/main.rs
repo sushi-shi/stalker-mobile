@@ -4360,6 +4360,80 @@ fn main() {
 mod tests {
     use super::*;
 
+    fn level_resource(name: &str) -> LevelResourceReference {
+        LevelResourceReference {
+            name: name.to_owned(),
+            sha256: Some(format!("{name}-hash")),
+            kind: Some("model/m3g".to_owned()),
+            asset_url: Some(format!("generated/blobs/{name}-hash")),
+        }
+    }
+
+    #[test]
+    fn runtime_manifest_projection_retains_interactive_and_component_identity() {
+        let component = BuildBoundCharacterComponent {
+            role: CharacterComponentRole::WeaponOrAccessory,
+            model: level_resource("pers.m3g"),
+            texture_override: None,
+            material_textures: Vec::new(),
+            source_user_ids: vec![22],
+            texture_override_user_ids: Vec::new(),
+            animation_time_ms: 400.0,
+            initially_visible: true,
+        };
+        let rich = BuildBoundLevelPlacementManifest {
+            format: "stalker-build-bound-level-placement-v5",
+            version: 5,
+            level_sha256: "level".to_owned(),
+            object_set_id: "set-0".to_owned(),
+            runtime_profile: stalker_scene::LevelRuntimeProfile::M3g,
+            registry_sha256: "registry".to_owned(),
+            archives: vec!["phone.jar".to_owned()],
+            initial_section_index: Some(0),
+            initial_viewpoint_index: None,
+            sections: vec![BuildBoundLevelPlacementSection {
+                index: 0,
+                ambient_light_color: 0,
+                ambient_light_intensity: 1.0,
+                background_color: 0,
+                viewpoints: Vec::new(),
+                navigation: Vec::new(),
+                instances: vec![BuildBoundLevelInstance {
+                    kind: stalker_scene::LevelInstanceKind::Interactive,
+                    kind_index: 7,
+                    interactive_index: Some(7),
+                    object_index: 0,
+                    object_type: 4,
+                    subtype: 0,
+                    model: level_resource("pers.m3g"),
+                    texture: level_resource("pstalker.png"),
+                    material_textures: Vec::new(),
+                    source_user_ids: Vec::new(),
+                    texture_override_user_ids: Vec::new(),
+                    render_mode: 0,
+                    flags: 0,
+                    registry_scale: 1.0,
+                    sprite: None,
+                    animation_time_ms: 400.0,
+                    character_components: vec![component],
+                    transform: Some(stalker_scene::NodeTransform::default()),
+                    unresolved_reason: None,
+                }],
+                enemies: Vec::new(),
+            }],
+        };
+
+        let runtime = rich.runtime_manifest();
+        let instance = &runtime.sections[0].instances[0];
+        assert_eq!(instance.interactive_index, Some(7));
+        assert_eq!(instance.character_components.len(), 1);
+        assert_eq!(
+            instance.character_components[0].role,
+            Some(stalker_scene::compose::LevelCharacterComponentRole::WeaponOrAccessory)
+        );
+        assert_eq!(instance.character_components[0].source_user_ids, [22]);
+    }
+
     fn resource(kind: &str, path: &str, sha256: &str) -> ResourceRecord {
         ResourceRecord {
             sha256: sha256.to_owned(),

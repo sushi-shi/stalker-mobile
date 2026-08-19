@@ -8,11 +8,17 @@ grouped by their present role:
 ```text
 apps/
   stalker-museum-wasm/       current WASM museum viewer
+  stalker-desktop/           native inspection and game host
+  stalker-play-export/       deployable browser-game content exporter
   stalker-site-export/       static catalog exporter
 
 crates/
+  stalker-audio/             shared audio policy, decoding, and synthesis
+  stalker-content/           imported content, dialogue, and localization
+  stalker-engine/            modern game and inspection sessions
   stalker-formats/           original-resource parsers
   stalker-gpu/               shared wgpu primitives
+  stalker-present/           shared chrome, camera, and render extraction
   stalker-render/            deterministic CPU reference renderer
   stalker-scene/             archival scene and level representation
 
@@ -30,6 +36,9 @@ tools/                       active workflows grouped by subsystem
 _reference/                  generated catalogs and captured evidence
 _originals/                  immutable surviving distributions
 ```
+
+The complete transformation and runtime ownership graph is maintained in
+[`DATA_FLOW.md`](DATA_FLOW.md).
 
 Directory names describe architectural roles; existing Cargo package names are
 unchanged. This keeps audit symbols, scripts, generated WASM imports, and user
