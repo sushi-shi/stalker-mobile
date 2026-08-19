@@ -430,27 +430,25 @@ async function main() {
       script: "return document.querySelector('[data-rust-viewer]')?.dataset.viewerReady==='true';",
       args: [],
     }), "UAZ viewer did not initialize");
-    const beforeBuildSwitch = await webdriver("POST", `${session}/execute/sync`, {
-      script: "const viewer=window.__stalkerMuseumViewer,state=JSON.parse(viewer.camera_state_json()); state.yaw+=0.42; state.pitch=-0.31; viewer.set_camera_state_json(JSON.stringify(state)); const model=document.querySelector('[data-model-version]'); const build=document.querySelector('[data-museum-build]'); if(model.options.length!==2||document.querySelectorAll('[data-model-version-link]').length!==2||build.options.length!==26) throw new Error('version/build controls are incomplete'); build.value='sony-ericsson-k500.jar'; build.dispatchEvent(new Event('change',{bubbles:true})); return JSON.parse(viewer.camera_state_json());",
-      args: [],
+    const beforeVersionSwitch = await webdriver("POST", `${session}/execute/sync`, {
+      script: "const viewer=window.__stalkerMuseumViewer,state=JSON.parse(viewer.camera_state_json()); state.yaw+=0.42; state.pitch=-0.31; viewer.set_camera_state_json(JSON.stringify(state)); const model=document.querySelector('[data-model-version]'); const target=[...model.options].find((option)=>option.value.includes(arguments[0])); if(model.options.length!==2||!target||document.querySelector('[data-museum-build]')) throw new Error('model-version control is incomplete'); model.value=target.value; model.dispatchEvent(new Event('change',{bubbles:true})); return JSON.parse(viewer.camera_state_json());",
+      args: [uazK500],
     });
-    const afterBuildSwitch = await waitFor(async () => {
+    const afterVersionSwitch = await waitFor(async () => {
       const result = await webdriver("POST", `${session}/execute/sync`, {
-        script: "const host=document.querySelector('[data-rust-viewer]'); if(!location.pathname.includes(arguments[0])||host?.dataset.viewerReady!=='true'||!window.__stalkerMuseumViewer)return null; return {state:JSON.parse(window.__stalkerMuseumViewer.camera_state_json()),build:document.querySelector('[data-museum-build]').value,previous:document.querySelector('[data-museum-previous]').href,next:document.querySelector('[data-museum-next]').href};",
+        script: "const host=document.querySelector('[data-rust-viewer]'); if(!location.pathname.includes(arguments[0])||host?.dataset.viewerReady!=='true'||!window.__stalkerMuseumViewer)return null; return {state:JSON.parse(window.__stalkerMuseumViewer.camera_state_json()),version:document.querySelector('[data-model-version]').value};",
         args: [uazK500],
       });
       return result || false;
-    }, "museum build lens did not route to the SEK500 UAZ");
+    }, "museum model-version selector did not route to the SEK500 UAZ");
     for (const field of ["yaw", "pitch", "distance"]) {
-      if (Math.abs(beforeBuildSwitch[field] - afterBuildSwitch.state[field]) > 1e-5) {
-        throw new Error(`museum build switch changed camera ${field}`);
+      if (Math.abs(beforeVersionSwitch[field] - afterVersionSwitch.state[field]) > 1e-5) {
+        throw new Error(`museum model-version switch changed camera ${field}`);
       }
     }
-    if (
-      afterBuildSwitch.build !== "sony-ericsson-k500.jar"
-      || !afterBuildSwitch.previous.includes("build=sony-ericsson-k500.jar")
-      || !afterBuildSwitch.next.includes("build=sony-ericsson-k500.jar")
-    ) throw new Error("museum build lens did not scope exhibit navigation");
+    if (!afterVersionSwitch.version.includes(uazK500)) {
+      throw new Error("museum model-version selector did not retain its payload");
+    }
     await webdriver("POST", `${session}/url`, {
       url: `http://127.0.0.1:${staticPort}/museum/${twoRoomLevel}/?objects=set-0&scope=section&test=1`,
     });
@@ -692,32 +690,6 @@ async function main() {
       !afterLevelBuildBack.camera.position.every((value, index) => Math.abs(value - beforeLevelBuildSwitch.position[index]) < 1e-5)
       || Math.abs(afterLevelBuildBack.camera.yaw - beforeLevelBuildSwitch.yaw) >= 1e-5
     ) throw new Error(`Back moved the camera: ${JSON.stringify(afterLevelBuildBack)}`);
-    // The archive lens above the exhibit resolves to the same resident sets, so
-    // picking a phone that ships this payload is the same selection rather than
-    // a second boot. It settles before reading back, because
-    // `window.location.href = …` is asynchronous: a handler that dispatched the
-    // event and *then* navigated would still look correct to a synchronous read
-    // taken immediately after the dispatch, so waiting a beat is what makes
-    // this assert on the navigation's absence rather than on the microsecond
-    // before it starts.
-    const afterArchiveLens = await webdriver("POST", `${session}/execute/async`, {
-      script: "const done=arguments[arguments.length-1]; const build=document.querySelector('[data-museum-build]'); const set1=JSON.parse(document.querySelector('[data-level-exhibit]').dataset.placementSets).find((set)=>set.id==='mascot:set-1'); const archive=set1.archives[0]; build.value=archive; build.dispatchEvent(new Event('change',{bubbles:true})); setTimeout(()=>{const viewer=window.__stalkerLevelViewer; const url=new URL(location.href); done({archive,same:Boolean(viewer)&&viewer===window.__stalkerLevelViewerIdentity,token:window.__stalkerLevelPageToken,build:viewer?viewer.level_build():null,lens:url.searchParams.get('build'),objects:url.searchParams.get('objects')});},1500);",
-      args: [],
-    }).catch((error) => {
-      // The driver reports a mid-script navigation as an unloaded document.
-      // That is precisely the failure this gate exists to name.
-      if (/unloaded|no such window|stale/i.test(error.message)) {
-        throw new Error("the archive lens navigated the page instead of selecting a resident build");
-      }
-      throw error;
-    });
-    if (
-      !afterArchiveLens.same
-      || afterArchiveLens.token !== beforeLevelBuildSwitch.token
-      || afterArchiveLens.build !== "mascot:set-1"
-      || afterArchiveLens.lens !== afterArchiveLens.archive
-      || afterArchiveLens.objects !== null
-    ) throw new Error(`the archive lens did not select a resident build in place: ${JSON.stringify(afterArchiveLens)}`);
     // Leave the exhibit on set-1 with `?objects=`, which is the state the room
     // assertions below were written against.
     await webdriver("POST", `${session}/execute/sync`, {
