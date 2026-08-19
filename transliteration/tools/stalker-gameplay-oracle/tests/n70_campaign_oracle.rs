@@ -33,10 +33,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use stalker_engine::{GameConfig, GameEvent, GameSession, InputCommand, SaveGame};
+use stalker_engine::{GameEvent, GameSession, InputCommand, SaveGame};
 use stalker_game_xlat::inventory as reference_inventory;
 use stalker_game_xlat::screens::ScreenRef;
-use stalker_gameplay_oracle::{content, jar_path, AudioTrace, Pair, N70_CANVAS};
+use stalker_gameplay_oracle::{content, jar_path, oracle_config, AudioTrace, Pair, N70_CANVAS};
 use stalker_linux::input::HostKey;
 use stalker_linux::session::Session;
 
@@ -479,7 +479,7 @@ fn continue_boot(directory: &Path, save: &SaveGame, seed: i64) -> Pair {
     reference.seed_game_random(seed);
 
     let content = content();
-    let mut candidate = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
+    let mut candidate = GameSession::new(Arc::clone(&content), oracle_config()).unwrap();
     candidate.seed_random(seed);
     candidate.open_continue_map(save).unwrap();
     let now = stalker_game_xlat::loading_screen::MINIMUM_SPLASH_MILLIS as u64 + 1;
