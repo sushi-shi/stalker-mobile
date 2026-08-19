@@ -4,6 +4,16 @@ Last updated: 2026-08-19
 
 ## Completed
 
+- Kept separately placed M3G terrain tiles watertight (2026-08-19). Recovered
+  quarter-turn level placements passed through quaternions and reached the GPU
+  with roughly `1e-7` basis residue, so authored shared endpoints could differ
+  by a millionth of a level unit and expose the clear colour between separate
+  draws. The shared scene path now canonicalizes only complete, static cardinal
+  M3G bases before both static assembly and live animation evaluation. Mascot,
+  arbitrary and animated transforms, general matrices, and standalone models
+  retain their recovered transform path. A non-vacuous endpoint regression and
+  a fixed browser view cover connected grass and clearing geometry.
+
 - Deduplicated encoding-only PNG variants on the all-build museum shelf
   (2026-08-19). The exporter now records a decoded RGBA identity in addition
   to each immutable source SHA-256. Same-named, pixel-identical PNGs share one

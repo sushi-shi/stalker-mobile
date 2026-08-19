@@ -357,23 +357,13 @@ pub fn frame_vertices(
         };
         let source_time_ms = live.source_time_ms(world_time_ms);
         let source_primitive = &live.source_scene.primitives[live.source_primitive_index];
-        let evaluated = match live.runtime_profile {
-            stalker_scene::LevelRuntimeProfile::Mascot => {
-                stalker_scene::placed_level_primitive_vertices_at(
-                    &live.source_scene,
-                    source_primitive,
-                    &live.placement,
-                    source_time_ms,
-                    stalker_scene::LevelRuntimeProfile::Mascot,
-                )
-            }
-            stalker_scene::LevelRuntimeProfile::M3g => stalker_scene::placed_primitive_vertices_at(
-                &live.source_scene,
-                source_primitive,
-                &live.placement,
-                source_time_ms,
-            ),
-        };
+        let evaluated = stalker_scene::placed_level_primitive_vertices_at(
+            &live.source_scene,
+            source_primitive,
+            &live.placement,
+            source_time_ms,
+            live.runtime_profile,
+        );
         let target_range = vertex_ranges[primitive_index].clone();
         debug_assert_eq!(target_range.len(), evaluated.len());
         for (target, source) in vertices[target_range].iter_mut().zip(evaluated) {

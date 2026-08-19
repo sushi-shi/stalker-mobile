@@ -14,6 +14,37 @@ import type { Page } from "@playwright/test";
 const woodReel = "1175ae798b6fe8de2c96bce1e2f348ff20491d9930f6c140bebf0c9dc00be854";
 const woodTable = "26fc4d5e072553ca432a8a98e6edefd715888018e8283f8bbbb965aad65a6007";
 const twoRoomLevel = "b0ad2a3f56dc9c62d8491716822784e10b1f80181473b3b7e3a5100915fdf7b3";
+const connectedGrassLevel = "2160ff74ae96131015618e0a340d5b2b11279189a0bd99fefd98c561ccabdae0";
+
+test("M3G connected grass plots have no raster seam", async ({
+  page,
+  browserErrors: _browserErrors,
+}) => {
+  const { stage, canvas } = await openLevel(
+    page,
+    connectedGrassLevel,
+    "build=nokia-n70.jar&test=1",
+  );
+  await page.evaluate(() => {
+    const viewer = (window as unknown as Record<string, any>).__stalkerLevelViewer;
+    viewer.set_animation_playing(false);
+    viewer.set_camera_state_json(JSON.stringify({
+      mode: "fly",
+      target: [-7.2, 0.2, -9],
+      position: [-7.2, 1, -5],
+      yaw: 0,
+      pitch: 0.22,
+      distance: 4,
+    }));
+  });
+  await stage.locator(".viewer-toolbar, .fly-hint").evaluateAll((nodes) => {
+    nodes.forEach((node) => ((node as HTMLElement).style.visibility = "hidden"));
+  });
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }));
+  await expect(canvas).toHaveScreenshot("m3g-connected-grass.png");
+});
 const armedMascotLevel = "2ef57b40bfa289caec008cab55825721b4329ef8a6bcab06400191c956f19da3";
 const mascotAk = "2b38edf03ab9838b0c7b812275074f9cd6ee6aba51d365f290bcd7a8a3e2324c";
 const m3gFire = "b3c93cbef9893bbb00b9f4279f0b854ff75c4f0f6db8e3441517d070a8853cd9";

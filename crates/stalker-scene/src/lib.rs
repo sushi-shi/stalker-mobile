@@ -2048,7 +2048,11 @@ fn placed_primitive_vertices_for_runtime(
         let presentation = glam::Mat4::from_quat(glam::Quat::from_rotation_z(std::f32::consts::PI));
         source_matrix *= presentation.inverse();
     }
-    let matrix = placement.matrix_at(time_ms) * source_matrix;
+    let placement_matrix = match runtime_profile {
+        Some(LevelRuntimeProfile::M3g) => exact_m3g_cardinal_placement(placement, time_ms),
+        None | Some(LevelRuntimeProfile::Mascot) => placement.matrix_at(time_ms),
+    };
+    let matrix = placement_matrix * source_matrix;
     let normal_matrix = matrix.inverse().transpose();
     primitive
         .vertices
@@ -2066,6 +2070,69 @@ fn placed_primitive_vertices_for_runtime(
             vertex
         })
         .collect()
+}
+
+/// Makes axis-aligned M3G level placements watertight across separate draws.
+///
+/// The level records express prop rotations in degrees, but a quaternion for
+/// a recovered quarter turn produces matrix residue around `1e-7`. Two meshes
+/// which share an authored edge can therefore reach the rasterizer at, for
+/// example, `-9.000001` and `-9.0`. A single indexed mesh is watertight under
+/// the top-left fill rule; separate placed meshes are not, and expose the
+/// background as a one-pixel terrain seam.
+///
+/// Only a complete cardinal basis is canonicalized. Arbitrary rotations,
+/// animated/general transforms, standalone scenes, and the Mascot coordinate
+/// path retain their exact recovered floating-point matrices.
+fn exact_m3g_cardinal_placement(placement: &NodeTransform, time_ms: f32) -> glam::Mat4 {
+    let matrix = placement.matrix_at(time_ms);
+    if placement.translation_animation.is_some()
+        || placement.orientation_animation.is_some()
+        || placement.general_matrix != glam::Mat4::IDENTITY.to_cols_array()
+    {
+        return matrix;
+    }
+
+    let columns = [
+        matrix.x_axis.truncate(),
+        matrix.y_axis.truncate(),
+        matrix.z_axis.truncate(),
+    ];
+    let mut occupied = [false; 3];
+    let mut exact = [glam::Vec3::ZERO; 3];
+    for (column_index, column) in columns.into_iter().enumerate() {
+        let scale = placement.scale[column_index].abs();
+        if !scale.is_finite() || scale <= f32::EPSILON {
+            return matrix;
+        }
+        let normalized = column / scale;
+        let (axis, component) = normalized
+            .to_array()
+            .into_iter()
+            .enumerate()
+            .max_by(|(_, left), (_, right)| left.abs().total_cmp(&right.abs()))
+            .expect("a three-component axis has a maximum");
+        const CARDINAL_EPSILON: f32 = 1.0e-5;
+        if occupied[axis]
+            || (component.abs() - 1.0).abs() > CARDINAL_EPSILON
+            || normalized
+                .to_array()
+                .into_iter()
+                .enumerate()
+                .any(|(other, value)| other != axis && value.abs() > CARDINAL_EPSILON)
+        {
+            return matrix;
+        }
+        occupied[axis] = true;
+        exact[column_index][axis] = component.signum() * scale;
+    }
+
+    glam::Mat4::from_cols(
+        exact[0].extend(0.0),
+        exact[1].extend(0.0),
+        exact[2].extend(0.0),
+        matrix.w_axis,
+    )
 }
 
 /// Flattens multiple independently transformed scenes into one renderer-neutral
@@ -2132,14 +2199,14 @@ pub fn assemble_static_scene_instances(
                 continue;
             }
             let vertices = match instance.runtime_profile {
-                Some(LevelRuntimeProfile::Mascot) => placed_level_primitive_vertices_at(
+                Some(runtime_profile) => placed_level_primitive_vertices_at(
                     instance.scene,
                     primitive,
                     instance.transform,
                     instance.time_ms,
-                    LevelRuntimeProfile::Mascot,
+                    runtime_profile,
                 ),
-                None | Some(LevelRuntimeProfile::M3g) => placed_primitive_vertices_at(
+                None => placed_primitive_vertices_at(
                     instance.scene,
                     primitive,
                     instance.transform,
@@ -4267,6 +4334,32 @@ mod tests {
                 .unwrap()
                 .scale,
             [1.0; 3]
+        );
+    }
+
+    #[test]
+    fn m3g_cardinal_level_placements_keep_shared_edges_watertight() {
+        let turned = NodeTransform {
+            translation: [-7.2, 0.0, -4.0],
+            orientation: glam::Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2).to_array(),
+            ..NodeTransform::default()
+        };
+        let neighbour = NodeTransform {
+            translation: [-7.2, 0.0, -11.0],
+            ..NodeTransform::default()
+        };
+        let turned_corner = glam::Vec3::new(-5.0, 0.2, 2.0);
+        let neighbour_corner = glam::Vec3::new(-2.0, 0.2, 2.0);
+
+        assert_ne!(
+            turned.static_matrix().transform_point3(turned_corner),
+            neighbour.static_matrix().transform_point3(neighbour_corner),
+            "the quaternion residue must make this regression test non-vacuous"
+        );
+        assert_eq!(
+            exact_m3g_cardinal_placement(&turned, 0.0).transform_point3(turned_corner),
+            exact_m3g_cardinal_placement(&neighbour, 0.0).transform_point3(neighbour_corner),
+            "the separately placed plots must submit the same shared endpoint"
         );
     }
 
