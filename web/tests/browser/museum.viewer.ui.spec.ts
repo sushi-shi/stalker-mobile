@@ -137,11 +137,18 @@ test("oversized CSS canvas is aspect-clamped to the adapter limit", async ({ pag
       height: "6000px",
       zIndex: "20",
     });
+    // Flush the style write before the synthetic window resize. Otherwise the
+    // WASM listener can read the previous 2300px layout while the assertions
+    // immediately below observe the new 10000px CSS box.
+    void (element as HTMLElement).clientWidth;
     window.dispatchEvent(new Event("resize"));
   });
   await expect.poll(() => canvas.evaluate((element) => {
     const target = element as HTMLCanvasElement;
-    return target.clientWidth === 10_000 && target.width < target.clientWidth;
+    return target.clientWidth === 10_000
+      && target.clientHeight === 6_000
+      && target.width < target.clientWidth
+      && Math.abs(target.width / target.height - target.clientWidth / target.clientHeight) < 0.005;
   })).toBe(true);
   const [width, height, clientWidth, clientHeight] = await canvas.evaluate((element) => {
     const target = element as HTMLCanvasElement;

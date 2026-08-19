@@ -78,6 +78,8 @@ test("the fullscreen setting requests fullscreen on the game frame", async ({
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Enter");
   await expect.poll(() => game(page, (game) => game.chrome_screen())).toBe("settings");
+  // Aim assist is the first value row; fullscreen follows it.
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   expect(

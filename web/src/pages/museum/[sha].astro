@@ -1306,12 +1306,6 @@ if (!hasRenderableExhibit) {
           });
           factionSelector.value = characterArchetype.faction;
           weaponSelector.value = String(characterArchetype.weapon_user_id);
-          const tier = document.querySelector("[data-character-tier]");
-          if (tier) {
-            tier.textContent = characterSet.tier === "four-faction"
-              ? `four-faction tier · ${characterSet.archetypes.map((option) => option.texture_name).filter((name, index, all) => all.indexOf(name) === index).join(", ")}`
-              : `single-skin tier · every enemy wears ${characterSet.archetypes[0].texture_name}`;
-          }
         };
         if (characterSet && !characterWeaponOnly) {
           const requestedArchetype = parameters.get("archetype");
