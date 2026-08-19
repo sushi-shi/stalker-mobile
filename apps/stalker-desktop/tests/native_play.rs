@@ -728,6 +728,10 @@ fn native_play_loot_pickup_opens_and_closes_the_recovered_transfer_screen() {
         .clone()
         .expect("the pickup opened the recovered transfer screen");
     assert_eq!(shop.counterparty_items, vec![101]);
+    assert!(
+        !shop.player_panel_active,
+        "the unified exchange sequence opens on the counterparty item"
+    );
     assert_eq!(
         harness.play.screen_name(),
         "exchange",
@@ -771,26 +775,25 @@ fn native_play_loot_pickup_opens_and_closes_the_recovered_transfer_screen() {
     );
     assert!(harness.gameplay().shop.is_some(), "and it stays open");
 
-    // The recovered confirm takes the item. The counterparty panel has to be
-    // focused first: both screens open on the player's own strip.
+    // One Down crosses the end of the one-item counterparty sequence onto the
+    // player's first item.
     harness.chrome_input(ChromeInput::Down);
     assert!(
-        !harness
+        harness
             .gameplay()
             .shop
             .as_ref()
             .expect("still open")
             .player_panel_active,
-        "up/down switch the active panel"
+        "down crosses from counterparty stock into player inventory"
     );
-    // The switch is visible: the description panel now reads the pickup's
-    // record instead of the player's own selection, and the amber outline
-    // moves to the other strip.
-    let counterparty = harness.capture();
-    save_png("native-play-transfer-counterparty.png", &counterparty);
+    // The crossing is visible: the description panel changes and the amber
+    // outline moves to the other strip.
+    let player = harness.capture();
+    save_png("native-play-transfer-player.png", &player);
     assert_ne!(
-        transfer, counterparty,
-        "focusing the counterparty strip redraws the screen"
+        transfer, player,
+        "focusing the player strip redraws the screen"
     );
     // The outline is `drawSelectionOutline`'s amber (15637809 = 0xee9d31) and
     // it sits on whichever strip has focus. The strips are the recovered
@@ -816,12 +819,22 @@ fn native_play_loot_pickup_opens_and_closes_the_recovered_transfer_screen() {
     let player_rows = strip_rows(14, 2);
     let counterparty_rows = strip_rows(0, 0);
     assert!(
-        amber_in(&transfer, player_rows) > 0,
+        amber_in(&player, player_rows) > 0,
         "the player strip is outlined while it has focus"
     );
     assert!(
-        amber_in(&counterparty, counterparty_rows) > 0,
-        "the outline moved to the counterparty strip"
+        amber_in(&transfer, counterparty_rows) > 0,
+        "the counterparty strip is outlined when the screen opens"
+    );
+    harness.chrome_input(ChromeInput::Up);
+    assert!(
+        !harness
+            .gameplay()
+            .shop
+            .as_ref()
+            .expect("still open")
+            .player_panel_active,
+        "up crosses back to the counterparty item"
     );
     harness.chrome_input(ChromeInput::Fire);
     harness.step(Vec::new());
@@ -863,7 +876,7 @@ fn native_play_loot_pickup_opens_and_closes_the_recovered_transfer_screen() {
 /// The pause menu's Inventory and Character rows, driven for real.
 ///
 /// Both screens are recovered `InventoryController` children: after the
-/// modern Save Game row, Inventory opens `EquipmentScreen`
+/// modern Save Game and Settings rows, Inventory opens `EquipmentScreen`
 /// (context 3) and Character opens `CharacterScreen` (context 5). This
 /// opens each through the recovered key model and performs one real
 /// state-changing flow on each -- equipping an item and spending an upgrade
@@ -892,11 +905,11 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
         "the pistol, then the two grants, in recovered slot order"
     );
 
-    // Pause, then walk through Main menu and Save Game to Inventory. Load Game
-    // is absent because this harness has no host save slot.
+    // Pause, then walk through Main menu, Save Game, and Settings to
+    // Inventory. Load Game is absent because this harness has no host slot.
     harness.chrome_input(ChromeInput::SoftLeft);
     assert_eq!(harness.play.screen_name(), "list");
-    for _ in 0..3 {
+    for _ in 0..4 {
         harness.chrome_input(ChromeInput::Down);
     }
     harness.chrome_input(ChromeInput::Fire);

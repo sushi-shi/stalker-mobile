@@ -28,7 +28,7 @@ use stalker_gpu::{
     CameraView, DepthTexture, LevelSceneRenderer, RenderScope, RgbaImage, SceneFrameParams,
 };
 use stalker_present::{
-    fly_pointer_direction, Camera, CameraMode, FLY_KEYBOARD_RADII_PER_SECOND,
+    fly_pointer_direction, fly_speed_scale, Camera, CameraMode, FLY_KEYBOARD_RADII_PER_SECOND,
     FLY_POINTER_CLICK_RADII, FLY_POINTER_RADII_PER_SECOND,
 };
 use stalker_scene::Bounds;
@@ -628,17 +628,16 @@ impl GpuHost {
             } else {
                 1.0
             };
+            let speed_scale =
+                fly_speed_scale(Some(self.renderer.scene().up_axis), self.camera.radius);
             self.camera.position += movement.normalize_or_zero()
-                * self.camera.radius
+                * speed_scale
                 * FLY_KEYBOARD_RADII_PER_SECOND
                 * boost
                 * delta;
             let pointer_direction = fly_pointer_direction(self.fly_pointer_buttons);
-            self.camera.position += forward
-                * self.camera.radius
-                * FLY_POINTER_RADII_PER_SECOND
-                * pointer_direction
-                * delta;
+            self.camera.position +=
+                forward * speed_scale * FLY_POINTER_RADII_PER_SECOND * pointer_direction * delta;
         }
         self.sync_camera();
     }
@@ -839,7 +838,11 @@ impl ApplicationHandler for HostApp {
                                 _ => 0.0,
                             };
                             let forward = gpu.camera.forward();
-                            let distance = gpu.camera.radius * FLY_POINTER_CLICK_RADII * direction;
+                            let distance = fly_speed_scale(
+                                Some(gpu.renderer.scene().up_axis),
+                                gpu.camera.radius,
+                            ) * FLY_POINTER_CLICK_RADII
+                                * direction;
                             gpu.camera.position += forward * distance;
                             gpu.camera.target = gpu.camera.position + forward * gpu.camera.distance;
                         }

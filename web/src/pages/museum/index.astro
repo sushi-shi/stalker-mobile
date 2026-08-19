@@ -1,76 +1,100 @@
 ---
 import Layout from "../../layouts/Layout.astro";
 import ResourceCard from "../../components/ResourceCard.astro";
-import { isExhibit, kindLabel, loadCatalog, modelFamilies } from "../../lib/catalog";
-import type { ResourceRecord } from "../../lib/types";
+import { isExhibit, kindLabel, loadCatalog, resourceArchives, resourceVersionKey } from "../../lib/catalog";
+import type { DerivedAsset, ResourceRecord } from "../../lib/types";
+
+interface ExhibitEntry {
+  resource: ResourceRecord;
+  variants: ResourceRecord[];
+  derivative?: DerivedAsset;
+  node?: { userId: number | string; label: string; eyebrow?: string };
+}
 
 const catalog = loadCatalog();
 const exhibits = catalog.resources.filter(isExhibit);
+const BASELINE_BUILD = "nokia-n70.jar";
 const resourcesByKind = new Map<string, ResourceRecord[]>();
 for (const exhibit of exhibits) {
   resourcesByKind.set(exhibit.kind, [...(resourcesByKind.get(exhibit.kind) ?? []), exhibit]);
 }
-// Every Mascot model name survives as two payloads with the same geometry
-// addressed against a different texture atlas, so an ungrouped listing showed
-// all 82 of them twice. Models are listed once per name, opening on the
-// largest-atlas payload; the other payload keeps its own page and is reached
-// through the model page's atlas switcher or through a build lens.
-const exhibitGroups = [...resourcesByKind].map(([kind, resources]) => ({
-  kind,
-  label: kind === "custom/level" ? "Built maps" : kindLabel(kind),
-  entries: kind.startsWith("model/")
-    ? modelFamilies(resources).map((family) => ({ resource: family.preferred, variants: family.variants }))
-    : resources.map((resource) => ({ resource, variants: [resource] })),
-}));
-// A build that ships no model payload is not a museum with empty shelves; it is
-// a different edition of the game, drawn entirely from sprites. Say so, from
-// what the payload contains rather than from any claim about the handset.
-const MODEL_KINDS = new Set(["model/m3g", "model/mascot-mbac", "custom/z1"]);
-const buildsByLineage = new Map<string, string[]>();
-for (const build of catalog.builds) {
-  buildsByLineage.set(build.lineage, [...(buildsByLineage.get(build.lineage) ?? []), build.archive]);
-}
-const buildProfiles = Object.fromEntries(catalog.builds.map((build) => {
-  const owned = catalog.resources.filter((resource) =>
-    resource.occurrences.some((occurrence) => occurrence.archive === build.archive));
-  const count = (predicate: (kind: string) => boolean) =>
-    owned.filter((resource) => predicate(resource.kind)).length;
-  const lineageArchives = new Set(buildsByLineage.get(build.lineage) ?? []);
-  const lineageModels = catalog.resources.some((resource) =>
-    MODEL_KINDS.has(resource.kind)
-    && resource.occurrences.some((occurrence) => lineageArchives.has(occurrence.archive)));
-  return [build.archive, {
-    lineage: build.lineage,
-    lineage_builds: lineageArchives.size,
-    lineage_has_models: lineageModels,
-    models: count((kind) => MODEL_KINDS.has(kind)),
-    levels: count((kind) => kind === "custom/level"),
-    images: count((kind) => kind.startsWith("image/")),
-    audio: count((kind) => kind.startsWith("audio/")),
-    packs: count((kind) => kind === "custom/data" || kind === "custom/g2d"),
-  }];
-}));
+// Most museum items remain byte-distinct payloads: grouping arbitrary files by
+// name would hide localized resources such as the Czech N70 `d` pack. Built
+// maps are different: the M3G and Mascot payloads with one `lN` name are the
+// same semantic room graph expressed for two recovered renderer lineages, and
+// their exhibit already exposes those payloads as versions of one family.
+const resourceGroups = [...resourcesByKind].map(([kind, resources]) => {
+  let entries: ExhibitEntry[];
+  if (kind === "custom/level") {
+    entries = [...Map.groupBy(resources, (resource) => resourceVersionKey(resource)).values()].map((variants) => ({
+      resource: variants.find((variant) => resourceArchives(variant).includes(BASELINE_BUILD)) ?? variants[0],
+      variants,
+    }));
+  } else if (kind === "custom/g2d") {
+    entries = resources.flatMap<ExhibitEntry>((resource) => {
+      const nodes = resource.derivatives.filter((asset) => asset.kind.startsWith("image/"));
+      return nodes.length
+        ? nodes.map((derivative) => ({ resource, variants: [resource], derivative }))
+        : [{ resource, variants: [resource] }];
+    });
+  } else {
+    entries = resources.map((resource) => ({ resource, variants: [resource] }));
+  }
+  return {
+    kind,
+    label: kind === "custom/level" ? "Built maps" : kindLabel(kind),
+    entries,
+  };
+});
+const weaponNodeEntries = exhibits.flatMap<ExhibitEntry>((resource) => {
+  if (resource.kind !== "model/m3g" || resource.character_skin_sets.length === 0) return [];
+  const names = new Map(resource.character_skin_sets.flatMap((set) =>
+    set.archetypes.map((option) => [option.weapon_user_id, option.weapon_name] as const)));
+  return resource.model_nodes
+    .filter((node) => node.kind === "mesh" && node.role === "enemy weapon")
+    .map((node) => ({
+      resource,
+      variants: [resource],
+      derivative: resource.derivatives.find((asset) => asset.url.endsWith(`/snapshot-weapon-${node.user_id}.png`)),
+      node: { userId: node.user_id, label: names.get(node.user_id) ?? `Weapon node ${node.user_id}` },
+    }));
+});
+const m3gEffectLabels = new Map<string, readonly [string, string]>([
+  ["sfire1.png", ["Fire1", "M3G effect · animated crossed sprites"]],
+  ["sglare1.png", ["LampGlare1", "M3G effect · static crossed sprites"]],
+  ["sredglare1.png", ["RedGlare", "M3G effect · static crossed sprites"]],
+] as const);
+const m3gEffectEntries = [...Map.groupBy(
+  exhibits.filter((resource) => resource.kind === "image/png" && resource.occurrences.some((occurrence) =>
+    m3gEffectLabels.has(occurrence.path.split("/").at(-1)?.toLocaleLowerCase("en") ?? ""))),
+  (resource) => resourceVersionKey(resource),
+).values()].map<ExhibitEntry>((variants) => {
+  const resource = variants.find((variant) => resourceArchives(variant).includes(BASELINE_BUILD)) ?? variants[0];
+  const basename = resource.occurrences[0].path.split("/").at(-1)?.toLocaleLowerCase("en") ?? "";
+  const [label, eyebrow] = m3gEffectLabels.get(basename)!;
+  return { resource, variants, node: { userId: "effect", label, eyebrow } };
+});
+const exhibitGroups = [
+  ...resourceGroups,
+  ...(weaponNodeEntries.length || m3gEffectEntries.length
+    ? [{ kind: "model/m3g-node", label: "m3g nodes", entries: [...weaponNodeEntries, ...m3gEffectEntries] }]
+    : []),
+];
 // The museum opens on the quality baseline rather than on the union of all 46
 // builds: the corpus-wide listing shows one game as 46 overlapping inventories,
 // which is a research view, not an entrance. `?build=all` is the explicit way
 // back to the complete dump.
-const BASELINE_BUILD = "nokia-n70_ru.jar";
 const defaultBuild = catalog.builds.some((build) => build.archive === BASELINE_BUILD) ? BASELINE_BUILD : "";
 ---
 <Layout title="Museum · S.T.A.L.K.E.R. Mobile Archive" museum>
   <div class="page museum-index">
     <header class="page-heading">
-      <div><div class="eyebrow">interactive exhibits</div><h1>Museum</h1></div>
-      <div>
-        <p>Choose an artifact, then move through related resources with the exhibit controls.</p>
-      </div>
+      <div><h1>Museum</h1></div>
     </header>
-    <p class="museum-build-lede" data-museum-build-lede hidden></p>
     <label class="museum-index-build-control">
-      museum build
+      build
       <select
         data-museum-index-build
-        data-build-profiles={JSON.stringify(buildProfiles)}
         data-default-build={defaultBuild}
         aria-label="Museum game build"
       >
@@ -95,7 +119,7 @@ const defaultBuild = catalog.builds.some((build) => build.archive === BASELINE_B
         id={group.kind === "custom/level" ? "built-maps" : `type-${group.kind.replace(/[^a-z0-9]+/g, "-")}`}
       >
         <h2>{group.label} <small>{group.kind} · <span data-museum-kind-count>{group.entries.length}</span></small></h2>
-        <div class="resource-grid">{group.entries.map((entry) => <ResourceCard resource={entry.resource} variants={entry.variants} />)}</div>
+        <div class="resource-grid">{group.entries.map((entry) => <ResourceCard resource={entry.resource} variants={entry.variants} derivative={entry.derivative} node={entry.node} />)}</div>
       </section>
     ))}
   </div>
@@ -103,8 +127,6 @@ const defaultBuild = catalog.builds.some((build) => build.archive === BASELINE_B
 
 <script is:inline>
   const selector = document.querySelector("[data-museum-index-build]");
-  const lede = document.querySelector("[data-museum-build-lede]");
-  const buildProfiles = JSON.parse(selector.dataset.buildProfiles || "{}");
   const cards = [...document.querySelectorAll("[data-resource-card]")];
   const groups = [...document.querySelectorAll("[data-museum-resource-group]")];
   const kindLinks = new Map(
@@ -132,13 +154,13 @@ const defaultBuild = catalog.builds.some((build) => build.archive === BASELINE_B
     cards.forEach((card) => {
       const visible = !archive || (card.dataset.builds || "").split("\n").includes(archive);
       card.hidden = !visible;
-      // A grouped model card links to its largest-atlas payload. Under a build
-      // lens it must lead to the payload that build actually ships instead.
-      const targets = card.dataset.buildTargets ? JSON.parse(card.dataset.buildTargets) : null;
-      const target = archive && targets ? targets[archive] : null;
+      const targets = JSON.parse(card.dataset.resourceTargets || "{}");
+      const target = targets[archive] || card.dataset.resourceSha;
       card.querySelectorAll('a[href*="/museum/"]').forEach((link) => {
         const url = new URL(link.href);
-        if (target) url.pathname = url.pathname.replace(/[0-9a-f]{64}/, target);
+        if (target) {
+          url.pathname = url.pathname.replace(/\/museum\/[0-9a-f]{64}\/$/, `/museum/${target}/`);
+        }
         if (archive) url.searchParams.set("build", archive);
         else url.searchParams.delete("build");
         link.href = url.href;
@@ -147,8 +169,8 @@ const defaultBuild = catalog.builds.some((build) => build.archive === BASELINE_B
     // A tally has to name what the lens is showing, not what the whole corpus
     // holds: with a build selected, `audio/midi` reading 21 while four cards
     // are on screen is simply wrong. The visible-card count is the same number
-    // the grid renders, including the model grouping, so the heading, the type
-    // index, and the grid can never disagree.
+    // the grid renders, so the heading, the type index, and the grid can never
+    // disagree.
     groups.forEach((group) => {
       const visible = group.querySelectorAll("[data-resource-card]:not([hidden])").length;
       group.hidden = visible === 0;
@@ -164,25 +186,6 @@ const defaultBuild = catalog.builds.some((build) => build.archive === BASELINE_B
         slot.textContent = String(visible);
       });
     });
-    if (lede) {
-      const profile = archive ? buildProfiles[archive] : null;
-      if (!profile) {
-        lede.hidden = true;
-      } else {
-        const plural = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
-        const parts = [
-          profile.models ? plural(profile.models, "model") : null,
-          profile.levels ? plural(profile.levels, "built map") : null,
-          plural(profile.images, "image"),
-          profile.audio ? plural(profile.audio, "audio file") : null,
-          profile.packs ? plural(profile.packs, "data pack") : null,
-        ].filter(Boolean);
-        lede.textContent = profile.models === 0 && !profile.lineage_has_models
-          ? `${archive} belongs to the ${profile.lineage} lineage: none of its ${plural(profile.lineage_builds, "build")} carries a 3D payload of any kind. This is the 2D sprite edition, and what you see here — ${parts.join(", ")} — is the whole game.`
-          : `${archive} · ${profile.lineage} lineage · ${parts.join(", ")}.`;
-        lede.hidden = false;
-      }
-    }
     if (replaceHistory) {
       const url = new URL(window.location.href);
       // A missing parameter means the default build, so the corpus-wide lens

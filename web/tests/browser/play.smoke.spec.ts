@@ -39,6 +39,7 @@ type Game = {
   give_item(rawItemId: number): void;
   resident_level(): string;
   pending_level_reload(): string;
+  render_bundle_json(): string;
 };
 
 const game = <T>(page: Page, read: (game: Game) => T): Promise<T> =>
@@ -59,7 +60,7 @@ async function openPlay(page: Page) {
   return canvas;
 }
 
-test("fullscreen launch requests fullscreen on the game frame", async ({
+test("the fullscreen setting requests fullscreen on the game frame", async ({
   page,
   browserErrors: _browserErrors,
 }) => {
@@ -69,17 +70,22 @@ test("fullscreen launch requests fullscreen on the game frame", async ({
       return Promise.resolve();
     };
   });
-  await page.goto("/play/?test=1", { waitUntil: "networkidle" });
-  await page.locator("[data-play-fullscreen]").click();
-  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", {
-    timeout: 60_000,
-  });
+  await openPlay(page);
+  if ((await game(page, (game) => game.chrome_screen())) === "sound_confirm") {
+    await page.keyboard.press("KeyE");
+  }
+  await expect.poll(() => game(page, (game) => game.chrome_screen())).toBe("main_menu");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => game(page, (game) => game.chrome_screen())).toBe("settings");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
   expect(
     await page.evaluate(
       () => (window as unknown as Record<string, string>).__stalkerFullscreenTarget,
     ),
   ).toBe("play-frame");
-  await expect(page.locator("[data-play-status]")).toHaveText("Playing.");
+  await expect(page.locator("[data-play-status]")).toBeHidden();
 });
 
 test("the game starts from bundled content, with no upload and no location list", async ({
@@ -95,6 +101,7 @@ test("the game starts from bundled content, with no upload and no location list"
   await expect(page.locator("[data-play-jar]")).toHaveCount(0);
   await expect(page.locator("[data-play-level]")).toHaveCount(0);
   await expect(page.locator("select")).toHaveCount(0);
+  await expect(page.locator(".site-footer")).toHaveCount(0);
 
   // The positive half: the content is served by this site and the game runs.
   const manifest = await page.evaluate(async () => {
@@ -123,6 +130,38 @@ test("the game starts from bundled content, with no upload and no location list"
   // The recovered boot lands on a real chrome screen rather than a blank one.
   const screen = await game(page, (handle) => handle.chrome_screen());
   expect(["sound_confirm", "main_menu"]).toContain(screen);
+});
+
+test("the packaged game draws the Sony character artwork on the M3G level", async ({
+  page,
+  browserErrors: _browserErrors,
+}) => {
+  const canvas = await openPlay(page);
+  const models = await game(page, (handle) =>
+    JSON.parse(handle.render_bundle_json()).assets
+      .map((asset: { model: string }) => asset.model)
+      .filter((model: string) => model.startsWith("ported/sony-k750/")),
+  );
+  expect(models).toContain("ported/sony-k750/pers_bandit.mbac");
+  expect(models).toContain("ported/sony-k750/weap_AK74.mbac");
+  await page.evaluate(async () => {
+    const game = (window as unknown as Record<string, Game>).__stalkerPlayGame;
+    for (let step = 0; step < 24; step += 1) {
+      if (game.chrome_screen() === "playing") break;
+      if (game.chrome_screen() === "sound_confirm" || game.chrome_screen() === "narrative") {
+        game.chrome_key("F2");
+      } else {
+        game.chrome_key("Enter");
+      }
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    const viewer = (window as typeof window & { __stalkerPlayViewer?: any })
+      .__stalkerPlayViewer;
+    viewer.set_animation_playing(false);
+    viewer.set_animation_time_ms(0);
+  });
+  await expect.poll(() => game(page, (handle) => handle.chrome_screen())).toBe("playing");
+  await expect(canvas).toHaveScreenshot("play-l0-sony-characters.png");
 });
 
 test("the recovered new-game flow starts the campaign in l0s0", async ({
@@ -323,8 +362,10 @@ test("the language row reaches every language the tree ships", async ({
 // content by the native `level_arrival` gate. Two levels, two counts: this is
 // what makes "which level is on the canvas" an observation rather than an
 // assumption.
-const L0S0_PRIMITIVES = 59;
-const L1S0_PRIMITIVES = 82;
+// Each M3G section includes one resident blood-marker primitive, hidden until
+// a hit. The viewer reports resident slots rather than only visible draws.
+const L0S0_PRIMITIVES = 16;
+const L1S0_PRIMITIVES = 28;
 
 test("travelling to l1 puts l1s0 on the canvas, not l0s0", async ({
   page,

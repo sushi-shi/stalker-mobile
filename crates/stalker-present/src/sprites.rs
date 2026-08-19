@@ -132,16 +132,37 @@ pub fn composite_width(pack: &ChromePack, composite_id: i32) -> i32 {
 /// `ResourceManager.compositeHeight`. The original has no fallback here; a
 /// missing record measures zero instead of throwing.
 pub fn composite_height(pack: &ChromePack, composite_id: i32) -> i32 {
-    composite_first_sprite(pack, composite_id)
-        .map(|sprite| sprite_height(pack, sprite))
+    composite_first_sprite_from_data(&pack.data, composite_id)
+        .and_then(|sprite| pack.data.sprites.height.get(sprite.max(0) as usize))
+        .map(|height| i32::from(*height))
         .unwrap_or(0)
 }
 
 fn composite_first_sprite(pack: &ChromePack, composite_id: i32) -> Option<i32> {
-    let sprites = &pack.data.sprites;
+    composite_first_sprite_from_data(&pack.data, composite_id)
+}
+
+/// The first sprite referenced by a composite, usable by format exhibits that
+/// have the original `d` pack but do not need to decode the complete chrome
+/// asset set.
+pub fn composite_first_sprite_from_data(
+    data: &stalker_formats::data_pack::DataPack,
+    composite_id: i32,
+) -> Option<i32> {
+    let sprites = &data.sprites;
     let start = *sprites.group_offsets.get(composite_id.max(0) as usize)?;
     let reference = *sprites.composition_sprite.get(start.max(0) as usize)?;
     Some(i32::from(reference))
+}
+
+/// `ResourceManager.compositeHeight` from a parsed `d` pack alone.
+pub fn composite_height_from_data(
+    data: &stalker_formats::data_pack::DataPack,
+    composite_id: i32,
+) -> i32 {
+    composite_first_sprite_from_data(data, composite_id)
+        .and_then(|sprite| data.sprites.height.get(sprite.max(0) as usize))
+        .map_or(0, |height| i32::from(*height))
 }
 
 /// `ResourceManager.compositePartBounds`: `[x, y, width, height]` of one part.

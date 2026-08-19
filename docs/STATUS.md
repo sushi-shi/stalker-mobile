@@ -1,8 +1,220 @@
 # Status
 
-Last updated: 2026-08-18
+Last updated: 2026-08-19
 
 ## Completed
+
+- Replaced the packaged M3G game's character artwork with the higher-detail
+  Sony Ericsson K750 Mascot bodies and matching weapons (2026-08-19). The play
+  exporter carries only the four body meshes, three weapon meshes, two action
+  tables, and two indexed atlases needed for that one-off port. Shared Rust
+  converts their Z-up fixed-point geometry into the existing M3G character
+  coordinate and timing contract, so level placement, combat, animation codes,
+  and gameplay state do not change; incomplete/custom content trees retain the
+  original `pers.m3g` fallback. Level manifests keep their recovered raw object
+  byte for provenance, while production branching now goes through the typed
+  `LevelObjectType` vocabulary instead of unexplained integer comparisons.
+
+- Closed two museum fallback/rendering gaps (2026-08-19). Browser-ready PNG
+  resources that deliberately have no redundant derivative now open their
+  published source blob directly, and site export fails if any published
+  exhibit has no rendering branch instead of emitting a "format research in
+  progress" dead end. The CPU prerenderer now also honors a sprite's explicit
+  `camera_aligned` flag. This keeps the two fixed, orthogonal planes of the
+  Fire1, LampGlare1, and RedGlare exhibits crossed instead of flattening both
+  into camera-facing cards; the live GPU and generated previews now apply the
+  same SceneV1 policy. Their cards are static upright PNGs rather than animated
+  top-down turntables, and original PNG resource pages remain simple still
+  images. Image cards with no redundant derivative use the published source
+  blob, including both `textree2.png` variants.
+
+- Staged the browser game's startup around its real Rust chrome (2026-08-19).
+  WASM and the manifest load concurrently; only the complete `ChromePack`
+  inputs (packed UI, standalone HUD images, languages, and reading tables) are
+  prioritized before `PlayBoot` presents an interactive 176x208 menu. All 17
+  levels plus models, textures, sprites, and audio then fetch in the background.
+  The full `ModernGame` adopts the exact menu cursor, open child window,
+  locale, settings, save slot, hidden-code/audio state, and any narrative
+  engine commands, so the handoff neither resets navigation nor loses a skip
+  entered during a slow level request. MIDI synthesis, AMR decode, and the
+  hidden WAV excerpt are lazy instead of running in the initial constructor.
+  A browser regression holds `l0` unavailable, navigates the Rust menu into
+  Settings, then proves that same screen survives the completed handoff.
+
+- Reused one shared Settings widget from both the startup and in-game pause
+  menus (2026-08-19). The pause list now includes Settings and returns to its
+  exact retained list cursor. A localized Fullscreen row sits between Sound
+  and Language, displays the host's current on/off state, and emits one typed
+  host action; browser fullscreen/escape changes and native borderless-window
+  changes synchronize back into that same row. Browser play appends localized
+  Upload Save and Download Save action rows after one empty separator; they
+  carry no value column, Download is disabled without a slot, and both are
+  available from either menu path. The redundant page-level fullscreen and
+  save-transfer buttons are gone. Vibra remains intentionally hidden while
+  its persisted bit and runtime behavior stay intact.
+
+- Matched Mascot character weapons to the equivalent M3G composition
+  (2026-08-19). Ordinary enemy variant 0 now carries the AK74 companion because
+  the M3G factory attaches node 22 to that variant. Special characters instead
+  follow their registry accessory field exactly: 0 remains unarmed, while IDs
+  22, 23, and 24 attach AK74, Groza, and L85 respectively. This removes the old
+  hard-coded registry-index guess without arming characters gameplay leaves
+  unarmed, including the special characters exposed by l0 and l12.
+
+- Made whole-level flight readable and consistent (2026-08-19). Every level
+  now uses one fixed 90-source-unit-per-second keyboard speed (360 with Shift),
+  calibrated between the previous N70 `l0` and `l5` entry speeds; Mascot maps
+  apply their recovered `0.0245` world-to-model factor after that shared speed
+  so Sony Ericsson flight is not about forty times too fast. Mouse flight keeps
+  its slower ratio, while standalone model viewers remain size-scaled.
+  While a whole-level inspection camera is outside every recovered room, each
+  room is rendered under a neutral inspection-only ambient so zero-ambient
+  maps such as `l5` remain visible between boxes. Entering any room immediately
+  restores its exact recovered light slice, and section scope/gameplay never
+  receives the fallback. Prerendered built-map cards use the same outside-only
+  ambient through the level-aware CPU renderer.
+
+- Corrected the mirrored Mascot level basis (2026-08-19). The K300 loader's
+  scenery, oriented-prop, and interactive placement calls pass
+  `(x, -z, y) * ag.var_float_a`; the shared conversion had implemented
+  `(x, z, y)` despite documenting the negative Z. Sony Ericsson placements,
+  enemies, viewpoint positions, viewpoint yaw, default room framing, and
+  built-map cards now occupy the recovered basis and face the same physical
+  side as their Nokia/M3G counterparts. Standalone MBAC presentation remains
+  unchanged.
+
+- Expanded the museum's weapon and glow exhibits (2026-08-19). Every `g2d`
+  container is split into separately addressable museum nodes rather than one
+  undifferentiated resource card. The N70 pack therefore exposes its seven
+  recovered packed images plus four production-rendered weapon sequences as
+  11 cards and selector options. Each page names its four packed first-person
+  weapons and shows each one through a
+  Rust-rendered repeating fire/reload sequence using the production
+  `Hud.drawWeaponAndMuzzleFlash` coordinates, selected build `d` metrics, and
+  `wm.png` flash. Museum frames are held 20% longer for inspection without
+  changing gameplay timing; the switch transition is intentionally omitted.
+  The original `pers.m3g` card keeps its filename, while a separate `m3g nodes`
+  shelf exposes weapon nodes 22–24 as weapon-only pages with no character
+  mesh or animation. Each node derives bounds from the exact frozen frame-zero
+  pose and has a revisioned camera-state identity, so orbiting pivots on the
+  selected weapon instead of its bind pose, animation sweep, or the full
+  character rig. Standalone MBAC weapons and these node exhibits open in a
+  geometry-derived side-on/profile (broadside) view: the camera direction is
+  perpendicular to the principal barrel axis, while normal orbit remains
+  unrestricted. The standalone character and weapon presentation also ignores
+  `pers.m3g` light node 50 as illumination: the recovered game duplicates that
+  node with rendering disabled and reads only its animated transform as a
+  muzzle-flash locator. The presentation replaces it with a neutral 1.5×
+  ambient fill, chosen against the shared weapon material's 149/255 ambient
+  reflectance, while keeping node 50 documented in the archival node
+  inventory. The same shelf
+  makes the M3G-lineage `Fire1`,
+  `LampGlare1`, and `RedGlare` effects directly discoverable.
+  Standalone MBAC weapon exhibits use a dedicated frozen inspection SceneV1
+  and remain static. Sony Ericsson levels separately load the animated SceneV1,
+  preserving each weapon's one-bone MTRA hand-attachment channel alongside the
+  character pose instead of sharing the standalone freeze. The M3G `sfire1.png`,
+  `sglare1.png`, and `sredglare1.png` pages now
+  lead with a normalized crossed-sprite view: two fixed planes intersect at
+  90 degrees and retain the recovered additive mode. Fire1 cycles its recovered
+  five leading crops at 200 ms each; both glare effects remain static. Their
+  native card preview is one upright, offset
+  three-quarter PNG that shows the orthogonal return without a top-down axis
+  or animation; the original source PNG has its own plain-image catalog card
+  instead of being repeated inside the effect exhibit. Fire and
+  lamp glare use their recovered registry semantics. Red glare has no surviving
+  placement, so its static additive crossed-sprite view is explicitly a comparative
+  reconstruction from the recovered sibling glare rather than a usage claim.
+  Standalone model texture sets and all character skin / weapon
+  combinations are decoded and GPU-uploaded before the loading cover is
+  removed, so their selectors swap resident bind groups in place without page
+  navigation, fetching, decoding, or upload. Native M3G exhibits continue to
+  feed their original M3G blobs to the browser parser; SceneV1 derivatives are
+  reserved for Mascot and reconstructed sprite presentations.
+  Special interactive characters preserve the separate Sony Ericsson switch
+  table rather than translating M3G accessory IDs into MBAC weapon names:
+  object 52 in L6 is armed with node 22 by M3G but explicitly loads no weapon
+  companion in the recovered Mascot code, eliminating the spurious AK that
+  previously crossed the Sony Ericsson stalker's hands.
+
+- Simplified the public museum and Play chrome (2026-08-19). Play now reserves
+  its status output for failures instead of announcing ordinary loading,
+  arrival, save/load, fullscreen, and gameplay transitions. The museum no
+  longer carries its index instructional lead or visible per-resource render
+  status badges, and the site-wide preservation disclaimer appears only on the
+  dark-themed home page.
+
+- Made the public museum build lens device-based (2026-08-19). The 46
+  provenance-preserving source archives remain distinct in the research
+  catalog, while the museum combines their localization siblings into 25
+  canonical device archives and collapses byte-identical occurrences. A
+  kind/name family is one index card with byte-distinct payloads reachable as
+  variants. Canonical archive identities now propagate through model texture,
+  character skin, sprite-atlas, placement, and node-usage sets, so choosing a
+  lower-spec Nokia or similar device selects that build's lower-resolution
+  textures instead of silently retaining the N70 atlas. Index deduplication is
+  strictly content-hash based: byte-distinct same-name localization payloads
+  remain separate cards (including both Czech and Russian N70 `d` packs).
+  Built maps are the deliberate semantic exception: the index now has one
+  ordered card for each of `l0` through `l16`, and its one build selector
+  includes both M3G Nokia/Samsung and Mascot Sony Ericsson payloads. Every
+  placement manifest, model, texture, sprite, parsed scene,
+  and GPU range for both lineages is resident before the loading cover is
+  removed. The build selector therefore performs no navigation, request,
+  decode, or upload: it selects a resident build range and converts the same
+  physical camera between the recovered `(x, y, z)` M3G and
+  `(x, -z, y) * 0.0245` Mascot bases. Animation time is synchronized across
+  every resident build, so pause and scrub select the same recovered instant
+  before and after any build/runtime switch. Resident model identity includes
+  the complete per-material texture hash array as well as model and override:
+  identical M3G geometry in a low-end Nokia build can no longer alias the
+  first high-resolution N70 atlas loaded for that geometry.
+
+- Separated standalone Mascot presentation from recovered level placement
+  (2026-08-19). Standalone MBAC exhibits retain their reviewed Z-up inspection
+  orientation, but Mascot level assembly no longer composes that museum-only
+  180-degree presentation turn into every placed object. The separate Z1
+  museum presentation now converts its recovered M3G `(x, y, z)` basis to the
+  equivalent MBAC `(x, -z, y)` Z-up basis and uses the same useful-facing
+  presentation turn; Z1 inside an M3G level remains faithfully Y-up. Z1 has no
+  character-weapon nodes or weapon semantics, and no weapon filtering is
+  applied to it.
+
+- Finished the hidden Letov first-camp replacement as the distinct
+  `autumn_camp` scene (`l1s4`, replacing ordinary `l1s0`) (2026-08-19).
+  Activating `letov` makes native and browser hosts assemble the same shared
+  variant on arrival: Sky2 and its common recovered environment profile
+  (ambient `0xad9cad` at `2.0`, background `0x392e3d`) replace Sky1; all five
+  camp characters form a tighter ring around the recovered fire while leaving
+  its camera sightline clear, use Makhno's seated pose, and carry no weapon
+  components. A sixth,
+  non-interactive seated body shares the player camera's horizontal position,
+  sits directly below it, and is turned 180 degrees to face the fire; its
+  seated legs represent the main character in the 176x208 view. Play reports this
+  scene as `l1s4`. The
+  first-person weapon and weapon readout are absent, the pistol is removed from
+  carried inventory, and the engine blocks both the fallback shooting arm and
+  map access while retaining Fire for dialogue, connections, and the merchant.
+  Pause-menu saving is greyed out and inert for the duration of the hidden-code
+  latch. That merchant offers every artifact type as unlimited free stock, and
+  artifact activation now refuses a fifth equipped item without applying a
+  hidden stat effect. The long
+  one-shot `death_music` channel starts only
+  while this exact scene is resident, ends at its decoded sample boundary,
+  and routes through the ordinary timed death/game-over flow. Returning to the
+  main menu after that terminal sequence consumes the Letov latch, so a new
+  campaign cannot inherit the autumn camp. Scene identity,
+  sound, shop policy, combat policy, and renderer-derived interaction bounds
+  are not persisted as duplicate campaign flags. The four camp aliases and
+  supplied monologues remain presentation-only: Рябинов owns the eight
+  `Мы будем…` lines, Селиванов the eight `Flying home…` lines, and Летов owns
+  the three supplied `Словно…` lines.
+
+- Main-menu save loading now clears the persisted pause flag before entering
+  `Playing`, matching the existing pause-menu Load Game route (2026-08-19).
+  A save created from the pause menu therefore restores with live directional
+  and menu input instead of leaving an input-inert paused session behind the
+  gameplay screen.
 
 - Made exchange browsing one counterparty-to-player sequence and reformatted
   item information (2026-08-18). Trade and transfer screens now open on the
@@ -21,10 +233,12 @@ Last updated: 2026-08-18
   recovered condition branches, including the original self-loop when an item
   or money requirement is unmet, but now exposes whether that resolved target
   can leave the current node. The shared dialogue renderer dims unavailable
-  rows in both their selected and unselected states; it does not re-evaluate
-  inventory, money, or quest flags in presentation code. The original N70
-  rendered these no-op rows like ordinary choices, so the dimming is an
-  intentional usability improvement over verified recovered behavior.
+  rows and the shared selection owner skips them on entry, up/down navigation,
+  and confirmation; a node with no actionable row emits no choice. It does not
+  re-evaluate inventory, money, or quest flags in presentation code. The
+  original N70 rendered and selected these no-op rows like ordinary choices,
+  so dimming and skipping them are intentional usability improvements over
+  verified recovered behavior.
 
 - Made clipped list windows keep their selected row visible (2026-08-18).
   The shared `ListChrome` viewport derives one scroll offset from the selected
@@ -34,12 +248,13 @@ Last updated: 2026-08-18
   the journal list uses the same rule rather than a separate fix.
 
 - Stabilized radio dialogue auto-scrolling across browser refresh rates
-  (2026-08-18). The recovered radio-only path still waits 50 reference paints
-  and advances by the original per-tick pixel step, but those ticks now come
-  from the game's 30 Hz reference clock rather than raw browser paints. A
-  60--144 Hz display therefore no longer shortens the reading pause or races
-  through the transmission; ordinary selectable dialogue behavior is
-  unchanged.
+  (2026-08-18, cadence corrected 2026-08-19). The recovered radio-only path
+  waits 50 actual paints and then advances by `fontHeight >> 3` on every paint;
+  unlike the title crawl, the bytecode defines no wall-clock interval, so its
+  speed depends on the phone's achieved frame rate. Modern hosts normalize it
+  to a conservative 10-paint/s N70 presentation cadence: a five-second hold
+  and the original per-paint pixel step. A 60--144 Hz display therefore no
+  longer shortens the pause or races through the transmission.
 
 - Restored the enemy blood target marker in native and browser play
   (2026-08-18). A successful shot now records the original held
@@ -99,10 +314,10 @@ Last updated: 2026-08-18
   save restoration; otherwise replacing the engine session silently restored
   the old vertical placement box after the browser had assembled the model.
 
-- Made the play route boot immediately, added fullscreen, and stripped the
-  page back to controls (2026-08-18). Visiting `/play/` now loads bundled
-  content and opens the game without a second Play click. `Fullscreen`
-  expands that same loading or running canvas from its browser gesture; the
+- Made the play route boot immediately and added fullscreen (2026-08-18).
+  Visiting `/play/` now loads bundled content and opens the game without a
+  second Play click. Fullscreen expands that same loading or running canvas
+  from the shared Settings row's browser gesture; the
   faithful canvas scales to the largest undistorted 176:208 rectangle. The
   redundant architecture and keyboard paragraphs were removed because
   controls already live in the localized in-game Help screen.
@@ -115,7 +330,7 @@ Last updated: 2026-08-18
   generic host boundary.
 
 - Hid the Vibra option while retaining the vibration implementation
-  (2026-08-18). Settings now exposes only Sound and Language; the shared row
+  (2026-08-18). Settings now exposes Sound, Fullscreen, and Language; the shared row
   table drives both rendering and navigation, so there is no invisible cursor
   stop where Vibra used to be. The recovered vibration bit, persisted record
   shape, damage trigger, audio-director gate, browser `navigator.vibrate`
@@ -141,8 +356,8 @@ Last updated: 2026-08-18
 
 - Unified and localized the Settings metadata, preserved the menu cursor on
   return, and refined Polish lowercase `ł` (2026-08-18). Every language now
-  owns one `[settings]` record containing Sound, dormant Vibra metadata, and
-  Language; one row table drives the visible options, so Language no longer
+  owns one `[settings]` record containing Sound, dormant Vibra metadata,
+  Fullscreen, and Language labels; one row table drives the visible options, so Language no longer
   follows a hard-coded English-only path. Generated faces ship the
   reading table of the finished face rather than reusing their donor's page,
   which lets runtime-authored labels use the same added Cyrillic and accented
@@ -1842,9 +2057,11 @@ Last updated: 2026-08-18
 - Recovered build-aware Mascot resource binding. Environment models use the
   shared `objects` registry; Java call sites bind `pers_*` to `t3` plus
   `anim_pers`, `weap_*` to `t2` plus `anim_weap`, and `flash` to `t3` plus its
-  own action. `Sky3_00` is the only surviving unregistered model and shares the
-  `t3` sky atlas with its siblings. Every one of the 164 model blobs now loads
-  with a texture from an actual containing build.
+  own action. `Sky3_00` is the only surviving unregistered model; a former
+  sibling-based `t3` inference was disproven because its UVs select that
+  atlas's fire/foliage cells, while no Sony Ericsson archive carries
+  `texsky3.png`. Its standalone museum geometry is now intentionally
+  untextured instead of displaying unrelated sprites.
 - Exercised a production WASM build in headless Firefox through the WebGL
   fallback with multiple texture-set selections and validated the emitted WASM.
 - Added `stalker-render`, a deterministic fixed-camera CPU rasterizer mirroring

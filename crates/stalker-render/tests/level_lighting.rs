@@ -121,10 +121,12 @@ fn assemble(archive: &str, level: &str, profile: LevelRuntimeProfile) -> Assembl
                 model: LevelPlacementResource {
                     name: instance.model.clone(),
                     sha256: model_key,
+                    asset_key: None,
                 },
                 texture: LevelPlacementResource {
                     name: instance.texture.clone(),
                     sha256: texture_key,
+                    asset_key: None,
                 },
                 source_user_ids: if profile == LevelRuntimeProfile::M3g && instance.object_type == 3
                 {

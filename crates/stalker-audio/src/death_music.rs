@@ -1,25 +1,26 @@
-//! The optional first-camp music unlocked by the main-menu `letov` code.
+//! The optional first-death music unlocked by the main-menu `letov` code.
 //!
 //! This is deliberately presentation content rather than a recovered N70
 //! track. The repository-owned excerpt is IMA ADPCM so the seven-minute loop
 //! does not add a large uncompressed PCM blob to every native and WASM build;
 //! both hosts decode these exact samples through this small shared decoder.
 
-/// `World.currentLocationId` for the first stalker camp.
-pub const FIRST_CAMP_LOCATION: i32 = 1;
 /// The gain ramp used each time the player enters the camp.
 pub const FADE_IN_SECONDS: u32 = 3;
+/// Exact decoded duration of the 7:40-to-end excerpt, rounded up so the
+/// terminal event cannot precede its final sample.
+pub const DURATION_MILLIS: u64 = 432_459;
 
-const CAMP_WAV: &[u8] = include_bytes!("../assets/camp-1-easter-egg.wav");
+const DEATH_MUSIC_WAV: &[u8] = include_bytes!("../assets/death_music.wav");
 
 /// Decodes the bundled mono IMA ADPCM WAV into normalized samples.
 pub fn samples() -> Result<(Vec<f32>, u32), String> {
-    decode_ima_adpcm_mono_wav(CAMP_WAV)
+    decode_ima_adpcm_mono_wav(DEATH_MUSIC_WAV)
 }
 
 fn decode_ima_adpcm_mono_wav(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
     if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
-        return Err("camp music is not a RIFF/WAVE file".to_owned());
+        return Err("death music is not a RIFF/WAVE file".to_owned());
     }
 
     let mut cursor = 12usize;
@@ -36,14 +37,14 @@ fn decode_ima_adpcm_mono_wav(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
         let start = cursor + 8;
         let end = start
             .checked_add(size)
-            .ok_or_else(|| "camp-music WAV chunk size overflows".to_owned())?;
+            .ok_or_else(|| "death-music WAV chunk size overflows".to_owned())?;
         if end > bytes.len() {
-            return Err("camp-music WAV chunk is truncated".to_owned());
+            return Err("death-music WAV chunk is truncated".to_owned());
         }
         match id {
             b"fmt " => {
                 if size < 20 {
-                    return Err("camp-music WAV fmt chunk is truncated".to_owned());
+                    return Err("death-music WAV fmt chunk is truncated".to_owned());
                 }
                 let u16_at = |offset: usize| {
                     u16::from_le_bytes(
@@ -81,20 +82,20 @@ fn decode_ima_adpcm_mono_wav(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
 
     let Some((encoding, channels, sample_rate, block_align, bits, samples_per_block)) = format
     else {
-        return Err("camp-music WAV has no fmt chunk".to_owned());
+        return Err("death-music WAV has no fmt chunk".to_owned());
     };
     if encoding != 0x11 || channels != 1 || bits != 4 || sample_rate == 0 {
         return Err(format!(
-            "camp-music WAV must be mono IMA ADPCM, got encoding {encoding}, channels {channels}, {bits} bits"
+            "death-music WAV must be mono IMA ADPCM, got encoding {encoding}, channels {channels}, {bits} bits"
         ));
     }
     let block_align = usize::from(block_align);
     let samples_per_block = usize::from(samples_per_block);
     if block_align < 4 || samples_per_block != (block_align - 4) * 2 + 1 {
-        return Err("camp-music WAV has inconsistent IMA block geometry".to_owned());
+        return Err("death-music WAV has inconsistent IMA block geometry".to_owned());
     }
-    let expected = sample_count.ok_or_else(|| "camp-music WAV has no fact chunk".to_owned())?;
-    let data = data.ok_or_else(|| "camp-music WAV has no data chunk".to_owned())?;
+    let expected = sample_count.ok_or_else(|| "death-music WAV has no fact chunk".to_owned())?;
+    let data = data.ok_or_else(|| "death-music WAV has no data chunk".to_owned())?;
 
     let mut decoded = Vec::with_capacity(expected);
     for block in data.chunks(block_align) {
@@ -102,12 +103,12 @@ fn decode_ima_adpcm_mono_wav(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
             break;
         }
         if block.len() < 4 {
-            return Err("camp-music WAV has a partial IMA block header".to_owned());
+            return Err("death-music WAV has a partial IMA block header".to_owned());
         }
         let mut predictor = i32::from(i16::from_le_bytes([block[0], block[1]]));
         let mut step_index = usize::from(block[2]);
         if step_index >= STEP_TABLE.len() {
-            return Err("camp-music WAV has an invalid IMA step index".to_owned());
+            return Err("death-music WAV has an invalid IMA step index".to_owned());
         }
         decoded.push(predictor as f32 / 32_768.0);
         let block_end = (decoded.len() - 1 + samples_per_block).min(expected);
@@ -139,12 +140,12 @@ fn decode_ima_adpcm_mono_wav(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
             }
         }
         if decoded.len() != block_end {
-            return Err("camp-music WAV has a truncated IMA block".to_owned());
+            return Err("death-music WAV has a truncated IMA block".to_owned());
         }
     }
     if decoded.len() != expected {
         return Err(format!(
-            "camp-music WAV declares {expected} samples but decodes {}",
+            "death-music WAV declares {expected} samples but decodes {}",
             decoded.len()
         ));
     }
@@ -167,7 +168,7 @@ mod tests {
 
     #[test]
     fn bundled_excerpt_is_the_requested_tail() {
-        let (samples, sample_rate) = samples().expect("bundled camp music decodes");
+        let (samples, sample_rate) = samples().expect("bundled death music decodes");
         assert_eq!(sample_rate, 22_050);
         assert_eq!(samples.len(), 9_535_720);
         assert!(samples.iter().any(|sample| sample.abs() > 0.01));

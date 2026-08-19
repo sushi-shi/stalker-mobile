@@ -8,6 +8,7 @@ default = true
 [settings]
 sound = "sounds"
 vibration = "vibra"
+fullscreen = "fullscreen"
 language = "language"
 
 [help]
@@ -23,6 +24,8 @@ pause = "pause"
 [saves]
 save_game = "Save Game"
 load_game = "Load Game"
+upload_save = "Upload Save"
+download_save = "Download Save"
 
 [text]
 source = "recovered"

@@ -12,6 +12,7 @@ pack = "d"
 [settings]
 sound = "звуки"
 vibration = "вибра"
+fullscreen = "полный эк."
 language = "язык"
 
 [help]
@@ -27,6 +28,8 @@ pause = "пауза"
 [saves]
 save_game = "сохранить игру"
 load_game = "загрузить игру"
+upload_save = "импорт сохр."
+download_save = "экспорт сохр."
 
 [text]
 source = "recovered"

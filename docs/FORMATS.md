@@ -142,6 +142,19 @@ viewpoint route stays distinct and applies its recovered destination position
 and yaw; section-only links and the generic room dropdown frame section bounds.
 The section/viewpoint pair is retained in the URL for reproducible deep links.
 
+Standalone museum views of `sfire1.png` and `sglare1.png` use the in-game
+crossed-effect construction: two fixed sprite planes intersecting at 90
+degrees. They keep the registry's blending mode; Fire1 retains its recovered
+five-frame, 200 ms crop clock while glare remains static. Their source-PNG
+cards and upright native card snapshots remain still images. The snapshot is
+rendered from the same shared scene at time zero and respects each plane's
+explicit non-billboard policy. `sredglare1.png`
+has no recovered bytecode consumer, object-registry entry, or level placement;
+its museum-only crossed-sprite view borrows the recovered sibling
+glare's additive presentation and makes no usage claim. Likewise, the four
+leading images in `g2d` are presented with the shared Rust HUD weapon-layer
+renderer, while the remaining three retain their recovered reticle identities.
+
 The 34 unique level blobs contain 182 sections, 338 viewpoints, 186 transition
 paths, 1,428 scenery instances, 310 lights, 1,034 oriented props, 128
 interactive records, and 432 enemies. The 17 M3G levels use a 99-definition
@@ -225,6 +238,12 @@ silently forcing the shortest quaternion path.
   when any material flag is `1`. SceneV1 retains those recovered Java semantics
   instead of inventing per-material culling.
 
+The recovered level path keeps that native Y-up basis. Standalone museum
+previews call `from_z1_presentation`, which maps `(x, y, z)` to the equivalent
+Mascot `(x, -z, y)` Z-up basis and applies the same reviewed useful-facing
+turn as an MBAC exhibit. This is a presentation conversion only; it is never
+composed into M3G level placements.
+
 A corpus-domain regression test locks the only observed Z1 values: render flags
 `0`/`1`, blend values `0`/`65` (`ALPHA_ADD`), alpha thresholds `0`/`50`/`100`,
 and three-index strips. Each mesh uses one uniform render flag across all of its
@@ -303,9 +322,13 @@ changing handedness or winding.
 
 Exact model-to-atlas binding comes from each build's `objects` registry. The
 Java-only special paths bind `pers_*` to `t3.bmp`/`anim_pers.mtra`, `weap_*` to
-`t2.bmp`/`anim_weap.mtra`, and `flash.mbac` to `t3.bmp`/`flash.mtra`. The
-unregistered surviving `Sky3_00.mbac` uses the same `t3.bmp` atlas as its sky
-siblings. All six unique indexed atlases decode to top-down RGBA with palette
+`t2.bmp`/`anim_weap.mtra`, and `flash.mbac` to `t3.bmp`/`flash.mtra`.
+`Sky3_00.mbac` is unregistered and has no surviving Mascot texture binding:
+its 196px UV rectangle is x=0..97, y=98..146, which selects the fire/foliage
+slots of `t3.bmp`, and no Sony Ericsson build packages `texsky3.png`. The
+standalone museum scene therefore keeps its geometry but deliberately leaves
+its material untextured rather than presenting those unrelated atlas cells as
+a third sky. All six unique indexed atlases decode to top-down RGBA with palette
 index zero transparent, as requested by the Java `Texture(path, true)` calls;
 materials without the polygon transparency bit deliberately ignore that alpha.
 
@@ -525,9 +548,9 @@ because the Cyrillic letters reuse the Latin-shaped cells.
 
 Runtime-authored chrome text lives in each language's `language.toml`, beside
 the pack provenance rather than in host code. `[settings]` owns the visible
-Sound and Language labels plus the dormant Vibra label retained for possible
-touch controls; `[help]` owns semantic descriptions for the shared PC binding
-rows. Help keys themselves remain one language-independent binding table and
+Sound, Fullscreen, and Language labels plus the dormant Vibra label retained
+for possible touch controls; `[help]` owns semantic descriptions for the shared
+PC binding rows. Help keys themselves remain one language-independent table and
 are drawn with face 0, while descriptions are encoded through the active
 language's page and drawn with face 1. Generated faces include both manifest
 sections in their character set as well as the legacy catalog.

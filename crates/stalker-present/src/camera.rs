@@ -9,7 +9,7 @@
 
 use glam::{Mat4, Vec3};
 use stalker_engine::InspectionCamera;
-use stalker_scene::{Bounds, LevelRuntimeProfile, ScreenAxes, UpAxis};
+use stalker_scene::{Bounds, LevelRuntimeProfile, ScreenAxes, UpAxis, MASCOT_LEVEL_WORLD_TO_MODEL};
 
 /// Held-key fly speed, in multiples of the framed bounds radius per second.
 pub const FLY_KEYBOARD_RADII_PER_SECOND: f32 = 1.5;
@@ -18,6 +18,14 @@ pub const FLY_KEYBOARD_RADII_PER_SECOND: f32 = 1.5;
 pub const FLY_POINTER_RADII_PER_SECOND: f32 = 0.4;
 /// Deterministic step for a click that begins and ends between frames.
 pub const FLY_POINTER_CLICK_RADII: f32 = 0.015;
+
+/// Fixed scale for level flight in source level-coordinate units. With the
+/// keyboard multiplier this is 90 units per second (360 with Shift),
+/// independent of map or room bounds. Mascot scenes apply their recovered
+/// world-to-model factor at the final conversion, so a Sony Ericsson level
+/// does not move forty times faster than the equivalent Nokia map.
+/// Standalone model exhibits retain framing-radius scaling.
+pub const LEVEL_FLY_SPEED_SCALE: f32 = 60.0;
 
 /// Fly-mode pointer look sensitivity, in radians per pixel of pointer motion.
 pub const FLY_LOOK_RADIANS_PER_PIXEL: f32 = 0.003;
@@ -39,45 +47,14 @@ pub fn fly_pointer_direction(buttons: u16) -> f32 {
     f32::from(u8::from(buttons & 1 != 0)) - f32::from(u8::from(buttons & 2 != 0))
 }
 
-/// Smooth locality-based fly-speed radius for multi-room flight.
-///
-/// The historical rule scaled fly speed by the *active* section's bounds
-/// radius, which snapped abruptly when navigation switched rooms and never
-/// updated at all while flying across room or map boundaries in a whole-level
-/// or whole-exhibit view. This replaces it with a blend over every resident
-/// room sphere `(center, radius)`: each room votes for its own radius with the
-/// weight `(r / (d + r))^2`, where `d` is the camera's distance to the room
-/// center. The weight is `1` at a room's center, `1/4` at its boundary, and
-/// falls off with the inverse square of distance beyond it, so
-///
-/// - the result is continuous in `position` -- crossing a room or map
-///   boundary can never snap the speed;
-/// - near a room's center that room's own scale dominates;
-/// - far from everything the blend stays bounded between the smallest and
-///   largest room radius.
-///
-/// Rooms with a non-finite or non-positive radius are skipped; with no usable
-/// rooms the caller's `fallback` (historically the camera's framing radius)
-/// is returned unchanged, so standalone model viewers keep their behavior.
-pub fn locality_fly_radius(rooms: &[(Vec3, f32)], position: Vec3, fallback: f32) -> f32 {
-    let mut weighted = 0.0f32;
-    let mut total = 0.0f32;
-    for (center, radius) in rooms {
-        if !radius.is_finite() || *radius <= 0.0 || !center.is_finite() {
-            continue;
-        }
-        let distance = position.distance(*center);
-        if !distance.is_finite() {
-            continue;
-        }
-        let weight = (radius / (distance + radius)).powi(2);
-        weighted += weight * radius;
-        total += weight;
-    }
-    if total > 0.0 {
-        weighted / total
-    } else {
-        fallback
+/// Scale used by fly locomotion. Levels share one source-coordinate speed,
+/// converted to the selected runtime's SceneV1 basis; only a standalone model
+/// follows its framing radius.
+pub fn fly_speed_scale(level_up_axis: Option<UpAxis>, framing_radius: f32) -> f32 {
+    match level_up_axis {
+        Some(UpAxis::Y) => LEVEL_FLY_SPEED_SCALE,
+        Some(UpAxis::Z) => LEVEL_FLY_SPEED_SCALE * MASCOT_LEVEL_WORLD_TO_MODEL,
+        None => framing_radius.max(0.0001),
     }
 }
 
@@ -94,6 +71,21 @@ pub fn profile_up_axis(profile: LevelRuntimeProfile) -> Vec3 {
     match profile {
         LevelRuntimeProfile::M3g => Vec3::Y,
         LevelRuntimeProfile::Mascot => Vec3::Z,
+    }
+}
+
+fn level_profile_point(point: Vec3, from: LevelRuntimeProfile, to: LevelRuntimeProfile) -> Vec3 {
+    if from == to {
+        return point;
+    }
+    match (from, to) {
+        (LevelRuntimeProfile::M3g, LevelRuntimeProfile::Mascot) => {
+            Vec3::new(point.x, -point.z, point.y) * MASCOT_LEVEL_WORLD_TO_MODEL
+        }
+        (LevelRuntimeProfile::Mascot, LevelRuntimeProfile::M3g) => {
+            Vec3::new(point.x, point.z, -point.y) / MASCOT_LEVEL_WORLD_TO_MODEL
+        }
+        _ => point,
     }
 }
 
@@ -178,6 +170,42 @@ impl Camera {
             + Vec3::X * (horizontal * self.yaw.sin())
             + self.up * (self.distance * self.pitch.sin())
             + horizontal_forward * (horizontal * self.yaw.cos());
+    }
+
+    /// Applies an explicit orbit presentation while preserving the framed
+    /// target and distance. Museum profile views use this for a broadside
+    /// weapon opening; subsequent orbit input remains completely normal.
+    pub fn set_orbit_angles(&mut self, yaw: f32, pitch: f32) {
+        self.yaw = yaw;
+        self.pitch = pitch.clamp(-PITCH_LIMIT_RADIANS, PITCH_LIMIT_RADIANS);
+        if self.mode == CameraMode::Orbit {
+            self.update_orbit_position();
+        }
+    }
+
+    /// Re-expresses one physical level viewpoint in the other recovered
+    /// runtime basis. Both map variants can therefore remain resident while a
+    /// renderer switch preserves what the visitor was looking at.
+    pub fn rebase_level_profile(&mut self, from: LevelRuntimeProfile, to: LevelRuntimeProfile) {
+        if from == to {
+            return;
+        }
+        self.target = level_profile_point(self.target, from, to);
+        self.position = level_profile_point(self.position, from, to);
+        self.yaw = std::f32::consts::PI - self.yaw;
+        let scale = match (from, to) {
+            (LevelRuntimeProfile::M3g, LevelRuntimeProfile::Mascot) => MASCOT_LEVEL_WORLD_TO_MODEL,
+            (LevelRuntimeProfile::Mascot, LevelRuntimeProfile::M3g) => {
+                1.0 / MASCOT_LEVEL_WORLD_TO_MODEL
+            }
+            _ => 1.0,
+        };
+        self.distance *= scale;
+        self.radius *= scale;
+        self.up = profile_up_axis(to);
+        if self.mode == CameraMode::Orbit {
+            self.update_orbit_position();
+        }
     }
 
     /// Rotate the view by a pointer delta measured in pixels, with the single
@@ -388,6 +416,39 @@ mod tests {
         assert!((restored.pitch_degrees - pose.pitch_degrees).abs() < 1e-3);
     }
 
+    #[test]
+    fn cross_runtime_rebase_preserves_the_physical_view() {
+        let mut camera = Camera::new(bounds(), Vec3::Y);
+        camera.mode = CameraMode::Fly;
+        camera.position = Vec3::new(120.0, 18.0, -45.0);
+        camera.target = Vec3::new(100.0, 12.0, -30.0);
+        camera.yaw = 0.4;
+        camera.pitch = -0.2;
+        camera.distance = 32.0;
+        camera.radius = 20.0;
+        let original_position = camera.position;
+        let original_target = camera.target;
+        let original_yaw = camera.yaw;
+        let original_distance = camera.distance;
+        let original_radius = camera.radius;
+
+        camera.rebase_level_profile(LevelRuntimeProfile::M3g, LevelRuntimeProfile::Mascot);
+        assert_eq!(camera.up, Vec3::Z);
+        assert!(
+            (camera.position - Vec3::new(120.0, 45.0, 18.0) * MASCOT_LEVEL_WORLD_TO_MODEL).length()
+                < 1e-5
+        );
+        assert!((camera.yaw - (std::f32::consts::PI - original_yaw)).abs() < 1e-5);
+
+        camera.rebase_level_profile(LevelRuntimeProfile::Mascot, LevelRuntimeProfile::M3g);
+        assert!((camera.position - original_position).length() < 1e-4);
+        assert!((camera.target - original_target).length() < 1e-4);
+        assert!((camera.yaw - original_yaw).abs() < 1e-5);
+        assert!((camera.distance - original_distance).abs() < 1e-4);
+        assert!((camera.radius - original_radius).abs() < 1e-4);
+        assert_eq!(camera.up, Vec3::Y);
+    }
+
     /// The whole-level far plane may only widen the frustum: the active
     /// room's near plane and every not-larger level radius leave the matrix
     /// bit-identical, so section scope and small levels keep their goldens.
@@ -596,50 +657,19 @@ mod tests {
         assert_eq!(fly_pointer_direction(3), 0.0);
     }
 
-    /// The locality fly radius is continuous across room boundaries -- no
-    /// speed snap when flying from one room (or map) into another -- and it
-    /// approaches each room's own scale near that room's center.
     #[test]
-    fn locality_fly_radius_is_smooth_and_locally_dominated() {
-        let rooms = [
-            (Vec3::new(0.0, 0.0, 0.0), 2.0),
-            (Vec3::new(100.0, 0.0, 0.0), 40.0),
-        ];
-        // Near each center, that room's radius dominates the blend.
-        let near_small = locality_fly_radius(&rooms, Vec3::new(0.1, 0.0, 0.0), 1.0);
-        let near_large = locality_fly_radius(&rooms, Vec3::new(99.0, 0.0, 0.0), 1.0);
-        assert!(near_small < 8.0, "small room dominates: {near_small}");
-        assert!(near_large > 30.0, "large room dominates: {near_large}");
-        // Continuity: walking the whole span in small steps never jumps.
-        let mut previous = locality_fly_radius(&rooms, Vec3::ZERO, 1.0);
-        for step in 1..=1_000 {
-            let position = Vec3::new(step as f32 * 0.1, 0.0, 0.0);
-            let current = locality_fly_radius(&rooms, position, 1.0);
-            assert!(
-                (current - previous).abs() < 0.5,
-                "speed snapped at {position:?}: {previous} -> {current}"
-            );
-            assert!((2.0 - 1e-4..=40.0 + 1e-4).contains(&current));
-            previous = current;
-        }
-    }
-
-    /// Without usable rooms the caller's fallback radius (historically the
-    /// camera's framing radius) is preserved, so standalone model viewers and
-    /// degenerate partitions keep their existing fly speed.
-    #[test]
-    fn locality_fly_radius_falls_back_without_usable_rooms() {
-        assert_eq!(locality_fly_radius(&[], Vec3::ZERO, 3.5), 3.5);
-        let degenerate = [
-            (Vec3::ZERO, 0.0),
-            (Vec3::ZERO, -1.0),
-            (Vec3::ZERO, f32::NAN),
-            (Vec3::new(f32::INFINITY, 0.0, 0.0), 1.0),
-        ];
-        assert_eq!(locality_fly_radius(&degenerate, Vec3::ZERO, 3.5), 3.5);
-        // A single valid room among degenerates wins.
-        let mixed = [(Vec3::ZERO, 0.0), (Vec3::ZERO, 7.0)];
-        assert_eq!(locality_fly_radius(&mixed, Vec3::ZERO, 3.5), 7.0);
+    fn level_flight_is_constant_and_standalone_flight_remains_size_scaled() {
+        assert_eq!(fly_speed_scale(Some(UpAxis::Y), 2.0), LEVEL_FLY_SPEED_SCALE);
+        assert_eq!(
+            fly_speed_scale(Some(UpAxis::Y), 40.0),
+            LEVEL_FLY_SPEED_SCALE
+        );
+        assert_eq!(
+            fly_speed_scale(Some(UpAxis::Z), 40.0),
+            LEVEL_FLY_SPEED_SCALE * MASCOT_LEVEL_WORLD_TO_MODEL
+        );
+        assert_eq!(fly_speed_scale(None, 3.5), 3.5);
+        assert_eq!(fly_speed_scale(None, 0.0), 0.0001);
     }
 
     /// A Z-up scene orbits around Z: the fallback horizontal axis switches so

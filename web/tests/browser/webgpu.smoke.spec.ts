@@ -14,6 +14,11 @@ import type { Page } from "@playwright/test";
 const woodReel = "1175ae798b6fe8de2c96bce1e2f348ff20491d9930f6c140bebf0c9dc00be854";
 const woodTable = "26fc4d5e072553ca432a8a98e6edefd715888018e8283f8bbbb965aad65a6007";
 const twoRoomLevel = "b0ad2a3f56dc9c62d8491716822784e10b1f80181473b3b7e3a5100915fdf7b3";
+const armedMascotLevel = "2ef57b40bfa289caec008cab55825721b4329ef8a6bcab06400191c956f19da3";
+const mascotAk = "2b38edf03ab9838b0c7b812275074f9cd6ee6aba51d365f290bcd7a8a3e2324c";
+const m3gFire = "b3c93cbef9893bbb00b9f4279f0b854ff75c4f0f6db8e3441517d070a8853cd9";
+const m3gGlare = "bd45fa7a0afe8126dc4a15fc062588c97397a29a0d4c8b0e138537e5343f4d99";
+const m3gRedGlare = "f06302cdca0232f8e7a9ab5d6b5c23f5cb1281d480eacda8ebecae2bbfe24896";
 
 // Real-readback capture analysis shared by the scope tests: the most frequent
 // color is treated as the background, everything else as foreground.
@@ -72,6 +77,76 @@ test("WebGPU renders the opaque WoodTable depth canary", async ({ page, browserE
   await canvas.screenshot({ path: testInfo.outputPath("wood-table-webgpu.png") });
 });
 
+test("WebGPU keeps standalone MBAC weapons static", async ({ page, browserErrors: _browserErrors }) => {
+  const { host } = await openViewer(page, mascotAk, "set-0", "webgpu");
+  expect(await page.evaluate(() =>
+    (window as unknown as Record<string, any>).__stalkerMuseumViewer.animation_duration_ms())).toBe(0);
+  await expect(host.locator("[data-animation-controls]")).toBeHidden();
+  const framing = await page.evaluate(async (sha) => {
+    const response = await fetch(`/generated/derived/${sha}/scene-v1.json`);
+    const scene = await response.json();
+    const viewer = (window as unknown as Record<string, any>).__stalkerMuseumViewer;
+    return {
+      boundsCenter: scene.bounds.center as number[],
+      cameraTarget: JSON.parse(viewer.camera_state_json()).target as number[],
+      cameraPitch: JSON.parse(viewer.camera_state_json()).pitch as number,
+    };
+  }, mascotAk);
+  expect(framing.cameraTarget).toHaveLength(3);
+  for (let axis = 0; axis < 3; axis += 1) {
+    expect(framing.cameraTarget[axis]).toBeCloseTo(framing.boundsCenter[axis], 5);
+  }
+  expect(framing.cameraPitch).toBeCloseTo(0, 5);
+  const capture = await captureViewer(page, "__stalkerMuseumViewer", 160, 200);
+  expect(capture.foregroundPixels).toBeGreaterThan(0);
+});
+
+test("WebGPU renders the M3G fire and glare effects", async ({ page, browserErrors: _browserErrors }) => {
+  for (const [sha, duration] of [[m3gFire, 1_000], [m3gGlare, 0], [m3gRedGlare, 0]] as const) {
+    await openViewer(page, sha, "set-0", "webgpu");
+    expect(await page.evaluate(() =>
+      (window as unknown as Record<string, any>).__stalkerMuseumViewer.animation_duration_ms()))
+      .toBe(duration);
+    const presentation = await page.evaluate(async (resourceSha) => {
+      const scene = await (await fetch(`/generated/derived/${resourceSha}/scene-v1.json`)).json();
+      return {
+        primitiveCount: scene.primitives.length,
+        fixedPlanes: scene.primitives.every((primitive: any) =>
+          primitive.sprite && primitive.sprite.camera_aligned === false),
+      };
+    }, sha);
+    expect(presentation).toEqual({ primitiveCount: 2, fixedPlanes: true });
+    const capture = await captureViewer(page, "__stalkerMuseumViewer", 160, 200);
+    expect(capture.foregroundPixels).toBeGreaterThan(0);
+  }
+});
+
+test("WebGPU keeps Sony Ericsson Mascot weapons attached in a level", async ({ page, browserErrors: _browserErrors }) => {
+  const { canvas } = await openLevel(
+    page,
+    armedMascotLevel,
+    "objects=mascot:set-0&scope=section&section=0&viewpoint=0&test=1",
+  );
+  await page.evaluate(() => {
+    const viewer = (window as unknown as Record<string, any>).__stalkerLevelViewer;
+    viewer.set_animation_playing(false);
+    viewer.set_animation_time_ms(0);
+    const camera = JSON.parse(viewer.camera_state_json());
+    camera.mode = "fly";
+    camera.position = [-0.15, -0.0196, 0.025];
+    camera.yaw = -Math.PI / 2;
+    camera.pitch = 0.1;
+    viewer.set_camera_state_json(JSON.stringify(camera));
+    document.querySelectorAll<HTMLElement>(".viewer-toolbar,.fly-hint").forEach((node) => {
+      node.style.visibility = "hidden";
+    });
+  });
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  }));
+  await expect(canvas).toHaveScreenshot("mascot-level-armed-enemies.png");
+});
+
 // The shared character model, whose payload every M3G build carries.
 const characterModel = "642315ad490375c0db7cce99069e75b66cc2b016185296eed14f15cac3940c06";
 
@@ -95,6 +170,57 @@ const openCharacter = async (page: Page, build: string) => {
   await page.goto(`/museum/${characterModel}/?${query}`, { waitUntil: "networkidle" });
   return settleCharacter(page);
 };
+
+test("WebGPU opens pers.m3g weapon nodes without a character", async ({ page, browserErrors: _browserErrors }) => {
+  await page.goto("/museum/", { waitUntil: "networkidle" });
+  await page.evaluate((resource) => {
+    const staleState = JSON.stringify({
+      mode: "orbit",
+      target: [999, 999, 999],
+      position: [999, 999, 1001],
+      yaw: 0,
+      pitch: 0,
+      distance: 2,
+    });
+    sessionStorage.setItem(`stalker-museum-camera:${resource}`, staleState);
+    sessionStorage.setItem(`stalker-museum-camera:${resource}:node-22`, staleState);
+  }, characterModel);
+  await page.goto(`/museum/${characterModel}/?build=nokia-n70.jar&node=22&test=1`, {
+    waitUntil: "networkidle",
+  });
+  const host = await settleCharacter(page);
+  await expect(host.locator("[data-character-control]:visible")).toHaveCount(0);
+  await expect(host.locator("[data-node-control]")).toBeVisible();
+  await expect(host.locator("[data-animation-controls]")).toBeHidden();
+  await expect(page.locator("[data-m3g-animation]:visible")).toHaveCount(0);
+  await expect(host.locator("[data-model-node]")).toHaveValue("22");
+  const state = await page.evaluate(() => {
+    const viewer = (window as unknown as Record<string, any>).__stalkerMuseumViewer;
+    const camera = JSON.parse(viewer.camera_state_json());
+    return {
+      archetype: viewer.character_archetype(),
+      nodes: [...viewer.node_selection()],
+      lights: JSON.parse(viewer.resident_buffer_report_json()).lights,
+      distance: camera.distance,
+      target: camera.target,
+      pitch: camera.pitch,
+      animationTime: viewer.animation_time_ms(),
+    };
+  });
+  expect(state.archetype).toBe(-1);
+  expect(state.nodes).toEqual([22]);
+  // Node 50 is an animated muzzle locator, not scene illumination. The
+  // standalone presentation replaces it with one neutral museum fill.
+  expect(state.lights).toBe(1);
+  expect(state.animationTime).toBe(0);
+  expect(state.distance).toBeGreaterThan(0);
+  expect(Number.isFinite(state.distance)).toBe(true);
+  expect(state.target.every(Number.isFinite)).toBe(true);
+  expect(state.target).not.toEqual([999, 999, 999]);
+  expect(state.pitch).toBeCloseTo(0, 5);
+  const capture = await captureViewer(page, "__stalkerMuseumViewer", 160, 200);
+  expect(capture.foregroundPixels).toBeGreaterThan(0);
+});
 
 const characterArchetype = (page: Page) =>
   page.evaluate(() => (window as unknown as Record<string, any>).__stalkerMuseumViewer.character_archetype());
@@ -121,7 +247,7 @@ const characterFrame = async (page: Page, stance: number, cycleMs: number) => {
 };
 
 test("WebGPU composes the character exhibit as one enemy group on the stance cycle", async ({ page, browserErrors: _browserErrors }, testInfo) => {
-  const host = await openCharacter(page, "nokia-n70_ru.jar");
+  const host = await openCharacter(page, "nokia-n70.jar");
   const factions = host.locator("[data-character-faction] option");
   // This build packages all four faction skins, so the lens offers four.
   await expect(factions).toHaveCount(4);
@@ -172,7 +298,7 @@ test("WebGPU composes the character exhibit as one enemy group on the stance cyc
 });
 
 test("WebGPU plays the recovered death fall and then holds the corpse", async ({ page, browserErrors: _browserErrors }, testInfo) => {
-  await openCharacter(page, "nokia-n70_ru.jar");
+  await openCharacter(page, "nokia-n70.jar");
 
   // The fall is entered *from* a stance rather than replacing one, so the
   // stance selected first chooses its window: 1700 for stances 1 to 3.
@@ -217,9 +343,8 @@ test("WebGPU character exhibit keeps its enemy across a texture-set change", asy
     Promise.all(options.map((option) => option.getAttribute("value"))))).find((value) => value !== selected);
   if (!other) throw new Error("the exhibit offers no second texture set");
 
-  // The texture set is a page navigation, and a navigation only carries what
-  // the URL holds -- so this is the selector that used to reset the other
-  // three back to the first archetype in stance 0.
+  // The texture set is a synchronous resident-handle swap. Its URL state must
+  // still preserve the other three controls.
   await page.selectOption("[data-texture-set]", other);
   await page.waitForURL(new RegExp(`textures=${other}`));
   await settleCharacter(page);
@@ -233,18 +358,34 @@ test("WebGPU character exhibit keeps its enemy across a texture-set change", asy
   expect(posed.pose).toBe(1_400);
 });
 
+test("WebGPU character texture tiers stay on resident skinned material sets", async ({ page, browserErrors: _browserErrors }) => {
+  await page.goto(`/museum/${characterModel}/?archetype=7&stance=0&speed=0.5&textures=set-0&test=1`, {
+    waitUntil: "networkidle",
+  });
+  const host = await settleCharacter(page);
+  const selector = host.locator("[data-texture-set]");
+
+  for (const textureSet of ["set-1", "set-0", "set-2", "set-0"]) {
+    await selector.selectOption(textureSet);
+    await expect(host).toHaveAttribute("data-active-texture-set", textureSet);
+    await expect.poll(() => page.evaluate(() =>
+      (window as unknown as Record<string, any>).__stalkerMuseumViewer.material_set_id(),
+    )).toMatch(/^character:skins-\d+:\d+$/);
+  }
+});
+
 test("WebGPU character exhibit follows the build's enemy-skin tier", async ({ page, browserErrors: _browserErrors }) => {
   // Twelve of the twenty M3G builds package `pstalker.png` alone and draw
   // every enemy with it, so their lens must offer one skin, not four.
-  const host = await openCharacter(page, "nokia-6111_ru.jar");
-  await expect(host.locator("[data-character-faction] option")).toHaveCount(1);
-  await expect(host.locator("[data-character-faction] option")).toHaveText(/pstalker\.png/);
+  const host = await openCharacter(page, "nokia-6111.jar");
+  await expect(host.locator("[data-character-faction] option:enabled")).toHaveCount(1);
+  await expect(host.locator("[data-character-faction] option:enabled")).toHaveText(/pstalker\.png/);
   await expect(page.locator("[data-character-tier]")).toHaveText(/single-skin tier/);
 
   // Without a lens the museum shows the complete dump, so it offers the
   // fullest tier rather than whichever payload happens to sort first.
   const unlensed = await openCharacter(page, "");
-  await expect(unlensed.locator("[data-character-faction] option")).toHaveCount(4);
+  await expect(unlensed.locator("[data-character-faction] option:enabled")).toHaveCount(4);
 });
 
 // `Viewer::set_playback_speed` existed with no UI at all. It is a viewing
@@ -252,7 +393,7 @@ test("WebGPU character exhibit follows the build's enemy-skin tier", async ({ pa
 // nothing else, so the recovered rate stays the default and every reported
 // pose time stays in recovered milliseconds at any setting.
 test("WebGPU exhibits offer slower playback without moving the recovered clock", async ({ page, browserErrors: _browserErrors }) => {
-  const host = await openCharacter(page, "nokia-n70_ru.jar");
+  const host = await openCharacter(page, "nokia-n70.jar");
   const speed = host.locator("[data-animation-speed]");
   await expect(speed).toBeVisible();
   // The recovered rate leads the list and says so, so a slowed exhibit can
@@ -354,7 +495,7 @@ test("WebGPU level rooms carry the same playback-speed control", async ({ page, 
 // actually handed the pointer over -- the same rule as a level, driven from
 // the toolbar rather than from the opening mode.
 test("WebGPU model exhibit asks for the click that grants the pointer lock", async ({ page, browserErrors: _browserErrors }) => {
-  const host = await openCharacter(page, "nokia-n70_ru.jar");
+  const host = await openCharacter(page, "nokia-n70.jar");
   const hint = host.locator("[data-fly-hint]");
   const captured = () => page.evaluate(() =>
     (window as unknown as Record<string, any>).__stalkerMuseumViewer.pointer_captured());
@@ -390,7 +531,7 @@ test("WebGPU model exhibit asks for the click that grants the pointer lock", asy
 // of that claim: the opening frame must be the lit side, and turning the
 // camera through 180 degrees must reach the dark one.
 test("WebGPU opens the composed enemy exhibit on the enemy's front", async ({ page, browserErrors: _browserErrors }, testInfo) => {
-  await openCharacter(page, "nokia-n70_ru.jar");
+  await openCharacter(page, "nokia-n70.jar");
   await page.evaluate(() => {
     const viewer = (window as unknown as Record<string, any>).__stalkerMuseumViewer;
     viewer.set_animation_playing(false);
@@ -531,7 +672,13 @@ const playGameplay = (page: Page) =>
     const game = (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame;
     if (!game) throw new Error("play game handle was not published");
     const snapshot = JSON.parse(game.snapshot_json());
-    return { gameplay: snapshot.gameplay, level: snapshot.level, random: snapshot.random_state };
+    return {
+      gameplay: snapshot.gameplay,
+      level: snapshot.level,
+      random: snapshot.random_state,
+      inventory: snapshot.inventory,
+      flags: snapshot.flags,
+    };
   });
 
 // Queues engine InputCommands through the exact boundary the page's own
@@ -634,6 +781,110 @@ const bandit0Observation = (page: Page, slot: string) =>
     return { distinctColors: histogram.size, differing, png: canvas.toDataURL("image/png") };
   }, { slot });
 
+test("the Rust menu stays interactive while l0 loads in the background", async ({ page, browserErrors: _browserErrors }) => {
+  test.setTimeout(180_000);
+  const jar = path.resolve("../_originals/nokia-n70_ru.jar");
+  test.skip(!existsSync(jar), "original archives are intentionally not distributed");
+
+  let releaseLevel!: () => void;
+  const levelGate = new Promise<void>((resolve) => { releaseLevel = resolve; });
+  await page.route("**/play/content/l0", async (route) => {
+    await levelGate;
+    await route.continue();
+  });
+  await page.goto("/play/?test=1", { waitUntil: "domcontentloaded" });
+  await expect.poll(() => page.evaluate(() => Boolean(
+    (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame,
+  ))).toBe(true);
+  await expect(page.locator("[data-play-canvas]")).not.toHaveAttribute("data-render-ready", "true");
+  await expect(page.locator("[data-play-boot-canvas]")).toBeVisible();
+
+  if ((await chromeScreen(page)) === "sound_confirm") await pressKey(page, "KeyE");
+  await expect.poll(() => chromeScreen(page)).toBe("main_menu");
+  await pressKey(page, "ArrowRight");
+  await pressKey(page, "Enter");
+  await expect.poll(() => chromeScreen(page)).toBe("settings");
+
+  releaseLevel();
+  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
+  await expect.poll(() => chromeScreen(page)).toBe("settings");
+  await expect(page.locator("[data-play-boot-canvas]")).toBeHidden();
+});
+
+test("main and in-game menus share fullscreen and save-transfer settings", async ({ page, browserErrors: _browserErrors }) => {
+  test.setTimeout(180_000);
+  const jar = path.resolve("../_originals/nokia-n70_ru.jar");
+  test.skip(!existsSync(jar), "original archives are intentionally not distributed");
+
+  await page.addInitScript(() => {
+    HTMLElement.prototype.requestFullscreen = function requestFullscreen() {
+      (window as unknown as Record<string, string>).__stalkerFullscreenTarget = this.className;
+      return Promise.resolve();
+    };
+    HTMLAnchorElement.prototype.click = function click() {
+      (window as unknown as Record<string, string>).__stalkerDownloadName = this.download;
+    };
+  });
+  await page.goto("/play/?test=1", { waitUntil: "networkidle" });
+  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", {
+    timeout: 120_000,
+  });
+
+  if ((await chromeScreen(page)) === "sound_confirm") await pressKey(page, "KeyE");
+  await expect.poll(() => chromeScreen(page)).toBe("main_menu");
+  await pressKey(page, "ArrowRight");
+  await pressKey(page, "Enter");
+  await expect.poll(() => chromeScreen(page)).toBe("settings");
+  await pressKey(page, "ArrowDown");
+  await pressKey(page, "Enter");
+  expect(await page.evaluate(() =>
+    (window as unknown as Record<string, string>).__stalkerFullscreenTarget
+  )).toBe("play-frame");
+
+  // Value rows are followed by a visually separated action group. From
+  // Fullscreen, pass Language to reach Upload Save and verify that the Rust
+  // action opens the host file input.
+  await page.evaluate(() => {
+    document.querySelector("[data-play-load]")?.addEventListener("click", (event) => {
+      event.preventDefault();
+      (window as unknown as Record<string, boolean>).__stalkerUploadOpened = true;
+    });
+  });
+  await pressKey(page, "ArrowDown");
+  await pressKey(page, "ArrowDown");
+  await pressKey(page, "Enter");
+  expect(await page.evaluate(() =>
+    (window as unknown as Record<string, boolean>).__stalkerUploadOpened
+  )).toBe(true);
+
+  // Download Save is the next action row. It activates once the shared slot
+  // exists and delegates the file creation to the browser host.
+  await page.evaluate(() => {
+    (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.save_current();
+  });
+  await pressKey(page, "ArrowDown");
+  await pressKey(page, "Enter");
+  await expect.poll(() => page.evaluate(() =>
+    (window as unknown as Record<string, string>).__stalkerDownloadName
+  )).toBe("stalker-save.json");
+
+  // Reload to the default New Game cursor, enter play, and open the pause
+  // menu's Settings row (Resume, Main Menu, Save Game, Settings). It must be
+  // the same screen and return to the exact list parent.
+  await page.reload({ waitUntil: "networkidle" });
+  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", {
+    timeout: 120_000,
+  });
+  await enterPlaying(page);
+  await pressKey(page, "Escape");
+  await expect.poll(() => chromeScreen(page)).toBe("list");
+  for (let row = 0; row < 3; row += 1) await pressKey(page, "ArrowDown");
+  await pressKey(page, "Enter");
+  await expect.poll(() => chromeScreen(page)).toBe("settings");
+  await pressKey(page, "Escape");
+  await expect.poll(() => chromeScreen(page)).toBe("list");
+});
+
 test("uploading a save installs the startup Load Game row without loading it", async ({ page, browserErrors: _browserErrors }) => {
   test.setTimeout(180_000);
   const jar = path.resolve("../_originals/nokia-n70_ru.jar");
@@ -654,18 +905,22 @@ test("uploading a save installs the startup Load Game row without loading it", a
     buffer: bytes,
   });
 
-  await expect(page.locator("[data-play-download]")).toBeEnabled();
+  await expect.poll(() => page.evaluate(() =>
+    (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.has_save()
+  )).toBe(true);
   await expect.poll(() => chromeScreen(page)).toBe("main_menu");
-  await expect.poll(() => page.locator("[data-play-status]").evaluate((output) =>
-    (output as HTMLOutputElement).value
-  )).toBe("Uploaded the save. Load Game is now available.");
+  await expect(page.locator("[data-play-status]")).toBeHidden();
 
   await pressKey(page, "ArrowRight");
   await pressKey(page, "Enter");
   await expect.poll(() => chromeScreen(page)).toBe("playing");
-  await expect.poll(() => page.locator("[data-play-status]").evaluate((output) =>
-    (output as HTMLOutputElement).value
-  )).toBe("Loaded the saved game.");
+  await expect.poll(() => page.evaluate(() => {
+    const game = (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame;
+    return JSON.parse(game.hud_json()).paused;
+  })).toBe(false);
+  await pressKey(page, "Escape");
+  await expect.poll(() => chromeScreen(page)).toBe("list");
+  await expect(page.locator("[data-play-status]")).toBeHidden();
 });
 
 test("saving then returning to the main menu exposes the same slot", async ({ page, browserErrors: _browserErrors }) => {
@@ -688,10 +943,10 @@ test("saving then returning to the main menu exposes the same slot", async ({ pa
   await pressKey(page, "ArrowDown");
   await pressKey(page, "ArrowDown");
   await pressKey(page, "Enter");
-  await expect(page.locator("[data-play-download]")).toBeEnabled();
-  await expect.poll(() => page.locator("[data-play-status]").evaluate((output) =>
-    (output as HTMLOutputElement).value
-  )).toContain("Saved ");
+  await expect.poll(() => page.evaluate(() =>
+    (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.has_save()
+  )).toBe(true);
+  await expect(page.locator("[data-play-status]")).toBeHidden();
 
   await pressKey(page, "ArrowUp");
   await pressKey(page, "Enter");
@@ -699,9 +954,13 @@ test("saving then returning to the main menu exposes the same slot", async ({ pa
   await pressKey(page, "ArrowRight");
   await pressKey(page, "Enter");
   await expect.poll(() => chromeScreen(page)).toBe("playing");
-  await expect.poll(() => page.locator("[data-play-status]").evaluate((output) =>
-    (output as HTMLOutputElement).value
-  )).toBe("Loaded the saved game.");
+  await expect.poll(() => page.evaluate(() => {
+    const game = (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame;
+    return JSON.parse(game.hud_json()).paused;
+  })).toBe(false);
+  await pressKey(page, "Escape");
+  await expect.poll(() => chromeScreen(page)).toBe("list");
+  await expect(page.locator("[data-play-status]")).toBeHidden();
 });
 
 test("typing letov on the main menu schedules the hidden track", async ({ page, browserErrors: _browserErrors }) => {
@@ -753,35 +1012,10 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
 
   // Menu -> new game on l0, the campaign's recovered starting location.
   await page.goto("/play/?test=1", { waitUntil: "networkidle" });
-  // The page ships its own game content now: there is no content upload or
-  // location list, and the recovered flow decides that a campaign starts in
-  // l0. The only page-level controls are three equal buttons around the one
-  // persisted save slot; game saving and loading live in the canvas menu.
-  const outerControls = page.locator(".play-controls > button");
-  await expect(outerControls).toHaveCount(3);
-  await expect(outerControls).toHaveText(["Fullscreen", "Upload Save", "Download Save"]);
-  const outerBoxes = await outerControls.evaluateAll((buttons) =>
-    buttons.map((button) => {
-      const box = button.getBoundingClientRect();
-      return [box.width, box.height];
-    }));
-  const widths = outerBoxes.map(([width]) => width);
-  const heights = outerBoxes.map(([, height]) => height);
-  expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(1);
-  expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(1);
-  const downloadControl = page.locator("[data-play-download]");
-  await expect(downloadControl).toBeDisabled();
-  const disabledStyle = await downloadControl.evaluate((button) => {
-    const style = getComputedStyle(button);
-    return { background: style.backgroundColor, color: style.color, cursor: style.cursor };
-  });
-  const enabledStyle = await page.locator("[data-play-upload]").evaluate((button) => {
-    const style = getComputedStyle(button);
-    return { background: style.backgroundColor, color: style.color };
-  });
-  expect(disabledStyle.cursor).toBe("not-allowed");
-  expect(disabledStyle.background).not.toBe(enabledStyle.background);
-  expect(disabledStyle.color).not.toBe(enabledStyle.color);
+  // The page ships its own game content now: there is no page-level launch,
+  // fullscreen, or save-transfer toolbar. Those actions live in the shared
+  // Rust Settings widget, and the recovered flow chooses the starting level.
+  await expect(page.locator(".play-controls")).toHaveCount(0);
   await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
   await expect(page.locator("[data-play-renderer]")).toHaveText("webgpu");
   const renderSize = await page.locator("[data-play-canvas]").evaluate((canvas: HTMLCanvasElement) => ({
@@ -823,6 +1057,8 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   savePng(testInfo.outputPath("play-main-menu.png"), menuFrame.png);
   expect(menuFrame.distinctColors).toBeGreaterThanOrEqual(8);
   expect(menuFrame.foregroundPixels).toBeGreaterThan(2_000);
+  await page.keyboard.type("letov");
+  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-resident-scene", "");
   await enterPlaying(page);
 
   // Live-rendered pixels from the real readback path at the faithful
@@ -851,15 +1087,15 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
 
   // The pause menu's Inventory row (recovered InventoryController context 3)
   // through the real key model: grant something equippable, pause, step past
-  // Main menu and Save Game (Load Game is absent while the slot is empty),
-  // and confirm into the equipment screen. Then equip with the recovered
+  // Main menu, Save Game, and Settings (Load Game is absent while the slot is
+  // empty), and confirm into the equipment screen. Then equip with the recovered
   // fire toggle and check the engine.
   await page.evaluate(() => {
     (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.give_item(110);
   });
   await pressKey(page, "Escape");
   await expect.poll(() => chromeScreen(page)).toBe("list");
-  for (let row = 0; row < 3; row += 1) await pressKey(page, "ArrowDown");
+  for (let row = 0; row < 4; row += 1) await pressKey(page, "ArrowDown");
   // The activation and the very first carousel key, inside one synchronous
   // block so no `requestAnimationFrame` can run between them -- exactly what
   // a loaded machine, a background tab, or a heavy first frame produces.
@@ -922,10 +1158,10 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
 
   // Back out through the recovered right soft key. The generic window stack
   // restores the Inventory row rather than resetting the list, so walk back
-  // through Save Game and Main menu to Resume.
+  // through Settings, Save Game, and Main menu to Resume.
   await pressKey(page, "KeyE");
   await expect.poll(() => chromeScreen(page)).toBe("list");
-  for (let row = 0; row < 3; row += 1) await pressKey(page, "ArrowUp");
+  for (let row = 0; row < 4; row += 1) await pressKey(page, "ArrowUp");
   await pressKey(page, "Enter");
   await expect.poll(() => chromeScreen(page)).toBe("playing");
 
@@ -1072,39 +1308,22 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
     health: afterCombat.gameplay.player.current_health,
   });
 
-  // Save Game, spend ammo, Load Game: the pause-menu pair round-trips the
-  // engine's whole gameplay state through the host's one persisted slot.
+  // The Letov latch makes this a terminal Easter-egg run. Save Game remains
+  // selectable for menu navigation but is grey and inert, and the host never
+  // receives a persisted slot.
   await pressKey(page, "Escape");
   await expect.poll(() => chromeScreen(page)).toBe("list");
   await pressKey(page, "ArrowDown");
   await pressKey(page, "ArrowDown");
   await pressKey(page, "Enter");
-  await expect(downloadControl).toBeEnabled();
-  expect(await downloadControl.evaluate((button) => getComputedStyle(button).cursor)).toBe("pointer");
-  const saved = await playGameplay(page);
-  const savedAmmo = saved.gameplay.player.weapon_ammo_by_slot[0];
-  await pressKey(page, "ArrowUp");
-  await pressKey(page, "ArrowUp");
-  await pressKey(page, "Enter");
-  await expect.poll(() => chromeScreen(page)).toBe("playing");
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    const { gameplay } = await playGameplay(page);
-    if (gameplay.mode === "playing" && gameplay.player.weapon_ammo_by_slot[0] !== savedAmmo) break;
-    await pressFire(page);
-    await page.waitForTimeout(150);
-  }
-  expect((await playGameplay(page)).gameplay.player.weapon_ammo_by_slot[0]).not.toBe(savedAmmo);
-  await pressKey(page, "Escape");
   await expect.poll(() => chromeScreen(page)).toBe("list");
-  await pressKey(page, "ArrowDown");
-  await pressKey(page, "ArrowDown");
-  await pressKey(page, "ArrowDown");
+  await expect.poll(() => page.evaluate(() =>
+    (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.has_save()
+  )).toBe(false);
+  await pressKey(page, "ArrowUp");
+  await pressKey(page, "ArrowUp");
   await pressKey(page, "Enter");
   await expect.poll(() => chromeScreen(page)).toBe("playing");
-  await expect
-    .poll(async () => (await playGameplay(page)).gameplay.player.weapon_ammo_by_slot[0])
-    .toBe(savedAmmo);
-  expect((await playGameplay(page)).gameplay.defeated).toEqual(saved.gameplay.defeated);
 
   // Dialogue on l1, whose recovered spawn section is the stalker camp. The
   // page has no location list: the way to another level is the way a player
@@ -1124,10 +1343,30 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   await expect
     .poll(async () => (await playGameplay(page)).level, { timeout: 120_000 })
     .toBe("levels/l1");
-  // Arriving re-decodes and re-uploads the level and republishes the viewer
-  // handle; the canvas names what it is holding once that lands.
+  // Travel re-decodes and re-uploads the level and republishes the viewer
+  // handle; the canvas names what it is holding once that lands. Level travel
+  // deliberately leaves the existing status alone instead of publishing an
+  // "Arrived in ..." banner.
   await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-resident-level", "levels/l1", { timeout: 120_000 });
+  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-resident-scene", "autumn_camp");
+  await expect(page.locator("[data-play-location]")).toHaveText("l1s4");
   await expect.poll(() => chromeScreen(page)).toBe("playing");
+  await expect(page.locator("[data-play-status]")).toBeHidden();
+  const terminalCampaign = await playGameplay(page);
+  expect(terminalCampaign.inventory).not.toContain(116);
+  expect(terminalCampaign.flags).not.toContain("map-available");
+  const autumnCamp = await captureViewer(page, "__stalkerPlayViewer", 176, 208);
+  savePng(testInfo.outputPath("play-autumn-camp.png"), autumnCamp.png);
+  expect(autumnCamp.bytes).toBe(176 * 208 * 4);
+  expect(autumnCamp.opaque).toBe(176 * 208);
+  expect(autumnCamp.distinctColors).toBeGreaterThanOrEqual(8);
+  expect(autumnCamp.foregroundPixels).toBeGreaterThan(1_000);
+  const autumnAudio = await page.evaluate(() => JSON.parse(
+    (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.audio_stats_json(),
+  ));
+  expect(autumnAudio.director.death_music).toBe(true);
+  expect(autumnAudio.director.started.death_music).toBe(1);
+  expect(autumnAudio.sink.death_music).toContain("buffered");
   const campCodes = (await playGameplay(page)).gameplay.interactive_trigger_codes[0] as number[];
   // The camp carries several speakers (galosh 7, fence 5, rusty 6, wonk 4);
   // engage Wonk so the asserted lines are his ledger slots.
@@ -1195,8 +1434,9 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   expect(dialogueInk.titleInk, "the recovered title glyphs draw in-canvas").toBeGreaterThan(50);
   expect(dialogueInk.mismatched, "the dialogue screen composites byte-identically").toBe(0);
 
-  // Fire confirms the selected option through the recovered input model:
-  // n0-p0 -> n1-p1 (slot 146).
+  // In autumn_camp Fire advances Selivanov's scene-owned monologue without
+  // advancing the mounted retail dialogue graph. Its speech therefore stays
+  // on slot 144 while presentation moves to the second supplied line.
   await pressKey(page, "Enter");
   await expect
     .poll(async () => {
@@ -1206,7 +1446,7 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
       });
       return game.speech.at(-1)?.slot;
     }, { timeout: 15_000 })
-    .toBe(146);
+    .toBe(144);
 });
 
 test("WebGPU level page opens as the whole level with section scope still reachable", async ({ page, browserErrors: _browserErrors }) => {
@@ -1313,7 +1553,7 @@ test("WebGPU M3G palette exhibit draws one node at a time", async ({ page, brows
   // The two unreachable twins are labelled as such rather than silently drawn.
   await expect(selector.locator('option[value="6"]')).toHaveText(/unused/);
   await expect(selector.locator('option[value="7"]')).toHaveText(/unused/);
-  await expect(page.locator(".museum-panel")).toContainText("25 placements across 9 sections in 8 levels");
+  await expect(page.locator(".museum-panel")).toHaveCount(0);
 
   const selection = () =>
     page.evaluate(() => [...(window as unknown as Record<string, any>).__stalkerMuseumViewer.node_selection()]);

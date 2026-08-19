@@ -224,6 +224,7 @@ fn the_l0s0_forest_from_behind_matches_its_opaque_cutout_control() {
     let content = import_content(&std::fs::read(path).expect("read JAR")).expect("import");
     let loaded = load_level(&content, "levels/l0").expect("load levels/l0");
     let assembled = loaded.assembled;
+    let target_marker_primitives = assembled.target_marker_primitives;
     let level = assembled.scene;
     let partitions = assembled.partitions;
     let section = partitions
@@ -237,8 +238,11 @@ fn the_l0s0_forest_from_behind_matches_its_opaque_cutout_control() {
     // `DrawClass`, which is the rule under examination. Selecting by the rule
     // would make the test's own scope collapse to nothing the moment the rule
     // regressed, turning a red into an unrelated error.
-    let forest = level.primitives[section.primitive_range.clone()]
-        .iter()
+    let forest = section
+        .primitive_range
+        .clone()
+        .filter(|index| !target_marker_primitives[*index])
+        .map(|index| &level.primitives[index])
         .filter(|primitive| {
             level.materials[primitive.material_index].blending_mode
                 == stalker_scene::JSR184_ALPHA_BLENDING_MODE

@@ -204,6 +204,20 @@ fn open_world() -> Option<World> {
     session.give_item(101).ok()?;
     session.advance(32, Vec::new()).ok()?;
     let playing = session.snapshot();
+    session
+        .start_dialogue(&DialogueId::new("wonk").ok()?, 0)
+        .ok()?;
+    let mut dialogue = session.snapshot();
+    if let Some(gameplay) = dialogue.gameplay.as_mut() {
+        gameplay.mode = PlayMode::Dialogue;
+    }
+    assert!(
+        dialogue
+            .active_dialogue
+            .as_ref()
+            .is_some_and(|view| view.choices.iter().any(|choice| choice.available)),
+        "the dialogue command audit needs one actionable choice"
+    );
 
     // The exchange screens are the one pair no key opens: the world installs
     // them from inside the gameplay update. Synthesizing the engine state
@@ -217,6 +231,7 @@ fn open_world() -> Option<World> {
                 screen,
                 counterparty_count: counterparty.len() as i32,
                 counterparty_items: counterparty,
+                counterparty_items_free: false,
                 player_panel_active: true,
                 player_selected: 0,
                 counterparty_selected: 0,
@@ -237,7 +252,7 @@ fn open_world() -> Option<World> {
         pack,
         trade: shop(ShopScreen::Trade, vec![107, 117]),
         transfer: shop(ShopScreen::Transfer, vec![101]),
-        dialogue: in_mode(PlayMode::Dialogue),
+        dialogue,
         world_map: in_mode(PlayMode::WorldMap),
         narrative: in_mode(PlayMode::OpeningNarrative),
         playing,

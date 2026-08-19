@@ -491,6 +491,16 @@ pub struct GameplayState {
     /// Derived content, not campaign state; saves never persist it.
     #[serde(skip)]
     pub interactive_visual_bounds: Vec<Vec<Option<Bounds>>>,
+    /// Scene policy supplied by the resident host. Fire still activates a
+    /// nearby connection or interactive, but cannot reach `fireWeapon`.
+    /// Derived presentation/runtime state; saves never persist it.
+    #[serde(skip)]
+    pub player_weapon_disabled: bool,
+    /// Scene policy supplied by the resident host. The right-soft-key map
+    /// arm (and its weapon-toggle fallback) does nothing in a terminal scene.
+    /// Derived runtime state; saves never persist it.
+    #[serde(skip)]
+    pub map_disabled: bool,
     pub transition: TransitionState,
     /// Mutable dialogue-trigger codes per section; consumed codes become 0,
     /// exactly as `setDialogueTriggerCode` writes into the level table.
@@ -640,6 +650,10 @@ pub struct ShopState {
     pub player_count: i32,
     /// `ItemCarousel.counterpartyItemCount`, latched at the last activate.
     pub counterparty_count: i32,
+    /// Hidden `autumn_camp` policy: counterparty purchases skip the recovered
+    /// debit. Player sales retain the ordinary half-price credit.
+    #[serde(default)]
+    pub counterparty_items_free: bool,
     /// `GameState.interactionWorldEntityIndex`: the interactive that opened
     /// the screen, for the transfer screen's trigger clear on the way out.
     pub entity_index: i8,
@@ -895,6 +909,8 @@ impl GameplayState {
             connections: ConnectionState::default(),
             interactives: InteractiveState::default(),
             interactive_visual_bounds: Vec::new(),
+            player_weapon_disabled: false,
+            map_disabled: false,
             transition: TransitionState::default(),
             interactive_trigger_codes: map
                 .sections
@@ -1167,26 +1183,24 @@ impl GameplayState {
     }
 
     /// `assignEquippedItemSlot(short)`.
-    fn assign_equipped_item_slot(&mut self, raw: i16) {
-        if raw <= item_id::ENFIELD_L85S {
-            if matches!(raw, 110..=115) {
-                self.player.equipped_item_ids_by_slot[2] = raw;
-            } else if raw == item_id::FORT_12_PISTOL {
-                self.player.equipped_item_ids_by_slot[1] = raw;
-            } else if matches!(raw, 117..=119) {
-                self.player.equipped_item_ids_by_slot[0] = raw;
+    fn assign_equipped_item_slot(&mut self, raw: i16) -> bool {
+        use crate::items::{equipped_slot, item_class, ItemClass};
+        match item_class(raw) {
+            ItemClass::Armor => self.player.equipped_item_ids_by_slot[equipped_slot::ARMOR] = raw,
+            ItemClass::Pistol => self.player.equipped_item_ids_by_slot[equipped_slot::PISTOL] = raw,
+            ItemClass::Rifle => self.player.equipped_item_ids_by_slot[equipped_slot::RIFLE] = raw,
+            ItemClass::Artifact => {
+                for slot in equipped_slot::ARTIFACT_FIRST..equipped_slot::ARTIFACT_END {
+                    if self.player.equipped_item_ids_by_slot[slot] == -1 {
+                        self.player.equipped_item_ids_by_slot[slot] = raw;
+                        return true;
+                    }
+                }
+                return false;
             }
-            return;
+            _ => return false,
         }
-        if !(item_id::JELLYFISH..=item_id::ARTIFACT_LAST).contains(&raw) {
-            return;
-        }
-        for slot in 3..7 {
-            if self.player.equipped_item_ids_by_slot[slot] == -1 {
-                self.player.equipped_item_ids_by_slot[slot] = raw;
-                return;
-            }
-        }
+        true
     }
 
     /// `activateInventoryItem(short)` for a caller that holds only an item
@@ -1229,7 +1243,7 @@ impl GameplayState {
         selected: Option<usize>,
         effects: &mut FrameEffects,
     ) {
-        self.assign_equipped_item_slot(raw);
+        let assigned_equipment_slot = self.assign_equipped_item_slot(raw);
         match raw {
             item_id::MAP_UNLOCK => {
                 // In location 10 the map unlock grants the radio instead.
@@ -1250,24 +1264,33 @@ impl GameplayState {
                 self.player.anti_radiation_active = true;
                 self.remove_activated_item(context, raw, selected);
             }
-            107..=109 => {
+            raw if crate::items::item_class(raw) == crate::items::ItemClass::Magazine => {
                 let (slot, rifle, rounds) = magazine_rule(raw).expect("magazine range");
                 if has_item(context, rifle) {
                     self.player.weapon_ammo_by_slot[slot] = rounds;
                     self.remove_activated_item(context, raw, selected);
                 }
             }
-            110..=115 => self.apply_item_stat_effects(raw, 1),
+            raw if crate::items::item_class(raw) == crate::items::ItemClass::Armor => {
+                self.apply_item_stat_effects(raw, 1)
+            }
             item_id::FORT_12_PISTOL => self.select_weapon_slot((raw - 116) as i8),
-            117..=119 => {
+            raw if crate::items::item_class(raw) == crate::items::ItemClass::Rifle => {
                 self.select_weapon_slot((raw - 116) as i8);
                 let magazine = rifle_magazine(raw).expect("rifle range");
                 if has_item(context, magazine) {
                     self.activate_inventory_item(context, magazine, effects);
                 }
             }
-            120..=126 => self.apply_item_stat_effects(raw, 1),
-            140..=148 => {
+            // All four recovered artifact slots are occupied: activation is
+            // a no-op. Previously the missing assignment still applied the
+            // fifth artifact's stats, leaving an invisible equipped effect.
+            raw if crate::items::item_class(raw) == crate::items::ItemClass::Artifact
+                && assigned_equipment_slot =>
+            {
+                self.apply_item_stat_effects(raw, 1)
+            }
+            raw if crate::items::item_class(raw) == crate::items::ItemClass::Money => {
                 let value = money_pickup_value(raw).expect("money range");
                 context.money = wrap_short(context.money.wrapping_add(value));
                 // `moneyNotificationAmount = value; Hud.startMoneyNotification()`.
@@ -1311,11 +1334,15 @@ impl GameplayState {
             item_id::ANTI_RADIATION_COMPLEX => {
                 self.player.anti_radiation_active = false;
             }
-            110..=115 => self.apply_item_stat_effects(raw, -1),
-            117..=119 => {
+            raw if crate::items::item_class(raw) == crate::items::ItemClass::Armor => {
+                self.apply_item_stat_effects(raw, -1)
+            }
+            raw if crate::items::item_class(raw) == crate::items::ItemClass::Rifle => {
                 self.activate_inventory_item(context, item_id::FORT_12_PISTOL, effects);
             }
-            120..=126 => self.apply_item_stat_effects(raw, -1),
+            raw if crate::items::item_class(raw) == crate::items::ItemClass::Artifact => {
+                self.apply_item_stat_effects(raw, -1)
+            }
             _ => {}
         }
         self.clamp_player_stats();
@@ -1538,6 +1565,7 @@ impl GameplayState {
             counterparty_selected: 0,
             player_count: 0,
             counterparty_count: 0,
+            counterparty_items_free: false,
             entity_index,
         });
         self.relatch_shop_carousels(context);
@@ -1630,7 +1658,11 @@ impl GameplayState {
                         != -1
                 {
                     let raw = shop.counterparty_items[shop.counterparty_selected as usize];
-                    self.buy_item(context, raw, effects);
+                    if shop.counterparty_items_free {
+                        self.add_inventory_item(context, raw, effects);
+                    } else {
+                        self.buy_item(context, raw, effects);
+                    }
                     self.relatch_shop_carousels(context);
                     // `if (merchantItemIds.length == 0)` — merchant stock
                     // never shrinks, so the close arm and the sell arm
@@ -3385,6 +3417,8 @@ impl GameplayState {
             connections: ConnectionState::default(),
             interactives: InteractiveState::default(),
             interactive_visual_bounds: Vec::new(),
+            player_weapon_disabled: false,
+            map_disabled: false,
             transition: TransitionState::default(),
             interactive_trigger_codes: vec![Vec::new(); map.sections.len()],
             clear_reward_items: vec![Vec::new(); map.sections.len()],
@@ -3917,13 +3951,13 @@ impl GameplayState {
             } else if self.find_nearby_dialogue_trigger() {
                 let entity = self.interactives.nearby_trigger;
                 self.dispatch_world_entity_interaction(context, entity, effects);
-            } else {
+            } else if !self.player_weapon_disabled {
                 self.fire_weapon(map, context, random, effects);
             }
         }
         // The right soft key's recovered arm order: the radio broadcast
         // first, then the map, then the pistol/long-gun toggle.
-        if input.open_map {
+        if input.open_map && !self.map_disabled {
             if self.player.zoom_active {
                 self.player.zoom_active = false;
             }
@@ -4930,6 +4964,45 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_fifth_artifact_cannot_equip_or_apply_hidden_stats() {
+        let (mut state, mut context, _) = fresh();
+        let mut effects = FrameEffects::default();
+        for artifact in item_id::JELLYFISH..=item_id::MOONLIGHT {
+            state.add_inventory_item(&mut context, artifact, &mut effects);
+        }
+        for artifact in item_id::JELLYFISH..item_id::MOONLIGHT {
+            state.activate_inventory_item(&mut context, artifact, &mut effects);
+        }
+        assert_eq!(
+            state.player.equipped_item_ids_by_slot[3..7],
+            [
+                item_id::JELLYFISH,
+                item_id::FIREBALL,
+                item_id::CRYSTAL,
+                item_id::FLASH,
+            ]
+        );
+        let stats_before_fifth = (
+            state.player.weapon_accuracy_percent,
+            state.player.radiation_defense_percent,
+            state.player.maximum_carry_weight_tenths,
+        );
+
+        state.activate_inventory_item(&mut context, item_id::MOONLIGHT, &mut effects);
+
+        assert!(!state.is_item_equipped(item_id::MOONLIGHT));
+        assert_eq!(
+            (
+                state.player.weapon_accuracy_percent,
+                state.player.radiation_defense_percent,
+                state.player.maximum_carry_weight_tenths,
+            ),
+            stats_before_fifth,
+            "the refused fifth artifact cannot leave an invisible stat effect"
+        );
+    }
+
     /// Deactivating a rifle re-equips the pistol instead of leaving the
     /// player unarmed.
     #[test]
@@ -5274,6 +5347,97 @@ mod tests {
         state.handle_shop_input(&mut context, &input, &mut effects);
         assert!(state.shop.is_none());
         assert_eq!(state.interactive_trigger_codes[0][0], 1);
+    }
+
+    #[test]
+    fn autumn_camp_stock_buys_every_artifact_without_debiting_money() {
+        let map = map_with_interactive(1);
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            crate::CharacterRig::default(),
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        state.mode = PlayMode::Playing;
+        state.player.switch_animation_active = false;
+        state.player_weapon_disabled = true;
+        state.map_disabled = true;
+        context.flags.insert("map-available".to_owned());
+        effects = FrameEffects::default();
+        let fire = FrameInput {
+            fire: true,
+            ..FrameInput::default()
+        };
+        let ammo_before = state.player.weapon_ammo_by_slot;
+        state.handle_gameplay_input(
+            &map,
+            &mut context,
+            &mut random,
+            &fire,
+            0,
+            false,
+            &mut effects,
+        );
+        assert_eq!(state.player.weapon_ammo_by_slot, ammo_before);
+        assert!(!effects.game.contains(&GameEvent::Fired));
+
+        state.handle_gameplay_input(
+            &map,
+            &mut context,
+            &mut random,
+            &FrameInput {
+                open_map: true,
+                ..FrameInput::default()
+            },
+            0,
+            false,
+            &mut effects,
+        );
+        assert_eq!(state.mode, PlayMode::Playing);
+
+        state.interactives.inside_aim[0] = true;
+        state.handle_gameplay_input(
+            &map,
+            &mut context,
+            &mut random,
+            &fire,
+            0,
+            false,
+            &mut effects,
+        );
+        let shop = state.shop.as_mut().expect("merchant opened");
+        shop.counterparty_items = crate::items::ALL_ARTIFACTS.to_vec();
+        shop.counterparty_count = crate::items::ALL_ARTIFACTS.len() as i32;
+        shop.counterparty_selected = 0;
+        shop.player_panel_active = false;
+        shop.counterparty_items_free = true;
+
+        for artifact in crate::items::ALL_ARTIFACTS {
+            state.shop.as_mut().unwrap().counterparty_selected = i32::from(artifact - 120);
+            state.handle_shop_input(
+                &mut context,
+                &FrameInput {
+                    shop_confirm: true,
+                    ..FrameInput::default()
+                },
+                &mut effects,
+            );
+        }
+        assert_eq!(context.money, 0);
+        for artifact in crate::items::ALL_ARTIFACTS {
+            assert!(has_item(&context, artifact), "artifact {artifact} was free");
+        }
+        assert_eq!(
+            state.shop.as_ref().unwrap().counterparty_items,
+            crate::items::ALL_ARTIFACTS,
+            "the free stock remains unlimited"
+        );
     }
 
     #[test]

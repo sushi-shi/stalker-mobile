@@ -50,6 +50,25 @@ use stalker_content::{
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// The one recovered build whose higher-detail character artwork replaces the
+/// N70 `pers.m3g` body meshes. This is an asset donor, not a runtime profile:
+/// levels, gameplay, cameras, and object identities still come from N70.
+pub const SONY_CHARACTER_ARCHIVE: &str = "sony-ericsson-k750_ru.jar";
+pub const SONY_CHARACTER_ROOT: &str = "ported/sony-k750";
+pub const SONY_CHARACTER_MEMBERS: [&str; 11] = [
+    "ported/sony-k750/pers_bandit.mbac",
+    "ported/sony-k750/pers_killer.mbac",
+    "ported/sony-k750/pers_stalker.mbac",
+    "ported/sony-k750/pers_soldier.mbac",
+    "ported/sony-k750/weap_AK74.mbac",
+    "ported/sony-k750/weap_groza.mbac",
+    "ported/sony-k750/weap_l85.mbac",
+    "ported/sony-k750/anim_pers.mtra",
+    "ported/sony-k750/anim_weap.mtra",
+    "ported/sony-k750/t2.png",
+    "ported/sony-k750/t3.png",
+];
+
 /// Every member class the engine reads to run the game.
 ///
 /// `d` is the bootstrap data pack (fonts, text, sprite and composite tables),
@@ -135,6 +154,25 @@ pub struct ManifestMember {
     pub path: String,
     pub bytes: usize,
     pub sha256: String,
+    /// The recovered 2D chrome needs this member before the resident level.
+    /// Everything else may continue fetching while the player uses the menu.
+    pub boot: bool,
+}
+
+/// The smallest complete input to `ChromePack`: presentation tables, packed
+/// HUD sprites, standalone chrome images, and the language tree they resolve.
+pub fn is_boot_member(name: &str) -> bool {
+    matches!(
+        name,
+        "d" | "g2d" | "fr_game.png" | "lock.png" | "dmgL.png" | "wm.png" | "antirad.png"
+    ) || name
+        .strip_prefix('i')
+        .and_then(|name| name.strip_suffix(".png"))
+        .is_some_and(|digits| {
+            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+        })
+        || name.starts_with("languages/")
+        || name.starts_with("pages/")
 }
 
 /// One language as the page sees it.
@@ -187,6 +225,81 @@ fn read_archive(originals: &Path, archive: &str) -> Result<BTreeMap<String, Vec<
     Ok(members)
 }
 
+fn mascot_texture_png(data: &[u8], name: &str) -> Result<Vec<u8>> {
+    let texture = stalker_formats::mascot::parse_texture(data)
+        .map_err(|error| format!("{SONY_CHARACTER_ARCHIVE}:{name}: {error}"))?;
+    let mut colors = BTreeMap::<[u8; 4], u8>::new();
+    let mut indices = Vec::with_capacity((texture.width * texture.height) as usize);
+    for pixel in texture.rgba.chunks_exact(4) {
+        let color = [pixel[0], pixel[1], pixel[2], pixel[3]];
+        let next = colors.len();
+        let index = if let Some(index) = colors.get(&color) {
+            *index
+        } else {
+            let index = u8::try_from(next).map_err(|_| {
+                format!("{SONY_CHARACTER_ARCHIVE}:{name}: more than 256 palette colors")
+            })?;
+            colors.insert(color, index);
+            index
+        };
+        indices.push(index);
+    }
+    let mut palette = vec![0; colors.len() * 3];
+    let mut transparency = vec![255; colors.len()];
+    for (color, index) in colors {
+        let index = usize::from(index);
+        palette[index * 3..index * 3 + 3].copy_from_slice(&color[..3]);
+        transparency[index] = color[3];
+    }
+    let mut output = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut output, texture.width, texture.height);
+        encoder.set_color(png::ColorType::Indexed);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_palette(palette);
+        encoder.set_trns(transparency);
+        encoder.write_header()?.write_image_data(&indices)?;
+    }
+    Ok(output)
+}
+
+fn add_sony_character_port(
+    originals: &Path,
+    members: &mut BTreeMap<String, Vec<u8>>,
+) -> Result<()> {
+    let donor = read_archive(originals, SONY_CHARACTER_ARCHIVE)?;
+    for source_name in [
+        "pers_bandit.mbac",
+        "pers_killer.mbac",
+        "pers_stalker.mbac",
+        "pers_soldier.mbac",
+        "weap_AK74.mbac",
+        "weap_groza.mbac",
+        "weap_l85.mbac",
+        "anim_pers.mtra",
+        "anim_weap.mtra",
+    ] {
+        let bytes = donor
+            .get(source_name)
+            .ok_or_else(|| format!("{SONY_CHARACTER_ARCHIVE} has no required `{source_name}`"))?;
+        members.insert(
+            format!("{SONY_CHARACTER_ROOT}/{source_name}"),
+            bytes.clone(),
+        );
+    }
+    for source_name in ["t2.bmp", "t3.bmp"] {
+        let bytes = donor
+            .get(source_name)
+            .ok_or_else(|| format!("{SONY_CHARACTER_ARCHIVE} has no required `{source_name}`"))?;
+        let stem = source_name.trim_end_matches(".bmp");
+        members.insert(
+            format!("{SONY_CHARACTER_ROOT}/{stem}.png"),
+            mascot_texture_png(bytes, source_name)?,
+        );
+    }
+    Ok(())
+}
+
 pub fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -233,6 +346,7 @@ pub fn build_tree_from(originals: &Path, authored: &AuthoredLanguages) -> Result
     if members.is_empty() {
         return Err(format!("{baseline} holds no runtime members").into());
     }
+    add_sony_character_port(originals, &mut members)?;
 
     // The reading tables. They travel with the content because the runtime
     // resolves a language's manifest against them, and a compiled-in copy
@@ -366,6 +480,7 @@ pub fn build_tree_from(originals: &Path, authored: &AuthoredLanguages) -> Result
             path: path.clone(),
             bytes: data.len(),
             sha256: digest(data),
+            boot: is_boot_member(path),
         })
         .collect();
     let content_bytes = manifest_members.iter().map(|m| m.bytes as u64).sum();
@@ -484,5 +599,28 @@ mod tests {
         // `l` alone is not a level and neither is a lowercase-l model name.
         assert!(!is_runtime_member("l"));
         assert!(!is_runtime_member("lamp"));
+    }
+
+    #[test]
+    fn boot_priority_contains_only_the_complete_rust_chrome_pack() {
+        for name in [
+            "d",
+            "g2d",
+            "i0.png",
+            "i12.png",
+            "fr_game.png",
+            "lock.png",
+            "dmgL.png",
+            "wm.png",
+            "antirad.png",
+            "languages/en/d",
+            "languages/en/language.toml",
+            "pages/english/page",
+        ] {
+            assert!(is_boot_member(name), "{name} is needed by ChromePack");
+        }
+        for name in ["l0", "l16", "objects", "pers.m3g", "texobj1.png", "0.mid"] {
+            assert!(!is_boot_member(name), "{name} may load behind the menu");
+        }
     }
 }

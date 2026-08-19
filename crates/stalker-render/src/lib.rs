@@ -281,8 +281,11 @@ pub fn mascot_special_binding(model_path: &str) -> Option<(&'static str, Option<
     } else if path == "flash.mbac" {
         Some(("t3.bmp", Some("flash.mtra")))
     } else if path == "sky3_00.mbac" {
-        // Sky3 survives in the archive but is absent from the object table;
-        // its sibling sky models and UV range identify the shared sky atlas.
+        // Sky3 survives in the archive but is absent from the object table.
+        // `t3` supplies the containing build's atlas dimensions needed to
+        // normalize its pixel UVs; `load_catalog_scene` deliberately clears
+        // the material binding below because those UVs select the atlas slots
+        // reused for fire and foliage, not a surviving third Mascot sky.
         Some(("t3.bmp", None))
     } else {
         None
@@ -294,6 +297,25 @@ pub fn load_catalog_scene(
     database: &Path,
     model_sha256: &str,
     archive: &str,
+) -> Result<CatalogScene, RenderError> {
+    load_catalog_scene_with_z1_basis(database, model_sha256, archive, true)
+}
+
+/// Loads a model for composition into a recovered level. Unlike the museum
+/// loader, Z1 remains in its M3G Y-up runtime basis.
+pub fn load_catalog_level_scene(
+    database: &Path,
+    model_sha256: &str,
+    archive: &str,
+) -> Result<CatalogScene, RenderError> {
+    load_catalog_scene_with_z1_basis(database, model_sha256, archive, false)
+}
+
+fn load_catalog_scene_with_z1_basis(
+    database: &Path,
+    model_sha256: &str,
+    archive: &str,
+    z1_presentation: bool,
 ) -> Result<CatalogScene, RenderError> {
     let connection =
         Connection::open_with_flags(database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -402,7 +424,8 @@ pub fn load_catalog_scene(
     } else {
         None
     };
-    let scene = match model_kind.as_str() {
+    let mut scene = match model_kind.as_str() {
+        "custom/z1" if z1_presentation => stalker_scene::from_z1_presentation(&model)?,
         "custom/z1" => stalker_scene::from_z1(&model)?,
         "model/m3g" => stalker_scene::from_m3g(&model)?,
         "model/mascot-mbac" => {
@@ -413,6 +436,11 @@ pub fn load_catalog_scene(
         }
         _ => unreachable!("catalog query limits scene kinds"),
     };
+    if model_kind == "model/mascot-mbac" && normalized_path(&model_path) == "sky3_00.mbac" {
+        for material in &mut scene.materials {
+            material.texture = None;
+        }
+    }
     let mut textures = Vec::with_capacity(scene.materials.len());
     let mut texture_sha256 = Vec::with_capacity(scene.materials.len());
     for material in &scene.materials {
@@ -726,6 +754,12 @@ pub struct LevelFrame<'a> {
     /// recovered residency rule, which already draws no sky from a vantage
     /// outside every room.
     pub sky_visible: bool,
+    /// Forces the neutral whole-level inspection light even if the framed
+    /// camera happens to fall inside a recovered room bound. Prerendered map
+    /// cards use bounds with room-enclosing sky geometry removed, so their
+    /// camera is an outside overview by construction even when a much larger
+    /// recovered room bound still contains it.
+    pub force_outside_inspection_light: bool,
     /// Which resident build of the level is being drawn. Every build repeats
     /// the same rooms at the same coordinates, so the sky must be resolved
     /// against the one the frame is actually drawing.
@@ -786,13 +820,19 @@ pub fn render_level(
         .collect::<Vec<_>>();
     let partition_slots =
         partitions.map(|partitions| partitions.primitive_slots(scene.primitives.len()));
-    // One resident sky: the room the eye is standing in, or none at all from
-    // outside every room.
-    let sky_section = level.filter(|level| level.sky_visible).and_then(|level| {
+    let camera_section = level.and_then(|level| {
         level
             .partitions
             .sky_section_slot(level.build_slot, pose.position)
     });
+    // One resident sky: the room the eye is standing in, or none at all from
+    // outside every room.
+    let sky_section = level.filter(|level| level.sky_visible).and(camera_section);
+    let outside_level_lights = level
+        .is_some_and(|level| level.force_outside_inspection_light || camera_section.is_none())
+        .then(|| {
+            [stalker_scene::outside_level_inspection_light().state_at(options.animation_time_ms)]
+        });
 
     // Opaque geometry in recovered file order, then blended geometry back to
     // front, with the blended half testing depth without writing it. Both
@@ -805,7 +845,7 @@ pub fn render_level(
     let camera_aligned = scene
         .primitives
         .iter()
-        .map(|primitive| primitive.sprite.is_some())
+        .map(|primitive| primitive.sprite.is_some_and(|sprite| sprite.camera_aligned))
         .collect::<Vec<_>>();
     let screen_axes = stalker_scene::ScreenAxes::from_view(pose.target - pose.position, pose.up);
     let draw_order = stalker_scene::TransparencyOrder::new(scene).frame_order(
@@ -850,11 +890,15 @@ pub fn render_level(
                 ))
             })?;
         let writes_depth = material.draw_class().writes_depth();
-        let lights = match owning_slot
-            .and_then(|slot| partitions.and_then(|partitions| partitions.sections.get(slot)))
-        {
-            Some(partition) => &light_states[partition.light_range.clone()],
-            None => light_states.as_slice(),
+        let lights = if let Some(outside) = &outside_level_lights {
+            outside.as_slice()
+        } else {
+            match owning_slot
+                .and_then(|slot| partitions.and_then(|partitions| partitions.sections.get(slot)))
+            {
+                Some(partition) => &light_states[partition.light_range.clone()],
+                None => light_states.as_slice(),
+            }
         };
         for indices in primitive.indices.chunks_exact(3) {
             let vertices = indices
@@ -1085,6 +1129,47 @@ mod tests {
         }
     }
 
+    #[test]
+    fn fixed_sprite_planes_keep_their_volume_in_cpu_prerenders() {
+        let scene = Scene::m3g_scaled_sprite_exhibit(
+            "effect.png".into(),
+            65,
+            stalker_scene::ScaledSprite {
+                sheet_columns: 1,
+                frame_count: 1,
+                frame_duration_ms: 0.0,
+                phase_offset_ms: 0.0,
+                camera_aligned: true,
+            },
+        )
+        .expect("crossed sprite scene");
+        let texture = Texture::from_rgba(1, 1, vec![255; 4]).expect("opaque texture");
+        let textures = [Some(texture.clone()), Some(texture)];
+        let options = SnapshotOptions {
+            width: 64,
+            height: 64,
+            yaw_radians: 0.0,
+            pitch_radians: 0.0,
+            ..SnapshotOptions::museum_preview()
+        };
+        let face_on = render(&scene, &textures, options).expect("face-on render");
+        let diagonal = render(
+            &scene,
+            &textures,
+            SnapshotOptions {
+                yaw_radians: std::f32::consts::FRAC_PI_4,
+                ..options
+            },
+        )
+        .expect("diagonal render");
+
+        assert_ne!(
+            face_on.fnv1a64(),
+            diagonal.fnv1a64(),
+            "fixed crossed planes collapsed into camera-facing billboards"
+        );
+    }
+
     fn centre_pixel(snapshot: &Snapshot) -> [u8; 4] {
         let index =
             (snapshot.height as usize / 2) * snapshot.width as usize + snapshot.width as usize / 2;
@@ -1213,6 +1298,7 @@ mod tests {
             partitions: &partitions,
             sky_primitives: &sky_primitives,
             sky_visible: true,
+            force_outside_inspection_light: false,
             build_slot: 0,
         };
         let options = SnapshotOptions {
@@ -1248,6 +1334,81 @@ mod tests {
                 .chunks_exact(4)
                 .all(|pixel| pixel[1] < 10 || pixel == BACKGROUND),
             "a room the eye is not standing in contributed its sky"
+        );
+    }
+
+    #[test]
+    fn prerendered_level_overview_can_force_the_outside_inspection_light() {
+        let mut scene = two_quads(0);
+        scene.primitives.truncate(1);
+        for vertex in &mut scene.primitives[0].vertices {
+            vertex.color = [1.0; 4];
+        }
+        scene.materials.truncate(1);
+        scene.materials[0].unlit = false;
+        let mut zero_ambient = stalker_scene::outside_level_inspection_light();
+        zero_ambient.intensity = 0.0;
+        scene.lights = vec![zero_ambient];
+
+        let partitions = LevelPartitions::single_build(
+            "set-0",
+            vec![LevelSectionPartition {
+                index: 0,
+                primitive_range: 0..1,
+                light_range: 0..1,
+                // Deliberately contains the camera used below. A built-map
+                // card is still an outside overview when a room-enclosing sky
+                // makes the recovered section bound much larger than the
+                // visible, sky-free arrangement it frames.
+                bounds: Bounds {
+                    minimum: [-10.0; 3],
+                    maximum: [10.0; 3],
+                    center: [0.0; 3],
+                    radius: 20.0,
+                },
+                background_color: 0,
+            }],
+        );
+        let sky_primitives = [false];
+        let recovered_frame = LevelFrame {
+            partitions: &partitions,
+            sky_primitives: &sky_primitives,
+            sky_visible: false,
+            force_outside_inspection_light: false,
+            build_slot: 0,
+        };
+        let options = SnapshotOptions {
+            width: 32,
+            height: 32,
+            yaw_radians: 0.0,
+            pitch_radians: 0.0,
+            distance_in_radii: 2.7,
+            ..SnapshotOptions::museum_preview()
+        };
+        let recovered = render_level(&scene, &[None], options, Some(recovered_frame))
+            .expect("recovered zero ambient renders");
+        let forced = render_level(
+            &scene,
+            &[None],
+            options,
+            Some(LevelFrame {
+                force_outside_inspection_light: true,
+                ..recovered_frame
+            }),
+        )
+        .expect("forced inspection ambient renders");
+        let recovered_rgb = centre_pixel(&recovered)[..3]
+            .iter()
+            .map(|component| u16::from(*component))
+            .sum::<u16>();
+        let forced_rgb = centre_pixel(&forced)[..3]
+            .iter()
+            .map(|component| u16::from(*component))
+            .sum::<u16>();
+        assert!(
+            forced_rgb > recovered_rgb + 500,
+            "forced overview light did not brighten zero-ambient geometry: \
+             recovered={recovered_rgb}, forced={forced_rgb}"
         );
     }
 

@@ -29,8 +29,8 @@ use stalker_gpu::{
 };
 use stalker_present::driver::GamePresenter;
 use stalker_present::{
-    fly_pointer_direction, level_inspection_runtime, locality_fly_radius, up_axis_vector, Camera,
-    CameraMode, FLY_KEYBOARD_RADII_PER_SECOND, FLY_POINTER_CLICK_RADII,
+    fly_pointer_direction, fly_speed_scale, level_inspection_runtime, profile_up_axis,
+    up_axis_vector, Camera, CameraMode, FLY_KEYBOARD_RADII_PER_SECOND, FLY_POINTER_CLICK_RADII,
     FLY_POINTER_RADII_PER_SECOND,
 };
 use stalker_scene::compose::{
@@ -347,8 +347,8 @@ impl InspectionState {
     }
 }
 
-/// Which resident build of a level is showing, and the per-build state that
-/// selecting one switches between.
+/// Which resident build of a level is showing, and the per-build navigation
+/// state that selecting one switches between.
 ///
 /// This is the **single owner** of the selection. The room selector, the
 /// section list, the URL, and the build `<select>` are all read back off it
@@ -363,9 +363,9 @@ impl InspectionState {
 /// built from the combined scene's per-primitive maps, which already span
 /// every resident build, so one per build would be seven identical tables.
 ///
-/// Selecting is all that happens on a switch: the geometry, the textures and
-/// the pipelines are already uploaded, so the cost is a range change and a
-/// camera that is deliberately left exactly where the visitor put it.
+/// Animation time is deliberately synchronized across every inspection below:
+/// it is exhibit state, not build state. Pausing or scrubbing once must show
+/// every resident renderer/build at the same recovered instant.
 struct LevelBuildLens {
     /// One navigation runtime per resident build, in `LevelPartitions::builds`
     /// order.
@@ -383,6 +383,12 @@ impl LevelBuildLens {
 
     fn selected_mut(&mut self) -> &mut InspectionState {
         &mut self.inspections[self.selected]
+    }
+
+    fn set_animation_time(&mut self, milliseconds: f32) {
+        for inspection in &mut self.inspections {
+            inspection.set_animation_time(milliseconds);
+        }
     }
 }
 
@@ -405,6 +411,14 @@ struct App {
     /// Opaque-first, blended-back-to-front draw ordering for the scene pass.
     transparency: stalker_gpu::TransparencyOrder,
     material_bind_groups: Vec<wgpu::BindGroup>,
+    /// Standalone exhibit texture variants uploaded before the loading cover
+    /// is removed. Selector changes clone only lightweight GPU handles from
+    /// this table; they never fetch, decode, or upload an image.
+    resident_material_sets: HashMap<String, MaterialResidency>,
+    /// Identifier of the resident set currently bound to the scene. Exposed
+    /// for deterministic browser checks so a character-tier switch cannot
+    /// silently fall back to the raw model's `null.png` materials.
+    active_material_set_id: Option<String>,
     material_blending_modes: Vec<i8>,
     material_cull_back_faces: Vec<bool>,
     camera_buffer: wgpu::Buffer,
@@ -540,7 +554,7 @@ impl App {
         let camera_aligned = scene
             .primitives
             .iter()
-            .map(|primitive| primitive.sprite.is_some())
+            .map(|primitive| primitive.sprite.is_some_and(|sprite| sprite.camera_aligned))
             .collect::<Vec<_>>();
         let stalker_gpu::SceneGeometry {
             vertices,
@@ -640,7 +654,14 @@ impl App {
                     .and_then(|exhibit| exhibit.composed_bounds(&scene))
             })
             .unwrap_or(scene.bounds);
-        let mut camera = Camera::new(bounds, up_axis_vector(scene.up_axis));
+        let camera_up = level_partitions
+            .as_ref()
+            .and_then(|partitions| partitions.build(selected_build))
+            .map_or_else(
+                || up_axis_vector(scene.up_axis),
+                |build| profile_up_axis(build.runtime_profile),
+            );
+        let mut camera = Camera::new(bounds, camera_up);
         if let Some(lens) = level_lens.as_ref() {
             camera.apply_inspection_pose(bounds, lens.selected().camera());
         }
@@ -741,6 +762,8 @@ impl App {
             draws,
             transparency,
             material_bind_groups,
+            resident_material_sets: HashMap::new(),
+            active_material_set_id: None,
             material_blending_modes,
             material_cull_back_faces,
             camera_buffer,
@@ -844,27 +867,6 @@ impl App {
         )
     }
 
-    /// The selected build's room spheres, feeding the locality-based fly
-    /// speed. Derived rather than stored: the owner is the partition table,
-    /// and a stored copy would have to be refreshed on every build switch.
-    fn fly_room_spheres(&self) -> Vec<(Vec3, f32)> {
-        self.level_partitions
-            .as_ref()
-            .map(|partitions| {
-                partitions
-                    .build_sections(self.selected_build_slot())
-                    .iter()
-                    .map(|section| {
-                        (
-                            Vec3::from_array(section.bounds.center),
-                            section.bounds.radius,
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
     /// Bounds of the selected palette entries, so framing follows the node on
     /// show instead of the whole container.
     fn node_selection_bounds(&self) -> Option<stalker_scene::Bounds> {
@@ -882,7 +884,11 @@ impl App {
             })
             .cloned()
             .collect::<Vec<_>>();
-        stalker_scene::primitive_bounds(&selected, self.scene.skeleton.as_ref()).ok()
+        // Palette-node exhibits are intentionally frozen at clip time zero.
+        // Frame exactly that posed geometry: sampling the whole cycle points
+        // behind a rifle, while discarding the action points at its bind pose,
+        // which is not necessarily where frame zero draws it either.
+        stalker_scene::primitive_bounds_at(&selected, self.scene.skeleton.as_ref(), 0.0).ok()
     }
 
     /// The bounds the camera frames on reset: the active room in section
@@ -895,7 +901,12 @@ impl App {
     /// Level scope widens only the far clip plane to the whole level so
     /// distant rooms stay visible during cross-room flight.
     fn far_clip_radius(&self) -> Option<f32> {
-        self.render_scope.far_clip_radius(self.scene.bounds.radius)
+        let selected_radius = self
+            .level_partitions
+            .as_ref()
+            .and_then(|partitions| partitions.build_bounds(self.selected_build_slot()))
+            .map_or(self.scene.bounds.radius, |bounds| bounds.radius);
+        self.render_scope.far_clip_radius(selected_radius)
     }
 
     /// The shared scope-dependent visibility facts of the current frame.
@@ -914,15 +925,21 @@ impl App {
         }
     }
 
-    /// The radius fly speed scales with this frame: a smooth locality-based
-    /// blend of every resident room's scale, so crossing a room or map
-    /// boundary never snaps the speed. Standalone scenes have no rooms and
-    /// keep the historical framing-radius speed. Orbit behavior is untouched
-    /// -- `camera.radius` still drives zoom limits and reset framing.
-    fn fly_speed_radius(&self) -> f32 {
-        locality_fly_radius(
-            &self.fly_room_spheres(),
-            self.camera.position,
+    /// Levels use one constant source-coordinate flight speed, converted to
+    /// their runtime basis. Standalone models retain framing-radius scaling so
+    /// differently sized artifacts remain inspectable. Orbit framing is
+    /// untouched.
+    fn fly_speed_scale(&self) -> f32 {
+        let selected_profile = self.level_partitions.as_ref().and_then(|partitions| {
+            partitions
+                .build(self.selected_build_slot())
+                .map(|build| build.runtime_profile)
+        });
+        fly_speed_scale(
+            selected_profile.map(|profile| match profile {
+                stalker_scene::LevelRuntimeProfile::M3g => stalker_scene::UpAxis::Y,
+                stalker_scene::LevelRuntimeProfile::Mascot => stalker_scene::UpAxis::Z,
+            }),
             self.camera.radius,
         )
     }
@@ -979,8 +996,8 @@ impl App {
         if self.game.is_some() {
             return;
         }
-        if let Some(inspection) = self.inspection_mut() {
-            inspection.set_animation_time(time_ms);
+        if let Some(lens) = self.level_lens.as_mut() {
+            lens.set_animation_time(time_ms);
         } else {
             self.standalone_animation_time_ms = time_ms.max(0.0);
         }
@@ -1062,13 +1079,9 @@ impl App {
             } else {
                 1.0
             };
-            // Speed follows the smooth locality-based room scale rather than
-            // the active section's radius, so flight through a whole level
-            // never snaps at room boundaries; Shift boost multiplies it as
-            // before.
-            let speed_radius = self.fly_speed_radius();
+            let speed_scale = self.fly_speed_scale();
             self.camera.position += movement.normalize_or_zero()
-                * speed_radius
+                * speed_scale
                 * FLY_KEYBOARD_RADII_PER_SECOND
                 * boost
                 * delta;
@@ -1078,7 +1091,7 @@ impl App {
             // for LMB and bit 1 for RMB; holding both cancels locomotion.
             let pointer_direction = fly_pointer_direction(self.fly_pointer_buttons);
             self.camera.position +=
-                forward * speed_radius * FLY_POINTER_RADII_PER_SECOND * pointer_direction * delta;
+                forward * speed_scale * FLY_POINTER_RADII_PER_SECOND * pointer_direction * delta;
         }
         self.sync_inspection_camera();
     }
@@ -1096,6 +1109,12 @@ impl App {
             if game.enemy_primitive_hidden(primitive_index) {
                 return false;
             }
+        } else if self
+            .level_lens
+            .as_ref()
+            .is_some_and(|lens| lens.exhibit.archival_primitive_hidden(primitive_index))
+        {
+            return false;
         }
         // A raw M3G exhibit shows one palette entry at a time, because
         // `World.loadLocation` duplicates exactly one `World.find` result per
@@ -1163,12 +1182,17 @@ impl App {
         // shared pose and that section's own light slice, so a draw is lit by
         // the room that placed it rather than by the active room.
         if self.render_scope != RenderScope::Section {
+            let outside_every_room = self.level_partitions.as_ref().is_some_and(|partitions| {
+                sky_section_slot(partitions, self.selected_build_slot(), self.camera.position)
+                    .is_none()
+            });
             self.section_cameras.refresh(
                 &self.queue,
                 &self.scene.lights,
                 &view,
                 self.show_back_faces,
                 animation_time_ms,
+                outside_every_room,
             );
         }
         if stalker_gpu::needs_model_stream_update(&self.scene) {
@@ -1573,6 +1597,20 @@ impl Viewer {
             .ok_or_else(|| JsValue::from_str(&format!("level build slot {slot} is absent")))
     }
 
+    /// Runtime lineage of the selected resident build, for keeping the page's
+    /// renderer selector derived from the viewer rather than from URL state.
+    pub fn level_runtime_profile(&self) -> Result<String, JsValue> {
+        let app = self.app.borrow();
+        app.level_partitions
+            .as_ref()
+            .and_then(|partitions| partitions.build(app.selected_build_slot()))
+            .map(|build| match build.runtime_profile {
+                stalker_scene::LevelRuntimeProfile::M3g => "m3g".to_owned(),
+                stalker_scene::LevelRuntimeProfile::Mascot => "mascot".to_owned(),
+            })
+            .ok_or_else(|| JsValue::from_str("viewer is not a level scene"))
+    }
+
     /// Shows another resident build of this level.
     ///
     /// Nothing is fetched, parsed or uploaded: every build is already resident,
@@ -1581,7 +1619,8 @@ impl Viewer {
     /// comparison and a comparison is only fair if everything except the build
     /// holds still:
     ///
-    /// * the camera, exactly, including fly mode and pointer capture;
+    /// * the physical camera viewpoint, converted between the M3G and Mascot
+    ///   coordinate bases when the selected runtime changes;
     /// * the animation clock, so both builds are seen at the same moment of
     ///   the same recovered cycle;
     /// * the room, by its recovered index, falling back to the new build's own
@@ -1601,9 +1640,22 @@ impl Viewer {
         if slot == app.selected_build_slot() {
             return Ok(());
         }
+        let previous_slot = app.selected_build_slot();
+        let (previous_profile, next_profile) = app
+            .level_partitions
+            .as_ref()
+            .and_then(|partitions| {
+                Some((
+                    partitions.build(previous_slot)?.runtime_profile,
+                    partitions.build(slot)?.runtime_profile,
+                ))
+            })
+            .expect("both resident build slots were resolved above");
         let lens = app.level_lens.as_ref().expect("lens presence proved above");
         let section_index = lens.selected().section_index();
         let animation_time_ms = lens.selected().animation_time_milliseconds();
+        app.camera
+            .rebase_level_profile(previous_profile, next_profile);
         let camera_pose = app.camera.inspection_pose();
         let lens = app.level_lens.as_mut().expect("lens presence proved above");
         lens.selected = slot;
@@ -1853,6 +1905,33 @@ impl Viewer {
         self.app.borrow().node_selection.clone()
     }
 
+    /// Frames the current model or selected palette node broadside: its bore
+    /// axis is perpendicular to the view direction, avoiding foreshortening
+    /// while leaving recovered geometry and free orbit untouched.
+    pub fn frame_weapon_profile(&self) {
+        let mut app = self.app.borrow_mut();
+        let primitives = app
+            .scene
+            .primitives
+            .iter()
+            .filter(|primitive| {
+                app.node_selection.is_empty()
+                    || primitive
+                        .source_user_id
+                        .is_some_and(|user_id| app.node_selection.contains(&user_id))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let bounds = app.node_selection_bounds().unwrap_or(app.scene.bounds);
+        app.bounds = bounds;
+        app.camera = Camera::new(bounds, app.camera.up);
+        if let Some([yaw, pitch]) =
+            stalker_scene::primitive_profile_camera_angles_at(&app.scene, &primitives, 0.0)
+        {
+            app.camera.set_orbit_angles(yaw, pitch);
+        }
+    }
+
     /// Controls the museum-only inspection override. Disabling it restores
     /// the material's recovered game culling and lighting behavior.
     pub fn set_show_back_faces(&self, show: bool) {
@@ -1923,6 +2002,58 @@ impl Viewer {
             .map_or(-1, |exhibit| exhibit.archetype)
     }
 
+    /// Uploads one complete material-image array into the exhibit's resident
+    /// texture table. The page calls this for every selector option before it
+    /// removes the loading cover.
+    pub fn preload_material_set(
+        &self,
+        id: String,
+        texture_images: js_sys::Array,
+    ) -> Result<(), JsValue> {
+        let mut app = self.app.borrow_mut();
+        if app.resident_material_sets.contains_key(&id) {
+            return Ok(());
+        }
+        let materials = material_bind_groups(
+            &app.device,
+            &app.queue,
+            &app.pipelines.layouts,
+            &app.scene,
+            &texture_images,
+        );
+        app.resident_material_sets.insert(id, materials);
+        Ok(())
+    }
+
+    /// Selects a texture set that was uploaded by
+    /// [`Viewer::preload_material_set`]. This is intentionally synchronous:
+    /// no network, image decode, or GPU upload is permitted on selector input.
+    pub fn set_material_set(&self, id: String) -> Result<(), JsValue> {
+        let mut app = self.app.borrow_mut();
+        let Some(materials) = app.resident_material_sets.get(&id) else {
+            return Err(JsValue::from_str(&format!(
+                "material set {id} was not preloaded"
+            )));
+        };
+        let bind_groups = materials.bind_groups.clone();
+        let texture_bytes = materials.texture_bytes;
+        let distinct_textures = materials.distinct_textures;
+        app.material_bind_groups = bind_groups;
+        app.material_texture_bytes = texture_bytes;
+        app.distinct_material_textures = distinct_textures;
+        app.active_material_set_id = Some(id);
+        Ok(())
+    }
+
+    /// The resident material set currently bound to the exhibit.
+    pub fn material_set_id(&self) -> String {
+        self.app
+            .borrow()
+            .active_material_set_id
+            .clone()
+            .unwrap_or_default()
+    }
+
     /// Rebinds the composed group to another recovered enemy variant: the
     /// faction body texture and the single weapon mesh move together, exactly
     /// as `loadEnemyCharacterModel` binds them.
@@ -1950,6 +2081,32 @@ impl Viewer {
         app.material_bind_groups = materials.bind_groups;
         app.material_texture_bytes = materials.texture_bytes;
         app.distinct_material_textures = materials.distinct_textures;
+        app.active_material_set_id = None;
+        if let Some(exhibit) = app.character.as_mut() {
+            exhibit.archetype = archetype;
+            exhibit.visible = visible;
+        }
+        Ok(())
+    }
+
+    /// Re-composes the enemy with a texture set that is already GPU-resident.
+    pub fn set_character_archetype_preloaded(
+        &self,
+        archetype: i8,
+        material_set_id: String,
+    ) -> Result<(), JsValue> {
+        {
+            let app = self.app.borrow();
+            if app.character.is_none() {
+                return Err(JsValue::from_str("viewer is not a character exhibit"));
+            }
+        }
+        let visible = {
+            let app = self.app.borrow();
+            CharacterExhibit::visibility(&app.scene, archetype)?
+        };
+        self.set_material_set(material_set_id)?;
+        let mut app = self.app.borrow_mut();
         if let Some(exhibit) = app.character.as_mut() {
             exhibit.archetype = archetype;
             exhibit.visible = visible;
@@ -2033,7 +2190,7 @@ fn attach_events(app: &Rc<RefCell<App>>) -> Result<(), JsValue> {
                     _ => 0.0,
                 };
                 let forward = app.camera.forward();
-                let distance = app.fly_speed_radius() * FLY_POINTER_CLICK_RADII * direction;
+                let distance = app.fly_speed_scale() * FLY_POINTER_CLICK_RADII * direction;
                 app.camera.position += forward * distance;
                 app.camera.target = app.camera.position + forward * app.camera.distance;
             }
@@ -2251,8 +2408,9 @@ fn assemble_level_builds(
         // Each build navigates its own rooms. `level_inspection_runtime` reads
         // the partition table, so it is handed the slice belonging to this
         // build rather than the whole resident set.
-        let build_partitions = LevelPartitions::single_build(
+        let build_partitions = LevelPartitions::single_build_with_profile(
             id.clone(),
+            manifest.runtime_profile,
             assembled.partitions.build_sections(slot).to_vec(),
         );
         let inspection =
@@ -2293,8 +2451,8 @@ pub async fn start_z1_viewer(
     data: Vec<u8>,
     texture_images: js_sys::Array,
 ) -> Result<Viewer, JsValue> {
-    let scene =
-        stalker_scene::from_z1(&data).map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let scene = stalker_scene::from_z1_presentation(&data)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
     start_scene_viewer(
         canvas,
         scene,
@@ -2315,8 +2473,9 @@ pub async fn start_m3g_viewer(
     data: Vec<u8>,
     texture_images: js_sys::Array,
 ) -> Result<Viewer, JsValue> {
-    let scene =
+    let mut scene =
         stalker_scene::from_m3g(&data).map_err(|error| JsValue::from_str(&error.to_string()))?;
+    stalker_present::prepare_character_inspection_scene(&mut scene);
     start_scene_viewer(
         canvas,
         scene,
@@ -2347,8 +2506,9 @@ pub async fn start_character_viewer(
     texture_images: js_sys::Array,
     archetype: i8,
 ) -> Result<Viewer, JsValue> {
-    let scene =
+    let mut scene =
         stalker_scene::from_m3g(&data).map_err(|error| JsValue::from_str(&error.to_string()))?;
+    stalker_present::prepare_character_inspection_scene(&mut scene);
     start_scene_viewer(
         canvas,
         scene,

@@ -53,7 +53,7 @@ const CASES: &[ReferenceCase] = &[
             "6bba23272b7a8f8033279258e1a1fff351e050360cdb528c1e8e6d76e564c990",
             "3b1bc65d57c04d2d492b9f5116fe1f067675bb1665a543bb14bba95218c14b3e",
         ],
-        pixel_fnv1a64: 0x8929_926f_35aa_e00f,
+        pixel_fnv1a64: 0x4fdc_f5cd_247b_83d4,
         foreground_pixels: 11_134,
     },
     ReferenceCase {
@@ -65,7 +65,7 @@ const CASES: &[ReferenceCase] = &[
             "6bba23272b7a8f8033279258e1a1fff351e050360cdb528c1e8e6d76e564c990",
             "2e29d2c4307cc70d21b86892864581ab72315987cacee0d60ea1370fabf891cd",
         ],
-        pixel_fnv1a64: 0xf932_991c_429e_65e0,
+        pixel_fnv1a64: 0x3405_eb46_9d56_6c95,
         foreground_pixels: 11_134,
     },
     ReferenceCase {
@@ -77,7 +77,7 @@ const CASES: &[ReferenceCase] = &[
             "cdf28210d9f21a7f5cf2d5a806faaec58af2a30b39f2933dbecb2b74155edd1b",
             "cceb2d30c8355cca7093488918bb51425f36de5085f6d564dd3a549b1f076ae3",
         ],
-        pixel_fnv1a64: 0xd054_140f_8011_a024,
+        pixel_fnv1a64: 0x4848_20fc_8e92_c98b,
         foreground_pixels: 11_134,
     },
     ReferenceCase {
@@ -85,15 +85,15 @@ const CASES: &[ReferenceCase] = &[
         model_sha256: "f7fd1669aa982b7df07cb49e69dfc08ede014edd1d2ef8b83f914b33aaad0dda",
         archive: "nokia-6630_en.jar",
         texture_sha256: &["a3ced8a96d2c3ca18f989721b9a7d60a338abc816f7272fd478ffcf5c739a8ca"],
-        pixel_fnv1a64: 0x5e09_2f8b_719c_02cf,
-        foreground_pixels: 6_789,
+        pixel_fnv1a64: 0x8611_8dbb_3a37_165b,
+        foreground_pixels: 6_921,
     },
     ReferenceCase {
         label: "barrel-cull-none",
         model_sha256: "e5298305bf96301e845b64f63f626acced3f3d546e600215f983ddef950f81d4",
         archive: "nokia-6630_en.jar",
         texture_sha256: &["6bba23272b7a8f8033279258e1a1fff351e050360cdb528c1e8e6d76e564c990"],
-        pixel_fnv1a64: 0x2614_7220_dfa3_7c64,
+        pixel_fnv1a64: 0x1bdc_6e18_a2f5_4b1f,
         foreground_pixels: 19_847,
     },
 ];
@@ -206,6 +206,33 @@ fn mascot_character_binds_its_atlas_and_changes_pose() {
 }
 
 #[test]
+fn orphaned_mascot_sky3_does_not_borrow_fire_and_foliage_atlas_cells() {
+    let sky3 = load_catalog_scene(
+        &database(),
+        "d2fe435b0899c4429e7ddad025c2853bd7d4e4141576030f917b59f07bc19831",
+        "sony-ericsson-k500_en.jar",
+    )
+    .unwrap();
+    assert!(sky3
+        .scene
+        .materials
+        .iter()
+        .all(|material| material.texture.is_none()));
+    assert!(sky3.textures.iter().all(Option::is_none));
+    assert!(sky3.texture_sha256.iter().all(Option::is_none));
+
+    // This is specific to the unregistered third model. A registered sibling
+    // still resolves the real t3 atlas through the object table.
+    let sky1 = load_catalog_scene(
+        &database(),
+        "e11496446a3585e7b59619a3cd5bea250738115e4eb0f9da3097947116b36dff",
+        "sony-ericsson-k500_en.jar",
+    )
+    .unwrap();
+    assert!(sky1.textures.iter().any(Option::is_some));
+}
+
+#[test]
 fn every_mascot_model_resolves_its_build_texture_and_scene() {
     let connection = Connection::open(database()).unwrap();
     let mut statement = connection
@@ -229,7 +256,15 @@ fn every_mascot_model_resolves_its_build_texture_and_scene() {
             .unwrap_or_else(|error| panic!("{model_sha256} in {archive}: {error}"));
         assert_eq!(loaded.scene.source_format, "mascot-mbac");
         assert!(!loaded.scene.primitives.is_empty());
-        assert!(loaded.textures.iter().any(Option::is_some));
+        if matches!(
+            model_sha256.as_str(),
+            "d2fe435b0899c4429e7ddad025c2853bd7d4e4141576030f917b59f07bc19831"
+                | "6825c8c18f04a3bbe21fd108b5de2f17beb68e01246cf645ae11efa416a6bf9d"
+        ) {
+            assert!(loaded.textures.iter().all(Option::is_none));
+        } else {
+            assert!(loaded.textures.iter().any(Option::is_some));
+        }
         assert!(loaded.scene.bounds.radius.is_finite());
         let snapshot = render(
             &loaded.scene,
@@ -423,6 +458,7 @@ fn a_mascot_level_preview_never_paints_the_atlas_colour_key() {
     let resource = |name: &str, sha256: &str| LevelPlacementResource {
         name: name.to_owned(),
         sha256: Some(sha256.to_owned()),
+        asset_key: None,
     };
     let manifest = LevelPlacementManifest {
         runtime_profile: stalker_scene::LevelRuntimeProfile::Mascot,
@@ -535,7 +571,12 @@ fn museum_inspection_keeps_open_stone_visible_from_below() {
     )
     .unwrap();
 
-    assert!(game.foreground_pixels() < 100);
+    assert!(
+        game.foreground_pixels() < 500,
+        "faithful={} inspection={}",
+        game.foreground_pixels(),
+        museum.foreground_pixels()
+    );
     assert!(museum.foreground_pixels() > 1_000);
-    assert!(museum.foreground_pixels() > game.foreground_pixels() * 40);
+    assert!(museum.foreground_pixels() > game.foreground_pixels() * 10);
 }

@@ -22,7 +22,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use stalker_desktop::{assemble_live_level, import_content, load_game, NativePlay};
+use stalker_desktop::{
+    assemble_live_level, assemble_live_level_with_letov, import_content, load_game, NativePlay,
+};
 use stalker_engine::{GameEvent, InputCommand};
 use stalker_present::driver::ResidentLevel;
 use stalker_present::screens::ChromeInput;
@@ -32,11 +34,11 @@ use stalker_scene::Bounds;
 /// l0 campaign is missing before it can travel anywhere.
 const MAP_UNLOCK_ITEM: i16 = 100;
 
-/// Primitives the section-scoped pass issues draws for, measured from the N70
-/// content. The browser gate reads the same two numbers out of the live
-/// viewer, so "which level is on screen" has one answer on both surfaces.
-const L0S0_PRIMITIVES: usize = 59;
-const L1S0_PRIMITIVES: usize = 82;
+/// Resident primitive slots in each section, including the hidden blood-marker
+/// sprite. The browser gate reads the same two numbers out of the live viewer,
+/// so "which level is on screen" has one answer on both surfaces.
+const L0S0_PRIMITIVES: usize = 60;
+const L1S0_PRIMITIVES: usize = 83;
 
 fn jar_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar")
@@ -165,8 +167,8 @@ impl Host {
             .expect("the resident table answers for the live section index")
     }
 
-    /// How many resident primitives the section-scoped pass would issue draws
-    /// for. The browser gate reads the same number back out of the live
+    /// How many resident primitive slots the section-scoped pass owns. The
+    /// browser gate reads the same number back out of the live
     /// viewer (`Viewer::level_section_primitive_count`), so both surfaces are
     /// pinned to one measurement of the recovered content.
     fn drawn_primitive_count(&self) -> usize {
@@ -271,6 +273,302 @@ fn recovered_room(
 
 fn same_bounds(left: &Bounds, right: &Bounds) -> bool {
     left.minimum == right.minimum && left.maximum == right.maximum
+}
+
+/// The hidden code replaces ordinary `l1s0` with the self-contained
+/// `autumn_camp` / `l1s4` scene before assembly. The alternate sky,
+/// campfire ring and clear sightline, camera-aligned player body, Makhno's
+/// seated frame, and removed weapon components must therefore agree for
+/// native and WASM consumers of the shared bundle.
+#[test]
+fn autumn_camp_is_a_distinct_first_camp_scene_bundle() {
+    if !jar_path().exists() {
+        return;
+    }
+    let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
+    let ordinary = load_game(&content, "levels/l1").expect("the first camp opens");
+    assert!(ordinary.bundle.scene_variant.is_none());
+    let (bundle, assembled, _warnings) =
+        assemble_live_level_with_letov(&content, &ordinary.session, true)
+            .expect("the autumn camp assembles");
+    assert_eq!(
+        bundle.scene_variant.as_deref(),
+        Some(stalker_present::AUTUMN_CAMP_SCENE_ID)
+    );
+    assert!(ResidentLevel::of_bundle(&bundle).is_autumn_camp());
+    let section = bundle
+        .manifest
+        .sections
+        .iter()
+        .find(|section| section.index == 0)
+        .expect("l1s4 section");
+    assert!(section
+        .instances
+        .iter()
+        .any(|instance| instance.model.name == "Sky2_00.z1"));
+    assert!(!section
+        .instances
+        .iter()
+        .any(|instance| instance.model.name == "Sky1_00.z1"));
+    assert!(bundle
+        .assets
+        .iter()
+        .any(|asset| asset.model == "Sky2_00.z1"));
+    assert_eq!(section.ambient_light_color, 0x00ad_9cad);
+    assert_eq!(section.ambient_light_intensity, 2.0);
+    assert_eq!(section.background_color, 0x0039_2e3d);
+
+    let trigger_codes = &ordinary
+        .session
+        .gameplay()
+        .expect("live first camp")
+        .interactive_trigger_codes[0];
+    let expected = [
+        (1, [1.3, 0.3, 2.7]),
+        (4, [2.2, 0.3, 1.1]),
+        (5, [4.8, 0.3, 0.7]),
+        (6, [2.3, 0.3, 4.9]),
+        (7, [5.9, 0.3, 2.5]),
+    ];
+    let mut staged = 0usize;
+    for instance in section
+        .instances
+        .iter()
+        .filter(|instance| instance.object_type == 4 && instance.interactive_index.is_some())
+    {
+        let code = trigger_codes[instance.interactive_index.expect("interactive owner")];
+        let (_, translation) = expected
+            .iter()
+            .find(|(expected_code, _)| *expected_code == code)
+            .expect("every l1s4 character has a staged role");
+        assert_eq!(
+            instance.transform.as_ref().unwrap().translation,
+            *translation
+        );
+        assert!(instance
+            .character_components
+            .iter()
+            .all(|component| component.animation_time_ms == 2_100.0));
+        assert!(instance
+            .character_components
+            .iter()
+            .all(|component| component
+                .source_user_ids
+                .iter()
+                .all(|user_id| !(22..=24).contains(user_id))));
+        let translation = instance.transform.as_ref().unwrap().translation;
+        let fire_distance =
+            ((translation[0] - 3.6).powi(2) + (translation[2] - 2.7).powi(2)).sqrt();
+        let maximum_fire_distance = if code == 6 { 2.75 } else { 2.5 };
+        assert!(
+            fire_distance < maximum_fire_distance,
+            "character {code} sits close to the fire: {fire_distance}"
+        );
+        let camera_to_fire = [3.6_f32 - 5.0, 2.7_f32 - 6.0];
+        let camera_to_character = [translation[0] - 5.0, translation[2] - 6.0];
+        let line_length_squared = camera_to_fire[0].powi(2) + camera_to_fire[1].powi(2);
+        let along = ((camera_to_character[0] * camera_to_fire[0]
+            + camera_to_character[1] * camera_to_fire[1])
+            / line_length_squared)
+            .clamp(0.0, 1.0);
+        let nearest = [
+            5.0 + along * camera_to_fire[0],
+            6.0 + along * camera_to_fire[1],
+        ];
+        let sightline_distance =
+            ((translation[0] - nearest[0]).powi(2) + (translation[2] - nearest[1]).powi(2)).sqrt();
+        assert!(
+            sightline_distance > 1.0,
+            "character {code} stays clear of the camera-to-fire sightline: {sightline_distance}"
+        );
+        staged += 1;
+    }
+    assert_eq!(staged, 5);
+    let player_body = section
+        .instances
+        .iter()
+        .find(|instance| instance.object_type == 4 && instance.interactive_index.is_none())
+        .expect("camera-aligned seated player body");
+    let camera = section
+        .viewpoints
+        .iter()
+        .find(|viewpoint| viewpoint.index == 0)
+        .expect("initial first-camp camera")
+        .camera;
+    let player_translation = player_body.transform.as_ref().unwrap().translation;
+    let camera_to_body = [
+        player_translation[0] - camera.position[0],
+        player_translation[2] - camera.position[2],
+    ];
+    let body_distance = (camera_to_body[0].powi(2) + camera_to_body[1].powi(2)).sqrt();
+    assert!(
+        body_distance < 0.001,
+        "the seated proxy must be directly underneath the camera"
+    );
+    let expected_orientation =
+        glam::Quat::from_rotation_y((camera.yaw_degrees + 180.0).to_radians());
+    let player_orientation =
+        glam::Quat::from_array(player_body.transform.as_ref().unwrap().orientation);
+    assert!(player_orientation.dot(expected_orientation).abs() > 0.9999);
+    assert_eq!(player_translation[1], 0.3, "the proxy stays on the ground");
+    assert!(player_body
+        .character_components
+        .iter()
+        .all(|component| component.animation_time_ms == 2_100.0));
+    assert!(player_body
+        .character_components
+        .iter()
+        .all(|component| component
+            .source_user_ids
+            .iter()
+            .all(|user_id| !(22..=24).contains(user_id))));
+    assert_eq!(
+        section
+            .instances
+            .iter()
+            .filter(|instance| instance.object_type == 4)
+            .count(),
+        6,
+        "five camp characters plus the camera-aligned player body"
+    );
+    let section_bounds = assembled.partitions.section(0).unwrap().bounds;
+    let mut render_camera = stalker_present::Camera::new(
+        section_bounds,
+        stalker_present::up_axis_vector(assembled.scene.up_axis),
+    );
+    render_camera.apply_inspection_pose(
+        section_bounds,
+        stalker_engine::InspectionCamera {
+            position: camera.position,
+            yaw_degrees: camera.yaw_degrees,
+            pitch_degrees: 0.0,
+            free_flight: true,
+        },
+    );
+    let view_projection = render_camera.matrix(352.0 / 416.0);
+    let mut projected = 0usize;
+    let mut proxy_clip_w = (f32::INFINITY, f32::NEG_INFINITY);
+    for (index, primitive) in assembled.scene.primitives.iter().enumerate() {
+        if assembled.character_primitives[index]
+            && assembled.interactive_character_primitives[index].is_none()
+        {
+            for vertex in &primitive.vertices {
+                let clip = view_projection * glam::Vec3::from_array(vertex.position).extend(1.0);
+                proxy_clip_w.0 = proxy_clip_w.0.min(clip.w);
+                proxy_clip_w.1 = proxy_clip_w.1.max(clip.w);
+                if clip.w > 0.0 {
+                    let ndc = clip.truncate() / clip.w;
+                    if ndc.x.abs() <= 1.0 && ndc.y.abs() <= 1.0 {
+                        projected += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        proxy_clip_w.1 > 0.0,
+        "the seated player proxy must still cross the camera's forward clip half-space; got {projected} interior vertices and clip-w range {proxy_clip_w:?}"
+    );
+    let character_bounds = assembled.interactive_character_bounds();
+    assert_eq!(
+        character_bounds[0]
+            .iter()
+            .filter(|bounds| bounds.is_some())
+            .count(),
+        5,
+        "all moved characters retain renderer-derived interaction targets"
+    );
+    let interactive_index_for = |code| {
+        section
+            .instances
+            .iter()
+            .find(|instance| {
+                instance.object_type == 4
+                    && instance
+                        .interactive_index
+                        .and_then(|index| trigger_codes.get(index))
+                        == Some(&code)
+            })
+            .and_then(|instance| instance.interactive_index)
+            .expect("staged speaker interactive index")
+    };
+    let project_bounds = |bounds: &Bounds| {
+        let mut projected = [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for x in [bounds.minimum[0], bounds.maximum[0]] {
+            for y in [bounds.minimum[1], bounds.maximum[1]] {
+                for z in [bounds.minimum[2], bounds.maximum[2]] {
+                    let clip = view_projection * glam::Vec3::new(x, y, z).extend(1.0);
+                    assert!(clip.w > 0.0, "camp character is behind the player camera");
+                    let ndc = clip.truncate() / clip.w;
+                    projected[0] = projected[0].min(ndc.x);
+                    projected[1] = projected[1].min(ndc.y);
+                    projected[2] = projected[2].max(ndc.x);
+                    projected[3] = projected[3].max(ndc.y);
+                }
+            }
+        }
+        projected
+    };
+    let trader_box = project_bounds(
+        character_bounds[0][interactive_index_for(1)]
+            .as_ref()
+            .expect("trader bounds"),
+    );
+    let letov_box = project_bounds(
+        character_bounds[0][interactive_index_for(6)]
+            .as_ref()
+            .expect("Letov bounds"),
+    );
+    assert!(
+        trader_box[2] < letov_box[0]
+            || letov_box[2] < trader_box[0]
+            || trader_box[3] < letov_box[1]
+            || letov_box[3] < trader_box[1],
+        "Letov {letov_box:?} and trader {trader_box:?} screen-space bounds must not overlap"
+    );
+    let mut session = ordinary.session;
+    session
+        .give_item(MAP_UNLOCK_ITEM)
+        .expect("the terminal-policy probe grants the map first");
+    assert!(session
+        .campaign()
+        .inventory
+        .contains(&stalker_engine::items::item_id::FORT_12_PISTOL));
+    assert!(session.campaign().flags.contains("map-available"));
+    let play = NativePlay::new(
+        Arc::clone(&content),
+        "levels/l1",
+        ResidentLevel::of_bundle(&bundle),
+        &assembled,
+        session,
+        None,
+    )
+    .expect("autumn camp play driver");
+    assert!(
+        play.session
+            .gameplay()
+            .expect("autumn camp gameplay")
+            .player_weapon_disabled,
+        "the resident autumn camp blocks shots as soon as it is adopted"
+    );
+    assert!(
+        play.session
+            .gameplay()
+            .expect("autumn camp gameplay")
+            .map_disabled,
+        "the terminal scene disables the world-map input arm"
+    );
+    assert!(!play
+        .session
+        .campaign()
+        .inventory
+        .contains(&stalker_engine::items::item_id::FORT_12_PISTOL));
+    assert!(!play.session.campaign().flags.contains("map-available"));
 }
 
 /// Travelling from l0 to the stalker camp draws the camp, not the swamp.

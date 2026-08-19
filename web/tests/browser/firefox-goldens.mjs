@@ -398,6 +398,31 @@ async function main() {
       );
       if (failure) failures.push(`${failure}; captured ${actualPath}`);
     }
+    // Standalone texture variants are decoded and uploaded before the loading
+    // cover leaves. Prove that the selector is a resident bind-group swap: no
+    // navigation, no second loading state, no resource request, and no camera
+    // reconstruction that merely happens to resemble the old pose.
+    const textureSwitch = await webdriver("POST", `${session}/execute/async`, {
+      script: "const done=arguments[arguments.length-1],host=document.querySelector('[data-rust-viewer]'),selector=document.querySelector('[data-texture-set]'),viewer=window.__stalkerMuseumViewer,before=JSON.parse(viewer.camera_state_json()),resources=performance.getEntriesByType('resource').length; if(selector.options.length!==2)throw new Error('texture selector is incomplete'); window.__stalkerTextureViewerIdentity=viewer; window.__stalkerTexturePageToken=Math.random(); selector.value='set-1'; selector.dispatchEvent(new Event('change',{bubbles:true})); setTimeout(()=>done({same:window.__stalkerMuseumViewer===window.__stalkerTextureViewerIdentity,token:window.__stalkerTexturePageToken,loading:Boolean(document.querySelector('[data-viewer-loading]')),active:host.dataset.activeTextureSet,query:new URL(location.href).searchParams.get('textures'),resourcesBefore:resources,resourcesAfter:performance.getEntriesByType('resource').length,before,after:JSON.parse(window.__stalkerMuseumViewer.camera_state_json())}),500);",
+      args: [],
+    });
+    if (!textureSwitch.same || typeof textureSwitch.token !== "number") {
+      throw new Error("texture switching replaced the viewer or its document");
+    }
+    if (textureSwitch.loading) throw new Error("texture switching re-entered the loading state");
+    if (textureSwitch.active !== "set-1" || textureSwitch.query !== "set-1") {
+      throw new Error(`texture selector, viewer, and URL disagree: ${JSON.stringify(textureSwitch)}`);
+    }
+    if (textureSwitch.resourcesAfter !== textureSwitch.resourcesBefore) {
+      throw new Error(`texture switching loaded another resource: ${JSON.stringify(textureSwitch)}`);
+    }
+    if (
+      textureSwitch.after.mode !== textureSwitch.before.mode
+      || !textureSwitch.after.target.every((value, index) => Math.abs(value - textureSwitch.before.target[index]) < 1e-5)
+      || Math.abs(textureSwitch.after.yaw - textureSwitch.before.yaw) >= 1e-5
+      || Math.abs(textureSwitch.after.pitch - textureSwitch.before.pitch) >= 1e-5
+      || Math.abs(textureSwitch.after.distance - textureSwitch.before.distance) >= 1e-5
+    ) throw new Error(`texture switching changed the camera: ${JSON.stringify(textureSwitch)}`);
     await webdriver("POST", `${session}/url`, {
       url: `http://127.0.0.1:${staticPort}/museum/${uazK750}/?test=1`,
     });
@@ -406,7 +431,7 @@ async function main() {
       args: [],
     }), "UAZ viewer did not initialize");
     const beforeBuildSwitch = await webdriver("POST", `${session}/execute/sync`, {
-      script: "const viewer=window.__stalkerMuseumViewer,state=JSON.parse(viewer.camera_state_json()); state.yaw+=0.42; state.pitch=-0.31; viewer.set_camera_state_json(JSON.stringify(state)); const model=document.querySelector('[data-model-version]'); const build=document.querySelector('[data-museum-build]'); if(model.options.length!==2||document.querySelectorAll('[data-model-version-link]').length!==2||build.options.length!==47) throw new Error('version/build controls are incomplete'); build.value='sony-ericsson-k500_en.jar'; build.dispatchEvent(new Event('change',{bubbles:true})); return JSON.parse(viewer.camera_state_json());",
+      script: "const viewer=window.__stalkerMuseumViewer,state=JSON.parse(viewer.camera_state_json()); state.yaw+=0.42; state.pitch=-0.31; viewer.set_camera_state_json(JSON.stringify(state)); const model=document.querySelector('[data-model-version]'); const build=document.querySelector('[data-museum-build]'); if(model.options.length!==2||document.querySelectorAll('[data-model-version-link]').length!==2||build.options.length!==26) throw new Error('version/build controls are incomplete'); build.value='sony-ericsson-k500.jar'; build.dispatchEvent(new Event('change',{bubbles:true})); return JSON.parse(viewer.camera_state_json());",
       args: [],
     });
     const afterBuildSwitch = await waitFor(async () => {
@@ -422,9 +447,9 @@ async function main() {
       }
     }
     if (
-      afterBuildSwitch.build !== "sony-ericsson-k500_en.jar"
-      || !afterBuildSwitch.previous.includes("build=sony-ericsson-k500_en.jar")
-      || !afterBuildSwitch.next.includes("build=sony-ericsson-k500_en.jar")
+      afterBuildSwitch.build !== "sony-ericsson-k500.jar"
+      || !afterBuildSwitch.previous.includes("build=sony-ericsson-k500.jar")
+      || !afterBuildSwitch.next.includes("build=sony-ericsson-k500.jar")
     ) throw new Error("museum build lens did not scope exhibit navigation");
     await webdriver("POST", `${session}/url`, {
       url: `http://127.0.0.1:${staticPort}/museum/${twoRoomLevel}/?objects=set-0&scope=section&test=1`,
@@ -622,11 +647,11 @@ async function main() {
     // well against the old reload-and-restore-from-sessionStorage path, which
     // is exactly the vacuous gate this replaces.
     const beforeLevelBuildSwitch = await webdriver("POST", `${session}/execute/sync`, {
-      script: "const viewer=window.__stalkerLevelViewer,state=JSON.parse(viewer.camera_state_json()); state.mode='fly'; state.position=state.position.map((value,index)=>value+[0.4,-0.2,0.1][index]); state.yaw+=0.37; viewer.set_camera_state_json(JSON.stringify(state)); const selector=document.querySelector('[data-level-set]'); if(selector.options.length!==2)throw new Error('level build selector is incomplete'); if(viewer.level_build_count()!==2)throw new Error(`viewer holds ${viewer.level_build_count()} builds resident, expected 2`); if(viewer.level_build()!=='set-0')throw new Error(`viewer opened on ${viewer.level_build()}`); if(document.querySelector('[data-level-loading]'))throw new Error('the exhibit is still loading'); window.__stalkerLevelViewerIdentity=viewer; window.__stalkerLevelPageToken=Math.random(); state.token=window.__stalkerLevelPageToken; selector.value='set-1'; selector.dispatchEvent(new Event('change',{bubbles:true})); return state;",
+      script: "const viewer=window.__stalkerLevelViewer,state=JSON.parse(viewer.camera_state_json()); state.mode='fly'; state.position=state.position.map((value,index)=>value+[0.4,-0.2,0.1][index]); state.yaw+=0.37; viewer.set_camera_state_json(JSON.stringify(state)); const exhibit=document.querySelector('[data-level-exhibit]'),selector=document.querySelector('[data-level-set]'),sets=JSON.parse(exhibit.dataset.placementSets); if(selector.options.length!==sets.length)throw new Error('cross-runtime build selector is incomplete'); if(document.querySelector('[data-level-version]'))throw new Error('renderer has a duplicate selector'); if(viewer.level_build_count()!==sets.length)throw new Error(`viewer holds ${viewer.level_build_count()} builds resident, expected ${sets.length}`); if(viewer.level_build()!=='mascot:set-0')throw new Error(`viewer opened on ${viewer.level_build()}`); if(document.querySelector('[data-level-loading]'))throw new Error('the exhibit is still loading'); window.__stalkerLevelViewerIdentity=viewer; window.__stalkerLevelPageToken=Math.random(); state.token=window.__stalkerLevelPageToken; selector.value='mascot:set-1'; selector.dispatchEvent(new Event('change',{bubbles:true})); return state;",
       args: [],
     });
     const afterLevelBuildSwitch = await waitFor(async () => webdriver("POST", `${session}/execute/sync`, {
-      script: "const stage=document.querySelector('[data-level-scene-stage]'),viewer=window.__stalkerLevelViewer; if(new URL(location.href).searchParams.get('objects')!=='set-1'||stage?.dataset.viewerReady!=='true'||!viewer)return null; const state=JSON.parse(viewer.camera_state_json()); state.same=viewer===window.__stalkerLevelViewerIdentity; state.token=window.__stalkerLevelPageToken; state.loading=Boolean(document.querySelector('[data-level-loading]')); state.build=viewer.level_build(); state.selector=document.querySelector('[data-level-set]').value; state.lens=new URL(location.href).searchParams.get('build'); return state;",
+      script: "const stage=document.querySelector('[data-level-scene-stage]'),viewer=window.__stalkerLevelViewer; if(new URL(location.href).searchParams.get('objects')!=='mascot:set-1'||stage?.dataset.viewerReady!=='true'||!viewer)return null; const state=JSON.parse(viewer.camera_state_json()); state.same=viewer===window.__stalkerLevelViewerIdentity; state.token=window.__stalkerLevelPageToken; state.loading=Boolean(document.querySelector('[data-level-loading]')); state.build=viewer.level_build(); state.selector=document.querySelector('[data-level-set]').value; state.lens=new URL(location.href).searchParams.get('build'); return state;",
       args: [],
     }), "level build switch did not select the second resident build", 60_000);
     if (!afterLevelBuildSwitch.same || afterLevelBuildSwitch.token !== beforeLevelBuildSwitch.token) {
@@ -635,7 +660,7 @@ async function main() {
     if (afterLevelBuildSwitch.loading) {
       throw new Error("the level build switch re-entered the loading state, so it was not resident");
     }
-    if (afterLevelBuildSwitch.build !== "set-1" || afterLevelBuildSwitch.selector !== "set-1") {
+    if (afterLevelBuildSwitch.build !== "mascot:set-1" || afterLevelBuildSwitch.selector !== "mascot:set-1") {
       throw new Error(`the viewer and its selector disagree on the build: ${JSON.stringify(afterLevelBuildSwitch)}`);
     }
     // An explicit payload choice outranks the archive lens, so the lens is
@@ -654,13 +679,13 @@ async function main() {
     // either.
     await webdriver("POST", `${session}/execute/sync`, { script: "history.back();", args: [] });
     const afterLevelBuildBack = await waitFor(async () => webdriver("POST", `${session}/execute/sync`, {
-      script: "const viewer=window.__stalkerLevelViewer; if(!viewer||viewer.level_build()!=='set-0')return null; return {same:viewer===window.__stalkerLevelViewerIdentity,token:window.__stalkerLevelPageToken,objects:new URL(location.href).searchParams.get('objects'),selector:document.querySelector('[data-level-set]').value,camera:JSON.parse(viewer.camera_state_json())};",
+      script: "const viewer=window.__stalkerLevelViewer; if(!viewer||viewer.level_build()!=='mascot:set-0')return null; return {same:viewer===window.__stalkerLevelViewerIdentity,token:window.__stalkerLevelPageToken,objects:new URL(location.href).searchParams.get('objects'),selector:document.querySelector('[data-level-set]').value,camera:JSON.parse(viewer.camera_state_json())};",
       args: [],
     }), "Back did not return the level exhibit to the previous build", 30_000);
     if (!afterLevelBuildBack.same || afterLevelBuildBack.token !== beforeLevelBuildSwitch.token) {
       throw new Error("Back reloaded the level exhibit instead of reselecting a resident build");
     }
-    if (afterLevelBuildBack.selector !== "set-0") {
+    if (afterLevelBuildBack.selector !== "mascot:set-0") {
       throw new Error(`Back left the selector on ${afterLevelBuildBack.selector}`);
     }
     if (
@@ -676,7 +701,7 @@ async function main() {
     // this assert on the navigation's absence rather than on the microsecond
     // before it starts.
     const afterArchiveLens = await webdriver("POST", `${session}/execute/async`, {
-      script: "const done=arguments[arguments.length-1]; const build=document.querySelector('[data-museum-build]'); const set1=JSON.parse(document.querySelector('[data-level-exhibit]').dataset.placementSets).find((set)=>set.id==='set-1'); const archive=set1.archives[0]; build.value=archive; build.dispatchEvent(new Event('change',{bubbles:true})); setTimeout(()=>{const viewer=window.__stalkerLevelViewer; const url=new URL(location.href); done({archive,same:Boolean(viewer)&&viewer===window.__stalkerLevelViewerIdentity,token:window.__stalkerLevelPageToken,build:viewer?viewer.level_build():null,lens:url.searchParams.get('build'),objects:url.searchParams.get('objects')});},1500);",
+      script: "const done=arguments[arguments.length-1]; const build=document.querySelector('[data-museum-build]'); const set1=JSON.parse(document.querySelector('[data-level-exhibit]').dataset.placementSets).find((set)=>set.id==='mascot:set-1'); const archive=set1.archives[0]; build.value=archive; build.dispatchEvent(new Event('change',{bubbles:true})); setTimeout(()=>{const viewer=window.__stalkerLevelViewer; const url=new URL(location.href); done({archive,same:Boolean(viewer)&&viewer===window.__stalkerLevelViewerIdentity,token:window.__stalkerLevelPageToken,build:viewer?viewer.level_build():null,lens:url.searchParams.get('build'),objects:url.searchParams.get('objects')});},1500);",
       args: [],
     }).catch((error) => {
       // The driver reports a mid-script navigation as an unloaded document.
@@ -689,14 +714,14 @@ async function main() {
     if (
       !afterArchiveLens.same
       || afterArchiveLens.token !== beforeLevelBuildSwitch.token
-      || afterArchiveLens.build !== "set-1"
+      || afterArchiveLens.build !== "mascot:set-1"
       || afterArchiveLens.lens !== afterArchiveLens.archive
       || afterArchiveLens.objects !== null
     ) throw new Error(`the archive lens did not select a resident build in place: ${JSON.stringify(afterArchiveLens)}`);
     // Leave the exhibit on set-1 with `?objects=`, which is the state the room
     // assertions below were written against.
     await webdriver("POST", `${session}/execute/sync`, {
-      script: "const selector=document.querySelector('[data-level-set]'); selector.value='set-0'; selector.dispatchEvent(new Event('change',{bubbles:true})); selector.value='set-1'; selector.dispatchEvent(new Event('change',{bubbles:true}));",
+      script: "const selector=document.querySelector('[data-level-set]'); selector.value='mascot:set-0'; selector.dispatchEvent(new Event('change',{bubbles:true})); selector.value='mascot:set-1'; selector.dispatchEvent(new Event('change',{bubbles:true}));",
       args: [],
     });
     const initialRoom = await webdriver("POST", `${session}/execute/sync`, {

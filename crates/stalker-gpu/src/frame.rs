@@ -280,15 +280,22 @@ impl SectionLightCameras {
         view: &CameraView,
         show_back_faces: bool,
         animation_time_ms: f32,
+        outside_every_room: bool,
     ) {
+        let outside_light = [stalker_scene::outside_level_inspection_light()];
         for (range, buffer) in self.light_ranges.iter().zip(&self.buffers) {
+            let active_lights = if outside_every_room {
+                outside_light.as_slice()
+            } else {
+                &lights[range.clone()]
+            };
             queue.write_buffer(
                 buffer,
                 0,
                 bytemuck::bytes_of(&CameraUniform::new(
                     view,
                     show_back_faces,
-                    &lights[range.clone()],
+                    active_lights,
                     animation_time_ms,
                 )),
             );
@@ -350,12 +357,23 @@ pub fn frame_vertices(
         };
         let source_time_ms = live.source_time_ms(world_time_ms);
         let source_primitive = &live.source_scene.primitives[live.source_primitive_index];
-        let evaluated = stalker_scene::placed_primitive_vertices_at(
-            &live.source_scene,
-            source_primitive,
-            &live.placement,
-            source_time_ms,
-        );
+        let evaluated = match live.runtime_profile {
+            stalker_scene::LevelRuntimeProfile::Mascot => {
+                stalker_scene::placed_level_primitive_vertices_at(
+                    &live.source_scene,
+                    source_primitive,
+                    &live.placement,
+                    source_time_ms,
+                    stalker_scene::LevelRuntimeProfile::Mascot,
+                )
+            }
+            stalker_scene::LevelRuntimeProfile::M3g => stalker_scene::placed_primitive_vertices_at(
+                &live.source_scene,
+                source_primitive,
+                &live.placement,
+                source_time_ms,
+            ),
+        };
         let target_range = vertex_ranges[primitive_index].clone();
         debug_assert_eq!(target_range.len(), evaluated.len());
         for (target, source) in vertices[target_range].iter_mut().zip(evaluated) {
@@ -427,7 +445,7 @@ pub fn needs_model_stream_update(scene: &Scene) -> bool {
         || scene
             .primitives
             .iter()
-            .any(|primitive| primitive.sprite.is_some())
+            .any(|primitive| primitive.sprite.is_some_and(|sprite| sprite.camera_aligned))
 }
 
 /// Whether the vertex stream depends on the frame (skeletons, animated sprite
@@ -906,7 +924,7 @@ impl LevelSceneRenderer {
         let camera_aligned = scene
             .primitives
             .iter()
-            .map(|primitive| primitive.sprite.is_some())
+            .map(|primitive| primitive.sprite.is_some_and(|sprite| sprite.camera_aligned))
             .collect::<Vec<_>>();
         let SceneGeometry {
             vertices,
@@ -1160,12 +1178,16 @@ impl LevelSceneRenderer {
             )),
         );
         if self.render_scope == RenderScope::Level {
+            let outside_every_room = self.partitions.as_ref().is_some_and(|partitions| {
+                sky_section_slot(partitions, 0, frame.view.eye_position).is_none()
+            });
             self.section_cameras.refresh(
                 queue,
                 &self.scene.lights,
                 &frame.view,
                 frame.show_back_faces,
                 frame.animation_time_ms,
+                outside_every_room,
             );
         }
         if needs_model_stream_update(&self.scene) {
@@ -1574,6 +1596,7 @@ mod tests {
             source_scene: std::rc::Rc::new(static_scene),
             source_primitive_index: 0,
             placement: NodeTransform::default(),
+            runtime_profile: stalker_scene::LevelRuntimeProfile::M3g,
             phase_offset_ms: 0.0,
         };
         let host_scene = scene_with(vec![primitive()], Vec::new());
@@ -1616,11 +1639,13 @@ mod tests {
             builds: vec![
                 LevelBuildPartition {
                     id: "set-0".into(),
+                    runtime_profile: stalker_scene::LevelRuntimeProfile::M3g,
                     section_slots: 0..2,
                     primitive_range: 0..2,
                 },
                 LevelBuildPartition {
                     id: "set-1".into(),
+                    runtime_profile: stalker_scene::LevelRuntimeProfile::M3g,
                     section_slots: 2..4,
                     primitive_range: 2..4,
                 },

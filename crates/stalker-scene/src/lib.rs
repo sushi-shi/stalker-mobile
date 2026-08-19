@@ -66,6 +66,31 @@ pub struct SceneLight {
     pub animation_clock: LightAnimationClock,
 }
 
+/// Neutral ambient used only by whole-level inspection while the camera is
+/// outside every recovered room.
+///
+/// The retail game has no such vantage: it keeps one sublevel resident and
+/// its fixed cameras inside it. The museum can fly between every resident
+/// room, and a zero-ambient level such as `l5` otherwise becomes a set of dark
+/// silhouettes between boxes despite its local placed lights. This is
+/// explicitly a viewer aid, not recovered scene content; callers must drop it
+/// as soon as a room contains the eye.
+pub fn outside_level_inspection_light() -> SceneLight {
+    SceneLight {
+        user_id: 0,
+        mode: 128,
+        transform: NodeTransform::default(),
+        color: [1.0; 3],
+        intensity: 2.0,
+        attenuation: [1.0, 0.0, 0.0],
+        spot_angle_degrees: 45.0,
+        spot_exponent: 0.0,
+        color_animation: None,
+        intensity_animation: None,
+        animation_clock: LightAnimationClock::Held,
+    }
+}
+
 /// The clock the recovered runtime advances a light's animation on.
 ///
 /// `World.positionAnimatedLights` places every light in a section but records
@@ -149,6 +174,15 @@ pub struct ScaledSprite {
     pub frame_duration_ms: f32,
     /// Per-instance offset applied before selecting the current frame.
     pub phase_offset_ms: f32,
+    /// Whether the plane follows JSR-184 Sprite3D camera alignment. The
+    /// crossed fire/glare inspection model keeps the same crop clock on two
+    /// fixed planes, so it explicitly disables alignment for those planes.
+    #[serde(default = "scaled_sprite_camera_aligned")]
+    pub camera_aligned: bool,
+}
+
+const fn scaled_sprite_camera_aligned() -> bool {
+    true
 }
 
 impl ScaledSprite {
@@ -158,6 +192,7 @@ impl ScaledSprite {
             frame_count: 1,
             frame_duration_ms: 0.0,
             phase_offset_ms: 0.0,
+            camera_aligned: true,
         }
     }
 
@@ -577,6 +612,41 @@ pub struct LevelObjectDefinition {
     pub scale: f32,
 }
 
+/// Reviewed meanings of the serialized `/objects` loader byte.
+///
+/// The raw byte remains on manifests for provenance, but consumers branch on
+/// this type so recovered wire constants do not spread through render logic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LevelObjectType {
+    Unused,
+    Z1Mesh,
+    ScaledSprite,
+    M3gLight,
+    M3gMesh,
+    Character,
+    Unknown(i8),
+}
+
+impl LevelObjectType {
+    pub const fn from_raw(value: i8) -> Self {
+        match value {
+            -1 => Self::Unused,
+            0 => Self::Z1Mesh,
+            1 => Self::ScaledSprite,
+            2 => Self::M3gLight,
+            3 => Self::M3gMesh,
+            4 => Self::Character,
+            other => Self::Unknown(other),
+        }
+    }
+}
+
+impl LevelObjectDefinition {
+    pub const fn object_type_kind(&self) -> LevelObjectType {
+        LevelObjectType::from_raw(self.object_type)
+    }
+}
+
 /// Build-lineage-specific placement graph ready for resource resolution.
 /// Geometry remains referenced by its registry name so the exporter can bind
 /// it to the exact same-build resource rather than guessing by filename.
@@ -610,6 +680,12 @@ pub struct LevelResolvedInstance {
     pub transform: Option<NodeTransform>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unresolved_reason: Option<LevelPlacementUnresolvedReason>,
+}
+
+impl LevelResolvedInstance {
+    pub const fn object_type_kind(&self) -> LevelObjectType {
+        LevelObjectType::from_raw(self.object_type)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -651,7 +727,8 @@ impl LevelMap {
                             registry.definitions.len()
                         ))
                     })?;
-                let placeholder = definition.object_type == -1
+                let object_type = definition.object_type_kind();
+                let placeholder = object_type == LevelObjectType::Unused
                     || definition.model.is_empty()
                     || definition.model == "*";
                 let kind_slot = match instance.kind {
@@ -662,14 +739,11 @@ impl LevelMap {
                 };
                 let kind_index = kind_counts[kind_slot];
                 kind_counts[kind_slot] += 1;
-                let transform = instance.placement_transform(
-                    runtime_profile,
-                    definition.scale,
-                    definition.object_type,
-                );
+                let transform =
+                    instance.placement_transform(runtime_profile, definition.scale, object_type);
                 let sprite = (runtime_profile == LevelRuntimeProfile::M3g
                     && instance.kind == LevelInstanceKind::Scenery
-                    && definition.object_type == 1)
+                    && object_type == LevelObjectType::ScaledSprite)
                     .then(|| {
                         if definition.texture == "sfire1.png" {
                             // ah.J selects five 200 ms frames from an
@@ -679,6 +753,7 @@ impl LevelMap {
                                 frame_count: 5,
                                 frame_duration_ms: 200.0,
                                 phase_offset_ms: kind_index as f32 * 300.0,
+                                camera_aligned: true,
                             }
                         } else {
                             ScaledSprite::static_image()
@@ -698,7 +773,7 @@ impl LevelMap {
                     object_type: definition.object_type,
                     subtype: definition.subtype,
                     model: if runtime_profile == LevelRuntimeProfile::M3g
-                        && definition.object_type == 4
+                        && object_type == LevelObjectType::Character
                         && definition.model == "*"
                     {
                         // ah.a delegates type-4 interactive records to z.b,
@@ -777,7 +852,16 @@ impl LevelMapSection {
         // Both recovered Java cameras initialize their yaw by measuring the
         // signed angle from local -Z to the section anchor. atan2 is the exact
         // closed-form equivalent of their cosine-law plus cross-product sign.
-        let yaw_degrees = (-delta_x).atan2(-delta_z).to_degrees();
+        let source_yaw_degrees = (-delta_x).atan2(-delta_z).to_degrees();
+        let yaw_degrees = match profile {
+            LevelRuntimeProfile::M3g => source_yaw_degrees,
+            LevelRuntimeProfile::Mascot => {
+                // Mascot maps the M3G horizontal plane as (x, z) ->
+                // (x, -z). Its shared inspection camera looks down local -Y,
+                // so preserving the same source direction requires π-yaw.
+                (180.0 - source_yaw_degrees + 180.0).rem_euclid(360.0) - 180.0
+            }
+        };
         Some(LevelViewpointCameraPose {
             position: level_runtime_position(viewpoint.position, profile),
             yaw_degrees,
@@ -924,7 +1008,7 @@ impl LevelInstance {
         &self,
         profile: LevelRuntimeProfile,
         object_scale: f32,
-        object_type: i8,
+        object_type: LevelObjectType,
     ) -> Option<NodeTransform> {
         if profile == LevelRuntimeProfile::Mascot && self.kind == LevelInstanceKind::Light {
             return None;
@@ -933,7 +1017,7 @@ impl LevelInstance {
         let radians = self.rotation_degrees.map(f32::to_radians);
         let is_m3g_sprite = profile == LevelRuntimeProfile::M3g
             && self.kind == LevelInstanceKind::Scenery
-            && object_type == 1;
+            && object_type == LevelObjectType::ScaledSprite;
         let rotation = if is_m3g_sprite {
             // ah.g never applies the scenery yaw to Sprite3D nodes. Their
             // rectangle is aligned by the JSR-184 renderer instead.
@@ -1026,15 +1110,18 @@ pub fn level_runtime_position(position: [f32; 3], profile: LevelRuntimeProfile) 
             // The loader maps source (x, y, z) to (x, -z, y) after the level
             // parser has already negated stored Z, then applies ag.java's
             // recovered world-to-model factor.
-            const MASCOT_WORLD_TO_MODEL: f32 = 0.0245;
             [
-                position[0] * MASCOT_WORLD_TO_MODEL,
-                position[2] * MASCOT_WORLD_TO_MODEL,
-                position[1] * MASCOT_WORLD_TO_MODEL,
+                position[0] * MASCOT_LEVEL_WORLD_TO_MODEL,
+                -position[2] * MASCOT_LEVEL_WORLD_TO_MODEL,
+                position[1] * MASCOT_LEVEL_WORLD_TO_MODEL,
             ]
         }
     }
 }
+
+/// Recovered `ag.var_float_a` factor used when the Mascot runtime places a
+/// level-coordinate object into its 4,096-unit model space.
+pub const MASCOT_LEVEL_WORLD_TO_MODEL: f32 = 0.0245;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LevelSectionLink {
@@ -1338,11 +1425,15 @@ impl AnimationChannel {
             } else {
                 let amount = (sequence_time - first.time_ms) / (second.time_ms - first.time_ms);
                 match self.interpolation {
-                    176 => std::array::from_fn(|component| {
-                        first.value[component]
-                            + (second.value[component] - first.value[component]) * amount
-                    }),
-                    177 => slerp(first.value, second.value, amount),
+                    stalker_formats::m3g_objects::interpolation::LINEAR => {
+                        std::array::from_fn(|component| {
+                            first.value[component]
+                                + (second.value[component] - first.value[component]) * amount
+                        })
+                    }
+                    stalker_formats::m3g_objects::interpolation::SLERP => {
+                        slerp(first.value, second.value, amount)
+                    }
                     // The corpus does not use spline or SQUAD tracks. Keep
                     // unsupported modes visible rather than approximating them.
                     _ => first.value,
@@ -1679,6 +1770,58 @@ impl SceneLight {
 }
 
 impl Scene {
+    /// Builds a normalized inspection scene for a recovered fire or glare
+    /// texture. The in-game effect is two sprite planes intersecting at 90
+    /// degrees. They remain fixed in that crossed arrangement while retaining
+    /// the recovered texture-crop clock (when the source effect has one).
+    pub fn m3g_scaled_sprite_exhibit(
+        texture_name: String,
+        blending_mode: i8,
+        sprite: ScaledSprite,
+    ) -> Result<Self, SceneError> {
+        let mut scene = Self {
+            source_format: "stalker-crossed-sprite-exhibit-v1".into(),
+            up_axis: UpAxis::Y,
+            primitives: Vec::new(),
+            materials: Vec::new(),
+            lights: Vec::new(),
+            cull_back_faces: false,
+            two_sided_lighting: false,
+            animation_duration_ms: None,
+            skeleton: None,
+            bounds: Bounds {
+                minimum: [0.0; 3],
+                maximum: [0.0; 3],
+                center: [0.0; 3],
+                radius: 0.0,
+            },
+        };
+        let crossed_sprite = ScaledSprite {
+            camera_aligned: false,
+            ..sprite
+        };
+        scene.push_m3g_scaled_sprite(
+            texture_name,
+            NodeTransform::default(),
+            blending_mode,
+            crossed_sprite,
+        )?;
+        scene.push_m3g_scaled_sprite(
+            scene.materials[0]
+                .texture
+                .clone()
+                .expect("sprite material has a texture"),
+            NodeTransform {
+                orientation: glam::Quat::from_rotation_y(std::f32::consts::FRAC_PI_2).to_array(),
+                ..NodeTransform::default()
+            },
+            blending_mode,
+            crossed_sprite,
+        )?;
+        scene.recalculate_bounds()?;
+        Ok(scene)
+    }
+
     pub fn light_states_at(&self, world_time_ms: f32) -> Vec<SceneLightState> {
         self.lights
             .iter()
@@ -1839,6 +1982,9 @@ impl Scene {
 pub struct StaticSceneInstance<'a> {
     pub scene: &'a Scene,
     pub transform: &'a NodeTransform,
+    /// The original level runtime whose placement is being reconstructed.
+    /// `None` keeps standalone/museum presentation transforms intact.
+    pub runtime_profile: Option<LevelRuntimeProfile>,
     /// Optional M3G World.find-style node selection.
     pub source_user_ids: Option<&'a [u32]>,
     pub texture_override: Option<&'a str>,
@@ -1862,8 +2008,47 @@ pub fn placed_primitive_vertices_at(
     placement: &NodeTransform,
     time_ms: f32,
 ) -> Vec<Vertex> {
+    placed_primitive_vertices_for_runtime(scene, primitive, placement, time_ms, None)
+}
+
+/// Evaluates a source primitive for a recovered level runtime.
+///
+/// Standalone MBAC exhibits carry a 180-degree Z presentation rotation so the
+/// shared inspection camera opens on their useful face. The Mascot game never
+/// made that rotation part of an object's local transform: composing it after
+/// a level placement turns every placed model around. Remove only that known
+/// exhibit transform here; standalone scenes continue to render unchanged.
+pub fn placed_level_primitive_vertices_at(
+    scene: &Scene,
+    primitive: &Primitive,
+    placement: &NodeTransform,
+    time_ms: f32,
+    runtime_profile: LevelRuntimeProfile,
+) -> Vec<Vertex> {
+    placed_primitive_vertices_for_runtime(
+        scene,
+        primitive,
+        placement,
+        time_ms,
+        Some(runtime_profile),
+    )
+}
+
+fn placed_primitive_vertices_for_runtime(
+    scene: &Scene,
+    primitive: &Primitive,
+    placement: &NodeTransform,
+    time_ms: f32,
+    runtime_profile: Option<LevelRuntimeProfile>,
+) -> Vec<Vertex> {
     let skeleton_matrices = scene.skeleton_matrices_at(time_ms);
-    let matrix = placement.matrix_at(time_ms) * primitive.transform.matrix_at(time_ms);
+    let mut source_matrix = primitive.transform.matrix_at(time_ms);
+    if runtime_profile == Some(LevelRuntimeProfile::Mascot) && scene.source_format == "mascot-mbac"
+    {
+        let presentation = glam::Mat4::from_quat(glam::Quat::from_rotation_z(std::f32::consts::PI));
+        source_matrix *= presentation.inverse();
+    }
+    let matrix = placement.matrix_at(time_ms) * source_matrix;
     let normal_matrix = matrix.inverse().transpose();
     primitive
         .vertices
@@ -1946,12 +2131,21 @@ pub fn assemble_static_scene_instances(
             {
                 continue;
             }
-            let vertices = placed_primitive_vertices_at(
-                instance.scene,
-                primitive,
-                instance.transform,
-                instance.time_ms,
-            );
+            let vertices = match instance.runtime_profile {
+                Some(LevelRuntimeProfile::Mascot) => placed_level_primitive_vertices_at(
+                    instance.scene,
+                    primitive,
+                    instance.transform,
+                    instance.time_ms,
+                    LevelRuntimeProfile::Mascot,
+                ),
+                None | Some(LevelRuntimeProfile::M3g) => placed_primitive_vertices_at(
+                    instance.scene,
+                    primitive,
+                    instance.transform,
+                    instance.time_ms,
+                ),
+            };
             primitives.push(Primitive {
                 source_user_id: None,
                 material_index: first_material + primitive.material_index,
@@ -1991,16 +2185,93 @@ pub fn primitive_bounds(
     bounds(primitives, skeleton)
 }
 
-fn bounds(primitives: &[Primitive], skeleton: Option<&Skeleton>) -> Result<Bounds, SceneError> {
-    let mut minimum = [f32::INFINITY; 3];
-    let mut maximum = [f32::NEG_INFINITY; 3];
-    let vertex_count = primitives
-        .iter()
-        .map(|primitive| primitive.vertices.len())
-        .sum::<usize>();
-    if vertex_count == 0 {
-        return Err(SceneError("scene contains no vertices".into()));
+/// Bounds of a set of primitives at one exact pose. This is distinct from
+/// [`primitive_bounds`], which deliberately covers the complete animation
+/// sweep. Static node exhibits use this so their camera target matches the
+/// pose being drawn instead of an unseen bind pose or later animation frame.
+pub fn primitive_bounds_at(
+    primitives: &[Primitive],
+    skeleton: Option<&Skeleton>,
+    time_ms: f32,
+) -> Result<Bounds, SceneError> {
+    if !time_ms.is_finite() {
+        return Err(SceneError("bounds time is not finite".into()));
     }
+    bounds_for_sample_times(primitives, skeleton, vec![time_ms])
+}
+
+/// Default profile-view orbit angles for an elongated model at one pose.
+///
+/// The principal component gives the weapon's longitudinal/bore axis. Looking
+/// along its cross product with the declared up axis makes the viewing
+/// direction perpendicular to the barrel: a side-on, profile, or broadside
+/// presentation without baking a museum-only rotation into recovered geometry.
+pub fn primitive_profile_camera_angles_at(
+    scene: &Scene,
+    primitives: &[Primitive],
+    time_ms: f32,
+) -> Option<[f32; 2]> {
+    if !time_ms.is_finite() {
+        return None;
+    }
+    let identity = NodeTransform::default();
+    let positions = primitives
+        .iter()
+        .flat_map(|primitive| {
+            placed_primitive_vertices_at(scene, primitive, &identity, time_ms)
+                .into_iter()
+                .map(|vertex| glam::Vec3::from_array(vertex.position))
+        })
+        .collect::<Vec<_>>();
+    let first = *positions.first()?;
+    let center = positions.iter().copied().sum::<glam::Vec3>() / positions.len() as f32;
+    let mut principal = positions.iter().copied().max_by(|left, right| {
+        left.distance_squared(first)
+            .total_cmp(&right.distance_squared(first))
+    })? - first;
+    if principal.length_squared() <= f32::EPSILON {
+        return None;
+    }
+    principal = principal.normalize();
+    // Power iteration over the covariance matrix. Weapons are strongly
+    // elongated, so a small fixed iteration count converges on the barrel
+    // axis without introducing a second geometry or orientation database.
+    for _ in 0..12 {
+        let next = positions.iter().fold(glam::Vec3::ZERO, |sum, position| {
+            let delta = *position - center;
+            sum + delta * delta.dot(principal)
+        });
+        if next.length_squared() <= f32::EPSILON {
+            break;
+        }
+        principal = next.normalize();
+    }
+    let up = match scene.up_axis {
+        UpAxis::Y => glam::Vec3::Y,
+        UpAxis::Z => glam::Vec3::Z,
+    };
+    let mut profile = principal.cross(up).normalize_or_zero();
+    if profile.length_squared() <= f32::EPSILON {
+        return None;
+    }
+    let horizontal_forward = if scene.up_axis == UpAxis::Z {
+        glam::Vec3::Y
+    } else {
+        glam::Vec3::Z
+    };
+    let default_horizontal = glam::Vec3::X * 0.75_f32.sin() + horizontal_forward * 0.75_f32.cos();
+    if profile.dot(default_horizontal) < 0.0 {
+        profile = -profile;
+    }
+    Some([
+        profile
+            .dot(glam::Vec3::X)
+            .atan2(profile.dot(horizontal_forward)),
+        0.0,
+    ])
+}
+
+fn bounds(primitives: &[Primitive], skeleton: Option<&Skeleton>) -> Result<Bounds, SceneError> {
     let mut sample_times = vec![0.0];
     for channel in primitives.iter().flat_map(|primitive| {
         [
@@ -2022,11 +2293,28 @@ fn bounds(primitives: &[Primitive], skeleton: Option<&Skeleton>) -> Result<Bound
     }
     sample_times.sort_by(f32::total_cmp);
     sample_times.dedup();
+    bounds_for_sample_times(primitives, skeleton, sample_times)
+}
+
+fn bounds_for_sample_times(
+    primitives: &[Primitive],
+    skeleton: Option<&Skeleton>,
+    sample_times: Vec<f32>,
+) -> Result<Bounds, SceneError> {
+    let mut minimum = [f32::INFINITY; 3];
+    let mut maximum = [f32::NEG_INFINITY; 3];
+    let vertex_count = primitives
+        .iter()
+        .map(|primitive| primitive.vertices.len())
+        .sum::<usize>();
+    if vertex_count == 0 {
+        return Err(SceneError("scene contains no vertices".into()));
+    }
     for time in &sample_times {
         let skeleton_matrices = skeleton.map(|skeleton| skeleton.matrices_at(*time));
         for primitive in primitives {
             let transform = primitive.transform.matrix_at(*time);
-            if primitive.sprite.is_some() {
+            if primitive.sprite.is_some_and(|sprite| sprite.camera_aligned) {
                 let center = transform.transform_point3(glam::Vec3::ZERO).to_array();
                 let radius = 0.5
                     * (transform.transform_vector3(glam::Vec3::X).length()
@@ -2069,7 +2357,7 @@ fn bounds(primitives: &[Primitive], skeleton: Option<&Skeleton>) -> Result<Bound
         let skeleton_matrices = skeleton.map(|skeleton| skeleton.matrices_at(time));
         for primitive in primitives {
             let transform = primitive.transform.matrix_at(time);
-            if primitive.sprite.is_some() {
+            if primitive.sprite.is_some_and(|sprite| sprite.camera_aligned) {
                 let sprite_center = transform.transform_point3(glam::Vec3::ZERO);
                 let sprite_radius = 0.5
                     * (transform.transform_vector3(glam::Vec3::X).length()
@@ -2519,6 +2807,32 @@ pub fn from_z1(data: &[u8]) -> Result<Scene, SceneError> {
     })
 }
 
+/// Converts Z1 into the shared standalone inspection basis used by MBAC.
+///
+/// The M3G runtime consumes Z1 as Y-up `(x, y, z)`, while the equivalent
+/// Mascot payload stores `(x, -z, y)` and is Z-up. Museum previews are easier
+/// to compare when equivalent models share that latter basis. They also share
+/// the reviewed 180-degree turn around the declared up axis, which opens the
+/// useful face toward the default inspection camera. Level assembly must keep
+/// using [`from_z1`], because its placements and cameras are in the recovered
+/// M3G basis.
+pub fn from_z1_presentation(data: &[u8]) -> Result<Scene, SceneError> {
+    let mut scene = from_z1(data)?;
+    let y_up_to_z_up = glam::Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+    let face_camera = glam::Quat::from_rotation_z(std::f32::consts::PI);
+    for primitive in &mut scene.primitives {
+        for vertex in &mut primitive.vertices {
+            vertex.position = (y_up_to_z_up * glam::Vec3::from_array(vertex.position)).to_array();
+            vertex.normal = (y_up_to_z_up * glam::Vec3::from_array(vertex.normal)).to_array();
+        }
+        let orientation = face_camera * glam::Quat::from_array(primitive.transform.orientation);
+        primitive.transform.orientation = orientation.to_array();
+    }
+    scene.up_axis = UpAxis::Z;
+    scene.bounds = bounds(&scene.primitives, None)?;
+    Ok(scene)
+}
+
 const MASCOT_FIXED_POINT: f32 = 1.0 / 4_096.0;
 
 fn mascot_keyframes3(keyframes: &[MascotKeyframe3], scale: f32) -> Vec<SkeletonKeyframe3> {
@@ -2656,19 +2970,13 @@ pub fn from_mascot(
             // several context-specific rates; 30 Hz is the deterministic
             // museum preview rate and remains explicit in exported SceneV1.
             preview_frames_per_second: 30.0,
-            // A model whose skeleton is a single root bone has no joint to
-            // deform: its one channel moves the entire model rigidly, and
-            // that motion belongs to whatever the game attaches the model to
-            // rather than to the model itself. `weap_*.mbac` share
-            // `anim_weap.mtra` with the arm that carries them, so applying it
-            // to the standalone model swings it through roughly forty-eight
-            // of its own bounding radii. Keep the recovered table's pattern
-            // channel, which selects visible geometry rather than moving it.
-            bones: if model.bones.len() == 1 {
-                Vec::new()
-            } else {
-                action.bones.iter().map(mascot_bone_action).collect()
-            },
+            // A single-bone Figure still receives its ActionTable posture.
+            // The recovered Mascot game does exactly that for `weap_*` and
+            // `flash`: it gives each Figure the same world transform as the
+            // body, then calls setPosture on the body and companion with the
+            // same frame. The weapon root channel is therefore the authored
+            // hand attachment transform, not disposable standalone motion.
+            bones: action.bones.iter().map(mascot_bone_action).collect(),
             dynamic_patterns: action
                 .dynamic_patterns
                 .iter()
@@ -2918,6 +3226,59 @@ pub fn from_mascot(
     })
 }
 
+/// Re-bases a recovered Mascot character into the M3G gameplay coordinate
+/// contract without changing its mesh, skeleton, or authored postures.
+///
+/// This is intentionally narrower than a second runtime renderer. The Sony
+/// Ericsson character artwork is Z-up and authored in the 4,096-unit Mascot
+/// model space; the live game places characters in the N70 M3G Y-up world.
+/// Applying the inverse of [`level_runtime_position`] to the primitive roots
+/// lets those bodies replace `pers.m3g` while every gameplay transform and
+/// animation-code timestamp stays exactly where it was.
+pub fn port_mascot_character_to_m3g(mut scene: Scene) -> Result<Scene, SceneError> {
+    if scene.source_format != "mascot-mbac" || scene.up_axis != UpAxis::Z {
+        return Err(SceneError(
+            "the M3G character port requires a Z-up Mascot MBAC scene".into(),
+        ));
+    }
+
+    let scale = 1.0 / MASCOT_LEVEL_WORLD_TO_MODEL;
+    // Mascot -> M3G: (x, y, z) becomes (x, z, -y), then returns from the
+    // Mascot world's 0.0245 placement scale to the M3G metre-like scale.
+    let mascot_to_m3g = glam::Mat4::from_cols(
+        glam::Vec4::new(scale, 0.0, 0.0, 0.0),
+        glam::Vec4::new(0.0, 0.0, -scale, 0.0),
+        glam::Vec4::new(0.0, scale, 0.0, 0.0),
+        glam::Vec4::W,
+    );
+    for primitive in &mut scene.primitives {
+        // `from_mascot`'s half-turn is a standalone-inspection presentation
+        // aid. A placed M3G character already gets its recovered world yaw.
+        primitive.transform.orientation = [0.0, 0.0, 0.0, 1.0];
+        primitive.transform.general_matrix = mascot_to_m3g.to_cols_array();
+    }
+    if let Some(action) = scene
+        .skeleton
+        .as_mut()
+        .and_then(|skeleton| skeleton.action.as_mut())
+    {
+        // M3G character codes are sampled at code*100 ms. Mascot's matching
+        // posture is frame code*10, so 100 source frames per second preserves
+        // the existing runtime clock and yields the same 2.8 s full action.
+        action.preview_frames_per_second = 100.0;
+    }
+    scene.source_format = "mascot-mbac-m3g-character-port-v1".into();
+    scene.up_axis = UpAxis::Y;
+    scene.animation_duration_ms = scene
+        .skeleton
+        .as_ref()
+        .and_then(|skeleton| skeleton.action.as_ref())
+        .filter(|action| action.animates())
+        .map(SkeletonAction::duration_ms);
+    scene.bounds = bounds(&scene.primitives, scene.skeleton.as_ref())?;
+    Ok(scene)
+}
+
 fn m3g_reference<'a>(
     graph: &'a M3gGraph,
     reference: u32,
@@ -3124,8 +3485,14 @@ fn m3g_animation_channel(
 ) -> Result<AnimationChannel, SceneError> {
     let (expected_components, expected_interpolation, normalize_quaternion) =
         match track.property_id {
-            275 => (3, 176, false),
-            268 => (4, 177, true),
+            stalker_formats::m3g_objects::animation_property::TRANSLATION => (
+                3,
+                stalker_formats::m3g_objects::interpolation::LINEAR,
+                false,
+            ),
+            stalker_formats::m3g_objects::animation_property::ORIENTATION => {
+                (4, stalker_formats::m3g_objects::interpolation::SLERP, true)
+            }
             property => {
                 return Err(SceneError(format!(
                     "unsupported M3G mesh animation property {property}"
@@ -3233,15 +3600,20 @@ fn m3g_node_transform(
     };
     for &reference in &transformable.object.animation_tracks {
         let track = m3g_animation_track(graph, reference)?;
-        if !matches!(track.property_id, 268 | 275) {
+        if !matches!(
+            track.property_id,
+            stalker_formats::m3g_objects::animation_property::ORIENTATION
+                | stalker_formats::m3g_objects::animation_property::TRANSLATION
+        ) {
             continue;
         }
         let channel = m3g_animation_channel(graph, track)?;
-        let target = if track.property_id == 275 {
-            &mut result.translation_animation
-        } else {
-            &mut result.orientation_animation
-        };
+        let target =
+            if track.property_id == stalker_formats::m3g_objects::animation_property::TRANSLATION {
+                &mut result.translation_animation
+            } else {
+                &mut result.orientation_animation
+            };
         if target.replace(channel).is_some() {
             return Err(SceneError(format!(
                 "multiple M3G tracks target property {} on one mesh",
@@ -3259,20 +3631,32 @@ fn m3g_scene_light(graph: &M3gGraph, light: &M3gLight) -> Result<SceneLight, Sce
         let track = m3g_animation_track(graph, reference)?;
         let target = match track.property_id {
             // Light.COLOR and Light.INTENSITY from the JSR-184 property IDs.
-            258 => &mut color_animation,
-            265 => &mut intensity_animation,
+            stalker_formats::m3g_objects::animation_property::COLOR => &mut color_animation,
+            stalker_formats::m3g_objects::animation_property::INTENSITY => &mut intensity_animation,
             // Node orientation and translation are already retained by
             // m3g_node_transform. The latter occurs on an embedded model
             // light even though the shared Lights.m3g only animates rotation.
-            268 | 275 => continue,
+            stalker_formats::m3g_objects::animation_property::ORIENTATION
+            | stalker_formats::m3g_objects::animation_property::TRANSLATION => continue,
             property => {
                 return Err(SceneError(format!(
                     "unsupported M3G light animation property {property}"
                 )));
             }
         };
-        let expected_components = if track.property_id == 258 { 3 } else { 1 };
-        let channel = m3g_animation_channel_typed(graph, track, expected_components, 176, false)?;
+        let expected_components =
+            if track.property_id == stalker_formats::m3g_objects::animation_property::COLOR {
+                3
+            } else {
+                1
+            };
+        let channel = m3g_animation_channel_typed(
+            graph,
+            track,
+            expected_components,
+            stalker_formats::m3g_objects::interpolation::LINEAR,
+            false,
+        )?;
         if target.replace(channel).is_some() {
             return Err(SceneError(format!(
                 "multiple M3G tracks target light property {}",
@@ -3847,7 +4231,7 @@ mod tests {
             state: None,
         };
         let m3g = instance
-            .placement_transform(LevelRuntimeProfile::M3g, 0.5, 0)
+            .placement_transform(LevelRuntimeProfile::M3g, 0.5, LevelObjectType::Z1Mesh)
             .unwrap();
         assert_eq!(m3g.translation, instance.position);
         assert_eq!(m3g.scale, [0.75; 3]);
@@ -3857,9 +4241,9 @@ mod tests {
         assert!(glam::Quat::from_array(m3g.orientation).abs_diff_eq(m3g_expected, 1e-6));
 
         let mascot = instance
-            .placement_transform(LevelRuntimeProfile::Mascot, 0.5, 0)
+            .placement_transform(LevelRuntimeProfile::Mascot, 0.5, LevelObjectType::Z1Mesh)
             .unwrap();
-        assert_eq!(mascot.translation, [2.45, -7.35, 4.9]);
+        assert_eq!(mascot.translation, [2.45, 7.35, 4.9]);
         assert_eq!(mascot.scale, [0.75; 3]);
         let mascot_expected = glam::Quat::from_rotation_z(20_f32.to_radians())
             * glam::Quat::from_rotation_y(-30_f32.to_radians())
@@ -3871,7 +4255,7 @@ mod tests {
             ..instance.clone()
         };
         assert!(light
-            .placement_transform(LevelRuntimeProfile::Mascot, 1.0, 2)
+            .placement_transform(LevelRuntimeProfile::Mascot, 1.0, LevelObjectType::M3gLight)
             .is_none());
         let interactive = LevelInstance {
             kind: LevelInstanceKind::Interactive,
@@ -3879,7 +4263,7 @@ mod tests {
         };
         assert_eq!(
             interactive
-                .placement_transform(LevelRuntimeProfile::M3g, 12.0, 4)
+                .placement_transform(LevelRuntimeProfile::M3g, 12.0, LevelObjectType::Character,)
                 .unwrap()
                 .scale,
             [1.0; 3]
@@ -3921,7 +4305,7 @@ mod tests {
             .viewpoint_camera_pose(LevelRuntimeProfile::Mascot, 0)
             .unwrap();
         assert!(glam::Vec3::from_array(mascot.position)
-            .abs_diff_eq(glam::Vec3::new(0.098, -0.1225, 0.0392), 1e-6));
+            .abs_diff_eq(glam::Vec3::new(0.098, 0.1225, 0.0392), 1e-6));
         assert!((mascot.yaw_degrees + 90.0).abs() < 1e-5);
         assert!(section
             .viewpoint_camera_pose(LevelRuntimeProfile::M3g, 1)
@@ -3940,7 +4324,7 @@ mod tests {
             state: None,
         };
         let transform = instance
-            .placement_transform(LevelRuntimeProfile::M3g, 9.0, 1)
+            .placement_transform(LevelRuntimeProfile::M3g, 9.0, LevelObjectType::ScaledSprite)
             .unwrap();
         assert_eq!(transform.translation, instance.position);
         assert_eq!(transform.scale, [1.25; 3]);
@@ -3951,6 +4335,7 @@ mod tests {
             frame_count: 5,
             frame_duration_ms: 200.0,
             phase_offset_ms: 300.0,
+            camera_aligned: true,
         };
         assert_eq!(sprite.texcoord_at([0.0, 0.5], 0.0), [0.125, 0.5]);
         assert_eq!(sprite.texcoord_at([1.0, 0.5], 0.0), [0.25, 0.5]);
@@ -3968,6 +4353,7 @@ mod tests {
             frame_count: 5,
             frame_duration_ms: 200.0,
             phase_offset_ms: 0.0,
+            camera_aligned: true,
         };
         // `World.updateAnimatedScenery`:
         // `setCrop(frameWidth * (((t + i*300) % 1000) / 200), 0, frameWidth, h)`
@@ -4005,8 +4391,46 @@ mod tests {
             frame_count: 9,
             frame_duration_ms: 50.0,
             phase_offset_ms: 0.0,
+            camera_aligned: true,
         };
         assert_eq!(overrun.frame_crops(10, 4), vec![[0, 0, 5, 4], [5, 0, 5, 4]]);
+    }
+
+    #[test]
+    fn standalone_effect_uses_two_fixed_crossed_sprite_planes() {
+        let sprite = ScaledSprite {
+            sheet_columns: 8,
+            frame_count: 5,
+            frame_duration_ms: 200.0,
+            phase_offset_ms: 0.0,
+            camera_aligned: true,
+        };
+        let scene = Scene::m3g_scaled_sprite_exhibit("sfire1.png".into(), 65, sprite)
+            .expect("scaled sprite exhibit");
+        assert_eq!(scene.source_format, "stalker-crossed-sprite-exhibit-v1");
+        assert_eq!(scene.primitives.len(), 2);
+        assert!(scene.primitives.iter().all(|primitive| {
+            primitive
+                .sprite
+                .is_some_and(|sprite| !sprite.camera_aligned)
+        }));
+        assert_eq!(scene.materials[0].blending_mode, 65);
+        assert_eq!(scene.materials[0].texture.as_deref(), Some("sfire1.png"));
+        assert_eq!(scene.animation_duration_ms, Some(1_000.0));
+        assert!(scene.primitives.iter().all(|primitive| {
+            primitive.sprite.is_some_and(|sprite| {
+                !sprite.camera_aligned
+                    && sprite.frame_count == 5
+                    && sprite.frame_duration_ms == 200.0
+            })
+        }));
+        assert_eq!(scene.bounds.center, [0.0; 3]);
+        assert!(
+            glam::Vec3::from_array(scene.bounds.minimum).abs_diff_eq(glam::Vec3::splat(-0.5), 1e-6)
+        );
+        assert!(
+            glam::Vec3::from_array(scene.bounds.maximum).abs_diff_eq(glam::Vec3::splat(0.5), 1e-6)
+        );
     }
 
     #[test]
@@ -4083,6 +4507,7 @@ mod tests {
         let assembled = assemble_static_scene_instances(&[StaticSceneInstance {
             scene: &source,
             transform: &placement,
+            runtime_profile: None,
             source_user_ids: None,
             texture_override: Some("exact-texture-sha256"),
             texture_override_user_ids: None,
@@ -4129,6 +4554,7 @@ mod tests {
         let retained = assemble_static_scene_instances(&[StaticSceneInstance {
             scene: &initially_hidden,
             transform: &placement,
+            runtime_profile: None,
             source_user_ids: None,
             texture_override: None,
             texture_override_user_ids: None,
@@ -4137,6 +4563,56 @@ mod tests {
         }])
         .unwrap();
         assert_eq!(retained.primitives.len(), 1);
+    }
+
+    #[test]
+    fn mascot_level_placement_does_not_compose_the_standalone_presentation_turn() {
+        let primitive = Primitive {
+            source_user_id: None,
+            material_index: 0,
+            vertices: vec![Vertex {
+                position: [1.0, 0.0, 0.0],
+                normal: [1.0, 0.0, 0.0],
+                texcoord: [0.0; 2],
+                color: [1.0; 4],
+                bone_index: None,
+            }],
+            indices: vec![0],
+            transform: NodeTransform {
+                orientation: [0.0, 0.0, 1.0, 0.0],
+                ..NodeTransform::default()
+            },
+            pattern_index: None,
+            sprite: None,
+        };
+        let scene = Scene {
+            source_format: "mascot-mbac".into(),
+            up_axis: UpAxis::Z,
+            primitives: vec![primitive.clone()],
+            materials: Vec::new(),
+            lights: Vec::new(),
+            cull_back_faces: true,
+            two_sided_lighting: false,
+            animation_duration_ms: None,
+            skeleton: None,
+            bounds: Bounds {
+                minimum: [-1.0, 0.0, 0.0],
+                maximum: [-1.0, 0.0, 0.0],
+                center: [-1.0, 0.0, 0.0],
+                radius: 0.0,
+            },
+        };
+        let standalone =
+            placed_primitive_vertices_at(&scene, &primitive, &NodeTransform::default(), 0.0);
+        let placed = placed_level_primitive_vertices_at(
+            &scene,
+            &primitive,
+            &NodeTransform::default(),
+            0.0,
+            LevelRuntimeProfile::Mascot,
+        );
+        assert!(standalone[0].position[0] < -0.999);
+        assert!(placed[0].position[0] > 0.999);
     }
 
     #[test]
@@ -4391,10 +4867,8 @@ mod tests {
 
     #[test]
     fn converts_z1_fixture_to_finite_scene() {
-        let scene = from_z1(include_bytes!(
-            "../../stalker-formats/tests/fixtures/Asphalt1_00.z1"
-        ))
-        .unwrap();
+        let data = include_bytes!("../../stalker-formats/tests/fixtures/Asphalt1_00.z1");
+        let scene = from_z1(data).unwrap();
         assert!(!scene.primitives.is_empty());
         assert!(scene.bounds.radius.is_finite());
         assert!(scene.bounds.radius > 0.0);
@@ -4417,6 +4891,18 @@ mod tests {
             .iter()
             .flat_map(|primitive| &primitive.vertices)
             .all(|vertex| vertex.position.into_iter().all(f32::is_finite)));
+
+        let presentation = from_z1_presentation(data).unwrap();
+        assert_eq!(scene.up_axis, UpAxis::Y);
+        assert_eq!(presentation.up_axis, UpAxis::Z);
+        let runtime = scene.primitives[0].vertices[0].position;
+        let presented = presentation.primitives[0].vertices[0].position;
+        assert!(glam::Vec3::from_array(presented)
+            .abs_diff_eq(glam::Vec3::new(runtime[0], -runtime[2], runtime[1]), 1e-6));
+        assert!(
+            glam::Quat::from_array(presentation.primitives[0].transform.orientation)
+                .abs_diff_eq(glam::Quat::from_rotation_z(std::f32::consts::PI), 1e-6)
+        );
     }
 
     #[test]
@@ -4508,12 +4994,12 @@ mod tests {
     /// Every Mascot model that the recovered runtime binds to an MTRA action
     /// table, checked against the real corpus.
     ///
-    /// The rule under test is the bone count, never a filename: a model whose
-    /// skeleton is a single root bone renders statically, because its one
-    /// channel would move the whole model rigidly with the carrier's motion.
-    /// `weap_AK74`, `weap_groza`, `weap_l85`, and `flash` are single-bone and
-    /// become static; the four twelve-bone `pers_*` characters keep the
-    /// deformation the same table drives.
+    /// The rule under test is the recovered pairing, never an inferred
+    /// filename animation: the four twelve-bone `pers_*` bodies use
+    /// `anim_pers.mtra`, while the single-bone `weap_AK74`, `weap_groza`, and
+    /// `weap_l85` companions use `anim_weap.mtra`. Their root channel is the
+    /// authored hand attachment, so it must advance at the same posture frame
+    /// as the body when the two Figures are composed in a level.
     /// What separates the two surviving payloads of every Mascot model name.
     ///
     /// All 82 `.mbac` names ship as exactly two payloads: one in the seven
@@ -4659,7 +5145,7 @@ mod tests {
     }
 
     #[test]
-    fn single_bone_mascot_models_render_statically() {
+    fn single_bone_mascot_figures_retain_posture_motion() {
         let database = rusqlite::Connection::open("../../_reference/resources.sqlite3").unwrap();
         let payload = |path: &str, archive: &str| -> Vec<u8> {
             database
@@ -4673,15 +5159,15 @@ mod tests {
         };
         // Both Mascot atlas variants ship every one of these models.
         for archive in ["sony-ericsson-k300_en.jar", "sony-ericsson-k750_en.jar"] {
-            for (model, track, bones, animated) in [
-                ("weap_AK74.mbac", "anim_weap.mtra", 1, false),
-                ("weap_groza.mbac", "anim_weap.mtra", 1, false),
-                ("weap_l85.mbac", "anim_weap.mtra", 1, false),
-                ("flash.mbac", "flash.mtra", 1, false),
-                ("pers_bandit.mbac", "anim_pers.mtra", 12, true),
-                ("pers_killer.mbac", "anim_pers.mtra", 12, true),
-                ("pers_soldier.mbac", "anim_pers.mtra", 12, true),
-                ("pers_stalker.mbac", "anim_pers.mtra", 12, true),
+            for (model, track, bones) in [
+                ("weap_AK74.mbac", "anim_weap.mtra", 1),
+                ("weap_groza.mbac", "anim_weap.mtra", 1),
+                ("weap_l85.mbac", "anim_weap.mtra", 1),
+                ("flash.mbac", "flash.mtra", 1),
+                ("pers_bandit.mbac", "anim_pers.mtra", 12),
+                ("pers_killer.mbac", "anim_pers.mtra", 12),
+                ("pers_soldier.mbac", "anim_pers.mtra", 12),
+                ("pers_stalker.mbac", "anim_pers.mtra", 12),
             ] {
                 let action = payload(track, archive);
                 let scene = from_mascot(
@@ -4697,14 +5183,12 @@ mod tests {
                     .expect("Mascot models carry a skeleton");
                 assert_eq!(skeleton.bones.len(), bones, "{model} bone count");
                 let table = skeleton.action.as_ref().expect("the MTRA table was read");
-                // The recovered pattern channel survives either way; only the
-                // bone channel of a single-bone model is dropped.
                 assert_eq!(table.dynamic_patterns.len(), 1, "{model} pattern channel");
-                assert_eq!(table.bones.is_empty(), !animated, "{model} bone channel");
-                assert_eq!(scene.animation_duration_ms.is_some(), animated, "{model}");
+                assert_eq!(table.bones.len(), bones, "{model} bone channel");
+                assert!(scene.animation_duration_ms.is_some(), "{model}");
 
-                // Pose equality across the whole 280-frame table is the actual
-                // claim: a static model is the same geometry at every frame.
+                // Figure.setPosture changes every one of these Figures,
+                // including the one-bone weapon and muzzle-flash companions.
                 let start = skeleton.matrices_at(0.0);
                 let mut widest = 0.0f32;
                 for frame in 0..280 {
@@ -4718,19 +5202,96 @@ mod tests {
                         );
                     }
                 }
-                if animated {
-                    // The characters really do deform, by far more than their
-                    // own radius; this is the coverage the rule must not cost.
-                    assert!(widest > scene.bounds.radius, "{model} moved {widest}");
-                } else {
-                    assert_eq!(widest, 0.0, "{model} moved {widest}");
-                }
-                // Every primitive stays visible: dropping bone motion must not
-                // disturb the recovered pattern selection.
+                assert!(widest > scene.bounds.radius, "{model} moved {widest}");
                 assert!(scene
                     .primitives
                     .iter()
                     .all(|primitive| scene.primitive_visible_at(primitive, 4_000.0)));
+            }
+        }
+    }
+
+    #[test]
+    fn mascot_weapon_postures_stay_attached_to_every_armed_body() {
+        let database = rusqlite::Connection::open("../../_reference/resources.sqlite3").unwrap();
+        let payload = |path: &str| -> Vec<u8> {
+            database
+                .query_row(
+                    "SELECT r.data FROM occurrences o JOIN resources r ON r.id=o.resource_id \
+                     JOIN builds b ON b.id=o.build_id WHERE o.path=?1 AND b.archive='sony-ericsson-k300_en.jar'",
+                    [path],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        let body_action = payload("anim_pers.mtra");
+        let weapon_action = payload("anim_weap.mtra");
+        for (body_name, weapon_name) in [
+            ("pers_bandit.mbac", "weap_AK74.mbac"),
+            ("pers_bandit.mbac", "weap_groza.mbac"),
+            ("pers_bandit.mbac", "weap_l85.mbac"),
+            ("pers_killer.mbac", "weap_AK74.mbac"),
+            ("pers_killer.mbac", "weap_groza.mbac"),
+            ("pers_killer.mbac", "weap_l85.mbac"),
+            ("pers_stalker.mbac", "weap_AK74.mbac"),
+            ("pers_stalker.mbac", "weap_groza.mbac"),
+            ("pers_stalker.mbac", "weap_l85.mbac"),
+            ("pers_soldier.mbac", "weap_AK74.mbac"),
+            ("pers_soldier.mbac", "weap_groza.mbac"),
+            ("pers_soldier.mbac", "weap_l85.mbac"),
+        ] {
+            let body = from_mascot(
+                &payload(body_name),
+                "t3.bmp",
+                [256, 256],
+                Some(&body_action),
+            )
+            .unwrap();
+            let weapon = from_mascot(
+                &payload(weapon_name),
+                "t2.bmp",
+                [256, 256],
+                Some(&weapon_action),
+            )
+            .unwrap();
+            // L6's armed stalker/soldier interactives hold posture code 23;
+            // include that late clip frame rather than proving only the first
+            // half of the shared action table.
+            for frame in [20.0_f32, 50.0, 80.0, 110.0, 140.0, 230.0] {
+                let at = frame * 1_000.0 / 30.0;
+                let bounds = |scene: &Scene| {
+                    scene
+                        .primitives
+                        .iter()
+                        .flat_map(|primitive| {
+                            placed_level_primitive_vertices_at(
+                                scene,
+                                primitive,
+                                &NodeTransform::default(),
+                                at,
+                                LevelRuntimeProfile::Mascot,
+                            )
+                        })
+                        .fold(
+                            ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]),
+                            |(mut min, mut max), vertex| {
+                                for axis in 0..3 {
+                                    min[axis] = min[axis].min(vertex.position[axis]);
+                                    max[axis] = max[axis].max(vertex.position[axis]);
+                                }
+                                (min, max)
+                            },
+                        )
+                };
+                let (body_min, body_max) = bounds(&body);
+                let (weapon_min, weapon_max) = bounds(&weapon);
+                for axis in 0..3 {
+                    assert!(
+                        body_min[axis] <= weapon_max[axis] && weapon_min[axis] <= body_max[axis],
+                        "{weapon_name} left {body_name} at posture frame {frame}: \
+                         body {body_min:?}..{body_max:?}, weapon {weapon_min:?}..{weapon_max:?}",
+                    );
+                }
             }
         }
     }
@@ -4979,6 +5540,7 @@ mod tests {
                 let assembled = assemble_static_scene_instances(&[StaticSceneInstance {
                     scene: &scene,
                     transform: &NodeTransform::default(),
+                    runtime_profile: None,
                     source_user_ids: Some(&[1, 22]),
                     texture_override: Some("exact-skin-sha256"),
                     texture_override_user_ids: Some(&[1]),

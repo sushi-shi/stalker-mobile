@@ -8,6 +8,7 @@ order = 50
 [settings]
 sound = "dźwięki"
 vibration = "wibra"
+fullscreen = "pełny ekran"
 language = "język"
 
 [help]
@@ -23,6 +24,8 @@ pause = "pauza"
 [saves]
 save_game = "zapisz grę"
 load_game = "wczytaj grę"
+upload_save = "wgraj zapis"
+download_save = "pobierz zapis"
 
 [text]
 source = "translated"

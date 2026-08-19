@@ -5,6 +5,20 @@ use crate::writer::Writer;
 use crate::{Error, Result};
 use std::collections::BTreeSet;
 
+/// JSR-184 animation property identifiers retained in M3G files.
+pub mod animation_property {
+    pub const COLOR: u32 = 258;
+    pub const INTENSITY: u32 = 265;
+    pub const ORIENTATION: u32 = 268;
+    pub const TRANSLATION: u32 = 275;
+}
+
+/// JSR-184 keyframe interpolation identifiers retained in M3G files.
+pub mod interpolation {
+    pub const LINEAR: u8 = 176;
+    pub const SLERP: u8 = 177;
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct UserParameter {
     pub id: u32,

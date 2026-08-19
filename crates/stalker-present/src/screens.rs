@@ -83,17 +83,19 @@ enum PauseMenuRow {
     ToMainMenu,
     SaveGame,
     LoadGame,
+    Settings,
     Inventory,
     Character,
     Map,
     Journal,
 }
 
-const PAUSE_MENU_ROWS: [PauseMenuRow; 8] = [
+const PAUSE_MENU_ROWS: [PauseMenuRow; 9] = [
     PauseMenuRow::Resume,
     PauseMenuRow::ToMainMenu,
     PauseMenuRow::SaveGame,
     PauseMenuRow::LoadGame,
+    PauseMenuRow::Settings,
     PauseMenuRow::Inventory,
     PauseMenuRow::Character,
     PauseMenuRow::Map,
@@ -111,6 +113,7 @@ impl PauseMenuRow {
         Some(match self {
             Self::Resume => 57,
             Self::ToMainMenu => 58,
+            Self::Settings => 23,
             Self::Inventory => 50,
             Self::Character => 51,
             Self::Map => 56,
@@ -119,8 +122,14 @@ impl PauseMenuRow {
         })
     }
 
-    fn enabled(self, snapshot: &stalker_engine::GameSnapshot, save_available: bool) -> bool {
+    fn enabled(
+        self,
+        snapshot: &stalker_engine::GameSnapshot,
+        save_available: bool,
+        save_allowed: bool,
+    ) -> bool {
         match self {
+            Self::SaveGame => save_allowed,
             Self::LoadGame => save_available,
             Self::Map => snapshot.flags.contains("map-available"),
             Self::Journal => !ListChrome::journal_items(snapshot).is_empty(),
@@ -439,6 +448,7 @@ pub enum ListEntryAction {
     ToMainMenu,
     SaveGame,
     LoadGame,
+    OpenSettings,
     OpenMap,
     OpenJournal,
     /// Row 3: `showScreen(inventoryController, 3)` — the equipment screen.
@@ -617,17 +627,19 @@ impl ListChrome {
         &self,
         snapshot: &stalker_engine::GameSnapshot,
         save_available: bool,
+        save_allowed: bool,
     ) -> ListEntryAction {
         match self.context {
             ListContext::Journal => ListEntryAction::None,
             ListContext::PauseMenu => visible_pause_menu_rows(save_available)
                 .nth(self.selected)
-                .filter(|row| row.enabled(snapshot, save_available))
+                .filter(|row| row.enabled(snapshot, save_available, save_allowed))
                 .map_or(ListEntryAction::None, |row| match row {
                     PauseMenuRow::Resume => ListEntryAction::Resume,
                     PauseMenuRow::ToMainMenu => ListEntryAction::ToMainMenu,
                     PauseMenuRow::SaveGame => ListEntryAction::SaveGame,
                     PauseMenuRow::LoadGame => ListEntryAction::LoadGame,
+                    PauseMenuRow::Settings => ListEntryAction::OpenSettings,
                     PauseMenuRow::Inventory => ListEntryAction::OpenInventory,
                     PauseMenuRow::Character => ListEntryAction::OpenCharacter,
                     PauseMenuRow::Map => ListEntryAction::OpenMap,
@@ -643,6 +655,7 @@ impl ListChrome {
         pack: &ChromePack,
         snapshot: &stalker_engine::GameSnapshot,
         save_available: bool,
+        save_allowed: bool,
         wall_now: i64,
     ) {
         surface.reset_clip();
@@ -720,7 +733,7 @@ impl ListChrome {
         match self.context {
             ListContext::PauseMenu => {
                 for (index, row) in visible_pause_menu_rows(save_available).enumerate() {
-                    let style = usize::from(!row.enabled(snapshot, save_available));
+                    let style = usize::from(!row.enabled(snapshot, save_available, save_allowed));
                     let x = list_text_x + 2;
                     let y = CONTENT_Y + scroll_offset_y + (LIST_ROW_HEIGHT * index as i32) + 3;
                     if let Some(item) = row.legacy_text_id() {
@@ -800,10 +813,11 @@ impl ListChrome {
     }
 }
 
-/// `SettingsScreen`: the settings list over the framed base. Sound and the
-/// modern language selector are the visible rows. The recovered vibration
-/// state and pipeline remain live but are intentionally not exposed until a
-/// touch-capable host gives the option a useful audience.
+/// `SettingsScreen`: the settings list over the framed base. Sound, host
+/// fullscreen, and the modern language selector are value rows. Browser hosts
+/// may append save-transfer actions after a blank separator. The recovered
+/// vibration state and pipeline remain live but is intentionally not exposed
+/// until a touch-capable host gives the option a useful audience.
 #[derive(Debug, Clone)]
 pub struct SettingsChrome {
     pub selected: usize,
@@ -816,7 +830,10 @@ enum SettingsRowKind {
         setting: usize,
         recovered_label_slot: usize,
     },
+    Fullscreen,
     Language,
+    UploadSave,
+    DownloadSave,
 }
 
 /// The settings rows' single order and behavior definition.
@@ -824,12 +841,15 @@ enum SettingsRowKind {
 /// Slot 42 is retained as a fallback for opening an unlabelled raw research
 /// pack. Slot 43 and its authored Vibra label remain in the content and can be
 /// put back into this table if touch controls make the option useful again.
-const SETTINGS_ROWS: [SettingsRowKind; 2] = [
+const SETTINGS_ROWS: [SettingsRowKind; 5] = [
     SettingsRowKind::Toggle {
         setting: 0,
         recovered_label_slot: 42,
     },
+    SettingsRowKind::Fullscreen,
     SettingsRowKind::Language,
+    SettingsRowKind::UploadSave,
+    SettingsRowKind::DownloadSave,
 ];
 
 /// Where the language row sits when there is one.
@@ -838,10 +858,29 @@ const SETTINGS_ROWS: [SettingsRowKind; 2] = [
 /// content offers more than one language to cycle between, which is a fact
 /// about the tree rather than about this file. See
 /// [`PlayChrome::language_row`].
-pub const LANGUAGE_ROW_INDEX: usize = SETTINGS_ROWS.len() - 1;
+pub const LANGUAGE_ROW_INDEX: usize = 2;
 
-fn visible_settings_rows(language_row: bool) -> usize {
-    SETTINGS_ROWS.len() - usize::from(!language_row)
+fn visible_settings_rows(
+    language_row: bool,
+    save_transfer: bool,
+) -> impl Iterator<Item = SettingsRowKind> {
+    SETTINGS_ROWS.iter().copied().filter(move |row| {
+        (language_row || *row != SettingsRowKind::Language)
+            && (save_transfer
+                || !matches!(
+                    row,
+                    SettingsRowKind::UploadSave | SettingsRowKind::DownloadSave
+                ))
+    })
+}
+
+fn settings_row_y(index: usize, row: SettingsRowKind) -> i32 {
+    let separated_index = index
+        + usize::from(matches!(
+            row,
+            SettingsRowKind::UploadSave | SettingsRowKind::DownloadSave
+        ));
+    CONTENT_Y + (LIST_ROW_HEIGHT * separated_index as i32) + 3
 }
 
 impl SettingsChrome {
@@ -855,12 +894,16 @@ impl SettingsChrome {
     /// `FramedScreen.render` (settings kind) + the visible rows, the recovered
     /// on/off glyph, and the animated cursor. `values` retain the complete
     /// recovered `[sound, vibration]` state even though only sound is shown.
+    #[allow(clippy::too_many_arguments)]
     pub fn render(
         &self,
         surface: &mut Surface,
         pack: &ChromePack,
         values: [i8; 2],
+        fullscreen: bool,
         language_row: bool,
+        save_transfer: bool,
+        save_available: bool,
         wall_now: i64,
     ) {
         surface.reset_clip();
@@ -903,23 +946,30 @@ impl SettingsChrome {
         );
         let list_text_x = composite_part_x(pack, composite_id::LIST_FRAME, 0);
         surface.set_clip(CONTENT_X, CONTENT_Y, CONTENT_WIDTH, CONTENT_HEIGHT);
-        for (index, row) in SETTINGS_ROWS
-            .iter()
-            .copied()
-            .take(visible_settings_rows(language_row))
-            .enumerate()
-        {
-            let row_y = CONTENT_Y + (LIST_ROW_HEIGHT * index as i32) + 3;
+        for (index, row) in visible_settings_rows(language_row, save_transfer).enumerate() {
+            let row_y = settings_row_y(index, row);
             let language = pack.language();
             let label = language.map(|language| match row {
                 SettingsRowKind::Toggle { setting: 0, .. } => language.settings.sound.as_str(),
                 SettingsRowKind::Toggle { setting: 1, .. } => language.settings.vibration.as_str(),
+                SettingsRowKind::Fullscreen => language.settings.fullscreen.as_str(),
                 SettingsRowKind::Language => language.settings.language.as_str(),
+                SettingsRowKind::UploadSave => language.saves.upload_save.as_str(),
+                SettingsRowKind::DownloadSave => language.saves.download_save.as_str(),
                 SettingsRowKind::Toggle { .. } => unreachable!("settings table owns its indices"),
             });
             if let Some(label) = label {
                 if let Ok(glyphs) = pack.encode(label) {
-                    draw_glyph_run(surface, font0, &glyphs, list_text_x + 2, row_y, 0);
+                    let style =
+                        usize::from(row == SettingsRowKind::DownloadSave && !save_available);
+                    draw_glyph_run(
+                        surface,
+                        pack.font(style),
+                        &glyphs,
+                        list_text_x + 2,
+                        row_y,
+                        0,
+                    );
                 }
             } else if let SettingsRowKind::Toggle {
                 recovered_label_slot,
@@ -954,6 +1004,17 @@ impl SettingsChrome {
                         );
                     }
                 }
+                SettingsRowKind::Fullscreen => {
+                    draw_text(
+                        surface,
+                        &pack.data.text,
+                        pack.font(1),
+                        if fullscreen { 61 } else { 62 },
+                        CONTENT_X + CONTENT_WIDTH,
+                        row_y,
+                        2,
+                    );
+                }
                 SettingsRowKind::Language => {
                     if let Some(code) =
                         language.and_then(|language| pack.encode(&language.code).ok())
@@ -968,20 +1029,23 @@ impl SettingsChrome {
                         );
                     }
                 }
+                SettingsRowKind::UploadSave | SettingsRowKind::DownloadSave => {}
             }
         }
         // `renderSelectionCursor`: sprite frames 131..=137 on a 100 ms clock.
         let frames = sprite_id::LIST_CURSOR_LAST - sprite_id::LIST_CURSOR_FIRST + 1;
         let frame = (((wall_now - self.entered_at) / 100).max(0) as i32) % frames;
         let cursor_width = crate::sprites::sprite_width(pack, sprite_id::LIST_CURSOR_FIRST);
-        draw_sprite(
-            surface,
-            pack,
-            sprite_id::LIST_CURSOR_FIRST + frame,
-            (list_text_x - 2) - (cursor_width >> 1),
-            CONTENT_Y + (self.selected as i32 * LIST_ROW_HEIGHT) + 3,
-            17,
-        );
+        if let Some(row) = visible_settings_rows(language_row, save_transfer).nth(self.selected) {
+            draw_sprite(
+                surface,
+                pack,
+                sprite_id::LIST_CURSOR_FIRST + frame,
+                (list_text_x - 2) - (cursor_width >> 1),
+                settings_row_y(self.selected, row),
+                17,
+            );
+        }
         surface.reset_clip();
     }
 }
@@ -1466,6 +1530,13 @@ pub enum ChromeAction {
     RestoreSave,
     /// Persist the live session into the host's single save slot.
     PersistSave,
+    /// Apply the host's fullscreen presentation mode. The shared widget owns
+    /// the row and displayed state; the browser/window host owns the API.
+    SetFullscreen { fullscreen: bool },
+    /// Ask a capable host to open its save-file picker.
+    UploadSave,
+    /// Ask a capable host to download the current save slot.
+    DownloadSave,
     /// Open an external URL through the host platform.
     OpenUrl { url: &'static str },
     /// Apply the recovered settings live: the audio director's
@@ -1553,6 +1624,12 @@ pub struct PlayChrome {
     /// The flow-owned `settingValues`: `[sound, vibration]`, 0/1, seeded
     /// from the host's persisted record via [`Self::set_settings`].
     pub settings: [i8; 2],
+    /// Host presentation state displayed by the shared settings widget.
+    fullscreen: bool,
+    /// Whether this host can import/export save files. Browser play enables
+    /// the two action rows; native play leaves them hidden until it has an
+    /// equivalent file-picker contract.
+    save_transfer: bool,
     /// The chosen language. The flow owns the choice; the host owns the
     /// content it is loaded from, seeds this from the tree's own default and
     /// resyncs it to whatever its pack actually holds when a load fails.
@@ -1603,6 +1680,8 @@ impl PlayChrome {
             screen: ChromeScreen::SoundConfirm,
             window_stack: WindowStack::default(),
             settings: [1, 1],
+            fullscreen: false,
+            save_transfer: false,
             locale: String::new(),
             languages: Vec::new(),
             character: CharacterChrome::default(),
@@ -1646,9 +1725,20 @@ impl PlayChrome {
         self.repaint_pending
     }
 
+    /// Enables the separated, valueless save-transfer rows in Settings.
+    pub fn set_save_transfer(&mut self, available: bool) {
+        self.save_transfer = available;
+    }
+
     /// The archival page's direct-start affordance: jump the flow straight
     /// into gameplay. An activation like any other, so it posts its repaint.
     pub fn skip_to_play(&mut self) {
+        self.show_screen(ChromeScreen::Playing);
+    }
+
+    /// Reveals the recovered death screen when the optional `death_music`
+    /// sequence expires, closing any pause-family child window first.
+    pub fn show_death_music_game_over(&mut self) {
         self.show_screen(ChromeScreen::Playing);
     }
 
@@ -1684,7 +1774,7 @@ impl PlayChrome {
     /// exist, and this is the flow's derived view of it.
     pub fn set_languages(&mut self, tags: Vec<String>) {
         self.languages = tags;
-        let last = visible_settings_rows(self.languages.len() > 1) - 1;
+        let last = visible_settings_rows(self.languages.len() > 1, self.save_transfer).count() - 1;
         if let ChromeScreen::Settings(settings) = &mut self.screen {
             settings.selected = settings.selected.min(last);
         }
@@ -1693,14 +1783,21 @@ impl PlayChrome {
     /// Where the language row sits, when the content gives it anything to do.
     ///
     /// One language is not a choice, and no language is a raw research
-    /// archive; in either case the row is absent and only Sound is shown.
+    /// archive; in either case the row is absent.
     pub fn language_row(&self) -> Option<usize> {
         (self.languages.len() > 1).then_some(LANGUAGE_ROW_INDEX)
     }
 
     /// How many rows the settings cursor walks.
     pub fn settings_row_count(&self) -> usize {
-        visible_settings_rows(self.language_row().is_some())
+        visible_settings_rows(self.language_row().is_some(), self.save_transfer).count()
+    }
+
+    /// Synchronizes a host-initiated fullscreen change (for example Escape
+    /// leaving browser fullscreen) back into the one shared settings row.
+    pub fn set_fullscreen(&mut self, fullscreen: bool) {
+        self.fullscreen = fullscreen;
+        self.repaint_pending = true;
     }
 
     /// Relatches an index-based pause cursor when the host's real save slot
@@ -1974,7 +2071,14 @@ impl PlayChrome {
                     }
                     MenuEntryAction::LoadSave => {
                         self.show_screen(ChromeScreen::Playing);
-                        vec![ChromeAction::RestoreSave]
+                        // Saves are commonly created from the pause menu and
+                        // therefore persist a paused session. Loading one from
+                        // the main menu must enter live play, just like the
+                        // pause-menu Load Game path below.
+                        vec![
+                            ChromeAction::Engine(InputCommand::Pause { paused: false }),
+                            ChromeAction::RestoreSave,
+                        ]
                     }
                     MenuEntryAction::Settings => {
                         self.open_window(ChromeScreen::Settings(SettingsChrome::open(wall_now)));
@@ -2103,12 +2207,14 @@ impl PlayChrome {
             },
             ChromeScreen::Settings(settings) => match input {
                 ChromeInput::Up => {
-                    let rows = visible_settings_rows(self.languages.len() > 1);
+                    let rows =
+                        visible_settings_rows(self.languages.len() > 1, self.save_transfer).count();
                     settings.selected = (settings.selected + rows - 1) % rows;
                     Vec::new()
                 }
                 ChromeInput::Down => {
-                    let rows = visible_settings_rows(self.languages.len() > 1);
+                    let rows =
+                        visible_settings_rows(self.languages.len() > 1, self.save_transfer).count();
                     settings.selected = (settings.selected + 1) % rows;
                     Vec::new()
                 }
@@ -2117,8 +2223,9 @@ impl PlayChrome {
                 // language row cycles instead of toggling, and the host
                 // reloads the text table and font faces under it.
                 ChromeInput::Fire | ChromeInput::SoftRight => {
-                    let row = settings.selected;
-                    match SETTINGS_ROWS.get(row).copied() {
+                    let row = visible_settings_rows(self.languages.len() > 1, self.save_transfer)
+                        .nth(settings.selected);
+                    match row {
                         Some(SettingsRowKind::Language) if self.languages.len() > 1 => {
                             let Some(next) = self.next_locale().map(str::to_owned) else {
                                 return Vec::new();
@@ -2134,11 +2241,23 @@ impl PlayChrome {
                                 vibration: self.settings[1] == 1,
                             }]
                         }
+                        Some(SettingsRowKind::Fullscreen) => {
+                            self.fullscreen = !self.fullscreen;
+                            vec![ChromeAction::SetFullscreen {
+                                fullscreen: self.fullscreen,
+                            }]
+                        }
+                        Some(SettingsRowKind::UploadSave) => vec![ChromeAction::UploadSave],
+                        Some(SettingsRowKind::DownloadSave) if save_available => {
+                            vec![ChromeAction::DownloadSave]
+                        }
                         _ => Vec::new(),
                     }
                 }
                 // The left soft key: the recovered SAVE_SETTINGS route back
-                // to the menu (which replays the music — MainMenuWithMusic).
+                // through the shared child-window stack. Main-menu settings
+                // return to the main menu; pause-menu settings return to the
+                // exact pause-list cursor that opened them.
                 ChromeInput::SoftLeft => {
                     self.close_window(ChromeScreen::MainMenu(MainMenuChrome::new()));
                     vec![ChromeAction::PersistSettings {
@@ -2175,7 +2294,7 @@ impl PlayChrome {
                         Vec::new()
                     }
                     ChromeInput::Fire | ChromeInput::SoftRight => {
-                        match list.confirm(snapshot, save_available) {
+                        match list.confirm(snapshot, save_available, !letov_easter_egg) {
                             ListEntryAction::Resume => {
                                 self.show_screen(ChromeScreen::Playing);
                                 vec![ChromeAction::Engine(InputCommand::Pause { paused: false })]
@@ -2193,6 +2312,12 @@ impl PlayChrome {
                                     ChromeAction::Engine(InputCommand::Pause { paused: false }),
                                     ChromeAction::RestoreSave,
                                 ]
+                            }
+                            ListEntryAction::OpenSettings => {
+                                self.open_window(ChromeScreen::Settings(SettingsChrome::open(
+                                    wall_now,
+                                )));
+                                Vec::new()
                             }
                             ListEntryAction::OpenMap => {
                                 self.show_screen(ChromeScreen::Playing);
@@ -2251,32 +2376,27 @@ impl PlayChrome {
                             _ => Vec::new(),
                         };
                     }
-                    let choice_count = snapshot
+                    let choices = snapshot
                         .and_then(|snapshot| snapshot.active_dialogue.as_ref())
-                        .map(|view| if view.finished { 0 } else { view.choices.len() })
-                        .unwrap_or(0);
+                        .filter(|view| !view.finished)
+                        .map(|view| view.choices.as_slice())
+                        .unwrap_or_default();
+                    dialogue.normalize_choice(choices);
                     match input {
                         ChromeInput::Up => {
-                            if dialogue.selected > 0 {
-                                dialogue.selected -= 1;
-                            }
+                            dialogue.move_choice(choices, -1);
                             Vec::new()
                         }
                         ChromeInput::Down => {
-                            if choice_count > 0 && dialogue.selected + 1 < choice_count {
-                                dialogue.selected += 1;
-                            }
+                            dialogue.move_choice(choices, 1);
                             Vec::new()
                         }
-                        ChromeInput::Fire | ChromeInput::SoftRight => {
-                            vec![ChromeAction::Engine(InputCommand::DialogueChoice {
-                                index: if choice_count == 0 {
-                                    0
-                                } else {
-                                    dialogue.selected.min(choice_count - 1)
-                                },
-                            })]
-                        }
+                        ChromeInput::Fire | ChromeInput::SoftRight => dialogue
+                            .selected_choice(choices)
+                            .map(|index| {
+                                vec![ChromeAction::Engine(InputCommand::DialogueChoice { index })]
+                            })
+                            .unwrap_or_default(),
                         _ => Vec::new(),
                     }
                 }
@@ -2333,7 +2453,33 @@ impl PlayChrome {
         snapshot: Option<&stalker_engine::GameSnapshot>,
         wall_now: i64,
     ) -> bool {
-        let drawn = self.paint_active_screen(surface, pack, save_available, snapshot, wall_now);
+        self.render_overlay_with_save_policy(
+            surface,
+            pack,
+            save_available,
+            true,
+            snapshot,
+            wall_now,
+        )
+    }
+
+    fn render_overlay_with_save_policy(
+        &mut self,
+        surface: &mut Surface,
+        pack: &ChromePack,
+        save_available: bool,
+        save_allowed: bool,
+        snapshot: Option<&stalker_engine::GameSnapshot>,
+        wall_now: i64,
+    ) -> bool {
+        let drawn = self.paint_active_screen(
+            surface,
+            pack,
+            save_available,
+            save_allowed,
+            snapshot,
+            wall_now,
+        );
         self.repaint_pending = false;
         drawn
     }
@@ -2343,6 +2489,7 @@ impl PlayChrome {
         surface: &mut Surface,
         pack: &ChromePack,
         save_available: bool,
+        save_allowed: bool,
         snapshot: Option<&stalker_engine::GameSnapshot>,
         wall_now: i64,
     ) -> bool {
@@ -2372,7 +2519,14 @@ impl PlayChrome {
             }
             ChromeScreen::List(list) => {
                 if let Some(snapshot) = snapshot {
-                    list.render(surface, pack, snapshot, save_available, wall_now);
+                    list.render(
+                        surface,
+                        pack,
+                        snapshot,
+                        save_available,
+                        save_allowed,
+                        wall_now,
+                    );
                 }
                 true
             }
@@ -2382,7 +2536,16 @@ impl PlayChrome {
             }
             ChromeScreen::Settings(settings) => {
                 let language_row = self.languages.len() > 1;
-                settings.render(surface, pack, self.settings, language_row, wall_now);
+                settings.render(
+                    surface,
+                    pack,
+                    self.settings,
+                    self.fullscreen,
+                    language_row,
+                    self.save_transfer,
+                    save_available,
+                    wall_now,
+                );
                 true
             }
             ChromeScreen::Information(information) => {
@@ -2468,10 +2631,11 @@ pub fn paint_chrome(
     frame: &PlayChromeFrame<'_>,
 ) {
     surface.begin_frame();
-    if !flow.render_overlay_with_save(
+    if !flow.render_overlay_with_save_policy(
         surface,
         pack,
         frame.save_available,
+        !frame.letov_easter_egg,
         Some(frame.snapshot),
         frame.wall_now,
     ) {
@@ -2702,11 +2866,10 @@ mod tests {
         );
     }
 
-    /// The settings screen exposes Sound but keeps the dormant vibration bit
-    /// intact in the persisted record. With no language tree, DOWN therefore
-    /// wraps back to Sound rather than revealing Vibra.
+    /// The settings screen exposes Sound and host Fullscreen while keeping
+    /// the dormant vibration bit intact in the persisted record.
     #[test]
-    fn the_settings_screen_hides_vibra_and_preserves_its_state() {
+    fn the_settings_screen_reuses_sound_and_fullscreen_without_exposing_vibra() {
         let mut flow = PlayChrome::new();
         let mut dialogue = crate::hud::DialogueChromeState::default();
         flow.set_settings(true, false);
@@ -2732,8 +2895,15 @@ mod tests {
                 vibration: false
             }]
         );
-        // With no language selector, DOWN wraps to Sound. Vibra remains
-        // hidden and unchanged while the right soft key toggles Sound back.
+        // With no language selector, DOWN reaches the host Fullscreen row.
+        // Vibra remains hidden and unchanged.
+        flow.handle_input(ChromeInput::Down, None, None, &mut dialogue, 0);
+        let actions = flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
+        assert_eq!(
+            actions,
+            vec![ChromeAction::SetFullscreen { fullscreen: true }]
+        );
+        // The next DOWN wraps to Sound, which can still be toggled live.
         flow.handle_input(ChromeInput::Down, None, None, &mut dialogue, 0);
         let actions = flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
         assert_eq!(
@@ -2765,6 +2935,50 @@ mod tests {
     }
 
     #[test]
+    fn browser_save_transfer_is_a_separated_valueless_settings_group() {
+        assert_eq!(
+            settings_row_y(2, SettingsRowKind::UploadSave)
+                - settings_row_y(1, SettingsRowKind::Fullscreen),
+            LIST_ROW_HEIGHT * 2,
+            "one empty row separates values from actions"
+        );
+
+        let mut flow = PlayChrome::new();
+        flow.set_settings(false, true);
+        flow.set_save_transfer(true);
+        flow.show_main_menu();
+        let ChromeScreen::MainMenu(menu) = &mut flow.screen else {
+            panic!("the main menu opens");
+        };
+        menu.select_index(2, false); // Settings
+        let mut dialogue = crate::hud::DialogueChromeState::default();
+        assert!(flow
+            .handle_input_with_save(ChromeInput::Fire, false, None, None, &mut dialogue, 0,)
+            .is_empty());
+        assert_eq!(flow.settings_row_count(), 4);
+
+        // Sound, Fullscreen, then the separated Upload Save action.
+        for _ in 0..2 {
+            flow.handle_input_with_save(ChromeInput::Down, false, None, None, &mut dialogue, 0);
+        }
+        assert_eq!(
+            flow.handle_input_with_save(ChromeInput::Fire, false, None, None, &mut dialogue, 0,),
+            vec![ChromeAction::UploadSave]
+        );
+
+        // Download is visible but inert without a slot, then activates once
+        // the host reports that its slot exists.
+        flow.handle_input_with_save(ChromeInput::Down, false, None, None, &mut dialogue, 0);
+        assert!(flow
+            .handle_input_with_save(ChromeInput::Fire, false, None, None, &mut dialogue, 0,)
+            .is_empty());
+        assert_eq!(
+            flow.handle_input_with_save(ChromeInput::Fire, true, None, None, &mut dialogue, 0,),
+            vec![ChromeAction::DownloadSave]
+        );
+    }
+
+    #[test]
     fn pause_menu_only_inserts_load_when_the_slot_exists() {
         let snapshot = empty_snapshot();
         let mut list = ListChrome::pause_menu(0);
@@ -2772,15 +2986,26 @@ mod tests {
         assert_eq!(list.selected, 1);
         list.move_down(&snapshot, false);
         assert_eq!(list.selected, 2);
-        assert_eq!(list.confirm(&snapshot, false), ListEntryAction::SaveGame);
+        assert_eq!(
+            list.confirm(&snapshot, false, true),
+            ListEntryAction::SaveGame
+        );
         list.move_down(&snapshot, false);
         assert_eq!(
-            list.confirm(&snapshot, false),
-            ListEntryAction::OpenInventory,
+            list.confirm(&snapshot, false, true),
+            ListEntryAction::OpenSettings,
             "Load Game is absent until the one slot exists"
         );
+        list.move_down(&snapshot, false);
+        assert_eq!(
+            list.confirm(&snapshot, false, true),
+            ListEntryAction::OpenInventory
+        );
         list.selected = 3;
-        assert_eq!(list.confirm(&snapshot, true), ListEntryAction::LoadGame);
+        assert_eq!(
+            list.confirm(&snapshot, true, true),
+            ListEntryAction::LoadGame
+        );
     }
 
     #[test]
@@ -2822,6 +3047,36 @@ mod tests {
     }
 
     #[test]
+    fn letov_easter_egg_greys_and_disables_pause_saving() {
+        let snapshot = empty_snapshot();
+        assert!(!PauseMenuRow::SaveGame.enabled(&snapshot, false, false));
+
+        let mut dialogue = crate::hud::DialogueChromeState::default();
+        let mut flow = PlayChrome::new();
+        flow.screen = ChromeScreen::List(ListChrome::pause_menu(0));
+        let ChromeScreen::List(list) = &mut flow.screen else {
+            unreachable!()
+        };
+        list.selected = 2;
+        assert_eq!(
+            list.confirm(&snapshot, false, false),
+            ListEntryAction::None,
+            "the grey Save Game row cannot be confirmed"
+        );
+        assert!(flow
+            .handle_input_with_easter(
+                ChromeInput::Fire,
+                false,
+                true,
+                Some(&snapshot),
+                None,
+                &mut dialogue,
+                0,
+            )
+            .is_empty());
+    }
+
+    #[test]
     fn saved_slot_remains_available_after_returning_to_main_menu() {
         let snapshot = empty_snapshot();
         let mut dialogue = crate::hud::DialogueChromeState::default();
@@ -2833,7 +3088,10 @@ mod tests {
             unreachable!()
         };
         list.selected = 1;
-        assert_eq!(list.confirm(&snapshot, true), ListEntryAction::ToMainMenu);
+        assert_eq!(
+            list.confirm(&snapshot, true, true),
+            ListEntryAction::ToMainMenu
+        );
 
         assert!(flow
             .handle_input_with_save(
@@ -2850,6 +3108,21 @@ mod tests {
         };
         menu.move_next(true);
         assert_eq!(menu.selected_action(true), MenuEntryAction::LoadSave);
+        assert_eq!(
+            flow.handle_input_with_save(
+                ChromeInput::Fire,
+                true,
+                Some(&snapshot),
+                None,
+                &mut dialogue,
+                0,
+            ),
+            vec![
+                ChromeAction::Engine(InputCommand::Pause { paused: false }),
+                ChromeAction::RestoreSave,
+            ]
+        );
+        assert!(matches!(flow.screen, ChromeScreen::Playing));
     }
 
     #[test]
@@ -2859,7 +3132,7 @@ mod tests {
         let ChromeScreen::List(list) = &mut flow.screen else {
             unreachable!()
         };
-        list.selected = 3;
+        list.selected = 4;
         assert_eq!(
             visible_pause_menu_rows(false).nth(list.selected),
             Some(PauseMenuRow::Inventory)
@@ -2875,7 +3148,7 @@ mod tests {
             Some(PauseMenuRow::Inventory)
         );
         assert_eq!(
-            list.selected, 4,
+            list.selected, 5,
             "Inventory moves past the inserted Load row"
         );
     }
@@ -2885,16 +3158,16 @@ mod tests {
         let rows = (0..PAUSE_MENU_ROWS.len())
             .map(|index| (LIST_ROW_HEIGHT * index as i32, LIST_ROW_HEIGHT))
             .collect::<Vec<_>>();
-        let map_offset = selected_row_scroll_offset(6, &rows, CONTENT_HEIGHT);
-        let journal_offset = selected_row_scroll_offset(7, &rows, CONTENT_HEIGHT);
+        let map_offset = selected_row_scroll_offset(7, &rows, CONTENT_HEIGHT);
+        let journal_offset = selected_row_scroll_offset(8, &rows, CONTENT_HEIGHT);
         assert!(journal_offset < map_offset);
-        let (top, height) = rows[7];
+        let (top, height) = rows[8];
         assert_eq!(top + height + journal_offset, CONTENT_HEIGHT);
     }
 
     #[test]
     fn list_scrollbar_tracks_each_selected_item() {
-        for item_count in [7, 8] {
+        for item_count in [8, 9] {
             let thumbs = (0..item_count)
                 .map(|selected| {
                     FramedScrollbar::for_elements(selected, item_count)
@@ -2932,21 +3205,57 @@ mod tests {
         );
     }
 
-    /// Without a save, the recovered inventory pair follows Save Game.
+    /// Without a save, the shared Settings row sits before the recovered
+    /// inventory pair.
     #[test]
     fn pause_rows_route_to_the_recovered_inventory_screens() {
         let snapshot = empty_snapshot();
         let mut list = ListChrome::pause_menu(0);
-        list.selected = 3;
-        assert_eq!(
-            list.confirm(&snapshot, false),
-            ListEntryAction::OpenInventory
-        );
         list.selected = 4;
         assert_eq!(
-            list.confirm(&snapshot, false),
+            list.confirm(&snapshot, false, true),
+            ListEntryAction::OpenInventory
+        );
+        list.selected = 5;
+        assert_eq!(
+            list.confirm(&snapshot, false, true),
             ListEntryAction::OpenCharacter
         );
+    }
+
+    #[test]
+    fn pause_settings_reuses_the_shared_widget_and_restores_its_list_cursor() {
+        let snapshot = empty_snapshot();
+        let mut dialogue = crate::hud::DialogueChromeState::default();
+        let mut flow = PlayChrome::new();
+        flow.screen = ChromeScreen::List(ListChrome::pause_menu(0));
+        if let ChromeScreen::List(list) = &mut flow.screen {
+            // No save slot: Settings follows Save Game.
+            list.selected = 3;
+        }
+        assert!(flow
+            .handle_input(ChromeInput::Fire, Some(&snapshot), None, &mut dialogue, 0,)
+            .is_empty());
+        assert!(matches!(flow.screen, ChromeScreen::Settings(_)));
+
+        // It is the same widget as the startup-menu path: Sound, then the
+        // host Fullscreen toggle.
+        flow.handle_input(ChromeInput::Down, Some(&snapshot), None, &mut dialogue, 0);
+        assert_eq!(
+            flow.handle_input(ChromeInput::Fire, Some(&snapshot), None, &mut dialogue, 0),
+            vec![ChromeAction::SetFullscreen { fullscreen: true }]
+        );
+        flow.handle_input(
+            ChromeInput::SoftLeft,
+            Some(&snapshot),
+            None,
+            &mut dialogue,
+            0,
+        );
+        assert!(matches!(
+            flow.screen,
+            ChromeScreen::List(ListChrome { selected: 3, .. })
+        ));
     }
 
     /// The character cursor persists across opens: Java constructs the
@@ -2959,7 +3268,7 @@ mod tests {
         let snapshot = empty_snapshot();
         flow.screen = ChromeScreen::List(ListChrome::pause_menu(0));
         if let ChromeScreen::List(list) = &mut flow.screen {
-            list.selected = 4;
+            list.selected = 5;
         }
         flow.handle_input(ChromeInput::Fire, Some(&snapshot), None, &mut dialogue, 0);
         assert!(matches!(flow.screen, ChromeScreen::Character));
@@ -2988,7 +3297,7 @@ mod tests {
         );
         assert!(matches!(
             &flow.screen,
-            ChromeScreen::List(list) if list.selected == 4
+            ChromeScreen::List(list) if list.selected == 5
         ));
         flow.screen = ChromeScreen::Character;
         assert_eq!(

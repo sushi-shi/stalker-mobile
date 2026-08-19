@@ -6,6 +6,7 @@ interface Props {
   description?: string;
   immersive?: boolean;
   museum?: boolean;
+  disclaimer?: boolean;
 }
 
 const {
@@ -13,6 +14,7 @@ const {
   description = "A preservation archive of S.T.A.L.K.E.R. Mobile builds and resources.",
   immersive = false,
   museum = immersive,
+  disclaimer = false,
 } = Astro.props;
 const base = import.meta.env.BASE_URL;
 const path = Astro.url.pathname;
@@ -40,8 +42,10 @@ const current = (prefix: string) => path.startsWith(`${base}${prefix}`.replaceAl
     <main id="main">
       <slot />
     </main>
-    <footer class="site-footer">
-      Independent preservation research. Original assets remain the property of their creators.
-    </footer>
+    {disclaimer && (
+      <footer class="site-footer">
+        Independent preservation research. Original assets remain the property of their creators.
+      </footer>
+    )}
   </body>
 </html>

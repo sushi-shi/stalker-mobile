@@ -5,7 +5,7 @@
 //! and cannot sound:
 //!
 //! - **Menu music** (`0.mid`) plays for real: the shared placeholder
-//!   synthesizer renders the parsed SMF once at import (exact notes and
+//!   synthesizer renders the parsed SMF on first use (exact notes and
 //!   timing, documented approximate timbre) into an `AudioBuffer`.
 //! - **The five AMR effects** decode for real, through the shared 3GPP
 //!   decoder in `stalker_audio::amr`. No browser API decodes AMR-NB, so
@@ -72,6 +72,13 @@ fn vibrate_through_navigator(millis: u32) -> bool {
 }
 
 enum TrackSource {
+    /// Original bytes retained until this track is first requested. Keeping
+    /// the expensive MIDI synthesis and PCM conversion out of game
+    /// construction lets the recovered menu become interactive first.
+    PendingTrack { track: TrackId, bytes: Vec<u8> },
+    /// The bundled hidden excerpt is likewise decoded only if its menu
+    /// sequence actually starts.
+    PendingEasterEgg,
     /// Rendered PCM waiting for (or already uploaded to) an `AudioBuffer`.
     Pcm {
         samples: Vec<f32>,
@@ -89,10 +96,10 @@ pub struct WebAudioSink {
     easter_egg: TrackSource,
     /// Lazily decoded: an undiscovered easter egg must not tax ordinary page
     /// startup with seven minutes of PCM allocation.
-    camp_music: Option<TrackSource>,
+    death_music: Option<TrackSource>,
     /// Includes sources scheduled for later phases of the menu sequence.
     active: Vec<AudioBufferSourceNode>,
-    camp_music_source: Option<AudioBufferSourceNode>,
+    death_music_source: Option<AudioBufferSourceNode>,
     logged: BTreeSet<String>,
     vibrations_attempted: u32,
     vibrations_delivered: u32,
@@ -126,7 +133,7 @@ pub struct SinkStats {
     /// Preparation state for the hidden main-menu excerpt.
     pub easter_egg: String,
     /// Preparation state for the optional first-camp loop.
-    pub camp_music: String,
+    pub death_music: String,
     pub vibrations_attempted: u32,
     pub vibrations_delivered: u32,
 }
@@ -136,9 +143,8 @@ fn log_warn(message: &str) {
 }
 
 impl WebAudioSink {
-    /// Prepares the six recovered tracks from the imported archive. Track
-    /// failures degrade per-track; a missing WebAudio API degrades to
-    /// counting-only.
+    /// Retains the six recovered sources for lazy preparation. Track failures
+    /// degrade per-track; a missing WebAudio API degrades to counting-only.
     pub fn new(content: &ContentDatabase) -> Self {
         let context = match AudioContext::new() {
             Ok(context) => {
@@ -156,22 +162,15 @@ impl WebAudioSink {
                 None
             }
         };
-        let tracks = TrackId::ALL.map(|track| Self::prepare(content, track));
-        let easter_egg = match stalker_audio::easter_egg::clip_samples() {
-            Ok((samples, sample_rate)) => TrackSource::Pcm {
-                samples,
-                sample_rate,
-                buffer: None,
-            },
-            Err(reason) => TrackSource::Failed { reason },
-        };
+        let tracks = TrackId::ALL.map(|track| Self::defer(content, track));
+        let easter_egg = TrackSource::PendingEasterEgg;
         Self {
             context,
             tracks,
             easter_egg,
-            camp_music: None,
+            death_music: None,
             active: Vec::new(),
-            camp_music_source: None,
+            death_music_source: None,
             logged: BTreeSet::new(),
             vibrations_attempted: 0,
             vibrations_delivered: 0,
@@ -179,14 +178,20 @@ impl WebAudioSink {
         }
     }
 
-    fn prepare(content: &ContentDatabase, track: TrackId) -> TrackSource {
+    fn defer(content: &ContentDatabase, track: TrackId) -> TrackSource {
         let name = track.archive_asset();
         let Some(record) = content.asset(name) else {
             return TrackSource::Failed {
                 reason: format!("archive asset {name} is absent"),
             };
         };
-        let bytes = record.bytes();
+        TrackSource::PendingTrack {
+            track,
+            bytes: record.bytes().to_vec(),
+        }
+    }
+
+    fn decode_track(track: TrackId, bytes: &[u8]) -> TrackSource {
         if track.is_midi() {
             match stalker_audio::midi::parse(bytes) {
                 Ok(song) => TrackSource::Pcm {
@@ -260,7 +265,9 @@ impl WebAudioSink {
                 ));
                 return;
             }
-            TrackSource::Pcm { .. } => {}
+            TrackSource::PendingTrack { .. }
+            | TrackSource::PendingEasterEgg
+            | TrackSource::Pcm { .. } => {}
         }
         if self.suspended() && !track.is_midi() {
             // Effects describe an event that is happening now. Replaying one
@@ -332,13 +339,13 @@ impl WebAudioSink {
         }
     }
 
-    fn start_camp_music(&mut self, gain: f32, fade_in_seconds: u32) {
+    fn start_death_music(&mut self, gain: f32, fade_in_seconds: u32) {
         let Some(context) = self.context.clone() else {
-            self.warn_once("audio: no AudioContext; first-camp music is silent".into());
+            self.warn_once("audio: no AudioContext; first-death music is silent".into());
             return;
         };
-        if self.camp_music.is_none() {
-            self.camp_music = Some(match stalker_audio::camp_music::samples() {
+        if self.death_music.is_none() {
+            self.death_music = Some(match stalker_audio::death_music::samples() {
                 Ok((samples, sample_rate)) => TrackSource::Pcm {
                     samples,
                     sample_rate,
@@ -349,14 +356,14 @@ impl WebAudioSink {
         }
         let buffer = match ensure_buffer(
             &context,
-            self.camp_music
+            self.death_music
                 .as_mut()
-                .expect("camp music initialized above"),
+                .expect("death music initialized above"),
         ) {
             Ok(buffer) => buffer,
             Err(error) => {
                 self.warn_once(format!(
-                    "audio: first-camp music AudioBuffer creation failed: {error:?}"
+                    "audio: first-death music AudioBuffer creation failed: {error:?}"
                 ));
                 return;
             }
@@ -364,7 +371,7 @@ impl WebAudioSink {
         let result = (|| {
             let source = context.create_buffer_source()?;
             source.set_buffer(Some(&buffer));
-            source.set_loop(true);
+            source.set_loop(false);
             let gain_node = context.create_gain()?;
             let now = context.current_time();
             gain_node.gain().set_value_at_time(0.0, now)?;
@@ -378,15 +385,15 @@ impl WebAudioSink {
             Ok::<_, JsValue>(source)
         })();
         match result {
-            Ok(source) => self.camp_music_source = Some(source),
+            Ok(source) => self.death_music_source = Some(source),
             Err(error) => self.warn_once(format!(
-                "audio: starting first-camp music failed: {error:?}"
+                "audio: starting first-death music failed: {error:?}"
             )),
         }
     }
 
-    fn stop_camp_music(&mut self) {
-        if let Some(source) = self.camp_music_source.take() {
+    fn stop_death_music(&mut self) {
+        if let Some(source) = self.death_music_source.take() {
             let scheduled: &web_sys::AudioScheduledSourceNode = source.as_ref();
             let _ = scheduled.stop();
         }
@@ -414,6 +421,9 @@ impl WebAudioSink {
             .into_iter()
             .map(|track| {
                 let state = match &self.tracks[track.index()] {
+                    TrackSource::PendingTrack { .. } | TrackSource::PendingEasterEgg => {
+                        "pending".to_owned()
+                    }
                     TrackSource::Pcm {
                         samples,
                         sample_rate,
@@ -438,6 +448,9 @@ impl WebAudioSink {
             .map(|track| track.engine_asset().to_owned())
             .collect();
         let easter_egg = match &self.easter_egg {
+            TrackSource::PendingTrack { .. } | TrackSource::PendingEasterEgg => {
+                "pending".to_owned()
+            }
             TrackSource::Pcm {
                 samples,
                 sample_rate,
@@ -453,7 +466,7 @@ impl WebAudioSink {
             ),
             TrackSource::Failed { reason } => format!("failed: {reason}"),
         };
-        let camp_music = match &self.camp_music {
+        let death_music = match &self.death_music {
             None => "not decoded".to_owned(),
             Some(TrackSource::Pcm {
                 samples,
@@ -469,13 +482,16 @@ impl WebAudioSink {
                 }
             ),
             Some(TrackSource::Failed { reason }) => format!("failed: {reason}"),
+            Some(TrackSource::PendingTrack { .. } | TrackSource::PendingEasterEgg) => {
+                "pending".to_owned()
+            }
         };
         SinkStats {
             context,
             tracks,
             buffered,
             easter_egg,
-            camp_music,
+            death_music,
             vibrations_attempted: self.vibrations_attempted,
             vibrations_delivered: self.vibrations_delivered,
         }
@@ -483,7 +499,27 @@ impl WebAudioSink {
 }
 
 fn ensure_buffer(context: &AudioContext, source: &mut TrackSource) -> Result<AudioBuffer, JsValue> {
+    let decoded = match source {
+        TrackSource::PendingTrack { track, bytes } => {
+            Some(WebAudioSink::decode_track(*track, bytes))
+        }
+        TrackSource::PendingEasterEgg => Some(match stalker_audio::easter_egg::clip_samples() {
+            Ok((samples, sample_rate)) => TrackSource::Pcm {
+                samples,
+                sample_rate,
+                buffer: None,
+            },
+            Err(reason) => TrackSource::Failed { reason },
+        }),
+        TrackSource::Pcm { .. } | TrackSource::Failed { .. } => None,
+    };
+    if let Some(decoded) = decoded {
+        *source = decoded;
+    }
     match source {
+        TrackSource::PendingTrack { .. } | TrackSource::PendingEasterEgg => {
+            unreachable!("pending audio decoded above")
+        }
         TrackSource::Failed { reason } => Err(JsValue::from_str(reason)),
         TrackSource::Pcm {
             samples,
@@ -562,11 +598,11 @@ impl AudioSink for WebAudioSink {
                 gain,
                 delay_seconds,
             } => self.start_menu_easter_egg(*gain, *delay_seconds),
-            SinkOp::StartCampMusic {
+            SinkOp::StartDeathMusic {
                 gain,
                 fade_in_seconds,
-            } => self.start_camp_music(*gain, *fade_in_seconds),
-            SinkOp::StopCampMusic => self.stop_camp_music(),
+            } => self.start_death_music(*gain, *fade_in_seconds),
+            SinkOp::StopDeathMusic => self.stop_death_music(),
             SinkOp::Vibrate { millis } => self.vibrate(*millis),
         }
     }

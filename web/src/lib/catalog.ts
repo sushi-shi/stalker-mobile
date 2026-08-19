@@ -1,13 +1,139 @@
 import fs from "node:fs";
-import type { CatalogV1, ResourceRecord } from "./types";
+import type { BuildRecord, CatalogV1, ResourceRecord } from "./types";
 
 const catalogPath = new URL("../../_public/generated/catalog-v1.json", import.meta.url);
 
 export function loadCatalog(): CatalogV1 {
-  const catalog = JSON.parse(fs.readFileSync(catalogPath, "utf8")) as CatalogV1;
+  const catalog = validateCatalog(JSON.parse(fs.readFileSync(catalogPath, "utf8")));
+  combineMuseumDeviceBuilds(catalog);
   catalog.resources.sort(compareResources);
   catalog.builds.sort((left, right) => compareText(left.archive, right.archive));
   return catalog;
+}
+
+function record(value: unknown, label: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TypeError(`${label} must be an object`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function array(value: unknown, label: string): unknown[] {
+  if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
+  return value;
+}
+
+/** Build-time validation of the Rust exporter/TypeScript catalog boundary. */
+function validateCatalog(value: unknown): CatalogV1 {
+  const catalog = record(value, "catalog");
+  if (catalog.schema_version !== 1) {
+    throw new TypeError(`unsupported catalog schema ${String(catalog.schema_version)}`);
+  }
+  if (catalog.profile !== "full" && catalog.profile !== "safe") {
+    throw new TypeError(`invalid catalog profile ${String(catalog.profile)}`);
+  }
+  array(catalog.builds, "catalog.builds");
+  for (const [resourceIndex, rawResource] of array(catalog.resources, "catalog.resources").entries()) {
+    const resource = record(rawResource, `catalog.resources[${resourceIndex}]`);
+    if (typeof resource.sha256 !== "string" || typeof resource.kind !== "string") {
+      throw new TypeError(`catalog.resources[${resourceIndex}] has no string identity`);
+    }
+    for (const [setIndex, rawSet] of array(
+      resource.level_object_sets,
+      `catalog.resources[${resourceIndex}].level_object_sets`,
+    ).entries()) {
+      const set = record(rawSet, `level_object_sets[${setIndex}]`);
+      array(set.enemy_archetypes, `level_object_sets[${setIndex}].enemy_archetypes`);
+      for (const [objectIndex, rawObject] of array(set.objects, `level_object_sets[${setIndex}].objects`).entries()) {
+        const object = record(rawObject, `level_object_sets[${setIndex}].objects[${objectIndex}]`);
+        array(object.material_textures, `level object ${objectIndex}.material_textures`);
+        array(object.character_components, `level object ${objectIndex}.character_components`);
+      }
+    }
+  }
+  record(catalog.counts, "catalog.counts");
+  return catalog as unknown as CatalogV1;
+}
+
+/**
+ * Museum-facing identity of one device build.
+ *
+ * The research catalog keeps all 46 source archives distinct. The museum is
+ * a view of phones rather than localization packages, so its build lens folds
+ * `_ru`/`_en`/`_cz` siblings (including JARs recovered from ZIP containers)
+ * into one `<vendor>-<device>.jar` identity. Byte-distinct localized payloads
+ * remain separate resources inside that identity.
+ */
+export function museumBuildArchive(archive: string): string {
+  const nested = archive.match(/::Stalker_(?:ru|en|cz|be|pl|uk)_nok([a-z0-9-]+)\.jar$/i);
+  if (nested) return `nokia-${nested[1].toLocaleLowerCase("en")}.jar`;
+  return archive.replace(/_(?:ru|en|cz|be|pl|uk)\.jar$/i, ".jar");
+}
+
+function canonicalArchives(archives: string[]): string[] {
+  return [...new Set(archives.map(museumBuildArchive))].sort(compareText);
+}
+
+function preferredBuild(builds: BuildRecord[]): BuildRecord {
+  const languageRank = (archive: string) => {
+    if (/(?:_|Stalker_)ru(?:\.jar|_)/i.test(archive)) return 0;
+    if (/(?:_|Stalker_)en(?:\.jar|_)/i.test(archive)) return 1;
+    return 2;
+  };
+  return [...builds].sort((left, right) =>
+    languageRank(left.archive) - languageRank(right.archive)
+    || compareText(left.archive, right.archive))[0];
+}
+
+function combineMuseumDeviceBuilds(catalog: CatalogV1): void {
+  const sourceNames = catalog.builds.map((build) => build.archive);
+  const groups = new Map<string, BuildRecord[]>();
+  for (const build of catalog.builds) {
+    const archive = museumBuildArchive(build.archive);
+    groups.set(archive, [...(groups.get(archive) ?? []), build]);
+  }
+
+  for (const resource of catalog.resources) {
+    // A byte-identical path occurring in several language packages is one
+    // museum item. A byte-distinct payload lives in another ResourceRecord and
+    // therefore survives this per-resource collapse as a selectable variant.
+    resource.occurrences = [...new Map(resource.occurrences.map((occurrence) => {
+      const canonical = { ...occurrence, archive: museumBuildArchive(occurrence.archive) };
+      return [`${canonical.archive}\0${canonical.path}`, canonical] as const;
+    })).values()];
+    resource.texture_sets.forEach((set) => { set.archives = canonicalArchives(set.archives); });
+    resource.character_skin_sets.forEach((set) => { set.archives = canonicalArchives(set.archives); });
+    resource.sprite_atlas_sets.forEach((set) => { set.archives = canonicalArchives(set.archives); });
+    resource.level_object_sets.forEach((set) => { set.archives = canonicalArchives(set.archives); });
+    resource.model_nodes.forEach((node) => {
+      node.usage.archives = canonicalArchives(node.usage.archives);
+    });
+    // Snapshot labels are prose generated from a representative source build;
+    // keep their URLs/IDs intact but present the same device identity as the
+    // selector and occurrence lists.
+    resource.derivatives.forEach((asset) => {
+      for (const source of sourceNames) {
+        asset.label = asset.label.replaceAll(source, museumBuildArchive(source));
+      }
+    });
+  }
+
+  catalog.builds = [...groups].map(([archive, builds]) => {
+    const preferred = preferredBuild(builds);
+    const resources = catalog.resources.filter((resource) =>
+      resource.occurrences.some((occurrence) => occurrence.archive === archive));
+    return {
+      ...preferred,
+      archive,
+      class_count: Math.max(...builds.map((build) => build.class_count)),
+      resource_count: resources.length,
+    };
+  });
+  catalog.counts.builds = catalog.builds.length;
+  catalog.counts.occurrences = catalog.resources.reduce(
+    (total, resource) => total + resource.occurrences.length,
+    0,
+  );
 }
 
 function compareText(left: string, right: string): number {
@@ -85,45 +211,6 @@ export function textureAtlasLabel(resource: ResourceRecord): string | null {
 /** Every build that ships a resource, in stable order. */
 export function resourceArchives(resource: ResourceRecord): string[] {
   return [...new Set(resource.occurrences.map((occurrence) => occurrence.archive))].sort(compareText);
-}
-
-/**
- * One entry per named model, holding every byte-distinct payload of that name.
- *
- * Purely presentational: the catalog still carries all 616 payloads and every
- * occurrence, and each payload keeps its own museum page. Grouping only stops
- * the listing from showing all 82 Mascot models twice, once per texture atlas.
- * The preferred payload is the one addressing the largest atlas, so a visitor
- * meets the highest-resolution surviving variant first.
- */
-export interface ModelFamily {
-  key: string;
-  preferred: ResourceRecord;
-  variants: ResourceRecord[];
-  /** Which payload each build ships, so a build lens can retarget the link. */
-  buildTargets: Record<string, string>;
-}
-
-export function modelFamilies(resources: ResourceRecord[]): ModelFamily[] {
-  const families = new Map<string, ResourceRecord[]>();
-  for (const resource of resources) {
-    const key = resourceVersionKey(resource);
-    families.set(key, [...(families.get(key) ?? []), resource]);
-  }
-  return [...families].map(([key, variants]) => {
-    const ordered = [...variants].sort((left, right) => {
-      const leftSize = textureAtlasSize(left);
-      const rightSize = textureAtlasSize(right);
-      const leftArea = leftSize ? leftSize[0] * leftSize[1] : 0;
-      const rightArea = rightSize ? rightSize[0] * rightSize[1] : 0;
-      return rightArea - leftArea || compareResources(left, right);
-    });
-    const buildTargets: Record<string, string> = {};
-    for (const variant of ordered) {
-      for (const archive of resourceArchives(variant)) buildTargets[archive] = variant.sha256;
-    }
-    return { key, preferred: ordered[0], variants: ordered, buildTargets };
-  });
 }
 
 /** Canonical website order: resource type, human-visible filename, then hash. */

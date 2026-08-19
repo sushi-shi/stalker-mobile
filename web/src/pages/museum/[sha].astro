@@ -1,9 +1,8 @@
 ---
 import { ENGINE_BUILD_STAMP } from "../../lib/buildStamp";
 import Layout from "../../layouts/Layout.astro";
-import StatusBadge from "../../components/StatusBadge.astro";
 import TextureViewer from "../../components/TextureViewer.astro";
-import { assetUrl, displayName, formatBytes, isExhibit, loadCatalog, resourceArchives, resourceVersionKey, textureAtlasLabel } from "../../lib/catalog";
+import { assetUrl, displayName, isExhibit, loadCatalog, resourceArchives, resourceVersionKey, textureAtlasLabel } from "../../lib/catalog";
 import type { ResourceRecord } from "../../lib/types";
 
 export function getStaticPaths() {
@@ -69,6 +68,8 @@ const { resource, resourceVersions, buildNavigation, levelNavigation, previous, 
 const base = import.meta.env.BASE_URL;
 const name = displayName(resource);
 const versionFamily = resourceVersionKey(resource);
+const standaloneMascotWeapon = resource.kind === "model/mascot-mbac"
+  && name.toLowerCase().startsWith("weap_");
 // What actually separates two payloads of one model name is the texture atlas
 // their coordinates index -- the geometry is byte-identical -- so the switcher
 // is labelled by that resolution and by the builds that ship it. It is
@@ -77,38 +78,60 @@ const versionOptions = resourceVersions.map((variant) => {
   const archives = resourceArchives(variant);
   const atlas = textureAtlasLabel(variant);
   const builds = `${archives[0] ?? "unknown build"}${archives.length > 1 ? ` +${archives.length - 1}` : ""}`;
+  const runtime = variant.level_object_sets[0]?.runtime_profile;
+  const runtimeLabel = runtime === "m3g"
+    ? "M3G · Nokia/Samsung"
+    : runtime === "mascot"
+      ? "Mascot · Sony Ericsson"
+      : null;
+  const preferredBuild = archives.includes("nokia-n70.jar") ? "nokia-n70.jar" : archives[0];
   return {
     sha256: variant.sha256,
-    label: atlas ? `${atlas} · ${builds}` : `${builds} · ${variant.sha256.slice(0, 8)}`,
+    label: runtimeLabel
+      ? `${runtimeLabel} · ${builds}`
+      : atlas
+        ? `${atlas} · ${builds}`
+        : `${builds} · ${variant.sha256.slice(0, 8)}`,
+    href: `${base}museum/${variant.sha256}/${preferredBuild ? `?build=${encodeURIComponent(preferredBuild)}` : ""}`,
     archives,
   };
 });
 const variantsDifferByAtlas = new Set(resourceVersions.map(textureAtlasLabel)).size === resourceVersions.length
   && resourceVersions.every((variant) => textureAtlasLabel(variant));
-const atlasLabel = textureAtlasLabel(resource);
-const animationTrack = resource.animation_track;
-const objectRegistries = [...new Map(resource.level_object_sets.map((set) => [set.registry_sha256, set])).values()];
-const versionIndex = Math.max(0, resourceVersions.findIndex((variant) => variant.sha256 === resource.sha256));
-const hasAlternateVersion = resourceVersions.length > 1;
-const previousVersion = resourceVersions.at(versionIndex - 1) ?? resourceVersions.at(-1)!;
-const nextVersion = resourceVersions.at(versionIndex + 1) ?? resourceVersions[0];
-const preview = assetUrl(resource.preview_url, base);
+// Original PNG resources are already browser-ready and deliberately have no
+// redundant derived preview. Their own blob is the exhibit image.
+const preview = assetUrl(
+  resource.preview_url ?? (resource.kind.startsWith("image/") ? resource.blob_url : null),
+  base,
+);
 const playableAudioKinds = new Set(["audio/ogg", "audio/mpeg", "audio/wav"]);
 const audio = resource.derivatives.filter((asset) => playableAudioKinds.has(asset.kind));
-const images = resource.derivatives.filter((asset) => asset.kind === "image/png");
+const images = resource.derivatives
+  .filter((asset) => asset.kind.startsWith("image/"))
+  .sort((left, right) => Number(right.kind === "image/gif") - Number(left.kind === "image/gif"));
+const g2dNodes = resource.kind === "custom/g2d"
+  ? images.map((asset) => ({
+    ...asset,
+    key: asset.url.split("/").at(-1)?.replace(/\.[^.]+$/, "") ?? asset.id,
+  }))
+  : [];
 // A composed preview, where one exists, is what the exhibit resolves into, so
 // the loading fallback should not flash the unskinned payload first.
 const snapshot = images.find((image) => image.id.includes(":snapshot-skins-"))
-  ?? images.find((image) => image.id.includes(":snapshot-set-0.png"))
+  ?? images.find((image) => image.id.includes(":snapshot-set-0."))
   ?? images[0];
-const m3g = resource.analysis?.format === "m3g" ? resource.analysis : null;
-const mascot = resource.analysis?.format === "mascot_mbac" ? resource.analysis : null;
-const smaf = resource.analysis?.format === "smaf" ? resource.analysis : null;
 const level = resource.analysis?.format === "level" ? resource.analysis : null;
-const dataPack = resource.analysis?.format === "data_pack" ? resource.analysis : null;
-const sceneAsset = resource.derivatives.find((asset) => asset.kind === "application/vnd.stalker.scene+json");
+const sceneAssets = resource.derivatives.filter((asset) => asset.kind === "application/vnd.stalker.scene+json");
+const sceneAsset = (standaloneMascotWeapon
+  ? sceneAssets.find((asset) => asset.url.endsWith("/inspection-scene-v1.json"))
+  : null) ?? sceneAssets.find((asset) => asset.url.endsWith("/scene-v1.json")) ?? sceneAssets[0];
 const interactiveScene = resource.kind === "custom/z1" || Boolean(sceneAsset);
-const viewerSource = resource.kind === "model/mascot-mbac" ? sceneAsset?.url : resource.blob_url;
+// M3G is parsed by its native loader in the browser. SceneV1 is the transport
+// for Mascot and reconstructed sprite presentations only; passing the M3G
+// page's derived SceneV1 JSON to `start_m3g_viewer` fails at its file signature.
+const viewerSource = resource.kind === "model/m3g"
+  ? resource.blob_url
+  : sceneAsset?.url ?? resource.blob_url;
 const textureSets = resource.texture_sets.map((set) => ({
   ...set,
   label: (() => {
@@ -120,9 +143,19 @@ const textureSets = resource.texture_sets.map((set) => ({
   })(),
   textures: set.textures.map((texture) => ({ ...texture, url: assetUrl(texture.url, base) })),
 }));
-const placementSets = resource.level_object_sets
+// A semantic map page owns every recovered runtime version. Prefixing the
+// original set id avoids the `set-0` collision between M3G and Mascot while
+// keeping both profiles fetchable and assemblable before the cover disappears.
+const placementSets = resourceVersions.flatMap((variant) => variant.level_object_sets
   .filter((set) => set.placement_url)
-  .map((set) => ({ ...set, placement_url: assetUrl(set.placement_url, base) }));
+  .map((set) => ({
+    ...set,
+    id: `${set.runtime_profile}:${set.id}`,
+    source_id: set.id,
+    resource_sha256: variant.sha256,
+    placement_url: assetUrl(set.placement_url, base),
+  })));
+const initialRuntime = resource.level_object_sets[0]?.runtime_profile ?? placementSets[0]?.runtime_profile;
 // The shared character model ships no skin of its own: every body appearance
 // names `null.png`. What an enemy actually wears is bound at runtime from the
 // `p*.png` the build packages, and only eight of the twenty M3G builds package
@@ -148,18 +181,6 @@ const characterStances = (characterSkinSets[0]?.stances ?? []).map((entry) => ({
     ? `death · ${entry.window_start_ms}–${entry.window_end_ms} ms fall`
     : `stance ${entry.stance} · ${entry.window_start_ms}–${entry.window_end_ms} ms`,
 }));
-const characterMovementStances = characterStances.filter((entry) => entry.kind !== "death");
-const characterDeathStance = characterStances.find((entry) => entry.kind === "death");
-const characterWindowMs = characterMovementStances[0]
-  ? characterMovementStances[0].window_end_ms - characterMovementStances[0].window_start_ms
-  : 0;
-const characterClipDurationMs = characterSkinSets[0]?.clip_duration_ms ?? 0;
-// `i<slot>.png` names are anonymous on their own. The shipping `d` pack is not:
-// its sprite table states which rectangles the code crops from each slot, which
-// composite panels draw them, and -- where the runs are laid out that way --
-// that the same subjects repeat at several uniform scales.
-const spriteAtlasSets = resource.sprite_atlas_sets;
-const characterCycleMs = characterSkinSets[0]?.movement_cycle_ms ?? 0;
 // An M3G container is a palette, not a scene. `World.loadLocation` loads the
 // file, duplicates the single `World.find(userID)` node a level record names,
 // then drops the loaded world and calls `System.gc()` -- both the `M3G_LIGHT`
@@ -168,22 +189,16 @@ const characterCycleMs = characterSkinSets[0]?.movement_cycle_ms ?? 0;
 const modelNodes = resource.model_nodes ?? [];
 const meshNodes = modelNodes.filter((node) => node.kind === "mesh");
 const lightNodes = modelNodes.filter((node) => node.kind === "light");
+const characterWeaponNodes = characterExhibit
+  ? meshNodes.filter((node) => node.drawn && node.role === "enemy weapon")
+  : [];
 // `Lights.m3g` carries no geometry at all, so its exhibit is the light table
 // rather than an empty canvas.
 const lightPalette = modelNodes.length > 0 && meshNodes.length === 0;
 // The composed character exhibit owns its own selection; a raw node selector
 // would fight it. Every other M3G container gets one.
-const selectableNodes = characterExhibit ? [] : meshNodes.filter((node) => node.drawn);
+const selectableNodes = characterExhibit ? characterWeaponNodes : meshNodes.filter((node) => node.drawn);
 const placedNodes = modelNodes.filter((node) => node.usage.instance_count > 0);
-// Unreachable content: a node no `/objects` definition in any surviving build
-// addresses. `World.find` is the only way into one of these files, so an
-// undeclared node is discarded with the loaded world every time.
-const unusedNodes = modelNodes.filter((node) => node.usage.object_type === null);
-const nodeInstanceTotal = modelNodes.reduce((total, node) => total + node.usage.instance_count, 0);
-const nodeSectionTotal = new Set(modelNodes.flatMap((node) =>
-  node.usage.levels.flatMap((level) => level.sections.map((section) => `${level.level}#${section}`)))).size;
-const nodeLevelTotal = new Set(modelNodes.flatMap((node) =>
-  node.usage.levels.map((level) => level.level))).size;
 const defaultNode = (placedNodes.find((node) => node.kind === "mesh" && node.drawn) ?? selectableNodes[0])?.user_id;
 const usageLabel = (node: (typeof modelNodes)[number]) => {
   // The rig is not addressed per node by the registry: one type-4 `CHARACTER`
@@ -226,14 +241,26 @@ const playbackSpeeds = [
   { value: "0.5", label: "0.5× slowed" },
   { value: "0.25", label: "0.25× slowed" },
 ];
+const hasRenderableExhibit = Boolean(
+  (resource.kind.startsWith("image/") && preview && !sceneAsset)
+  || (level && placementSets.length)
+  || lightPalette
+  || (resource.kind.startsWith("audio/") && audio.length)
+  || interactiveScene
+  || g2dNodes.length
+  || images.length,
+);
+if (!hasRenderableExhibit) {
+  throw new Error(`museum exhibit ${resource.sha256} (${resource.kind}) has no renderer`);
+}
 ---
 <Layout title={`${name} · Museum`} immersive>
   <div class="museum-shell">
     <section class="museum-stage">
-      {resource.kind.startsWith("image/") && preview ? (
+      {resource.kind.startsWith("image/") && preview && !sceneAsset ? (
         <TextureViewer src={preview} alt={`Texture ${name}`} naturalWidth={resource.width} naturalHeight={resource.height} spriteAnimation={resource.sprite_animation} playbackSpeeds={playbackSpeeds} />
       ) : level && placementSets.length ? (
-          <div class="level-exhibit" data-level-exhibit data-resource={resource.sha256} data-level-name={resource.occurrences[0]?.path ?? ""} data-version-family={versionFamily} data-placement-sets={JSON.stringify(placementSets)} data-wasm={`${base}wasm/stalker-web/stalker_web.js?v=${ENGINE_BUILD_STAMP}`} data-base={base}>
+          <div class="level-exhibit" data-level-exhibit data-resource={resource.sha256} data-resources={JSON.stringify(resourceVersions.map((variant) => variant.sha256))} data-initial-runtime={initialRuntime} data-level-name={resource.occurrences[0]?.path ?? ""} data-version-family={versionFamily} data-placement-sets={JSON.stringify(placementSets)} data-wasm={`${base}wasm/stalker-web/stalker_web.js?v=${ENGINE_BUILD_STAMP}`} data-base={base}>
             <div class="rust-viewer" data-level-scene-stage>
               <canvas aria-label={`Assembled 3D level viewer for ${name}`}></canvas>
               <div class="viewer-loading" data-level-loading>selecting exact room assets…</div>
@@ -260,7 +287,7 @@ const playbackSpeeds = [
                 <label class="texture-set-control">
                   build
                   <select data-level-set aria-label="Build resource variant">
-                    {placementSets.map((set) => <option value={set.id}>{set.archives[0]}{set.archives.length > 1 ? ` +${set.archives.length - 1}` : ""}</option>)}
+                    {placementSets.map((set) => <option value={set.id}>{set.archives[0]}{set.archives.length > 1 ? ` +${set.archives.length - 1}` : ""} · {set.runtime_profile === "m3g" ? "M3G" : "Mascot"}</option>)}
                   </select>
                 </label>
                 <label class="texture-set-control">
@@ -325,6 +352,7 @@ const playbackSpeeds = [
       ) : resource.kind.startsWith("audio/") && audio.length ? (
         <div class="audio-exhibit"><div class="audio-exhibit-inner"><div class="audio-disc" aria-hidden="true"></div><audio controls preload="metadata">{audio.map((asset) => <source src={assetUrl(asset.url, base)!} type={asset.kind} />)}</audio></div></div>
       ) : interactiveScene ? (
+        <>
         <div
           class="rust-viewer"
           data-rust-viewer
@@ -332,10 +360,12 @@ const playbackSpeeds = [
           data-version-family={versionFamily}
           data-blob={assetUrl(viewerSource ?? null, base)}
           data-wasm={`${base}wasm/stalker-web/stalker_web.js?v=${ENGINE_BUILD_STAMP}`}
-          data-format={resource.kind === "model/m3g" ? "m3g" : resource.kind === "model/mascot-mbac" ? "scene" : "z1"}
+          data-format={resource.kind === "model/m3g" ? "m3g" : sceneAsset ? "scene" : "z1"}
           data-inspection-default="true"
+          data-static-weapon={standaloneMascotWeapon ? "true" : undefined}
           data-texture-sets={JSON.stringify(textureSets)}
           data-character-skins={characterExhibit ? JSON.stringify(characterSkinSets) : undefined}
+          data-character-weapon-nodes={characterExhibit ? JSON.stringify(characterWeaponNodes.map((node) => node.user_id)) : undefined}
         >
           {snapshot && <img class="viewer-fallback" src={assetUrl(snapshot.url, base)!} alt={`Native reference snapshot for ${name}`} />}
           <canvas aria-label={`3D viewer for ${name}`}></canvas>
@@ -357,19 +387,19 @@ const playbackSpeeds = [
               </label>
             )}
             {selectableNodes.length > 1 && (
-              <label class="texture-set-control">
-                node
+              <label class="texture-set-control" data-node-control hidden={characterExhibit}>
+                {characterExhibit ? "weapon node" : "node"}
                 <select data-model-node aria-label="M3G palette node">
                   {selectableNodes.map((node) => (
                     <option value={String(node.user_id)} selected={node.user_id === defaultNode}>{nodeLabel(node)}</option>
                   ))}
-                  <option value="all">all {selectableNodes.length} · never drawn together</option>
+                  {!characterExhibit && <option value="all">all {selectableNodes.length} · never drawn together</option>}
                 </select>
               </label>
             )}
             {characterExhibit && (
               <>
-                <label class="texture-set-control">
+                <label class="texture-set-control" data-character-control>
                   faction
                   <select data-character-faction aria-label="Enemy faction skin">
                     {characterFactions.map(([faction, texture]) => (
@@ -377,15 +407,15 @@ const playbackSpeeds = [
                     ))}
                   </select>
                 </label>
-                <label class="texture-set-control">
-                  weapon
-                  <select data-character-weapon aria-label="Enemy weapon mesh">
+                <label class="texture-set-control" data-character-control>
+                  3D weapon
+                  <select data-character-weapon aria-label="3D enemy weapon mesh">
                     {characterWeapons.map(([userId, weapon]) => (
                       <option value={String(userId)}>{weapon} · mesh {userId}</option>
                     ))}
                   </select>
                 </label>
-                <label class="texture-set-control">
+                <label class="texture-set-control" data-character-control>
                   stance
                   <select data-character-stance aria-label="Enemy stance">
                     {characterStances.map((entry) => (
@@ -399,7 +429,7 @@ const playbackSpeeds = [
               <div class="animation-controls" data-animation-controls hidden>
                 <button type="button" data-animation-toggle aria-pressed="true">pause</button>
                 <label>
-                  {characterExhibit ? "movement cycle" : "animation"}
+                  <span data-animation-label>{characterExhibit ? "movement cycle" : "animation"}</span>
                   <input data-animation-time type="range" min="0" step="10" value="0" aria-label={characterExhibit ? "Enemy movement cycle time" : "Animation time"} />
                 </label>
                 <label class="texture-set-control">
@@ -422,124 +452,37 @@ const playbackSpeeds = [
             )}
           </div>
         </div>
+        </>
+      ) : g2dNodes.length ? (
+        <div class="g2d-node-exhibit" data-g2d-node-exhibit>
+          {g2dNodes.map((node, index) => (
+            <figure data-g2d-node-panel={node.key} hidden={index !== 0}>
+              <img src={assetUrl(node.url, base)!} alt={node.label} />
+              <figcaption>{node.label}</figcaption>
+            </figure>
+          ))}
+          <div class="viewer-toolbar" aria-label="g2d node controls">
+            <label class="texture-set-control">
+              g2d node
+              <select data-g2d-node aria-label="g2d node">
+                {g2dNodes.map((node) => <option value={node.key}>{node.label}</option>)}
+              </select>
+            </label>
+          </div>
+        </div>
       ) : images.length ? (
         <div class="derivative-grid">{images.map((image) => <figure><img src={assetUrl(image.url, base)!} alt={image.label} /><figcaption>{image.label}</figcaption></figure>)}</div>
-      ) : (
-        <div class="empty-exhibit"><div><strong>{m3g ? "M3G object graph recovered" : "Format research in progress"}</strong><br />{m3g ? `${m3g.object_count} validated objects; visual scene conversion is pending.` : "This artifact is cataloged but not yet renderable."}</div></div>
-      )}
+      ) : null}
     </section>
-    <aside class="museum-panel">
-      <div class="eyebrow">{resource.kind} · {formatBytes(resource.size)}</div>
-      <h1>{name}</h1>
-      <StatusBadge status={resource.render_status} />
-      <dl class="metadata">
-        <dt>hash</dt><dd>{resource.sha256.slice(0, 16)}…</dd>
-        <dt>found in</dt><dd>{resource.occurrences.length} build occurrence{resource.occurrences.length === 1 ? "" : "s"}</dd>
-        <dt>path</dt><dd>{resource.occurrences[0]?.path ?? "—"}</dd>
-        {resource.texture_sets.length > 0 && <><dt>texture sets</dt><dd>{resource.texture_sets.length} device variant{resource.texture_sets.length === 1 ? "" : "s"}</dd></>}
-        {spriteAtlasSets.length > 0 && <>
-          <dt>sprite table</dt>
-          <dd data-sprite-atlas-summary data-sprite-atlas-sets={JSON.stringify(spriteAtlasSets)}>read from the selected build's <code>d</code> pack</dd>
-        </>}
-        {characterExhibit && <>
-          <dt>addressable nodes</dt>
-          <dd>One rig, not four characters: {meshNodes.length} meshes and {lightNodes.length} light addressed by <code>Object3D.find</code>. The four factions come from swapping <code>pbandit</code>/<code>pkiller</code>/<code>psoldier</code>/<code>pstalker.png</code> over the same twelve body meshes, and anchors 32 and 33 are duplicated but never read — <code>updateEnemyTargetMarker</code> reads only 30 and 31.</dd>
-          <dt>character group</dt>
-          <dd>The recovered runtime duplicates the {characterSkinSets[0].body_user_ids.length} body meshes and adds exactly one of the three weapon meshes. The four target-marker anchors and the muzzle-flash light are duplicated with rendering disabled, so this exhibit hides them too.</dd>
-          <dt>enemy skins</dt>
-          <dd data-character-tier>the selected build's packaged skins</dd>
-          <dt>stance cycle</dt>
-          <dd>One {characterWindowMs} ms window of the {characterClipDurationMs} ms authored clip, interpolated across the {characterCycleMs} ms movement cycle. The clip is never played straight through.</dd>
-          {characterDeathStance && <><dt>death fall</dt>
-          <dd>Selecting <em>death</em> runs <code>animateEnemyDeath</code> instead: one fall into frame {characterDeathStance.window_end_ms}, which the corpse then holds. It is entered <em>from</em> a stance rather than replacing one — stances 0 and 4 fall from frame {characterDeathStance.window_start_ms}, the rest from later — so the stance you were in still chooses the fall.</dd></>}
-        </>}
-        {modelNodes.length > 0 && !characterExhibit && <>
-          <dt>addressable nodes</dt>
-          <dd>{meshNodes.length > 0 ? `${meshNodes.length} mesh${meshNodes.length === 1 ? "" : "es"}` : ""}{meshNodes.length > 0 && lightNodes.length > 0 ? " · " : ""}{lightNodes.length > 0 ? `${lightNodes.length} light${lightNodes.length === 1 ? "" : "s"}` : ""}. <code>World.loadLocation</code> loads the file, duplicates the one <code>World.find(userID)</code> node a level record names, then nulls the loaded world and calls <code>System.gc()</code>. Nothing else survives the load.</dd>
-          <dt>real usage</dt>
-          <dd>{nodeInstanceTotal > 0
-            ? `${nodeInstanceTotal} placement${nodeInstanceTotal === 1 ? "" : "s"} across ${nodeSectionTotal} section${nodeSectionTotal === 1 ? "" : "s"} in ${nodeLevelTotal} level${nodeLevelTotal === 1 ? "" : "s"}. Every M3G level carries the whole registry, so a declaration is not a placement; this counts placed records.`
-            : "no level record in any surviving build places a node of this file."}</dd>
-          {unusedNodes.length > 0 && <><dt>unused nodes</dt>
-          <dd>{unusedNodes.map((node) => `${node.kind} ${node.user_id}`).join(", ")} — authored, shipped in all {resource.occurrences.length} occurrences, and never named by a registry definition in any build. <code>World.find</code> is the only way into this file, so they are discarded with the loaded world every time.</dd></>}
-        </>}
-        {m3g && <><dt>M3G version</dt><dd>{m3g.major_version}.{m3g.minor_version}</dd><dt>objects</dt><dd>{m3g.object_count} across {m3g.sections.length} sections</dd><dt>animation</dt><dd>{m3g.animation_track_count ? `${m3g.animation_track_count} tracks · ${m3g.animation_duration_ms} ms · ${m3g.animated_mesh_count} animated meshes` : "none"}</dd><dt>skinned meshes</dt><dd>{m3g.skinned_mesh_count}</dd><dt>references</dt><dd>{m3g.external_references.length ? m3g.external_references.join(", ") : "none"}</dd></>}
-        {mascot && <><dt>Mascot version</dt><dd>{mascot.version}</dd><dt>geometry</dt><dd>{mascot.vertex_count} vertices · {mascot.textured_polygon_count + mascot.colored_polygon_count} polygons</dd><dt>skeleton</dt><dd>{mascot.bone_count} bone{mascot.bone_count === 1 ? "" : "s"}</dd><dt>patterns</dt><dd>{mascot.pattern_count}</dd></>}
-        {atlasLabel && <><dt>texture atlas</dt><dd>{atlasLabel} · shipped by {versionOptions.find((variant) => variant.sha256 === resource.sha256)?.archives.length ?? 0} build{(versionOptions.find((variant) => variant.sha256 === resource.sha256)?.archives.length ?? 0) === 1 ? "" : "s"}{hasAlternateVersion ? ` · same geometry as the ${versionOptions.filter((variant) => variant.sha256 !== resource.sha256).map((variant) => variant.label.split(" · ")[0]).join(", ")} payload` : ""}</dd></>}
-        {animationTrack && <><dt>animation track</dt><dd>{animationTrack.blob_url ? <a href={assetUrl(animationTrack.blob_url, base)!} download={animationTrack.name}>{animationTrack.name}</a> : animationTrack.name} · {animationTrack.bone_count} bone{animationTrack.bone_count === 1 ? "" : "s"} · {animationTrack.frame_counts.join(", ")} frames<br />{animationTrack.drives_bones ? "drives this model's skeleton" : "not applied: a single-bone skeleton has no joint to deform, so this model is posed at its bind pose"}</dd></>}
-        {objectRegistries.map((set) => <><dt>object registry</dt><dd>{set.registry_url ? <a href={assetUrl(set.registry_url, base)!} download={set.registry_name}>{set.registry_name}</a> : set.registry_name} · <code>{set.registry_sha256.slice(0, 12)}…</code> · {set.objects.length} definitions for {set.archives.length} build{set.archives.length === 1 ? "" : "s"}</dd></>)}
-        {dataPack && <>
-          <dt>bitmap fonts</dt><dd>{dataPack.fonts.map((font) => `${font.glyph_count} glyphs · ${font.height} px`).join(" · ") || "none"}</dd>
-          <dt>text table</dt><dd>{dataPack.text_entry_count} slots · {dataPack.text_glyph_count} glyph indices</dd>
-          <dt>sprite table</dt><dd>{dataPack.sprite_count} rectangles across {dataPack.image_slots.length} image slot{dataPack.image_slots.length === 1 ? "" : "s"} ({dataPack.image_slots.map((entry) => `i${entry.slot}.png×${entry.crop_count}`).join(", ")})</dd>
-          <dt>composites</dt><dd>{dataPack.composite_count} panels · {dataPack.composite_part_count} parts</dd>
-        </>}
-        {smaf && <><dt>SMAF tracks</dt><dd>{smaf.tracks.length}</dd><dt>events</dt><dd>{smaf.event_count} · {smaf.note_count} notes</dd><dt>duration</dt><dd>{smaf.duration_ms === null ? "—" : `${(smaf.duration_ms / 1000).toFixed(3)} s`}</dd><dt>playback</dt><dd>approximate MIDI transcription</dd></>}
-        {level && <><dt>sections</dt><dd>{level.section_count}</dd><dt>viewpoints</dt><dd>{level.viewpoint_count}</dd><dt>placed records</dt><dd>{level.scenery_count + level.light_count + level.oriented_prop_count + level.interactive_count}</dd><dt>resolved objects</dt><dd>{level.referenced_object_count} of {level.object_definition_count} definitions</dd><dt>resource variants</dt><dd>{resource.level_object_sets.length}</dd><dt>enemies</dt><dd>{level.enemy_count}</dd></>}
-      </dl>
-      {smaf && <p>{smaf.approximation_notice}</p>}
-      {modelNodes.length > 0 && !lightPalette && (
-        <section class="node-roster">
-          <div class="eyebrow">palette nodes</div>
-          <ul>
-            {modelNodes.map((node) => (
-              <li class:list={[node.usage.instance_count === 0 && "is-unused", !node.drawn && "is-hidden-node"]}>
-                <strong>
-                  {node.kind === "light" && node.light && (
-                    <span class="light-swatch is-inline" style={`background:${rgbCss(node.light.color)}`} aria-hidden="true"></span>
-                  )}
-                  {node.user_id}
-                </strong>
-                <span>
-                  {node.role ?? (node.kind === "light" ? `${node.light?.mode_name} light` : "mesh")}
-                  {node.kind === "mesh" && ` · ${node.vertex_count} verts · ${node.triangle_count} tri`}
-                  {node.size && ` · ${node.size.map((extent) => extent.toFixed(1)).join(" × ")}`}
-                  {node.texture && ` · ${node.texture}`}
-                  <br />{usageLabel(node)}
-                  {node.usage.companions.length > 0 && (
-                    <><br />in rooms with {node.usage.companions.map((companion) => `${companion.name} [${companion.registry_index}] ${companion.sections_shared}/${companion.sections_total}`).join(", ")}</>
-                  )}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {interactiveScene && images.length > 0 && (
-        <section class="native-reference">
-          <div class="eyebrow">native reference</div>
-          <div class="derivative-grid">{images.map((image) => (
-            <figure><img src={assetUrl(image.url, base)!} alt={image.label} /><figcaption>{image.label}</figcaption></figure>
-          ))}</div>
-        </section>
-      )}
-      {resource.blob_url && <p><a href={assetUrl(resource.blob_url, base)!} download={name}>download this payload</a></p>}
-      <label class="museum-build-control">
-        museum build
-        <select data-museum-build data-build-navigation={JSON.stringify(buildNavigation)} aria-label="Museum game build">
-          <option value="">all builds · complete dump</option>
-          {buildNavigation.map((build) => <option value={build.archive} data-target={build.target}>{build.archive}</option>)}
-        </select>
-      </label>
-      <div class="museum-nav">
-        <a href={`${base}museum/${previous.sha256}/`} data-museum-previous rel="prev">← previous</a>
-        <a href={`${base}museum/${next.sha256}/`} data-museum-next rel="next">next →</a>
-      </div>
-      <div class="museum-nav museum-set-nav" aria-label="Resource version set navigation">
-        {hasAlternateVersion ? (
-          <>
-            <a href={`${base}museum/${previousVersion.sha256}/`} data-model-version-link>← previous set</a>
-            <a href={`${base}museum/${nextVersion.sha256}/`} data-model-version-link>next set →</a>
-          </>
-        ) : (
-          <>
-            <span class="disabled" aria-disabled="true">← previous set</span>
-            <span class="disabled" aria-disabled="true">next set →</span>
-          </>
-        )}
-      </div>
-      <p class="eyebrow">{level ? "Level: fly starts at the player pose · click 3D to capture pointer · LMB/RMB move · Esc releases" : "Fly: click canvas to capture pointer · W/S or hold LMB/RMB (slower) · Esc releases"}</p>
-    </aside>
+    <nav
+      class="museum-bottom-nav"
+      aria-label="Museum exhibit navigation"
+      data-museum-navigation
+      data-build-navigation={JSON.stringify(buildNavigation)}
+    >
+      <a href={`${base}museum/${previous.sha256}/`} data-museum-previous rel="prev">← previous</a>
+      <a href={`${base}museum/${next.sha256}/`} data-museum-next rel="next">next →</a>
+    </nav>
   </div>
 </Layout>
 
@@ -594,18 +537,13 @@ const playbackSpeeds = [
     return update;
   };
 
-  const museumBuildSelector = document.querySelector("[data-museum-build]");
-  if (museumBuildSelector) {
-    const buildNavigation = JSON.parse(museumBuildSelector.dataset.buildNavigation || "[]");
-    // The URL is the one statement of which build is being looked at, so the
-    // selector and the scoped previous/next links are both re-derived from it.
-    // An exhibit that answers the lens in place only has to write the URL; it
-    // does not also have to remember to update these.
+  const museumNavigation = document.querySelector("[data-museum-navigation]");
+  if (museumNavigation) {
+    const buildNavigation = JSON.parse(museumNavigation.dataset.buildNavigation || "[]");
+    // Preserve an existing build lens in the bottom previous/next menu even
+    // though the removed information plaque no longer owns a build selector.
     const applyBuildLens = () => {
       const requestedBuild = new URL(window.location.href).searchParams.get("build") || "";
-      if ([...museumBuildSelector.options].some((option) => option.value === requestedBuild)) {
-        museumBuildSelector.value = requestedBuild;
-      }
       const selectedNavigation = buildNavigation.find((entry) => entry.archive === requestedBuild);
       if (!selectedNavigation) return;
       const previousLink = document.querySelector("[data-museum-previous]");
@@ -621,82 +559,32 @@ const playbackSpeeds = [
     applyBuildLens();
     window.addEventListener("popstate", applyBuildLens);
     document.addEventListener("stalker-museum-lens-applied", applyBuildLens);
-    museumBuildSelector.addEventListener("change", () => {
-      const option = museumBuildSelector.selectedOptions[0];
-      const target = option.dataset.target || document.querySelector("[data-rust-viewer]")?.dataset.resource || document.querySelector("[data-level-exhibit]")?.dataset.resource || window.location.pathname.split("/").filter(Boolean).at(-1);
-      // An exhibit that already holds every build of this payload resident
-      // answers the lens itself and cancels the navigation. The complete dump
-      // is never answered that way: it is a navigation scope rather than a
-      // payload choice, changing what previous/next mean across the whole
-      // museum rather than what this exhibit shows.
-      const claimed = option.value !== "" && !document.dispatchEvent(new CustomEvent("stalker-museum-build-change", {
-        detail: { archive: option.value, target },
-        cancelable: true,
-      }));
-      if (claimed) {
-        applyBuildLens();
-        return;
-      }
-      document.dispatchEvent(new CustomEvent("stalker-before-museum-navigation"));
-      const url = new URL(`museum/${target}/`, new URL(document.documentElement.dataset.base || "/", window.location.origin));
-      const currentParameters = new URL(window.location.href).searchParams;
-      for (const [key, value] of currentParameters) url.searchParams.set(key, value);
-      url.searchParams.delete("textures");
-      if (option.value) url.searchParams.set("build", option.value);
-      else url.searchParams.delete("build");
-      window.location.href = url.href;
-    });
-  }
-
-  // The build lens decides which `d` pack applies, so the sprite outlines and
-  // the summary are resolved here rather than baked into the page.
-  const spriteSummary = document.querySelector("[data-sprite-atlas-summary]");
-  if (spriteSummary) {
-    const sets = JSON.parse(spriteSummary.dataset.spriteAtlasSets || "[]");
-    const requestedBuild = new URL(window.location.href).searchParams.get("build") || "";
-    const set = sets.find((candidate) => candidate.archives.includes(requestedBuild)) || sets[0];
-    if (set) {
-      const plural = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
-      const role = {
-        "panel-atlas": "UI panel atlas",
-        "sprite-sheet": "sprite sheet",
-        "single-sprite": "single sprite",
-        unreferenced: "not cited by the sprite table",
-      }[set.role];
-      const composites = new Set(set.crops.flatMap((crop) => crop.composites));
-      const detail = [
-        `image slot ${set.image_slot}`,
-        role,
-        set.crops.length ? plural(set.crops.length, "crop") : null,
-        set.scale_tiers.length > 1
-          ? `${plural(set.scale_tiers.length, "scale tier")} of ${plural(set.scale_tiers[0].crop_count, "crop")} (${set.scale_tiers.map((tier) => `${Math.round(tier.scale * 100)}%`).join(", ")})`
-          : null,
-        composites.size ? `drawn by ${plural(composites.size, "composite panel")}` : null,
-        set.direct_crop_count ? `${set.direct_crop_count} drawn directly` : null,
-      ].filter(Boolean);
-      spriteSummary.textContent = detail.join(" · ");
-      const layer = document.querySelector("[data-texture-crops]");
-      const width = Number(layer?.dataset.naturalWidth || 0);
-      const height = Number(layer?.dataset.naturalHeight || 0);
-      if (layer && width > 0 && height > 0) {
-        // Tiers are contiguous runs of the crop list, so position is the tier.
-        const tierLength = set.scale_tiers[0]?.crop_count || 0;
-        for (const [index, crop] of set.crops.entries()) {
-          const outline = document.createElement("span");
-          outline.style.left = `${(crop.x / width) * 100}%`;
-          outline.style.top = `${(crop.y / height) * 100}%`;
-          outline.style.width = `${(crop.width / width) * 100}%`;
-          outline.style.height = `${(crop.height / height) * 100}%`;
-          const tier = tierLength ? Math.floor(index / tierLength) : 0;
-          if (tier > 0) outline.dataset.tier = String(tier);
-          outline.title = `sprite ${crop.sprite} · ${crop.width}×${crop.height} at ${crop.x},${crop.y}${crop.composites.length ? ` · composites ${crop.composites.join(", ")}` : " · drawn directly"}`;
-          layer.append(outline);
-        }
-      }
-    }
   }
 
   const levelExhibit = document.querySelector("[data-level-exhibit]");
+  const g2dNodeSelector = document.querySelector("[data-g2d-node]");
+  if (g2dNodeSelector) {
+    const panels = [...document.querySelectorAll("[data-g2d-node-panel]")];
+    const label = document.querySelector("[data-g2d-node-label]");
+    const requested = new URL(window.location.href).searchParams.get("node");
+    if ([...g2dNodeSelector.options].some((option) => option.value === requested)) {
+      g2dNodeSelector.value = requested;
+    }
+    const applyG2dNode = (updateHistory) => {
+      panels.forEach((panel) => {
+        panel.hidden = panel.dataset.g2dNodePanel !== g2dNodeSelector.value;
+      });
+      const selected = g2dNodeSelector.selectedOptions[0];
+      if (label && selected) label.textContent = selected.textContent;
+      if (updateHistory) {
+        const url = new URL(window.location.href);
+        url.searchParams.set("node", g2dNodeSelector.value);
+        history.replaceState(null, "", url);
+      }
+    };
+    applyG2dNode(false);
+    g2dNodeSelector.addEventListener("change", () => applyG2dNode(true));
+  }
   // The level selector is navigation, not exhibit state: each level is its own
   // payload and its own page. It keeps the build lens and drops the coordinates
   // of the level being left, which name rooms that do not exist in the next one.
@@ -775,16 +663,21 @@ const playbackSpeeds = [
       if (levelStarted) return;
       levelStarted = true;
       try {
-        // The build lens resolves to a payload set the same way it always has:
-        // an archive name first, then an explicit `?objects=`, then the first
-        // set. What changed is that every set is now loaded, so the resolved
-        // one is a *selection* rather than the only thing fetched.
+        // All renderer lineages are resident. Old links that used the
+        // unprefixed `set-0` remain meaningful within the page's own runtime;
+        // new links carry the renderer explicitly and use the collision-free
+        // resident id.
         const resolveSet = (url) => {
           const query = new URL(url).searchParams;
           const build = query.get("build");
           const objects = query.get("objects");
-          return placementSets.find((set) => set.archives.includes(build))
-            || placementSets.find((set) => set.id === objects)
+          const renderer = query.get("renderer");
+          return placementSets.find((set) => set.id === objects)
+            || placementSets.find((set) =>
+              set.source_id === objects && set.runtime_profile === (renderer || levelExhibit.dataset.initialRuntime))
+            || placementSets.find((set) => set.archives.includes(build))
+            || placementSets.find((set) => set.runtime_profile === renderer)
+            || placementSets.find((set) => set.runtime_profile === levelExhibit.dataset.initialRuntime)
             || placementSets[0];
         };
         const selectedSet = resolveSet(window.location.href);
@@ -794,7 +687,7 @@ const playbackSpeeds = [
         loading.textContent = placementSets.length === 1
           ? "loading placement graph…"
           : `loading ${placementSets.length} build placement graphs…`;
-        const manifestBuffers = await Promise.all(placementSets.map(async (set) =>
+        let manifestBuffers = await Promise.all(placementSets.map(async (set) =>
           new Uint8Array(await (await fetchLevelAsset(set.placement_url, `placement manifest ${set.id}`)).arrayBuffer())
         ));
         const manifests = manifestBuffers.map((buffer) => JSON.parse(new TextDecoder().decode(buffer)));
@@ -839,6 +732,12 @@ const playbackSpeeds = [
         const assets = new Map();
         const spriteTextures = new Map();
         const supportedModelKinds = new Set(["custom/z1", "model/m3g", "model/mascot-mbac"]);
+        const assetResidencyKey = (model, textureOverride, materialTextures) => {
+          const materials = (materialTextures || [])
+            .map((texture) => `${texture.material_index}:${texture.sha256 || ""}`)
+            .join(",");
+          return `${model.sha256}:${textureOverride?.sha256 || ""}:${materials}`;
+        };
         const addModelAsset = (model, textureOverride, materialTextures = []) => {
           if (
             !model?.sha256
@@ -846,9 +745,14 @@ const playbackSpeeds = [
             || !supportedModelKinds.has(model.kind)
           ) return;
           const textureHash = textureOverride?.sha256 || "";
-          const key = `${model.sha256}:${textureHash}`;
+          const modelKey = assetResidencyKey(model, textureOverride, materialTextures);
+          // This viewer-only identity survives the JSON/WASM boundary. It
+          // distinguishes identical M3G geometry paired with low/high material
+          // atlases without pretending the original model hash changed.
+          model.asset_key = modelKey;
+          const key = modelKey;
           if (!assets.has(key)) {
-            assets.set(key, { model, textureOverride, materialTextures });
+            assets.set(key, { model, modelKey, textureHash, textureOverride, materialTextures });
           }
         };
         // Every resident build contributes to one shared asset table, keyed by
@@ -884,7 +788,15 @@ const playbackSpeeds = [
                 component.material_textures,
               ));
           }
+          for (const component of section.player?.components || []) {
+            addModelAsset(component.model, component.texture_override, component.material_textures);
+          }
         }
+        // The parser receives the annotated manifests, not the original fetch
+        // bytes, so its asset lookup uses the same full residency identity as
+        // the browser table above.
+        manifestBuffers = manifests.map((entry) =>
+          new TextEncoder().encode(JSON.stringify(entry)));
         loading.textContent = `loading ${assets.size} exact model/texture pair${assets.size === 1 ? "" : "s"} and ${spriteTextures.size} sprite texture${spriteTextures.size === 1 ? "" : "s"}…`;
         const imageCache = new Map();
         const loadImage = (resource, label) => {
@@ -897,7 +809,7 @@ const playbackSpeeds = [
           }
           return imageCache.get(url);
         };
-        const loaded = await Promise.all([...assets.values()].map(async ({ model, textureOverride, materialTextures }) => {
+        const loaded = await Promise.all([...assets.values()].map(async ({ model, modelKey, textureHash, textureOverride, materialTextures }) => {
           const modelResponse = await fetchLevelAsset(model.asset_url, `model ${model.name}`);
           const textureImage = await loadImage(textureOverride, `texture ${textureOverride?.name || "override"}`);
           const materialTextureImages = [];
@@ -915,8 +827,8 @@ const playbackSpeeds = [
                 ? "m3g"
                 : "scene";
           return {
-            modelHash: model.sha256,
-            textureHash: textureOverride?.sha256 || "",
+            modelHash: modelKey,
+            textureHash,
             format,
             data: new Uint8Array(await modelResponse.arrayBuffer()),
             textureImage,
@@ -971,8 +883,19 @@ const playbackSpeeds = [
         // read back off it. Nothing here holds a second copy of that fact, so
         // the three can never disagree.
         const syncBuildSelector = () => {
-          setSelector.value = viewer.level_build();
-          sceneStage.dataset.activeLevelBuild = setSelector.value;
+          const runtime = viewer.level_runtime_profile();
+          const build = viewer.level_build();
+          setSelector.replaceChildren(...placementSets.map((set) => {
+            const option = document.createElement("option");
+            option.value = set.id;
+            option.textContent = `${set.archives[0]}${set.archives.length > 1 ? ` +${set.archives.length - 1}` : ""} · ${set.runtime_profile === "m3g" ? "M3G" : "Mascot"}`;
+            return option;
+          }));
+          setSelector.value = build;
+          sceneStage.dataset.activeLevelBuild = build;
+          sceneStage.dataset.activeLevelRuntime = runtime;
+          const selected = placementSets.find((set) => set.id === build);
+          if (selected) sceneStage.dataset.activeLevelResource = selected.resource_sha256;
         };
         // Two ways of naming the same view, and the URL says which one the
         // visitor used. `?build=` is the archive lens -- the shared link then
@@ -988,6 +911,7 @@ const playbackSpeeds = [
             url.searchParams.set("objects", viewer.level_build());
             url.searchParams.delete("build");
           }
+          url.searchParams.set("renderer", viewer.level_runtime_profile());
           url.searchParams.set("section", String(sectionIndex));
           if (Number.isInteger(viewpointIndex)) url.searchParams.set("viewpoint", String(viewpointIndex));
           else url.searchParams.delete("viewpoint");
@@ -1073,11 +997,10 @@ const playbackSpeeds = [
           sceneStage.dataset.activeLevelViewpoint = String(enteredViewpoint);
           updateSectionUrl(selectedSection, enteredViewpoint);
         }
-        // Changing the build lens is now a selection inside the running
-        // viewer: no navigation, no second WASM boot, no re-parse and no
-        // re-upload, because every build is already resident. The camera is
-        // untouched on purpose -- flicking between builds is a comparison, and
-        // a comparison whose viewpoint moves is not one.
+        // Changing the build selector only selects a resident range: no
+        // navigation, second WASM boot, parse, upload, or network request. A
+        // cross-runtime switch re-expresses the same physical camera in the
+        // other recovered coordinate basis inside Rust.
         const showBuild = (id) => {
           if (!id || id === viewer.level_build()) return false;
           viewer.select_level_build(id);
@@ -1109,7 +1032,8 @@ const playbackSpeeds = [
         // event is left to run its default navigation.
         document.addEventListener("stalker-museum-build-change", (event) => {
           const { archive, target } = event.detail || {};
-          if (target && target !== levelExhibit.dataset.resource) return;
+          const residentResources = JSON.parse(levelExhibit.dataset.resources || "[]");
+          if (target && !residentResources.includes(target)) return;
           // No set ships this archive, so the lens genuinely means another
           // payload and the navigation is left to happen.
           const set = placementSets.find((candidate) => candidate.archives.includes(archive));
@@ -1252,17 +1176,31 @@ const playbackSpeeds = [
         const parameters = new URL(window.location.href).searchParams;
         const requestedSet = parameters.get("textures");
         const requestedBuild = parameters.get("build");
+        const requestedNode = parameters.get("node");
+        const characterWeaponNodeIds = new Set(JSON.parse(viewerHost.dataset.characterWeaponNodes || "[]").map(Number));
+        const characterWeaponOnly = requestedNode !== null && characterWeaponNodeIds.has(Number(requestedNode));
+        if (characterWeaponOnly) viewerHost.querySelector(".viewer-fallback")?.remove();
+        viewerHost.querySelectorAll("[data-character-control]").forEach((control) => {
+          control.hidden = characterWeaponOnly;
+        });
+        const nodeControl = viewerHost.querySelector("[data-node-control]");
+        if (nodeControl && characterWeaponNodeIds.size > 0) nodeControl.hidden = !characterWeaponOnly;
         const selectedSet = textureSets.find((set) => set.archives.includes(requestedBuild))
           || textureSets.find((set) => set.id === requestedSet)
           || textureSets[0];
         const selector = viewerHost.querySelector("[data-texture-set]");
         if (selector && selectedSet) selector.value = selectedSet.id;
+        const decodedTextureCache = new Map();
         const loadTextureImages = async (textures) => {
           const images = [];
           await Promise.all((textures || []).map(async (texture) => {
             if (!texture.url) return;
-            const response = await fetchAsset(texture.url, `texture ${texture.name}`);
-            images[texture.material_index] = await createImageBitmap(await response.blob());
+            if (!decodedTextureCache.has(texture.url)) {
+              decodedTextureCache.set(texture.url, fetchAsset(texture.url, `texture ${texture.name}`)
+                .then((response) => response.blob())
+                .then((blob) => createImageBitmap(blob)));
+            }
+            images[texture.material_index] = await decodedTextureCache.get(texture.url);
           }));
           return images;
         };
@@ -1270,26 +1208,38 @@ const playbackSpeeds = [
         // picks which enemy skins exist, and the recovered stance cycle drives
         // the pose instead of the authored clip.
         const characterSkinSets = JSON.parse(viewerHost.dataset.characterSkins || "[]");
+        const characterSetForTexture = (textureSet) => {
+          const archives = new Set(textureSet?.archives || []);
+          return [...characterSkinSets]
+            .filter((set) => set.archives.some((archive) => archives.has(archive)))
+            .sort((left, right) => {
+              const leftOverlap = left.archives.filter((archive) => archives.has(archive)).length;
+              const rightOverlap = right.archives.filter((archive) => archives.has(archive)).length;
+              return right.archetypes.length - left.archetypes.length || rightOverlap - leftOverlap;
+            })[0];
+        };
         // Without a build lens the museum is showing the complete dump, so it
         // offers the fullest tier rather than whichever payload sorts first.
-        const characterSet = characterSkinSets.find((set) => set.archives.includes(requestedBuild))
+        let characterSet = characterSkinSets.find((set) => set.archives.includes(requestedBuild))
+          || (requestedSet ? characterSetForTexture(selectedSet) : null)
           || [...characterSkinSets].sort((left, right) => right.archetypes.length - left.archetypes.length)[0];
         const factionSelector = viewerHost.querySelector("[data-character-faction]");
         const weaponSelector = viewerHost.querySelector("[data-character-weapon]");
         const stanceSelector = viewerHost.querySelector("[data-character-stance]");
         let characterArchetype = null;
-        if (characterSet) {
+        let preferredFaction = null;
+        let preferredWeapon = null;
+        const configureCharacterControls = () => {
           const factions = new Set(characterSet.archetypes.map((option) => option.faction));
           const weapons = new Set(characterSet.archetypes.map((option) => String(option.weapon_user_id)));
           [...factionSelector.options].forEach((option) => {
-            if (!factions.has(option.value)) option.remove();
+            option.hidden = !factions.has(option.value);
+            option.disabled = option.hidden;
           });
           [...weaponSelector.options].forEach((option) => {
-            if (!weapons.has(option.value)) option.remove();
+            option.hidden = !weapons.has(option.value);
+            option.disabled = option.hidden;
           });
-          const requestedArchetype = parameters.get("archetype");
-          characterArchetype = characterSet.archetypes.find((option) =>
-            String(option.archetype) === requestedArchetype) || characterSet.archetypes[0];
           factionSelector.value = characterArchetype.faction;
           weaponSelector.value = String(characterArchetype.weapon_user_id);
           const tier = document.querySelector("[data-character-tier]");
@@ -1298,10 +1248,32 @@ const playbackSpeeds = [
               ? `four-faction tier · ${characterSet.archetypes.map((option) => option.texture_name).filter((name, index, all) => all.indexOf(name) === index).join(", ")}`
               : `single-skin tier · every enemy wears ${characterSet.archetypes[0].texture_name}`;
           }
+        };
+        if (characterSet && !characterWeaponOnly) {
+          const requestedArchetype = parameters.get("archetype");
+          characterArchetype = characterSet.archetypes.find((option) =>
+            String(option.archetype) === requestedArchetype) || characterSet.archetypes[0];
+          preferredFaction = characterArchetype.faction;
+          preferredWeapon = String(characterArchetype.weapon_user_id);
+          configureCharacterControls();
         }
-        const textureImages = characterArchetype
-          ? await loadTextureImages(characterArchetype.textures)
-          : await loadTextureImages(selectedSet?.textures);
+        // Decode every selector destination before starting the viewer. The
+        // Rust side uploads all of these while the one loading cover is still
+        // present, so later changes are synchronous resident-handle swaps.
+        const residentMaterialSets = new Map();
+        await Promise.all(textureSets.map(async (set) => {
+          residentMaterialSets.set(`texture:${set.id}`, await loadTextureImages(set.textures));
+        }));
+        await Promise.all(characterSkinSets.flatMap((set) => set.archetypes.map(async (option) => {
+          residentMaterialSets.set(
+            `character:${set.id}:${option.archetype}`,
+            await loadTextureImages(option.textures),
+          );
+        })));
+        const initialMaterialSetId = characterArchetype
+          ? `character:${characterSet.id}:${characterArchetype.archetype}`
+          : `texture:${selectedSet?.id}`;
+        const textureImages = residentMaterialSets.get(initialMaterialSetId) || [];
         const response = await fetchAsset(viewerHost.dataset.blob, "resource");
         const modelBytes = new Uint8Array(await response.arrayBuffer());
         const viewer = characterArchetype
@@ -1311,7 +1283,20 @@ const playbackSpeeds = [
             : viewerHost.dataset.format === "scene"
               ? module.start_scene_viewer_json
               : module.start_z1_viewer)(canvas, modelBytes, textureImages);
-        if (characterSet) {
+        if (characterWeaponOnly) {
+          viewer.set_animation_playing(false);
+          viewer.set_animation_time_ms(0);
+        } else if (viewerHost.dataset.staticWeapon === "true") {
+          viewer.frame_weapon_profile();
+        }
+        for (const [id, images] of residentMaterialSets) {
+          viewer.preload_material_set(id, images);
+        }
+        if (residentMaterialSets.has(initialMaterialSetId)) {
+          viewer.set_material_set(initialMaterialSetId);
+        }
+        let applyCharacterTextureSet = null;
+        if (characterArchetype) {
           const requestedStance = parameters.get("stance");
           const stance = characterSet.stances.find((entry) => String(entry.stance) === requestedStance);
           if (stance) viewer.set_character_stance(stance.stance);
@@ -1330,12 +1315,18 @@ const playbackSpeeds = [
           // Written once on load too, so a visitor who never touched these
           // controls still keeps the enemy they were shown.
           rememberCharacter();
-          const applyArchetype = async () => {
+          const applyArchetype = () => {
+            preferredFaction = factionSelector.value;
+            preferredWeapon = weaponSelector.value;
             const option = characterSet.archetypes.find((candidate) =>
-              candidate.faction === factionSelector.value
-              && String(candidate.weapon_user_id) === weaponSelector.value,
+              candidate.faction === preferredFaction
+              && String(candidate.weapon_user_id) === preferredWeapon,
             ) || characterSet.archetypes[0];
-            viewer.set_character_archetype(option.archetype, await loadTextureImages(option.textures));
+            characterArchetype = option;
+            viewer.set_character_archetype_preloaded(
+              option.archetype,
+              `character:${characterSet.id}:${option.archetype}`,
+            );
             rememberCharacter();
           };
           factionSelector.addEventListener("change", applyArchetype);
@@ -1344,21 +1335,41 @@ const playbackSpeeds = [
             viewer.set_character_stance(Number(stanceSelector.value));
             rememberCharacter();
           });
+          applyCharacterTextureSet = (textureSet) => {
+            const nextSet = characterSetForTexture(textureSet);
+            if (!nextSet) return false;
+            characterSet = nextSet;
+            characterArchetype = characterSet.archetypes.find((candidate) =>
+              candidate.faction === preferredFaction
+              && String(candidate.weapon_user_id) === preferredWeapon,
+            ) || characterSet.archetypes.find((candidate) =>
+              candidate.archetype === viewer.character_archetype(),
+            ) || characterSet.archetypes[0];
+            configureCharacterControls();
+            viewer.set_character_archetype_preloaded(
+              characterArchetype.archetype,
+              `character:${characterSet.id}:${characterArchetype.archetype}`,
+            );
+            rememberCharacter();
+            return true;
+          };
         }
         // An M3G container is a palette: the runtime duplicates one
         // `World.find` node per placed record and discards the rest. The
         // exhibit opens on a single entry for that reason, and the choice
         // rides in the URL so build and texture navigation preserves it.
         const nodeSelector = viewerHost.querySelector("[data-model-node]");
-        if (nodeSelector) {
-          const requestedNode = parameters.get("node");
+        if (nodeSelector && (!characterSet || characterWeaponOnly)) {
           if ([...nodeSelector.options].some((option) => option.value === requestedNode)) {
             nodeSelector.value = requestedNode;
           }
           const applyNode = (frame) => {
             const value = nodeSelector.value;
             viewer.set_node_selection(value === "all" ? [] : [Number(value)]);
-            if (frame) viewer.reset_camera();
+            if (frame) {
+              if (characterWeaponOnly) viewer.frame_weapon_profile();
+              else viewer.reset_camera();
+            }
             const url = new URL(window.location.href);
             url.searchParams.set("node", value);
             history.replaceState(null, "", url);
@@ -1366,7 +1377,15 @@ const playbackSpeeds = [
           applyNode(true);
           nodeSelector.addEventListener("change", () => applyNode(true));
         }
-        const cameraStateKey = `stalker-museum-camera:${viewerHost.dataset.versionFamily || viewerHost.dataset.resource}`;
+        // A weapon-only node has a different orbit centre from the composed
+        // `pers.m3g` character. Never restore the parent exhibit's camera over
+        // the node-specific reset or orbiting will circle empty space.
+        const cameraIdentity = characterWeaponOnly
+          ? `${viewerHost.dataset.resource}:node-${requestedNode}:profile-v3`
+          : viewerHost.dataset.staticWeapon === "true"
+            ? `${viewerHost.dataset.versionFamily || viewerHost.dataset.resource}:profile-v3`
+            : viewerHost.dataset.versionFamily || viewerHost.dataset.resource;
+        const cameraStateKey = `stalker-museum-camera:${cameraIdentity}`;
         try {
           const cameraState = window.sessionStorage.getItem(cameraStateKey);
           if (cameraState) {
@@ -1398,11 +1417,18 @@ const playbackSpeeds = [
         };
         document.addEventListener("stalker-before-museum-navigation", saveCameraState);
         selector?.addEventListener("change", () => {
-          saveCameraState();
+          const textureSet = textureSets.find((set) => set.id === selector.value);
+          if (!applyCharacterTextureSet?.(textureSet)) {
+            viewer.set_material_set(`texture:${selector.value}`);
+          }
           const url = new URL(window.location.href);
           url.searchParams.set("textures", selector.value);
           url.searchParams.delete("build");
-          window.location.href = url.href;
+          history.replaceState(null, "", url);
+          viewerHost.dataset.activeTextureSet = selector.value;
+          viewerHost.dispatchEvent(new CustomEvent("stalker-texture-set-change", {
+            detail: { textureSet: selector.value },
+          }));
         });
         const navigateToVersion = (targetValue, updateParameters = () => {}) => {
           saveCameraState();
@@ -1415,17 +1441,15 @@ const playbackSpeeds = [
         viewerHost.querySelector("[data-model-version]")?.addEventListener("change", (event) => {
           navigateToVersion(event.currentTarget.value, (parameters) => parameters.delete("build"));
         });
-        document.querySelectorAll("[data-model-version-link]").forEach((link) => {
-          link.addEventListener("click", (event) => {
-            event.preventDefault();
-            navigateToVersion(link.href, (parameters) => parameters.delete("build"));
-          });
-        });
         const updateFlyHint = wireFlyHint(viewerHost.querySelector("[data-fly-hint]"), viewer);
         viewerHost.querySelectorAll("[data-camera]").forEach((button) => {
           button.addEventListener("click", () => {
             const action = button.dataset.camera;
-            if (action === "reset") viewer.reset_camera();
+            if (action === "reset") {
+              if (characterWeaponOnly || viewerHost.dataset.staticWeapon === "true") {
+                viewer.frame_weapon_profile();
+              } else viewer.reset_camera();
+            }
             else {
               viewer.set_camera_mode(action);
               viewerHost.querySelectorAll("[data-camera]:not([data-camera=reset])").forEach((item) =>
@@ -1448,7 +1472,7 @@ const playbackSpeeds = [
         const animationToggle = viewerHost.querySelector("[data-animation-toggle]");
         const animationTime = viewerHost.querySelector("[data-animation-time]");
         const animationDuration = viewer.animation_duration_ms();
-        if (animationControls && animationToggle && animationTime && animationDuration > 0) {
+        if (!characterWeaponOnly && animationControls && animationToggle && animationTime && animationDuration > 0) {
           animationControls.hidden = false;
           // Recovered milliseconds, at every viewing speed: this is the
           // enemy movement cycle for a character exhibit and the authored

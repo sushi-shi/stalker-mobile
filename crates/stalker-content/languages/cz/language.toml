@@ -6,6 +6,7 @@ order = 30
 [settings]
 sound = "zvuk"
 vibration = "vibrace"
+fullscreen = "celá obraz."
 language = "jazyk"
 
 [help]
@@ -21,6 +22,8 @@ pause = "pauza"
 [saves]
 save_game = "uložit hru"
 load_game = "načíst hru"
+upload_save = "nahrát uložení"
+download_save = "stáhnout uložení"
 
 [text]
 source = "recovered"

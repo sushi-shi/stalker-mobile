@@ -199,12 +199,39 @@ pub fn assemble_live_level(
     ),
     DesktopError,
 > {
+    assemble_live_level_with_letov(content, session, false)
+}
+
+/// Assembles the resident live level, optionally applying the hidden Letov
+/// camp scene variant before any geometry or interactive bounds are built.
+pub fn assemble_live_level_with_letov(
+    content: &Arc<ContentDatabase>,
+    session: &stalker_engine::GameSession,
+    letov_easter_egg: bool,
+) -> Result<
+    (
+        LevelRenderBundle,
+        AssembledLevelScene<TextureHandle>,
+        Vec<String>,
+    ),
+    DesktopError,
+> {
     let world = session
         .level_world()
         .ok_or_else(|| DesktopError("the game session has no level world".into()))?;
-    let bundle =
+    let mut bundle =
         stalker_present::world_render_bundle(world, session.content(), LevelRuntimeProfile::M3g)
             .map_err(|error| DesktopError(error.to_string()))?;
+    if letov_easter_egg {
+        if let Some(gameplay) = session.gameplay() {
+            stalker_present::stage_autumn_camp(
+                &mut bundle,
+                &gameplay.interactive_trigger_codes,
+                session.content(),
+            )
+            .map_err(|error| DesktopError(error.to_string()))?;
+        }
+    }
     let (assembled, warnings) = assemble_bundle(content, &bundle)?;
     Ok((bundle, assembled, warnings))
 }
@@ -226,6 +253,32 @@ fn assemble_bundle(
         let scene = match asset.format.as_str() {
             "z1" => stalker_scene::from_z1(bytes),
             "m3g" => stalker_scene::from_m3g(bytes),
+            "mascot-character" => {
+                let animation_name = asset.animation.as_deref().ok_or_else(|| {
+                    DesktopError(format!("ported character {} has no action", asset.model))
+                })?;
+                let action = content
+                    .asset(animation_name)
+                    .ok_or_else(|| {
+                        DesktopError(format!("character action {animation_name} is absent"))
+                    })?
+                    .bytes();
+                stalker_scene::from_mascot(
+                    bytes,
+                    asset
+                        .material_textures
+                        .iter()
+                        .flatten()
+                        .next()
+                        .map(String::as_str)
+                        .ok_or_else(|| {
+                            DesktopError(format!("ported character {} has no texture", asset.model))
+                        })?,
+                    [256, 256],
+                    Some(action),
+                )
+                .and_then(stalker_scene::port_mascot_character_to_m3g)
+            }
             other => {
                 return Err(DesktopError(format!(
                     "model {} has unsupported format {other}",
@@ -316,9 +369,11 @@ pub fn initial_camera(
 // play test so they cannot drift.
 // ---------------------------------------------------------------------------
 
-use stalker_audio::director::{AudioDirector, AudioSink, CountingSink, ScreenKind, SinkOp};
+use stalker_audio::director::{
+    AudioDirector, AudioDirectorEvent, AudioSink, CountingSink, ScreenKind, SinkOp,
+};
 use stalker_engine::{GameEvent, GameSession, HostCommand, InputCommand, SaveGame};
-use stalker_present::driver::{GamePresenter, LivePose};
+use stalker_present::driver::{apply_resident_scene_policy, GamePresenter, LivePose};
 use stalker_present::hud::HudState;
 use stalker_present::pack::ChromePack;
 use stalker_present::screens::{ChromeAction, ChromeInput, ChromeScreen, PlayChrome};
@@ -336,6 +391,8 @@ pub enum PlayHostAction {
     RestoreSave,
     /// Persist the current session into the host's single save slot.
     PersistSave,
+    /// Set the native window's borderless fullscreen presentation.
+    SetFullscreen { fullscreen: bool },
     /// Erase the host-persisted save: a new campaign or the recovered ending
     /// clears the player profile that gates the main menu's load row.
     DiscardSave,
@@ -431,6 +488,8 @@ impl NativePlay {
             ChromePack::from_content(&content).map_err(|error| DesktopError(error.to_string()))?;
         let presenter = level_presenter(assembled);
         let resident_interactive_bounds = assembled.interactive_character_bounds();
+        let snapshot = session.snapshot();
+        apply_resident_scene_policy(&mut session, Some(&resident), &snapshot, &mut []);
         session.configure_interactive_visual_bounds(resident_interactive_bounds.clone());
         let level_map = session.level_world().map(|world| Arc::clone(world.map()));
         let mut play = Self {
@@ -532,6 +591,8 @@ impl NativePlay {
     ) {
         self.resident = resident;
         self.presenter = presenter;
+        let snapshot = self.session.snapshot();
+        apply_resident_scene_policy(&mut self.session, Some(&self.resident), &snapshot, &mut []);
         self.session
             .configure_interactive_visual_bounds(interactive_bounds.clone());
         self.resident_interactive_bounds = interactive_bounds;
@@ -546,7 +607,7 @@ impl NativePlay {
     /// stops whatever is sounding.
     pub fn host_focus_lost(&mut self) {
         let mut ops = Vec::new();
-        self.audio.stop_all(&mut ops);
+        self.audio.stop(&mut ops);
         self.apply_audio_ops(&ops);
     }
 
@@ -657,6 +718,12 @@ impl NativePlay {
                     self.flow.save_slot_changed(was_available, true);
                     host_actions.push(PlayHostAction::PersistSave);
                 }
+                ChromeAction::SetFullscreen { fullscreen } => {
+                    host_actions.push(PlayHostAction::SetFullscreen { fullscreen });
+                }
+                // Native play does not expose these rows until it has a
+                // platform file-picker contract equivalent to the browser.
+                ChromeAction::UploadSave | ChromeAction::DownloadSave => {}
                 ChromeAction::OpenUrl { url } => host_actions.push(PlayHostAction::OpenUrl { url }),
                 ChromeAction::ApplySettings { sound, vibration } => {
                     let mut ops = Vec::new();
@@ -716,24 +783,34 @@ impl NativePlay {
         // well; the director ignores a repeated screen.
         let mut ops = Vec::new();
         let screen = self.screen_kind();
-        let current_location = self
-            .session
-            .snapshot()
-            .gameplay
-            .as_ref()
-            .map(|gameplay| gameplay.current_location);
-        self.audio
-            .observe_context(screen, current_location, &mut ops);
+        let snapshot = self.session.snapshot();
+        let audio_event = self.audio.observe_context(
+            screen,
+            self.resident.autumn_camp_visible(&snapshot),
+            wall_now.max(0) as u64,
+            &mut ops,
+        );
         self.apply_audio_ops(&ops);
+        if audio_event == Some(AudioDirectorEvent::DeathMusicFinished) {
+            self.session.trigger_death_music_game_over();
+            self.flow.show_death_music_game_over();
+        }
         Ok(host_actions)
     }
 
     /// Routes text typed on the main menu through the shared hidden-code
     /// detector before ordinary key bindings can consume its letters.
     pub fn menu_text_input(&mut self, text: &str) -> bool {
+        let was_active = self.audio.letov_easter_egg_active();
         let mut ops = Vec::new();
         let consumed = self.audio.menu_text_input(text, &mut ops);
         self.apply_audio_ops(&ops);
+        if !was_active
+            && self.audio.letov_easter_egg_active()
+            && self.resident.level().as_str() == "levels/l1"
+        {
+            self.pending_level_reload = Some(self.resident.level().clone());
+        }
         consumed
     }
 
@@ -858,10 +935,24 @@ impl NativePlay {
         commands.extend(self.flow.take_engine_commands());
         let mut audio_ops = Vec::new();
         if self.gameplay_active() {
-            let events = self
+            let snapshot = self.session.snapshot();
+            apply_resident_scene_policy(
+                &mut self.session,
+                Some(&self.resident),
+                &snapshot,
+                &mut [],
+            );
+            let mut events = self
                 .session
                 .advance(now_ms, commands)
                 .map_err(|error| DesktopError(error.to_string()))?;
+            let snapshot = self.session.snapshot();
+            apply_resident_scene_policy(
+                &mut self.session,
+                Some(&self.resident),
+                &snapshot,
+                &mut events.game,
+            );
             let snapshot = self.session.snapshot();
             self.hud.observe(&events.game, &snapshot, wall_now);
             // The recovered DEATH/ENDING expiries: the world reports them
@@ -888,16 +979,22 @@ impl NativePlay {
             }
             self.events.extend(events.game);
         }
-        // Screen music and the optional first-camp loop are derived after
+        // Screen music and optional death_music are derived after
         // the advance so a map arrival changes audio in this same frame.
-        let snapshot = self.session.snapshot();
-        let current_location = snapshot
-            .gameplay
-            .as_ref()
-            .map(|gameplay| gameplay.current_location);
-        self.audio
-            .observe_context(self.screen_kind(), current_location, &mut audio_ops);
+        let mut snapshot = self.session.snapshot();
+        let autumn_camp_visible = self.resident.autumn_camp_visible(&snapshot);
+        let audio_event = self.audio.observe_context(
+            self.screen_kind(),
+            autumn_camp_visible,
+            now_ms,
+            &mut audio_ops,
+        );
         self.apply_audio_ops(&audio_ops);
+        if audio_event == Some(AudioDirectorEvent::DeathMusicFinished) {
+            self.session.trigger_death_music_game_over();
+            self.flow.show_death_music_game_over();
+            snapshot = self.session.snapshot();
+        }
         self.paint(&snapshot, wall_now);
         // The campaign may have crossed into another level inside the advance
         // above. Nothing after this point may touch the resident scene until

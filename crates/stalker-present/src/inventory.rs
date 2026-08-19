@@ -1511,7 +1511,9 @@ impl ExchangeChrome {
         if self.screen == ShopScreen::Trade {
             // The sell margin: the player's own strip shows half price.
             let price = stalker_engine::items::item_price(selected);
-            let shown = if shop.player_panel_active {
+            let shown = if !shop.player_panel_active && shop.counterparty_items_free {
+                0
+            } else if shop.player_panel_active {
                 price / 2
             } else {
                 price

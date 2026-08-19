@@ -108,7 +108,7 @@ struct Playback {
 pub struct NativeAudioSink {
     tracks: [Option<PreparedTrack>; 6],
     easter_egg: Option<PreparedTrack>,
-    camp_music: Option<PreparedTrack>,
+    death_music: Option<PreparedTrack>,
     playback: Arc<Mutex<Playback>>,
     /// Held only to keep the device open; dropping it stops playback.
     stream: Option<cpal::Stream>,
@@ -159,11 +159,11 @@ fn fill(playback: &Arc<Mutex<Playback>>, output: &mut [f32], channels: usize) {
 
 impl BackgroundPlayback {
     fn next_sample(&mut self) -> f32 {
-        if self.samples.is_empty() {
+        if self.position == self.samples.len() {
             return 0.0;
         }
         let sample = self.samples[self.position];
-        self.position = (self.position + 1) % self.samples.len();
+        self.position += 1;
         let fade = if self.fade_samples == 0 {
             1.0
         } else {
@@ -321,7 +321,7 @@ impl NativeAudioSink {
         let mut sink = Self {
             tracks: Default::default(),
             easter_egg: None,
-            camp_music: None,
+            death_music: None,
             playback,
             stream,
             output_rate,
@@ -506,32 +506,32 @@ impl NativeAudioSink {
         }
     }
 
-    fn start_camp_music(&mut self, gain: f32, fade_in_seconds: u32) {
-        if self.camp_music.is_none() {
-            match stalker_audio::camp_music::samples() {
+    fn start_death_music(&mut self, gain: f32, fade_in_seconds: u32) {
+        if self.death_music.is_none() {
+            match stalker_audio::death_music::samples() {
                 Ok((samples, source_rate)) => {
                     let duration_millis =
                         (samples.len() as u64 * 1_000 / u64::from(source_rate)) as u32;
                     let samples =
                         stalker_audio::resample::to_rate(&samples, source_rate, self.output_rate)
                             .into();
-                    self.camp_music = Some(PreparedTrack {
+                    self.death_music = Some(PreparedTrack {
                         samples,
                         duration_millis,
                     });
                 }
                 Err(error) => {
-                    self.warn_once(format!("first-camp music is silent: {error}"));
+                    self.warn_once(format!("first-death music is silent: {error}"));
                     return;
                 }
             }
         }
         let Some(samples) = self
-            .camp_music
+            .death_music
             .as_ref()
             .map(|track| Arc::clone(&track.samples))
         else {
-            self.warn_once("first-camp music was not prepared; playing silently".to_owned());
+            self.warn_once("first-death music was not prepared; playing silently".to_owned());
             return;
         };
         if let Ok(mut state) = self.playback.lock() {
@@ -545,7 +545,7 @@ impl NativeAudioSink {
         }
     }
 
-    fn stop_camp_music(&mut self) {
+    fn stop_death_music(&mut self) {
         if let Ok(mut state) = self.playback.lock() {
             state.background = None;
         }
@@ -635,11 +635,11 @@ impl AudioSink for NativeAudioSink {
                 gain,
                 delay_seconds,
             } => self.start_menu_easter_egg(*gain, *delay_seconds),
-            SinkOp::StartCampMusic {
+            SinkOp::StartDeathMusic {
                 gain,
                 fade_in_seconds,
-            } => self.start_camp_music(*gain, *fade_in_seconds),
-            SinkOp::StopCampMusic => self.stop_camp_music(),
+            } => self.start_death_music(*gain, *fade_in_seconds),
+            SinkOp::StopDeathMusic => self.stop_death_music(),
             SinkOp::Vibrate { millis } => {
                 self.vibration.requested += 1;
                 self.vibration.requested_millis += u64::from(*millis);
@@ -662,7 +662,7 @@ impl AudioSink for NativeAudioSink {
 impl Drop for NativeAudioSink {
     fn drop(&mut self) {
         self.stop_active();
-        self.stop_camp_music();
+        self.stop_death_music();
         // Dropping the stream closes the device; do it before the buffers
         // it reads from go away.
         self.stream = None;
@@ -716,7 +716,7 @@ mod tests {
     }
 
     #[test]
-    fn camp_background_fades_once_then_loops_at_full_gain() {
+    fn camp_background_fades_once_then_ends() {
         let playback = Arc::new(Mutex::new(Playback {
             active: None,
             background: Some(BackgroundPlayback {
@@ -730,6 +730,6 @@ mod tests {
         }));
         let mut output = [9.0; 5];
         fill(&playback, &mut output, 1);
-        assert_eq!(output, [0.0, 0.25, 0.5, 0.5, 0.5]);
+        assert_eq!(output, [0.0, 0.25, 0.0, 0.0, 0.0]);
     }
 }

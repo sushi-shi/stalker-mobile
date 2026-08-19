@@ -18,8 +18,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use crate::{
-    Bounds, LevelRuntimeProfile, LevelViewpointCameraPose, NodeTransform, ScaledSprite, Scene,
-    SceneError, SceneLight, StaticSceneInstance, UpAxis,
+    Bounds, LevelObjectType, LevelRuntimeProfile, LevelViewpointCameraPose, NodeTransform,
+    ScaledSprite, Scene, SceneError, SceneLight, StaticSceneInstance, UpAxis,
 };
 
 /// Renderer-neutral placement manifest for one recovered level build.
@@ -87,6 +87,12 @@ pub struct LevelPlacementInstance {
     pub transform: Option<NodeTransform>,
 }
 
+impl LevelPlacementInstance {
+    pub const fn object_type_kind(&self) -> LevelObjectType {
+        LevelObjectType::from_raw(self.object_type)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LevelPlacementEnemy {
     pub transform: NodeTransform,
@@ -99,8 +105,23 @@ pub struct LevelPlacementPlayer {
     pub components: Vec<LevelCharacterComponent>,
 }
 
+/// Semantic role of one model inside a composed character group.
+///
+/// Older placement manifests omitted this field, so it remains optional at
+/// the serialization boundary. New exporters retain it instead of relying on
+/// source-node IDs to reconstruct body/weapon ownership later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LevelCharacterComponentRole {
+    Body,
+    WeaponOrAccessory,
+    MuzzleFlash,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LevelCharacterComponent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<LevelCharacterComponentRole>,
     pub model: LevelPlacementResource,
     pub texture_override: Option<LevelPlacementResource>,
     #[serde(default)]
@@ -120,6 +141,17 @@ pub struct LevelCharacterComponent {
 pub struct LevelPlacementResource {
     pub name: String,
     pub sha256: Option<String>,
+    /// Viewer-residency identity when the same model bytes are paired with
+    /// different complete material-texture sets. Native single-build callers
+    /// omit it and continue to key by the source resource itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset_key: Option<String>,
+}
+
+impl LevelPlacementResource {
+    fn asset_key(&self) -> Option<&String> {
+        self.asset_key.as_ref().or(self.sha256.as_ref())
+    }
 }
 
 /// One parsed model plus its decoded texture handles, keyed by
@@ -143,6 +175,7 @@ pub struct LivePrimitive {
     pub source_scene: Rc<Scene>,
     pub source_primitive_index: usize,
     pub placement: NodeTransform,
+    pub runtime_profile: LevelRuntimeProfile,
     pub phase_offset_ms: f32,
 }
 
@@ -166,17 +199,20 @@ pub struct LevelSectionPartition {
 /// One resident *build* of a level: the slots of [`LevelPartitions::sections`]
 /// that came from that build's own placement manifest.
 ///
-/// A level's builds all occupy the same recovered world coordinates, so unlike
-/// rooms they cannot be drawn together -- a frame holding two would draw the
-/// level twice over itself. Residency is therefore a selection of exactly the
-/// same shape a room switch already is: every build is uploaded once, and one
-/// of them is drawn. That is what makes changing the build lens a range
-/// selection rather than a page load.
+/// Same-profile builds occupy the same recovered coordinates; cross-profile
+/// builds express that same map in their own M3G or Mascot basis. In either
+/// case they cannot be drawn together. Residency is a selection of the same
+/// shape a room switch already is: every build is uploaded once, and one is
+/// drawn.
 #[derive(Clone, Debug)]
 pub struct LevelBuildPartition {
     /// The exported object-set id (`set-0`), which is what the museum's build
     /// lens resolves an archive name to.
     pub id: String,
+    /// Runtime coordinate/lighting profile used by this build. Mixed-profile
+    /// maps remain resident together, but only the selected profile controls
+    /// the camera basis and movement scale.
+    pub runtime_profile: LevelRuntimeProfile,
     /// Slots of [`LevelPartitions::sections`] belonging to this build.
     pub section_slots: Range<usize>,
     /// Every primitive of those sections. Contiguous, because builds are
@@ -195,6 +231,15 @@ pub struct LevelPartitions {
 impl LevelPartitions {
     /// The partitions of an assembly holding exactly one build.
     pub fn single_build(id: impl Into<String>, sections: Vec<LevelSectionPartition>) -> Self {
+        Self::single_build_with_profile(id, LevelRuntimeProfile::M3g, sections)
+    }
+
+    /// The partitions of one build whose runtime profile is known.
+    pub fn single_build_with_profile(
+        id: impl Into<String>,
+        runtime_profile: LevelRuntimeProfile,
+        sections: Vec<LevelSectionPartition>,
+    ) -> Self {
         let primitive_end = sections
             .last()
             .map_or(0, |section| section.primitive_range.end);
@@ -203,6 +248,7 @@ impl LevelPartitions {
             .map_or(0, |section| section.primitive_range.start);
         let builds = vec![LevelBuildPartition {
             id: id.into(),
+            runtime_profile,
             section_slots: 0..sections.len(),
             primitive_range: primitive_start..primitive_end,
         }];
@@ -225,6 +271,38 @@ impl LevelPartitions {
             Some(build) => &self.sections[build.section_slots.clone()],
             None => &[],
         }
+    }
+
+    /// Bounds of one resident build only. Mixed M3G/Mascot residency spans
+    /// two differently scaled coordinate bases, so the combined scene bounds
+    /// are not a valid clipping or movement scale for either selection.
+    pub fn build_bounds(&self, build_slot: usize) -> Option<Bounds> {
+        let mut sections = self.build_sections(build_slot).iter();
+        let first = sections.next()?.bounds;
+        let (minimum, maximum) = sections.fold(
+            (first.minimum, first.maximum),
+            |(mut minimum, mut maximum), section| {
+                for axis in 0..3 {
+                    minimum[axis] = minimum[axis].min(section.bounds.minimum[axis]);
+                    maximum[axis] = maximum[axis].max(section.bounds.maximum[axis]);
+                }
+                (minimum, maximum)
+            },
+        );
+        let center = [
+            (minimum[0] + maximum[0]) * 0.5,
+            (minimum[1] + maximum[1]) * 0.5,
+            (minimum[2] + maximum[2]) * 0.5,
+        ];
+        let radius = glam::Vec3::from_array(maximum)
+            .distance(glam::Vec3::from_array(center))
+            .max(0.0001);
+        Some(Bounds {
+            minimum,
+            maximum,
+            center,
+            radius,
+        })
     }
 
     /// The section carrying recovered index `section_index` **within** one
@@ -471,7 +549,7 @@ fn append_level_model_instance<T: Clone>(
     assets: &HashMap<(String, String), LevelModelAsset<T>>,
     definition: LevelInstanceDefinition<'_>,
 ) {
-    let Some(model_key) = definition.model.sha256.as_ref() else {
+    let Some(model_key) = definition.model.asset_key() else {
         return;
     };
     let texture_key = definition
@@ -545,7 +623,10 @@ pub fn assemble_level_section<T: Clone>(
     let mut scene_seeds: Vec<LevelSceneSeed> = Vec::new();
     let mut texture_images = Vec::new();
     for instance in &section.instances {
-        if matches!(instance.object_type, 1 | 2) {
+        if matches!(
+            instance.object_type_kind(),
+            LevelObjectType::ScaledSprite | LevelObjectType::M3gLight
+        ) {
             continue;
         }
         let Some(transform) = instance.transform.as_ref() else {
@@ -637,6 +718,7 @@ pub fn assemble_level_section<T: Clone>(
         .map(|seed| StaticSceneInstance {
             scene: &seed.scene,
             transform: &seed.transform,
+            runtime_profile: Some(manifest.runtime_profile),
             source_user_ids: (!seed.source_user_ids.is_empty())
                 .then_some(seed.source_user_ids.as_slice()),
             texture_override: seed.texture_override.as_deref(),
@@ -676,6 +758,7 @@ pub fn assemble_level_section<T: Clone>(
                 source_scene: Rc::clone(&seed.scene),
                 source_primitive_index,
                 placement: seed.transform.clone(),
+                runtime_profile: manifest.runtime_profile,
                 phase_offset_ms: seed.animation_time_ms,
             }));
             // Material identity (the Z1 threshold-zero rule) unioned with the
@@ -743,11 +826,11 @@ pub fn assemble_level_section<T: Clone>(
         }
     }
     for instance in &section.instances {
-        if instance.object_type != 2 {
+        if instance.object_type_kind() != LevelObjectType::M3gLight {
             continue;
         }
         let (Some(transform), Some(model_key)) =
-            (instance.transform.as_ref(), instance.model.sha256.as_ref())
+            (instance.transform.as_ref(), instance.model.asset_key())
         else {
             continue;
         };
@@ -930,9 +1013,10 @@ pub fn assemble_level_scene<T: Clone>(
 /// two builds ship identically is parsed once, uploaded once, and counted
 /// once; only the payloads that actually differ cost anything extra.
 ///
-/// Every build occupies the same recovered world coordinates, so a frame must
-/// draw exactly one of them -- [`LevelBuildPartition::primitive_range`] is the
-/// range the renderer selects, the same mechanism a room switch already uses.
+/// A frame must draw exactly one build --
+/// [`LevelBuildPartition::primitive_range`] is the selected range, the same
+/// mechanism a room switch already uses. Cross-profile builds additionally
+/// retain the basis needed to re-express the inspection camera.
 pub fn assemble_level_builds<T: Clone>(
     builds: &[(&str, &LevelPlacementManifest)],
     assets: &HashMap<(String, String), LevelModelAsset<T>>,
@@ -943,18 +1027,6 @@ pub fn assemble_level_builds<T: Clone>(
             "a level assembly needs at least one build".into(),
         ));
     };
-    // The runtime profile decides the up axis and the lighting policy, so two
-    // builds that disagree are not one exhibit and must not be merged behind a
-    // selector that implies they are.
-    if let Some((id, mismatched)) = builds
-        .iter()
-        .find(|(_, manifest)| manifest.runtime_profile != first.runtime_profile)
-    {
-        return Err(SceneError(format!(
-            "level build {id} is a {:?} runtime but the exhibit is {:?}",
-            mismatched.runtime_profile, first.runtime_profile
-        )));
-    }
     // Ids are what the lens selects by, so two builds sharing one would make
     // `build_slot` answer with whichever came first and silently strand the
     // other -- resident, paid for, and unreachable.
@@ -967,9 +1039,16 @@ pub fn assemble_level_builds<T: Clone>(
         return Err(SceneError(format!("level build {id} is resident twice")));
     }
     let mut combined = empty_level_scene(first.runtime_profile);
-    combined.source_format = match first.runtime_profile {
-        LevelRuntimeProfile::Mascot => "stalker-assembled-mascot-level-scene-v3".into(),
-        LevelRuntimeProfile::M3g => "stalker-assembled-m3g-level-scene-v3".into(),
+    combined.source_format = if builds
+        .iter()
+        .all(|(_, manifest)| manifest.runtime_profile == first.runtime_profile)
+    {
+        match first.runtime_profile {
+            LevelRuntimeProfile::Mascot => "stalker-assembled-mascot-level-scene-v3".into(),
+            LevelRuntimeProfile::M3g => "stalker-assembled-m3g-level-scene-v3".into(),
+        }
+    } else {
+        "stalker-assembled-mixed-level-scene-v3".into()
     };
     let mut texture_images = Vec::new();
     let mut live_primitives = Vec::new();
@@ -1001,6 +1080,7 @@ pub fn assemble_level_builds<T: Clone>(
         )?;
         build_partitions.push(LevelBuildPartition {
             id: (*id).to_owned(),
+            runtime_profile: manifest.runtime_profile,
             section_slots: section_start..sections.len(),
             primitive_range: primitive_start..combined.primitives.len(),
         });
@@ -1228,6 +1308,7 @@ mod tests {
         LevelPlacementResource {
             name: name.to_owned(),
             sha256: (!name.is_empty()).then(|| name.to_owned()),
+            asset_key: None,
         }
     }
 
@@ -1340,6 +1421,10 @@ mod tests {
         assert_eq!(partitions.sections.len(), 3);
         assert_eq!(partitions.builds.len(), 2);
         assert_eq!(partitions.builds[0].id, "set-0");
+        assert_eq!(
+            partitions.builds[0].runtime_profile,
+            LevelRuntimeProfile::M3g
+        );
         assert_eq!(partitions.builds[0].section_slots, 0..2);
         assert_eq!(partitions.builds[0].primitive_range, 0..2);
         assert_eq!(partitions.builds[1].id, "set-1");
@@ -1370,24 +1455,66 @@ mod tests {
         assert_eq!(partitions.build_sections(1).len(), 1);
     }
 
-    /// Builds that disagree on their runtime profile are two exhibits, not one
-    /// with a selector: the profile fixes the up axis and the lighting policy.
     #[test]
-    fn builds_with_different_runtime_profiles_are_refused() {
+    fn resident_model_identity_keeps_build_specific_material_textures() {
+        let scene = Rc::new(triangle_scene(None));
+        let mut assets = HashMap::new();
+        for (key, image) in [
+            ("high-materials", "high-image"),
+            ("low-materials", "low-image"),
+        ] {
+            assets.insert(
+                (key.to_owned(), String::new()),
+                LevelModelAsset {
+                    scene: Rc::clone(&scene),
+                    texture_override_image: None,
+                    material_texture_images: vec![Some(image)],
+                },
+            );
+        }
+        let build = |asset_key: &str| {
+            let mut placed = instance("same-model.m3g", "");
+            placed.model.asset_key = Some(asset_key.to_owned());
+            placed.texture.sha256 = None;
+            manifest(vec![section(0, vec![placed])])
+        };
+        let high = build("high-materials");
+        let low = build("low-materials");
+        let assembled =
+            assemble_level_builds(&[("high", &high), ("low", &low)], &assets, &HashMap::new())
+                .expect("both texture variants assemble");
+        assert_eq!(
+            assembled.texture_images,
+            vec![Some("high-image"), Some("low-image")]
+        );
+    }
+
+    /// Runtime variants of one map share residency while retaining the profile
+    /// that selects their camera basis, movement scale, and lighting policy.
+    #[test]
+    fn builds_with_different_runtime_profiles_remain_separately_selectable() {
         let assets: HashMap<(String, String), LevelModelAsset<&str>> = HashMap::new();
         let m3g = manifest(Vec::new());
         let mut mascot = manifest(Vec::new());
         mascot.runtime_profile = LevelRuntimeProfile::Mascot;
-        let error = assemble_level_builds(
+        let assembled = assemble_level_builds(
             &[("set-0", &m3g), ("set-1", &mascot)],
             &assets,
             &HashMap::new(),
         )
-        .map(|_| ())
-        .expect_err("mixed runtime profiles must be refused");
-        assert!(
-            error.to_string().contains("set-1"),
-            "the refusal must name the offending build: {error}"
+        .expect("mixed runtime profiles remain resident");
+        assert_eq!(
+            assembled
+                .partitions
+                .builds
+                .iter()
+                .map(|build| build.runtime_profile)
+                .collect::<Vec<_>>(),
+            vec![LevelRuntimeProfile::M3g, LevelRuntimeProfile::Mascot]
+        );
+        assert_eq!(
+            assembled.scene.source_format,
+            "stalker-assembled-mixed-level-scene-v3"
         );
         assert!(assemble_level_builds::<&str>(&[], &assets, &HashMap::new())
             .map(|_| ())
@@ -1503,6 +1630,7 @@ mod tests {
         character.object_type = 4;
         character.interactive_index = Some(0);
         character.character_components = vec![LevelCharacterComponent {
+            role: None,
             model: resource("pers.m3g"),
             texture_override: None,
             source_user_ids: Vec::new(),
@@ -1515,6 +1643,7 @@ mod tests {
             transform: NodeTransform::default(),
             components: vec![
                 LevelCharacterComponent {
+                    role: None,
                     model: resource("pers.m3g"),
                     texture_override: Some(resource("pbandit.png")),
                     source_user_ids: Vec::new(),
@@ -1526,6 +1655,7 @@ mod tests {
                 // carry, so it contributes no primitives -- the tag walk must
                 // stay aligned regardless.
                 LevelCharacterComponent {
+                    role: None,
                     model: resource("pers.m3g"),
                     texture_override: None,
                     source_user_ids: vec![22],
@@ -1538,6 +1668,7 @@ mod tests {
         section.player = Some(LevelPlacementPlayer {
             transform: NodeTransform::default(),
             components: vec![LevelCharacterComponent {
+                role: None,
                 model: resource("pers.m3g"),
                 texture_override: None,
                 source_user_ids: Vec::new(),

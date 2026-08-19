@@ -16,7 +16,7 @@ use std::path::PathBuf;
 
 use stalker_desktop::{import_content, initial_camera, load_level};
 use stalker_gpu::{CameraView, DepthTexture, LevelSceneRenderer, RgbaImage, SceneFrameParams};
-use stalker_present::{up_axis_vector, Camera};
+use stalker_present::{up_axis_vector, Camera, LEVEL_FLY_SPEED_SCALE};
 
 fn jar_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar")
@@ -527,6 +527,89 @@ fn real_n70_level_renders_natively_with_room_switching_and_animation() {
     );
 }
 
+/// `l5` has no section-header ambient. Its local placed lights remain correct
+/// inside their rooms, but from the museum-only vantage outside every room the
+/// arrangement needs a neutral work light so the next box is navigable;
+/// entering a room restores the recovered slice.
+#[test]
+fn l5_arrangement_is_lit_while_the_camera_is_outside_every_room() {
+    let path = jar_path();
+    if !path.exists() {
+        eprintln!("original archives are intentionally not distributed; skipping");
+        return;
+    }
+    let content = import_content(&std::fs::read(path).expect("read JAR")).expect("import");
+    let loaded = load_level(&content, "levels/l5").expect("load levels/l5");
+    assert!(
+        loaded.assembled.partitions.sections.iter().all(|section| {
+            loaded.assembled.scene.lights[section.light_range.clone()]
+                .iter()
+                .all(|light| light.mode != 128 || light.intensity == 0.0)
+        }),
+        "l5 must retain its recovered zero-ambient lighting"
+    );
+    let width = 352;
+    let height = 416;
+    let offscreen = Offscreen::new(width, height);
+    let images = loaded
+        .assembled
+        .texture_images
+        .iter()
+        .map(|image| image.as_deref())
+        .collect::<Vec<Option<&RgbaImage>>>();
+    let mut renderer = LevelSceneRenderer::new(
+        &offscreen.device,
+        &offscreen.queue,
+        FORMAT,
+        loaded.assembled.scene,
+        loaded.assembled.live_primitives,
+        loaded.assembled.sky_primitives,
+        Some(loaded.assembled.partitions),
+        &images,
+        "native l5 outside-light canary",
+    )
+    .expect("renderer");
+    renderer
+        .set_render_scope(stalker_gpu::RenderScope::Level)
+        .expect("level scope");
+    let camera = Camera::new(
+        renderer.scene().bounds,
+        up_axis_vector(renderer.scene().up_axis),
+    );
+    assert_eq!(
+        stalker_gpu::sky_section_slot(
+            renderer.partitions().expect("partitions"),
+            0,
+            camera.position,
+        ),
+        None,
+        "whole-level framing must stand outside l5's rooms"
+    );
+    let frame = SceneFrameParams {
+        view: CameraView {
+            view_projection: camera
+                .scoped_matrix(width as f32 / height as f32, renderer.far_clip_radius()),
+            eye_position: camera.position,
+            up: camera.up,
+        },
+        screen_axes: camera.screen_axes(),
+        show_back_faces: true,
+        active_section: Some(loaded.session.section_index()),
+        animation_time_ms: 0.0,
+    };
+    let rgba = offscreen.capture(&renderer, &frame);
+    save_canary("native-l5-level-arrangement.png", width, height, &rgba);
+    assert_diverse("lit l5 arrangement", width, height, &rgba);
+    let clearly_lit = rgba
+        .chunks_exact(4)
+        .filter(|pixel| u32::from(pixel[0]) + u32::from(pixel[1]) + u32::from(pixel[2]) >= 96)
+        .count();
+    assert!(
+        clearly_lit > 1_000,
+        "outside inspection ambient lit only {clearly_lit} l5 pixels"
+    );
+}
+
 /// The camera the desktop host starts with must be the session's recovered
 /// entry pose, not an arbitrary orbit default -- the same contract the
 /// browser's build-preserved camera golden locks.
@@ -548,6 +631,48 @@ fn the_initial_camera_is_the_recovered_entry_pose() {
     assert_eq!(camera.position.to_array(), pose.position);
     assert!((camera.yaw.to_degrees() - pose.yaw_degrees).abs() < 1e-3);
     assert_eq!(camera.up, up_axis_vector(loaded.assembled.scene.up_axis));
+}
+
+/// The fixed level-flight scale was chosen between the two reported real-map
+/// speeds, not as an arbitrary new extreme. This reconstructs the previous
+/// locality blend at each recovered entry camera and locks that calibration.
+#[test]
+fn constant_fly_speed_is_between_the_previous_l0_and_l5_speeds() {
+    let path = jar_path();
+    if !path.exists() {
+        eprintln!("original archives are intentionally not distributed; skipping");
+        return;
+    }
+    let content = import_content(&std::fs::read(path).expect("read JAR")).expect("import");
+    let previous_scale = |level_id: &str| {
+        let loaded = load_level(&content, level_id).expect("load level");
+        let (camera, _) = initial_camera(
+            &loaded.assembled.scene,
+            Some(&loaded.assembled.partitions),
+            &loaded.session,
+        );
+        let mut weighted = 0.0;
+        let mut total = 0.0;
+        for room in &loaded.assembled.partitions.sections {
+            let radius = room.bounds.radius;
+            let center = glam::Vec3::from_array(room.bounds.center);
+            let weight = (radius / (camera.position.distance(center) + radius)).powi(2);
+            weighted += weight * radius;
+            total += weight;
+        }
+        weighted / total
+    };
+    let l0 = previous_scale("levels/l0");
+    let l5 = previous_scale("levels/l5");
+    let lower = l0.min(l5);
+    let upper = l0.max(l5);
+    eprintln!(
+        "historical entry fly scales: l0={l0:.3}, l5={l5:.3}; constant={LEVEL_FLY_SPEED_SCALE:.3}"
+    );
+    assert!(
+        (lower..upper).contains(&LEVEL_FLY_SPEED_SCALE),
+        "constant {LEVEL_FLY_SPEED_SCALE} must remain between l0 {l0} and l5 {l5}"
+    );
 }
 
 /// `--list-levels` is read as a list of maps, so it must run `l0` through

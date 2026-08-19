@@ -18,8 +18,8 @@
 //! behavior the original does not have.
 
 use stalker_content::LevelId;
-use stalker_engine::GameSnapshot;
-use stalker_scene::compose::LevelPartitions;
+use stalker_engine::{GameEvent, GameSession, GameSnapshot};
+use stalker_scene::{compose::LevelPartitions, LevelRuntimeProfile};
 
 use crate::{GameFrame, LevelRenderBundle};
 
@@ -41,6 +41,7 @@ use crate::{GameFrame, LevelRenderBundle};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResidentLevel {
     level: LevelId,
+    scene_variant: Option<String>,
 }
 
 impl ResidentLevel {
@@ -48,12 +49,35 @@ impl ResidentLevel {
     pub fn of_bundle(bundle: &LevelRenderBundle) -> Self {
         Self {
             level: bundle.level.clone(),
+            scene_variant: bundle.scene_variant.clone(),
         }
     }
 
     /// The level the resident geometry is.
     pub fn level(&self) -> &LevelId {
         &self.level
+    }
+
+    /// Optional semantic identity of the uploaded scene within the level.
+    pub fn scene_variant(&self) -> Option<&str> {
+        self.scene_variant.as_deref()
+    }
+
+    /// Whether the uploaded scene is `autumn_camp`, the hidden `l1s4`
+    /// replacement for the ordinary first-camp `l1s0` scene.
+    pub fn is_autumn_camp(&self) -> bool {
+        self.scene_variant.as_deref() == Some(crate::AUTUMN_CAMP_SCENE_ID)
+    }
+
+    /// Whether this resident scene is the terminal camp the campaign is
+    /// currently presenting. Keeping the complete predicate here prevents
+    /// native and browser hosts from drifting on level/section checks.
+    pub fn autumn_camp_visible(&self, snapshot: &GameSnapshot) -> bool {
+        self.is_autumn_camp()
+            && snapshot.level.as_ref() == Some(&self.level)
+            && snapshot.gameplay.as_ref().is_some_and(|gameplay| {
+                gameplay.current_location == 1 && gameplay.current_section == 0
+            })
     }
 
     /// The level the session moved to while this geometry stayed resident,
@@ -67,6 +91,25 @@ impl ResidentLevel {
         let live = snapshot.level.as_ref()?;
         (live != &self.level).then(|| live.clone())
     }
+}
+
+/// Applies the game policy derived from the scene a host actually has
+/// resident. Call before advancing with an empty event slice, then after the
+/// advance with that frame's events so both live shop state and observers see
+/// the same terminal-camp stock.
+pub fn apply_resident_scene_policy(
+    session: &mut GameSession,
+    resident: Option<&ResidentLevel>,
+    snapshot: &GameSnapshot,
+    events: &mut [GameEvent],
+) -> bool {
+    let autumn_camp_visible =
+        resident.is_some_and(|resident| resident.autumn_camp_visible(snapshot));
+    session.apply_autumn_camp_player_policy(autumn_camp_visible);
+    if autumn_camp_visible {
+        session.apply_autumn_camp_shop(events);
+    }
+    autumn_camp_visible
 }
 
 /// One primitive's dynamic state this frame.
@@ -95,6 +138,7 @@ pub struct GamePresenter {
     target_marker_primitives: Vec<bool>,
     base_phase_offsets_ms: Vec<f32>,
     primitive_slots: Vec<Option<usize>>,
+    primitive_profiles: Vec<Option<LevelRuntimeProfile>>,
     /// `LevelPartitions::sections[slot].index`.
     section_indices: Vec<usize>,
 }
@@ -112,6 +156,16 @@ impl GamePresenter {
         partitions: &LevelPartitions,
         primitive_count: usize,
     ) -> Self {
+        let mut primitive_profiles = vec![None; primitive_count];
+        for build in &partitions.builds {
+            for profile in primitive_profiles
+                .get_mut(build.primitive_range.clone())
+                .into_iter()
+                .flatten()
+            {
+                *profile = Some(build.runtime_profile);
+            }
+        }
         Self {
             enemy_primitives,
             character_primitives,
@@ -119,6 +173,7 @@ impl GamePresenter {
             target_marker_primitives,
             base_phase_offsets_ms,
             primitive_slots: partitions.primitive_slots(primitive_count),
+            primitive_profiles,
             section_indices: partitions
                 .sections
                 .iter()
@@ -132,6 +187,21 @@ impl GamePresenter {
         self.section_indices
             .iter()
             .position(|&index| index == section_index)
+    }
+
+    /// Whether a primitive exists only for a live gameplay effect and must
+    /// stay absent from an archival level view. The live presenter can reveal
+    /// these from an actual frame; a museum inspection has no such state.
+    pub fn archival_primitive_hidden(&self, primitive_index: usize) -> bool {
+        self.player_primitives
+            .get(primitive_index)
+            .copied()
+            .unwrap_or(false)
+            || self
+                .target_marker_primitives
+                .get(primitive_index)
+                .copied()
+                .unwrap_or(false)
     }
 
     /// The per-primitive dynamic state of an *archival* level exhibit at
@@ -189,7 +259,19 @@ impl GamePresenter {
                 // Source time is world time plus phase, so the phase pins the
                 // clip to the recovered frame while the exhibit clock runs.
                 let target_ms = if enemy.is_some() {
-                    pose_time_ms
+                    match self.primitive_profiles.get(index).copied().flatten() {
+                        Some(LevelRuntimeProfile::Mascot) => {
+                            // The two engines address the same authored pose
+                            // with different units. JSR-184 `Group.animate`
+                            // uses 100 ms per stance-table step; Mascot calls
+                            // Figure.setPosture with ten abstract MTRA frames
+                            // for that same step. At the explicit 30 fps
+                            // SceneV1 preview rate, one M3G millisecond is
+                            // therefore 10/3 Mascot preview milliseconds.
+                            pose_time_ms * (10.0 / 3.0)
+                        }
+                        None | Some(LevelRuntimeProfile::M3g) => pose_time_ms,
+                    }
                 } else {
                     self.base_phase_offsets_ms
                         .get(index)
@@ -453,6 +535,9 @@ mod tests {
             4,
         );
         let mut hit = frame(0, Vec::new());
+        assert!(presenter.archival_primitive_hidden(1));
+        assert!(presenter.archival_primitive_hidden(3));
+        assert!(!presenter.archival_primitive_hidden(0));
         hit.target_marker = stalker_engine::TargetMarker {
             visible: true,
             position: [2.0, 1.4, 6.0],
@@ -548,5 +633,46 @@ mod tests {
             let pose = presenter.archival_poses(world_time_ms, cycle)[0];
             assert!((pose.phase_offset_ms + world_time_ms - expected).abs() < 1e-3);
         }
+    }
+
+    #[test]
+    fn archival_mascot_enemy_uses_the_equivalent_mtra_frames() {
+        let bounds = Bounds {
+            minimum: [0.0; 3],
+            maximum: [1.0; 3],
+            center: [0.5; 3],
+            radius: 1.0,
+        };
+        let partitions = LevelPartitions::single_build_with_profile(
+            "mascot:set-0",
+            LevelRuntimeProfile::Mascot,
+            vec![LevelSectionPartition {
+                index: 0,
+                primitive_range: 0..1,
+                light_range: 0..0,
+                bounds,
+                background_color: 0,
+            }],
+        );
+        let presenter = GamePresenter::new(
+            vec![Some(0)],
+            vec![false],
+            vec![false],
+            vec![false],
+            vec![0.0],
+            &partitions,
+            1,
+        );
+        let cycle = stalker_engine::ENEMY_MOVEMENT_CYCLE_MILLIS;
+        let (_, m3g_window_end) =
+            crate::stance_animation_window(stalker_engine::ENEMY_SPAWN_STANCE);
+
+        // The recovered cycle holds its end pose at 1,000 ms. Spawn stance 2
+        // ends at M3G clip time 200 ms, equivalent to MTRA frame 20: 20/30 s.
+        let world_time_ms = 1_000.0;
+        let pose = presenter.archival_poses(world_time_ms, cycle)[0];
+        let source_time_ms = world_time_ms + pose.phase_offset_ms;
+        assert!((source_time_ms - 20.0 / 30.0 * 1_000.0).abs() < 1e-3);
+        assert!((source_time_ms - m3g_window_end as f32 * (10.0 / 3.0)).abs() < 1e-3);
     }
 }

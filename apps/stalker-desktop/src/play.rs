@@ -22,10 +22,10 @@ use winit::event::{
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{CursorGrabMode, Window, WindowId};
+use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 use stalker_content::ContentDatabase;
-use stalker_desktop::{assemble_live_level, load_game, NativePlay, PlayHostAction};
+use stalker_desktop::{load_game, NativePlay, PlayHostAction};
 use stalker_engine::{AimKey, InputCommand, InspectionCamera, SaveGame};
 use stalker_gpu::{
     CameraView, DepthTexture, LevelSceneRenderer, OverlayRenderer, RgbaImage, SceneFrameParams,
@@ -298,8 +298,12 @@ impl PlayGpu {
     /// this replaces geometry, not the campaign.
     fn reload_level(&mut self) -> Result<(), String> {
         let content = Arc::clone(self.play.content());
-        let (bundle, assembled, warnings) =
-            assemble_live_level(&content, &self.play.session).map_err(|error| error.to_string())?;
+        let (bundle, assembled, warnings) = stalker_desktop::assemble_live_level_with_letov(
+            &content,
+            &self.play.session,
+            self.play.audio.letov_easter_egg_active(),
+        )
+        .map_err(|error| error.to_string())?;
         for warning in warnings {
             eprintln!("warning: {warning}");
         }
@@ -623,6 +627,14 @@ impl PlayApp {
                             println!("saved {}", self.save_file.display());
                         }
                         Err(error) => eprintln!("warning: save failed: {error}"),
+                    }
+                }
+                PlayHostAction::SetFullscreen { fullscreen } => {
+                    if let Some(window) = &self.window {
+                        window.set_fullscreen(fullscreen.then(|| Fullscreen::Borderless(None)));
+                    }
+                    if let Some(gpu) = self.gpu.as_mut() {
+                        gpu.play.flow.set_fullscreen(fullscreen);
                     }
                 }
                 // The recovered ending clears the player profile, so the

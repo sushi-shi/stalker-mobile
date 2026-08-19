@@ -8,8 +8,9 @@
 //! the `GameplayState` fields directly.
 //!
 //! Known approximations (documented, not hidden):
-//! - The radio-speaker auto-scroll ticks per rendered frame, as the original
-//!   ticks per paint.
+//! - The radio-speaker auto-scroll is paint-counted in the original and thus
+//!   device-speed dependent; the modern hosts use a stable 10-paint/s N70
+//!   presentation cadence.
 //!
 //! The money notification starts from the engine's `MoneyNotification` event
 //! (`startMoneyNotification` semantics) and expires in the recovered unit —
@@ -180,6 +181,17 @@ const MAKHNO_LINES: [&str; 4] = [
     "Мы будем под слоем промёрзшей земли",
 ];
 
+const RYABINOV_LINES: [&str; 8] = [
+    "Мы будем пить шампанское",
+    "Мы будем жрать бананы",
+    "Мы будем помидоры",
+    "Мы будем огурцы",
+    "Мы будем разноцветные",
+    "Мы будем все как тапочки",
+    "Мы будущие, будущие",
+    "На долгие года.",
+];
+
 const SELIVANOV_LINES: [&str; 8] = [
     "Flying home, flying home",
     "To the land that you once have known",
@@ -191,7 +203,13 @@ const SELIVANOV_LINES: [&str; 8] = [
     "Like it once was meant to be",
 ];
 
-/// The two quest-free first-camp speakers receive optional monologues after
+const LETOV_LINES: [&str; 3] = [
+    "Словно целый мир, словно снежный ком",
+    "Словно напрямик, наугад, напролом",
+    "Словно навсегда, словно безвозвратно",
+];
+
+/// The first-camp speakers receive optional monologues after
 /// the hidden menu code. Their dialogue graphs remain mounted but unadvanced;
 /// presentation owns only the current lyric line.
 pub(crate) fn letov_monologue(
@@ -207,8 +225,10 @@ pub(crate) fn letov_monologue(
         .last()
         .and_then(|speech| speaker_code(speech.speaker.as_str()))?;
     match code {
+        7 => Some((code, &RYABINOV_LINES)),
         5 => Some((code, &MAKHNO_LINES)),
         4 => Some((code, &SELIVANOV_LINES)),
+        6 => Some((code, &LETOV_LINES)),
         _ => None,
     }
 }
@@ -337,6 +357,45 @@ impl DialogueChromeState {
         };
     }
 
+    /// Keeps the cursor on an actionable row while unavailable dialogue
+    /// branches remain visible as disabled context.
+    pub(crate) fn normalize_choice(&mut self, choices: &[stalker_engine::VisibleChoice]) {
+        if choices
+            .get(self.selected)
+            .is_some_and(|choice| choice.available)
+        {
+            return;
+        }
+        if let Some(index) = choices.iter().position(|choice| choice.available) {
+            self.selected = index;
+        }
+    }
+
+    pub(crate) fn move_choice(&mut self, choices: &[stalker_engine::VisibleChoice], direction: i8) {
+        self.normalize_choice(choices);
+        let destination = if direction < 0 {
+            (0..self.selected)
+                .rev()
+                .find(|&index| choices[index].available)
+        } else {
+            (self.selected + 1..choices.len()).find(|&index| choices[index].available)
+        };
+        if let Some(index) = destination {
+            self.selected = index;
+        }
+    }
+
+    pub(crate) fn selected_choice(
+        &mut self,
+        choices: &[stalker_engine::VisibleChoice],
+    ) -> Option<usize> {
+        self.normalize_choice(choices);
+        choices
+            .get(self.selected)
+            .is_some_and(|choice| choice.available)
+            .then_some(self.selected)
+    }
+
     fn begin_easter_monologue(&mut self, speaker: i16, wall_now: i64) {
         if self.easter_speaker != Some(speaker) {
             self.easter_speaker = Some(speaker);
@@ -370,17 +429,18 @@ impl DialogueChromeState {
         }
     }
 
-    /// The original radio crawl is paint-counted against the game's 30 FPS
-    /// reference rate: wait 50 ticks, then move on each tick. Browsers paint
-    /// at 60--144 Hz, so consuming one tick per `requestAnimationFrame` makes
-    /// this uniquely fast. Derive the same ticks from wall time instead.
+    /// The original radio crawl waits 50 paints, then moves on every paint.
+    /// It has no wall-clock rate, so it ran at the device's achieved gameplay
+    /// frame rate. Modern hosts derive those ticks from a conservative 10 Hz
+    /// N70 presentation cadence: a five-second reading hold followed by the
+    /// same recovered per-paint pixel step, independent of a 60--144 Hz host.
     fn advance_radio_scroll(
         &mut self,
         wall_now: i64,
         pixels_per_tick: i32,
         reset_after_pixels: i32,
     ) {
-        const REFERENCE_FPS: i64 = 30;
+        const REFERENCE_FPS: i64 = 10;
         const HOLD_TICKS: i32 = 50;
         let elapsed = wall_now.saturating_sub(self.radio_scroll_started_at);
         let ticks = ((elapsed.saturating_mul(REFERENCE_FPS)) / 1_000) as i32;
@@ -515,6 +575,7 @@ impl HudState {
                 if self.dialogue.node_key != node_key {
                     self.dialogue.reset(node_key, wall_now);
                 }
+                self.dialogue.normalize_choice(&view.choices);
             }
             None => {
                 if !self.dialogue.node_key.is_empty() {
@@ -580,7 +641,9 @@ pub fn render_hud(
                 if gameplay.player.zoom_active {
                     draw_aim_reticle(surface, pack, gameplay, 2, frame.letov_easter_egg);
                 } else {
-                    draw_weapon_and_muzzle_flash(surface, pack, gameplay, state);
+                    if !gameplay.player_weapon_disabled {
+                        draw_weapon_and_muzzle_flash(surface, pack, gameplay, state);
+                    }
                     let trigger = nearby_dialogue_trigger(gameplay);
                     let connection = frame.level_map.is_some_and(|map| {
                         nearby_usable_connection(gameplay, map, &|raw| frame.has_quest_item(raw))
@@ -613,31 +676,87 @@ fn draw_weapon_and_muzzle_flash(
     gameplay: &GameplayState,
     state: &mut HudState,
 ) {
-    let slot = gameplay.player.current_weapon_slot.max(0) as usize;
-    let Some(sprite) = pack.weapons.get(slot) else {
+    let base = (HEIGHT - composite_height(pack, composite_id::WEAPON_READOUT)) + 10;
+    draw_weapon_layer(
+        surface,
+        &pack.weapons,
+        &pack.muzzle_flash,
+        base,
+        WeaponExhibitFrame {
+            current_slot: gameplay.player.current_weapon_slot,
+            previous_slot: gameplay.player.previous_weapon_slot,
+            simulation_time_ms: gameplay.simulation_time_millis as i32,
+            reload_started_at_ms: gameplay
+                .player
+                .reload_animation_active
+                .then_some(gameplay.player.reload_started_at_millis),
+            switch_started_at_ms: gameplay
+                .player
+                .switch_animation_active
+                .then_some(gameplay.player.switch_started_at_millis),
+            muzzle_flash_visible: state.recoil_active || state.muzzle_flash_pending,
+        },
+    );
+    if state.recoil_active || state.muzzle_flash_pending {
+        state.muzzle_flash_pending = false;
+    }
+}
+
+/// One exact input frame for the recovered first-person weapon layer. The
+/// museum uses this to show the packed `g2d` weapons in motion without copying
+/// `Hud.drawWeaponAndMuzzleFlash`'s coordinate or timing rules into the site.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WeaponExhibitFrame {
+    pub current_slot: i8,
+    pub previous_slot: i8,
+    pub simulation_time_ms: i32,
+    pub reload_started_at_ms: Option<i32>,
+    pub switch_started_at_ms: Option<i32>,
+    pub muzzle_flash_visible: bool,
+}
+
+/// Draws only `Hud.drawWeaponAndMuzzleFlash` onto a faithful 176×208 surface.
+/// `weapon_readout_height` comes from the selected build's own `d` pack.
+pub fn render_weapon_exhibit(
+    surface: &mut Surface,
+    weapons: &[crate::surface::ChromeImage],
+    muzzle_flash: &crate::surface::ChromeImage,
+    weapon_readout_height: i32,
+    frame: WeaponExhibitFrame,
+) {
+    let base = HEIGHT - weapon_readout_height + 10;
+    draw_weapon_layer(surface, weapons, muzzle_flash, base, frame);
+}
+
+fn draw_weapon_layer(
+    surface: &mut Surface,
+    weapons: &[crate::surface::ChromeImage],
+    muzzle_flash: &crate::surface::ChromeImage,
+    base: i32,
+    frame: WeaponExhibitFrame,
+) {
+    let slot = frame.current_slot.max(0) as usize;
+    let Some(sprite) = weapons.get(slot) else {
         return;
     };
-    let sim = gameplay.simulation_time_millis as i32;
-    let base = (HEIGHT - composite_height(pack, composite_id::WEAPON_READOUT)) + 10;
     let x = WIDTH - sprite.width as i32;
     let mut y = base - sprite.height as i32;
-    if state.recoil_active || state.muzzle_flash_pending {
-        let (dx, dy) = match gameplay.player.current_weapon_slot {
+    if frame.muzzle_flash_visible {
+        let (dx, dy) = match frame.current_slot {
             1 => (25, 10), // AK-47
             2 => (10, 25), // Groza OC-14
             3 => (10, 20), // Enfield L85S
             _ => (0, 0),
         };
         surface.draw_image(
-            &pack.muzzle_flash,
-            (x + dx) - (pack.muzzle_flash.width as i32 >> 1),
-            (y + dy) - (pack.muzzle_flash.height as i32 >> 1),
+            muzzle_flash,
+            (x + dx) - (muzzle_flash.width as i32 >> 1),
+            (y + dy) - (muzzle_flash.height as i32 >> 1),
             0,
         );
-        state.muzzle_flash_pending = false;
     }
-    if gameplay.player.reload_animation_active {
-        let elapsed = sim - gameplay.player.reload_started_at_millis;
+    if let Some(started_at) = frame.reload_started_at_ms {
+        let elapsed = frame.simulation_time_ms - started_at;
         let duration = 1_000;
         if elapsed <= duration {
             y = if elapsed <= duration / 2 {
@@ -647,13 +766,13 @@ fn draw_weapon_and_muzzle_flash(
             };
         }
     }
-    if gameplay.player.switch_animation_active {
-        let elapsed = sim - gameplay.player.switch_started_at_millis;
+    if let Some(started_at) = frame.switch_started_at_ms {
+        let elapsed = frame.simulation_time_ms - started_at;
         let duration = 1_000;
         if elapsed <= duration {
             if elapsed <= duration / 2 {
-                let previous_slot = gameplay.player.previous_weapon_slot.max(0) as usize;
-                if let Some(previous) = pack.weapons.get(previous_slot) {
+                let previous_slot = frame.previous_slot.max(0) as usize;
+                if let Some(previous) = weapons.get(previous_slot) {
                     surface.draw_image(
                         previous,
                         WIDTH - previous.width as i32,
@@ -802,6 +921,14 @@ fn draw_bottom_hud(
     let readout_x = ((WIDTH / 2) - 36) + 7;
     let bottom_y = HEIGHT - composite_height(pack, composite_id::BOTTOM_HUD);
     draw_soft_keys(surface, pack, gameplay, 1, 0, 1, true);
+    // The original calls the left arm twice before the right arm; preserved.
+    draw_soft_keys(surface, pack, gameplay, 1, 0, 1, true);
+    // `autumn_camp` is a terminal unarmed scene. Keep the menu affordance,
+    // health frame, and damage feedback, but do not advertise a weapon key or
+    // render ammunition for a pistol which the scene removed from inventory.
+    if gameplay.player_weapon_disabled {
+        return;
+    }
     let right_label = if frame.snapshot.flags.contains("radio-available") {
         text_id::RADIO_SOFT as i32
     } else if frame.snapshot.flags.contains("map-available") {
@@ -809,8 +936,6 @@ fn draw_bottom_hud(
     } else {
         text_id::WEAPON_TOGGLE as i32
     };
-    // The original calls the left arm twice before the right arm; preserved.
-    draw_soft_keys(surface, pack, gameplay, 1, 0, 1, true);
     draw_soft_keys(surface, pack, gameplay, 0, 1, right_label, true);
     let font1 = pack.font(1);
     let separator_width =
@@ -1325,6 +1450,7 @@ fn draw_dialogue_screen(
         return;
     }
     let dialogue = &mut state.dialogue;
+    dialogue.normalize_choice(&view.choices);
     if dialogue.selected != dialogue.previous_selected {
         dialogue.overflow_latched = false;
     }
@@ -1334,7 +1460,7 @@ fn draw_dialogue_screen(
         let Some(slot) = key_slot(choice.text.as_str()) else {
             continue;
         };
-        let selected = index == dialogue.selected || is_radio;
+        let selected = (choice.available && index == dialogue.selected) || is_radio;
         let mut font_index = if selected { 0 } else { 1 };
         let font = pack.font(font_index);
         let lines = wrap_text(&pack.data.text, font, slot, 150);
@@ -1417,12 +1543,61 @@ mod tests {
         }
         assert!(state.advance_easter_monologue(5, MAKHNO_LINES.len(), 10));
 
-        state.begin_easter_monologue(4, 11);
+        state.begin_easter_monologue(7, 11);
         assert_eq!(state.easter_line, 0, "a different speaker starts over");
-        for line in 1..SELIVANOV_LINES.len() {
-            assert!(!state.advance_easter_monologue(4, SELIVANOV_LINES.len(), 11 + line as i64));
+        for line in 1..RYABINOV_LINES.len() {
+            assert!(!state.advance_easter_monologue(7, RYABINOV_LINES.len(), 11 + line as i64));
         }
-        assert!(state.advance_easter_monologue(4, SELIVANOV_LINES.len(), 30));
+        assert!(state.advance_easter_monologue(7, RYABINOV_LINES.len(), 30));
+
+        state.begin_easter_monologue(4, 31);
+        assert_eq!(state.easter_line, 0, "Selivanov starts on his first line");
+        for line in 1..SELIVANOV_LINES.len() {
+            assert!(!state.advance_easter_monologue(4, SELIVANOV_LINES.len(), 31 + line as i64));
+        }
+        assert!(state.advance_easter_monologue(4, SELIVANOV_LINES.len(), 50));
+
+        state.begin_easter_monologue(6, 51);
+        assert_eq!(state.easter_line, 0, "Letov starts on his first line");
+        for line in 1..LETOV_LINES.len() {
+            assert!(!state.advance_easter_monologue(6, LETOV_LINES.len(), 51 + line as i64));
+        }
+        assert!(state.advance_easter_monologue(6, LETOV_LINES.len(), 60));
+    }
+
+    #[test]
+    fn dialogue_selection_skips_every_disabled_row() {
+        let choice = |name: &str, available| stalker_engine::VisibleChoice {
+            text: stalker_content::TextKey::new(name).expect("choice text key"),
+            target: stalker_content::EntityId::new(format!("{name}-target"))
+                .expect("choice target"),
+            available,
+        };
+        let choices = [
+            choice("disabled-first", false),
+            choice("enabled-first", true),
+            choice("disabled-middle", false),
+            choice("enabled-last", true),
+        ];
+        let mut state = DialogueChromeState::default();
+
+        state.normalize_choice(&choices);
+        assert_eq!(state.selected, 1, "entry lands on the first enabled row");
+        state.move_choice(&choices, 1);
+        assert_eq!(state.selected, 3, "down skips a disabled middle row");
+        state.move_choice(&choices, 1);
+        assert_eq!(state.selected, 3, "down clamps at the final enabled row");
+        state.move_choice(&choices, -1);
+        assert_eq!(state.selected, 1, "up skips the disabled middle row");
+        assert_eq!(state.selected_choice(&choices), Some(1));
+
+        let unavailable = [choice("disabled-a", false), choice("disabled-b", false)];
+        state.selected = 0;
+        assert_eq!(
+            state.selected_choice(&unavailable),
+            None,
+            "confirm emits no choice when no row is actionable"
+        );
     }
 
     #[test]
@@ -1432,17 +1607,17 @@ mod tests {
         sparse.reset("radio".into(), 1_000);
         busy.reset("radio".into(), 1_000);
 
-        for now in 1_000..=2_666 {
+        for now in 1_000..=5_999 {
             busy.advance_radio_scroll(now, 1, 100);
         }
-        sparse.advance_radio_scroll(2_666, 1, 100);
+        sparse.advance_radio_scroll(5_999, 1, 100);
         assert_eq!(busy.options_scroll_offset, 0);
         assert_eq!(sparse.options_scroll_offset, 0);
 
-        for now in 2_667..=2_700 {
+        for now in 6_000..=6_100 {
             busy.advance_radio_scroll(now, 1, 100);
         }
-        sparse.advance_radio_scroll(2_700, 1, 100);
+        sparse.advance_radio_scroll(6_100, 1, 100);
         assert_eq!(busy.options_scroll_offset, 2);
         assert_eq!(sparse.options_scroll_offset, 2);
     }

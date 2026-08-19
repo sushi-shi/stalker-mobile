@@ -3,22 +3,19 @@ import Layout from "../layouts/Layout.astro";
 
 const base = import.meta.env.BASE_URL;
 ---
-<Layout>
+<Layout museum disclaimer>
   <article class="page page-narrow home-article">
     <header class="article-heading">
-      <div class="eyebrow">Qplaze · Java ME · 2007 · independent preservation</div>
       <h1>S.T.A.L.K.E.R. Mobile</h1>
-      <p class="lead">A playable recovery and technical museum of the surviving versions of the 2007 mobile game.</p>
+      <p class="lead">A playable recovery and technical museum of the 2007 mobile game.</p>
     </header>
     <p>
-      Shared Rust code parses the original formats and powers both this browser
-      version and the native Linux port. This independent project is not
-      affiliated with Qplaze or GSC Game World; the original game and art remain
-      the property of their creators.
+      This independent project is not affiliated with Qplaze or GSC Game
+      World; the original game and art remain the property of their creators.
     </p>
     <div class="actions article-actions">
-      <a class="button-link primary" href={`${base}play/`}>Play the recovered game</a>
-      <a class="button-link" href={`${base}museum/`}>Open interactive museum</a>
+      <a class="button-link primary" href={`${base}play/`}>Play game</a>
+      <a class="button-link" href={`${base}museum/`}>Open museum</a>
     </div>
   </article>
 </Layout>

@@ -7,6 +7,7 @@ order = 60
 [settings]
 sound = "звуки"
 vibration = "вібро"
+fullscreen = "повний ек."
 language = "мова"
 
 [help]
@@ -22,6 +23,8 @@ pause = "пауза"
 [saves]
 save_game = "зберегти гру"
 load_game = "завантажити гру"
+upload_save = "імпорт збер."
+download_save = "експорт збер."
 
 [text]
 source = "translated"

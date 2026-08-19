@@ -57,6 +57,49 @@ pub mod weapon_slot {
     pub const COUNT: usize = 4;
 }
 
+/// Indices in `equipped_item_ids_by_slot` recovered from `GameState`.
+pub mod equipped_slot {
+    pub const RIFLE: usize = 0;
+    pub const PISTOL: usize = 1;
+    pub const ARMOR: usize = 2;
+    pub const ARTIFACT_FIRST: usize = 3;
+    pub const ARTIFACT_END: usize = 7;
+}
+
+/// Reviewed behavioral class of a raw N70 item ID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemClass {
+    MapUnlock,
+    FirstAid,
+    AntiRadiation,
+    Magazine,
+    Armor,
+    Pistol,
+    Rifle,
+    Artifact,
+    Money,
+    Radio,
+    Other,
+}
+
+pub const fn item_class(raw: i16) -> ItemClass {
+    match raw {
+        item_id::MAP_UNLOCK => ItemClass::MapUnlock,
+        item_id::FIELD_FIRST_AID_KIT | item_id::MILITARY_FIRST_AID_KIT => ItemClass::FirstAid,
+        item_id::ANTI_RADIATION_COMPLEX => ItemClass::AntiRadiation,
+        item_id::AKS_74U_MAGAZINE
+        | item_id::GROZA_OC_14_MAGAZINE
+        | item_id::ENFIELD_L85S_MAGAZINE => ItemClass::Magazine,
+        item_id::LEATHER_JACKET..=item_id::ECOLOGIST_SSP_99 => ItemClass::Armor,
+        item_id::FORT_12_PISTOL => ItemClass::Pistol,
+        item_id::AK_47..=item_id::ENFIELD_L85S => ItemClass::Rifle,
+        item_id::JELLYFISH..=item_id::HOLLOW => ItemClass::Artifact,
+        item_id::MONEY_100..=item_id::MONEY_75 => ItemClass::Money,
+        item_id::RADIO => ItemClass::Radio,
+        _ => ItemClass::Other,
+    }
+}
+
 /// Raw ID to the stable name shared with the dialogue DSL.
 ///
 /// Unresolved and unnamed rows use `item-<id>` so no raw item can silently
@@ -264,6 +307,10 @@ pub fn merchant_stock(tier: i16) -> Option<&'static [i16]> {
     })
 }
 
+/// Every equippable artifact in the recovered item table, in item-ID order.
+/// The hidden Letov camp trader uses this presentation-only stock list.
+pub const ALL_ARTIFACTS: [i16; 7] = [120, 121, 122, 123, 124, 125, 126];
+
 /// Player weapon fire data per slot (`fireWeapon`): accuracy percent set at
 /// the moment of firing.
 pub fn weapon_fire_accuracy(slot: i8) -> Option<i32> {
@@ -375,5 +422,27 @@ mod tests {
         assert_eq!(enemy_weapon_type(4), Some(1));
         assert_eq!(enemy_weapon_type(12), Some(3));
         assert_eq!(enemy_weapon_type(13), None);
+    }
+
+    #[test]
+    fn equipment_and_consumable_classes_cover_only_the_reviewed_ids() {
+        assert_eq!(item_class(106), ItemClass::Other);
+        for raw in 107..=109 {
+            assert_eq!(item_class(raw), ItemClass::Magazine);
+        }
+        for raw in 110..=115 {
+            assert_eq!(item_class(raw), ItemClass::Armor);
+        }
+        assert_eq!(item_class(116), ItemClass::Pistol);
+        for raw in 117..=119 {
+            assert_eq!(item_class(raw), ItemClass::Rifle);
+        }
+        for raw in 120..=126 {
+            assert_eq!(item_class(raw), ItemClass::Artifact);
+        }
+        assert_eq!(item_class(127), ItemClass::Other);
+        for raw in 140..=148 {
+            assert_eq!(item_class(raw), ItemClass::Money);
+        }
     }
 }

@@ -15,15 +15,16 @@ pub mod surface;
 pub mod text;
 
 pub use camera::{
-    fly_pointer_direction, locality_fly_radius, profile_up_axis, up_axis_vector, Camera,
-    CameraMode, FLY_KEYBOARD_RADII_PER_SECOND, FLY_POINTER_CLICK_RADII,
-    FLY_POINTER_RADII_PER_SECOND,
+    fly_pointer_direction, fly_speed_scale, profile_up_axis, up_axis_vector, Camera, CameraMode,
+    FLY_KEYBOARD_RADII_PER_SECOND, FLY_POINTER_CLICK_RADII, FLY_POINTER_RADII_PER_SECOND,
+    LEVEL_FLY_SPEED_SCALE,
 };
 pub use level::{
     enemy_body_texture_name, enemy_weapon_slot, enemy_weapon_user_id, level_inspection_runtime,
-    level_inspection_sections, level_render_bundle, weapon_slot_name, world_render_bundle,
-    EnemySkinTier, LevelBundleError, LevelRenderAsset, LevelRenderBundle, CHARACTER_BODY_USER_IDS,
-    ENEMY_ARCHETYPE_COUNT, FACTION_BODY_TEXTURES,
+    level_inspection_sections, level_render_bundle, stage_autumn_camp, weapon_slot_name,
+    world_render_bundle, EnemySkinTier, LevelBundleError, LevelRenderAsset, LevelRenderBundle,
+    AUTUMN_CAMP_LOCATION_ID, AUTUMN_CAMP_SCENE_ID, CHARACTER_BODY_USER_IDS, ENEMY_ARCHETYPE_COUNT,
+    FACTION_BODY_TEXTURES,
 };
 
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,39 @@ use stalker_engine::{GameSnapshot, InspectionCamera, InspectionSnapshot, PlayMod
 
 pub const FAITHFUL_LOGICAL_WIDTH: u32 = 176;
 pub const FAITHFUL_LOGICAL_HEIGHT: u32 = 208;
+
+/// Makes the recovered shared character model legible as a standalone museum
+/// exhibit without changing its archival node inventory.
+///
+/// `pers.m3g`'s user-ID 50 light is not used as a light by the game. The
+/// runtime duplicates it with rendering disabled and reads only its animated
+/// transform as a muzzle-flash locator. Leaving it active in a standalone
+/// exhibit makes it the only illumination and leaves the body and weapon
+/// meshes almost black. This recognizes the full character container, removes
+/// only that locator from the presentation scene's active lights, and replaces
+/// it with a neutral ambient fill. Intensity 1.5 compensates the shared M3G
+/// weapon material's 149/255 ambient reflectance without rewriting recovered
+/// material or texture values.
+pub fn prepare_character_inspection_scene(scene: &mut stalker_scene::Scene) -> bool {
+    let is_character_model = CHARACTER_BODY_USER_IDS.iter().all(|user_id| {
+        scene
+            .primitives
+            .iter()
+            .any(|primitive| primitive.source_user_id == Some(*user_id))
+    }) && scene
+        .lights
+        .iter()
+        .any(|light| light.user_id == stalker_engine::MUZZLE_FLASH_LIGHT_USER_ID);
+    if is_character_model {
+        scene
+            .lights
+            .retain(|light| light.user_id != stalker_engine::MUZZLE_FLASH_LIGHT_USER_ID);
+        let mut fill = stalker_scene::outside_level_inspection_light();
+        fill.intensity = 1.5;
+        scene.lights.push(fill);
+    }
+    is_character_model
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogicalCanvas {
@@ -636,6 +670,8 @@ mod tests {
             connections: ConnectionState::default(),
             interactives: InteractiveState::default(),
             interactive_visual_bounds: Vec::new(),
+            player_weapon_disabled: false,
+            map_disabled: false,
             transition: TransitionState::default(),
             interactive_trigger_codes: vec![Vec::new(), Vec::new()],
             clear_reward_items: vec![Vec::new(), Vec::new()],
@@ -659,6 +695,43 @@ mod tests {
             opening_narrative_pending: false,
             rig: stalker_engine::CharacterRig::default(),
         }
+    }
+
+    #[test]
+    fn character_inspection_uses_the_neutral_rig_not_the_muzzle_locator() {
+        let mut scene = stalker_scene::Scene::m3g_scaled_sprite_exhibit(
+            "fixture.png".into(),
+            64,
+            stalker_scene::ScaledSprite::static_image(),
+        )
+        .unwrap();
+        let primitive = scene.primitives[0].clone();
+        scene.primitives = CHARACTER_BODY_USER_IDS
+            .iter()
+            .map(|user_id| {
+                let mut primitive = primitive.clone();
+                primitive.source_user_id = Some(*user_id);
+                primitive
+            })
+            .collect();
+        let mut locator = stalker_scene::outside_level_inspection_light();
+        locator.user_id = stalker_engine::MUZZLE_FLASH_LIGHT_USER_ID;
+        locator.mode = 130;
+        scene.lights.push(locator.clone());
+
+        assert!(prepare_character_inspection_scene(&mut scene));
+        assert_eq!(scene.lights.len(), 1);
+        assert_eq!(scene.lights[0].user_id, 0);
+        assert_eq!(scene.lights[0].mode, 128);
+        assert_eq!(scene.lights[0].intensity, 1.5);
+
+        // A generic M3G palette that merely reuses user ID 50 is not enough
+        // to identify the character container and must retain its real light.
+        scene.primitives.truncate(1);
+        scene.lights.clear();
+        scene.lights.push(locator.clone());
+        assert!(!prepare_character_inspection_scene(&mut scene));
+        assert_eq!(scene.lights, [locator]);
     }
 
     fn slice_snapshot() -> GameSnapshot {

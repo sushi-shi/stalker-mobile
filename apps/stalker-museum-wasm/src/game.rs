@@ -12,7 +12,7 @@
 //! rectangles and advances; slot text stays glyph-encoded exactly as shipped).
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -21,13 +21,13 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::HtmlCanvasElement;
 
-use stalker_audio::director::ScreenKind;
-use stalker_content::{ContentDatabase, LevelId};
+use stalker_audio::director::{AudioDirector, AudioDirectorEvent, ScreenKind, SinkOp};
+use stalker_content::{ContentDatabase, ContentFingerprint, LanguageSet, LevelId};
 use stalker_engine::{
     GameConfig, GameEvent, GameSession, HostCommand, InputCommand, InspectionCamera, SaveGame,
 };
 use stalker_formats::data_pack::DataPack;
-use stalker_present::driver::GamePresenter;
+use stalker_present::driver::{apply_resident_scene_policy, GamePresenter};
 use stalker_present::hud::HudState;
 use stalker_present::pack::ChromePack;
 use stalker_present::screens::{ChromeAction, ChromeInput, PlayChrome};
@@ -36,6 +36,81 @@ use stalker_present::{world_render_bundle, GameFrame, Presentation};
 use stalker_scene::compose::LevelModelAsset;
 
 use crate::{array_string, start_scene_viewer, Viewer};
+
+fn member_map(members: &js_sys::Map) -> Result<BTreeMap<String, Vec<u8>>, JsValue> {
+    let mut files = BTreeMap::new();
+    let entries = members.entries();
+    loop {
+        let step = entries
+            .next()
+            .map_err(|_| JsValue::from_str("the member map is not iterable"))?;
+        if step.done() {
+            break;
+        }
+        let pair = js_sys::Array::from(&step.value());
+        let name = pair
+            .get(0)
+            .as_string()
+            .ok_or_else(|| JsValue::from_str("a member name is not a string"))?;
+        files.insert(name, js_sys::Uint8Array::new(&pair.get(1)).to_vec());
+    }
+    Ok(files)
+}
+
+fn chrome_screen_name(flow: &PlayChrome) -> &'static str {
+    match &flow.screen {
+        stalker_present::screens::ChromeScreen::MainMenu(_) => "main_menu",
+        stalker_present::screens::ChromeScreen::Narrative(_) => "narrative",
+        stalker_present::screens::ChromeScreen::Playing => "playing",
+        stalker_present::screens::ChromeScreen::List(_) => "list",
+        stalker_present::screens::ChromeScreen::SoundConfirm => "sound_confirm",
+        stalker_present::screens::ChromeScreen::Settings(_) => "settings",
+        stalker_present::screens::ChromeScreen::Information(_) => "information",
+        stalker_present::screens::ChromeScreen::Inventory(_) => "inventory",
+        stalker_present::screens::ChromeScreen::Character => "character",
+        stalker_present::screens::ChromeScreen::Exchange(_) => "exchange",
+    }
+}
+
+fn boot_snapshot() -> stalker_engine::GameSnapshot {
+    stalker_engine::GameSnapshot {
+        content_fingerprint: ContentFingerprint([0; 32]),
+        now_milliseconds: 0,
+        random_state: 0,
+        paused: false,
+        flags: BTreeSet::new(),
+        dialogue_phases: BTreeMap::new(),
+        inventory: Vec::new(),
+        quest_items: Vec::new(),
+        money: 0,
+        attributes: BTreeMap::new(),
+        entity_triggers: BTreeMap::new(),
+        unlocked_locations: BTreeSet::new(),
+        closed_locations: BTreeSet::new(),
+        repeatable_locations: BTreeSet::new(),
+        pending_travel_location: None,
+        ending_triggered: false,
+        level: None,
+        gameplay: None,
+        entities: Vec::new(),
+        active_dialogue: None,
+    }
+}
+
+fn chrome_input(code: &str) -> Option<ChromeInput> {
+    Some(match code {
+        "ArrowLeft" | "KeyA" | "Digit4" => ChromeInput::Left,
+        "ArrowRight" | "KeyD" | "Digit6" => ChromeInput::Right,
+        "ArrowUp" | "KeyW" | "Digit2" => ChromeInput::Up,
+        "ArrowDown" | "KeyS" | "Digit8" => ChromeInput::Down,
+        "WheelUp" => ChromeInput::ScrollPrevious,
+        "WheelDown" => ChromeInput::ScrollNext,
+        "Space" | "Enter" | "NumpadEnter" | "Digit5" => ChromeInput::Fire,
+        "Escape" | "KeyQ" | "F1" => ChromeInput::SoftLeft,
+        "KeyE" | "KeyM" | "F2" => ChromeInput::SoftRight,
+        _ => return None,
+    })
+}
 
 /// The per-frame link between the render loop and the live session. The
 /// `Rc` cells are shared with the [`ModernGame`] handle so the page can queue
@@ -132,6 +207,14 @@ pub(crate) struct PlayResidency {
     pending_reload: Option<stalker_content::LevelId>,
 }
 
+impl PlayResidency {
+    fn autumn_camp_visible(&self, snapshot: &stalker_engine::GameSnapshot) -> bool {
+        self.resident
+            .as_ref()
+            .is_some_and(|resident| resident.autumn_camp_visible(snapshot))
+    }
+}
+
 pub(crate) struct GameDriver {
     session: Rc<RefCell<GameSession>>,
     pending: Rc<RefCell<Vec<InputCommand>>>,
@@ -222,11 +305,25 @@ impl crate::App {
         let commands: Vec<InputCommand> = game.pending.borrow_mut().drain(..).collect();
         let advance = chrome.gameplay_active();
         let mut audio_ops = Vec::new();
-        let snapshot = {
+        let mut snapshot = {
             let mut session = game.session.borrow_mut();
             if advance {
+                let snapshot = session.snapshot();
+                apply_resident_scene_policy(
+                    &mut session,
+                    game.residency.borrow().resident.as_ref(),
+                    &snapshot,
+                    &mut [],
+                );
                 match session.advance(timestamp_ms.max(0.0) as u64, commands) {
-                    Ok(events) => {
+                    Ok(mut events) => {
+                        let snapshot = session.snapshot();
+                        apply_resident_scene_policy(
+                            &mut session,
+                            game.residency.borrow().resident.as_ref(),
+                            &snapshot,
+                            &mut events.game,
+                        );
                         let snapshot = session.snapshot();
                         chrome.hud.observe(&events.game, &snapshot, wall_now);
                         // The recovered DEATH/ENDING expiries: the world
@@ -274,16 +371,18 @@ impl crate::App {
         };
         // Observe after the engine advance so arriving at or leaving the
         // first camp changes its background loop in this same frame.
-        {
+        let audio_event = {
             let screen = chrome.screen_kind();
-            let current_location = snapshot
-                .gameplay
-                .as_ref()
-                .map(|gameplay| gameplay.current_location);
+            let visible = game.residency.borrow().autumn_camp_visible(&snapshot);
             let mut audio = game.audio.borrow_mut();
             audio
                 .director
-                .observe_context(screen, current_location, &mut audio_ops);
+                .observe_context(screen, visible, wall_now.max(0) as u64, &mut audio_ops)
+        };
+        if audio_event == Some(AudioDirectorEvent::DeathMusicFinished) {
+            game.session.borrow_mut().trigger_death_music_game_over();
+            chrome.flow.show_death_music_game_over();
+            snapshot = game.session.borrow_mut().snapshot();
         }
         // The sink reaches into browser APIs, and a JavaScript exception
         // raised inside a wasm import traps the module without unwinding a
@@ -411,6 +510,193 @@ fn dialogue_line(pack: &DataPack, font_index: usize, speaker: &str, key: &str) -
     }
 }
 
+/// Interactive recovered chrome while the complete game tree is still being
+/// fetched. It owns the real Rust menu flow and pixels; the browser merely
+/// presents its RGBA surface until [`ModernGame::finish_boot`] adopts the
+/// state and attaches the resident scene.
+#[wasm_bindgen]
+pub struct PlayBoot {
+    files: BTreeMap<String, Vec<u8>>,
+    chrome: ChromeContext,
+    director: AudioDirector,
+    pending_audio: Vec<SinkOp>,
+    /// Engine-bound actions selected before the full session exists. This is
+    /// normally empty while browsing the main menu, but it matters when a
+    /// player starts/skips the narrative before a slow level fetch finishes.
+    pending_engine: Vec<InputCommand>,
+}
+
+#[wasm_bindgen]
+impl PlayBoot {
+    #[wasm_bindgen(constructor)]
+    pub fn new(members: js_sys::Map) -> Result<PlayBoot, JsValue> {
+        let files = member_map(&members)?;
+        let languages = LanguageSet::discover(files.keys().map(String::as_str), &|name| {
+            files.get(name).cloned()
+        })
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        let mut pack = ChromePack::load(&|name| files.get(name).cloned(), languages)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        if let Some(default) = pack.languages().default_language().cloned() {
+            pack.set_locale(&default.tag, &|name| files.get(name).cloned())
+                .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        }
+        let mut flow = PlayChrome::new();
+        flow.set_save_transfer(true);
+        flow.set_languages(pack.languages().tags());
+        flow.set_locale(pack.locale_tag());
+        Ok(Self {
+            files,
+            chrome: ChromeContext {
+                pack,
+                surface: Surface::new(
+                    stalker_present::FAITHFUL_LOGICAL_WIDTH,
+                    stalker_present::FAITHFUL_LOGICAL_HEIGHT,
+                ),
+                hud: HudState::default(),
+                flow,
+                save_slot: None,
+                level_map: None,
+                wall_now_ms: 0,
+                overlay_dirty: false,
+            },
+            director: AudioDirector::default(),
+            pending_audio: Vec::new(),
+            pending_engine: Vec::new(),
+        })
+    }
+
+    pub fn configure_settings(&mut self, sound: bool, vibration: bool) {
+        self.chrome.flow.set_settings(sound, vibration);
+        self.director
+            .apply_settings(sound, vibration, &mut self.pending_audio);
+    }
+
+    pub fn set_locale(&mut self, tag: String) -> Result<(), JsValue> {
+        let outcome = self
+            .chrome
+            .pack
+            .set_locale(&tag, &|name| self.files.get(name).cloned())
+            .map_err(|error| JsValue::from_str(&error.to_string()));
+        self.chrome.flow.set_locale(self.chrome.pack.locale_tag());
+        outcome
+    }
+
+    pub fn menu_text(&mut self, text: String) -> bool {
+        self.director
+            .menu_text_input(&text, &mut self.pending_audio)
+    }
+
+    pub fn chrome_key(&mut self, code: String) -> Result<String, JsValue> {
+        let Some(input) = chrome_input(&code) else {
+            return Ok(r#"{"handled":false,"action":"none"}"#.to_owned());
+        };
+        let snapshot = boot_snapshot();
+        let letov_easter_egg = self.director.letov_easter_egg_active();
+        self.chrome
+            .service_repaint(&snapshot, self.chrome.wall_now_ms, letov_easter_egg);
+        let actions = self.chrome.flow.handle_input_with_easter(
+            input,
+            self.chrome.save_slot.is_some(),
+            letov_easter_egg,
+            Some(&snapshot),
+            Some(&self.chrome.pack),
+            &mut self.chrome.hud.dialogue,
+            self.chrome.wall_now_ms,
+        );
+        let mut page_action = "none".to_owned();
+        for action in actions {
+            match action {
+                ChromeAction::StartNewGame => page_action = "new_game".to_owned(),
+                ChromeAction::RestoreSave => page_action = "restore_save".to_owned(),
+                ChromeAction::PersistSave => page_action = "persist_save".to_owned(),
+                ChromeAction::DiscardSave => page_action = "discard_save".to_owned(),
+                ChromeAction::SetFullscreen { fullscreen } => {
+                    page_action = format!("set_fullscreen:{}", i8::from(fullscreen))
+                }
+                ChromeAction::UploadSave => page_action = "upload_save".to_owned(),
+                ChromeAction::DownloadSave => page_action = "download_save".to_owned(),
+                ChromeAction::OpenUrl { url } => page_action = format!("open_url:{url}"),
+                ChromeAction::ApplySettings { sound, vibration } => {
+                    self.director
+                        .apply_settings(sound, vibration, &mut self.pending_audio)
+                }
+                ChromeAction::PersistSettings {
+                    sound,
+                    vibration,
+                    locale,
+                } => {
+                    self.director
+                        .apply_settings(sound, vibration, &mut self.pending_audio);
+                    page_action = format!(
+                        r#"persist_settings:{}{}{locale}"#,
+                        i8::from(sound),
+                        i8::from(vibration)
+                    );
+                }
+                ChromeAction::SelectLocale { tag } => {
+                    if let Err(error) = self.set_locale(tag) {
+                        web_sys::console::error_1(&error);
+                    }
+                }
+                ChromeAction::Engine(command) => self.pending_engine.push(command),
+                ChromeAction::ActivateItem { .. }
+                | ChromeAction::DeactivateItem { .. }
+                | ChromeAction::UpgradeAttribute { .. } => {}
+                ChromeAction::Exit => page_action = "exit".to_owned(),
+            }
+        }
+        let screen = self.chrome.screen_kind();
+        let _ = self.director.observe_context(
+            screen,
+            false,
+            self.chrome.wall_now_ms.max(0) as u64,
+            &mut self.pending_audio,
+        );
+        Ok(format!(r#"{{"handled":true,"action":"{page_action}"}}"#))
+    }
+
+    pub fn frame_rgba(&mut self, wall_now_ms: f64) -> Vec<u8> {
+        self.chrome.wall_now_ms = wall_now_ms.max(0.0) as i64;
+        let snapshot = boot_snapshot();
+        let letov_easter_egg = self.director.letov_easter_egg_active();
+        self.chrome
+            .paint(&snapshot, self.chrome.wall_now_ms, letov_easter_egg);
+        self.pending_engine
+            .extend(self.chrome.flow.take_engine_commands());
+        self.chrome.surface.rgba().to_vec()
+    }
+
+    pub fn chrome_screen(&self) -> String {
+        chrome_screen_name(&self.chrome.flow).to_owned()
+    }
+
+    pub fn locale(&self) -> String {
+        self.chrome.pack.locale_tag().to_owned()
+    }
+
+    pub fn set_fullscreen(&mut self, fullscreen: bool) {
+        self.chrome.flow.set_fullscreen(fullscreen);
+    }
+
+    pub fn has_save(&self) -> bool {
+        self.chrome.save_slot.is_some()
+    }
+
+    pub fn install_save_bytes(&mut self, bytes: &[u8]) -> Result<(), JsValue> {
+        let save =
+            SaveGame::from_bytes(bytes).map_err(|error| JsValue::from_str(&error.to_string()))?;
+        let was_available = self.chrome.save_slot.replace(save).is_some();
+        self.chrome.flow.save_slot_changed(was_available, true);
+        Ok(())
+    }
+
+    pub fn discard_save(&mut self) {
+        let was_available = self.chrome.save_slot.take().is_some();
+        self.chrome.flow.save_slot_changed(was_available, false);
+    }
+}
+
 /// Browser handle for one live game over a user-supplied original archive.
 ///
 /// The session, dialogue machine, campaign context, and saves all live in
@@ -436,6 +722,85 @@ pub struct ModernGame {
     discard_save: Rc<std::cell::Cell<bool>>,
 }
 
+fn build_modern_game(
+    files: BTreeMap<String, Vec<u8>>,
+    boot: Option<PlayBoot>,
+) -> Result<ModernGame, JsValue> {
+    let content = Arc::new(
+        ContentDatabase::import_members(files)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?,
+    );
+    let level = stalker_engine::locations::new_game_level();
+    let mut session = GameSession::new(Arc::clone(&content), GameConfig::default())
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    session
+        .load_level(&level)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let level_map = session.level_world().map(|world| Arc::clone(world.map()));
+    let inherited_boot = boot.is_some();
+    let mut pending_engine = Vec::new();
+    let (chrome, audio) = if let Some(mut boot) = boot {
+        boot.chrome.level_map = level_map;
+        pending_engine = boot.pending_engine;
+        let mut audio = crate::audio::PlayAudio::new(&content);
+        audio.director = boot.director;
+        audio.apply(&boot.pending_audio);
+        (
+            Rc::new(RefCell::new(boot.chrome)),
+            Rc::new(RefCell::new(audio)),
+        )
+    } else {
+        let pack = ChromePack::from_content(&content)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        let mut flow = PlayChrome::new();
+        flow.set_save_transfer(true);
+        (
+            Rc::new(RefCell::new(ChromeContext {
+                pack,
+                surface: Surface::new(
+                    stalker_present::FAITHFUL_LOGICAL_WIDTH,
+                    stalker_present::FAITHFUL_LOGICAL_HEIGHT,
+                ),
+                hud: HudState::default(),
+                flow,
+                save_slot: None,
+                level_map,
+                wall_now_ms: 0,
+                overlay_dirty: false,
+            })),
+            Rc::new(RefCell::new(crate::audio::PlayAudio::new(&content))),
+        )
+    };
+    let game = ModernGame {
+        session: Rc::new(RefCell::new(session)),
+        content,
+        level,
+        pending: Rc::new(RefCell::new(pending_engine)),
+        events: Rc::new(RefCell::new(Vec::new())),
+        chrome,
+        audio,
+        residency: Rc::new(RefCell::new(PlayResidency {
+            resident: None,
+            pending_reload: None,
+        })),
+        resident_interactive_bounds: Rc::new(RefCell::new(Vec::new())),
+        discard_save: Rc::new(std::cell::Cell::new(false)),
+    };
+    if !inherited_boot {
+        {
+            let mut chrome = game.chrome.borrow_mut();
+            let tags = chrome.pack.languages().tags();
+            chrome.flow.set_languages(tags);
+            let seeded = chrome.pack.locale_tag().to_owned();
+            chrome.flow.set_locale(&seeded);
+        }
+        if let Some(default) = game.content.languages().default_language() {
+            let _ = game.set_locale(default.tag.clone());
+        }
+    }
+    Ok(game)
+}
+
 #[wasm_bindgen]
 impl ModernGame {
     /// Imports the play content and starts a fresh campaign through the
@@ -448,84 +813,15 @@ impl ModernGame {
     /// engine comes to know which languages exist.
     #[wasm_bindgen(constructor)]
     pub fn new(members: js_sys::Map) -> Result<ModernGame, JsValue> {
-        let mut files = std::collections::BTreeMap::new();
-        let entries = members.entries();
-        loop {
-            let step = entries
-                .next()
-                .map_err(|_| JsValue::from_str("the member map is not iterable"))?;
-            if step.done() {
-                break;
-            }
-            let pair = js_sys::Array::from(&step.value());
-            let name = pair
-                .get(0)
-                .as_string()
-                .ok_or_else(|| JsValue::from_str("a member name is not a string"))?;
-            let body = js_sys::Uint8Array::new(&pair.get(1));
-            files.insert(name, body.to_vec());
-        }
-        let content = Arc::new(
-            ContentDatabase::import_members(files)
-                .map_err(|error| JsValue::from_str(&error.to_string()))?,
-        );
-        let level = stalker_engine::locations::new_game_level();
-        let mut session = GameSession::new(Arc::clone(&content), GameConfig::default())
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        session
-            .load_level(&level)
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        let pack = ChromePack::from_content(&content)
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        let level_map = session.level_world().map(|world| Arc::clone(world.map()));
-        let chrome = Rc::new(RefCell::new(ChromeContext {
-            pack,
-            surface: Surface::new(
-                stalker_present::FAITHFUL_LOGICAL_WIDTH,
-                stalker_present::FAITHFUL_LOGICAL_HEIGHT,
-            ),
-            hud: HudState::default(),
-            flow: PlayChrome::new(),
-            save_slot: None,
-            level_map,
-            wall_now_ms: 0,
-            overlay_dirty: false,
-        }));
-        let audio = Rc::new(RefCell::new(crate::audio::PlayAudio::new(&content)));
-        let game = Self {
-            session: Rc::new(RefCell::new(session)),
-            content,
-            level,
-            pending: Rc::new(RefCell::new(Vec::new())),
-            events: Rc::new(RefCell::new(Vec::new())),
-            chrome,
-            audio,
-            residency: Rc::new(RefCell::new(PlayResidency {
-                resident: None,
-                pending_reload: None,
-            })),
-            resident_interactive_bounds: Rc::new(RefCell::new(Vec::new())),
-            discard_save: Rc::new(std::cell::Cell::new(false)),
-        };
-        // The languages the row offers come from the content's own tree, and
-        // the flow's list is a derived view of it rather than a second list.
-        // The pack loads holding the tree's baseline pack while the flow opens
-        // on the tree's default; reconciling the two here, through the very
-        // path the settings row uses, is what keeps the row and the pixels
-        // from disagreeing before the page has restored anything. Content
-        // without the default keeps the language it did load, and the row
-        // follows it.
-        {
-            let mut chrome = game.chrome.borrow_mut();
-            let tags = chrome.pack.languages().tags();
-            chrome.flow.set_languages(tags);
-            let seeded = chrome.pack.locale_tag().to_owned();
-            chrome.flow.set_locale(&seeded);
-        }
-        if let Some(default) = game.content.languages().default_language() {
-            let _ = game.set_locale(default.tag.clone());
-        }
-        Ok(game)
+        build_modern_game(member_map(&members)?, None)
+    }
+
+    /// Adopts an already interactive boot menu after the full content tree
+    /// has arrived. The exact cursor, child window, settings, locale, hidden
+    /// code, and save-slot state continue into the resident game.
+    #[wasm_bindgen(js_name = finishBoot)]
+    pub fn finish_boot(members: js_sys::Map, boot: PlayBoot) -> Result<ModernGame, JsValue> {
+        build_modern_game(member_map(&members)?, Some(boot))
     }
 
     /// The level the page's uploaded scene actually is, or an empty string
@@ -541,6 +837,18 @@ impl ModernGame {
             .as_ref()
             .map(|resident| resident.level().as_str().to_owned())
             .unwrap_or_default()
+    }
+
+    /// Optional semantic identity of the page's uploaded scene. This is empty
+    /// for retail bundles and `autumn_camp` for the hidden `l1s4` replacement.
+    pub fn resident_scene_variant(&self) -> String {
+        self.residency
+            .borrow()
+            .resident
+            .as_ref()
+            .and_then(|resident| resident.scene_variant())
+            .unwrap_or_default()
+            .to_owned()
     }
 
     /// The level the campaign has arrived in while the page still holds the
@@ -648,9 +956,25 @@ impl ModernGame {
     pub fn menu_text(&self, text: String) -> bool {
         let mut audio = self.audio.borrow_mut();
         audio.sink.resume_from_gesture();
+        let was_active = audio.director.letov_easter_egg_active();
         let mut ops = Vec::new();
         let consumed = audio.director.menu_text_input(&text, &mut ops);
         audio.apply(&ops);
+        let activated = !was_active && audio.director.letov_easter_egg_active();
+        drop(audio);
+        if activated {
+            let level = self
+                .session
+                .borrow()
+                .level_world()
+                .map(|world| world.level_id().clone());
+            if level
+                .as_ref()
+                .is_some_and(|level| level.as_str() == "levels/l1")
+            {
+                self.residency.borrow_mut().pending_reload = level;
+            }
+        }
         consumed
     }
 
@@ -723,6 +1047,11 @@ impl ModernGame {
                 }
                 ChromeAction::RestoreSave => page_action = "restore_save".to_owned(),
                 ChromeAction::PersistSave => page_action = "persist_save".to_owned(),
+                ChromeAction::SetFullscreen { fullscreen } => {
+                    page_action = format!("set_fullscreen:{}", i8::from(fullscreen))
+                }
+                ChromeAction::UploadSave => page_action = "upload_save".to_owned(),
+                ChromeAction::DownloadSave => page_action = "download_save".to_owned(),
                 ChromeAction::OpenUrl { url } => page_action = format!("open_url:{url}"),
                 ChromeAction::ApplySettings { sound, vibration } => {
                     settings_change = Some((sound, vibration, false));
@@ -794,17 +1123,20 @@ impl ModernGame {
         {
             let mut audio = self.audio.borrow_mut();
             let mut ops = Vec::new();
-            let current_location = self
-                .session
-                .borrow_mut()
-                .snapshot()
-                .gameplay
-                .as_ref()
-                .map(|gameplay| gameplay.current_location);
-            audio
-                .director
-                .observe_context(screen, current_location, &mut ops);
+            let snapshot = self.session.borrow_mut().snapshot();
+            let visible = self.residency.borrow().autumn_camp_visible(&snapshot);
+            let audio_event = audio.director.observe_context(
+                screen,
+                visible,
+                self.chrome.borrow().wall_now_ms.max(0) as u64,
+                &mut ops,
+            );
             audio.apply(&ops);
+            drop(audio);
+            if audio_event == Some(AudioDirectorEvent::DeathMusicFinished) {
+                self.session.borrow_mut().trigger_death_music_game_over();
+                self.chrome.borrow_mut().flow.show_death_music_game_over();
+            }
         }
         if let Some((sound, vibration, _persist)) = settings_change {
             // The recovered live application: the gates flip immediately and
@@ -855,19 +1187,11 @@ impl ModernGame {
 
     /// The active chrome screen name, for tests and page state.
     pub fn chrome_screen(&self) -> String {
-        match &self.chrome.borrow().flow.screen {
-            stalker_present::screens::ChromeScreen::MainMenu(_) => "main_menu",
-            stalker_present::screens::ChromeScreen::Narrative(_) => "narrative",
-            stalker_present::screens::ChromeScreen::Playing => "playing",
-            stalker_present::screens::ChromeScreen::List(_) => "list",
-            stalker_present::screens::ChromeScreen::SoundConfirm => "sound_confirm",
-            stalker_present::screens::ChromeScreen::Settings(_) => "settings",
-            stalker_present::screens::ChromeScreen::Information(_) => "information",
-            stalker_present::screens::ChromeScreen::Inventory(_) => "inventory",
-            stalker_present::screens::ChromeScreen::Character => "character",
-            stalker_present::screens::ChromeScreen::Exchange(_) => "exchange",
-        }
-        .to_owned()
+        chrome_screen_name(&self.chrome.borrow().flow).to_owned()
+    }
+
+    pub fn set_fullscreen(&self, fullscreen: bool) {
+        self.chrome.borrow_mut().flow.set_fullscreen(fullscreen);
     }
 
     /// Grants an item through the recovered `addInventoryItem` rules — the
@@ -899,12 +1223,22 @@ impl ModernGame {
         let world = session
             .level_world()
             .ok_or_else(|| JsValue::from_str("no level is loaded"))?;
-        let bundle = world_render_bundle(
+        let mut bundle = world_render_bundle(
             world,
             session.content(),
             stalker_scene::LevelRuntimeProfile::M3g,
         )
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        if self.audio.borrow().director.letov_easter_egg_active() {
+            if let Some(gameplay) = session.gameplay() {
+                stalker_present::stage_autumn_camp(
+                    &mut bundle,
+                    &gameplay.interactive_trigger_codes,
+                    session.content(),
+                )
+                .map_err(|error| JsValue::from_str(&error.to_string()))?;
+            }
+        }
         serde_json::to_string(&bundle).map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
@@ -943,7 +1277,7 @@ impl ModernGame {
     pub fn host_hidden(&self) {
         let mut audio = self.audio.borrow_mut();
         let mut ops = Vec::new();
-        audio.director.stop_all(&mut ops);
+        audio.director.stop(&mut ops);
         audio.apply(&ops);
     }
 
@@ -1169,6 +1503,7 @@ impl ModernGame {
         texture_names: js_sys::Array,
         model_formats: js_sys::Array,
         model_data: js_sys::Array,
+        animation_data: js_sys::Array,
         texture_images: js_sys::Array,
         material_texture_images: js_sys::Array,
         sprite_texture_names: js_sys::Array,
@@ -1181,11 +1516,12 @@ impl ModernGame {
         if texture_names.length() != asset_count
             || model_formats.length() != asset_count
             || model_data.length() != asset_count
+            || animation_data.length() != asset_count
             || texture_images.length() != asset_count
             || material_texture_images.length() != asset_count
         {
             return Err(JsValue::from_str(
-                "player model, texture, format, data, and image arrays disagree",
+                "player model, texture, format, data, action, and image arrays disagree",
             ));
         }
         let mut assets = HashMap::new();
@@ -1201,6 +1537,29 @@ impl ModernGame {
             let scene = match format.as_str() {
                 "z1" => stalker_scene::from_z1(&bytes),
                 "m3g" => stalker_scene::from_m3g(&bytes),
+                "mascot-character" => {
+                    let action = animation_data
+                        .get(index)
+                        .dyn_into::<js_sys::Uint8Array>()
+                        .map_err(|_| {
+                            JsValue::from_str(&format!(
+                                "character action data {index} is not Uint8Array"
+                            ))
+                        })?
+                        .to_vec();
+                    let texture = bundle.assets[index as usize]
+                        .material_textures
+                        .iter()
+                        .flatten()
+                        .next()
+                        .ok_or_else(|| {
+                            JsValue::from_str(&format!(
+                                "ported character {model_name} has no texture"
+                            ))
+                        })?;
+                    stalker_scene::from_mascot(&bytes, texture, [256, 256], Some(&action))
+                        .and_then(stalker_scene::port_mascot_character_to_m3g)
+                }
                 _ => {
                     return Err(JsValue::from_str(&format!(
                         "unsupported player model format {format}"
@@ -1277,9 +1636,29 @@ impl ModernGame {
             residency.pending_reload = None;
         }
         {
+            let snapshot = self.session.borrow_mut().snapshot();
+            apply_resident_scene_policy(
+                &mut self.session.borrow_mut(),
+                self.residency.borrow().resident.as_ref(),
+                &snapshot,
+                &mut [],
+            );
+        }
+        {
             let session = self.session.borrow();
             self.chrome.borrow_mut().level_map =
                 session.level_world().map(|world| Arc::clone(world.map()));
+        }
+        // Adopting a newly uploaded resident can change derived scene policy
+        // without another engine tick (notably, autumn_camp removes the
+        // weapon). Repaint now so the first composited frame cannot carry the
+        // previous level's pistol and HUD for one browser animation frame.
+        {
+            let snapshot = self.session.borrow_mut().snapshot();
+            let letov_easter_egg = self.audio.borrow().director.letov_easter_egg_active();
+            let mut chrome = self.chrome.borrow_mut();
+            let wall_now = chrome.wall_now_ms;
+            chrome.paint(&snapshot, wall_now, letov_easter_egg);
         }
         let driver = GameDriver {
             session: Rc::clone(&self.session),

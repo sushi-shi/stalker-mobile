@@ -457,27 +457,6 @@ struct CampaignState {
 #[derive(Resource, Debug, Clone, Copy)]
 struct RandomState(JavaRandom);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SimulationStage {
-    Input,
-    Clock,
-    Movement,
-    Interaction,
-    Combat,
-    Cleanup,
-    Extract,
-}
-
-pub const FAITHFUL_STAGE_ORDER: [SimulationStage; 7] = [
-    SimulationStage::Input,
-    SimulationStage::Clock,
-    SimulationStage::Movement,
-    SimulationStage::Interaction,
-    SimulationStage::Combat,
-    SimulationStage::Cleanup,
-    SimulationStage::Extract,
-];
-
 #[derive(Debug, Clone)]
 pub struct GameConfig {
     pub profile: BehaviorProfile,
@@ -598,6 +577,86 @@ impl GameSession {
     /// `hideNotify`, a chrome screen taking the keys), so nothing is held.
     pub fn release_aim_keys(&mut self) {
         self.key_aim.release_all();
+    }
+
+    /// Ends the hidden `death_music` sequence through the game's ordinary
+    /// timed death mode. This is session presentation state rather than save
+    /// data: it closes any open dialogue, unpauses, paints the recovered death
+    /// screen for its normal interval, then emits [`GameEvent::GameOver`].
+    pub fn trigger_death_music_game_over(&mut self) -> bool {
+        let Some(gameplay) = self.gameplay.as_mut() else {
+            return false;
+        };
+        if matches!(gameplay.mode, PlayMode::Death | PlayMode::Ending) {
+            return false;
+        }
+        gameplay.player.current_health = 0;
+        gameplay.timed_mode_deadline_millis =
+            (gameplay.simulation_time_millis as i32).wrapping_add(DEATH_MODE_MILLIS);
+        gameplay.mode = PlayMode::Death;
+        self.dialogue = None;
+        self.world.resource_mut::<CampaignState>().paused = false;
+        self.world
+            .resource_mut::<PendingEvents>()
+            .game
+            .push(GameEvent::PlayerDied);
+        self.sync_presentation_views();
+        true
+    }
+
+    /// Replaces an open `autumn_camp` merchant with the hidden artifact stock.
+    ///
+    /// Hosts call this derived-state hook only while the `l1s4` scene variant
+    /// is resident. No campaign or save flag is introduced. The open-screen
+    /// event is rewritten alongside the live shop so observers and chrome see
+    /// the same seven free items.
+    pub fn apply_autumn_camp_shop(&mut self, events: &mut [GameEvent]) -> bool {
+        let Some(gameplay) = self.gameplay.as_mut() else {
+            return false;
+        };
+        if gameplay.current_location != 1 || gameplay.current_section != 0 {
+            return false;
+        }
+        let Some(shop) = gameplay.shop.as_mut() else {
+            return false;
+        };
+        if shop.screen != ShopScreen::Trade {
+            return false;
+        }
+        shop.counterparty_items = items::ALL_ARTIFACTS.to_vec();
+        shop.counterparty_count = shop.counterparty_items.len() as i32;
+        shop.counterparty_selected = shop
+            .counterparty_selected
+            .clamp(0, shop.counterparty_count.saturating_sub(1));
+        shop.counterparty_items_free = true;
+        for event in events {
+            if let GameEvent::MerchantOpened { stock } = event {
+                *stock = items::ALL_ARTIFACTS.to_vec();
+            }
+        }
+        true
+    }
+
+    /// Applies the terminal player policy of the resident `autumn_camp`.
+    ///
+    /// Entering this ending scene permanently removes every carried pistol
+    /// and the map-availability flag. The no-shoot and no-map input gates are
+    /// derived resident state and are refreshed by each host; leaving the
+    /// scene does not synthesize either campaign item back into existence.
+    pub fn apply_autumn_camp_player_policy(&mut self, active: bool) -> bool {
+        let Some(gameplay) = self.gameplay.as_mut() else {
+            return false;
+        };
+        gameplay.player_weapon_disabled = active;
+        gameplay.map_disabled = active;
+        if active {
+            self.dialogue_context
+                .inventory
+                .retain(|item| *item != items::item_id::FORT_12_PISTOL);
+            self.dialogue_context.flags.remove("map-available");
+            self.sync_dialogue_context();
+        }
+        true
     }
 
     /// Milliseconds already banked toward the next recovered paint frame.
@@ -1192,10 +1251,7 @@ impl GameSession {
         if self.gameplay.is_some() {
             self.advance_gameplay(commands)?;
         } else {
-            self.world.resource_mut::<PendingInput>().0 = commands;
-            for stage in FAITHFUL_STAGE_ORDER {
-                self.run_stage(stage)?;
-            }
+            self.advance_without_level(commands)?;
         }
         let mut events = self.world.resource_mut::<PendingEvents>();
         Ok(FrameEvents {
@@ -1659,20 +1715,19 @@ impl GameSession {
         Ok(())
     }
 
-    fn run_stage(&mut self, stage: SimulationStage) -> Result<(), EngineError> {
-        match stage {
-            SimulationStage::Input => self.input_stage()?,
-            SimulationStage::Clock => {}
-            SimulationStage::Movement => self.movement_stage(),
-            SimulationStage::Interaction => self.interaction_stage(),
-            SimulationStage::Combat => self.combat_stage(),
-            SimulationStage::Cleanup => self.cleanup_stage(),
-            SimulationStage::Extract => {}
-        }
+    /// Compatibility path used by dialogue-only tests and callers that have
+    /// not loaded a level. Real recovered gameplay always runs through
+    /// `advance_gameplay`; this path deliberately contains no pretend combat
+    /// or interaction schedule.
+    fn advance_without_level(&mut self, commands: Vec<InputCommand>) -> Result<(), EngineError> {
+        self.world.resource_mut::<PendingInput>().0 = commands;
+        self.input_without_level()?;
+        self.move_sandbox_entities();
+        self.cleanup_sandbox_entities();
         Ok(())
     }
 
-    fn input_stage(&mut self) -> Result<(), EngineError> {
+    fn input_without_level(&mut self) -> Result<(), EngineError> {
         let commands = std::mem::take(&mut self.world.resource_mut::<PendingInput>().0);
         let mut pause = None;
         let mut movement = [0.0f32; 2];
@@ -1767,7 +1822,7 @@ impl GameSession {
         Ok(())
     }
 
-    fn movement_stage(&mut self) {
+    fn move_sandbox_entities(&mut self) {
         if self.world.resource::<CampaignState>().paused {
             return;
         }
@@ -1780,11 +1835,7 @@ impl GameSession {
         }
     }
 
-    fn interaction_stage(&mut self) {}
-
-    fn combat_stage(&mut self) {}
-
-    fn cleanup_stage(&mut self) {
+    fn cleanup_sandbox_entities(&mut self) {
         // Players enter the timed DEATH mode rather than despawning, and
         // defeated enemies remain as corpses, as the original keeps them.
         let mut query = self.world.query::<(Entity, &Actor, &Health)>();
@@ -2372,16 +2423,6 @@ impl std::error::Error for EngineError {}
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // A full imported-content test lives in integration tests because the
-    // repository corpus is intentionally ignored. Unit tests exercise ECS
-    // behavior through a tiny database assembled by that test helper later.
-    #[test]
-    fn faithful_stage_order_is_explicit_and_stable() {
-        assert_eq!(FAITHFUL_STAGE_ORDER[0], SimulationStage::Input);
-        assert_eq!(FAITHFUL_STAGE_ORDER[6], SimulationStage::Extract);
-        assert_eq!(FAITHFUL_STAGE_ORDER.len(), 7);
-    }
 
     #[test]
     fn save_has_no_schema_version_field() {

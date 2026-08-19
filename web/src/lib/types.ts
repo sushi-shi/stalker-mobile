@@ -197,8 +197,24 @@ export interface LevelResourceReference {
   sha256: string | null;
   kind: string | null;
   asset_url: string | null;
-  width: number | null;
-  height: number | null;
+}
+
+export type CharacterComponentRole = "body" | "weapon_or_accessory" | "muzzle_flash";
+
+export interface CharacterComponentReference {
+  role: CharacterComponentRole;
+  model: LevelResourceReference;
+  texture_override: LevelResourceReference | null;
+  material_textures: TextureReference[];
+  source_user_ids: number[];
+  texture_override_user_ids: number[];
+  animation_time_ms: number;
+  initially_visible: boolean;
+}
+
+export interface EnemyArchetypeReference {
+  archetype: number;
+  components: CharacterComponentReference[];
 }
 
 export interface LevelObjectReference {
@@ -207,9 +223,11 @@ export interface LevelObjectReference {
   subtype: number;
   model: LevelResourceReference;
   texture: LevelResourceReference;
+  material_textures: TextureReference[];
   render_mode: number;
   flags: number;
   scale: number;
+  character_components: CharacterComponentReference[];
 }
 
 export interface LevelObjectSet {
@@ -221,6 +239,7 @@ export interface LevelObjectSet {
   registry_url: string | null;
   archives: string[];
   objects: LevelObjectReference[];
+  enemy_archetypes: EnemyArchetypeReference[];
   placement_url: string | null;
 }
 

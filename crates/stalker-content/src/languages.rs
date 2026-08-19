@@ -121,8 +121,8 @@ pub struct LanguageFont {
 pub struct Language {
     /// BCP-47 tag; the directory name.
     pub tag: String,
-    /// The localized labels for every settings row, kept together so the
-    /// modern language row cannot drift away from sound and vibration.
+    /// The localized labels for every settings row, kept together so modern
+    /// fullscreen/language rows cannot drift away from sound and vibration.
     pub settings: SettingsLabels,
     /// Localized descriptions for the modern keyboard help page. The key
     /// bindings themselves belong to the shared Help binding table; these are
@@ -154,7 +154,7 @@ pub struct Language {
     pub font: LanguageFont,
 }
 
-/// The three settings-row labels, in semantic rather than screen order.
+/// The settings-row labels, in semantic rather than screen order.
 ///
 /// Recovered languages copy `sound` and `vibration` exactly from legacy text
 /// slots 42 and 43. `language` is new because a 2007 build offered only one
@@ -164,14 +164,20 @@ pub struct Language {
 pub struct SettingsLabels {
     pub sound: String,
     pub vibration: String,
+    pub fullscreen: String,
     pub language: String,
 }
 
 impl SettingsLabels {
     pub fn iter(&self) -> impl Iterator<Item = &str> {
-        [&self.sound, &self.vibration, &self.language]
-            .into_iter()
-            .map(String::as_str)
+        [
+            &self.sound,
+            &self.vibration,
+            &self.fullscreen,
+            &self.language,
+        ]
+        .into_iter()
+        .map(String::as_str)
     }
 }
 
@@ -197,13 +203,20 @@ pub struct HelpLabels {
 pub struct SaveLabels {
     pub save_game: String,
     pub load_game: String,
+    pub upload_save: String,
+    pub download_save: String,
 }
 
 impl SaveLabels {
     pub fn iter(&self) -> impl Iterator<Item = &str> {
-        [&self.save_game, &self.load_game]
-            .into_iter()
-            .map(String::as_str)
+        [
+            &self.save_game,
+            &self.load_game,
+            &self.upload_save,
+            &self.download_save,
+        ]
+        .into_iter()
+        .map(String::as_str)
     }
 }
 
@@ -870,6 +883,7 @@ pack = "d"
 [settings]
 sound = "sounds xx"
 vibration = "vibra xx"
+fullscreen = "fullscreen xx"
 language = "language xx"
 
 [help]
@@ -885,6 +899,8 @@ pause = "pause xx"
 [saves]
 save_game = "save game xx"
 load_game = "load game xx"
+upload_save = "upload save xx"
+download_save = "download save xx"
 
 [text]
 source = "recovered"
@@ -903,6 +919,7 @@ default = true
 [settings]
 sound = "sounds yy"
 vibration = "vibra yy"
+fullscreen = "fullscreen yy"
 language = "language yy"
 
 [help]
@@ -918,6 +935,8 @@ pause = "pause yy"
 [saves]
 save_game = "save game yy"
 load_game = "load game yy"
+upload_save = "upload save yy"
+download_save = "download save yy"
 
 [text]
 source = "translated"

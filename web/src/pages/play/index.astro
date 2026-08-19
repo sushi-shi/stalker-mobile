@@ -11,22 +11,16 @@ const base = import.meta.env.BASE_URL;
     data-wasm={`${base}wasm/stalker-web/stalker_web.js?v=${ENGINE_BUILD_STAMP}`}
     data-manifest={`${base}play/manifest.json`}
   >
-    <header class="page-heading"><h1>Play</h1></header>
-
     <section class="play-start" aria-labelledby="play-start-title">
       <h2 id="play-start-title" class="visually-hidden">Start</h2>
-      <div class="play-controls">
-        <button type="button" data-play-fullscreen>Fullscreen</button>
-        <button type="button" data-play-upload>Upload Save</button>
-        <input class="visually-hidden" data-play-load type="file" accept="application/json,.json" />
-        <button type="button" data-play-download disabled>Download Save</button>
-      </div>
-      <output data-play-status>Ready.</output>
+      <input class="visually-hidden" data-play-load type="file" accept="application/json,.json" />
+      <output data-play-status hidden></output>
     </section>
 
     <section class="play-stage" hidden data-play-stage>
       <div class="play-frame">
         <canvas data-play-canvas width="176" height="208" aria-label="Live game view"></canvas>
+        <canvas data-play-boot-canvas width="176" height="208" aria-hidden="true"></canvas>
         <div class="play-hud" data-play-hud aria-hidden="true"></div>
       </div>
       <div class="play-side">
@@ -48,15 +42,6 @@ const base = import.meta.env.BASE_URL;
     align-items: flex-start;
     gap: 1rem;
     margin-block: 1rem;
-  }
-  .play-controls {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.75rem;
-    width: min(100%, 32rem);
-  }
-  .play-controls button {
-    width: 100%;
   }
   .visually-hidden {
     position: absolute;
@@ -85,6 +70,15 @@ const base = import.meta.env.BASE_URL;
     background: #000;
     display: block;
   }
+  .play-frame canvas[data-play-boot-canvas] {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    image-rendering: pixelated;
+    background: #000;
+    pointer-events: none;
+  }
   .play-frame:fullscreen {
     width: 100vw;
     height: 100vh;
@@ -93,6 +87,11 @@ const base = import.meta.env.BASE_URL;
     background: #000;
   }
   .play-frame:fullscreen canvas[data-play-canvas] {
+    width: min(100vw, calc(100vh * 176 / 208));
+    height: min(100vh, calc(100vw * 208 / 176));
+  }
+  .play-frame:fullscreen canvas[data-play-boot-canvas] {
+    inset: auto;
     width: min(100vw, calc(100vh * 176 / 208));
     height: min(100vh, calc(100vw * 208 / 176));
   }
@@ -133,7 +132,7 @@ const base = import.meta.env.BASE_URL;
     content_sha256: string;
     content_bytes: number;
     new_game_level: string;
-    members: Array<{ path: string; bytes: number; sha256: string }>;
+    members: Array<{ path: string; bytes: number; sha256: string; boot: boolean }>;
     languages: Array<{
       tag: string;
       code: string;
@@ -144,48 +143,44 @@ const base = import.meta.env.BASE_URL;
   };
 
   const host = document.querySelector<HTMLElement>("[data-play]")!;
-  const fullscreenButton = host.querySelector<HTMLButtonElement>("[data-play-fullscreen]")!;
-  const uploadButton = host.querySelector<HTMLButtonElement>("[data-play-upload]")!;
   const status = host.querySelector<HTMLOutputElement>("[data-play-status]")!;
   const loadInput = host.querySelector<HTMLInputElement>("[data-play-load]")!;
   const stage = host.querySelector<HTMLElement>("[data-play-stage]")!;
   const playFrame = host.querySelector<HTMLElement>(".play-frame")!;
   let canvas = host.querySelector<HTMLCanvasElement>("[data-play-canvas]")!;
+  const bootCanvas = host.querySelector<HTMLCanvasElement>("[data-play-boot-canvas]")!;
+  const bootContext = bootCanvas.getContext("2d", { alpha: false })!;
   const hudOutput = host.querySelector<HTMLElement>("[data-play-hud]")!;
   const rendererOutput = host.querySelector<HTMLElement>("[data-play-renderer]")!;
   const locationOutput = host.querySelector<HTMLElement>("[data-play-location]")!;
   const eventsOutput = host.querySelector<HTMLElement>("[data-play-events]")!;
   const audioOutput = host.querySelector<HTMLElement>("[data-play-audio]")!;
-  const downloadButton = host.querySelector<HTMLButtonElement>("[data-play-download]")!;
 
   const testHooks = new URL(window.location.href).searchParams.get("test") === "1";
   let wasm: any;
   let members: Map<string, Uint8Array> | null = null;
   let game: any = null;
+  let gameReady = false;
   let viewer: any = null;
   let paused = false;
   let running = false;
   let recentEvents: string[] = [];
+  let startup: Promise<void> | null = null;
+  let restoreWhenReady = false;
 
   const setStatus = (message: string, error = false) => {
-    status.value = message;
+    status.value = error ? message : "";
+    status.hidden = !error;
     status.classList.toggle("error", error);
   };
 
-  // Rust owns one Option<SaveGame>. The page controls are only views of it.
-  const syncSaveControls = () => {
-    downloadButton.disabled = !game?.has_save();
-  };
   const discardSave = () => {
     game?.discard_save();
-    syncSaveControls();
   };
   const saveCurrentGame = () => {
     if (!game) return;
     try {
-      const bytes = new Uint8Array(game.save_current());
-      syncSaveControls();
-      setStatus(`Saved ${bytes.length} bytes.`);
+      game.save_current();
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error), true);
     }
@@ -244,6 +239,8 @@ const base = import.meta.env.BASE_URL;
   /// so the line names what is on the canvas; the two disagree only while an
   /// arrival is still assembling, which is exactly when saying so is useful.
   const locationName = (section: number | null): string => {
+    if (!gameReady) return "—";
+    if (game.resident_scene_variant() === "autumn_camp") return "l1s4";
     const level = game.resident_level();
     const index = /(\d+)$/.exec(level ?? "")?.[1];
     if (index === undefined || section === null) return level || "—";
@@ -262,8 +259,12 @@ const base = import.meta.env.BASE_URL;
   const showLocation = () => {
     if (!game) return;
     try {
-      const section = JSON.parse(game.hud_json())?.section_index;
-      showLocationFrom(typeof section === "number" ? section : null);
+      if (gameReady) {
+        const section = JSON.parse(game.hud_json())?.section_index;
+        showLocationFrom(typeof section === "number" ? section : null);
+      } else {
+        showLocationFrom(null);
+      }
       hudOutput.dataset.locale = game.locale();
     } catch (error) {
       console.error(error);
@@ -278,10 +279,11 @@ const base = import.meta.env.BASE_URL;
         eventsOutput.textContent = "";
         break;
       case "restore_save": {
-        if (game?.has_save()) {
+        if (!gameReady) {
+          restoreWhenReady = game?.has_save() ?? false;
+        } else if (game?.has_save()) {
           try {
             game.restore_save();
-            setStatus("Loaded the saved game.");
           } catch (error) {
             setStatus(error instanceof Error ? error.message : String(error), true);
           }
@@ -293,16 +295,44 @@ const base = import.meta.env.BASE_URL;
         break;
       case "discard_save":
         discardSave();
-        setStatus("The campaign ended; the saved game was erased.");
         break;
+      case "upload_save":
+        loadInput.click();
+        break;
+      case "download_save": {
+        if (!gameReady || !game?.has_save()) break;
+        const link = document.createElement("a");
+        link.download = "stalker-save.json";
+        const bytes = new Uint8Array(game.save_slot_bytes());
+        link.href = URL.createObjectURL(
+          new Blob([bytes.buffer as ArrayBuffer], { type: "application/json" }),
+        );
+        link.click();
+        URL.revokeObjectURL(link.href);
+        break;
+      }
       case "exit":
         if (viewer) viewer.stop();
         running = false;
         stage.hidden = true;
         if (document.fullscreenElement === playFrame) void document.exitFullscreen();
-        setStatus("Left the game. Press Play to open it again.");
         break;
       default:
+        if (action.startsWith("set_fullscreen:")) {
+          const fullscreen = action.endsWith(":1");
+          try {
+            if (fullscreen && document.fullscreenElement !== playFrame) {
+              await playFrame.requestFullscreen();
+            } else if (!fullscreen && document.fullscreenElement === playFrame) {
+              await document.exitFullscreen();
+            }
+          } catch (error) {
+            console.error(error);
+          } finally {
+            game?.set_fullscreen(document.fullscreenElement === playFrame);
+          }
+          break;
+        }
         // External destinations are selected by shared Rust chrome. Opening
         // stays here at the host boundary so the menu remains platform-
         // independent and the call occurs inside the browser input gesture.
@@ -388,7 +418,7 @@ const base = import.meta.env.BASE_URL;
       if (document.hidden && game) {
         releaseAimKeys();
         try {
-          game.host_hidden();
+          game.host_hidden?.();
         } catch (error) {
           console.error(error);
         }
@@ -417,7 +447,7 @@ const base = import.meta.env.BASE_URL;
       if (event.button < 0 || event.button > 2) return;
       event.preventDefault();
       try {
-        game.resume_audio();
+        game.resume_audio?.();
         if (event.button === 2) {
           const routed = JSON.parse(game.chrome_key("KeyE")) as { handled: boolean; action: string };
           if (routed.handled && routed.action !== "none") void applyChromeAction(routed.action);
@@ -454,6 +484,18 @@ const base = import.meta.env.BASE_URL;
   // snapshot into data attributes (state hooks; the visual HUD is the
   // recovered chrome inside the canvas).
   // ------------------------------------------------------------------
+  const pumpBoot = (timestamp: number) => {
+    if (!running || !game || gameReady) return;
+    try {
+      const rgba = new Uint8ClampedArray(game.frame_rgba(timestamp));
+      bootContext.putImageData(new ImageData(rgba, 176, 208), 0, 0);
+      hudOutput.dataset.screen = game.chrome_screen();
+    } catch (error) {
+      console.error(error);
+    }
+    requestAnimationFrame(pumpBoot);
+  };
+
   const pump = () => {
     if (!running || !game) return;
     try {
@@ -480,7 +522,6 @@ const base = import.meta.env.BASE_URL;
       // The recovered ending erased the player profile this frame.
       if (game.take_discard_save()) {
         discardSave();
-        setStatus("The campaign ended; the saved game was erased.");
       }
       const hud: Hud = JSON.parse(game.hud_json());
       if (hud) {
@@ -499,18 +540,17 @@ const base = import.meta.env.BASE_URL;
       // scene, so nothing is being drawn wrongly; what is owed is the
       // reload.
       if (game.pending_level_reload()) void reloadArrivedLevel();
-      // The honest audio line: context state, starts, and any track that
-      // failed to prepare. Every track decodes in-browser now, so a
-      // non-ready one is a real fault worth surfacing rather than a known
-      // gap.
+      // The honest audio line: context state, starts, and actual preparation
+      // failures. One-shot effects intentionally stay pending until first
+      // use so they do not delay the recovered menu.
       const audio = JSON.parse(game.audio_stats_json()) as {
         director: { started: Record<string, number>; vibrations: number };
         sink: { context: string; tracks: Record<string, string> };
       };
       const startedTotal = Object.values(audio.director.started).reduce((sum, count) => sum + count, 0);
-      const unready = Object.values(audio.sink.tracks).filter((state) => !state.startsWith("ready")).length;
+      const failed = Object.values(audio.sink.tracks).filter((state) => state.startsWith("failed")).length;
       const audioParts = [`ctx ${audio.sink.context}`, `starts ${startedTotal}`];
-      if (unready > 0) audioParts.push(`${unready} tracks silent (failed to prepare)`);
+      if (failed > 0) audioParts.push(`${failed} tracks silent (failed to prepare)`);
       if (audio.director.vibrations > 0) audioParts.push(`vibrations ${audio.director.vibrations}`);
       audioOutput.textContent = audioParts.join(" · ");
       const events: Array<{ kind: string } & Record<string, unknown>> = JSON.parse(game.drain_events_json());
@@ -532,30 +572,14 @@ const base = import.meta.env.BASE_URL;
   const decodeArchiveImage = (name: string): Promise<ImageBitmap> =>
     createImageBitmap(new Blob([game.asset_bytes(name)], { type: "image/png" }));
 
-  /// Fetches the unpacked content tree once and starts the WASM engine.
-  ///
-  /// The manifest is the directory listing HTTP does not give us; everything
-  /// else is a plain file under it. Nothing is unpacked here, which is the
-  /// point: the game is not shipped as an archive under another name.
-  const loadContent = async () => {
-    if (members) return;
-    setStatus("Loading the recovered game…");
-    wasm ??= await import(/* @vite-ignore */ host.dataset.wasm!);
-    await wasm.default();
-    const manifestUrl = new URL(host.dataset.manifest!, window.location.href);
-    const manifestResponse = await fetch(manifestUrl);
-    if (!manifestResponse.ok) {
-      throw new Error(
-        `the play content manifest is missing (${manifestResponse.status}); run \`pnpm data:play\``,
-      );
-    }
-    const manifest = (await manifestResponse.json()) as Manifest;
-    const root = new URL(`${manifest.content}/`, manifestUrl);
-    const fetched = new Map<string, Uint8Array>();
-    let done = 0;
+  const fetchMembers = async (
+    entries: Manifest["members"],
+    root: URL,
+    fetched = new Map<string, Uint8Array>(),
+  ) => {
     // A handful at a time: the tree is a few hundred small files, and a page
     // that opened all of them at once would stall behind its own queue.
-    const queue = [...manifest.members];
+    const queue = [...entries];
     const worker = async () => {
       for (let entry = queue.shift(); entry; entry = queue.shift()) {
         const response = await fetch(new URL(entry.path, root));
@@ -563,12 +587,10 @@ const base = import.meta.env.BASE_URL;
           throw new Error(`${entry.path} is missing (${response.status})`);
         }
         fetched.set(entry.path, new Uint8Array(await response.arrayBuffer()));
-        done += 1;
-        setStatus(`Loading the recovered game… ${done}/${manifest.members.length}`);
       }
     };
     await Promise.all(Array.from({ length: 8 }, worker));
-    members = fetched;
+    return fetched;
   };
 
   /// Decodes the level the session currently holds and starts the shared
@@ -592,7 +614,7 @@ const base = import.meta.env.BASE_URL;
     }
     const bundle = JSON.parse(game.render_bundle_json()) as {
       level: string;
-      assets: Array<{ model: string; texture: string | null; format: string; material_textures: Array<string | null> }>;
+      assets: Array<{ model: string; texture: string | null; format: string; animation?: string | null; material_textures: Array<string | null> }>;
       sprite_textures: string[];
     };
     const imageCache = new Map<string, Promise<ImageBitmap>>();
@@ -608,6 +630,7 @@ const base = import.meta.env.BASE_URL;
     const textureNames: string[] = [];
     const formats: string[] = [];
     const modelData: Uint8Array[] = [];
+    const animationData: Array<Uint8Array | null> = [];
     const textureImages: Array<ImageBitmap | null> = [];
     const materialImages: Array<Array<ImageBitmap | null>> = [];
     for (const asset of bundle.assets) {
@@ -615,6 +638,7 @@ const base = import.meta.env.BASE_URL;
       textureNames.push(asset.texture ?? "");
       formats.push(asset.format);
       modelData.push(game.asset_bytes(asset.model));
+      animationData.push(asset.animation ? game.asset_bytes(asset.animation) : null);
       textureImages.push(asset.texture ? await cachedImage(asset.texture) : null);
       materialImages.push(
         await Promise.all(asset.material_textures.map((name) => (name ? cachedImage(name) : Promise.resolve(null)))),
@@ -627,6 +651,7 @@ const base = import.meta.env.BASE_URL;
       textureNames,
       formats,
       modelData,
+      animationData,
       textureImages,
       materialImages,
       bundle.sprite_textures,
@@ -635,6 +660,7 @@ const base = import.meta.env.BASE_URL;
     rendererOutput.textContent = viewer.renderer_backend();
     canvas.dataset.renderReady = "true";
     canvas.dataset.residentLevel = game.resident_level();
+    canvas.dataset.residentScene = game.resident_scene_variant();
     if (testHooks) {
       (window as typeof window & { __stalkerPlayViewer?: unknown }).__stalkerPlayViewer = viewer;
     }
@@ -648,11 +674,8 @@ const base = import.meta.env.BASE_URL;
   const reloadArrivedLevel = async () => {
     if (reloading) return;
     reloading = true;
-    const arrived = game.pending_level_reload();
     try {
-      setStatus(`Arriving in ${arrived}…`);
       await attachViewer();
-      setStatus(`Arrived in ${arrived}.`);
     } catch (error) {
       running = false;
       setStatus(error instanceof Error ? error.message : String(error), true);
@@ -662,72 +685,94 @@ const base = import.meta.env.BASE_URL;
   };
 
   const startGame = async () => {
-    try {
-      await loadContent();
-      running = false;
-      recentEvents = [];
-      eventsOutput.textContent = "";
-      game = new wasm.ModernGame(members!);
-      syncSaveControls();
-      {
-        const [sound, vibration, locale] = loadSettings();
-        game.configure_settings(sound, vibration);
-        if (locale) {
-          try {
-            game.set_locale(locale);
-          } catch (error) {
-            console.error(error);
+    if (startup) return startup;
+    startup = (async () => {
+      try {
+        const manifestUrl = new URL(host.dataset.manifest!, window.location.href);
+        const wasmReady = (async () => {
+          const module = await import(/* @vite-ignore */ host.dataset.wasm!);
+          await module.default();
+          return module;
+        })();
+        const manifestReady = (async () => {
+          const response = await fetch(manifestUrl);
+          if (!response.ok) {
+            throw new Error(
+              `the play content manifest is missing (${response.status}); run \`pnpm data:play\``,
+            );
+          }
+          return (await response.json()) as Manifest;
+        })();
+        const [module, manifest] = await Promise.all([wasmReady, manifestReady]);
+        wasm = module;
+        const root = new URL(`${manifest.content}/`, manifestUrl);
+        const bootEntries = manifest.members.filter((entry) => entry.boot);
+        const deferredEntries = manifest.members.filter((entry) => !entry.boot);
+        const bootMembers = await fetchMembers(bootEntries, root);
+        // The menu now has everything it reads. Only after those priority
+        // requests finish do level/model/texture/audio requests occupy the
+        // browser queue; they continue while the player navigates the menu.
+        const completeMembers = fetchMembers(deferredEntries, root, new Map(bootMembers));
+
+        recentEvents = [];
+        eventsOutput.textContent = "";
+        game = new wasm.PlayBoot(bootMembers);
+        {
+          const [sound, vibration, locale] = loadSettings();
+          game.configure_settings(sound, vibration);
+          if (locale) {
+            try {
+              game.set_locale(locale);
+            } catch (error) {
+              console.error(error);
+            }
           }
         }
+        rendererOutput.textContent = "loading";
+        audioOutput.textContent = "loading in background";
+        showLocation();
+        stage.hidden = false;
+        running = true;
+        paused = false;
+        if (testHooks) {
+          (window as typeof window & { __stalkerPlayGame?: unknown }).__stalkerPlayGame = game;
+        }
+
+        requestAnimationFrame(pumpBoot);
+        members = await completeMembers;
+        if (!running) return;
+        game = wasm.ModernGame.finishBoot(members, game);
+        gameReady = true;
+        if (restoreWhenReady && game.has_save()) {
+          game.restore_save();
+          restoreWhenReady = false;
+        }
+        showLocation();
+        if (testHooks) {
+          (window as typeof window & { __stalkerPlayGame?: unknown }).__stalkerPlayGame = game;
+        }
+        await attachViewer();
+        bootCanvas.hidden = true;
+        requestAnimationFrame(pump);
+      } catch (error) {
+        if (document.fullscreenElement === playFrame) void document.exitFullscreen();
+        setStatus(error instanceof Error ? error.message : String(error), true);
       }
-      showLocation();
-      if (testHooks) {
-        (window as typeof window & { __stalkerPlayGame?: unknown }).__stalkerPlayGame = game;
-      }
-      await attachViewer();
-      stage.hidden = false;
-      running = true;
-      paused = false;
-      requestAnimationFrame(pump);
-      setStatus("Playing.");
-    } catch (error) {
-      if (document.fullscreenElement === playFrame) void document.exitFullscreen();
-      setStatus(error instanceof Error ? error.message : String(error), true);
-    }
+    })();
+    return startup;
   };
 
-  fullscreenButton.addEventListener("click", async () => {
-    if (document.fullscreenElement === playFrame) return;
-    fullscreenButton.disabled = true;
-    stage.hidden = false;
-    try {
-      await playFrame.requestFullscreen();
-    } catch {
-      setStatus("Fullscreen unavailable; playing in window.");
-    } finally {
-      fullscreenButton.disabled = false;
-    }
+  document.addEventListener("fullscreenchange", () => {
+    game?.set_fullscreen(document.fullscreenElement === playFrame);
   });
 
-  uploadButton.addEventListener("click", () => loadInput.click());
-  downloadButton.addEventListener("click", () => {
-    if (!game?.has_save()) return;
-    const link = document.createElement("a");
-    link.download = "stalker-save.json";
-    const bytes = new Uint8Array(game.save_slot_bytes());
-    link.href = URL.createObjectURL(new Blob([bytes.buffer as ArrayBuffer], { type: "application/json" }));
-    link.click();
-    URL.revokeObjectURL(link.href);
-  });
   loadInput.addEventListener("change", async (event) => {
     const file = (event.currentTarget as HTMLInputElement).files?.[0];
     if (!file) return;
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      if (!game || !viewer) await startGame();
+      if (!game) await startGame();
       game.install_save_bytes(bytes);
-      syncSaveControls();
-      setStatus("Uploaded the save. Load Game is now available.");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error), true);
     } finally {

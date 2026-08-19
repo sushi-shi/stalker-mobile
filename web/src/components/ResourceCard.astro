@@ -1,47 +1,56 @@
 ---
-import { assetUrl, displayName, formatBytes, isExhibit, kindLabel, resourceArchives, textureAtlasLabel } from "../lib/catalog";
-import type { ResourceRecord } from "../lib/types";
-import StatusBadge from "./StatusBadge.astro";
+import { assetUrl, displayName, formatBytes, isExhibit, kindLabel, resourceArchives } from "../lib/catalog";
+import type { DerivedAsset, ResourceRecord } from "../lib/types";
 
 interface Props {
   resource: ResourceRecord;
-  /**
-   * Byte-distinct payloads of the same named model shown by this one card.
-   * Defaults to the single payload. The card links to `resource`; a build lens
-   * retargets it through `data-build-targets`.
-   */
   variants?: ResourceRecord[];
+  derivative?: DerivedAsset;
+  node?: { userId: number | string; label: string; eyebrow?: string };
 }
-const { resource, variants = [resource] } = Astro.props;
+const { resource, variants = [resource], derivative, node } = Astro.props;
 const base = import.meta.env.BASE_URL;
-const preview = assetUrl(resource.preview_url, base);
-const name = displayName(resource);
+// A catalogued image remains an image exhibit: its card shows the source
+// bitmap. Synthetic nodes (such as the crossed M3G Fire1 presentation) opt
+// into their reconstructed derivative through `node`.
+const previewSource = node
+  ? derivative?.url ?? resource.preview_url ?? resource.blob_url
+  : resource.kind.startsWith("image/")
+    ? resource.blob_url
+    : derivative?.url ?? resource.preview_url;
+const preview = assetUrl(previewSource, base);
+const sourceName = displayName(resource);
+const name = node?.label ?? derivative?.label ?? sourceName;
+const derivativeKey = node ? null : derivative?.url.split("/").at(-1)?.replace(/\.[^.]+$/, "");
 // Sixteen catalogued payloads are build metadata rather than exhibits. They
 // stay listed with their identity and their bytes; only the museum link is
 // withheld, because there is no museum page to send anyone to.
-const href = isExhibit(resource) ? `${base}museum/${resource.sha256}/` : null;
+const href = isExhibit(resource)
+  ? `${base}museum/${resource.sha256}/${node ? `?node=${node.userId}` : derivativeKey ? `?node=${encodeURIComponent(derivativeKey)}` : ""}`
+  : null;
 const blob = assetUrl(resource.blob_url, base);
 const archives = [...new Set(variants.flatMap(resourceArchives))].sort();
 const occurrences = variants.reduce((total, variant) => total + variant.occurrences.length, 0);
-const atlases = [...new Set(variants.map(textureAtlasLabel).filter((label): label is string => Boolean(label)))];
-const buildTargets = Object.fromEntries(
-  variants.flatMap((variant) => resourceArchives(variant).map((archive) => [archive, variant.sha256])),
-);
-const searchable = `${name} ${resource.kind} ${variants.map((variant) => variant.sha256).join(" ")} ${variants.flatMap((variant) => variant.occurrences.map((o) => `${o.archive} ${o.path} ${o.lineage}`)).join(" ")}`.toLowerCase();
+const resourceTargets = Object.fromEntries(variants.flatMap((variant) =>
+  resourceArchives(variant).map((archive) => [archive, variant.sha256])));
+const searchable = `${node?.label ?? derivative?.label ?? ""} ${variants.map((variant) =>
+  `${name} ${variant.kind} ${variant.sha256} ${variant.occurrences.map((o) => `${o.archive} ${o.path} ${o.lineage}`).join(" ")}`)
+  .join(" ")}`.toLowerCase();
 ---
 <article
   class="resource-card"
   data-resource-card
   data-resource-sha={resource.sha256}
-  data-kind={resource.kind}
+  data-resource-node={node?.userId ?? derivativeKey}
+  data-resource-targets={JSON.stringify(resourceTargets)}
+  data-kind={node ? "model/m3g-node" : resource.kind}
   data-status={resource.render_status}
   data-builds={archives.join("\n")}
-  data-build-targets={variants.length > 1 ? JSON.stringify(buildTargets) : undefined}
   data-search={searchable}
 >
   {href ? (
     <a class="resource-preview" href={href}>
-      {preview && (resource.kind.startsWith("image/") || /\.(png|svg)$/.test(resource.preview_url ?? "")) ? (
+      {preview && (resource.kind.startsWith("image/") || derivative?.kind.startsWith("image/") || /\.(png|svg|gif|webp)$/.test(derivative?.url ?? resource.preview_url ?? "")) ? (
         <img src={preview} alt={`Preview of ${name}`} loading="lazy" />
       ) : resource.kind.startsWith("audio/") ? (
         <span class="resource-symbol" aria-hidden="true">♪</span>
@@ -55,12 +64,10 @@ const searchable = `${name} ${resource.kind} ${variants.map((variant) => variant
     <div class="resource-preview"><span class="resource-symbol" aria-hidden="true">⌁</span></div>
   )}
   <div class="resource-card-body">
-    <div class="eyebrow">{kindLabel(resource.kind)} · {formatBytes(resource.size)}</div>
+    <div class="eyebrow">{node ? node.eyebrow ?? `m3g node ${node.userId} · weapon mesh` : derivative ? `${kindLabel(resource.kind)} node · ${derivative.width ?? "?"}×${derivative.height ?? "?"}` : `${kindLabel(resource.kind)} · ${formatBytes(resource.size)}`}</div>
     <h2>{href ? <a href={href}>{name}</a> : name}</h2>
     <div class="card-meta">
-      <StatusBadge status={resource.render_status} />
       <span>{occurrences} occurrence{occurrences === 1 ? "" : "s"}</span>
-      {variants.length > 1 && <span>{variants.length} variants{atlases.length > 1 ? ` · ${atlases.join(", ")}` : ""}</span>}
       {!href && blob && <a href={blob} download={name}>payload</a>}
     </div>
   </div>

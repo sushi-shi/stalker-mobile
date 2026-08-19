@@ -8,6 +8,7 @@ order = 40
 [settings]
 sound = "гукі"
 vibration = "вібра"
+fullscreen = "поўны эк."
 language = "мова"
 
 [help]
@@ -23,6 +24,8 @@ pause = "паўза"
 [saves]
 save_game = "захаваць гульню"
 load_game = "загрузіць гульню"
+upload_save = "імпарт зах."
+download_save = "экспарт зах."
 
 [text]
 source = "translated"

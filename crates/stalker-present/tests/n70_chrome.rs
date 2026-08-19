@@ -158,6 +158,51 @@ fn real_jar_hud_chrome_draws_the_recovered_pixels() {
     }
     assert!(weapon_ink > 100, "weapon overlay ink: {weapon_ink}");
 
+    // `autumn_camp` removes the first-person weapon presentation and its
+    // weapon-specific bottom-HUD labels. Campaign inventory removal is owned
+    // by the engine policy and tested at the session boundary.
+    let mut unarmed = surface();
+    let mut unarmed_state = state.clone();
+    let mut unarmed_snapshot = snapshot.clone();
+    unarmed_snapshot
+        .gameplay
+        .as_mut()
+        .unwrap()
+        .player_weapon_disabled = true;
+    render_hud(
+        &mut unarmed,
+        &pack,
+        &ChromeFrame {
+            snapshot: &unarmed_snapshot,
+            level_map: map.as_deref(),
+            wall_now: 0,
+            letov_easter_egg: false,
+        },
+        &mut unarmed_state,
+    );
+    let mut removed_weapon_pixels = 0;
+    for y in weapon_y.max(0)..(weapon_y + weapon.height as i32).min(208) {
+        for x in weapon_x.max(0)..176 {
+            if hud.pixel(x as u32, y as u32) != unarmed.pixel(x as u32, y as u32) {
+                removed_weapon_pixels += 1;
+            }
+        }
+    }
+    assert!(
+        removed_weapon_pixels > 100,
+        "the scene policy removed the weapon sprite: {removed_weapon_pixels} changed pixels"
+    );
+    assert_eq!(
+        snapshot
+            .gameplay
+            .as_ref()
+            .unwrap()
+            .player
+            .current_weapon_slot,
+        0,
+        "presentation does not rewrite equipped slots"
+    );
+
     // A damaged frame draws the mirrored damage overlay pair on radiation.
     let mut damaged = state.clone();
     let gameplay = snapshot.gameplay.as_ref().unwrap();

@@ -137,9 +137,10 @@ pub struct VisibleChoice {
     pub target: EntityId,
     /// Whether confirming this resolved choice can leave the current node.
     ///
-    /// The recovered game keeps unavailable rows visible and selectable, but
-    /// resolves their failed condition to a self-loop. Presentation consumes
-    /// this same resolved target instead of re-evaluating campaign state.
+    /// The recovered graph resolves an unavailable row to a self-loop. Modern
+    /// presentation keeps that row visible but skips it during selection;
+    /// both layers consume this resolved fact instead of re-evaluating
+    /// campaign state.
     #[serde(default = "visible_choice_available_default")]
     pub available: bool,
 }

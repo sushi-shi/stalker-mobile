@@ -99,7 +99,8 @@ use stalker_gpu::{
     CameraView, DepthTexture, LevelSceneRenderer, RenderScope, RgbaImage, SceneFrameParams,
 };
 use stalker_render::{
-    camera_pose, load_catalog_scene, render_level, LevelFrame, SnapshotOptions, Texture,
+    camera_pose, load_catalog_level_scene, load_catalog_scene, render_level, LevelFrame,
+    SnapshotOptions, Texture,
 };
 use stalker_scene::compose::{
     assemble_level_scene, AssembledLevelScene, LevelModelAsset, LevelPartitions,
@@ -659,7 +660,9 @@ fn assemble_level(level: &Level) -> Option<AssembledLevelScene<Texture>> {
             } else if let Some(model_key) = model_key.clone() {
                 let key = (model_key.clone(), texture_key.clone().unwrap_or_default());
                 if let std::collections::hash_map::Entry::Vacant(slot) = assets.entry(key) {
-                    if let Ok(loaded) = load_catalog_scene(&database(), &model_key, level.archive) {
+                    if let Ok(loaded) =
+                        load_catalog_level_scene(&database(), &model_key, level.archive)
+                    {
                         let texture_override_image = texture_key
                             .clone()
                             .filter(|key| !key.is_empty())
@@ -681,10 +684,12 @@ fn assemble_level(level: &Level) -> Option<AssembledLevelScene<Texture>> {
                 model: LevelPlacementResource {
                     name: instance.model.clone(),
                     sha256: model_key,
+                    asset_key: None,
                 },
                 texture: LevelPlacementResource {
                     name: instance.texture.clone(),
                     sha256: texture_key,
+                    asset_key: None,
                 },
                 source_user_ids: if level.profile == LevelRuntimeProfile::M3g
                     && instance.object_type == 3
@@ -785,6 +790,7 @@ fn the_reference_renderer_and_the_shader_agree_on_a_whole_level() {
                 partitions: &assembled.partitions,
                 sky_primitives: &assembled.sky_primitives,
                 sky_visible: true,
+                force_outside_inspection_light: false,
                 build_slot: 0,
             }),
         )

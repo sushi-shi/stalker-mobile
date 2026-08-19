@@ -22,7 +22,7 @@ use stalker_scene::compose::{
     LevelPlacementManifest, LevelPlacementPlayer, LevelPlacementResource, LevelPlacementSection,
     LevelPlacementViewpoint,
 };
-use stalker_scene::{Bounds, LevelInstanceKind, LevelRuntimeProfile};
+use stalker_scene::{Bounds, LevelInstanceKind, LevelObjectType, LevelRuntimeProfile};
 
 use crate::camera::{profile_up_axis, Camera};
 
@@ -37,6 +37,11 @@ pub struct LevelRenderBundle {
     /// assembled scene has to carry the identity it was assembled under --
     /// otherwise nothing downstream can tell l0's rooms from l1's.
     pub level: LevelId,
+    /// Optional non-retail scene identity. `autumn_camp` is the semantic name
+    /// of the added `l1s4` scene, which replaces ordinary `l1s0` without
+    /// becoming a new campaign location.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene_variant: Option<String>,
     pub manifest: LevelPlacementManifest,
     pub assets: Vec<LevelRenderAsset>,
     pub sprite_textures: Vec<String>,
@@ -49,7 +54,177 @@ pub struct LevelRenderAsset {
     pub model: String,
     pub texture: Option<String>,
     pub format: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation: Option<String>,
     pub material_textures: Vec<Option<String>>,
+}
+
+pub const SONY_CHARACTER_ROOT: &str = "ported/sony-k750";
+const SONY_WEAPON_MODEL_PREFIX: &str = "ported/sony-k750/weap_";
+const SONY_BODY_ACTION: &str = "ported/sony-k750/anim_pers.mtra";
+const SONY_WEAPON_ACTION: &str = "ported/sony-k750/anim_weap.mtra";
+const SONY_BODY_TEXTURE: &str = "ported/sony-k750/t3.png";
+const SONY_WEAPON_TEXTURE: &str = "ported/sony-k750/t2.png";
+const SONY_CHARACTER_RESOURCES: [&str; 11] = [
+    "ported/sony-k750/pers_bandit.mbac",
+    "ported/sony-k750/pers_killer.mbac",
+    "ported/sony-k750/pers_stalker.mbac",
+    "ported/sony-k750/pers_soldier.mbac",
+    "ported/sony-k750/weap_AK74.mbac",
+    "ported/sony-k750/weap_groza.mbac",
+    "ported/sony-k750/weap_l85.mbac",
+    SONY_BODY_ACTION,
+    SONY_WEAPON_ACTION,
+    SONY_BODY_TEXTURE,
+    SONY_WEAPON_TEXTURE,
+];
+
+const AUTUMN_CAMP_LEVEL: &str = "levels/l1";
+const AUTUMN_CAMP_SECTION: usize = 0;
+const AUTUMN_CAMP_SKY: &str = "Sky2_00.z1";
+// The modal recovered environment of Sky2-backed maps: all eleven Sky2
+// sections use this background, while nine (l15s0..s8) also share this
+// ambient pair. The remaining l11/l13 values are scene-specific overrides.
+const AUTUMN_CAMP_AMBIENT_COLOR: u32 = 0x00ad_9cad;
+const AUTUMN_CAMP_AMBIENT_INTENSITY: f32 = 2.0;
+const AUTUMN_CAMP_BACKGROUND_COLOR: u32 = 0x0039_2e3d;
+const AUTUMN_CAMP_SEATED_POSE_MS: f32 = 2_100.0;
+pub const AUTUMN_CAMP_SCENE_ID: &str = "autumn_camp";
+pub const AUTUMN_CAMP_LOCATION_ID: &str = "l1s4";
+
+/// Applies the hidden Letov staging to the live first-camp render bundle.
+///
+/// The recovered bundle remains the source: this optional presentation pass
+/// only moves the five type-4 camp characters into a close ring around the
+/// fire, pins every one to Makhno's existing seated frame, removes weapon
+/// meshes, adds one non-interactive seated body directly below the player
+/// camera, and
+/// exchanges the room's Sky1 dome and environment for the common recovered
+/// Sky2 profile. Interactive identity comes from the live trigger table, so
+/// the transformation does not depend on incidental placement order.
+pub fn stage_autumn_camp(
+    bundle: &mut LevelRenderBundle,
+    trigger_codes: &[Vec<i16>],
+    content: &ContentDatabase,
+) -> Result<bool, LevelBundleError> {
+    if bundle.level.as_str() != AUTUMN_CAMP_LEVEL {
+        return Ok(false);
+    }
+    let initial_viewpoint_index = bundle.manifest.initial_viewpoint_index.unwrap_or(0);
+    let Some(section) = bundle
+        .manifest
+        .sections
+        .iter_mut()
+        .find(|section| section.index == AUTUMN_CAMP_SECTION)
+    else {
+        return Ok(false);
+    };
+    let Some(section_codes) = trigger_codes.get(AUTUMN_CAMP_SECTION) else {
+        return Ok(false);
+    };
+
+    section.ambient_light_color = AUTUMN_CAMP_AMBIENT_COLOR;
+    section.ambient_light_intensity = AUTUMN_CAMP_AMBIENT_INTENSITY;
+    section.background_color = AUTUMN_CAMP_BACKGROUND_COLOR;
+
+    // X/Z positions form a close ring around the recovered fire at
+    // [3.6, *, 2.7]. The northeast sector stays empty so the recovered player
+    // camera at [5, 1.6, 6] retains an unobstructed line to the flames.
+    let staged_pose = |code: i16| -> Option<([f32; 3], f32)> {
+        Some(match code {
+            5 => ([4.8, 0.3, 0.7], -30.964),
+            7 => ([5.9, 0.3, 2.5], -85.03),
+            6 => ([2.3, 0.3, 4.9], 138.814),
+            1 => ([1.3, 0.3, 2.7], 90.0),
+            4 => ([2.2, 0.3, 1.1], 41.186),
+            _ => return None,
+        })
+    };
+
+    let mut staged_characters = 0usize;
+    let mut changed_sky = false;
+    let mut player_body = None;
+    for instance in &mut section.instances {
+        if instance.model.name == "Sky1_00.z1" {
+            instance.model = placement_resource(AUTUMN_CAMP_SKY);
+            changed_sky = true;
+        }
+        if instance.object_type_kind() != LevelObjectType::Character {
+            continue;
+        }
+        let Some(code) = instance
+            .interactive_index
+            .and_then(|index| section_codes.get(index))
+            .copied()
+        else {
+            continue;
+        };
+        let Some((translation, yaw_degrees)) = staged_pose(code) else {
+            continue;
+        };
+        let Some(transform) = instance.transform.as_mut() else {
+            continue;
+        };
+        transform.translation = translation;
+        transform.orientation = glam::Quat::from_rotation_y(yaw_degrees.to_radians()).to_array();
+        for component in &mut instance.character_components {
+            component.animation_time_ms = AUTUMN_CAMP_SEATED_POSE_MS;
+        }
+        instance.character_components.retain(|component| {
+            !component
+                .source_user_ids
+                .iter()
+                .any(|user_id| (22..=24).contains(user_id))
+                && !component.model.name.starts_with(SONY_WEAPON_MODEL_PREFIX)
+        });
+        if code == 5 {
+            player_body = Some(instance.clone());
+        }
+        staged_characters += 1;
+    }
+
+    let camera = section
+        .viewpoints
+        .iter()
+        .find(|viewpoint| viewpoint.index == initial_viewpoint_index)
+        .map(|viewpoint| viewpoint.camera)
+        .ok_or_else(|| LevelBundleError("autumn_camp has no initial camera viewpoint".into()))?;
+    let mut player_body = player_body
+        .ok_or_else(|| LevelBundleError("autumn_camp has no Makhno body to clone".into()))?;
+    player_body.interactive_index = None;
+    let transform = player_body
+        .transform
+        .as_mut()
+        .ok_or_else(|| LevelBundleError("autumn_camp player body has no transform".into()))?;
+    // This is the player's body, not a sixth person ahead of them. Its root
+    // shares the camera's horizontal coordinates and sits below it. The cloned
+    // Makhno basis faces out of the camera; the half turn makes the proxy face
+    // the fire with everybody else.
+    transform.translation = [camera.position[0], 0.3, camera.position[2]];
+    transform.orientation =
+        glam::Quat::from_rotation_y((camera.yaw_degrees + 180.0).to_radians()).to_array();
+    section.instances.push(player_body);
+
+    if changed_sky
+        && !bundle
+            .assets
+            .iter()
+            .any(|asset| asset.model == AUTUMN_CAMP_SKY && asset.texture.is_none())
+    {
+        bundle
+            .assets
+            .push(render_asset(content, AUTUMN_CAMP_SKY.to_owned(), None)?);
+        bundle.assets.sort_by(|left, right| {
+            (&left.model, &left.texture).cmp(&(&right.model, &right.texture))
+        });
+    }
+    if !changed_sky || staged_characters != 5 {
+        return Err(LevelBundleError(format!(
+            "autumn_camp requires one Sky1 dome and five staged characters; sky={changed_sky}, characters={staged_characters}"
+        )));
+    }
+    bundle.scene_variant = Some(AUTUMN_CAMP_SCENE_ID.to_owned());
+    Ok(true)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +244,7 @@ fn placement_resource(name: &str) -> LevelPlacementResource {
     LevelPlacementResource {
         name: name.to_owned(),
         sha256: (!name.is_empty()).then(|| name.to_owned()),
+        asset_key: None,
     }
 }
 
@@ -81,10 +257,27 @@ fn render_asset(
         .asset(&model)
         .ok_or_else(|| LevelBundleError(format!("archive model {model} is absent")))?
         .bytes();
-    let (format, scene) = if model.ends_with(".z1") {
-        ("z1", stalker_scene::from_z1(bytes))
+    let (format, animation, scene) = if model.ends_with(".z1") {
+        ("z1", None, stalker_scene::from_z1(bytes))
     } else if model.ends_with(".m3g") {
-        ("m3g", stalker_scene::from_m3g(bytes))
+        ("m3g", None, stalker_scene::from_m3g(bytes))
+    } else if model.starts_with(SONY_CHARACTER_ROOT) && model.ends_with(".mbac") {
+        let (texture_name, action_name) = if model.contains("/pers_") {
+            (SONY_BODY_TEXTURE, SONY_BODY_ACTION)
+        } else if model.contains("/weap_") {
+            (SONY_WEAPON_TEXTURE, SONY_WEAPON_ACTION)
+        } else {
+            return Err(LevelBundleError(format!(
+                "ported Sony model {model} is neither a body nor a weapon"
+            )));
+        };
+        let action = content
+            .asset(action_name)
+            .ok_or_else(|| LevelBundleError(format!("character action {action_name} is absent")))?
+            .bytes();
+        let scene = stalker_scene::from_mascot(bytes, texture_name, [256, 256], Some(action))
+            .and_then(stalker_scene::port_mascot_character_to_m3g);
+        ("mascot-character", Some(action_name.to_owned()), scene)
     } else {
         return Err(LevelBundleError(format!(
             "archive model {model} has an unsupported format"
@@ -95,6 +288,7 @@ fn render_asset(
         model,
         texture,
         format: format.to_owned(),
+        animation,
         material_textures: scene
             .materials
             .iter()
@@ -109,6 +303,31 @@ fn render_asset(
     })
 }
 
+fn sony_character_port_available(content: &ContentDatabase) -> bool {
+    SONY_CHARACTER_RESOURCES
+        .iter()
+        .all(|name| content.asset(name).is_some())
+}
+
+fn sony_body_model(texture: &str) -> Option<&'static str> {
+    match texture {
+        "pbandit.png" => Some("ported/sony-k750/pers_bandit.mbac"),
+        "pkiller.png" => Some("ported/sony-k750/pers_killer.mbac"),
+        "pstalker.png" => Some("ported/sony-k750/pers_stalker.mbac"),
+        "psoldier.png" => Some("ported/sony-k750/pers_soldier.mbac"),
+        _ => None,
+    }
+}
+
+fn sony_weapon_model(user_id: u32) -> Option<&'static str> {
+    match user_id {
+        22 => Some("ported/sony-k750/weap_AK74.mbac"),
+        23 => Some("ported/sony-k750/weap_groza.mbac"),
+        24 => Some("ported/sony-k750/weap_l85.mbac"),
+        _ => None,
+    }
+}
+
 fn character_component(
     model: &str,
     texture: Option<&str>,
@@ -119,6 +338,7 @@ fn character_component(
 ) -> LevelCharacterComponent {
     asset_keys.insert((model.to_owned(), texture.map(ToOwned::to_owned)), ());
     LevelCharacterComponent {
+        role: None,
         model: placement_resource(model),
         texture_override: texture.map(placement_resource),
         source_user_ids,
@@ -136,28 +356,56 @@ fn special_character_components(
     texture: Option<&str>,
     accessory: i8,
     animation_code: i8,
+    use_sony_art: bool,
     asset_keys: &mut AssetKeys,
 ) -> Result<Vec<LevelCharacterComponent>, LevelBundleError> {
     let animation_code = u8::try_from(animation_code)
         .map_err(|_| LevelBundleError("negative M3G character animation code".into()))?;
-    let body_ids = CHARACTER_BODY_USER_IDS.to_vec();
-    let mut components = vec![character_component(
-        model,
-        texture,
-        body_ids.clone(),
-        body_ids,
-        f32::from(animation_code) * 100.0,
-        asset_keys,
-    )];
-    if accessory > 0 {
-        components.push(character_component(
-            model,
+    let animation_time_ms = f32::from(animation_code) * 100.0;
+    let ported_body = use_sony_art
+        .then(|| texture.and_then(sony_body_model))
+        .flatten();
+    let mut components = if let Some(body) = ported_body {
+        vec![character_component(
+            body,
             None,
-            vec![accessory as u32],
             Vec::new(),
-            f32::from(animation_code) * 100.0,
+            Vec::new(),
+            animation_time_ms,
             asset_keys,
-        ));
+        )]
+    } else {
+        let body_ids = CHARACTER_BODY_USER_IDS.to_vec();
+        vec![character_component(
+            model,
+            texture,
+            body_ids.clone(),
+            body_ids,
+            animation_time_ms,
+            asset_keys,
+        )]
+    };
+    if accessory > 0 {
+        let user_id = accessory as u32;
+        if let Some(weapon) = use_sony_art.then(|| sony_weapon_model(user_id)).flatten() {
+            components.push(character_component(
+                weapon,
+                None,
+                Vec::new(),
+                Vec::new(),
+                animation_time_ms,
+                asset_keys,
+            ));
+        } else {
+            components.push(character_component(
+                model,
+                None,
+                vec![user_id],
+                Vec::new(),
+                animation_time_ms,
+                asset_keys,
+            ));
+        }
     }
     Ok(components)
 }
@@ -171,17 +419,31 @@ pub const CHARACTER_BODY_USER_IDS: [u32; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1
 /// `CharacterNodeId.PLAYER_ATTACHMENT_MESH` in `pers.m3g`.
 pub const PLAYER_ATTACHMENT_USER_ID: u32 = 25;
 
-fn third_person_player_components(asset_keys: &mut AssetKeys) -> Vec<LevelCharacterComponent> {
+fn third_person_player_components(
+    use_sony_art: bool,
+    asset_keys: &mut AssetKeys,
+) -> Vec<LevelCharacterComponent> {
     let body_ids = CHARACTER_BODY_USER_IDS.to_vec();
     let mut components = vec![
-        character_component(
-            "pers.m3g",
-            Some("pstalker.png"),
-            body_ids.clone(),
-            body_ids,
-            0.0,
-            asset_keys,
-        ),
+        if use_sony_art {
+            character_component(
+                "ported/sony-k750/pers_stalker.mbac",
+                None,
+                Vec::new(),
+                Vec::new(),
+                0.0,
+                asset_keys,
+            )
+        } else {
+            character_component(
+                "pers.m3g",
+                Some("pstalker.png"),
+                body_ids.clone(),
+                body_ids,
+                0.0,
+                asset_keys,
+            )
+        },
         character_component(
             "pers.m3g",
             None,
@@ -376,6 +638,7 @@ pub fn weapon_slot_name(slot: i8) -> Option<&'static str> {
 fn enemy_components(
     archetype: i8,
     tier: EnemySkinTier,
+    use_sony_art: bool,
     asset_keys: &mut AssetKeys,
 ) -> Result<Vec<LevelCharacterComponent>, LevelBundleError> {
     let texture = tier
@@ -383,25 +646,48 @@ fn enemy_components(
         .ok_or_else(|| LevelBundleError("unsupported M3G enemy archetype".into()))?;
     let accessory = enemy_weapon_user_id(archetype)
         .ok_or_else(|| LevelBundleError("unsupported M3G enemy archetype".into()))?;
-    let body_ids = CHARACTER_BODY_USER_IDS.to_vec();
-    Ok(vec![
-        character_component(
-            "pers.m3g",
-            Some(texture),
-            body_ids.clone(),
-            body_ids,
-            0.0,
-            asset_keys,
-        ),
-        character_component(
-            "pers.m3g",
-            None,
-            vec![accessory],
-            Vec::new(),
-            0.0,
-            asset_keys,
-        ),
-    ])
+    if use_sony_art {
+        Ok(vec![
+            character_component(
+                sony_body_model(texture)
+                    .ok_or_else(|| LevelBundleError("unsupported Sony body skin".into()))?,
+                None,
+                Vec::new(),
+                Vec::new(),
+                0.0,
+                asset_keys,
+            ),
+            character_component(
+                sony_weapon_model(accessory)
+                    .ok_or_else(|| LevelBundleError("unsupported Sony weapon mesh".into()))?,
+                None,
+                Vec::new(),
+                Vec::new(),
+                0.0,
+                asset_keys,
+            ),
+        ])
+    } else {
+        let body_ids = CHARACTER_BODY_USER_IDS.to_vec();
+        Ok(vec![
+            character_component(
+                "pers.m3g",
+                Some(texture),
+                body_ids.clone(),
+                body_ids,
+                0.0,
+                asset_keys,
+            ),
+            character_component(
+                "pers.m3g",
+                None,
+                vec![accessory],
+                Vec::new(),
+                0.0,
+                asset_keys,
+            ),
+        ])
+    }
 }
 
 /// Renderer-neutral placement data and exact archive asset names for a level
@@ -432,6 +718,8 @@ pub fn world_render_bundle(
         .placement_graph(profile)
         .map_err(|error| LevelBundleError(error.to_string()))?;
     let mut asset_keys = AssetKeys::new();
+    let use_sony_art =
+        profile == LevelRuntimeProfile::M3g && sony_character_port_available(content);
     // Derived from this build's own payload, exactly as the museum's character
     // exhibit derives it, so a single-skin build's enemies bind the skin it
     // ships instead of an absent `pbandit.png`.
@@ -479,14 +767,17 @@ pub fn world_render_bundle(
                     let texture = recovered_texture
                         .clone()
                         .filter(|name| content.asset(name).is_some());
-                    if instance.object_type == 1 {
+                    let object_type = instance.object_type_kind();
+                    if object_type == LevelObjectType::ScaledSprite {
                         if let Some(texture) = texture.as_ref() {
                             sprite_textures.insert(texture.clone(), ());
                         }
-                    } else if let Some(model) = model.as_ref() {
-                        asset_keys.insert((model.clone(), texture.clone()), ());
+                    } else if object_type != LevelObjectType::Character {
+                        if let Some(model) = model.as_ref() {
+                            asset_keys.insert((model.clone(), texture.clone()), ());
+                        }
                     }
-                    let character_components = if instance.object_type == 4 {
+                    let character_components = if object_type == LevelObjectType::Character {
                         // The skin an interactive character *wears* is its
                         // build's, not the shared object registry's: a
                         // single-skin build compiled the registry lookup away
@@ -502,6 +793,7 @@ pub fn world_render_bundle(
                                 .filter(|name| content.asset(name).is_some()),
                             instance.render_mode,
                             instance.flags,
+                            use_sony_art,
                             &mut asset_keys,
                         )?
                     } else {
@@ -515,7 +807,7 @@ pub fn world_render_bundle(
                         flags: instance.flags,
                         model: placement_resource(model.as_deref().unwrap_or("")),
                         texture: placement_resource(texture.as_deref().unwrap_or("")),
-                        source_user_ids: if instance.object_type == 3 {
+                        source_user_ids: if object_type == LevelObjectType::M3gMesh {
                             vec![u32::try_from(instance.flags).map_err(|_| {
                                 LevelBundleError("M3G mesh object has a negative user ID".into())
                             })?]
@@ -534,7 +826,12 @@ pub fn world_render_bundle(
                 .enemies
                 .iter()
                 .map(|enemy| {
-                    let components = enemy_components(enemy.archetype, skin_tier, &mut asset_keys)?;
+                    let components = enemy_components(
+                        enemy.archetype,
+                        skin_tier,
+                        use_sony_art,
+                        &mut asset_keys,
+                    )?;
                     Ok(LevelPlacementEnemy {
                         transform: enemy.placement_transform(profile),
                         components,
@@ -567,7 +864,7 @@ pub fn world_render_bundle(
                 enemies,
                 player: third_person_player.then(|| LevelPlacementPlayer {
                     transform: stalker_scene::NodeTransform::default(),
-                    components: third_person_player_components(&mut asset_keys),
+                    components: third_person_player_components(use_sony_art, &mut asset_keys),
                 }),
                 target_marker: target_marker.clone(),
             })
@@ -579,6 +876,7 @@ pub fn world_render_bundle(
         .collect::<Result<Vec<_>, LevelBundleError>>()?;
     Ok(LevelRenderBundle {
         level: world.level_id().clone(),
+        scene_variant: None,
         manifest: LevelPlacementManifest {
             runtime_profile: profile,
             initial_section_index: level.initial_section_index,
@@ -611,9 +909,17 @@ pub fn level_inspection_sections(
                     center: [0.0; 3],
                     radius: 1.0,
                 });
+            let mut default_camera = Camera::new(bounds, up);
+            if manifest.runtime_profile == LevelRuntimeProfile::Mascot {
+                // Mascot's recovered (x, -z, y) basis puts the equivalent M3G
+                // +Z inspection side on -Y. Keep default room framing on the
+                // same physical side without changing standalone MBAC views.
+                default_camera.yaw = std::f32::consts::PI - default_camera.yaw;
+                default_camera.update_orbit_position();
+            }
             InspectionSection {
                 index: section.index,
-                default_camera: Camera::new(bounds, up).inspection_pose(),
+                default_camera: default_camera.inspection_pose(),
                 viewpoints: section
                     .viewpoints
                     .iter()

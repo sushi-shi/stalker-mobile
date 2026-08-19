@@ -30,6 +30,7 @@ use stalker_present::screens::{
 };
 use stalker_present::sprites::{composite_id, draw_composite};
 use stalker_present::surface::Surface;
+use stalker_present::text::{measure_glyphs, text_glyphs_signed};
 use stalker_present::{FAITHFUL_LOGICAL_HEIGHT, FAITHFUL_LOGICAL_WIDTH};
 
 /// One member of one recovered archive.
@@ -175,7 +176,16 @@ fn settings_pixels(pack: &ChromePack, flow: &PlayChrome) -> Vec<u8> {
     };
     let mut surface = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
     surface.begin_frame();
-    settings.render(&mut surface, pack, flow.settings, language_row, 0);
+    settings.render(
+        &mut surface,
+        pack,
+        flow.settings,
+        false,
+        language_row,
+        false,
+        false,
+        0,
+    );
     surface.rgba().to_vec()
 }
 
@@ -613,31 +623,26 @@ fn the_language_row_is_drawn_at_the_size_of_the_rows_beside_it() {
         pack.set_locale(&language.tag, &bundle_asset)
             .unwrap_or_else(|error| panic!("{}: {error}", language.tag));
         let frame = settings_on_language_row(&pack);
-        for row in 0..LANGUAGE_ROW_INDEX {
-            let band = row_text_rows(&frame, row);
-            assert!(
-                !band.is_empty(),
-                "{} row {row} drew nothing, so it cannot say what a row's \
-                 size is",
+        let band = row_text_rows(&frame, 0);
+        assert!(
+            !band.is_empty(),
+            "{} Sound row drew nothing, so it cannot say what a row's size is",
+            language.tag
+        );
+        assert!(
+            band.windows(2).all(|pair| pair[1] == pair[0] + 1),
+            "{} Sound row is not one contiguous band of text: {band:?}",
+            language.tag
+        );
+        match &recovered {
+            None => recovered = Some(band),
+            Some(expected) => assert_eq!(
+                expected, &band,
+                "{} Sound disagrees with the recovered row measured before it",
                 language.tag
-            );
-            assert!(
-                band.windows(2).all(|pair| pair[1] == pair[0] + 1),
-                "{} row {row} is not one contiguous band of text: {band:?}",
-                language.tag
-            );
-            match &recovered {
-                None => recovered = Some(band),
-                Some(expected) => assert_eq!(
-                    expected, &band,
-                    "{} row {row} disagrees with the recovered row measured \
-                     before it, so there is no single size to hold the \
-                     language row to",
-                    language.tag
-                ),
-            }
-            measured += 1;
+            ),
         }
+        measured += 1;
     }
     let recovered = recovered.expect("the recovered Sound row");
     assert!(
@@ -699,7 +704,8 @@ fn the_language_row_cycles_and_asks_the_host_to_load() {
     flow.set_locale(pack.locale_tag());
     open_settings(&mut flow, &pack);
 
-    // Walk the cursor to the language row: Sound first, with no Vibra stop.
+    // Walk the cursor to the language row: Sound and Fullscreen first, with
+    // no hidden Vibra stop.
     let row = flow
         .language_row()
         .expect("the tree offers more than one language, so the row is there");
@@ -937,6 +943,63 @@ fn runtime_authored_text_is_spellable_in_every_offered_font() {
         "no cut face was compared, so the half of this gate that matters ran \
          on nothing"
     );
+}
+
+/// Modern Settings labels must fit the recovered list rather than relying on
+/// its clip rectangle to hide their endings. Value rows also reserve the
+/// space occupied by the recovered on/off glyph at the right edge.
+#[test]
+fn runtime_authored_settings_labels_fit_the_recovered_list() {
+    let Some(mut pack) = pack() else {
+        return; // original archives are intentionally not distributed
+    };
+    let row_right = (CONTENT_X + CONTENT_WIDTH) as i32;
+    let label_x = ROW_TEXT_X as i32;
+    for language in tree().set().iter() {
+        pack.set_locale(&language.tag, &bundle_asset)
+            .unwrap_or_else(|error| panic!("{}: {error}", language.tag));
+
+        let tight_width = |font_index: usize, text: &str| {
+            let glyphs = pack
+                .encode(text)
+                .unwrap_or_else(|missing| panic!("{}: cannot draw {missing:?}", language.tag));
+            measure_glyphs(pack.font(font_index), &glyphs)
+                - i32::from(pack.font(font_index).spacing)
+        };
+        let value_width = [61, 62]
+            .into_iter()
+            .map(|slot| {
+                let glyphs = text_glyphs_signed(&pack.data.text, slot);
+                measure_glyphs(pack.font(1), &glyphs) - i32::from(pack.font(1).spacing)
+            })
+            .max()
+            .expect("on/off has two recovered spellings");
+        let value_left = row_right - value_width;
+
+        for label in [
+            language.settings.sound.as_str(),
+            language.settings.fullscreen.as_str(),
+            language.settings.language.as_str(),
+        ] {
+            let label_right = label_x + tight_width(0, label);
+            assert!(
+                label_right + 2 <= value_left,
+                "{} Settings value label {label:?} reaches x={label_right}, but the value starts at x={value_left}",
+                language.tag
+            );
+        }
+        for label in [
+            language.saves.upload_save.as_str(),
+            language.saves.download_save.as_str(),
+        ] {
+            let label_right = label_x + tight_width(0, label);
+            assert!(
+                label_right <= row_right,
+                "{} Settings action label {label:?} reaches x={label_right}, past x={row_right}",
+                language.tag
+            );
+        }
+    }
 }
 
 #[test]

@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::camp_music::{FADE_IN_SECONDS, FIRST_CAMP_LOCATION};
+use crate::death_music::{DURATION_MILLIS, FADE_IN_SECONDS};
 use crate::tracks::{gain_for_level, TrackId, MENU_MUSIC_LEVEL};
 
 /// The chrome screen the host currently shows, for the menu-music edge.
@@ -68,14 +68,32 @@ pub enum SinkOp {
     /// Start the hidden menu excerpt after an exact silent delay. The
     /// preceding [`SinkOp::StopActive`] begins that silence immediately.
     StartMenuEasterEgg { gain: f32, delay_seconds: u32 },
-    /// Start the optional first-camp background loop. It has its own channel
+    /// Start the optional first-death background loop. It has its own channel
     /// so recovered one-shot effects can interrupt one another without
-    /// permanently silencing the camp music.
-    StartCampMusic { gain: f32, fade_in_seconds: u32 },
-    /// Stop and rewind only the optional first-camp background loop.
-    StopCampMusic,
+    /// permanently silencing the death music.
+    StartDeathMusic { gain: f32, fade_in_seconds: u32 },
+    /// Stop and rewind only the optional first-death background loop.
+    StopDeathMusic,
     /// Vibrate for the given duration.
     Vibrate { millis: u32 },
+}
+
+/// A presentation event whose timing is owned by the audio director rather
+/// than by a platform sink.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioDirectorEvent {
+    /// The complete first-camp excerpt reached its final sample.
+    DeathMusicFinished,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum DeathMusicState {
+    #[default]
+    Inactive,
+    Playing {
+        started_at_millis: u64,
+    },
+    Finished,
 }
 
 /// What a platform endpoint actually did with the vibration requests the
@@ -140,8 +158,8 @@ pub struct CountingSink {
     pub vibration_millis: u64,
     pub last_started: Option<TrackId>,
     pub menu_easter_eggs: u32,
-    pub camp_music_starts: u32,
-    pub camp_music_stops: u32,
+    pub death_music_starts: u32,
+    pub death_music_stops: u32,
 }
 
 impl AudioSink for CountingSink {
@@ -153,8 +171,8 @@ impl AudioSink for CountingSink {
                 self.last_started = Some(*track);
             }
             SinkOp::StartMenuEasterEgg { .. } => self.menu_easter_eggs += 1,
-            SinkOp::StartCampMusic { .. } => self.camp_music_starts += 1,
-            SinkOp::StopCampMusic => self.camp_music_stops += 1,
+            SinkOp::StartDeathMusic { .. } => self.death_music_starts += 1,
+            SinkOp::StopDeathMusic => self.death_music_stops += 1,
             SinkOp::Vibrate { millis } => {
                 self.vibrations += 1;
                 self.vibration_millis += u64::from(*millis);
@@ -183,8 +201,8 @@ pub struct AudioStats {
     pub suppressed_vibrations: u32,
     /// The hidden main-menu code's one session-wide latch.
     pub letov_easter_egg: bool,
-    /// Whether the optional first-camp background channel is sounding.
-    pub camp_music: bool,
+    /// Whether the optional first-death background channel is sounding.
+    pub death_music: bool,
 }
 
 /// The shared playback policy state.
@@ -218,7 +236,7 @@ pub struct AudioDirector {
     suppressed_vibrations: u32,
     menu_code_position: usize,
     letov_easter_egg: bool,
-    camp_music: bool,
+    death_music: DeathMusicState,
 }
 
 impl Default for AudioDirector {
@@ -238,7 +256,7 @@ impl Default for AudioDirector {
             suppressed_vibrations: 0,
             menu_code_position: 0,
             letov_easter_egg: false,
-            camp_music: false,
+            death_music: DeathMusicState::Inactive,
         }
     }
 }
@@ -287,9 +305,9 @@ impl AudioDirector {
     /// recovered channel and the optional background channel.
     pub fn stop_all(&mut self, ops: &mut Vec<SinkOp>) {
         self.stop(ops);
-        if self.camp_music {
-            ops.push(SinkOp::StopCampMusic);
-            self.camp_music = false;
+        if matches!(self.death_music, DeathMusicState::Playing { .. }) {
+            ops.push(SinkOp::StopDeathMusic);
+            self.death_music = DeathMusicState::Inactive;
         }
     }
 
@@ -339,43 +357,62 @@ impl AudioDirector {
         }
     }
 
-    /// Observes the complete presentation context. Camp music is a derived
-    /// view of the one `letov` latch, the current screen, and the campaign's
-    /// authoritative location; no parallel activation flag is supplied by a
-    /// host or persisted in a save.
+    /// Observes the complete presentation context. Death music is a derived
+    /// view of the one `letov` latch, the current screen, and whether the
+    /// dedicated `l1s4` scene is resident; no parallel activation flag is
+    /// persisted in a save.
     pub fn observe_context(
         &mut self,
         screen: ScreenKind,
-        current_location: Option<i32>,
+        autumn_camp_visible: bool,
+        now_millis: u64,
         ops: &mut Vec<SinkOp>,
-    ) {
+    ) -> Option<AudioDirectorEvent> {
         self.observe_screen(screen, ops);
+        // `death_music` is the terminal half of the hidden campaign. Once it
+        // has finished and the recovered death screen returns to the main
+        // menu, the code has been consumed. Keeping the latch alive here made
+        // every later visit to l1 reload the same autumn camp, including a
+        // completely fresh game.
+        if screen == ScreenKind::MainMenu
+            && self.letov_easter_egg
+            && matches!(self.death_music, DeathMusicState::Finished)
+        {
+            self.letov_easter_egg = false;
+            self.menu_code_position = 0;
+            self.death_music = DeathMusicState::Inactive;
+        }
         let campaign_visible = matches!(
             screen,
             ScreenKind::Narrative | ScreenKind::Playing | ScreenKind::List
         );
-        let should_play = self.sound_enabled
-            && self.letov_easter_egg
-            && campaign_visible
-            && current_location == Some(FIRST_CAMP_LOCATION);
-        match (self.camp_music, should_play) {
-            (false, true) => {
-                ops.push(SinkOp::StartCampMusic {
+        let should_play =
+            self.sound_enabled && self.letov_easter_egg && campaign_visible && autumn_camp_visible;
+        match (self.death_music, should_play) {
+            (DeathMusicState::Inactive, true) => {
+                ops.push(SinkOp::StartDeathMusic {
                     gain: gain_for_level(MENU_MUSIC_LEVEL),
                     fade_in_seconds: FADE_IN_SECONDS,
                 });
-                self.camp_music = true;
-                *self
-                    .started
-                    .entry("camp-1-easter-egg".to_owned())
-                    .or_default() += 1;
+                self.death_music = DeathMusicState::Playing {
+                    started_at_millis: now_millis,
+                };
+                *self.started.entry("death_music".to_owned()).or_default() += 1;
             }
-            (true, false) => {
-                ops.push(SinkOp::StopCampMusic);
-                self.camp_music = false;
+            (DeathMusicState::Playing { .. }, false) => {
+                ops.push(SinkOp::StopDeathMusic);
+                self.death_music = DeathMusicState::Inactive;
+            }
+            (DeathMusicState::Playing { started_at_millis }, true)
+                if now_millis.saturating_sub(started_at_millis) >= DURATION_MILLIS =>
+            {
+                ops.push(SinkOp::StopDeathMusic);
+                self.death_music = DeathMusicState::Finished;
+                return Some(AudioDirectorEvent::DeathMusicFinished);
             }
             _ => {}
         }
+        None
     }
 
     /// Feeds text typed while the actual main menu is active into the hidden
@@ -463,7 +500,7 @@ impl AudioDirector {
             suppressed_plays: self.suppressed_plays,
             suppressed_vibrations: self.suppressed_vibrations,
             letov_easter_egg: self.letov_easter_egg,
-            camp_music: self.camp_music,
+            death_music: matches!(self.death_music, DeathMusicState::Playing { .. }),
         }
     }
 }
@@ -715,45 +752,94 @@ mod tests {
     }
 
     #[test]
-    fn letov_camp_music_derives_from_screen_location_and_sound() {
+    fn death_music_is_specific_to_the_resident_autumn_camp_scene() {
         let mut director = AudioDirector::default();
         let mut ops = Vec::new();
-        director.observe_context(ScreenKind::MainMenu, None, &mut ops);
+        director.observe_context(ScreenKind::MainMenu, false, 0, &mut ops);
         ops.clear();
         assert!(director.menu_text_input("letov", &mut ops));
         ops.clear();
 
-        director.observe_context(ScreenKind::Playing, Some(1), &mut ops);
+        director.observe_context(ScreenKind::Playing, true, 100, &mut ops);
         assert_eq!(
             ops,
             [
                 SinkOp::StopActive,
-                SinkOp::StartCampMusic {
+                SinkOp::StartDeathMusic {
                     gain: 0.6,
                     fade_in_seconds: 3,
                 },
             ]
         );
-        assert!(director.stats().camp_music);
+        assert!(director.stats().death_music);
 
         ops.clear();
-        director.observe_context(ScreenKind::List, Some(1), &mut ops);
+        director.observe_context(ScreenKind::List, true, 200, &mut ops);
         assert!(ops.is_empty(), "a camp menu must not restart the loop");
         director.play("pistol-fire", 0.8, &mut ops);
         assert_eq!(ops.len(), 2, "effects use only the recovered channel");
-        assert!(director.stats().camp_music);
+        assert!(director.stats().death_music);
 
         ops.clear();
-        director.observe_context(ScreenKind::Playing, Some(2), &mut ops);
-        assert_eq!(ops, [SinkOp::StopCampMusic]);
-        assert!(!director.stats().camp_music);
+        director.observe_context(ScreenKind::Playing, false, 300, &mut ops);
+        assert_eq!(ops, [SinkOp::StopDeathMusic]);
+        assert!(!director.stats().death_music);
 
         ops.clear();
-        director.observe_context(ScreenKind::Playing, Some(1), &mut ops);
-        assert!(matches!(ops.as_slice(), [SinkOp::StartCampMusic { .. }]));
+        director.observe_context(ScreenKind::Playing, true, 400, &mut ops);
+        assert!(matches!(ops.as_slice(), [SinkOp::StartDeathMusic { .. }]));
         ops.clear();
         director.apply_settings(false, true, &mut ops);
-        assert_eq!(ops, [SinkOp::StopActive, SinkOp::StopCampMusic]);
+        assert_eq!(ops, [SinkOp::StopActive, SinkOp::StopDeathMusic]);
+    }
+
+    #[test]
+    fn autumn_camp_music_finishes_once_at_the_asset_boundary() {
+        let mut director = AudioDirector::default();
+        let mut ops = Vec::new();
+        director.observe_context(ScreenKind::MainMenu, false, 0, &mut ops);
+        ops.clear();
+        assert!(director.menu_text_input("letov", &mut ops));
+        ops.clear();
+        assert_eq!(
+            director.observe_context(ScreenKind::Playing, true, 1_000, &mut ops),
+            None
+        );
+        ops.clear();
+        assert_eq!(
+            director.observe_context(
+                ScreenKind::Playing,
+                true,
+                1_000 + DURATION_MILLIS - 1,
+                &mut ops,
+            ),
+            None
+        );
+        assert!(ops.is_empty());
+        assert_eq!(
+            director.observe_context(ScreenKind::Playing, true, 1_000 + DURATION_MILLIS, &mut ops,),
+            Some(AudioDirectorEvent::DeathMusicFinished)
+        );
+        assert_eq!(ops, [SinkOp::StopDeathMusic]);
+        ops.clear();
+        assert_eq!(
+            director.observe_context(ScreenKind::Playing, true, 1_001 + DURATION_MILLIS, &mut ops,),
+            None
+        );
+        assert!(ops.is_empty(), "the terminal event is one-shot");
+
+        ops.clear();
+        director.observe_context(
+            ScreenKind::MainMenu,
+            true,
+            2_000 + DURATION_MILLIS,
+            &mut ops,
+        );
+        assert!(
+            !director.letov_easter_egg_active(),
+            "the completed hidden campaign must not leak into a new game"
+        );
+        assert!(!director.stats().death_music);
     }
 
     /// The recovered settings application: turning sound off stops the

@@ -64,7 +64,7 @@
 //!   operations and honest counters out.
 
 pub mod amr;
-pub mod camp_music;
+pub mod death_music;
 pub mod director;
 pub mod easter_egg;
 pub mod midi;

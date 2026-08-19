@@ -77,6 +77,7 @@ struct BuildResource {
     kind: String,
     width: Option<u32>,
     height: Option<u32>,
+    data: Vec<u8>,
     material_texture_names: Vec<String>,
 }
 
@@ -202,6 +203,7 @@ struct BuildBoundLevelNavigation {
 struct BuildBoundLevelInstance {
     kind: stalker_scene::LevelInstanceKind,
     kind_index: usize,
+    interactive_index: Option<usize>,
     object_index: u8,
     object_type: i8,
     subtype: i8,
@@ -226,6 +228,16 @@ enum CharacterComponentRole {
     Body,
     WeaponOrAccessory,
     MuzzleFlash,
+}
+
+impl From<CharacterComponentRole> for stalker_scene::compose::LevelCharacterComponentRole {
+    fn from(value: CharacterComponentRole) -> Self {
+        match value {
+            CharacterComponentRole::Body => Self::Body,
+            CharacterComponentRole::WeaponOrAccessory => Self::WeaponOrAccessory,
+            CharacterComponentRole::MuzzleFlash => Self::MuzzleFlash,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -294,10 +306,9 @@ struct AnimationTrackReference {
     blob_url: Option<String>,
     bone_count: u16,
     frame_counts: Vec<u16>,
-    /// Whether the museum poses the model with this table's bone channel. A
-    /// single-bone skeleton has no joint to deform, so its one channel would
-    /// move the whole model with its carrier's motion; those models render at
-    /// their bind pose instead.
+    /// Whether the recovered model is posed with this table's bone channels.
+    /// A one-bone weapon still uses its root channel as the authored hand
+    /// attachment transform when composed with a character.
     drives_bones: bool,
 }
 
@@ -757,11 +768,21 @@ fn derive_assets(
                 .iter()
                 .enumerate()
                 .map(|(index, image)| {
+                    let label = match index {
+                        0 => "Fort-12 first-person weapon",
+                        1 => "AK-47 first-person weapon",
+                        2 => "OC-14 Groza first-person weapon",
+                        3 => "Enfield L85S first-person weapon",
+                        4 => "Aim reticle · idle",
+                        5 => "Aim reticle · target",
+                        6 => "Aim reticle · zoom",
+                        _ => "Packed image",
+                    };
                     derivative(
                         output,
                         sha256,
                         &format!("image-{index}.png"),
-                        format!("Packed image {index}"),
+                        format!("{label} · packed image {index}"),
                         "image/png",
                         &image.to_png(),
                     )
@@ -786,7 +807,7 @@ fn derive_assets(
                 .collect()
         }
         "custom/z1" => {
-            let scene = stalker_scene::from_z1(data)?;
+            let scene = stalker_scene::from_z1_presentation(data)?;
             let mut scene_json = serde_json::to_vec_pretty(&scene)?;
             scene_json.push(b'\n');
             Ok(vec![derivative(
@@ -852,6 +873,142 @@ fn derive_assets(
         }
         _ => Ok(Vec::new()),
     }
+}
+
+const WEAPON_EXHIBIT_END_MS: i32 = 1_800;
+const WEAPON_EXHIBIT_FRAME_STEP_MS: usize = 100;
+const WEAPON_EXHIBIT_FRAME_DELAY_MS: u32 = 120;
+
+/// Animated first-person views of the four packed `g2d` weapons. Every frame
+/// is drawn by `stalker-present`'s production weapon-layer implementation;
+/// this exporter only supplies a short inspection sequence that visits fire
+/// and reload states at 100 ms simulation intervals. Museum frames remain on
+/// screen for 120 ms, making both actions slightly easier to inspect without
+/// changing the recovered in-game timing. Weapon switching is deliberately
+/// omitted: it adds no new image or animation to the museum exhibit.
+fn weapon_animation_assets(
+    output: &Path,
+    sha256: &str,
+    data: &[u8],
+    occurrences: &[OccurrenceRecord],
+    resources_by_build: &HashMap<i64, HashMap<String, BuildResource>>,
+) -> Result<Vec<DerivedAsset>> {
+    // All four first-person weapons occupy the lower half of the faithful
+    // 176x208 game surface. Keep the source-aligned horizontal extent and cut
+    // only the empty top 96 rows: cropping the bottom would remove the weapon
+    // during reload/switch frames, while retaining the full surface makes the
+    // actual animation unnecessarily tiny in the museum stage.
+    const TOP_CROP: u32 = 96;
+    let Some(occurrence) = occurrences.iter().find(|occurrence| {
+        resources_by_build
+            .get(&occurrence.build_id)
+            .is_some_and(|resources| {
+                resources.contains_key("d") && resources.contains_key("wm.png")
+            })
+    }) else {
+        return Ok(Vec::new());
+    };
+    let resources = &resources_by_build[&occurrence.build_id];
+    let data_pack = stalker_formats::data_pack::parse(&resources["d"].data)?;
+    let weapon_readout_height = stalker_present::sprites::composite_height_from_data(
+        &data_pack,
+        stalker_present::sprites::composite_id::WEAPON_READOUT,
+    );
+    let g2d = stalker_formats::g2d::parse(data)?;
+    let weapons = g2d
+        .images
+        .iter()
+        .take(4)
+        .enumerate()
+        .map(|(slot, image)| {
+            stalker_present::surface::ChromeImage::decode_png(&image.to_png())
+                .map_err(|error| format!("g2d weapon {slot}: {error}").into())
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if weapons.len() != 4 {
+        return Err(format!(
+            "{sha256} contains {} weapon images, expected 4",
+            weapons.len()
+        )
+        .into());
+    }
+    let muzzle_flash = stalker_present::surface::ChromeImage::decode_png(&resources["wm.png"].data)
+        .map_err(|error| format!("{} wm.png: {error}", occurrence.archive))?;
+    let directory = output.join("derived").join(sha256);
+    fs::create_dir_all(&directory)?;
+    let mut assets = Vec::with_capacity(4);
+    for slot in 0_i8..4 {
+        let mut encoded = Vec::new();
+        {
+            let mut encoder = image::codecs::gif::GifEncoder::new(&mut encoded);
+            encoder.set_repeat(image::codecs::gif::Repeat::Infinite)?;
+            for simulation_time_ms in
+                (0..=WEAPON_EXHIBIT_END_MS).step_by(WEAPON_EXHIBIT_FRAME_STEP_MS)
+            {
+                let mut surface = stalker_present::surface::Surface::new(
+                    stalker_present::FAITHFUL_LOGICAL_WIDTH,
+                    stalker_present::FAITHFUL_LOGICAL_HEIGHT,
+                );
+                surface.begin_frame();
+                surface.set_color(0x101210);
+                surface.fill_rect(
+                    0,
+                    0,
+                    stalker_present::FAITHFUL_LOGICAL_WIDTH as i32,
+                    stalker_present::FAITHFUL_LOGICAL_HEIGHT as i32,
+                );
+                let reload_started_at_ms =
+                    (500..=1_500).contains(&simulation_time_ms).then_some(500);
+                stalker_present::hud::render_weapon_exhibit(
+                    &mut surface,
+                    &weapons,
+                    &muzzle_flash,
+                    weapon_readout_height,
+                    stalker_present::hud::WeaponExhibitFrame {
+                        current_slot: slot,
+                        previous_slot: (slot + 3) % 4,
+                        simulation_time_ms,
+                        reload_started_at_ms,
+                        switch_started_at_ms: None,
+                        muzzle_flash_visible: simulation_time_ms <= 200,
+                    },
+                );
+                let full_frame = image::RgbaImage::from_raw(
+                    stalker_present::FAITHFUL_LOGICAL_WIDTH,
+                    stalker_present::FAITHFUL_LOGICAL_HEIGHT,
+                    surface.rgba().to_vec(),
+                )
+                .ok_or("weapon exhibit surface has inconsistent RGBA storage")?;
+                let cropped = image::imageops::crop_imm(
+                    &full_frame,
+                    0,
+                    TOP_CROP,
+                    stalker_present::FAITHFUL_LOGICAL_WIDTH,
+                    stalker_present::FAITHFUL_LOGICAL_HEIGHT - TOP_CROP,
+                )
+                .to_image();
+                let frame = image::Frame::from_parts(
+                    cropped,
+                    0,
+                    0,
+                    image::Delay::from_numer_denom_ms(WEAPON_EXHIBIT_FRAME_DELAY_MS, 1),
+                );
+                encoder.encode_frame(frame)?;
+            }
+        }
+        let name = format!("weapon-{slot}.gif");
+        fs::write(directory.join(&name), &encoded)?;
+        let weapon_name = stalker_present::weapon_slot_name(slot).unwrap_or("weapon");
+        assets.push(DerivedAsset {
+            id: format!("{sha256}:{name}"),
+            label: format!("{weapon_name} · fire and reload"),
+            kind: "image/gif".into(),
+            url: format!("generated/derived/{sha256}/{name}"),
+            width: Some(stalker_present::FAITHFUL_LOGICAL_WIDTH),
+            height: Some(stalker_present::FAITHFUL_LOGICAL_HEIGHT - TOP_CROP),
+        });
+    }
+    Ok(assets)
 }
 
 fn format_analysis(
@@ -1780,12 +1937,43 @@ struct M3gNodeLevelUsage {
 /// `(model file name, node user ID)` to its recovered placements.
 type M3gNodeUsageIndex = HashMap<(String, u32), M3gNodeUsage>;
 
-/// Normalized texture path to the recovered animation every level places that
-/// image with, as a camera-facing scaled sprite.
-type SpriteAnimationIndex = HashMap<String, stalker_scene::ScaledSprite>;
+/// The recovered in-game presentation of one texture placed as an M3G
+/// camera-facing `Sprite3D`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SpriteExhibitRecord {
+    sprite: stalker_scene::ScaledSprite,
+    render_mode: i8,
+}
 
-/// Replays every recovered level and collects the animated sprite placements,
-/// so a standalone image exhibit can show the animation the level gives it.
+/// Normalized texture path to its recovered camera-facing sprite semantics.
+type SpriteExhibitIndex = HashMap<String, SpriteExhibitRecord>;
+
+fn register_sprite_exhibit(
+    index: &mut SpriteExhibitIndex,
+    texture: &str,
+    recovered: SpriteExhibitRecord,
+) -> Result<()> {
+    let key = normalized_resource_path(texture);
+    match index.get(&key) {
+        // One image, one recovered presentation. Two different ones would
+        // mean the exhibit has to pick, and there is no recovered rule for
+        // picking.
+        Some(existing) if *existing != recovered => Err(format!(
+            "{key} has two different recovered sprite presentations: \
+             {existing:?} and {recovered:?}"
+        )
+        .into()),
+        Some(_) => Ok(()),
+        None => {
+            index.insert(key, recovered);
+            Ok(())
+        }
+    }
+}
+
+/// Collects the M3G Sprite3D definitions and verifies them against every
+/// recovered level placement, so a standalone image exhibit can show the
+/// presentation the runtime gives it even when no surviving room places it.
 ///
 /// The rate and the column count are the recovered ones: a placed type-1 M3G
 /// scenery record carries a [`stalker_scene::ScaledSprite`], and
@@ -1795,10 +1983,68 @@ type SpriteAnimationIndex = HashMap<String, stalker_scene::ScaledSprite>;
 /// `phase_offset_ms` is deliberately excluded from the identity: it is the
 /// per-instance stagger (`spriteIndex * 300`), not a property of the image, and
 /// the exhibit shows one sprite rather than a room full of them.
-fn sprite_animation_index(
+fn sprite_exhibit_index(
     connection: &Connection,
     registries_by_build: &HashMap<i64, BuildObjectRegistry>,
-) -> Result<SpriteAnimationIndex> {
+) -> Result<SpriteExhibitIndex> {
+    let mut index = SpriteExhibitIndex::new();
+
+    // ah.g constructs every type-1 M3G scenery definition as a scaled
+    // Sprite3D. Keep the reviewed effect entries available as exhibits even
+    // when a particular registry entry is unused by all surviving rooms.
+    let mut m3g_builds = connection.prepare("SELECT id FROM builds WHERE lineage='m3g'")?;
+    let m3g_build_ids = m3g_builds
+        .query_map([], |row| row.get::<_, i64>(0))?
+        .collect::<std::result::Result<HashSet<_>, _>>()?;
+    for (build_id, registry) in registries_by_build {
+        if !m3g_build_ids.contains(build_id) {
+            continue;
+        }
+        let table = stalker_formats::objects::parse(&registry.data)?;
+        for definition in table.objects {
+            let texture = normalized_resource_path(&definition.texture);
+            if stalker_scene::LevelObjectType::from_raw(definition.object_type)
+                != stalker_scene::LevelObjectType::ScaledSprite
+                || !matches!(
+                    texture.as_str(),
+                    "sfire1.png" | "sglare1.png" | "sredglare1.png"
+                )
+            {
+                continue;
+            }
+            let sprite = if texture == "sfire1.png" {
+                stalker_scene::ScaledSprite {
+                    sheet_columns: 8,
+                    frame_count: 5,
+                    frame_duration_ms: 200.0,
+                    phase_offset_ms: 0.0,
+                    camera_aligned: true,
+                }
+            } else {
+                stalker_scene::ScaledSprite::static_image()
+            };
+            register_sprite_exhibit(
+                &mut index,
+                &texture,
+                SpriteExhibitRecord {
+                    sprite,
+                    render_mode: definition.render_mode,
+                },
+            )?;
+        }
+    }
+
+    // `sredglare1.png` is the red sibling of the recovered static
+    // `sglare1.png` Sprite3D effect. No surviving registry places it, but the
+    // museum still needs a comparable standalone presentation. Reuse only the
+    // evidenced glare presentation (static crop and additive render mode),
+    // never level placement or usage claims.
+    if !index.contains_key("sredglare1.png") {
+        if let Some(glare) = index.get("sglare1.png").copied() {
+            index.insert("sredglare1.png".into(), glare);
+        }
+    }
+
     let mut statement = connection.prepare(
         "SELECT o.build_id, b.archive, b.lineage, r.sha256, r.data \
          FROM occurrences o JOIN resources r ON r.id=o.resource_id \
@@ -1817,7 +2063,6 @@ fn sprite_animation_index(
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
 
-    let mut index = SpriteAnimationIndex::new();
     let mut replayed = HashSet::new();
     for (build_id, archive, lineage, level_sha256, data) in rows {
         let Ok(runtime_profile) = level_runtime_profile(&lineage) else {
@@ -1835,38 +2080,25 @@ fn sprite_animation_index(
                 let Some(sprite) = instance.sprite else {
                     continue;
                 };
-                if sprite.animation_duration_ms().is_none() || instance.texture.is_empty() {
+                if instance.texture.is_empty() {
                     continue;
                 }
-                let key = normalized_resource_path(&instance.texture);
-                let recovered = stalker_scene::ScaledSprite {
-                    phase_offset_ms: 0.0,
-                    ..sprite
+                let recovered = SpriteExhibitRecord {
+                    sprite: stalker_scene::ScaledSprite {
+                        phase_offset_ms: 0.0,
+                        ..sprite
+                    },
+                    render_mode: instance.render_mode,
                 };
-                match index.get(&key) {
-                    // One image, one recovered animation. Two different ones
-                    // would mean the exhibit has to pick, and there is no
-                    // recovered rule for picking.
-                    Some(existing) if *existing != recovered => {
-                        return Err(format!(
-                            "{key} is placed with two different recovered sprite \
-                             animations: {existing:?} and {recovered:?}"
-                        )
-                        .into());
-                    }
-                    Some(_) => {}
-                    None => {
-                        index.insert(key, recovered);
-                    }
-                }
+                register_sprite_exhibit(&mut index, &instance.texture, recovered)?;
             }
         }
     }
     Ok(index)
 }
 
-/// The recovered animation of one image, ready for a 2D exhibit: the crop
-/// rectangles in source pixels and the rate they are visited at.
+/// Retained in the catalog schema for compatibility with earlier full exports.
+/// Museum PNGs are now always static, so current records leave this absent.
 #[derive(Debug, Serialize, PartialEq)]
 struct SpriteAnimation {
     /// Source-image crop rectangles as `[x, y, width, height]`, in the order
@@ -1874,19 +2106,6 @@ struct SpriteAnimation {
     frames: Vec<[u32; 4]>,
     frame_duration_ms: f32,
     loop_duration_ms: f32,
-}
-
-fn sprite_animation(
-    sprite: stalker_scene::ScaledSprite,
-    width: Option<u32>,
-    height: Option<u32>,
-) -> Option<SpriteAnimation> {
-    let (width, height) = (width?, height?);
-    Some(SpriteAnimation {
-        frames: sprite.frame_crops(width, height),
-        frame_duration_ms: sprite.frame_duration_ms,
-        loop_duration_ms: sprite.animation_duration_ms()?,
-    })
 }
 
 /// One recovered room: the registry that bound it, the M3G palette nodes it
@@ -2391,8 +2610,7 @@ fn mascot_animation_track(
             .then(|| format!("generated/blobs/{}", table.sha256)),
         bone_count: table.bone_count,
         frame_counts: table.frame_counts.clone(),
-        // Mirrors the single-bone rule in `stalker_scene::from_mascot`.
-        drives_bones: model_bone_count > 1,
+        drives_bones: model_bone_count > 0,
     }))
 }
 
@@ -2524,8 +2742,12 @@ fn mascot_character_model(archetype: i8) -> Result<&'static str> {
 
 fn mascot_weapon_model(archetype: i8) -> Result<Option<&'static str>> {
     match archetype {
-        0 => Ok(None),
-        1 | 4 | 7 | 10 => Ok(Some("weap_AK74.mbac")),
+        // M3G attaches its first weapon mesh to variant 0 even though that
+        // variant records the tier-0 attack row. Mascot represents the same
+        // visible companion as a separate figure, so it must retain AK74 too;
+        // treating the attack-table value as a visibility flag left variant-0
+        // enemies visibly unarmed in l0 and l12.
+        0 | 1 | 4 | 7 | 10 => Ok(Some("weap_AK74.mbac")),
         2 | 5 | 8 | 11 => Ok(Some("weap_groza.mbac")),
         3 | 6 | 9 | 12 => Ok(Some("weap_l85.mbac")),
         _ => Err(format!("unsupported Mascot enemy archetype {archetype}").into()),
@@ -2626,8 +2848,34 @@ struct SpecialCharacterDefinition<'a> {
     object_index: usize,
     model_name: &'a str,
     texture_name: &'a str,
-    accessory_or_unused: i8,
+    accessory_user_id: i8,
     animation_code: i8,
+}
+
+fn special_character_accessory_user_id(raw_user_id: i8) -> Result<Option<u32>> {
+    match raw_user_id {
+        // Unlike enemy variant 0, a special-character registry accessory of
+        // zero really is absent in the M3G composition and must remain absent
+        // in Mascot too.
+        0 => Ok(None),
+        22..=24 => Ok(Some(raw_user_id as u32)),
+        _ => Err(format!("unsupported special-character accessory {raw_user_id}").into()),
+    }
+}
+
+/// The exact `ao.a(slot, objectIndex)` switch in the recovered Mascot build.
+///
+/// This deliberately does not translate the M3G registry's accessory user ID:
+/// the two runtimes differ. In particular object 52 (the armed M3G stalker in
+/// L6) loads only `pers_stalker.mbac` on Sony Ericsson; inferring node 22 put a
+/// spurious AK through that character's hands in the museum.
+fn mascot_special_character_weapon(object_index: usize) -> Result<Option<&'static str>> {
+    match object_index {
+        49..=52 | 54 | 57..=60 => Ok(None),
+        53 | 55 => Ok(Some("weap_groza.mbac")),
+        56 => Ok(Some("weap_l85.mbac")),
+        _ => Err(format!("unsupported Mascot special-character object {object_index}").into()),
+    }
 }
 
 fn special_character_components(
@@ -2670,13 +2918,15 @@ fn special_character_components(
                 build_resources,
                 profile,
             )];
-            if definition.accessory_or_unused > 0 {
+            if let Some(accessory) =
+                special_character_accessory_user_id(definition.accessory_user_id)?
+            {
                 components.push(character_component(
                     CharacterComponentDefinition {
                         role: CharacterComponentRole::WeaponOrAccessory,
                         model_name: definition.model_name,
                         texture_override_name: None,
-                        source_user_ids: vec![definition.accessory_or_unused as u32],
+                        source_user_ids: vec![accessory],
                         texture_override_user_ids: Vec::new(),
                         animation_time_ms,
                         initially_visible: true,
@@ -2711,12 +2961,7 @@ fn special_character_components(
                 build_resources,
                 profile,
             )];
-            let companion = match definition.object_index {
-                53 | 55 => Some("weap_groza.mbac"),
-                56 => Some("weap_l85.mbac"),
-                _ => None,
-            };
-            if let Some(model) = companion {
+            if let Some(model) = mascot_special_character_weapon(definition.object_index)? {
                 components.push(character_component(
                     CharacterComponentDefinition {
                         role: CharacterComponentRole::WeaponOrAccessory,
@@ -2778,29 +3023,33 @@ fn level_object_sets(
             .enumerate()
             .map(|(index, definition)| {
                 let model_name = if runtime_profile == stalker_scene::LevelRuntimeProfile::M3g
-                    && definition.object_type == 4
+                    && stalker_scene::LevelObjectType::from_raw(definition.object_type)
+                        == stalker_scene::LevelObjectType::Character
                     && definition.model == "*"
                 {
                     "pers.m3g"
                 } else {
                     definition.model.as_str()
                 };
-                let character_components = if definition.object_type == 4 {
-                    special_character_components(
-                        runtime_profile,
-                        SpecialCharacterDefinition {
-                            object_index: index,
-                            model_name,
-                            texture_name: &definition.texture,
-                            accessory_or_unused: definition.render_mode,
-                            animation_code: definition.flags,
-                        },
-                        build_resources,
-                        profile,
-                    )?
-                } else {
-                    Vec::new()
-                };
+                let character_components =
+                    if stalker_scene::LevelObjectType::from_raw(definition.object_type)
+                        == stalker_scene::LevelObjectType::Character
+                    {
+                        special_character_components(
+                            runtime_profile,
+                            SpecialCharacterDefinition {
+                                object_index: index,
+                                model_name,
+                                texture_name: &definition.texture,
+                                accessory_user_id: definition.render_mode,
+                                animation_code: definition.flags,
+                            },
+                            build_resources,
+                            profile,
+                        )?
+                    } else {
+                        Vec::new()
+                    };
                 Ok(LevelObjectReference {
                     index,
                     object_type: definition.object_type,
@@ -2947,6 +3196,11 @@ fn level_placement_manifest(
                     Ok(BuildBoundLevelInstance {
                         kind: instance.kind,
                         kind_index: instance.kind_index,
+                        interactive_index: (instance.kind
+                            == stalker_scene::LevelInstanceKind::Interactive
+                            && instance.object_type_kind()
+                                == stalker_scene::LevelObjectType::Character)
+                            .then_some(instance.kind_index),
                         object_index: instance.object_index,
                         object_type: instance.object_type,
                         subtype: instance.subtype,
@@ -2955,7 +3209,8 @@ fn level_placement_manifest(
                         material_textures: object.material_textures.clone(),
                         source_user_ids: if set.runtime_profile
                             == stalker_scene::LevelRuntimeProfile::M3g
-                            && instance.object_type == 3
+                            && instance.object_type_kind()
+                                == stalker_scene::LevelObjectType::M3gMesh
                         {
                             vec![u32::try_from(instance.flags).map_err(|_| {
                                 format!(
@@ -3075,6 +3330,96 @@ fn level_placement_manifest(
     })
 }
 
+impl BuildBoundLevelPlacementManifest {
+    /// Produces the renderer contract without using serde as an implicit
+    /// structural conversion. Catalog-only provenance is deliberately left
+    /// behind here; every runtime field is copied explicitly so adding a new
+    /// field to either side becomes a compile-time review point.
+    fn runtime_manifest(&self) -> stalker_scene::compose::LevelPlacementManifest {
+        use stalker_scene::compose::{
+            LevelCharacterComponent, LevelPlacementEnemy, LevelPlacementInstance,
+            LevelPlacementManifest, LevelPlacementResource, LevelPlacementSection,
+            LevelPlacementViewpoint,
+        };
+
+        fn resource(value: &LevelResourceReference) -> LevelPlacementResource {
+            LevelPlacementResource {
+                name: value.name.clone(),
+                sha256: value.sha256.clone(),
+                asset_key: None,
+            }
+        }
+
+        fn component(value: &BuildBoundCharacterComponent) -> LevelCharacterComponent {
+            LevelCharacterComponent {
+                role: Some(value.role.clone().into()),
+                model: resource(&value.model),
+                texture_override: value.texture_override.as_ref().map(resource),
+                source_user_ids: value.source_user_ids.clone(),
+                texture_override_user_ids: value.texture_override_user_ids.clone(),
+                animation_time_ms: value.animation_time_ms,
+                initially_visible: value.initially_visible,
+            }
+        }
+
+        LevelPlacementManifest {
+            runtime_profile: self.runtime_profile,
+            initial_section_index: self.initial_section_index,
+            initial_viewpoint_index: self.initial_viewpoint_index,
+            sections: self
+                .sections
+                .iter()
+                .map(|section| LevelPlacementSection {
+                    index: section.index,
+                    ambient_light_color: section.ambient_light_color,
+                    ambient_light_intensity: section.ambient_light_intensity,
+                    background_color: section.background_color,
+                    viewpoints: section
+                        .viewpoints
+                        .iter()
+                        .map(|viewpoint| LevelPlacementViewpoint {
+                            index: viewpoint.index,
+                            camera: viewpoint.camera.clone(),
+                        })
+                        .collect(),
+                    instances: section
+                        .instances
+                        .iter()
+                        .map(|instance| LevelPlacementInstance {
+                            interactive_index: instance.interactive_index,
+                            object_type: instance.object_type,
+                            render_mode: instance.render_mode,
+                            flags: instance.flags,
+                            model: resource(&instance.model),
+                            texture: resource(&instance.texture),
+                            source_user_ids: instance.source_user_ids.clone(),
+                            texture_override_user_ids: instance.texture_override_user_ids.clone(),
+                            sprite: instance.sprite.clone(),
+                            animation_time_ms: instance.animation_time_ms,
+                            character_components: instance
+                                .character_components
+                                .iter()
+                                .map(component)
+                                .collect(),
+                            transform: instance.transform.clone(),
+                        })
+                        .collect(),
+                    enemies: section
+                        .enemies
+                        .iter()
+                        .map(|enemy| LevelPlacementEnemy {
+                            transform: enemy.transform.clone(),
+                            components: enemy.components.iter().map(component).collect(),
+                        })
+                        .collect(),
+                    player: None,
+                    target_marker: None,
+                })
+                .collect(),
+        }
+    }
+}
+
 /// The exhibit-card preview of a level: the *whole* level, rendered.
 ///
 /// A level exhibit opens in whole-level scope, so its card must show the same
@@ -3097,7 +3442,7 @@ fn level_snapshot_assets(
     map: &stalker_scene::LevelMap,
     sets: &[LevelObjectSet],
 ) -> Result<Vec<DerivedAsset>> {
-    use stalker_scene::compose::{LevelModelAsset, LevelPlacementManifest, LevelPlacementResource};
+    use stalker_scene::compose::{LevelModelAsset, LevelPlacementResource};
 
     // One preview per level, from the first object set, matching the set the
     // exhibit selects by default.
@@ -3107,8 +3452,7 @@ fn level_snapshot_assets(
     let Some(archive) = set.archives.first() else {
         return Ok(Vec::new());
     };
-    let manifest = level_placement_manifest(level_sha256, map, set)?;
-    let manifest: LevelPlacementManifest = serde_json::from_slice(&serde_json::to_vec(&manifest)?)?;
+    let manifest = level_placement_manifest(level_sha256, map, set)?.runtime_manifest();
 
     // Every distinct (model, texture-override) pair the level places, in the
     // same key shape `assemble_level_scene` looks assets up by.
@@ -3159,7 +3503,8 @@ fn level_snapshot_assets(
         // whose kind the CPU renderer does not load. The museum simply skips
         // such an instance, so the preview must too rather than fail the
         // whole export.
-        let Ok(loaded) = stalker_render::load_catalog_scene(database, &model_key, archive) else {
+        let Ok(loaded) = stalker_render::load_catalog_level_scene(database, &model_key, archive)
+        else {
             continue;
         };
         let texture_override_image = if texture_key.is_empty() {
@@ -3196,32 +3541,60 @@ fn level_snapshot_assets(
         sprite_textures.insert(key, texture);
     }
 
-    let assembled =
+    let mut assembled =
         stalker_scene::compose::assemble_level_scene(&manifest, &assets, &sprite_textures)?;
-    let mut scene = assembled.scene;
 
-    // Drop the sky meshes, exactly as `RenderScope::Level` does. They are
+    // Empty the sky meshes while retaining their primitive slots. They are
     // room-enclosing boxes, so in a whole-level view every room's sky would
     // wrap its neighbours and the preview would be a stack of coloured
-    // crates. Only primitives are removed -- materials keep their indices, so
-    // `texture_images` stays slot-aligned -- and the bounds are re-derived so
-    // the framing fits the geometry that is actually left.
-    scene.primitives = scene
+    // crates. Empty placeholders preserve the section primitive ranges needed
+    // by `render_level`; materials and texture images also remain slot-aligned.
+    for (primitive, is_sky) in assembled
+        .scene
         .primitives
-        .into_iter()
-        .zip(assembled.sky_primitives)
-        .filter(|(_, is_sky)| !is_sky)
-        .map(|(primitive, _)| primitive)
-        .collect();
-    if scene.primitives.is_empty() {
+        .iter_mut()
+        .zip(&assembled.sky_primitives)
+    {
+        if *is_sky {
+            primitive.vertices.clear();
+            primitive.indices.clear();
+        }
+    }
+    if assembled
+        .scene
+        .primitives
+        .iter()
+        .all(|primitive| primitive.vertices.is_empty())
+    {
         return Ok(Vec::new());
     }
-    scene.bounds = stalker_scene::primitive_bounds(&scene.primitives, scene.skeleton.as_ref())?;
+    assembled.scene.bounds = stalker_scene::primitive_bounds(
+        &assembled.scene.primitives,
+        assembled.scene.skeleton.as_ref(),
+    )?;
 
-    let snapshot = stalker_render::render(
-        &scene,
+    // This is an outside overview even if the sky-free framing camera remains
+    // inside one oversized recovered room bound. Use the same neutral light as
+    // the live whole-level viewer instead of applying every room's local lights
+    // to every primitive (the old standalone-render path).
+    let mut snapshot_options = stalker_render::SnapshotOptions::museum_preview();
+    if manifest.runtime_profile == stalker_scene::LevelRuntimeProfile::Mascot {
+        // The recovered Mascot basis maps M3G +Z to -Y. Frame equivalent maps
+        // from the same physical side while leaving standalone MBAC previews
+        // in their established presentation orientation.
+        snapshot_options.yaw_radians = std::f32::consts::PI - snapshot_options.yaw_radians;
+    }
+    let snapshot = stalker_render::render_level(
+        &assembled.scene,
         &assembled.texture_images,
-        stalker_render::SnapshotOptions::museum_preview(),
+        snapshot_options,
+        Some(stalker_render::LevelFrame {
+            partitions: &assembled.partitions,
+            sky_primitives: &assembled.sky_primitives,
+            sky_visible: false,
+            force_outside_inspection_light: true,
+            build_slot: 0,
+        }),
     )?;
     Ok(vec![derivative(
         output,
@@ -3248,7 +3621,8 @@ fn character_snapshot_assets(
     model_sha256: &str,
     sets: &[CharacterSkinSet],
 ) -> Result<Vec<DerivedAsset>> {
-    sets.iter()
+    let mut assets = sets
+        .iter()
         .map(|set| {
             let archive = set
                 .archives
@@ -3258,7 +3632,8 @@ fn character_snapshot_assets(
                 .archetypes
                 .first()
                 .ok_or_else(|| format!("character skin set {} composes nothing", set.id))?;
-            let loaded = stalker_render::load_catalog_scene(database, model_sha256, archive)?;
+            let mut loaded = stalker_render::load_catalog_scene(database, model_sha256, archive)?;
+            stalker_present::prepare_character_inspection_scene(&mut loaded.scene);
             let mut scene = loaded.scene;
             scene.primitives.retain(|primitive| {
                 primitive.source_user_id.is_some_and(|user_id| {
@@ -3310,7 +3685,49 @@ fn character_snapshot_assets(
                 &snapshot.png_bytes()?,
             )
         })
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+
+    // `pers.m3g` also serves as the container for three independently useful
+    // weapon nodes. Publish a real weapon-only shelf image for each synthetic
+    // M3G-node exhibit instead of reusing the composed character preview.
+    if let Some(archive) = sets.first().and_then(|set| set.archives.first()) {
+        let mut loaded = stalker_render::load_catalog_scene(database, model_sha256, archive)?;
+        stalker_present::prepare_character_inspection_scene(&mut loaded.scene);
+        for user_id in 22_u32..=24 {
+            let mut scene = loaded.scene.clone();
+            scene
+                .primitives
+                .retain(|primitive| primitive.source_user_id == Some(user_id));
+            scene.bounds = stalker_scene::primitive_bounds_at(
+                &scene.primitives,
+                scene.skeleton.as_ref(),
+                0.0,
+            )?;
+            let [yaw_radians, pitch_radians] =
+                stalker_scene::primitive_profile_camera_angles_at(&scene, &scene.primitives, 0.0)
+                    .unwrap_or([0.75, 0.35]);
+            let snapshot = stalker_render::render(
+                &scene,
+                &loaded.textures,
+                stalker_render::SnapshotOptions {
+                    yaw_radians,
+                    pitch_radians,
+                    ..stalker_render::SnapshotOptions::museum_preview()
+                },
+            )?;
+            let weapon_name = stalker_present::weapon_slot_name((user_id - 21) as i8)
+                .ok_or_else(|| format!("pers.m3g node {user_id} has no recovered weapon name"))?;
+            assets.push(derivative(
+                output,
+                model_sha256,
+                &format!("snapshot-weapon-{user_id}.png"),
+                format!("{weapon_name} · M3G node {user_id}"),
+                "image/png",
+                &snapshot.png_bytes()?,
+            )?);
+        }
+    }
+    Ok(assets)
 }
 
 fn catalog_blob(database: &Path, sha256: &str) -> Result<Vec<u8>> {
@@ -3323,11 +3740,21 @@ fn catalog_blob(database: &Path, sha256: &str) -> Result<Vec<u8>> {
     )?)
 }
 
+fn freeze_standalone_mascot_weapon(scene: &mut stalker_scene::Scene) -> Result<()> {
+    scene.animation_duration_ms = None;
+    if let Some(skeleton) = &mut scene.skeleton {
+        skeleton.action = None;
+    }
+    scene.bounds = stalker_scene::primitive_bounds(&scene.primitives, scene.skeleton.as_ref())?;
+    Ok(())
+}
+
 fn scene_snapshot_assets(
     database: &Path,
     output: &Path,
     model_sha256: &str,
     sets: &[TextureSet],
+    standalone_mascot_weapon: bool,
 ) -> Result<Vec<DerivedAsset>> {
     sets.iter()
         .map(|set| {
@@ -3335,12 +3762,24 @@ fn scene_snapshot_assets(
                 .archives
                 .first()
                 .ok_or_else(|| format!("texture set {} has no build provenance", set.id))?;
-            let loaded = stalker_render::load_catalog_scene(database, model_sha256, archive)?;
-            let snapshot = stalker_render::render(
-                &loaded.scene,
-                &loaded.textures,
-                stalker_render::SnapshotOptions::museum_preview(),
-            )?;
+            let mut loaded = stalker_render::load_catalog_scene(database, model_sha256, archive)?;
+            stalker_present::prepare_character_inspection_scene(&mut loaded.scene);
+            let mut scene = loaded.scene;
+            if standalone_mascot_weapon {
+                freeze_standalone_mascot_weapon(&mut scene)?;
+            }
+            let mut options = stalker_render::SnapshotOptions::museum_preview();
+            if standalone_mascot_weapon {
+                if let Some([yaw, pitch]) = stalker_scene::primitive_profile_camera_angles_at(
+                    &scene,
+                    &scene.primitives,
+                    0.0,
+                ) {
+                    options.yaw_radians = yaw;
+                    options.pitch_radians = pitch;
+                }
+            }
+            let snapshot = stalker_render::render(&scene, &loaded.textures, options)?;
             derivative(
                 output,
                 model_sha256,
@@ -3351,6 +3790,44 @@ fn scene_snapshot_assets(
             )
         })
         .collect()
+}
+
+fn crossed_sprite_snapshot_asset(
+    output: &Path,
+    sha256: &str,
+    scene: &stalker_scene::Scene,
+    texture_data: &[u8],
+) -> Result<DerivedAsset> {
+    let texture = stalker_render::Texture::decode(texture_data)?;
+    let textures = (0..scene.materials.len())
+        .map(|_| Some(texture.clone()))
+        .collect::<Vec<_>>();
+    // Keep the card preview upright and static even when the interactive
+    // crossed-sprite exhibit retains Fire1's recovered crop animation. The
+    // offset three-quarter yaw exposes the orthogonal return without the
+    // top-down "Z axis on top" presentation or an animated turntable.
+    let snapshot = stalker_render::render(
+        scene,
+        &textures,
+        stalker_render::SnapshotOptions {
+            yaw_radians: std::f32::consts::FRAC_PI_8,
+            pitch_radians: 0.35,
+            distance_in_radii: 1.7,
+            animation_time_ms: 0.0,
+            ..stalker_render::SnapshotOptions::museum_preview()
+        },
+    )?;
+    let mut asset = derivative(
+        output,
+        sha256,
+        "snapshot-set-0.png",
+        "Static preview of crossed in-game fire/glare presentation".into(),
+        "image/png",
+        &snapshot.png_bytes()?,
+    )?;
+    asset.width = Some(stalker_render::SnapshotOptions::museum_preview().width);
+    asset.height = Some(stalker_render::SnapshotOptions::museum_preview().height);
+    Ok(asset)
 }
 
 fn export(arguments: Arguments) -> Result<()> {
@@ -3441,6 +3918,7 @@ fn export(arguments: Arguments) -> Result<()> {
             kind: kind.clone(),
             width,
             height,
+            data: data.clone(),
             material_texture_names: build_material_texture_names(&kind, &path, &data)?,
         };
         resources_by_build
@@ -3524,7 +4002,7 @@ fn export(arguments: Arguments) -> Result<()> {
         }
     }
     let m3g_node_usage = m3g_node_usage_index(&connection, &registries_by_build)?;
-    let sprite_animations = sprite_animation_index(&connection, &registries_by_build)?;
+    let sprite_exhibits = sprite_exhibit_index(&connection, &registries_by_build)?;
     let mut resource_rows = resource_statement.query([])?;
     let mut resources = Vec::new();
     let mut occurrence_count = 0;
@@ -3578,6 +4056,15 @@ fn export(arguments: Arguments) -> Result<()> {
         } else {
             (None, Vec::new())
         };
+        if arguments.profile == ExportProfile::Full && kind == "custom/g2d" {
+            derivatives.extend(weapon_animation_assets(
+                &arguments.output,
+                &sha256,
+                &data,
+                &occurrences,
+                &resources_by_build,
+            )?);
+        }
         if arguments.profile == ExportProfile::Full {
             if let Some(map) = &level_map {
                 derivatives.extend(level_placement_assets(
@@ -3597,8 +4084,18 @@ fn export(arguments: Arguments) -> Result<()> {
                 )?);
             }
         }
-        let scene = match kind.as_str() {
-            "custom/z1" => Some(stalker_scene::from_z1(&data)?),
+        let sprite_exhibit = occurrences.iter().find_map(|occurrence| {
+            sprite_exhibits.get(&normalized_resource_path(&occurrence.path))
+        });
+        let standalone_mascot_weapon = kind == "model/mascot-mbac"
+            && occurrences.iter().any(|occurrence| {
+                normalized_resource_path(&occurrence.path)
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|name| name.starts_with("weap_"))
+            });
+        let mut scene = match kind.as_str() {
+            "custom/z1" => Some(stalker_scene::from_z1_presentation(&data)?),
             "model/m3g" => {
                 let file = stalker_formats::m3g::parse(&data)?;
                 let object_counts = file.object_counts();
@@ -3618,9 +4115,28 @@ fn export(arguments: Arguments) -> Result<()> {
                     .map(|loaded| loaded.scene)
                 })
                 .transpose()?,
+            "image/png" => sprite_exhibit
+                .filter(|_| {
+                    occurrences.iter().any(|occurrence| {
+                        matches!(
+                            normalized_resource_path(&occurrence.path).as_str(),
+                            "sfire1.png" | "sglare1.png" | "sredglare1.png"
+                        )
+                    })
+                })
+                .map(|exhibit| {
+                    stalker_scene::Scene::m3g_scaled_sprite_exhibit(
+                        normalized_resource_path(&occurrences[0].path),
+                        exhibit.render_mode,
+                        exhibit.sprite,
+                    )
+                })
+                .transpose()?,
             _ => None,
         };
-        if kind == "model/mascot-mbac" && arguments.profile == ExportProfile::Full {
+        if (kind == "model/mascot-mbac" || (kind == "image/png" && sprite_exhibit.is_some()))
+            && arguments.profile == ExportProfile::Full
+        {
             if let Some(scene) = &scene {
                 let mut scene_json = serde_json::to_vec_pretty(scene)?;
                 scene_json.push(b'\n');
@@ -3628,7 +4144,9 @@ fn export(arguments: Arguments) -> Result<()> {
                     &arguments.output,
                     &sha256,
                     "scene-v1.json",
-                    if scene.animation_duration_ms.is_some() {
+                    if kind == "image/png" {
+                        "Recovered crossed fire/glare presentation".into()
+                    } else if scene.animation_duration_ms.is_some() {
                         "Normalized animated Mascot SceneV1".into()
                     } else {
                         "Normalized static Mascot SceneV1".into()
@@ -3636,6 +4154,34 @@ fn export(arguments: Arguments) -> Result<()> {
                     "application/vnd.stalker.scene+json",
                     &scene_json,
                 )?);
+                // The game gives each one-bone Mascot weapon its own MTRA
+                // posture and advances it with the character. Level manifests
+                // therefore keep pointing at the animated `scene-v1.json`.
+                // Standalone weapon inspection is intentionally static, so it
+                // gets a separate derivative instead of mutating the scene
+                // shared with every Sony Ericsson level.
+                if kind == "model/mascot-mbac" && standalone_mascot_weapon {
+                    let mut inspection_scene = scene.clone();
+                    freeze_standalone_mascot_weapon(&mut inspection_scene)?;
+                    let mut inspection_json = serde_json::to_vec_pretty(&inspection_scene)?;
+                    inspection_json.push(b'\n');
+                    derivatives.push(derivative(
+                        &arguments.output,
+                        &sha256,
+                        "inspection-scene-v1.json",
+                        "Static standalone Mascot weapon inspection".into(),
+                        "application/vnd.stalker.scene+json",
+                        &inspection_json,
+                    )?);
+                }
+                if kind == "image/png" {
+                    derivatives.push(crossed_sprite_snapshot_asset(
+                        &arguments.output,
+                        &sha256,
+                        scene,
+                        &data,
+                    )?);
+                }
             }
         }
         let texture_sets = if let Some(scene) = &scene {
@@ -3644,12 +4190,9 @@ fn export(arguments: Arguments) -> Result<()> {
             Vec::new()
         };
         let sprite_atlas_sets = sprite_atlas_sets(&kind, &occurrences, &packs_by_build);
-        let sprite_animation = occurrences
-            .iter()
-            .find_map(|occurrence| {
-                sprite_animations.get(&normalized_resource_path(&occurrence.path))
-            })
-            .and_then(|sprite| sprite_animation(*sprite, width, height));
+        // Original PNG resources remain simple still images in the museum.
+        // In-game Sprite3D crop clocks stay on the level presentation path.
+        let sprite_animation: Option<SpriteAnimation> = None;
         let model_nodes = match (kind.as_str(), &scene) {
             ("model/m3g", Some(scene)) => {
                 let file_name = occurrences
@@ -3666,8 +4209,37 @@ fn export(arguments: Arguments) -> Result<()> {
             }
             None => Vec::new(),
         };
+        // `derive_assets` writes the archival M3G normalization before the
+        // resource-aware pass knows that this is `pers.m3g`. Replace only its
+        // presentation derivative after recording all raw nodes above, so the
+        // interactive exhibit gets neutral inspection lighting while node 50
+        // remains searchable as the recovered muzzle locator.
+        if let Some(scene) = &mut scene {
+            if stalker_present::prepare_character_inspection_scene(scene)
+                && arguments.profile == ExportProfile::Full
+            {
+                let mut scene_json = serde_json::to_vec_pretty(scene)?;
+                scene_json.push(b'\n');
+                let replacement = derivative(
+                    &arguments.output,
+                    &sha256,
+                    "scene-v1.json",
+                    "Normalized M3G character inspection scene".into(),
+                    "application/vnd.stalker.scene+json",
+                    &scene_json,
+                )?;
+                if let Some(asset) = derivatives
+                    .iter_mut()
+                    .find(|asset| asset.id == replacement.id)
+                {
+                    *asset = replacement;
+                } else {
+                    derivatives.push(replacement);
+                }
+            }
+        }
         let analysis = format_analysis(&kind, &data, level_map.as_ref())?;
-        let animation_track = if kind == "model/mascot-mbac" {
+        let animation_track = if kind == "model/mascot-mbac" && !standalone_mascot_weapon {
             let path = occurrences
                 .first()
                 .map(|occurrence| normalized_resource_path(&occurrence.path))
@@ -3690,6 +4262,7 @@ fn export(arguments: Arguments) -> Result<()> {
             .as_ref()
             .is_some_and(|scene| !scene.primitives.is_empty())
             && arguments.profile == ExportProfile::Full
+            && kind != "image/png"
         {
             // The composed previews lead, so the shelf card and the viewer
             // fallback show an enemy rather than the unskinned file.
@@ -3704,14 +4277,20 @@ fn export(arguments: Arguments) -> Result<()> {
                 &arguments.output,
                 &sha256,
                 &texture_sets,
+                standalone_mascot_weapon,
             )?);
         }
-        let preview_url = if kind == "image/png" {
+        let preview_url = if kind == "image/png" && sprite_exhibit.is_none() {
             blob_url.clone()
         } else {
             derivatives
                 .iter()
                 .find(|asset| asset.kind == "image/png")
+                .or_else(|| {
+                    derivatives
+                        .iter()
+                        .find(|asset| asset.kind.starts_with("image/"))
+                })
                 .or_else(|| derivatives.first())
                 .map(|asset| asset.url.clone())
         };
@@ -4019,7 +4598,12 @@ mod tests {
     #[test]
     fn character_archetype_tables_match_both_reviewed_java_factories() {
         let expected = [
-            ("pbandit.png", "pers_bandit.mbac", None, 22),
+            (
+                "pbandit.png",
+                "pers_bandit.mbac",
+                Some("weap_AK74.mbac"),
+                22,
+            ),
             (
                 "pbandit.png",
                 "pers_bandit.mbac",
@@ -4095,6 +4679,28 @@ mod tests {
             assert_eq!(mascot_character_model(archetype).unwrap(), mascot);
             assert_eq!(mascot_weapon_model(archetype).unwrap(), weapon);
         }
+        assert!((0_i8..=12).all(|archetype| mascot_weapon_model(archetype).unwrap().is_some()));
+    }
+
+    #[test]
+    fn special_character_weapons_preserve_the_mascot_object_switch() {
+        for object_index in [49, 50, 51, 52, 54, 57, 58, 59, 60] {
+            assert_eq!(mascot_special_character_weapon(object_index).unwrap(), None);
+        }
+        for (object_index, weapon) in [
+            (53, "weap_groza.mbac"),
+            (55, "weap_groza.mbac"),
+            (56, "weap_l85.mbac"),
+        ] {
+            assert_eq!(
+                mascot_special_character_weapon(object_index).unwrap(),
+                Some(weapon)
+            );
+        }
+        // The reported L6 divergence is intentional source behavior: M3G
+        // reads accessory node 22, while Mascot's object-52 case has no gun.
+        assert_eq!(special_character_accessory_user_id(22).unwrap(), Some(22));
+        assert_eq!(mascot_special_character_weapon(52).unwrap(), None);
     }
 
     #[test]
@@ -4122,6 +4728,7 @@ mod tests {
             kind: "custom/z1".to_owned(),
             width: None,
             height: None,
+            data: Vec::new(),
             material_texture_names: Vec::new(),
         };
         let resources_by_build = HashMap::from([
@@ -4248,6 +4855,7 @@ mod tests {
             kind: "image/png".to_owned(),
             width: None,
             height: None,
+            data: Vec::new(),
             material_texture_names: Vec::new(),
         };
         let model = BuildResource {
@@ -4255,6 +4863,7 @@ mod tests {
             kind: "custom/z1".to_owned(),
             width: None,
             height: None,
+            data: Vec::new(),
             material_texture_names: Vec::new(),
         };
         let mut single = HashMap::from([
@@ -4349,7 +4958,10 @@ mod tests {
         let character_skins = |set: &LevelObjectSet| {
             set.objects
                 .iter()
-                .filter(|object| object.object_type == 4)
+                .filter(|object| {
+                    stalker_scene::LevelObjectType::from_raw(object.object_type)
+                        == stalker_scene::LevelObjectType::Character
+                })
                 .filter_map(|object| {
                     object
                         .character_components
@@ -4447,6 +5059,7 @@ mod tests {
             kind: "custom/z1".to_owned(),
             width: None,
             height: None,
+            data: z1.clone(),
             material_texture_names: build_material_texture_names("custom/z1", "Room1_00.z1", &z1)
                 .unwrap(),
         };
@@ -4455,6 +5068,7 @@ mod tests {
             kind: "image/png".to_owned(),
             width: Some(64),
             height: Some(64),
+            data: Vec::new(),
             material_texture_names: Vec::new(),
         };
         let resources_by_build = HashMap::from([(

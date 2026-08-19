@@ -152,6 +152,81 @@ fn the_tree_is_loose_files_and_a_listing() {
     );
 }
 
+/// The Sony archive is a tightly scoped artwork donor: only four bodies,
+/// three matching weapon figures, their two action tables, and two lossless
+/// browser-ready atlases enter the play tree.
+#[test]
+fn the_tree_carries_only_the_sony_character_port() {
+    let Some(originals) = originals() else {
+        return;
+    };
+    let built = build_tree(&originals).expect("the tree builds");
+    let actual: Vec<&str> = built
+        .members
+        .keys()
+        .filter(|name| name.starts_with(stalker_play_export::SONY_CHARACTER_ROOT))
+        .map(String::as_str)
+        .collect();
+    let mut expected = stalker_play_export::SONY_CHARACTER_MEMBERS.to_vec();
+    expected.sort_unstable();
+    assert_eq!(actual, expected);
+    assert!(actual.iter().all(|name| {
+        !name.ends_with(".class") && !name.ends_with(".jar") && !name.ends_with(".bmp")
+    }));
+}
+
+/// Normal packaged play replaces character artwork, while retaining the M3G
+/// level profile and exact placement/component machinery.
+#[test]
+fn packaged_m3g_levels_select_the_sony_character_art() {
+    let Some(originals) = originals() else {
+        return;
+    };
+    let built = build_tree(&originals).expect("the tree builds");
+    let content = std::sync::Arc::new(
+        stalker_content::ContentDatabase::import_members(built.members).expect("the tree imports"),
+    );
+    let level = stalker_content::LevelId::new("levels/l0".to_owned()).unwrap();
+    let session = stalker_engine::InspectionSession::open_level(content, &level)
+        .expect("l0 inspection opens");
+    let bundle = stalker_present::level::level_render_bundle(
+        &session,
+        stalker_scene::LevelRuntimeProfile::M3g,
+    )
+    .expect("the l0 render bundle builds");
+
+    let character_assets: Vec<_> = bundle
+        .assets
+        .iter()
+        .filter(|asset| {
+            asset
+                .model
+                .starts_with(stalker_play_export::SONY_CHARACTER_ROOT)
+        })
+        .collect();
+    assert!(!character_assets.is_empty());
+    assert!(character_assets.iter().all(|asset| {
+        asset.format == "mascot-character"
+            && asset
+                .animation
+                .as_deref()
+                .is_some_and(|name| name.ends_with(".mtra"))
+            && asset.material_textures.iter().flatten().all(|name| {
+                name.starts_with(stalker_play_export::SONY_CHARACTER_ROOT) && name.ends_with(".png")
+            })
+    }));
+    assert!(bundle
+        .manifest
+        .sections
+        .iter()
+        .flat_map(|section| &section.enemies)
+        .flat_map(|enemy| &enemy.components)
+        .all(|component| component
+            .model
+            .name
+            .starts_with(stalker_play_export::SONY_CHARACTER_ROOT)));
+}
+
 /// The tree is game data. The 2007 Java program and the MIDlet manifest stay
 /// in the research corpus, and that is most of what the profile drops.
 #[test]
@@ -215,12 +290,13 @@ fn the_tree_leaves_the_original_program_behind() {
     }
 }
 
-/// A recovered language rides along as its build's `d` pack, byte-exact.
+/// A recovered language rides along as its build's `d` pack, with only its
+/// reviewed text corrections applied.
 ///
 /// "Recovered" is a fact in the manifest rather than a property of a tag, so
 /// this walks the tree and holds every language that claims it.
 #[test]
-fn the_tree_carries_every_recovered_language_verbatim() {
+fn the_tree_carries_every_recovered_language_with_reviewed_corrections() {
     let Some(originals) = originals() else {
         return;
     };
@@ -241,14 +317,25 @@ fn the_tree_carries_every_recovered_language_verbatim() {
             "{} digest",
             language.tag
         );
-        // The pack the source archive actually ships, unaltered.
+        // Reproduce the export policy from the source archive: packs without
+        // corrections stay byte-exact, while reviewed corrections are folded
+        // into the ordinary legacy text table.
         let source = std::fs::read(originals.join(&language.source_archive)).unwrap();
         let mut source_zip = zip::ZipArchive::new(std::io::Cursor::new(source)).unwrap();
         let mut original = Vec::new();
         std::io::Read::read_to_end(&mut source_zip.by_name("d").unwrap(), &mut original).unwrap();
+        let parsed = stalker_formats::data_pack::parse(&original).unwrap();
+        let authored_language = stalker_content::AuthoredLanguages::shipped()
+            .unwrap()
+            .set()
+            .get(&language.tag)
+            .unwrap()
+            .clone();
+        let corrected = stalker_content::apply_text_overrides(&authored_language, &parsed).unwrap();
+        let expected = stalker_formats::data_pack::write(&corrected);
         assert_eq!(
-            bytes, &original,
-            "{} must ship its build's `d` verbatim",
+            bytes, &expected,
+            "{} must ship only its reviewed `d` corrections",
             language.tag
         );
         assert!(
@@ -433,10 +520,11 @@ fn a_language_added_to_the_tree_reaches_the_player() {
     std::fs::write(
         root.join("zz").join("language.toml"),
         format!(
-            "code = \"zz\"\norder = 99\n\n[settings]\nsound = {:?}\nvibration = {:?}\nlanguage = {:?}\n\n[help]\naim = {:?}\nfire = {:?}\nmenu = {:?}\naction = {:?}\nreload = {:?}\nfirst_aid = {:?}\nreturn_through_door = {:?}\npause = {:?}\n\n[text]\nsource = \"recovered\"\narchive = \
+            "code = \"zz\"\norder = 99\n\n[settings]\nsound = {:?}\nvibration = {:?}\nfullscreen = {:?}\nlanguage = {:?}\n\n[help]\naim = {:?}\nfire = {:?}\nmenu = {:?}\naction = {:?}\nreload = {:?}\nfirst_aid = {:?}\nreturn_through_door = {:?}\npause = {:?}\n\n[saves]\nsave_game = {:?}\nload_game = {:?}\nupload_save = {:?}\ndownload_save = {:?}\n\n[text]\nsource = \"recovered\"\narchive = \
              \"{}\"\n\n[font]\narchive = \"{}\"\npage = \"{}\"\n",
             donor.settings.sound,
             donor.settings.vibration,
+            donor.settings.fullscreen,
             donor.settings.language,
             donor.help.aim,
             donor.help.fire,
@@ -446,6 +534,10 @@ fn a_language_added_to_the_tree_reaches_the_player() {
             donor.help.first_aid,
             donor.help.return_through_door,
             donor.help.pause,
+            donor.saves.save_game,
+            donor.saves.load_game,
+            donor.saves.upload_save,
+            donor.saves.download_save,
             donor.text_archive().expect("a recovered build"),
             donor.font.archive,
             donor.font.page_name,
