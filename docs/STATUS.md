@@ -4,6 +4,24 @@ Last updated: 2026-08-19
 
 ## Completed
 
+- Audited the surviving builds for the reported flashlight, SEVA, enemy-audio,
+  town, and carry-limit behavior (2026-08-19). No build has a flashlight item,
+  input, state flag, dialogue, or script: `Lamp1_00` through `Lamp3_00`,
+  `LampGlare1_00`, and the `Lights.m3g` palette are placed environmental
+  scenery, while item 123 is the unrelated Flash artifact. SEVA is the real
+  item 113 in every recovered item table and an authored pickup in l15 section
+  3 in both 3D lineages. A non-radiation hostile hit reaches the live
+  `applyDamage` path and reuses rifle-fire track 1; 12 M3G builds retain that
+  cue and the eight documented silent-tier builds omit it. No town name,
+  location constant, map slot, dialogue, or resource was found in the named
+  N70 source or any recovered lineage; all location IDs 0 through 16 are
+  accounted for, with l9 merely the unnamed pass. Finally, failed overweight
+  pickup attempts restore the carried-weight value, but the transfer screen
+  unconditionally removes the rejected item and can clear its corpse/stash
+  trigger. Raising capacity therefore permits later pickups but cannot recover
+  the already-consumed contents; the exact Java/Rust oracle preserves that
+  shipped defect.
+
 - Removed the remaining visible M3G grass-tile joints (2026-08-19). Exact
   cardinal placement had closed the geometry crack, but `GrassPlot1_00.z1`
   and `GrassPlot2_00.z1` independently quantize their intended half-repeat
