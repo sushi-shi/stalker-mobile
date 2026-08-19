@@ -604,6 +604,26 @@ pub fn enemy_weapon_user_id(archetype: i8) -> Option<u32> {
     u32::try_from(mesh).ok()
 }
 
+/// Mascot body and separately animated weapon model for one recovered enemy
+/// archetype. This is the Sony renderer's equivalent of
+/// [`enemy_body_texture_name`] plus [`enemy_weapon_user_id`].
+pub fn enemy_mascot_models(archetype: i8) -> Option<(&'static str, &'static str)> {
+    let body = match archetype {
+        0..=3 => "pers_bandit.mbac",
+        4..=6 => "pers_killer.mbac",
+        7..=9 => "pers_stalker.mbac",
+        10..=12 => "pers_soldier.mbac",
+        _ => return None,
+    };
+    let weapon = match archetype {
+        0 | 1 | 4 | 7 | 10 => "weap_AK74.mbac",
+        2 | 5 | 8 | 11 => "weap_groza.mbac",
+        3 | 6 | 9 | 12 => "weap_l85.mbac",
+        _ => return None,
+    };
+    Some((body, weapon))
+}
+
 /// `attachEnemyWeaponModel`'s second assignment: the `WeaponSlot` an enemy
 /// variant records in `enemyWeaponTypeBySlot`, which its attack logic then
 /// reads. Variant 0 is the only one that records the unarmed slot while still

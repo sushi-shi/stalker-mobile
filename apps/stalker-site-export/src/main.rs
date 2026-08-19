@@ -2295,8 +2295,10 @@ fn m3g_node_usage_index(
 /// that address an M3G container by user ID. `World.createRuntimeObject`
 /// passes `objectFlags[objectId]` straight to `World.find` for both.
 fn m3g_node_user_id(object_type: i8, flags: i8) -> Option<u32> {
-    match object_type {
-        2 | 3 => u32::try_from(flags).ok(),
+    match stalker_scene::LevelObjectType::from_raw(object_type) {
+        stalker_scene::LevelObjectType::M3gLight | stalker_scene::LevelObjectType::M3gMesh => {
+            u32::try_from(flags).ok()
+        }
         _ => None,
     }
 }
@@ -2304,15 +2306,23 @@ fn m3g_node_user_id(object_type: i8, flags: i8) -> Option<u32> {
 /// Recovered role of one `pers.m3g` node, as `CharacterNodeId` names it. The
 /// rig is one character, not four: the four factions come from swapping a
 /// `p*.png` over the same twelve body meshes.
+const CHARACTER_BODY_FIRST_USER_ID: u32 = 1;
+const CHARACTER_BODY_LAST_USER_ID: u32 = 12;
+const CHARACTER_WEAPON_FIRST_USER_ID: u32 = 22;
+const CHARACTER_WEAPON_LAST_USER_ID: u32 = 24;
+const CHARACTER_PLAYER_ATTACHMENT_USER_ID: u32 = 25;
+const CHARACTER_TARGET_ANCHOR_FIRST_USER_ID: u32 = 30;
+const CHARACTER_TARGET_ANCHOR_LAST_USER_ID: u32 = 33;
+
 fn character_node_role(user_id: u32) -> Option<&'static str> {
     match user_id {
-        1..=12 => Some("body part"),
-        22..=24 => Some("enemy weapon"),
-        25 => Some("third-person player attachment"),
+        CHARACTER_BODY_FIRST_USER_ID..=CHARACTER_BODY_LAST_USER_ID => Some("body part"),
+        CHARACTER_WEAPON_FIRST_USER_ID..=CHARACTER_WEAPON_LAST_USER_ID => Some("enemy weapon"),
+        CHARACTER_PLAYER_ATTACHMENT_USER_ID => Some("third-person player attachment"),
         30 => Some("target anchor · read for stances 0 and 4"),
         31 => Some("target anchor · read for stances 1, 2 and 3"),
         32 | 33 => Some("target anchor · duplicated, never read"),
-        50 => Some("muzzle-flash light"),
+        stalker_engine::MUZZLE_FLASH_LIGHT_USER_ID => Some("muzzle-flash light"),
         _ => None,
     }
 }
@@ -2322,7 +2332,9 @@ fn character_node_role(user_id: u32) -> Option<&'static str> {
 /// light with rendering disabled and reads them only for their world
 /// transforms.
 fn character_node_drawn(user_id: u32) -> bool {
-    !matches!(user_id, 30..=33 | 50)
+    !(CHARACTER_TARGET_ANCHOR_FIRST_USER_ID..=CHARACTER_TARGET_ANCHOR_LAST_USER_ID)
+        .contains(&user_id)
+        && user_id != stalker_engine::MUZZLE_FLASH_LIGHT_USER_ID
 }
 
 fn m3g_light_mode_name(mode: u8) -> &'static str {
@@ -2731,27 +2743,15 @@ fn m3g_character_accessory_user_id(archetype: i8) -> Result<u32> {
 }
 
 fn mascot_character_model(archetype: i8) -> Result<&'static str> {
-    match archetype {
-        0..=3 => Ok("pers_bandit.mbac"),
-        4..=6 => Ok("pers_killer.mbac"),
-        7..=9 => Ok("pers_stalker.mbac"),
-        10..=12 => Ok("pers_soldier.mbac"),
-        _ => Err(format!("unsupported Mascot enemy archetype {archetype}").into()),
-    }
+    stalker_present::enemy_mascot_models(archetype)
+        .map(|models| models.0)
+        .ok_or_else(|| format!("unsupported Mascot enemy archetype {archetype}").into())
 }
 
 fn mascot_weapon_model(archetype: i8) -> Result<Option<&'static str>> {
-    match archetype {
-        // M3G attaches its first weapon mesh to variant 0 even though that
-        // variant records the tier-0 attack row. Mascot represents the same
-        // visible companion as a separate figure, so it must retain AK74 too;
-        // treating the attack-table value as a visibility flag left variant-0
-        // enemies visibly unarmed in l0 and l12.
-        0 | 1 | 4 | 7 | 10 => Ok(Some("weap_AK74.mbac")),
-        2 | 5 | 8 | 11 => Ok(Some("weap_groza.mbac")),
-        3 | 6 | 9 | 12 => Ok(Some("weap_l85.mbac")),
-        _ => Err(format!("unsupported Mascot enemy archetype {archetype}").into()),
-    }
+    stalker_present::enemy_mascot_models(archetype)
+        .map(|models| Some(models.1))
+        .ok_or_else(|| format!("unsupported Mascot enemy archetype {archetype}").into())
 }
 
 fn enemy_archetype_resources(

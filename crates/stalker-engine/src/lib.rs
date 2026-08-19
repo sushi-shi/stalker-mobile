@@ -20,7 +20,8 @@ pub use dialogue::{
 };
 pub use enemy_pose::{
     stance_animation_window, stance_cycle_pose_time_ms, stance_death_pose_time_ms,
-    stance_death_window, DEATH_STANCE_SELECTOR, ENEMY_CORPSE_POSE_MS, ENEMY_DEATH_FALL_MILLIS,
+    stance_death_window, stance_target_anchor_index, DEATH_STANCE_SELECTOR, ENEMY_CORPSE_POSE_MS,
+    ENEMY_DEATH_FALL_MILLIS,
 };
 pub use gameplay::{
     available_map_journal, carried_weight_tenths, has_alternative_map_location,

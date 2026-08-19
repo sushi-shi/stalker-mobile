@@ -301,6 +301,9 @@ render-differential-check:
     cargo test -p stalker-render --test differential_gpu -- --nocapture
 
 # Check Rust formatting, lints, the WASM target, and the Astro application.
+rust-semantic-literals-check:
+    python3 tools/rust/validate_semantic_literals.py
+
 check:
     python3 -m unittest discover -s tools/tests
     python3 tools/corpus/validate_symbol_map.py
@@ -313,6 +316,7 @@ check:
     just port-method-audit-check
     just port-reachability-check
     just render-snapshots-check
+    just rust-semantic-literals-check
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
     cargo check -p stalker-web --target wasm32-unknown-unknown

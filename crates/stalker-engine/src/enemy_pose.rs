@@ -29,6 +29,15 @@ pub fn stance_animation_window(stance: i8) -> (i32, i32) {
     }
 }
 
+/// Which of `CharacterRig::target_anchors` the recovered stance reads.
+pub const fn stance_target_anchor_index(stance: i8) -> Option<usize> {
+    match stance {
+        0 | 4 => Some(0),
+        1..=3 => Some(1),
+        _ => None,
+    }
+}
+
 /// `animateEnemyMovement`'s pose clock for one stance: the stance window of
 /// [`stance_animation_window`] interpolated across a movement cycle.
 ///

@@ -1886,10 +1886,9 @@ impl GameplayState {
         self.enemies.dying = aimed;
         self.enemies.death_ends_at_millis[slot] = self.simulation_time_millis as i32 + 500;
         let stance = self.enemies.direction[slot];
-        let low_anchor = matches!(stance, 0 | 4);
-        if matches!(stance, 0..=4) {
+        if let Some(anchor_index) = crate::stance_target_anchor_index(stance) {
             let position = self.rig.target_anchor_world_position(
-                low_anchor,
+                anchor_index == 0,
                 map.sections[self.current_section].enemies[slot].yaw_degrees,
                 self.enemies.node_translations[slot],
                 self.enemies.pose_time_ms[slot] as f32,
