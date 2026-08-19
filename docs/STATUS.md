@@ -5,12 +5,20 @@ Last updated: 2026-08-19
 ## Completed
 
 - Audited the surviving builds for the reported flashlight, SEVA, enemy-audio,
-  town, and carry-limit behavior (2026-08-19). No build has a flashlight item,
-  input, state flag, dialogue, or script: `Lamp1_00` through `Lamp3_00`,
-  `LampGlare1_00`, and the `Lights.m3g` palette are placed environmental
-  scenery, while item 123 is the unrelated Flash artifact. SEVA is the real
+  town, and carry-limit behavior (2026-08-19). High-detail builds preserve a
+  dedicated flashlight inventory sprite for item 104 plus its 0.4 weight and
+  50 price rows; lower-detail sheets omit the sprite. No recovered build gives
+  it an activation branch, equipment slot, input, state flag, dialogue, or
+  scripted award, so it is named but remains inert. `Lamp1_00` through
+  `Lamp3_00`, `LampGlare1_00`, and the `Lights.m3g` palette are separate placed
+  environmental scenery, while item 123 is the unrelated Flash artifact.
+  Items 105-106 remain unresolved: 105 has no sprite and 106 has device-like
+  art but is rejected by the original inventory insertion path. SEVA is the real
   item 113 in every recovered item table and an authored pickup in l15 section
-  3 in both 3D lineages. A non-radiation hostile hit reaches the live
+  3 in both 3D lineages. As the one accepted availability aid, actually leaving
+  l15 records a save-backed campaign flag and adds unlimited SEVA stock only to
+  the l1s0 trader; every recovered merchant list otherwise stays exact. A
+  non-radiation hostile hit reaches the live
   `applyDamage` path and reuses rifle-fire track 1; 12 M3G builds retain that
   cue and the eight documented silent-tier builds omit it. No town name,
   location constant, map slot, dialogue, or resource was found in the named
@@ -51,7 +59,10 @@ Last updated: 2026-08-19
 - Named the active museum build lens in the exhibit footer (2026-08-19).
   The persistent Previous/Next strip now says `all builds` for the corpus or
   shows the exact archive selected by a build filter; its links and label are
-  derived together whenever history applies a new lens.
+  derived together whenever history applies a new lens. The museum also keeps
+  that lens in session storage: returning through the home-page Museum link
+  restores the last device build for this tab, while an explicit URL filter
+  still wins.
 
 - Corrected level framing after a resident renderer switch (2026-08-19).
   The combined museum scene holds every M3G and Mascot build, whose recovered
@@ -110,8 +121,12 @@ Last updated: 2026-08-19
   The full `ModernGame` adopts the exact menu cursor, open child window,
   locale, settings, save slot, hidden-code/audio state, and any narrative
   engine commands, so the handoff neither resets navigation nor loses a skip
-  entered during a slow level request. MIDI synthesis, AMR decode, and the
-  hidden WAV excerpt are lazy instead of running in the initial constructor.
+  entered during a slow level request. The exporter now synthesizes both
+  surviving menu compositions and the hidden excerpt once at build time and
+  ships compact Ogg derivatives; a game session randomly chooses the N70 or
+  Sony Ericsson/Samsung composition and WebAudio decodes it asynchronously.
+  This removes the former 1,307,251-sample MIDI synthesis and 727,650-sample
+  excerpt decode from the UI thread. AMR effects remain lazy.
   A browser regression holds `l0` unavailable, navigates the Rust menu into
   Settings, then proves that same screen survives the completed handoff.
 
@@ -271,15 +286,17 @@ Last updated: 2026-08-19
   first-person weapon and weapon readout are absent, the pistol is removed from
   carried inventory, and the engine blocks both the fallback shooting arm and
   map access while retaining Fire for dialogue, connections, and the merchant.
-  Pause-menu saving is greyed out and inert for the duration of the hidden-code
-  latch. That merchant offers every artifact type as unlimited free stock, and
+  Pause-menu saving is greyed out and inert while the autumn camp is resident.
+  That merchant offers every artifact type as unlimited free stock, and
   artifact activation now refuses a fifth equipped item without applying a
   hidden stat effect. The long
   one-shot `death_music` channel starts only
   while this exact scene is resident, ends at its decoded sample boundary,
-  and routes through the ordinary timed death/game-over flow. Returning to the
-  main menu after that terminal sequence consumes the Letov latch, so a new
-  campaign cannot inherit the autumn camp. Scene identity,
+  and routes through the ordinary timed death/game-over flow. The one-shot
+  hidden-code request is consumed as soon as the camp becomes resident, so
+  leaving through Main Menu, death, or any later session exit cannot stage it
+  again; only typing `letov` requests another autumn camp, never a menu-music
+  loop count. Scene identity,
   sound, shop policy, combat policy, and renderer-derived interaction bounds
   are not persisted as duplicate campaign flags. The four camp aliases and
   supplied monologues remain presentation-only: Рябинов owns the eight
@@ -702,8 +719,9 @@ Last updated: 2026-08-19
   coverage ledger (`campaign_coverage.toml`) accounts for all 17
   locations and the 18-dialogue branch union, with three reasoned
   uncovered dialogue arms; unreachable authored content is ledgered with
-  evidence (l9's 127-gated section 8, the l5 item-129 gate with no 129
-  source, scripted code 50 on no interactive). Packaging landed for Linux
+  evidence (l9's 127-gated section 8 and scripted code 50 on no interactive).
+  The l5 item-129 requirement remains a dead edge, but a parallel item-127
+  route reaches the same room and strands no content. Packaging landed for Linux
   (`just package-desktop` tarball, verified runnable) and the web play
   page (`just package-web-play`, safe-profile verified by
   `tools/package/verify_web_play_profile.py`); Windows remains untried
@@ -1093,17 +1111,17 @@ Last updated: 2026-08-19
   (2026-08-12). Of the 64 level interactives, exactly 30 use an `ItemId` as
   their trigger: 21 ordinary 101-126 items open the concrete one-item transfer
   screen, while nine 140/146/147 money records apply synchronously. The release
-  campaign now accounts for every occurrence. Twenty-seven are reachable from
+  campaign now accounts for every occurrence. Twenty-eight are reachable from
   retail entry and are driven through ordinary aim/FIRE. Location 9 section 8's
   Hollow and Flash are unreachable because its only forward gate requires
-  quest item 127, which location 9 cannot supply. Location 14 section 8's
-  Enfield is likewise unreachable from retail entry, but is additionally
-  exercised through production input after the campaign's already-explicit
-  diagnostic jump behind that level's dead gate. Location 14 exposed another
-  retail content defect: section 2 and its MONEY_100 are reachable normally,
-  but the arrival has no route back and the pickup does not unlock the map, so
-  the player is stranded. The campaign proves that one-way trap before a
-  labeled diagnostic entrance reset. Location 9 section 6 also proves FIRE's
+  quest item 127, which location 9 cannot supply. A later graph audit corrected
+  two false location-14 classifications: section 2's MONEY_100 continues along
+  the forward corridor, and clearing section 6's two enemies awards item 127,
+  opening the route to section 8's Enfield and section 7's map switch. The
+  campaign now drives that complete authored route without diagnostic section
+  positioning. Location 5's unavailable item-129 edge is redundant and blocks
+  no room. A corpus fixed-point test locks l9s8 as the sole graph-blocked item
+  room. Location 9 section 6 also proves FIRE's
   portal precedence: the Crystal's center aim overlaps a portal, but another
   point in its authored rectangle reaches the item normally. Two real standard-
   merchant sell-downs make capacity without diagnostic inventory mutation;
@@ -1424,13 +1442,12 @@ Last updated: 2026-08-19
   by ordinary translated scans. Section changes now use the real authored
   graph: FIRE selects forward viewpoints, digit 0 uses Java's occupied-viewpoint
   backtrack action, and ordinary frames execute the turn/path/finalize/load
-  state machine. One diagnostic section position remains and is reported as a
-  checkpoint, because location 14 contains a retail-dead gate: `loadLocation`
-  clears all quest items, its entrance's only forward edge requires item 127,
-  and the first 127 award is behind that edge. The identical `l14` blob ships
-  in all 20 M3G builds; the campaign preserves the gate rather than granting an
-  invented key. Continuous player navigation is therefore proved everywhere
-  except that explicitly isolated retail content defect.
+  state machine. A later graph audit removed the final diagnostic section
+  position: location 14's ungated corridor reaches section 6, whose two-enemy
+  clear awards item 127; that key then opens section 5's edge to the Enfield
+  and map room. The campaign now traverses the complete l14 route using only
+  ordinary input. Continuous player navigation is therefore proved across the
+  whole campaign; l9s8 remains the separate graph-blocked stash room.
 
   The composed path found a real call-order defect invisible to the direct
   combat oracle. Java calls `recordEnemyDefeat()` synchronously inside
@@ -2537,8 +2554,8 @@ Last updated: 2026-08-19
   real M3G/Mascot counterparts.
 - Moved the named `GameState` item economy into an explicit M3G/Mascot shared
   layer because both software-renderer families use different item IDs and
-  layouts. `ItemType` gives provenance-backed names to 23 of IDs 101-126 and
-  leaves three blank-text entries unresolved. Six raw armor arrays are now
+  layouts. `ItemType` gives provenance-backed names to 24 of IDs 101-126 and
+  leaves two blank-text entries unresolved. Six raw armor arrays are now
   typed bullet/radiation/anomaly defense and price records. Tests compare every
   enum/raw ID plus boundary values with original N70, English 6630, and K300
   bytecode.
