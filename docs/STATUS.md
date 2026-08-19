@@ -4,6 +4,12 @@ Last updated: 2026-08-19
 
 ## Completed
 
+- Deduplicated encoding-only PNG variants on the all-build museum shelf
+  (2026-08-19). The exporter now records a decoded RGBA identity in addition
+  to each immutable source SHA-256. Same-named, pixel-identical PNGs share one
+  card while its build targets still resolve to their distinct source bytes;
+  `sfire1.png`'s 1,618-byte and 1,645-byte encodings are the regression case.
+
 - Named the active museum build lens in the exhibit footer (2026-08-19).
   The persistent Previous/Next strip now says `all builds` for the corpus or
   shows the exact archive selected by a build filter; its links and label are

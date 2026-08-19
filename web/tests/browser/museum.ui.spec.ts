@@ -97,6 +97,20 @@ test("direct PNG resource cards use their source blobs as previews", async ({ pa
   );
 });
 
+test("all builds folds pixel-identical PNG encodings into one exhibit", async ({ page, browserErrors: _browserErrors }) => {
+  await page.goto("/museum/?build=all", { waitUntil: "networkidle" });
+  const cards = page.locator('#type-image-png [data-resource-card]', { hasText: "sfire1.png" });
+  await expect(cards).toHaveCount(1);
+  await expect(page.locator(`#type-image-png [data-resource-sha="b3c93cbef9893bbb00b9f4279f0b854ff75c4f0f6db8e3441517d070a8853cd9"]`)).toHaveCount(0);
+
+  // These source PNGs have different byte hashes and compressed sizes, but
+  // decode to the same 256x32 RGBA pixels. Both provenance targets remain on
+  // the one visual card, so selecting either phone still opens its own bytes.
+  const targets = JSON.parse((await cards.getAttribute("data-resource-targets")) || "{}");
+  expect(targets["nokia-n70.jar"]).toBe(n70Fire);
+  expect(targets["nokia-6111.jar"]).toBe("b3c93cbef9893bbb00b9f4279f0b854ff75c4f0f6db8e3441517d070a8853cd9");
+});
+
 test("each byte-distinct model is listed and a build lens picks that build's payload", async ({ page, browserErrors: _browserErrors }) => {
   await page.goto("/museum/?build=all", { waitUntil: "networkidle" });
   // Both WoodTable payloads keep their own card. They share a name but address

@@ -23,6 +23,9 @@ for (const exhibit of exhibits) {
 // maps are different: the M3G and Mascot payloads with one `lN` name are the
 // same semantic room graph expressed for two recovered renderer lineages, and
 // their exhibit already exposes those payloads as versions of one family.
+// PNGs get one narrower exception: two encodings of the same named decoded
+// pixels are one visual exhibit. Their source records and per-build targets
+// remain separate variants behind that card.
 const resourceGroups = [...resourcesByKind].map(([kind, resources]) => {
   let entries: ExhibitEntry[];
   if (kind === "custom/level") {
@@ -37,6 +40,13 @@ const resourceGroups = [...resourcesByKind].map(([kind, resources]) => {
         ? nodes.map((derivative) => ({ resource, variants: [resource], derivative }))
         : [{ resource, variants: [resource] }];
     });
+  } else if (kind === "image/png") {
+    entries = [...Map.groupBy(resources, (resource) =>
+      `${resourceVersionKey(resource)}:${resource.pixel_sha256 ?? resource.sha256}`).values()]
+      .map((variants) => ({
+        resource: variants.find((variant) => resourceArchives(variant).includes(BASELINE_BUILD)) ?? variants[0],
+        variants,
+      }));
   } else {
     entries = resources.map((resource) => ({ resource, variants: [resource] }));
   }

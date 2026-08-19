@@ -1,6 +1,7 @@
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
@@ -315,6 +316,10 @@ struct AnimationTrackReference {
 #[derive(Debug, Serialize)]
 struct ResourceRecord {
     sha256: String,
+    /// Hash of decoded RGBA pixels plus dimensions for browser-ready PNGs.
+    /// Source bytes remain independently catalogued; this identity is only
+    /// for collapsing encoding-only duplicates on the museum shelf.
+    pixel_sha256: Option<String>,
     size: u64,
     kind: String,
     extension: String,
@@ -345,6 +350,18 @@ struct ResourceRecord {
     animation_track: Option<AnimationTrackReference>,
     analysis: Option<FormatAnalysis>,
     occurrences: Vec<OccurrenceRecord>,
+}
+
+fn decoded_pixel_sha256(kind: &str, data: &[u8]) -> Result<Option<String>> {
+    if kind != "image/png" {
+        return Ok(None);
+    }
+    let image = image::load_from_memory_with_format(data, image::ImageFormat::Png)?.to_rgba8();
+    let mut hasher = Sha256::new();
+    hasher.update(image.width().to_le_bytes());
+    hasher.update(image.height().to_le_bytes());
+    hasher.update(image.as_raw());
+    Ok(Some(format!("{:x}", hasher.finalize())))
 }
 
 #[derive(Debug, Serialize)]
@@ -4296,6 +4313,7 @@ fn export(arguments: Arguments) -> Result<()> {
         };
         let resource = ResourceRecord {
             sha256: sha256.clone(),
+            pixel_sha256: decoded_pixel_sha256(&kind, &data)?,
             size,
             kind: kind.clone(),
             extension,
@@ -4437,6 +4455,7 @@ mod tests {
     fn resource(kind: &str, path: &str, sha256: &str) -> ResourceRecord {
         ResourceRecord {
             sha256: sha256.to_owned(),
+            pixel_sha256: None,
             size: 0,
             kind: kind.to_owned(),
             extension: String::new(),

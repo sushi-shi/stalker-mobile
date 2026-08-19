@@ -400,6 +400,8 @@ export type FormatAnalysis = M3gAnalysis | MascotMbacAnalysis | MascotMtraAnalys
 
 export interface ResourceRecord {
   sha256: string;
+  /** Decoded RGBA identity for PNG shelf deduplication; source identity stays `sha256`. */
+  pixel_sha256: string | null;
   size: number;
   kind: string;
   extension: string;
