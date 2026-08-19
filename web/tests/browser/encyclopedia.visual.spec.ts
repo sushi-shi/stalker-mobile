@@ -3,9 +3,9 @@ import { test, expect } from "./helpers";
 /**
  * The CPU reference renderer's own pixels, shown in a real browser.
  *
- * `/archive/resources/` was removed; the museum page now carries the native
- * reference snapshot beside the interactive WASM viewer, so this is where the
- * exported PNG can still be checked against a golden.
+ * `/archive/resources/` and the persistent fallback beside the live viewer
+ * were removed. The exported native snapshots remain museum payloads, so open
+ * those PNGs directly and keep their renderer pixels under the same goldens.
  */
 const snapshots = {
   lamp: "d81060af7522cfcfa60a9091e0337d8b1c8493b1b75383f7b39806c905f55feb",
@@ -14,9 +14,9 @@ const snapshots = {
 } as const;
 
 for (const [name, sha256] of Object.entries(snapshots)) {
-  test(`${name} encyclopedia snapshot preserves native renderer pixels`, async ({ page, browserErrors: _browserErrors }) => {
-    await page.goto(`/museum/${sha256}/?test=1`, { waitUntil: "networkidle" });
-    const image = page.locator(".native-reference .derivative-grid img").first();
+  test(`${name} museum snapshot preserves native renderer pixels`, async ({ page, browserErrors: _browserErrors }) => {
+    await page.goto(`/generated/derived/${sha256}/snapshot-set-0.png`, { waitUntil: "networkidle" });
+    const image = page.locator("img");
     await expect(image).toBeVisible();
     await expect(image).toHaveScreenshot(`encyclopedia-${name}.png`);
   });
