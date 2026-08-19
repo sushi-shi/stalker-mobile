@@ -3758,17 +3758,17 @@ the teleporting route skipped. It now uses the already-earned anti-radiation
 complex through the pause menu and `EquipmentScreen`; no health, protection or
 inventory field is assigned by the diagnostic.
 
-One position remains, because the retail program itself has an unsatisfiable
-location-14 gate. `World.resetLocationRuntimeState` clears every quest-item
-slot at the start of `loadLocation`; section 1's only forward edge requires item
-127; and the first local 127 award is in section 6 behind that edge. Original
-bytecode, canonical Java and Rust agree on the clear and the `questItemIds`
-check, and the identical `l14` blob occurs in all 20 M3G archives. The campaign
-records `retail l14 dead gate -> diagnostic section 7 position` before crossing
-that boundary; it does not grant a key or describe the result as a continuous
-retail route.
+The later stash-reachability audit removed the final diagnostic position. The
+old route planner searched for section 7 before walking the available corridor,
+so it never modeled section 6's two-enemy clear reward: quest item 127. In the
+authored route, sections 0 through 6 are connected without that key; clearing
+section 6 then opens section 5's gated edge to sections 8 and 7. The campaign
+now takes the MONEY_100, earns 127, unlocks the map and takes the Enfield using
+only FIRE/digit-0 transitions. The earlier “section-2 trap” was likewise a
+mistake: the arrival room is intentionally one-way, but the path continues
+forward to the map switch.
 
-With that explicit exception, the release build completes all 81 checkpoints
+With no diagnostic exception, the release build completes all 81 checkpoints
 from Qplaze splash through Ghost/MainMenu using one continuous seeded RNG.
 
 ## Camera constants are bound at each use (2026-08-12)
@@ -4354,22 +4354,20 @@ way the earlier shorthand “direct grants” obscured: 21 ordinary items in
 The production campaign now names every occurrence rather than sampling one
 code from each branch.
 
-Twenty-seven records are reachable from their retail location entry and are
+Twenty-eight records are reachable from their retail location entry and are
 driven through ordinary aim, FIRE and, where applicable, the linked transfer
-carousel. Three reveal shipped level-graph defects:
+carousel. One room reveals a shipped level-graph defect:
 
 - location 9 section 8 contains Hollow and Flash records, but the only route
   requires quest item 127 and no location-9 reward, interaction or Cap dialogue
   supplies it;
-- location 14 section 8's Enfield is likewise unreachable from the retail
-  entrance. The campaign also drives it after the existing, explicitly labeled
-  diagnostic jump behind location 14's dead gate, so the item/recursive-magazine
-  behavior is observed without pretending the route is player-accessible; and
-- location 14 section 2 is reachable normally and its MONEY_100 works, but the
-  destination viewpoint has no authored return route and the pickup does not
-  unlock the map. The player is stranded. The campaign proves this one-way trap
-  before an explicit diagnostic entrance reset lets the larger ending audit
-  continue.
+Location 14 was initially misclassified here. Section 2 does not return to the
+one-way arrival room, but it continues forward. Clearing section 6's two enemies
+then awards quest item 127, which opens section 5's gated route to the Enfield
+and map switch. The production campaign now follows that route with no
+diagnostic positioning. Location 5's item-129 gate remains an unavailable edge,
+but is redundant: item 127 opens the alternate connection to the same room, so
+it strands no stash.
 
 FIRE precedence mattered in real content. Location 9 section 6's Crystal sits
 where the center of its interactive aim rectangle also selects a usable portal;

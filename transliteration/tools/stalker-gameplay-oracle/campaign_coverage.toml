@@ -378,7 +378,7 @@ description = "l9's section 8 (Hollow and Flash pickups) sits behind an item-127
 
 [[unreachable]]
 id = "l5-129-gate"
-description = "l5 section 3's viewpoint 1 gate requires quest item 129, which no reward table, scripted code, or dialogue in the corpus ever grants"
+description = "l5 section 3's viewpoint 1 gate requires quest item 129, which no reward table, scripted code, or dialogue grants; it is a redundant dead edge because section 2 remains reachable through l5s1 after l5s3 awards item 127"
 
 [[unreachable]]
 id = "scripted-code-50"

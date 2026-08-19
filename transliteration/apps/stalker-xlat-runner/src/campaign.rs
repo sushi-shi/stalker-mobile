@@ -4,11 +4,10 @@
 //! phases, rewards, map availability, inventory changes and ending state are
 //! never assigned here. They arise from ordinary key delivery through the
 //! translated runtime. The explicit affordances are one reproducible initial
-//! seed for Java's shared RNG, user-controlled aim angles, and one reported
-//! diagnostic position across location 14's proven retail-dead item gate.
+//! seed for Java's shared RNG and user-controlled aim angles.
 //! Enemy promotion, hostile hits and player accuracy consume that one
 //! production RNG continuously; it is never reset around a fight or shot.
-//! Every other section change uses the authored graph through FIRE or digit 0,
+//! Every section change uses the authored graph through FIRE or digit 0,
 //! including the translated turn/path/finalize/load state machine.
 
 use crate::input::HostKey;
@@ -634,46 +633,6 @@ fn enter_section(session: &mut Session, section: i8) -> Result<(), String> {
     fail(format!(
         "authored navigation did not reach section {section} within 64 transitions"
     ))
-}
-
-/// Location 14's retail entrance graph is unsatisfiable. `loadLocation` clears
-/// every quest-item slot, but section 1's only forward edge requires item 127;
-/// the first 127 award is in section 6 behind that edge. The identical `l14`
-/// blob ships in all twenty M3G archives. Preserve that retail defect rather
-/// than granting the key, and make the one diagnostic position explicit in the
-/// campaign report so this journey never claims a continuous player route.
-fn enter_location_14_dead_gate(
-    session: &mut Session,
-    target: i8,
-    report: &mut CampaignReport,
-) -> Result<(), String> {
-    if session.world().current_location_id != 14
-        || session.world().current_sublevel_id != 0
-        || session.world().current_connection_index != 0
-        || target != 7
-        || session
-            .runtime()
-            .game_state
-            .fields
-            .quest_item_ids
-            .iter()
-            .any(|item| *item != -1)
-        || first_connection_toward(session, target).is_some()
-    {
-        return fail("location-14 retail dead-gate preconditions changed");
-    }
-    session
-        .enter_sublevel_for_diagnostic(target)
-        .map_err(|error| error.to_string())?;
-    // Direct positioning performs the load/finalize transaction but, like a
-    // real FINALIZE frame, does not also execute PLAYING's visibility arm.
-    // The next ordinary frame is what publishes the enemies guarding trigger
-    // 58; eligibility must not be decided from the stale zero.
-    session.frame();
-    report
-        .checkpoints
-        .push("retail l14 dead gate -> diagnostic section 7 position".into());
-    Ok(())
 }
 
 fn earn_map_from_section(
@@ -2025,32 +1984,21 @@ pub fn run(session: &mut Session) -> Result<CampaignReport, String> {
         &mut report,
     )?;
     take_authored_item_interactions(session, &[(2, 0, item_id::MONEY_100)], &mut report)?;
-    if first_connection_toward(session, 0).is_some()
-        || session.runtime().game_state.fields.map_available
-    {
-        return Err(
-            "location-14 section-2 pickup no longer ends in its authored one-way trap".into(),
-        );
+    // The earlier audit stopped at section 2 and incorrectly treated the
+    // inability to return to the one-way arrival room as a trap. The authored
+    // forward corridor remains open: section 6 has two enemies and its clear
+    // rewards include the local item-127 key for section 5's gated edge.
+    enter_section(session, 6)?;
+    defeat_current_section(session)?;
+    if !stalker_game_xlat::inventory::contains_item_id(
+        item_id::QUEST_ITEM_127 as i32,
+        &session.runtime().game_state.fields.quest_item_ids,
+    ) {
+        return Err("location 14 section 6 did not award its authored gate key 127".into());
     }
     report
         .checkpoints
-        .push("location 14 section 2 is a retail one-way trap with no map escape".into());
-    session
-        .enter_sublevel_viewpoint_for_diagnostic(0, 0)
-        .map_err(|error| error.to_string())?;
-    session.frame();
-    report
-        .checkpoints
-        .push("retail l14 section-2 trap -> diagnostic entrance reset".into());
-    classify_item_behind_unsatisfied_gate(
-        session,
-        8,
-        0,
-        item_id::ENFIELD_L85S,
-        item_id::QUEST_ITEM_127,
-        &mut report,
-    )?;
-    enter_location_14_dead_gate(session, 7, &mut report)?;
+        .push("location 14 section 6 -> earned the Enfield/map gate key 127".into());
     activate_map_trigger(
         session,
         7,

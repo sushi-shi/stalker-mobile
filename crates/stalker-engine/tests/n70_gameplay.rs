@@ -238,3 +238,89 @@ fn clearing_continuous_key_aim_restores_recovered_steps() {
     }
     assert_eq!(game.gameplay().unwrap().aim.yaw_degrees, 26.0);
 }
+
+/// Fixed-point the authored room graph with every quest-key source the world
+/// dispatcher can actually award. Section-clear rows count only where a last
+/// enemy exists to trigger `awardLevelCompletionItems`.
+#[test]
+fn the_only_graph_blocked_n70_stash_room_is_l9s8() {
+    let Some(content) = content() else {
+        eprintln!("corpus absent; skipping the quest-gate audit");
+        return;
+    };
+    let mut blocked_item_rooms = Vec::new();
+    for level_id in content.level_ids() {
+        let level = content.level(level_id).unwrap();
+        let map = &level.map;
+        let mut reached =
+            std::collections::BTreeSet::from([map.initial_section_index.unwrap_or(0)]);
+        let mut keys = std::collections::BTreeSet::<u8>::new();
+        loop {
+            let before = (reached.len(), keys.len());
+            for section_index in reached.clone() {
+                let section = &map.sections[section_index];
+                if !section.enemies.is_empty() {
+                    keys.extend(
+                        section
+                            .indices
+                            .iter()
+                            .copied()
+                            .filter(|item| (127..=129).contains(item)),
+                    );
+                }
+                for state in section
+                    .instances
+                    .iter()
+                    .filter_map(|instance| instance.state)
+                {
+                    match state {
+                        26 | 52 | 127 => {
+                            keys.insert(127);
+                        }
+                        51 | 128 => {
+                            keys.insert(128);
+                        }
+                        129 => {
+                            keys.insert(129);
+                        }
+                        _ => {}
+                    }
+                }
+                for viewpoint in &section.viewpoints {
+                    if viewpoint.transition_index.is_none()
+                        || viewpoint
+                            .transition_index
+                            .is_some_and(|item| keys.contains(&item))
+                    {
+                        if let Some(destination) = viewpoint.destination_section_index {
+                            reached.insert(destination);
+                        }
+                    }
+                }
+            }
+            if before == (reached.len(), keys.len()) {
+                break;
+            }
+        }
+        blocked_item_rooms.extend(
+            map.sections
+                .iter()
+                .filter(|section| !reached.contains(&section.index))
+                .filter_map(|section| {
+                    let item_states = section
+                        .instances
+                        .iter()
+                        .filter_map(|instance| instance.state)
+                        .filter(|state| *state > 21)
+                        .collect::<Vec<_>>();
+                    (!item_states.is_empty())
+                        .then(|| (level_id.as_str().to_owned(), section.index, item_states))
+                }),
+        );
+    }
+    assert_eq!(
+        blocked_item_rooms,
+        vec![("levels/l9".to_owned(), 8, vec![126, 123])],
+        "only l9s8's Hollow and Flash should remain behind an unsatisfied quest gate"
+    );
+}
