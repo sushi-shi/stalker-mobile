@@ -4,6 +4,14 @@ Last updated: 2026-08-19
 
 ## Completed
 
+- Gave standalone M3G turntables a neutral charcoal contrast field
+  (2026-08-19). The recovered `pers.m3g` faction atlases contain nearly black
+  coat and backpack texels; against the former black clear those correctly
+  rendered rear surfaces appeared absent. The presentation-only field applies
+  to unplaced M3G exhibits, while level backgrounds and all source textures,
+  materials, winding, culling, and lighting remain unchanged. A WebGPU
+  front/rear readback pins both the field and the visible rear silhouette.
+
 - Simplified public museum navigation to one mode per exhibit (2026-08-19).
   Standalone 3D artifacts are orbit-only; assembled levels are fly-only and
   always draw the whole resident level. The redundant fly/orbit and

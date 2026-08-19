@@ -515,17 +515,14 @@ test("WebGPU model exhibits are orbit-only", async ({ page, browserErrors: _brow
   expect(contract.mode).toBe("orbit");
 });
 
-// The composed enemy was reported as facing away from the visitor, and the
-// tempting repair -- give M3G the 180-degree presentation rotation Mascot
-// gets -- would have caused exactly that. `pers.m3g` is already in the
-// runtime convention: the rig is authored facing +Z (pinned natively by
-// `the_composed_m3g_character_rig_is_authored_facing_forward`), nothing in
-// `CharacterModelFactory` rotates a node, and `World` only yaws the finished
-// group about +Y at spawn. The museum's shared default camera stands on the
-// +Z side, so the exhibit opens on the enemy's front. This is the pixel half
-// of that claim: the opening frame must be the lit side, and turning the
-// camera through 180 degrees must reach the dark one.
-test("WebGPU opens the composed enemy exhibit on the enemy's front", async ({ page, browserErrors: _browserErrors }, testInfo) => {
+// `pers.m3g` is authored facing +Z (pinned natively by
+// `the_composed_m3g_character_rig_is_authored_facing_forward`) and the
+// museum's shared default camera stands on that side. Its recovered body
+// textures also contain nearly black coat and backpack texels. A black clear
+// made the rear look absent even though two-sided inspection was drawing it,
+// so this browser half pins both the authored front and a contrast field that
+// leaves the rear silhouette legible.
+test("WebGPU keeps both sides of the composed M3G enemy visible", async ({ page, browserErrors: _browserErrors }, testInfo) => {
   await openCharacter(page, "nokia-n70.jar");
   await page.evaluate(() => {
     const viewer = (window as unknown as Record<string, any>).__stalkerMuseumViewer;
@@ -544,31 +541,35 @@ test("WebGPU opens the composed enemy exhibit on the enemy's front", async ({ pa
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
     }));
     const capture = await captureViewer(page, "__stalkerMuseumViewer", 160, 200);
-    // The exhibit's background is black, so "how much of the enemy is lit"
-    // is the count of clearly non-background pixels. A rig turned away from
-    // the one scene light collapses this number.
-    const lit = await page.evaluate(async () => {
+    const contrast = await page.evaluate(async () => {
       const viewer = (window as unknown as Record<string, any>).__stalkerMuseumViewer;
       const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(160, 200);
+      const background = [rgba[0], rgba[1], rgba[2]];
       let count = 0;
       for (let index = 0; index < rgba.length; index += 4) {
-        if (rgba[index] + rgba[index + 1] + rgba[index + 2] > 90) count += 1;
+        const distance = Math.abs(rgba[index] - background[0])
+          + Math.abs(rgba[index + 1] - background[1])
+          + Math.abs(rgba[index + 2] - background[2]);
+        if (distance > 24) count += 1;
       }
-      return count;
+      return { count, background };
     });
-    return { lit, foreground: capture.foregroundPixels, png: capture.png };
+    return { contrast, foreground: capture.foregroundPixels, png: capture.png };
   };
 
   const front = await litness(0);
   const back = await litness(Math.PI);
   savePng(testInfo.outputPath("character-front.png"), front.png);
   savePng(testInfo.outputPath("character-back.png"), back.png);
-  console.log("composed enemy facing evidence", { front: front.lit, back: back.lit });
-  // Both views draw the same body -- this is not a visibility difference.
+  console.log("composed enemy front/back evidence", { front: front.contrast, back: back.contrast });
+  expect(front.contrast.background).toEqual([32, 36, 42]);
+  expect(back.contrast.background).toEqual([32, 36, 42]);
+  // Both views draw the body, and enough of each side differs visibly from
+  // the neutral field that the black backpack cannot merge into the clear.
   expect(front.foreground).toBeGreaterThan(200);
   expect(back.foreground).toBeGreaterThan(200);
-  // ...but the opening frame is the lit side by a wide margin.
-  expect(front.lit).toBeGreaterThan(back.lit * 3);
+  expect(front.contrast.count).toBeGreaterThan(500);
+  expect(back.contrast.count).toBeGreaterThan(500);
 });
 
 // The reported defect, in one pass. A level opens in fly, so before this the

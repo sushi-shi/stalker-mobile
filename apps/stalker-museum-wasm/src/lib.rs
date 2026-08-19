@@ -37,6 +37,19 @@ use stalker_scene::compose::{
     LevelModelAsset, LevelPartitions, LevelPlacementManifest, LevelSectionPartition, LivePrimitive,
 };
 
+/// Neutral contrast field for standalone M3G inspection.
+///
+/// The recovered character atlases contain near-black backpack and coat texels.
+/// On a black clear they are rendered correctly but disappear perceptually,
+/// which makes the rear of a model look as if it was culled. Levels retain
+/// their recovered background; this is only the museum's unplaced turntable.
+const STANDALONE_M3G_BACKGROUND: wgpu::Color = wgpu::Color {
+    r: 32.0 / 255.0,
+    g: 36.0 / 255.0,
+    b: 42.0 / 255.0,
+    a: 1.0,
+};
+
 /// Evaluates one scene node for the shared instance layout.
 ///
 /// Camera-aligned primitives are the museum's only reason to know about the
@@ -1137,6 +1150,9 @@ impl App {
     }
 
     fn background_color(&self) -> wgpu::Color {
+        if self.game.is_none() && self.level_lens.is_none() && self.scene.source_format == "m3g" {
+            return STANDALONE_M3G_BACKGROUND;
+        }
         scoped_background_color(
             self.render_scope,
             self.active_partition()
