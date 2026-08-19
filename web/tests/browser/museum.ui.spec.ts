@@ -60,6 +60,20 @@ test("a catalog PNG without a redundant derivative opens its source blob", async
   await expect(page.locator(".museum-panel")).toHaveCount(0);
   await expect(page.locator("[data-museum-build]")).toHaveCount(0);
   await expect(page.locator(".museum-bottom-nav a")).toHaveCount(2);
+  await expect(page.locator("[data-museum-filter]")).toHaveText("nokia-n70.jar");
+  for (const link of await page.locator(".museum-bottom-nav a").all()) {
+    await expect(link).toHaveAttribute("href", /build=nokia-n70\.jar/);
+  }
+});
+
+test("the exhibit footer names the corpus-wide lens", async ({ page, browserErrors: _browserErrors }) => {
+  await page.goto(`/museum/${directPng}/`, { waitUntil: "networkidle" });
+  await expect(page.locator("[data-museum-filter]")).toHaveText("all builds");
+
+  // The index persists this explicit spelling when its corpus lens is chosen;
+  // detail pages treat it exactly like an absent build parameter.
+  await page.goto(`/museum/${directPng}/?build=all`, { waitUntil: "networkidle" });
+  await expect(page.locator("[data-museum-filter]")).toHaveText("all builds");
 });
 
 test("direct PNG resource cards use their source blobs as previews", async ({ page, browserErrors: _browserErrors }) => {

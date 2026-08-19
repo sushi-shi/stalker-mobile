@@ -4,6 +4,11 @@ Last updated: 2026-08-19
 
 ## Completed
 
+- Named the active museum build lens in the exhibit footer (2026-08-19).
+  The persistent Previous/Next strip now says `all builds` for the corpus or
+  shows the exact archive selected by a build filter; its links and label are
+  derived together whenever history applies a new lens.
+
 - Corrected level framing after a resident renderer switch (2026-08-19).
   The combined museum scene holds every M3G and Mascot build, whose recovered
   coordinate bases cannot share one aggregate bound. The Frame action now

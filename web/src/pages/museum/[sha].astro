@@ -477,6 +477,7 @@ if (!hasRenderableExhibit) {
       data-build-navigation={JSON.stringify(buildNavigation)}
     >
       <a href={`${base}museum/${previous.sha256}/`} data-museum-previous rel="prev">← previous</a>
+      <span class="museum-bottom-filter" data-museum-filter aria-label="Current museum filter">all builds</span>
       <a href={`${base}museum/${next.sha256}/`} data-museum-next rel="next">next →</a>
     </nav>
   </div>
@@ -539,8 +540,11 @@ if (!hasRenderableExhibit) {
     // Preserve an existing build lens in the bottom previous/next menu even
     // though the removed information plaque no longer owns a build selector.
     const applyBuildLens = () => {
-      const requestedBuild = new URL(window.location.href).searchParams.get("build") || "";
+      const parameter = new URL(window.location.href).searchParams.get("build") || "";
+      const requestedBuild = parameter === "all" ? "" : parameter;
       const selectedNavigation = buildNavigation.find((entry) => entry.archive === requestedBuild);
+      const filter = museumNavigation.querySelector("[data-museum-filter]");
+      if (filter) filter.textContent = selectedNavigation?.archive || "all builds";
       if (!selectedNavigation) return;
       const previousLink = document.querySelector("[data-museum-previous]");
       const nextLink = document.querySelector("[data-museum-next]");
