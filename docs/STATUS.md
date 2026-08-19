@@ -4,6 +4,13 @@ Last updated: 2026-08-19
 
 ## Completed
 
+- Corrected level framing after a resident renderer switch (2026-08-19).
+  The combined museum scene holds every M3G and Mascot build, whose recovered
+  coordinate bases cannot share one aggregate bound. The Frame action now
+  uses the selected build's whole-level bound, matching the build-specific far
+  plane and movement scale already in use. A browser regression frames both
+  lineages in one live viewer and checks the recovered axis/scale conversion.
+
 - Gave standalone M3G turntables a neutral charcoal contrast field
   (2026-08-19). The recovered `pers.m3g` faction atlases contain nearly black
   coat and backpack texels; against the former black clear those correctly

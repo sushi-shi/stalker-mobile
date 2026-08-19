@@ -945,10 +945,19 @@ impl App {
     }
 
     /// The bounds the camera frames on reset: the active room in section
-    /// scope, the whole resident level in level scope.
+    /// scope, the selected build's whole level in level scope.
+    ///
+    /// A resident museum level contains every M3G and Mascot build. Their
+    /// coordinate bases are intentionally distinct, so `scene.bounds` spans
+    /// incompatible spaces and is not a valid frame for either renderer.
     fn framing_bounds(&self) -> stalker_scene::Bounds {
+        let selected_level = self
+            .level_partitions
+            .as_ref()
+            .and_then(|partitions| partitions.build_bounds(self.selected_build_slot()))
+            .unwrap_or(self.scene.bounds);
         self.render_scope
-            .framing_bounds(self.bounds, self.scene.bounds)
+            .framing_bounds(self.bounds, selected_level)
     }
 
     /// Level scope widens only the far clip plane to the whole level so

@@ -113,6 +113,39 @@ test("changing the exact level build selects a resident build without reloading"
   await expect(selector).toHaveValue(initial);
 });
 
+test("framing a level uses the selected renderer's coordinate space", async ({ page, browserErrors: _browserErrors }) => {
+  const { stage } = await openLevel(page, twoRoomLevel, "test=1");
+  const selector = stage.locator("[data-level-set]");
+  const m3g = await selector.locator('option[value^="m3g:"]').first().getAttribute("value");
+  const mascot = await selector.locator('option[value^="mascot:"]').first().getAttribute("value");
+  if (!m3g || !mascot) throw new Error("combined level needs both M3G and Mascot builds");
+
+  const frame = async (build: string) => {
+    await selector.selectOption(build);
+    await expect.poll(() => page.evaluate(() =>
+      (window as any).__stalkerLevelViewer.level_build())).toBe(build);
+    await stage.locator('[data-level-camera="reset"]').click();
+    return levelCameraState(page);
+  };
+  const m3gFrame = await frame(m3g);
+  const mascotFrame = await frame(mascot);
+
+  // `level_runtime_position`: M3G (x,y,z) -> Mascot (x,-z,y), then the
+  // recovered 0.0245 placement scale. Equivalent maps need not have byte-for-
+  // byte identical bounds, so use a content-sized tolerance while still
+  // rejecting the old combined-scene centre (which was identical in both).
+  const expectedMascotTarget = [
+    m3gFrame.target[0],
+    -m3gFrame.target[2],
+    m3gFrame.target[1],
+  ].map((value) => value * 0.0245);
+  mascotFrame.target.forEach((value: number, index: number) =>
+    expect(value).toBeCloseTo(expectedMascotTarget[index], 1));
+  expect(mascotFrame.distance).toBeCloseTo(m3gFrame.distance * 0.0245, 1);
+  expect(m3gFrame.mode).toBe("fly");
+  expect(mascotFrame.mode).toBe("fly");
+});
+
 test("the museum's level selector lands on the level it names", async ({
   page,
   browserErrors: _browserErrors,
