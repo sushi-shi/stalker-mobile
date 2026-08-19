@@ -266,11 +266,9 @@ if (!hasRenderableExhibit) {
               <div class="viewer-loading" data-level-loading>selecting exact room assets…</div>
               <p class="fly-hint" data-level-fly-hint hidden>click the scene to look around · <kbd>Esc</kbd> gives the mouse back</p>
               <div class="viewer-toolbar" aria-label="Assembled room controls">
-                <button type="button" data-level-camera="orbit" aria-pressed="false">orbit</button>
                 <button type="button" data-level-camera="fly" aria-pressed="true">fly</button>
                 <button type="button" data-level-camera="reset">frame</button>
                 <button type="button" data-level-back-faces aria-pressed="true">back faces</button>
-                <button type="button" data-level-scope aria-pressed="true" title="Render every connected room at once and fly between them">whole level</button>
                 <div class="animation-controls" data-level-animation-controls hidden>
                   <button type="button" data-level-animation-toggle aria-pressed="true">pause</button>
                   <label>
@@ -370,10 +368,8 @@ if (!hasRenderableExhibit) {
           {snapshot && <img class="viewer-fallback" src={assetUrl(snapshot.url, base)!} alt={`Native reference snapshot for ${name}`} />}
           <canvas aria-label={`3D viewer for ${name}`}></canvas>
           <div class="viewer-loading" data-viewer-loading>loading Rust/WASM renderer…</div>
-          <p class="fly-hint" data-fly-hint hidden>click the model to look around · <kbd>Esc</kbd> gives the mouse back</p>
           <div class="viewer-toolbar" aria-label="3D camera controls">
             <button type="button" data-camera="orbit" aria-pressed="true">orbit</button>
-            <button type="button" data-camera="fly" aria-pressed="false">fly</button>
             <button type="button" data-camera="reset">frame</button>
             <button type="button" data-back-faces aria-pressed="true" title="Show surfaces from both sides for free-camera inspection">back faces</button>
             {versionOptions.length > 1 && (
@@ -1044,7 +1040,6 @@ if (!hasRenderableExhibit) {
         } catch {
           // Storage can be disabled; use the recovered player start pose.
         }
-        if (!restoredCamera) viewer.set_camera_mode("fly");
         syncBuildSelector();
         renderRoomLinks(selectedSection);
         sceneStage.dataset.activeLevelSection = String(selectedSection);
@@ -1154,25 +1149,15 @@ if (!hasRenderableExhibit) {
           viewer.set_show_back_faces(show);
           backFaces.setAttribute("aria-pressed", String(show));
         });
-        // Whole-level scope renders every connected room at once (each lit by
-        // its own section, skies hidden, black background) and leaves the
-        // camera untouched so flight continues seamlessly across rooms.
-        const scopeToggle = sceneStage.querySelector("[data-level-scope]");
-        const updateScopeToggle = () => {
-          const scope = viewer.render_scope();
-          scopeToggle?.setAttribute("aria-pressed", String(scope === "level"));
-          sceneStage.dataset.renderScope = scope;
-        };
-        // A level exhibit opens as the *whole* level so the visitor lands in
-        // the same view the exhibit card previews, and can fly straight from
-        // one room into the next. `?scope=section` restores the single-room
-        // framing, which is otherwise unchanged.
-        viewer.set_render_scope(parameters.get("scope") === "section" ? "section" : "level");
-        updateScopeToggle();
-        scopeToggle?.addEventListener("click", () => {
-          viewer.set_render_scope(scopeToggle.getAttribute("aria-pressed") === "true" ? "section" : "level");
-          updateScopeToggle();
-        });
+        // A level exhibit is always the assembled whole level. Remove the old
+        // scope parameter from shared links as well as omitting its control;
+        // Rust rejects attempts to restore section-only museum rendering.
+        sceneStage.dataset.renderScope = viewer.render_scope();
+        if (parameters.has("scope")) {
+          const url = new URL(window.location.href);
+          url.searchParams.delete("scope");
+          history.replaceState(null, "", url);
+        }
         const animationControls = sceneStage.querySelector("[data-level-animation-controls]");
         const animationToggle = sceneStage.querySelector("[data-level-animation-toggle]");
         const animationTime = sceneStage.querySelector("[data-level-animation-time]");
@@ -1499,7 +1484,6 @@ if (!hasRenderableExhibit) {
         viewerHost.querySelector("[data-model-version]")?.addEventListener("change", (event) => {
           navigateToVersion(event.currentTarget.value, (parameters) => parameters.delete("build"));
         });
-        const updateFlyHint = wireFlyHint(viewerHost.querySelector("[data-fly-hint]"), viewer);
         viewerHost.querySelectorAll("[data-camera]").forEach((button) => {
           button.addEventListener("click", () => {
             const action = button.dataset.camera;
@@ -1514,7 +1498,6 @@ if (!hasRenderableExhibit) {
                 item.setAttribute("aria-pressed", String(item === button)),
               );
             }
-            updateFlyHint();
           });
         });
         const backFaces = viewerHost.querySelector("[data-back-faces]");

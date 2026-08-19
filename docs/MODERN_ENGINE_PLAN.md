@@ -46,12 +46,13 @@ The architecture is now executable rather than only proposed:
   into a copyable target with direct RGBA readback; the Chromium WebGPU
   browser test asserts pixel diversity and foreground-vs-background content
   plus a reviewed canary image — never PNG serialization length.
-- The museum viewer renders either the single active section or the whole
-  level at once (`set_render_scope`): level scope draws every resident
-  section in the original shared coordinates with per-owning-section
-  lighting, a black background, derived sky identity with per-scope
-  visibility defaults (`set_sky_visible`), and seamless cross-room free
-  flight. The public level page exposes the toggle; section scope remains
+- The public museum treats a level as one fly-only navigation space: every
+  resident section draws in the original shared coordinates with
+  per-owning-section lighting, derived sky identity, and seamless cross-room
+  flight. Standalone 3D exhibits are orbit-only. The Rust/WASM boundary owns
+  both camera rules and fixes public levels to whole-level scope, so removed
+  controls cannot be restored through stale state or direct calls. Section
+  scope remains an internal renderer/gameplay contract and stays
   pixel-identical to the historical path.
 
 This completes the architectural foundation, the first inspection vertical

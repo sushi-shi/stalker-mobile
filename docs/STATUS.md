@@ -4,6 +4,16 @@ Last updated: 2026-08-19
 
 ## Completed
 
+- Simplified public museum navigation to one mode per exhibit (2026-08-19).
+  Standalone 3D artifacts are orbit-only; assembled levels are fly-only and
+  always draw the whole resident level. The redundant fly/orbit and
+  whole-level controls are absent where they have no alternative. Rust owns
+  the same policy: direct mode/scope calls cannot restore removed states,
+  stale serialized camera modes are normalized, old `?scope=section` links
+  are cleaned, and framing a level retains fly mode while releasing pointer
+  lock for the next click. Gameplay and renderer-level section probes remain
+  outside this public-museum policy.
+
 - Replaced the packaged M3G game's character artwork with the higher-detail
   Sony Ericsson K750 Mascot bodies and matching weapons (2026-08-19). The play
   exporter carries only the four body meshes, three weapon meshes, two action
@@ -66,7 +76,9 @@ Last updated: 2026-08-19
   calibrated between the previous N70 `l0` and `l5` entry speeds; Mascot maps
   apply their recovered `0.0245` world-to-model factor after that shared speed
   so Sony Ericsson flight is not about forty times too fast. Mouse flight keeps
-  its slower ratio, while standalone model viewers remain size-scaled.
+  its slower ratio, while the shared camera retains size scaling for
+  non-museum standalone hosts (public standalone museum exhibits are now
+  orbit-only).
   While a whole-level inspection camera is outside every recovered room, each
   room is rendered under a neutral inspection-only ambient so zero-ambient
   maps such as `l5` remain visible between boxes. Entering any room immediately
@@ -945,10 +957,12 @@ Last updated: 2026-08-19
   evidence; skies default to hidden in level scope and in board thumbnails
   (interior detail: 314 colors versus the 26-color enclosing sky box) and to
   visible in section scope, with `set_sky_visible` overriding. The public
-  level page and the editor preview both expose a whole-level toggle.
-  Verified: WebGPU smoke 4/4 with whole-level foreground coverage 2.5-2.7x
-  the same-vantage single room, camera state bit-equal across scope toggles,
-  Firefox WebGL2 goldens 4/4 unchanged, 803 workspace tests.
+  level page initially exposed this toggle; as of 2026-08-19 it is fixed to
+  whole-level scope, while section scope remains available to internal/native
+  renderer probes. The original implementation was verified by WebGPU smoke
+  with whole-level foreground coverage 2.5-2.7x the same-vantage single room,
+  camera state bit-equal across scope toggles, Firefox WebGL2 goldens 4/4
+  unchanged, and 803 workspace tests.
 
 - Completed the modern-engine museum/editor stage (2026-08-13). A shared
   `InspectionRuntime` now owns section, viewpoint, canonical camera pose, and

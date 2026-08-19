@@ -664,6 +664,10 @@ impl App {
         let mut camera = Camera::new(bounds, camera_up);
         if let Some(lens) = level_lens.as_ref() {
             camera.apply_inspection_pose(bounds, lens.selected().camera());
+            // Public level exhibits are navigation spaces, not turntables.
+            // Establish fly as a Rust-owned invariant before the page gets a
+            // handle to the viewer; the DOM no longer chooses a camera mode.
+            camera.mode = CameraMode::Fly;
         }
         let models = transforms
             .iter()
@@ -743,7 +747,15 @@ impl App {
                 "play chrome",
             )
         });
-        let render_scope = RenderScope::Section;
+        // A public level exhibit is the assembled level, never one isolated
+        // room. Gameplay still owns section residency independently, and a
+        // standalone model continues to use Section as the single-scene
+        // visibility contract.
+        let render_scope = if game.is_none() && level_lens.is_some() {
+            RenderScope::Level
+        } else {
+            RenderScope::Section
+        };
         Ok(Self {
             canvas,
             renderer_backend,
@@ -829,6 +841,34 @@ impl App {
     /// ever have.
     fn selected_build_slot(&self) -> usize {
         self.level_lens.as_ref().map_or(0, |lens| lens.selected)
+    }
+
+    /// The camera mode fixed by the kind of public museum exhibit. A live
+    /// game is deliberately outside this policy: its driver owns the camera,
+    /// and the viewer API remains usable by render probes.
+    fn fixed_museum_camera_mode(&self) -> Option<CameraMode> {
+        if self.game.is_some() {
+            None
+        } else if self.level_lens.is_some() {
+            Some(CameraMode::Fly)
+        } else {
+            Some(CameraMode::Orbit)
+        }
+    }
+
+    /// Reframes without violating the exhibit's fixed camera mode. Returns
+    /// whether the browser pointer lock must be released.
+    fn reset_inspection_camera(&mut self) -> bool {
+        let release_pointer = self.camera.mode == CameraMode::Fly || self.camera.pointer_captured;
+        let fixed_mode = self.fixed_museum_camera_mode();
+        let bounds = self.framing_bounds();
+        self.camera.reset(bounds);
+        if let Some(mode) = fixed_mode {
+            self.camera.mode = mode;
+        }
+        self.fly_pointer_buttons = 0;
+        self.sync_inspection_camera();
+        release_pointer
     }
 
     /// The selected build's navigation runtime, or `None` for a standalone
@@ -1348,18 +1388,31 @@ impl Viewer {
 
     pub fn set_camera_mode(&self, mode: &str) -> Result<(), JsValue> {
         let mut app = self.app.borrow_mut();
-        match mode {
-            "orbit" => {
+        let requested = match mode {
+            "orbit" => CameraMode::Orbit,
+            "fly" => CameraMode::Fly,
+            _ => return Err(JsValue::from_str("camera mode must be orbit or fly")),
+        };
+        if let Some(required) = app.fixed_museum_camera_mode() {
+            if requested != required {
+                let message = match required {
+                    CameraMode::Orbit => "standalone museum exhibits support orbit only",
+                    CameraMode::Fly => "level museum exhibits support fly only",
+                };
+                return Err(JsValue::from_str(message));
+            }
+        }
+        match requested {
+            CameraMode::Orbit => {
                 app.camera.leave_fly();
                 app.fly_pointer_buttons = 0;
                 if let Some(document) = web_sys::window().and_then(|window| window.document()) {
                     document.exit_pointer_lock();
                 }
             }
-            "fly" => {
+            CameraMode::Fly => {
                 app.camera.mode = CameraMode::Fly;
             }
-            _ => return Err(JsValue::from_str("camera mode must be orbit or fly")),
         }
         app.sync_inspection_camera();
         Ok(())
@@ -1375,13 +1428,10 @@ impl Viewer {
 
     pub fn reset_camera(&self) {
         let mut app = self.app.borrow_mut();
-        let bounds = app.framing_bounds();
-        let flying = app.camera.mode == CameraMode::Fly;
-        app.camera.reset(bounds);
-        app.sync_inspection_camera();
-        // Re-framing returns to the orbit pose, so hand the pointer back with
-        // it rather than holding a lock nothing consumes.
-        if flying {
+        let release_pointer = app.reset_inspection_camera();
+        // Re-framing releases the pointer even though a level remains in fly:
+        // the next trusted canvas click resumes look input from the new pose.
+        if release_pointer {
             if let Some(document) = web_sys::window().and_then(|window| window.document()) {
                 document.exit_pointer_lock();
             }
@@ -1399,13 +1449,10 @@ impl Viewer {
         self.app.borrow().camera.pointer_captured
     }
 
-    /// Selects what a level frame draws: `"section"` renders only the active
-    /// room against its recovered background; `"level"` renders every
-    /// resident room simultaneously against black, each lit by its own
-    /// section's lights. Entering a scope applies its default sky-mesh
-    /// visibility; `set_sky_visible` may override it afterwards. The camera is
-    /// deliberately left untouched so switching scope mid-flight never snaps
-    /// the view.
+    /// Selects what a frame draws for internal probes and the live game. A
+    /// public museum level is fixed to `"level"`, while a standalone exhibit
+    /// is fixed to its one-scene `"section"` scope; callers cannot restore the
+    /// removed public scope toggle through the WASM API.
     pub fn set_render_scope(&self, scope: &str) -> Result<(), JsValue> {
         let mut app = self.app.borrow_mut();
         let scope = match scope {
@@ -1413,6 +1460,21 @@ impl Viewer {
             "level" => RenderScope::Level,
             _ => return Err(JsValue::from_str("render scope must be section or level")),
         };
+        if app.game.is_none() {
+            let required = if app.level_lens.is_some() {
+                RenderScope::Level
+            } else {
+                RenderScope::Section
+            };
+            if scope != required {
+                let message = if required == RenderScope::Level {
+                    "level museum exhibits always render the whole level"
+                } else {
+                    "standalone museum exhibits have no level scope"
+                };
+                return Err(JsValue::from_str(message));
+            }
+        }
         if scope == RenderScope::Level && app.level_partitions.is_none() {
             return Err(JsValue::from_str("viewer is not a level scene"));
         }
@@ -1852,11 +1914,15 @@ impl Viewer {
             return Err(JsValue::from_str("camera state contains invalid values"));
         }
         let mut app = self.app.borrow_mut();
-        app.camera.mode = match state.mode.as_str() {
+        let requested_mode = match state.mode.as_str() {
             "orbit" => CameraMode::Orbit,
             "fly" => CameraMode::Fly,
             _ => return Err(JsValue::from_str("camera state has an invalid mode")),
         };
+        // Old session entries may contain a mode the current exhibit no
+        // longer supports. Preserve their pose, but normalize the mode at the
+        // Rust boundary so stale storage cannot resurrect removed controls.
+        app.camera.mode = app.fixed_museum_camera_mode().unwrap_or(requested_mode);
         app.camera.target = Vec3::from_array(state.target);
         app.camera.position = Vec3::from_array(state.position);
         app.camera.yaw = state.yaw;
@@ -2312,12 +2378,8 @@ fn attach_events(app: &Rc<RefCell<App>>) -> Result<(), JsValue> {
         }
         app.pressed_keys.insert(event.code());
         if event.code() == "KeyR" || event.code() == "KeyF" {
-            let bounds = app.framing_bounds();
-            let flying = app.camera.mode == CameraMode::Fly;
-            app.camera.reset(bounds);
-            // Re-framing returns to the orbit pose, so the lock this camera
-            // no longer consumes must go back to the page with it.
-            if flying {
+            let release_pointer = app.reset_inspection_camera();
+            if release_pointer {
                 if let Some(document) = web_sys::window().and_then(|window| window.document()) {
                     document.exit_pointer_lock();
                 }

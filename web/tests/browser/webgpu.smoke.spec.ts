@@ -125,7 +125,7 @@ test("WebGPU keeps Sony Ericsson Mascot weapons attached in a level", async ({ p
   const { canvas } = await openLevel(
     page,
     armedMascotLevel,
-    "objects=mascot:set-0&scope=section&section=0&viewpoint=0&test=1",
+    "objects=mascot:set-0&section=0&viewpoint=0&test=1",
   );
   await page.evaluate(() => {
     const viewer = (window as unknown as Record<string, any>).__stalkerLevelViewer;
@@ -490,34 +490,29 @@ test("WebGPU level rooms carry the same playback-speed control", async ({ page, 
   await expect.poll(() => page.url()).toContain("speed=0.5");
 });
 
-// A standalone model exhibit opens in orbit, so its click-to-look affordance
-// must appear when the visitor asks to fly and go away once the browser has
-// actually handed the pointer over -- the same rule as a level, driven from
-// the toolbar rather than from the opening mode.
-test("WebGPU model exhibit asks for the click that grants the pointer lock", async ({ page, browserErrors: _browserErrors }) => {
+// Standalone artifacts are turntable exhibits. Fly is absent from the page,
+// rejected by the viewer API, and normalized out of stale stored state, so a
+// removed control cannot quietly survive through another entry path.
+test("WebGPU model exhibits are orbit-only", async ({ page, browserErrors: _browserErrors }) => {
   const host = await openCharacter(page, "nokia-n70.jar");
-  const hint = host.locator("[data-fly-hint]");
-  const captured = () => page.evaluate(() =>
-    (window as unknown as Record<string, any>).__stalkerMuseumViewer.pointer_captured());
-  await expect(hint).toBeHidden();
-  expect(await captured()).toBe(false);
-
-  await host.locator('[data-camera="fly"]').click();
-  await expect(hint).toBeVisible();
-  expect(await captured()).toBe(false);
-
-  const box = await host.locator("canvas").boundingBox();
-  if (!box) throw new Error("model canvas has no layout box");
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: "left" });
-  await expect.poll(captured).toBe(true);
-  await expect(hint).toBeHidden();
-
-  // Esc gives the pointer back and asks again, without leaving fly.
-  await page.keyboard.press("Escape");
-  await expect.poll(captured).toBe(false);
-  expect(await page.evaluate(() =>
-    (window as unknown as Record<string, any>).__stalkerMuseumViewer.camera_mode())).toBe("fly");
-  await expect(hint).toBeVisible();
+  await expect(host.locator('[data-camera="orbit"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(host.locator('[data-camera="fly"]')).toHaveCount(0);
+  await expect(host.locator("[data-fly-hint]")).toHaveCount(0);
+  const contract = await page.evaluate(() => {
+    const viewer = (window as unknown as Record<string, any>).__stalkerMuseumViewer;
+    let rejected = "";
+    try {
+      viewer.set_camera_mode("fly");
+    } catch (error) {
+      rejected = String(error);
+    }
+    const stale = JSON.parse(viewer.camera_state_json());
+    stale.mode = "fly";
+    viewer.set_camera_state_json(JSON.stringify(stale));
+    return { rejected, mode: viewer.camera_mode() };
+  });
+  expect(contract.rejected).toContain("orbit only");
+  expect(contract.mode).toBe("orbit");
 });
 
 // The composed enemy was reported as facing away from the visitor, and the
@@ -583,6 +578,22 @@ test("WebGPU opens the composed enemy exhibit on the enemy's front", async ({ pa
 // the lock was itself gated on still being in fly.
 test("WebGPU level fly look follows the pointer lock, not the mode, and Esc keeps fly", async ({ page, browserErrors: _browserErrors }) => {
   const { stage, canvas } = await openLevel(page, twoRoomLevel);
+  await expect(stage.locator('[data-level-camera="orbit"]')).toHaveCount(0);
+  const cameraContract = await page.evaluate(() => {
+    const viewer = (window as unknown as Record<string, any>).__stalkerLevelViewer;
+    let rejected = "";
+    try {
+      viewer.set_camera_mode("orbit");
+    } catch (error) {
+      rejected = String(error);
+    }
+    const stale = JSON.parse(viewer.camera_state_json());
+    stale.mode = "orbit";
+    viewer.set_camera_state_json(JSON.stringify(stale));
+    return { rejected, mode: viewer.camera_mode() };
+  });
+  expect(cameraContract.rejected).toContain("fly only");
+  expect(cameraContract.mode).toBe("fly");
   const box = await canvas.boundingBox();
   if (!box) throw new Error("level canvas has no layout box");
   const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -1449,50 +1460,36 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
     .toBe(144);
 });
 
-test("WebGPU level page opens as the whole level with section scope still reachable", async ({ page, browserErrors: _browserErrors }) => {
-  // Item 4's headline behaviour: a level exhibit *is* the level. It opens with
-  // every connected room resident so the visitor can fly between them, which
-  // is also what the exhibit card previews, and there is no 2D map mode to
-  // pick first. This lives in the WebGPU project rather than the WebGL2 one
-  // because only this project has a working adapter here; the WebGL2 project
-  // cannot start any viewer at all.
-  const { stage } = await openLevel(page, twoRoomLevel);
+test("WebGPU level page is fixed to the whole level", async ({ page, browserErrors: _browserErrors }) => {
+  // Old shared links may still ask for a single room. The public museum drops
+  // that parameter, omits the toggle, and the Rust boundary rejects the old
+  // state rather than allowing DOM state to be the only guard.
+  const { stage } = await openLevel(page, twoRoomLevel, "objects=set-0&scope=section&test=1");
   expect(await stage.getAttribute("data-render-scope")).toBe("level");
-  const scopeToggle = stage.locator("[data-level-scope]");
-  await expect(scopeToggle).toHaveAttribute("aria-pressed", "true");
+  await expect(stage.locator("[data-level-scope]")).toHaveCount(0);
   await expect(page.locator("[data-level-mode]")).toHaveCount(0);
-
-  // The toggle still returns to the single-room framing...
-  await scopeToggle.click();
-  expect(await stage.getAttribute("data-render-scope")).toBe("section");
-  await expect(scopeToggle).toHaveAttribute("aria-pressed", "false");
-
-  // ...and `?scope=section` opens directly in it, which is what keeps the
-  // section-scope pixel golden comparable to its stored baseline.
-  const { stage: sectionStage } = await openLevel(page, twoRoomLevel, "objects=set-0&scope=section&test=1");
-  expect(await sectionStage.getAttribute("data-render-scope")).toBe("section");
+  expect(new URL(page.url()).searchParams.has("scope")).toBe(false);
+  const rejection = await page.evaluate(() => {
+    const viewer = (window as unknown as Record<string, any>).__stalkerLevelViewer;
+    try {
+      viewer.set_render_scope("section");
+      return "accepted";
+    } catch (error) {
+      return String(error);
+    }
+  });
+  expect(rejection).toContain("always render the whole level");
+  expect(await page.evaluate(() =>
+    (window as unknown as Record<string, any>).__stalkerLevelViewer.render_scope())).toBe("level");
 });
 
-test("WebGPU whole-level scope on the public level page keeps flight seamless", async ({ page, browserErrors: _browserErrors }, testInfo) => {
+test("WebGPU whole-level framing keeps the level fly-only", async ({ page, browserErrors: _browserErrors }, testInfo) => {
   test.setTimeout(120_000);
-  // A level now opens in whole-level scope, so this test opens the section
-  // view explicitly: what it checks is the *transition* -- that entering
-  // whole-level scope does not snap the fly camera, and that it draws more
-  // than the same vantage in section scope -- which needs section scope as
-  // its starting point.
-  const { stage } = await openLevel(page, twoRoomLevel, "objects=set-0&scope=section&test=1");
-  const toggle = stage.locator("[data-level-scope]");
-  await expect(toggle).toHaveAttribute("aria-pressed", "false");
-  expect(await stage.getAttribute("data-render-scope")).toBe("section");
+  const { stage } = await openLevel(page, twoRoomLevel);
+  expect(await stage.getAttribute("data-render-scope")).toBe("level");
   const playerPose = await levelCameraState(page);
   expect(playerPose.mode).toBe("fly");
 
-  // Entering whole-level scope must not snap the fly camera: the same player
-  // pose keeps rendering, now with every room resident around it.
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-pressed", "true");
-  expect(await stage.getAttribute("data-render-scope")).toBe("level");
-  expect(await levelCameraState(page)).toEqual(playerPose);
   const scopeState = await page.evaluate(() => {
     const viewer = (window as typeof window & { __stalkerLevelViewer?: any }).__stalkerLevelViewer;
     return { scope: viewer.render_scope(), skyVisible: viewer.sky_visible() };
@@ -1507,8 +1504,8 @@ test("WebGPU whole-level scope on the public level page keeps flight seamless", 
   expect(playerView.distinctColors).toBeGreaterThanOrEqual(8);
   expect(playerView.foregroundPixels).toBeGreaterThan(1_000);
 
-  // Framing in level scope shows the whole two-room arrangement; the same
-  // vantage in section scope must show strictly less.
+  // Framing uses the whole resident level's bounds and must not drop the
+  // camera into the removed orbit mode.
   await stage.locator('[data-level-camera="reset"]').click();
   const wholeLevel = await captureViewer(page, "__stalkerLevelViewer", 320, 240);
   savePng(testInfo.outputPath("level-page-whole-level.png"), wholeLevel.png);
@@ -1526,20 +1523,7 @@ test("WebGPU whole-level scope on the public level page keeps flight seamless", 
   expect(new Set(recoveredBackground).size).toBe(1);
   expect(recoveredBackground[0]).not.toBe(0);
   expect(wholeLevel.backgroundColor).toBe(recoveredBackground[0]);
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-pressed", "false");
-  expect(await stage.getAttribute("data-render-scope")).toBe("section");
-  // Sky hidden here too: the comparison is room geometry against room
-  // geometry, not against the active room's enclosing sky box.
-  await page.evaluate(() => (window as typeof window & { __stalkerLevelViewer?: any }).__stalkerLevelViewer!.set_sky_visible(false));
-  const sectionVantage = await captureViewer(page, "__stalkerLevelViewer", 320, 240);
-  await page.evaluate(() => (window as typeof window & { __stalkerLevelViewer?: any }).__stalkerLevelViewer!.set_sky_visible(true));
-  savePng(testInfo.outputPath("level-page-section-same-vantage.png"), sectionVantage.png);
-  console.log("public level scope evidence", {
-    wholeLevel: { foreground: wholeLevel.foregroundPixels, colors: wholeLevel.distinctColors },
-    sectionVantage: { foreground: sectionVantage.foregroundPixels, colors: sectionVantage.distinctColors },
-  });
-  expect(wholeLevel.foregroundPixels).toBeGreaterThan(sectionVantage.foregroundPixels * 1.3);
+  expect((await levelCameraState(page)).mode).toBe("fly");
 });
 
 // `ForestDecors.m3g`: seven meshes in one palette file, five of them reachable.

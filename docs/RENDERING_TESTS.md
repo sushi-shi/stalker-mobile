@@ -89,7 +89,7 @@ golden threshold, while structural material/depth tests still identify cause.
 | Museum build lens | the same UAZ pair under `sony-ericsson-k500_en.jar` | routes to the K500 hash/set, scopes navigation to that build, and preserves camera; complete-dump mode remains available |
 | Native encyclopedia preview parity | `d81060af…5feb` (`Lamp3_00.mbac`), `d598de3e…79db` (`IndustryBuildB1_00.mbac`), `e29d46ba…319c` (`Fire1_00.mbac`) | checked static pixels use two-sided museum preview; Fire is nonempty at recovered pattern frame |
 | Crossed M3G effect volume | `b3c93cbe…3cd9` (`sfire1.png`), `bd45fa7a…4d99` (`sglare1.png`), `f06302cd…4896` (`sredglare1.png`) | static SceneV1 has two fixed planes at 90 degrees and no animation duration; upright CPU PNG shows the orthogonal return instead of billboarding both planes or looking down the vertical axis, and browser viewer keeps the same fixed geometry |
-| Portal-aware level scene | `b0ad2a3f…df7b3` (`l0`, Mascot set 0) | checked player-start image has spatially distinct placements; exact recovered section/viewpoint, build-preserved camera, two resident partitions, portal/deep-link poses, trusted LMB/RMB movement, rightward look, and Escape release |
+| Portal-aware level scene | `b0ad2a3f…df7b3` (`l0`, Mascot set 0) | checked player-start image has spatially distinct placements; exact recovered section/viewpoint, build-preserved camera, two resident partitions, portal/deep-link poses, trusted LMB/RMB movement, rightward look, and Escape release; the public level is fly-only and whole-level-only while standalone 3D exhibits are orbit-only, enforced by both DOM and WASM API assertions |
 | Outside-level navigation light | N70 `levels/l5` | whole-level camera outside every room and the prerendered built-map card both see a diverse, clearly lit arrangement despite zero recovered ambient; local in-room lighting remains recovered |
 | Cross-runtime level basis, residency, and speed | `l10`: `b0f75e64…a437e` (N70/M3G) and `2ef57b40…9da3` (Sony Ericsson/Mascot) | one semantic map card preloads both payloads into one viewer; one build selector includes both lineages, performs no request/loading/navigation, shares pause/scrub time, and converts the camera between bases; Mascot uses recovered `(x, -z, y) * 0.0245` placement and corresponding viewpoint yaw; both fly at 90 source level units/s despite different rendered scales |
 | Small PNG inspection | a 32×32-or-smaller PNG | centered, fitted integer zoom, reset returns to fitted zoom |
@@ -740,6 +740,14 @@ reload. So the loaded world holds one section, with one sky and one background.
 The museum's whole-level scope holds every section of a level resident at once,
 which is the archival view the project wants and is not something the game can
 do. That forces two rules it never needed.
+
+The public web museum now exposes only that whole-level scope and only its fly
+camera. Standalone 3D exhibits expose only orbit. These are Rust-owned viewer
+invariants, not merely hidden buttons: stale serialized camera modes are
+normalized, direct attempts to select the removed mode/scope are rejected, and
+reframing preserves the exhibit's required camera mode. Section scope remains
+available inside the shared renderer for gameplay, native probes, and
+differential tests; it is no longer a public museum state.
 
 **Sky.** Level scope draws the sky of the section whose recovered bounds contain
 the camera, and no sky at all from outside every section. The section the eye is

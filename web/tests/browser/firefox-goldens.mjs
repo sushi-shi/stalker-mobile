@@ -450,7 +450,7 @@ async function main() {
       throw new Error("museum model-version selector did not retain its payload");
     }
     await webdriver("POST", `${session}/url`, {
-      url: `http://127.0.0.1:${staticPort}/museum/${twoRoomLevel}/?objects=set-0&scope=section&test=1`,
+      url: `http://127.0.0.1:${staticPort}/museum/${twoRoomLevel}/?objects=set-0&test=1`,
     });
     await waitFor(async () => {
       const result = await webdriver("POST", `${session}/execute/sync`, {
@@ -802,7 +802,7 @@ async function main() {
     // the far side from the player start, so it is reproducible from the
     // content rather than hand-flown.
     await webdriver("POST", `${session}/url`, {
-      url: `http://127.0.0.1:${staticPort}/museum/${m3gLevel}/?objects=${m3gLevelSet}&scope=section&test=1`,
+      url: `http://127.0.0.1:${staticPort}/museum/${m3gLevel}/?objects=${m3gLevelSet}&test=1`,
     });
     await waitFor(async () => webdriver("POST", `${session}/execute/sync`, {
       script: "const stage=document.querySelector('[data-level-scene-stage]'),loading=document.querySelector('[data-level-loading]'); if(loading?.textContent?.startsWith('viewer error:'))throw new Error(loading.textContent); return stage?.dataset.viewerReady==='true'&&!!window.__stalkerLevelViewer;",
