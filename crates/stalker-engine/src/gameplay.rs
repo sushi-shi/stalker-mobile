@@ -1714,10 +1714,27 @@ impl GameplayState {
                         != -1
                 {
                     let raw = shop.counterparty_items[shop.counterparty_selected as usize];
+                    let previous_inventory_len = context.inventory.len();
                     if shop.counterparty_items_free {
                         self.add_inventory_item(context, raw, effects);
                     } else {
                         self.buy_item(context, raw, effects);
+                    }
+                    // A successful purchase appends its item (after the
+                    // recovered implicit-magazine chain for rifles). Keep the
+                    // player strip focused on that exact new copy so its
+                    // viewport follows the purchase instead of preserving an
+                    // unrelated old cursor. A refused debit/weight gate leaves
+                    // the selection untouched.
+                    if context.inventory.len() > previous_inventory_len {
+                        if let Some(shop) = self.shop.as_mut() {
+                            shop.player_selected = context
+                                .inventory
+                                .iter()
+                                .rposition(|&item| item == raw)
+                                .unwrap_or(previous_inventory_len)
+                                as i32;
+                        }
                     }
                     self.relatch_shop_carousels(context);
                     // `if (merchantItemIds.length == 0)` — merchant stock
@@ -5768,6 +5785,10 @@ mod tests {
         let shop = state.shop.as_ref().unwrap();
         assert_eq!(shop.counterparty_selected, 2);
         assert_eq!(shop.player_count, 2, "the bought magazine relatched");
+        assert_eq!(
+            shop.player_selected, 1,
+            "the player strip follows the newly bought item"
+        );
 
         // A relatch after a shrinking transfer list never leaves a cursor
         // indexing beyond its new tail.
@@ -5779,6 +5800,47 @@ mod tests {
         state.shop.as_mut().unwrap().counterparty_items.clear();
         state.relatch_shop_carousels(&context);
         assert_eq!(state.shop.as_ref().unwrap().counterparty_selected, 0);
+    }
+
+    #[test]
+    fn buying_a_rifle_focuses_the_rifle_after_its_implicit_magazine() {
+        let map = map_with_interactive(1);
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            crate::CharacterRig::default(),
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
+        let shop = state.shop.as_mut().unwrap();
+        shop.counterparty_items = vec![item_id::AK_47];
+        shop.counterparty_count = 1;
+        shop.counterparty_items_free = true;
+
+        state.handle_shop_input(
+            &mut context,
+            &FrameInput {
+                shop_confirm: true,
+                ..FrameInput::default()
+            },
+            &mut effects,
+        );
+
+        assert_eq!(
+            context.inventory,
+            vec![
+                item_id::FORT_12_PISTOL,
+                item_id::AKS_74U_MAGAZINE,
+                item_id::AK_47
+            ]
+        );
+        assert_eq!(state.shop.as_ref().unwrap().player_selected, 2);
     }
 
     /// An ordinary item code opens the one-item transfer screen; taking the

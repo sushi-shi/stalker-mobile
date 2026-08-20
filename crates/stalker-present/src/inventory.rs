@@ -314,6 +314,19 @@ fn numeric_token_mask(page: Option<&CodePage>, glyphs: &[i8]) -> Vec<bool> {
             && page.glyph('%') == Some(glyphs[digit_end] as u8))
         .then_some(digit_end + 1);
         let token_end = percent_end.unwrap_or(digit_end);
+        let touches_alpha = start
+            .checked_sub(1)
+            .is_some_and(|previous| has_alpha_reading(glyphs[previous]))
+            || glyphs
+                .get(digit_end)
+                .copied()
+                .is_some_and(has_alpha_reading);
+        let has_multiple_digits = !touches_alpha
+            && glyphs[start..digit_end]
+                .iter()
+                .filter(|&&glyph| is_digit(glyph))
+                .count()
+                > 1;
         let previous = glyphs[..token_start]
             .iter()
             .rev()
@@ -322,6 +335,7 @@ fn numeric_token_mask(page: Option<&CodePage>, glyphs: &[i8]) -> Vec<bool> {
         let delimited_as_stat =
             previous.is_some_and(|glyph| glyph >= 0 && page.glyph(':') == Some(glyph as u8));
         if has_unambiguous_digit
+            || has_multiple_digits
             || delimited_as_stat
             || signed_start.is_some()
             || percent_end.is_some()
@@ -339,7 +353,8 @@ fn numeric_token_mask(page: Option<&CodePage>, glyphs: &[i8]) -> Vec<bool> {
 /// explicit reading of the authored descriptions, not a guess based on atlas
 /// cells: prose rows such as Fireball's sentence ending in `anomalies.` are
 /// excluded even though that `s` shares digit 5's cell. Model names and the
-/// actual stat/value rows are included deliberately.
+/// actual stat/value rows are included deliberately. `Enfield L85S` remains
+/// regular title copy: the digits are part of a model name, not a value.
 fn item_paragraph_has_numbers(text_id: usize, paragraph: usize) -> bool {
     match text_id {
         311 | 312 => matches!(paragraph, 2..=4),
@@ -347,7 +362,7 @@ fn item_paragraph_has_numbers(text_id: usize, paragraph: usize) -> bool {
         317..=319 => matches!(paragraph, 0..=2),
         320..=324 => matches!(paragraph, 2..=6),
         325..=328 => matches!(paragraph, 0..=6),
-        329 => paragraph == 0 || matches!(paragraph, 2..=6),
+        329 => matches!(paragraph, 2..=6),
         330..=333 => matches!(paragraph, 2..=5),
         334 => matches!(paragraph, 2..=6),
         335 => matches!(paragraph, 2..=7),
@@ -596,7 +611,20 @@ pub enum CarouselDirection {
     Right,
 }
 
+fn padded_viewport_extent(start: i32, end: i32, leading_pad: i32) -> i32 {
+    (end - start - leading_pad).max(0)
+}
+
 impl ItemCarouselChrome {
+    fn set_viewport_clip(&self, surface: &mut Surface) {
+        surface.set_clip(
+            self.bounds_x,
+            self.bounds_y,
+            self.visible_width,
+            self.visible_height,
+        );
+    }
+
     /// Keeps a carousel cursor valid when its item source is relatched. This
     /// is the one selection rule used by the viewport and equipment owner:
     /// retain the slot while it exists, otherwise land on the new tail.
@@ -614,7 +642,11 @@ impl ItemCarouselChrome {
             bounds_x: x,
             bounds_y: y + top_pad,
             visible_width: composite_part_x(pack, composite_id::INVENTORY_PANEL, bottom_part) - x,
-            visible_height: composite_part_y(pack, composite_id::INVENTORY_PANEL, bottom_part) - y,
+            visible_height: padded_viewport_extent(
+                y,
+                composite_part_y(pack, composite_id::INVENTORY_PANEL, bottom_part),
+                top_pad,
+            ),
             ..Self::default()
         }
     }
@@ -746,12 +778,7 @@ impl ItemCarouselChrome {
     /// check the array length first (the player arm famously does not), and
     /// every arm draws its first item unconditionally.
     fn render_run(&self, surface: &mut Surface, pack: &ChromePack, items: &[i16], count: i32) {
-        surface.set_clip(
-            self.bounds_x,
-            self.bounds_y,
-            self.visible_width,
-            self.visible_height,
-        );
+        self.set_viewport_clip(surface);
         if items.is_empty() {
             return;
         }
@@ -792,7 +819,7 @@ impl ItemCarouselChrome {
         let outline_width = item_width(pack, selected_item);
         let outline_height = item_height(pack, selected_item)
             .min(composite_height(pack, composite_id::ITEM_SELECTION_OUTLINE) - 10);
-        surface.set_clip(self.bounds_x, 0, WIDTH, HEIGHT);
+        self.set_viewport_clip(surface);
         surface.draw_rect(
             (self.bounds_x + Self::item_offset(pack, items, selected)) + self.scroll_offset_x,
             self.bounds_y,
@@ -857,7 +884,11 @@ impl EquipmentChrome {
                 bounds_x: strip_x,
                 bounds_y: strip_y + 2,
                 visible_width: composite_part_x(pack, composite_id::INVENTORY_PANEL, 15) - strip_x,
-                visible_height: composite_part_y(pack, composite_id::INVENTORY_PANEL, 15) - strip_y,
+                visible_height: padded_viewport_extent(
+                    strip_y,
+                    composite_part_y(pack, composite_id::INVENTORY_PANEL, 15),
+                    2,
+                ),
                 ..ItemCarouselChrome::default()
             },
             description: DescriptionPanel::default(),
@@ -1132,12 +1163,7 @@ impl EquipmentChrome {
         carried: &[i16],
     ) {
         let carousel = &self.carousel;
-        surface.set_clip(
-            carousel.bounds_x,
-            carousel.bounds_y,
-            carousel.visible_width,
-            carousel.visible_height,
-        );
+        carousel.set_viewport_clip(surface);
         // drawEquippedItems: even anchors are positions; odd anchors are the
         // opposite corner the outline measures against.
         surface.set_clip(0, 0, WIDTH, HEIGHT);
@@ -1153,7 +1179,7 @@ impl EquipmentChrome {
                 );
             }
         }
-        surface.set_clip(carousel.bounds_x, 0, WIDTH, HEIGHT);
+        carousel.set_viewport_clip(surface);
         // The strip's do-loop draws slot 0 unconditionally in the original;
         // an empty inventory cannot occur (slot 0 holds the unremovable
         // pistol) and is skipped here instead of throwing.
@@ -1217,7 +1243,7 @@ impl EquipmentChrome {
         let outline_width = item_width(pack, selected_item);
         let outline_height = item_height(pack, selected_item)
             .min(composite_height(pack, composite_id::ITEM_SELECTION_OUTLINE) - 10);
-        surface.set_clip(carousel.bounds_x, 0, WIDTH, HEIGHT);
+        carousel.set_viewport_clip(surface);
         surface.draw_rect(
             (carousel.bounds_x
                 + ItemCarouselChrome::item_offset(pack, carried, self.selected_index))
@@ -1833,6 +1859,16 @@ mod tests {
             numeric_token_mask(Some(&page), &[2, 5, -1, 1, 0, 0, -1, 0, 12, 5]),
             vec![true, true, false, true, true, true, false, true, true, true]
         );
+        assert_eq!(
+            numeric_token_mask(Some(&page), &[5, 0]),
+            vec![true, true],
+            "Flash's 50 is numeric even though both cells also read as letters"
+        );
+        assert_eq!(
+            numeric_token_mask(Some(&page), &[14, 5, 5, 10]),
+            vec![false; 4],
+            "two shared letter cells inside a word are still prose"
+        );
         // A single shared-cell zero is numeric after a stat delimiter, while
         // the sentence-ending point remains regular text.
         assert_eq!(
@@ -1852,7 +1888,8 @@ mod tests {
         assert!(item_paragraph_has_numbers(330, 2));
         assert!(!item_paragraph_has_numbers(335, 1));
         assert!(item_paragraph_has_numbers(335, 5));
-        assert!(item_paragraph_has_numbers(329, 0));
+        assert!(!item_paragraph_has_numbers(329, 0));
+        assert!(item_paragraph_has_numbers(329, 2));
         assert!(!item_paragraph_has_numbers(329, 1));
         assert!(!item_paragraph_has_numbers(314, 0));
     }
@@ -1888,6 +1925,28 @@ mod tests {
         carousel.content_width = 7;
         carousel.relatch_metrics(5, 1);
         assert_eq!(carousel.scroll_offset_x, -1);
+    }
+
+    #[test]
+    fn the_player_strip_padding_does_not_extend_its_bottom_edge() {
+        assert_eq!(padded_viewport_extent(100, 140, 0), 40);
+        assert_eq!(padded_viewport_extent(100, 140, 2), 38);
+
+        let carousel = ItemCarouselChrome {
+            bounds_x: 2,
+            bounds_y: 3,
+            visible_width: 4,
+            visible_height: 5,
+            ..ItemCarouselChrome::default()
+        };
+        let mut surface = Surface::new(10, 10);
+        carousel.set_viewport_clip(&mut surface);
+        surface.set_color(0x12_34_56);
+        surface.fill_rect(0, 0, 10, 10);
+        assert_eq!(surface.pixel(2, 3), [0x12, 0x34, 0x56, 0xff]);
+        assert_eq!(surface.pixel(5, 7), [0x12, 0x34, 0x56, 0xff]);
+        assert_eq!(surface.pixel(6, 7), [0; 4]);
+        assert_eq!(surface.pixel(5, 8), [0; 4]);
     }
 
     #[test]
