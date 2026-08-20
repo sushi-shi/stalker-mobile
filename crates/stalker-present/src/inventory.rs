@@ -395,17 +395,21 @@ fn numeric_token_mask(page: Option<&CodePage>, glyphs: &[i8]) -> Vec<bool> {
 /// Reviewed numeric-copy rows in item descriptions 311..=336. This is an
 /// explicit reading of the authored descriptions, not a guess based on atlas
 /// cells: prose rows such as Fireball's sentence ending in `anomalies.` are
-/// excluded even though that `s` shares digit 5's cell. Model names and the
-/// actual stat/value rows are included deliberately. `Enfield L85S` remains
-/// regular title copy: the digits are part of a model name, not a value.
+/// excluded even though that `s` shares digit 5's cell. Model-name rows and
+/// actual stat/value rows are classified deliberately. Every reviewed model
+/// name (`AKS-74U`, `OC-14`, `L85S`, `SSP-99`, `Fort 12`, and `AK-47`) stays
+/// regular copy: its digits identify the item rather than express a value.
 fn item_paragraph_has_numbers(text_id: usize, paragraph: usize) -> bool {
     match text_id {
         311 | 312 => matches!(paragraph, 2..=4),
         313 => matches!(paragraph, 2..=3),
-        317..=319 => matches!(paragraph, 0..=2),
+        317..=319 => matches!(paragraph, 1..=2),
         320..=324 => matches!(paragraph, 2..=6),
-        325..=328 => matches!(paragraph, 0..=6),
-        329 => matches!(paragraph, 2..=6),
+        325 => matches!(paragraph, 1..=6),
+        326 => matches!(paragraph, 1..=5),
+        327 => matches!(paragraph, 1..=6),
+        328 => matches!(paragraph, 1..=7),
+        329 => matches!(paragraph, 2..=7),
         330..=333 => matches!(paragraph, 2..=5),
         334 => matches!(paragraph, 2..=6),
         335 => matches!(paragraph, 2..=7),
@@ -1936,6 +1940,20 @@ mod tests {
 
     #[test]
     fn numeric_item_paragraphs_are_the_reviewed_authored_rows() {
+        for text_id in [317, 318, 319, 325, 326, 327, 328, 329] {
+            assert!(
+                !item_paragraph_has_numbers(text_id, 0),
+                "model-name paragraph {text_id} must remain regular"
+            );
+        }
+        assert!(item_paragraph_has_numbers(317, 1));
+        assert!(item_paragraph_has_numbers(319, 2));
+        assert!(item_paragraph_has_numbers(325, 1));
+        assert!(item_paragraph_has_numbers(326, 1));
+        assert!(item_paragraph_has_numbers(327, 1));
+        assert!(item_paragraph_has_numbers(328, 1));
+        assert!(item_paragraph_has_numbers(328, 7));
+        assert!(item_paragraph_has_numbers(329, 7));
         assert!(!item_paragraph_has_numbers(330, 1));
         assert!(item_paragraph_has_numbers(330, 2));
         assert!(!item_paragraph_has_numbers(335, 1));

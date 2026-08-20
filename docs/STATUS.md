@@ -4,6 +4,14 @@ Last updated: 2026-08-20
 
 ## Completed
 
+- Audited numeric styling across every item-description row in the Russian,
+  Ukrainian, Belarusian, and Polish packs (2026-08-20). Digits inside the
+  recovered weapon and suit identifiers AKS-74U, OC-14, L85S, SSP-99, Fort 12,
+  and AK-47 now remain ordinary title/prose text, while quantities and actual
+  statistics retain the highlight face. The same audit restored the final
+  weight values that the Groza and Enfield descriptions had accidentally left
+  outside the styled ranges.
+
 - Aligned every inventory and exchange carousel to the panel artwork's
   eight-pixel grid (2026-08-20). Each sprite now reserves a whole-cell span,
   is centered inside that span and the strip row on both axes (with odd spare
