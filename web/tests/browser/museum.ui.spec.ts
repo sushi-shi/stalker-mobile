@@ -404,15 +404,15 @@ test("the Fire1 effect does not repeat its source texture sheet", async ({ page,
 });
 
 test("a build choice survives a level change", async ({ page, browserErrors: _browserErrors }) => {
-  // Picking a build is in-page state now, and it records itself in the URL as
-  // `?objects=<payload>` rather than `?build=`, because a payload set is the
-  // exact thing on screen. A payload id means nothing in another level, so the
-  // level selector has to resolve the lens back to an archive -- the one name
-  // that means the same in every level. Reading only `?build=` sent the visitor
-  // to the next level's default payload and silently dropped their choice.
+  // `?objects=<payload>` is the authoritative identity of the exact resident
+  // build on screen. New selector URLs also carry its archive lens, but an
+  // objects-only URL remains a valid durable/legacy link. A payload id means
+  // nothing in another level, so the level selector has to resolve it back to
+  // an archive -- the one name that means the same in every level.
   //
   // Driven through the URL rather than the viewer, so it holds without a GPU
-  // adapter: `?objects=` is exactly the state an in-page switch leaves behind.
+  // adapter: `?objects=` is the authoritative half of the state an in-page
+  // switch leaves behind.
   await page.goto(`/museum/${twoRoomLevel}/`, { waitUntil: "networkidle" });
   const sets = JSON.parse(
     (await page.locator("[data-level-exhibit]").getAttribute("data-placement-sets")) || "[]",

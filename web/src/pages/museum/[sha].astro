@@ -1262,19 +1262,26 @@ if (!hasRenderableExhibit) {
             }
           }
         };
-        // Two ways of naming the same view, and the URL says which one the
-        // visitor used. `?build=` is the archive lens -- the shared link then
-        // still means "this level as that phone shipped it" even if the payload
-        // sets are renumbered. `?objects=` is an explicit payload choice and
-        // outranks the lens, exactly as it did when this was a navigation.
-        const levelUrl = (sectionIndex, viewpointIndex, lensArchive = null) => {
+        // Two identities describe a level selection. `?objects=` names the
+        // exact resident payload, while `?build=` keeps the museum-wide phone
+        // lens. An explicit resident-build choice records both: `objects`
+        // remains authoritative on reload, and `build` keeps the footer and
+        // adjacent exhibit navigation in the matching lens. Merely entering a
+        // room preserves whichever identity the current URL already carries.
+        const levelUrl = (sectionIndex, viewpointIndex, lensArchive = undefined, exactBuild = false) => {
           const url = new URL(window.location.href);
-          if (lensArchive) {
+          if (lensArchive !== undefined) {
             url.searchParams.set("build", lensArchive);
             url.searchParams.delete("objects");
-          } else {
+          } else if (exactBuild) {
             url.searchParams.set("objects", viewer.level_build());
-            url.searchParams.delete("build");
+            const selected = placementSets.find((set) => set.id === viewer.level_build());
+            const named = url.searchParams.get("build");
+            const archive = selected?.archives.includes(named)
+              ? named
+              : selected?.archives[0];
+            if (archive) url.searchParams.set("build", archive);
+            else url.searchParams.delete("build");
           }
           url.searchParams.set("renderer", viewer.level_runtime_profile());
           url.searchParams.set("section", String(sectionIndex));
@@ -1386,8 +1393,9 @@ if (!hasRenderableExhibit) {
           if (!showBuild(setSelector.value)) return;
           // Pushed, not replaced: a shared link still describes the view, and
           // Back returns to the build the visitor was comparing against.
-          const url = levelUrl(viewer.level_section(), null);
+          const url = levelUrl(viewer.level_section(), null, undefined, true);
           history.pushState(null, "", url);
+          document.dispatchEvent(new CustomEvent("stalker-museum-lens-applied"));
         });
         // The archive lens above the exhibit resolves to a resident payload set
         // too, so picking a phone is the same in-page selection as picking a

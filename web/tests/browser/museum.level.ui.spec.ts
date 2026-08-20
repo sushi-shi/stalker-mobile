@@ -77,8 +77,12 @@ test("changing the exact level build selects a resident build without reloading"
   expect(await page.evaluate(() => (window as any).__stalkerLevelViewer.level_build_count()))
     .toBe(choices.length);
   const initial = await selector.inputValue();
-  const target = choices.find((choice) => choice !== initial);
-  if (!target) throw new Error("combined level has no alternate build");
+  // This contract asserts byte-for-byte camera preservation. Cross-runtime
+  // switching has its own test below because it intentionally converts the
+  // camera basis between M3G and Mascot coordinates.
+  const runtime = initial.split(":", 1)[0];
+  const target = choices.find((choice) => choice !== initial && choice.startsWith(`${runtime}:`));
+  if (!target) throw new Error("combined level has no alternate build in the selected renderer family");
   const before = await page.evaluate(() => {
     const viewer = (window as any).__stalkerLevelViewer;
     const state = JSON.parse(viewer.camera_state_json());
@@ -117,6 +121,33 @@ test("changing the exact level build selects a resident build without reloading"
     .toBe(initial);
   expect(await page.evaluate(() => (window as any).__stalkerLevelPageToken)).toBe(before.token);
   await expect(selector).toHaveValue(initial);
+});
+
+test("an exact level build and its museum lens survive reload", async ({ page, browserErrors: _browserErrors }) => {
+  const { stage } = await openLevel(page, twoRoomLevel, "build=nokia-n70.jar&test=1");
+  const selector = stage.locator("[data-level-set]");
+  const sets = JSON.parse(
+    (await page.locator("[data-level-exhibit]").getAttribute("data-placement-sets")) || "[]",
+  ) as Array<{ id: string; archives: string[] }>;
+  const initial = await selector.inputValue();
+  const target = sets.find((set) => set.id !== initial && set.archives.length > 0);
+  if (!target) throw new Error("combined level has no alternate archive-bound build");
+
+  await selector.selectOption(target.id);
+  await expect.poll(() => new URL(page.url()).searchParams.get("objects")).toBe(target.id);
+  const archive = new URL(page.url()).searchParams.get("build");
+  expect(target.archives).toContain(archive);
+  await expect(page.locator("[data-museum-filter]")).toHaveText(archive!);
+
+  await page.reload({ waitUntil: "networkidle" });
+  const reloadedStage = page.locator("[data-level-scene-stage]");
+  await expect(reloadedStage).toHaveAttribute("data-viewer-ready", "true", { timeout: 60_000 });
+  await expect(reloadedStage.locator("[data-level-set]")).toHaveValue(target.id);
+  await expect.poll(() => page.evaluate(() =>
+    (window as any).__stalkerLevelViewer?.level_build())).toBe(target.id);
+  expect(new URL(page.url()).searchParams.get("objects")).toBe(target.id);
+  expect(new URL(page.url()).searchParams.get("build")).toBe(archive);
+  await expect(page.locator("[data-museum-filter]")).toHaveText(archive!);
 });
 
 test("framing a level uses the selected renderer's coordinate space", async ({ page, browserErrors: _browserErrors }) => {
