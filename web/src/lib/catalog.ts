@@ -3,10 +3,11 @@ import type { BuildRecord, CatalogV1, DerivedAsset, ResourceRecord } from "./typ
 
 const catalogPath = new URL("../../_public/generated/catalog-v1.json", import.meta.url);
 
-export interface MuseumM3gNode {
+export interface MuseumSyntheticNode {
   userId: number | string;
   label: string;
   eyebrow?: string;
+  kind?: string;
   derivative?: DerivedAsset;
 }
 
@@ -181,7 +182,7 @@ export function displayName(resource: ResourceRecord): string {
 }
 
 /** Synthetic museum exhibits which select one runtime-addressable M3G node. */
-export function museumM3gNodes(resource: ResourceRecord): MuseumM3gNode[] {
+export function museumM3gNodes(resource: ResourceRecord): MuseumSyntheticNode[] {
   if (resource.kind === "model/m3g" && resource.character_skin_sets.length > 0) {
     const names = new Map(resource.character_skin_sets.flatMap((set) =>
       set.archetypes.map((option) => [option.weapon_user_id, option.weapon_name] as const)));
@@ -199,6 +200,19 @@ export function museumM3gNodes(resource: ResourceRecord): MuseumM3gNode[] {
   if (!effect) return [];
   const [label, eyebrow] = effect;
   return [{ userId: "effect", label, eyebrow }];
+}
+
+/** Image panels stored as individually addressable nodes in one recovered G2D pack. */
+export function museumG2dNodes(resource: ResourceRecord): MuseumSyntheticNode[] {
+  if (resource.kind !== "custom/g2d") return [];
+  return resource.derivatives
+    .filter((asset) => asset.kind.startsWith("image/"))
+    .map((derivative) => ({
+      userId: derivative.url.split("/").at(-1)?.replace(/\.[^.]+$/, "") ?? derivative.id,
+      label: derivative.label,
+      kind: "custom/g2d",
+      derivative,
+    }));
 }
 
 /** Stable family key for byte-distinct versions of the same named resource. */

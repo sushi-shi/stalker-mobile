@@ -6,7 +6,7 @@ interface Props {
   resource: ResourceRecord;
   variants?: ResourceRecord[];
   derivative?: DerivedAsset;
-  node?: { userId: number | string; label: string; eyebrow?: string };
+  node?: { userId: number | string; label: string; eyebrow?: string; kind?: string };
 }
 const { resource, variants = [resource], derivative, node } = Astro.props;
 const base = import.meta.env.BASE_URL;
@@ -43,7 +43,7 @@ const searchable = `${node?.label ?? derivative?.label ?? ""} ${variants.map((va
   data-resource-sha={resource.sha256}
   data-resource-node={node?.userId ?? derivativeKey}
   data-resource-targets={JSON.stringify(resourceTargets)}
-  data-kind={node ? "model/m3g-node" : resource.kind}
+  data-kind={node?.kind ?? (node ? "model/m3g-node" : resource.kind)}
   data-status={resource.render_status}
   data-builds={archives.join("\n")}
   data-search={searchable}

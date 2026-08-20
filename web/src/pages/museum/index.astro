@@ -1,14 +1,14 @@
 ---
 import Layout from "../../layouts/Layout.astro";
 import ResourceCard from "../../components/ResourceCard.astro";
-import { isExhibit, kindLabel, loadCatalog, museumM3gNodes, resourceArchives, resourceVersionKey } from "../../lib/catalog";
+import { isExhibit, kindLabel, loadCatalog, museumG2dNodes, museumM3gNodes, resourceArchives, resourceVersionKey } from "../../lib/catalog";
 import type { DerivedAsset, ResourceRecord } from "../../lib/types";
 
 interface ExhibitEntry {
   resource: ResourceRecord;
   variants: ResourceRecord[];
   derivative?: DerivedAsset;
-  node?: { userId: number | string; label: string; eyebrow?: string };
+  node?: { userId: number | string; label: string; eyebrow?: string; kind?: string };
 }
 
 const catalog = loadCatalog();
@@ -35,9 +35,19 @@ const resourceGroups = [...resourcesByKind].map(([kind, resources]) => {
     }));
   } else if (kind === "custom/g2d") {
     entries = resources.flatMap<ExhibitEntry>((resource) => {
-      const nodes = resource.derivatives.filter((asset) => asset.kind.startsWith("image/"));
+      const nodes = museumG2dNodes(resource);
       return nodes.length
-        ? nodes.map((derivative) => ({ resource, variants: [resource], derivative }))
+        ? nodes.map(({ derivative, userId, label }) => ({
+          resource,
+          variants: [resource],
+          derivative,
+          node: {
+            userId,
+            label,
+            kind: "custom/g2d",
+            eyebrow: `g2d node · ${derivative?.width ?? "?"}×${derivative?.height ?? "?"}`,
+          },
+        }))
         : [{ resource, variants: [resource] }];
     });
   } else if (kind === "image/png") {

@@ -4,6 +4,13 @@ Last updated: 2026-08-20
 
 ## Completed
 
+- Promoted every recovered G2D panel to the same first-class synthetic-exhibit
+  contract as M3G weapon and effect nodes (2026-08-20). One catalog helper now
+  supplies shelf cards and detail navigation, so Previous/Next walks all 11
+  panels in source order, visible names and document titles follow the active
+  panel, and sibling panels switch inside the resident page without rebuilding
+  its viewer. The raw G2D pack remains a container rather than an extra exhibit.
+
 - Made synthetic M3G nodes first-class museum navigation entries (2026-08-20).
   One shared catalog helper now owns the weapon/effect labels used by both the
   shelf and detail page, so node 22 is `AK-47` rather than inheriting the

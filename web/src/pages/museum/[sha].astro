@@ -2,7 +2,7 @@
 import { ENGINE_BUILD_STAMP } from "../../lib/buildStamp";
 import Layout from "../../layouts/Layout.astro";
 import TextureViewer from "../../components/TextureViewer.astro";
-import { assetUrl, displayName, isExhibit, loadCatalog, museumM3gNodes, resourceArchives, resourceVersionKey, textureAtlasLabel } from "../../lib/catalog";
+import { assetUrl, displayName, isExhibit, loadCatalog, museumG2dNodes, museumM3gNodes, resourceArchives, resourceVersionKey, textureAtlasLabel } from "../../lib/catalog";
 import type { ResourceRecord } from "../../lib/types";
 
 export function getStaticPaths() {
@@ -67,7 +67,10 @@ interface Props { resource: ResourceRecord; resourceVersions: ResourceRecord[]; 
 const { resource, resourceVersions, buildNavigation, levelNavigation, previous, next } = Astro.props as Props;
 const base = import.meta.env.BASE_URL;
 const name = displayName(resource);
-const syntheticM3gNodes = museumM3gNodes(resource).map(({ derivative: _derivative, ...node }) => node);
+const syntheticM3gNodes = museumM3gNodes(resource);
+const syntheticG2dNodes = museumG2dNodes(resource);
+const syntheticNodes = [...syntheticM3gNodes, ...syntheticG2dNodes]
+  .map(({ derivative: _derivative, ...node }) => node);
 const versionFamily = resourceVersionKey(resource);
 const standaloneMascotWeapon = resource.kind === "model/mascot-mbac"
   && name.toLowerCase().startsWith("weap_");
@@ -111,9 +114,9 @@ const images = resource.derivatives
   .filter((asset) => asset.kind.startsWith("image/"))
   .sort((left, right) => Number(right.kind === "image/gif") - Number(left.kind === "image/gif"));
 const g2dNodes = resource.kind === "custom/g2d"
-  ? images.map((asset) => ({
-    ...asset,
-    key: asset.url.split("/").at(-1)?.replace(/\.[^.]+$/, "") ?? asset.id,
+  ? syntheticG2dNodes.map((node) => ({
+    ...node.derivative!,
+    key: String(node.userId),
   }))
   : [];
 // A composed preview, where one exists, is what the exhibit resolves into, so
@@ -466,6 +469,7 @@ if (!hasRenderableExhibit) {
             </figure>
           ))}
           <div class="viewer-toolbar" aria-label="g2d node controls">
+            <strong class="viewer-item-name" data-viewer-item-name>{name}</strong>
             <label class="texture-set-control">
               g2d node
               <select data-g2d-node aria-label="g2d node">
@@ -485,7 +489,8 @@ if (!hasRenderableExhibit) {
       data-build-navigation={JSON.stringify(buildNavigation)}
       data-resource={resource.sha256}
       data-resource-name={name}
-      data-m3g-nodes={JSON.stringify(syntheticM3gNodes)}
+      data-synthetic-nodes={JSON.stringify(syntheticNodes)}
+      data-synthetic-node-parent={syntheticM3gNodes.length > 0 ? "true" : "false"}
     >
       <a href={`${base}museum/${previous.sha256}/`} data-museum-previous data-astro-prefetch="load" rel="prev">← previous</a>
       <span class="museum-bottom-filter" data-museum-filter aria-label="Current museum filter">all builds</span>
@@ -687,7 +692,8 @@ if (!hasRenderableExhibit) {
     const buildSessionKey = "stalker-museum-build";
     const buildNavigation = JSON.parse(museumNavigation.dataset.buildNavigation || "[]");
     const resourceName = museumNavigation.dataset.resourceName;
-    const m3gNodes = JSON.parse(museumNavigation.dataset.m3gNodes || "[]");
+    const syntheticNodes = JSON.parse(museumNavigation.dataset.syntheticNodes || "[]");
+    const syntheticNodeHasParent = museumNavigation.dataset.syntheticNodeParent === "true";
     const previousLink = museumNavigation.querySelector("[data-museum-previous]");
     const nextLink = museumNavigation.querySelector("[data-museum-next]");
     const defaultPreviousHref = previousLink.href;
@@ -700,26 +706,32 @@ if (!hasRenderableExhibit) {
       else url.searchParams.set("node", String(node));
       return url.href;
     };
-    const applyM3gNodeNavigation = () => {
+    const applySyntheticNodeNavigation = () => {
       const requestedNode = new URL(window.location.href).searchParams.get("node");
-      const selectedIndex = m3gNodes.findIndex((node) => String(node.userId) === requestedNode);
-      const selectedNode = m3gNodes[selectedIndex];
+      const requestedIndex = syntheticNodes.findIndex((node) => String(node.userId) === requestedNode);
+      // A G2D file is only a container for its panels, so its plain URL means
+      // the first node. M3G resources also have a real parent exhibit and keep
+      // the absent-node spelling for that parent.
+      const selectedIndex = requestedIndex < 0 && !syntheticNodeHasParent && syntheticNodes.length
+        ? 0
+        : requestedIndex;
+      const selectedNode = syntheticNodes[selectedIndex];
       const visibleName = selectedNode?.label || resourceName;
       const itemName = document.querySelector("[data-viewer-item-name]");
       if (itemName && visibleName) itemName.textContent = visibleName;
       if (visibleName) document.title = `${visibleName} · Museum`;
-      if (!m3gNodes.length) return;
+      if (!syntheticNodes.length) return;
       if (selectedIndex < 0) {
         previousLink.href = basePreviousHref;
-        nextLink.href = nodeHref(m3gNodes[0].userId);
+        nextLink.href = nodeHref(syntheticNodes[0].userId);
         return;
       }
       previousLink.href = selectedIndex === 0
-        ? nodeHref(null)
-        : nodeHref(m3gNodes[selectedIndex - 1].userId);
-      nextLink.href = selectedIndex === m3gNodes.length - 1
+        ? (syntheticNodeHasParent ? nodeHref(null) : basePreviousHref)
+        : nodeHref(syntheticNodes[selectedIndex - 1].userId);
+      nextLink.href = selectedIndex === syntheticNodes.length - 1
         ? baseNextHref
-        : nodeHref(m3gNodes[selectedIndex + 1].userId);
+        : nodeHref(syntheticNodes[selectedIndex + 1].userId);
     };
     // Preserve an existing build lens in the bottom previous/next menu even
     // though the removed information plaque no longer owns a build selector.
@@ -747,12 +759,12 @@ if (!hasRenderableExhibit) {
         basePreviousHref = buildHref(selectedNavigation.previous);
         baseNextHref = buildHref(selectedNavigation.next);
       }
-      applyM3gNodeNavigation();
+      applySyntheticNodeNavigation();
     };
     applyBuildLens();
     window.addEventListener("popstate", applyBuildLens, globalListener);
     document.addEventListener("stalker-museum-lens-applied", applyBuildLens, globalListener);
-    document.addEventListener("stalker-museum-node-navigation", applyM3gNodeNavigation, globalListener);
+    document.addEventListener("stalker-museum-node-navigation", applySyntheticNodeNavigation, globalListener);
     for (const link of [previousLink, nextLink]) {
       link.addEventListener("click", (event) => {
         if (!isInPageNodeDestination(link.href)) return;
@@ -766,25 +778,32 @@ if (!hasRenderableExhibit) {
   const g2dNodeSelector = document.querySelector("[data-g2d-node]");
   if (g2dNodeSelector) {
     const panels = [...document.querySelectorAll("[data-g2d-node-panel]")];
-    const label = document.querySelector("[data-g2d-node-label]");
-    const requested = new URL(window.location.href).searchParams.get("node");
-    if ([...g2dNodeSelector.options].some((option) => option.value === requested)) {
-      g2dNodeSelector.value = requested;
-    }
     const applyG2dNode = (updateHistory) => {
       panels.forEach((panel) => {
         panel.hidden = panel.dataset.g2dNodePanel !== g2dNodeSelector.value;
       });
-      const selected = g2dNodeSelector.selectedOptions[0];
-      if (label && selected) label.textContent = selected.textContent;
       if (updateHistory) {
         const url = new URL(window.location.href);
         url.searchParams.set("node", g2dNodeSelector.value);
         history.replaceState(null, "", url);
+        document.dispatchEvent(new CustomEvent("stalker-museum-node-navigation"));
       }
     };
-    applyG2dNode(false);
+    const applyRequestedG2dNode = () => {
+      const requested = new URL(window.location.href).searchParams.get("node");
+      if ([...g2dNodeSelector.options].some((option) => option.value === requested)) {
+        g2dNodeSelector.value = requested;
+      } else {
+        const url = new URL(window.location.href);
+        url.searchParams.set("node", g2dNodeSelector.value);
+        history.replaceState(null, "", url);
+      }
+      applyG2dNode(false);
+    };
+    applyRequestedG2dNode();
     g2dNodeSelector.addEventListener("change", () => applyG2dNode(true));
+    document.addEventListener("stalker-museum-node-navigation", applyRequestedG2dNode, globalListener);
+    window.addEventListener("popstate", applyRequestedG2dNode, globalListener);
   }
   // The level selector is navigation, not exhibit state: each level is its own
   // payload and its own page. It keeps the build lens and drops the coordinates

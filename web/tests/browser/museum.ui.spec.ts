@@ -275,6 +275,10 @@ test("N70 exposes weapon-only M3G nodes and keeps 2D previews to fire and reload
   await page.goto(`/museum/${n70G2d}/?build=nokia-n70.jar&node=weapon-0`, { waitUntil: "networkidle" });
   const selector = page.locator("[data-g2d-node]");
   await expect(selector.locator("option")).toHaveCount(11);
+  await expect(page.locator("[data-viewer-item-name]")).toHaveText("Fort-12 pistol · fire and reload");
+  await expect(page).toHaveTitle("Fort-12 pistol · fire and reload · Museum");
+  await expect(page.locator("[data-museum-previous]")).toHaveAttribute("href", /node=image-6/);
+  await expect(page.locator("[data-museum-next]")).toHaveAttribute("href", /node=weapon-1/);
   const weapon = page.locator('[data-g2d-node-panel]:not([hidden]) img[src$="weapon-0.gif"]');
   await expect(weapon).toHaveCount(1);
   await expect.poll(() => weapon.evaluate((image: HTMLImageElement) => image.naturalHeight)).toBe(112);
@@ -287,6 +291,14 @@ test("N70 exposes weapon-only M3G nodes and keeps 2D previews to fire and reload
   await expect(page.locator('[data-g2d-node-panel="image-4"]')).toBeVisible();
   expect(await page.evaluate(() => (window as any).__g2dToken)).toBe(token);
   expect(new URL(page.url()).searchParams.get("node")).toBe("image-4");
+
+  const pageToken = await page.evaluate(() => ((window as any).__g2dPageToken = Math.random()));
+  await page.locator("[data-museum-next]").click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("node")).toBe("image-5");
+  await expect(selector).toHaveValue("image-5");
+  await expect(page.locator('[data-g2d-node-panel="image-5"]')).toBeVisible();
+  await expect(page.locator("[data-viewer-item-name]")).toHaveText("Aim reticle · target · packed image 5");
+  expect(await page.evaluate(() => (window as any).__g2dPageToken)).toBe(pageToken);
 });
 
 test("K300 l15 military weapons use animated level scenes, not frozen inspection scenes", async ({ page, browserErrors: _browserErrors }) => {
@@ -370,6 +382,12 @@ test("the Fire1 effect does not repeat its source texture sheet", async ({ page,
   await expect(page.locator("[data-texture-viewer]")).toHaveCount(0);
   await expect(page.locator("[data-sprite-animation-toggle]")).toHaveCount(0);
   await expect(page.locator("[data-sprite-animation-speed]")).toHaveCount(0);
+  await expect(page.locator("[data-viewer-item-name]")).toHaveText("Fire1");
+  await expect(page).toHaveTitle("Fire1 · Museum");
+  await expect(page.locator("[data-museum-previous]")).toHaveAttribute(
+    "href",
+    new RegExp(`/museum/${n70Fire}/\\?build=nokia-n70\\.jar&test=1$`),
+  );
 });
 
 test("a build choice survives a level change", async ({ page, browserErrors: _browserErrors }) => {
