@@ -4,6 +4,18 @@ Last updated: 2026-08-20
 
 ## Completed
 
+- Serialized museum WASM initialization across active and speculative pages
+  (2026-08-20). The wasm-bindgen module wrapper owns one mutable instance and
+  is not reentrant: letting adjacent-page warming call its default initializer
+  while the visible exhibit was starting could replace the live resource table
+  and leave otherwise-valid viewer handles out of bounds. Astro page swaps now
+  retain one initialization promise per absolute module URL and every viewer or
+  warmer shares it. Root-relative generated-asset normalization also keeps
+  warmed placement inputs out of the current `/museum/<sha>/` directory. The
+  split game boot now releases held aim input only after the full resident game
+  exists; hiding a tab while the lightweight menu boot is active therefore
+  keeps music alive without calling a resident-only method.
+
 - Added Whistler's rescue-key hint without altering the recovered dialogue
   state machine (2026-08-20). His successful first-aid reply now retains the
   original line and appends a localized, in-character sentence explaining

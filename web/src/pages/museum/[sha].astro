@@ -521,9 +521,28 @@ if (!hasRenderableExhibit) {
   // is being viewed; keep the cache on `window` so Astro page swaps retain it.
   const warmedAssets = window.__stalkerMuseumWarmedAssets ||= new Map();
   const warmedPages = window.__stalkerMuseumWarmedPages ||= new Map();
+  const initializedWasmModules = window.__stalkerMuseumWasmModules ||= new Map();
+  const initializeMuseumWasm = (source, base = window.location.href) => {
+    const url = new URL(source, base).href;
+    if (!initializedWasmModules.has(url)) {
+      const initialization = import(url).then(async (module) => {
+        await module.default();
+        return module;
+      }).catch((error) => {
+        initializedWasmModules.delete(url);
+        throw error;
+      });
+      initializedWasmModules.set(url, initialization);
+    }
+    return initializedWasmModules.get(url);
+  };
   const warmAsset = (source, base = window.location.href) => {
     if (!source || source.startsWith("data:")) return Promise.resolve();
-    const url = new URL(source, base).href;
+    // Placement manifests use deploy-root-relative `generated/...` paths.
+    // Resolve those exactly like the active level loader rather than beneath
+    // whichever `/museum/<sha>/` page happened to discover the manifest.
+    const normalized = source.startsWith("generated/") ? `/${source}` : source;
+    const url = new URL(normalized, base).href;
     if (!warmedAssets.has(url)) {
       warmedAssets.set(url, fetch(url).then((response) => {
         if (!response.ok) throw new Error(`museum preload failed: ${response.status} (${url})`);
@@ -567,7 +586,7 @@ if (!hasRenderableExhibit) {
         }));
         await Promise.all([...assets].map((asset) => warmAsset(asset, url)));
         const wasm = viewer?.dataset.wasm || level?.dataset.wasm;
-        if (wasm) await import(new URL(wasm, url).href).then((module) => module.default()).catch(() => {});
+        if (wasm) await initializeMuseumWasm(wasm, url).catch(() => {});
       }).catch(() => {}));
     }
     return warmedPages.get(url);
@@ -1000,8 +1019,7 @@ if (!hasRenderableExhibit) {
           ),
         })));
         loading.textContent = "assembling recovered animated room in Rust/WASM…";
-        const module = await import(levelExhibit.dataset.wasm);
-        await module.default();
+        const module = await initializeMuseumWasm(levelExhibit.dataset.wasm);
         const viewer = await module.start_level_scene_viewer_json(
           canvas,
           placementSets.map((set) => set.id),
@@ -1328,8 +1346,7 @@ if (!hasRenderableExhibit) {
     };
     const loadViewer = async () => {
       try {
-        const module = await import(viewerHost.dataset.wasm);
-        await module.default();
+        const module = await initializeMuseumWasm(viewerHost.dataset.wasm);
         const textureSets = JSON.parse(viewerHost.dataset.textureSets || "[]");
         const parameters = new URL(window.location.href).searchParams;
         const requestedSet = parameters.get("textures");

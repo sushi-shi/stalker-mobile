@@ -257,7 +257,9 @@ const base = import.meta.env.BASE_URL;
   // The recovered `clearMappedKeyFlags` arm: nothing is held any more.
   const releaseAimKeys = () => {
     held.clear();
-    if (!game) return;
+    // During the split boot `game` is a lightweight PlayBoot: it can drive
+    // the recovered menu and audio, but it has no resident input state yet.
+    if (!gameReady || typeof game?.release_aim_keys !== "function") return;
     try {
       game.release_aim_keys();
     } catch (error) {

@@ -99,7 +99,14 @@ async function webdriver(method, endpoint, body) {
   });
   const payload = await response.json();
   if (!response.ok || payload.value?.error) {
-    throw new Error(payload.value?.message ?? `WebDriver ${method} ${endpoint} failed`);
+    const message = payload.value?.message;
+    throw new Error(
+      typeof message === "string" && message !== "[object Object]"
+        ? message
+        : message === undefined
+          ? `WebDriver ${method} ${endpoint} failed`
+          : JSON.stringify(payload.value),
+    );
   }
   return payload.value;
 }
@@ -366,7 +373,7 @@ async function main() {
     }, "viewer did not initialize");
     if (ready.backend !== "webgl2") throw new Error(`expected webgl2, got ${ready.backend}`);
     const baseState = await webdriver("POST", `${session}/execute/sync`, {
-      script: "document.querySelectorAll('.viewer-toolbar,.fly-hint').forEach((node)=>node.style.visibility='hidden'); const viewer=window.__stalkerMuseumViewer; viewer.set_animation_playing(false); viewer.set_animation_time_ms(0); viewer.set_show_back_faces(true); return JSON.parse(viewer.camera_state_json());",
+      script: "try{document.querySelectorAll('.viewer-toolbar,.fly-hint').forEach((node)=>node.style.visibility='hidden'); const viewer=window.__stalkerMuseumViewer; viewer.set_animation_playing(false); viewer.set_animation_time_ms(0); viewer.set_show_back_faces(true); return JSON.parse(viewer.camera_state_json());}catch(error){throw new Error(`museum setup failed: ${String(error)}${error?.stack?`\n${error.stack}`:''}`);}",
       args: [],
     });
     const element = await webdriver("POST", `${session}/element`, { using: "css selector", value: "[data-rust-viewer] canvas" });
