@@ -4,6 +4,12 @@ Last updated: 2026-08-20
 
 ## Completed
 
+- Made location selection mean a fresh arrival at the recovered first spawn
+  (2026-08-20). Selecting another museum level now clears only that destination
+  level's remembered inspection camera before navigating, then starts at its
+  manifest-declared initial section and viewpoint. Ordinary Back/Forward use
+  and build comparisons still retain their existing per-level camera state.
+
 - Promoted every recovered G2D panel to the same first-class synthetic-exhibit
   contract as M3G weapon and effect nodes (2026-08-20). One catalog helper now
   supplies shelf cards and detail navigation, so Previous/Next walks all 11

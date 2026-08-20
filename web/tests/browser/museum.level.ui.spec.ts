@@ -176,6 +176,16 @@ test("the museum's level selector lands on the level it names", async ({
   expect(await levelName()).toBe("l0");
   const l0Primitives = await drawnPrimitives();
   expect(l0Primitives).toBeGreaterThan(0);
+  await page.evaluate(() => {
+    sessionStorage.setItem("stalker-museum-level-camera:custom/level:l1", JSON.stringify({
+      mode: "fly",
+      target: [999, 999, 999],
+      position: [999, 999, 1001],
+      yaw: 1.7,
+      pitch: -0.4,
+      distance: 2,
+    }));
+  });
 
   await Promise.all([
     page.waitForURL((url) => !url.pathname.includes(twoRoomLevel), { timeout: 30_000 }),
@@ -204,4 +214,20 @@ test("the museum's level selector lands on the level it names", async ({
     "the viewer on l1's page must draw l1's room, not the l0 room it navigated away from",
   ).not.toBe(l0Primitives);
   await expect(page.locator("[data-level-section] option").first()).toHaveText(/^l1s/);
+  const arrival = await page.evaluate(async () => {
+    const exhibit = document.querySelector<HTMLElement>("[data-level-exhibit]");
+    const stage = document.querySelector<HTMLElement>("[data-level-scene-stage]");
+    const sets = JSON.parse(exhibit?.dataset.placementSets || "[]");
+    const selected = sets.find((set: any) => set.id === stage?.dataset.activeLevelBuild);
+    const manifest = await (await fetch(selected.placement_url)).json();
+    const section = manifest.sections.find((entry: any) => entry.index === manifest.initial_section_index);
+    const viewpoint = section.viewpoints.find((entry: any) => entry.index === manifest.initial_viewpoint_index);
+    return {
+      expected: viewpoint.camera,
+      actual: JSON.parse((window as any).__stalkerLevelViewer.camera_state_json()),
+    };
+  });
+  arrival.actual.position.forEach((value: number, index: number) =>
+    expect(value).toBeCloseTo(arrival.expected.position[index], 5));
+  expect(arrival.actual.yaw).toBeCloseTo(arrival.expected.yaw_degrees * Math.PI / 180, 5);
 });

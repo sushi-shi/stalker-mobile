@@ -38,6 +38,7 @@ export function getStaticPaths() {
           return {
             name,
             sha: preferred.sha256,
+            cameraIdentity: resourceVersionKey(preferred),
             byArchive: Object.fromEntries(payloads.flatMap((payload) =>
               resourceArchives(payload).map((archive) => [archive, payload.sha256]))),
           };
@@ -62,7 +63,7 @@ export function getStaticPaths() {
   }));
 }
 interface BuildNavigation { archive: string; target: string; previous: string; next: string }
-interface LevelNavigation { name: string; sha: string; byArchive: Record<string, string> }
+interface LevelNavigation { name: string; sha: string; cameraIdentity: string; byArchive: Record<string, string> }
 interface Props { resource: ResourceRecord; resourceVersions: ResourceRecord[]; buildNavigation: BuildNavigation[]; levelNavigation: LevelNavigation[]; previous: ResourceRecord; next: ResourceRecord }
 const { resource, resourceVersions, buildNavigation, levelNavigation, previous, next } = Astro.props as Props;
 const base = import.meta.env.BASE_URL;
@@ -843,6 +844,15 @@ if (!hasRenderableExhibit) {
         const target = (lensArchive && entry.byArchive[lensArchive]) || entry.sha;
         const url = new URL(`museum/${target}/`, new URL(document.documentElement.dataset.base || "/", window.location.origin));
         if (lensArchive) url.searchParams.set("build", lensArchive);
+        // A location choice means "arrive at this map", not "resume the last
+        // inspection camera I happened to leave there". Discard only the
+        // destination level's presentation state; Back/Forward and in-page
+        // build comparisons retain their own existing behavior.
+        try {
+          sessionStorage.removeItem(`stalker-museum-level-camera:${entry.cameraIdentity}`);
+        } catch {
+          // Storage can be disabled; the uncached path already starts here.
+        }
         // `test` is a property of the session, not of the level being left:
         // dropping it silently takes the viewer handle away from a visitor
         // who asked for it, and there is no way to ask again except by
