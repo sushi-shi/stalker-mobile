@@ -656,7 +656,7 @@ async function main() {
       args: [],
     });
     const afterLevelBuildSwitch = await waitFor(async () => webdriver("POST", `${session}/execute/sync`, {
-      script: "const stage=document.querySelector('[data-level-scene-stage]'),viewer=window.__stalkerLevelViewer; if(new URL(location.href).searchParams.get('objects')!=='mascot:set-1'||stage?.dataset.viewerReady!=='true'||!viewer)return null; const state=JSON.parse(viewer.camera_state_json()); state.same=viewer===window.__stalkerLevelViewerIdentity; state.token=window.__stalkerLevelPageToken; state.loading=Boolean(document.querySelector('[data-level-loading]')); state.build=viewer.level_build(); state.selector=document.querySelector('[data-level-set]').value; state.lens=new URL(location.href).searchParams.get('build'); return state;",
+      script: "const stage=document.querySelector('[data-level-scene-stage]'),viewer=window.__stalkerLevelViewer; if(new URL(location.href).searchParams.get('objects')!=='mascot:set-1'||stage?.dataset.viewerReady!=='true'||!viewer)return null; const state=JSON.parse(viewer.camera_state_json()),sets=JSON.parse(document.querySelector('[data-level-exhibit]').dataset.placementSets); state.same=viewer===window.__stalkerLevelViewerIdentity; state.token=window.__stalkerLevelPageToken; state.loading=Boolean(document.querySelector('[data-level-loading]')); state.build=viewer.level_build(); state.selector=document.querySelector('[data-level-set]').value; state.lens=new URL(location.href).searchParams.get('build'); state.lensMatchesBuild=sets.find(set=>set.id===state.build)?.archives.includes(state.lens)===true; return state;",
       args: [],
     }), "level build switch did not select the second resident build", 60_000);
     if (!afterLevelBuildSwitch.same || afterLevelBuildSwitch.token !== beforeLevelBuildSwitch.token) {
@@ -668,10 +668,11 @@ async function main() {
     if (afterLevelBuildSwitch.build !== "mascot:set-1" || afterLevelBuildSwitch.selector !== "mascot:set-1") {
       throw new Error(`the viewer and its selector disagree on the build: ${JSON.stringify(afterLevelBuildSwitch)}`);
     }
-    // An explicit payload choice outranks the archive lens, so the lens is
-    // dropped from the URL rather than left contradicting `?objects=`.
-    if (afterLevelBuildSwitch.lens !== null) {
-      throw new Error(`the explicit build choice left a stale archive lens: ${afterLevelBuildSwitch.lens}`);
+    // `objects` remains authoritative for the exact resident payload, while
+    // the accompanying archive lens keeps footer and adjacent-exhibit
+    // navigation scoped to a phone that genuinely ships that payload.
+    if (!afterLevelBuildSwitch.lensMatchesBuild) {
+      throw new Error(`the explicit build choice has an invalid archive lens: ${afterLevelBuildSwitch.lens}`);
     }
     if (
       afterLevelBuildSwitch.mode !== "fly"
