@@ -44,6 +44,46 @@ test("a pending renderer keeps its prerendered exhibit visible without a loading
   await expect(host.locator(".viewer-fallback")).toHaveCount(0);
 });
 
+test("the prerendered exhibit covers the canvas until Rust presents its first frame", async ({
+  page,
+  browserErrors: _browserErrors,
+}) => {
+  await page.addInitScript(() => {
+    const nativeRequestAnimationFrame = window.requestAnimationFrame.bind(window);
+    const heldFrames: FrameRequestCallback[] = [];
+    Object.assign(window, {
+      __stalkerNativeRequestAnimationFrame: nativeRequestAnimationFrame,
+      __stalkerHeldAnimationFrames: heldFrames,
+    });
+    window.requestAnimationFrame = (callback) => {
+      heldFrames.push(callback);
+      return heldFrames.length;
+    };
+  });
+  await page.goto(`/museum/${n70Character}/?textures=set-0&test=1`, { waitUntil: "domcontentloaded" });
+  const host = page.locator("[data-rust-viewer]");
+  await expect.poll(() => page.evaluate(() => Boolean((window as any).__stalkerActiveMuseumViewer)), {
+    timeout: 30_000,
+  }).toBe(true);
+  expect(await page.evaluate(() => (window as any).__stalkerActiveMuseumViewer.has_presented_frame())).toBe(false);
+  await expect(host.locator(".viewer-fallback")).toBeVisible();
+  expect(await host.locator(".viewer-fallback").evaluate((fallback) =>
+    Number(getComputedStyle(fallback).zIndex))).toBeGreaterThan(
+    await host.locator("canvas").evaluate((canvas) => Number(getComputedStyle(canvas).zIndex)),
+  );
+
+  await page.evaluate(() => {
+    const window_ = window as any;
+    const nativeRequestAnimationFrame = window_.__stalkerNativeRequestAnimationFrame;
+    const heldFrames = window_.__stalkerHeldAnimationFrames.splice(0);
+    window.requestAnimationFrame = nativeRequestAnimationFrame;
+    heldFrames.forEach((callback: FrameRequestCallback) => nativeRequestAnimationFrame(callback));
+  });
+  await expect(host).toHaveAttribute("data-viewer-ready", "true", { timeout: 30_000 });
+  expect(await page.evaluate(() => (window as any).__stalkerActiveMuseumViewer.has_presented_frame())).toBe(true);
+  await expect(host.locator(".viewer-fallback")).toHaveCount(0);
+});
+
 test("two-sided depth inspection is the default for every source format", async ({ page, browserErrors: _browserErrors }) => {
   const { host: z1Host } = await openViewer(page, grass, "set-0", backend);
   await expect(z1Host.locator("[data-back-faces]")).toHaveAttribute("aria-pressed", "true");

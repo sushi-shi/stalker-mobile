@@ -596,6 +596,32 @@ if (!hasRenderableExhibit) {
     }
     return initializedWasmModules.get(url);
   };
+  // `start_*_viewer` returns after scheduling Rust's first animation frame,
+  // not after presenting it. Keep the prerendered exhibit above the blank
+  // canvas until Rust confirms a successful present, then cross one more RAF
+  // boundary so the browser has composited that submitted frame.
+  const revealPresentedViewer = (host, viewer) => new Promise((resolve) => {
+    const fallback = host.querySelector(".viewer-fallback");
+    if (!fallback) {
+      resolve();
+      return;
+    }
+    const awaitPresentedFrame = () => {
+      if (museumPageAbort.signal.aborted) {
+        resolve();
+        return;
+      }
+      if (viewer.has_presented_frame()) {
+        window.requestAnimationFrame(() => {
+          if (!museumPageAbort.signal.aborted) fallback.remove();
+          resolve();
+        });
+        return;
+      }
+      window.requestAnimationFrame(awaitPresentedFrame);
+    };
+    window.requestAnimationFrame(awaitPresentedFrame);
+  });
   const warmAsset = (source, base = window.location.href) => {
     if (!source || source.startsWith("data:")) return Promise.resolve();
     // Placement manifests use deploy-root-relative `generated/...` paths.
@@ -1504,8 +1530,8 @@ if (!hasRenderableExhibit) {
         if (new URL(window.location.href).searchParams.get("test") === "1") {
           window.__stalkerLevelViewer = viewer;
         }
+        await revealPresentedViewer(sceneStage, viewer);
         loading.remove();
-        sceneStage.querySelector(".viewer-fallback")?.remove();
         const updateFlyHint = wireFlyHint(sceneStage.querySelector("[data-level-fly-hint]"), viewer);
         const updateCameraButtons = () => {
           sceneStage.querySelectorAll("[data-level-camera]:not([data-level-camera=reset])").forEach((item) =>
@@ -1834,8 +1860,8 @@ if (!hasRenderableExhibit) {
         } catch {
           // Storage can be disabled; variant switching still works normally.
         }
+        await revealPresentedViewer(viewerHost, viewer);
         loading?.remove();
-        viewerHost.querySelector(".viewer-fallback")?.remove();
         const rendererBackend = viewer.renderer_backend();
         viewerHost.dataset.rendererBackend = rendererBackend;
         viewerHost.dataset.viewerReady = "true";

@@ -580,6 +580,10 @@ struct App {
     standalone_animation_time_ms: f32,
     animation_playing: bool,
     running: bool,
+    /// Set only after a swapchain image has been submitted and presented.
+    /// The browser keeps its prerendered exhibit above the canvas until this
+    /// becomes true, so an initialized-but-unpainted canvas never flashes.
+    has_presented_frame: bool,
     capture_in_progress: bool,
     show_back_faces: bool,
     scene: stalker_scene::Scene,
@@ -918,6 +922,7 @@ impl App {
             standalone_animation_time_ms: 0.0,
             animation_playing: character.is_some() || scene.animation_duration_ms.is_some(),
             running: true,
+            has_presented_frame: false,
             capture_in_progress: false,
             // Museum rotation is two-sided by default. Both orientations draw
             // in one depth-tested pass, so the nearest surface wins; recovered
@@ -1460,6 +1465,7 @@ impl App {
         self.encode_frame(&mut encoder, &view, &self.depth);
         self.queue.submit(Some(encoder.finish()));
         frame.present();
+        self.has_presented_frame = true;
     }
 }
 
@@ -1510,6 +1516,13 @@ impl Viewer {
 
     pub fn stop(&self) {
         self.app.borrow_mut().running = false;
+    }
+
+    /// Whether this canvas has submitted and presented at least one complete
+    /// frame. Renderer construction alone is deliberately not considered
+    /// ready: its first `requestAnimationFrame` has not run yet.
+    pub fn has_presented_frame(&self) -> bool {
+        self.app.borrow().has_presented_frame
     }
 
     pub fn set_camera_mode(&self, mode: &str) -> Result<(), JsValue> {
