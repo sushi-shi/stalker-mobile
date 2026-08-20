@@ -28,6 +28,9 @@ load_game = "загрузіць гульню"
 upload_save = "імпарт зах."
 download_save = "экспарт зах."
 
+[dialogue]
+whistler_key_hint = "-Дзякуй, мужык. Трымай ключ, можа, яшчэ спатрэбіцца."
+
 [text]
 source = "translated"
 catalog = "be.ftl"

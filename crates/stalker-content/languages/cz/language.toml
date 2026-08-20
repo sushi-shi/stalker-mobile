@@ -26,6 +26,9 @@ load_game = "načíst hru"
 upload_save = "nahrát uložení"
 download_save = "stáhnout uložení"
 
+[dialogue]
+whistler_key_hint = "-Díky, chlape. Vezmi si ten klíč, třeba se ti ještě bude hodit."
+
 [text]
 source = "recovered"
 archive = "nokia-n70_cz.jar"

@@ -1298,8 +1298,12 @@ fn draw_world_map(
     );
 }
 
-fn wrap_runtime_line(pack: &ChromePack, text: &str, max_width: i32) -> Vec<Vec<i8>> {
-    let font = pack.baseline_font(0);
+fn wrap_encoded_runtime_line(
+    font: &crate::text::FontFace,
+    text: &str,
+    max_width: i32,
+    encode: impl Fn(&str) -> Result<Vec<i8>, char>,
+) -> Vec<Vec<i8>> {
     let mut lines = Vec::new();
     let mut current = String::new();
     for word in text.split_whitespace() {
@@ -1308,13 +1312,13 @@ fn wrap_runtime_line(pack: &ChromePack, text: &str, max_width: i32) -> Vec<Vec<i
         } else {
             format!("{current} {word}")
         };
-        let Ok(candidate_glyphs) = pack.encode_baseline(&candidate) else {
+        let Ok(candidate_glyphs) = encode(&candidate) else {
             continue;
         };
         if !current.is_empty()
             && measure_glyphs_with_cell_spacing(font, &candidate_glyphs) > max_width
         {
-            if let Ok(glyphs) = pack.encode_baseline(&current) {
+            if let Ok(glyphs) = encode(&current) {
                 lines.push(glyphs);
             }
             current = word.to_owned();
@@ -1322,12 +1326,22 @@ fn wrap_runtime_line(pack: &ChromePack, text: &str, max_width: i32) -> Vec<Vec<i
             current = candidate;
         }
     }
-    if let Ok(glyphs) = pack.encode_baseline(&current) {
+    if let Ok(glyphs) = encode(&current) {
         if !glyphs.is_empty() {
             lines.push(glyphs);
         }
     }
     lines
+}
+
+fn wrap_runtime_line(pack: &ChromePack, text: &str, max_width: i32) -> Vec<Vec<i8>> {
+    wrap_encoded_runtime_line(pack.baseline_font(0), text, max_width, |line| {
+        pack.encode_baseline(line)
+    })
+}
+
+fn wrap_localized_runtime_line(pack: &ChromePack, text: &str, max_width: i32) -> Vec<Vec<i8>> {
+    wrap_encoded_runtime_line(pack.font(0), text, max_width, |line| pack.encode(line))
 }
 
 /// `drawDialogueScreen()` with `drawDialogueTitle()` and
@@ -1387,9 +1401,18 @@ fn draw_dialogue_screen(
         let ledger_lines = runtime_lines
             .is_none()
             .then(|| wrap_text(&pack.data.text, font0, title_slot, 150));
-        let line_count = runtime_lines
-            .as_ref()
-            .map_or_else(|| ledger_lines.as_ref().map_or(0, Vec::len), Vec::len);
+        let appended_lines =
+            if runtime_lines.is_none() && speaker_code == Some(16) && title_slot == 162 {
+                pack.language().map_or_else(Vec::new, |language| {
+                    wrap_localized_runtime_line(pack, &language.dialogue.whistler_key_hint, 150)
+                })
+            } else {
+                Vec::new()
+            };
+        let line_count = runtime_lines.as_ref().map_or_else(
+            || ledger_lines.as_ref().map_or(0, Vec::len) + appended_lines.len(),
+            Vec::len,
+        );
         let line_height = font0.height();
         let band_lines = 66 / line_height.max(1);
         let total_height = line_height * line_count as i32;
@@ -1437,6 +1460,17 @@ fn draw_dialogue_screen(
                 0,
                 -1,
             );
+            let append_y = state.dialogue.title_draw_y + lines.len() as i32 * line_height;
+            for (index, glyphs) in appended_lines.iter().enumerate() {
+                draw_glyph_run(
+                    surface,
+                    font0,
+                    glyphs,
+                    10,
+                    append_y + index as i32 * line_height,
+                    0,
+                );
+            }
         }
     }
 

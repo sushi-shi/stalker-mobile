@@ -12,8 +12,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use stalker_content::{ContentDatabase, LevelId};
-use stalker_engine::{GameConfig, GameEvent, GameSession};
+use stalker_content::{AuthoredLanguages, ContentDatabase, DialogueId, EntityId, LevelId};
+use stalker_engine::{
+    DialogueContext, DialogueMachine, GameConfig, GameEvent, GameSession, InputCommand, PlayMode,
+};
 use stalker_present::hud::{render_hud, ChromeFrame, HudState};
 use stalker_present::pack::ChromePack;
 use stalker_present::screens::{
@@ -49,6 +51,82 @@ fn save_png(name: &str, surface: &Surface) {
             .unwrap();
     image.save(&path).unwrap();
     eprintln!("chrome canary: {}", path.display());
+}
+
+#[test]
+fn whistlers_rescue_reply_draws_the_localized_key_hint() {
+    let Some(jar) = jar_bytes() else {
+        return;
+    };
+    let content = Arc::new(ContentDatabase::import_jar(&jar).unwrap());
+    let languages = AuthoredLanguages::shipped().unwrap();
+    let pack = ChromePack::load(
+        &|name| content.asset(name).map(|asset| asset.bytes().to_vec()),
+        languages.set().clone(),
+    )
+    .unwrap();
+
+    let mut world = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
+    world
+        .load_level(&LevelId::new("levels/l0").unwrap())
+        .unwrap();
+    world.advance(16, [InputCommand::DismissNarrative]).unwrap();
+
+    let graph = content
+        .dialogue(&DialogueId::new("whistler").unwrap())
+        .cloned()
+        .unwrap();
+    let mut context = DialogueContext::default();
+    context.inventory.push(101);
+    let mut conversation = DialogueMachine::start(graph, 0, &mut context).unwrap();
+    conversation.choose(0, &mut context).unwrap();
+    conversation.choose(0, &mut context).unwrap();
+    let reply = conversation.view(&context).unwrap();
+    assert!(reply.finished);
+    assert_eq!(
+        reply.speech.last().unwrap().text.as_str(),
+        "dialogue-line-162"
+    );
+
+    let mut with_hint = world.snapshot();
+    with_hint.gameplay.as_mut().unwrap().mode = PlayMode::Dialogue;
+    with_hint.active_dialogue = Some(reply.clone());
+    let mut without_hint = with_hint.clone();
+    without_hint
+        .active_dialogue
+        .as_mut()
+        .unwrap()
+        .speech
+        .last_mut()
+        .unwrap()
+        .speaker = EntityId::new("rusty").unwrap();
+
+    let render = |snapshot: &stalker_engine::GameSnapshot| {
+        let mut output = surface();
+        render_hud(
+            &mut output,
+            &pack,
+            &ChromeFrame {
+                snapshot,
+                level_map: None,
+                wall_now: 0,
+                letov_easter_egg: false,
+            },
+            &mut HudState::default(),
+        );
+        output
+    };
+    let with_hint = render(&with_hint);
+    let without_hint = render(&without_hint);
+    let line_height = pack.font(0).height() as u32;
+    let changed_lower_title_pixels = ((12 + line_height * 2)..78)
+        .flat_map(|y| (10..160).map(move |x| (x, y)))
+        .filter(|&(x, y)| with_hint.pixel(x, y) != without_hint.pixel(x, y))
+        .count();
+    assert!(
+        changed_lower_title_pixels > 50,
+        "Whistler's localized sentence adds visible lines below the recovered reply: {changed_lower_title_pixels} changed pixels"
+    );
 }
 
 #[test]

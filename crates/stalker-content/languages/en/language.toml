@@ -28,6 +28,9 @@ load_game = "Load Game"
 upload_save = "Upload Save"
 download_save = "Download Save"
 
+[dialogue]
+whistler_key_hint = "-Thanks, pal. Take this key. It might come in handy later."
+
 [text]
 source = "recovered"
 archive = "nokia-6630_en.jar"

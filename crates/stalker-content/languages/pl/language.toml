@@ -28,6 +28,9 @@ load_game = "wczytaj grę"
 upload_save = "wgraj zapis"
 download_save = "pobierz zapis"
 
+[dialogue]
+whistler_key_hint = "-Dzięki, człowieku. Trzymaj klucz, może jeszcze się przyda."
+
 [text]
 source = "translated"
 catalog = "pl.ftl"

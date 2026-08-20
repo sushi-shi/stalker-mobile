@@ -312,6 +312,7 @@ pub fn language_characters(
     characters.extend(language.settings.iter().flat_map(str::chars));
     characters.extend(language.help.iter().flat_map(str::chars));
     characters.extend(language.saves.iter().flat_map(str::chars));
+    characters.extend(language.dialogue.iter().flat_map(str::chars));
     let mut found = false;
     if let Some(archive) = language.text_archive() {
         let pack = donors.pack(archive)?;

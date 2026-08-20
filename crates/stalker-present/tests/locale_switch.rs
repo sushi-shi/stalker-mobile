@@ -896,6 +896,7 @@ fn runtime_authored_text_is_spellable_in_every_offered_font() {
             .chain(std::iter::once(language.code.as_str()))
             .chain(language.help.iter())
             .chain(language.saves.iter())
+            .chain(language.dialogue.iter())
             .collect();
         for text in &drawn {
             let glyphs = pack
