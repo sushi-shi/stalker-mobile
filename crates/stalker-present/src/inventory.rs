@@ -43,6 +43,9 @@
 //!   the visible run, while still keeping the selected item on-screen.
 //! - Exchange Up/Down (including browser wheel input) walks counterparty
 //!   stock followed by player inventory instead of blindly toggling panels.
+//! - Carousel items occupy whole cells in the panel's eight-pixel grid. The
+//!   recovered code packed sprites by their raw widths, which made every
+//!   non-multiple width push the following item off the artwork's cell lines.
 //! - Item-information rows retain localized legacy wording but use Help's
 //!   authored-row spacing and hanging continuation indent. Complete numeric
 //!   tokens use the highlight face; atlas-cell numbers never stand in for
@@ -84,6 +87,9 @@ pub const EQUIPPED_OUTLINE_COLOR: u32 = 15_637_809;
 /// `EquipmentSlot.COUNT` and the panel's anchor pair count.
 const EQUIPMENT_SLOT_COUNT: usize = 7;
 const PANEL_ANCHOR_COUNT: usize = 14;
+
+/// Horizontal pitch painted into both inventory-panel item strips.
+const INVENTORY_GRID_CELL_WIDTH: i32 = 8;
 
 /// `itemSpriteId(ItemType)`: item raw id -> composite sprite id. An item
 /// with no match (and `UNRESOLVED_105` explicitly) maps to `SpriteId.MISSING`
@@ -135,6 +141,23 @@ fn item_width(pack: &ChromePack, raw_item_id: i16) -> i32 {
         return 35;
     }
     composite_width(pack, sprite)
+}
+
+/// Width reserved by an item in the panel grid. Wide weapons span several
+/// cells; smaller supplies still receive enough complete cells to contain
+/// their sprite without shifting every item that follows off-grid.
+fn item_span_width(pack: &ChromePack, raw_item_id: i16) -> i32 {
+    grid_span_width(item_width(pack, raw_item_id))
+}
+
+fn grid_span_width(sprite_width: i32) -> i32 {
+    let sprite_width = sprite_width.max(1);
+    ((sprite_width + INVENTORY_GRID_CELL_WIDTH - 1) / INVENTORY_GRID_CELL_WIDTH)
+        * INVENTORY_GRID_CELL_WIDTH
+}
+
+fn item_in_span_offset(pack: &ChromePack, raw_item_id: i16) -> i32 {
+    (item_span_width(pack, raw_item_id) - item_width(pack, raw_item_id)) / 2
 }
 
 fn item_height(pack: &ChromePack, raw_item_id: i16) -> i32 {
@@ -611,8 +634,8 @@ pub enum CarouselDirection {
     Right,
 }
 
-fn padded_viewport_extent(start: i32, end: i32, leading_pad: i32) -> i32 {
-    (end - start - leading_pad).max(0)
+fn viewport_extent(start: i32, end: i32) -> i32 {
+    (end - start).max(0)
 }
 
 impl ItemCarouselChrome {
@@ -623,6 +646,13 @@ impl ItemCarouselChrome {
             self.visible_width,
             self.visible_height,
         );
+    }
+
+    /// Equipment keeps the strip's horizontal boundary but allows the full
+    /// item composite below its nominal row, matching the recovered
+    /// equipment arm without restoring its right-edge overflow.
+    fn set_equipment_strip_clip(&self, surface: &mut Surface) {
+        surface.set_clip(self.bounds_x, 0, self.visible_width, HEIGHT);
     }
 
     /// Keeps a carousel cursor valid when its item source is relatched. This
@@ -642,10 +672,9 @@ impl ItemCarouselChrome {
             bounds_x: x,
             bounds_y: y + top_pad,
             visible_width: composite_part_x(pack, composite_id::INVENTORY_PANEL, bottom_part) - x,
-            visible_height: padded_viewport_extent(
+            visible_height: viewport_extent(
                 y,
                 composite_part_y(pack, composite_id::INVENTORY_PANEL, bottom_part),
-                top_pad,
             ),
             ..Self::default()
         }
@@ -657,7 +686,7 @@ impl ItemCarouselChrome {
     /// and equipment selection belongs directly to [`EquipmentChrome`].
     fn activate_offsets(&mut self, pack: &ChromePack, items: &[i16]) {
         self.scroll_offset_x = 0;
-        self.content_width = items.iter().map(|&raw| item_width(pack, raw)).sum();
+        self.content_width = items.iter().map(|&raw| item_span_width(pack, raw)).sum();
     }
 
     /// The selected item's horizontal position in the unscrolled content.
@@ -668,7 +697,7 @@ impl ItemCarouselChrome {
         items
             .iter()
             .take(selected.max(0) as usize)
-            .map(|&raw| item_width(pack, raw))
+            .map(|&raw| item_span_width(pack, raw))
             .sum()
     }
 
@@ -690,12 +719,12 @@ impl ItemCarouselChrome {
     /// changed selected slot moves the viewport only when needed to keep the
     /// selection visible.
     fn relatch_offsets(&mut self, pack: &ChromePack, items: &[i16], selected: i32) {
-        self.content_width = items.iter().map(|&raw| item_width(pack, raw)).sum();
+        self.content_width = items.iter().map(|&raw| item_span_width(pack, raw)).sum();
         let selected = Self::clamp_selection(selected, items.len() as i32);
         let selected_offset = Self::item_offset(pack, items, selected);
         let selected_width = items
             .get(selected as usize)
-            .map(|&raw| item_width(pack, raw))
+            .map(|&raw| item_span_width(pack, raw))
             .unwrap_or(0);
         self.relatch_metrics(selected_offset, selected_width);
     }
@@ -728,7 +757,7 @@ impl ItemCarouselChrome {
         let width_of = |index: i32| -> i32 {
             items
                 .get(index.max(0) as usize)
-                .map(|&raw| item_width(pack, raw))
+                .map(|&raw| item_span_width(pack, raw))
                 .unwrap_or(0)
         };
         match direction {
@@ -790,10 +819,12 @@ impl ItemCarouselChrome {
                 surface,
                 pack,
                 raw,
-                (self.bounds_x + horizontal_offset) + self.scroll_offset_x,
+                (self.bounds_x + horizontal_offset)
+                    + self.scroll_offset_x
+                    + item_in_span_offset(pack, raw),
                 self.bounds_y,
             );
-            horizontal_offset += item_width(pack, raw);
+            horizontal_offset += item_span_width(pack, raw);
             item_index += 1;
             if !(item_index < count.max(0) as usize
                 && horizontal_offset + self.scroll_offset_x < self.visible_width)
@@ -816,7 +847,7 @@ impl ItemCarouselChrome {
         selected_item: i16,
     ) {
         surface.set_color(EQUIPPED_OUTLINE_COLOR);
-        let outline_width = item_width(pack, selected_item);
+        let outline_width = item_span_width(pack, selected_item);
         let outline_height = item_height(pack, selected_item)
             .min(composite_height(pack, composite_id::ITEM_SELECTION_OUTLINE) - 10);
         self.set_viewport_clip(surface);
@@ -884,10 +915,9 @@ impl EquipmentChrome {
                 bounds_x: strip_x,
                 bounds_y: strip_y + 2,
                 visible_width: composite_part_x(pack, composite_id::INVENTORY_PANEL, 15) - strip_x,
-                visible_height: padded_viewport_extent(
+                visible_height: viewport_extent(
                     strip_y,
                     composite_part_y(pack, composite_id::INVENTORY_PANEL, 15),
-                    2,
                 ),
                 ..ItemCarouselChrome::default()
             },
@@ -1163,7 +1193,7 @@ impl EquipmentChrome {
         carried: &[i16],
     ) {
         let carousel = &self.carousel;
-        carousel.set_viewport_clip(surface);
+        carousel.set_equipment_strip_clip(surface);
         // drawEquippedItems: even anchors are positions; odd anchors are the
         // opposite corner the outline measures against.
         surface.set_clip(0, 0, WIDTH, HEIGHT);
@@ -1179,7 +1209,7 @@ impl EquipmentChrome {
                 );
             }
         }
-        carousel.set_viewport_clip(surface);
+        carousel.set_equipment_strip_clip(surface);
         // The strip's do-loop draws slot 0 unconditionally in the original;
         // an empty inventory cannot occur (slot 0 holds the unremovable
         // pistol) and is skipped here instead of throwing.
@@ -1195,10 +1225,12 @@ impl EquipmentChrome {
                 surface,
                 pack,
                 raw,
-                (carousel.bounds_x + horizontal_offset) + carousel.scroll_offset_x,
+                (carousel.bounds_x + horizontal_offset)
+                    + carousel.scroll_offset_x
+                    + item_in_span_offset(pack, raw),
                 carousel.bounds_y,
             );
-            horizontal_offset += item_width(pack, raw);
+            horizontal_offset += item_span_width(pack, raw);
             item_index += 1;
             if !(item_index < self.item_count.max(0) as usize
                 && horizontal_offset + carousel.scroll_offset_x < carousel.visible_width)
@@ -1240,10 +1272,10 @@ impl EquipmentChrome {
             }
         }
         surface.set_color(outline_color);
-        let outline_width = item_width(pack, selected_item);
+        let outline_width = item_span_width(pack, selected_item);
         let outline_height = item_height(pack, selected_item)
             .min(composite_height(pack, composite_id::ITEM_SELECTION_OUTLINE) - 10);
-        carousel.set_viewport_clip(surface);
+        carousel.set_equipment_strip_clip(surface);
         surface.draw_rect(
             (carousel.bounds_x
                 + ItemCarouselChrome::item_offset(pack, carried, self.selected_index))
@@ -1928,9 +1960,17 @@ mod tests {
     }
 
     #[test]
-    fn the_player_strip_padding_does_not_extend_its_bottom_edge() {
-        assert_eq!(padded_viewport_extent(100, 140, 0), 40);
-        assert_eq!(padded_viewport_extent(100, 140, 2), 38);
+    fn inventory_items_occupy_complete_grid_cells() {
+        assert_eq!(grid_span_width(1), 8);
+        assert_eq!(grid_span_width(8), 8);
+        assert_eq!(grid_span_width(9), 16);
+        assert_eq!(grid_span_width(21), 24);
+        assert_eq!(grid_span_width(46), 48);
+    }
+
+    #[test]
+    fn the_player_strip_padding_retains_the_recovered_height() {
+        assert_eq!(viewport_extent(100, 140), 40);
 
         let carousel = ItemCarouselChrome {
             bounds_x: 2,
@@ -1947,6 +1987,14 @@ mod tests {
         assert_eq!(surface.pixel(5, 7), [0x12, 0x34, 0x56, 0xff]);
         assert_eq!(surface.pixel(6, 7), [0; 4]);
         assert_eq!(surface.pixel(5, 8), [0; 4]);
+
+        let mut surface = Surface::new(10, 10);
+        carousel.set_equipment_strip_clip(&mut surface);
+        surface.set_color(0x65_43_21);
+        surface.fill_rect(0, 0, 10, 10);
+        assert_eq!(surface.pixel(2, 0), [0x65, 0x43, 0x21, 0xff]);
+        assert_eq!(surface.pixel(5, 9), [0x65, 0x43, 0x21, 0xff]);
+        assert_eq!(surface.pixel(6, 9), [0; 4]);
     }
 
     #[test]

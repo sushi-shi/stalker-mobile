@@ -4,6 +4,14 @@ Last updated: 2026-08-20
 
 ## Completed
 
+- Aligned every inventory and exchange carousel to the panel artwork's
+  eight-pixel grid (2026-08-20). Each sprite now reserves a whole-cell span,
+  is centered inside that span, and scrolls/outlines by the same derived
+  metric, so mixed-width items cannot progressively drift between grid lines.
+  The equipment strip also retains its horizontal boundary while restoring
+  the recovered full-height drawing behavior; item bottoms are no longer
+  clipped and the tail still cannot leak past the right edge.
+
 - Unified the live section-transition pose under `stalker-engine`
   (2026-08-20). `GameplayState::scene_pose` now derives the camera and detached
   third-person player together from one two-leg path calculation, and
