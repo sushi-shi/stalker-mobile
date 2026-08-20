@@ -1602,6 +1602,29 @@ pub enum ChromeAction {
     Exit,
 }
 
+/// Turns the dialogue screen's right-soft/FIRE confirmation into the one
+/// engine command that advances its current state. A terminal line has no
+/// choice rows by design, but it still needs the recovered extra dismissal
+/// press; `DialogueChoice` reaches the session's finished-machine arm before
+/// it ever interprets the otherwise irrelevant index.
+fn dialogue_advance_action(
+    dialogue: &mut crate::hud::DialogueChromeState,
+    view: Option<&stalker_engine::DialogueView>,
+) -> Vec<ChromeAction> {
+    let Some(view) = view else {
+        return Vec::new();
+    };
+    if view.finished {
+        return vec![ChromeAction::Engine(InputCommand::DialogueChoice {
+            index: 0,
+        })];
+    }
+    dialogue
+        .selected_choice(&view.choices)
+        .map(|index| vec![ChromeAction::Engine(InputCommand::DialogueChoice { index })])
+        .unwrap_or_default()
+}
+
 /// Generic parent-window ownership for chrome with child windows.
 ///
 /// The active window lives outside the stack; opening moves that exact value
@@ -2405,8 +2428,8 @@ impl PlayChrome {
                             _ => Vec::new(),
                         };
                     }
-                    let choices = snapshot
-                        .and_then(|snapshot| snapshot.active_dialogue.as_ref())
+                    let view = snapshot.and_then(|snapshot| snapshot.active_dialogue.as_ref());
+                    let choices = view
                         .filter(|view| !view.finished)
                         .map(|view| view.choices.as_slice())
                         .unwrap_or_default();
@@ -2420,12 +2443,9 @@ impl PlayChrome {
                             dialogue.move_choice(choices, 1);
                             Vec::new()
                         }
-                        ChromeInput::Fire | ChromeInput::SoftRight => dialogue
-                            .selected_choice(choices)
-                            .map(|index| {
-                                vec![ChromeAction::Engine(InputCommand::DialogueChoice { index })]
-                            })
-                            .unwrap_or_default(),
+                        ChromeInput::Fire | ChromeInput::SoftRight => {
+                            dialogue_advance_action(dialogue, view)
+                        }
                         _ => Vec::new(),
                     }
                 }
@@ -2859,6 +2879,35 @@ mod tests {
             "the overlay follows the engine mode, not the key press"
         );
         assert!(flow.take_engine_commands().is_empty());
+    }
+
+    #[test]
+    fn a_finished_dialogue_line_keeps_its_dismissal_press_actionable() {
+        let view = stalker_engine::DialogueView {
+            dialogue: stalker_content::DialogueId::new("terminal-test").unwrap(),
+            phase: "0".to_owned(),
+            node: stalker_content::EntityId::new("last-line").unwrap(),
+            speech: vec![stalker_content::Speech {
+                speaker: stalker_content::EntityId::new("npc").unwrap(),
+                text: stalker_content::TextKey::new("terminal-line").unwrap(),
+                span: stalker_content::SourceSpan {
+                    start: 0,
+                    end: 0,
+                    line: 1,
+                    column: 1,
+                },
+            }],
+            choices: Vec::new(),
+            finished: true,
+        };
+        let mut dialogue = crate::hud::DialogueChromeState::default();
+        assert_eq!(
+            dialogue_advance_action(&mut dialogue, Some(&view)),
+            vec![ChromeAction::Engine(InputCommand::DialogueChoice {
+                index: 0
+            })],
+            "the final Next press must reach the session's terminal close arm"
+        );
     }
 
     /// The recovered boot flow: the ENABLE_SOUND confirmation on every boot
