@@ -22,6 +22,12 @@ test("a built map build selector switches between resident M3G and Mascot varian
   await expect(selector.locator("option")).toHaveCount(residentCount.page);
   await expect(selector.locator('option[value^="mascot:"]').first()).toContainText("Mascot");
   await expect(selector.locator('option[value^="m3g:"]').first()).toContainText("M3G");
+  const runtimeOrder = await selector.locator("option").evaluateAll((options) =>
+    options.map((option) => (option as HTMLOptionElement).value.split(":", 1)[0]));
+  expect(runtimeOrder).toEqual([
+    ...runtimeOrder.filter((runtime) => runtime === "m3g"),
+    ...runtimeOrder.filter((runtime) => runtime === "mascot"),
+  ]);
 
   const lateRequests: string[] = [];
   page.on("request", (request) => lateRequests.push(request.url()));

@@ -4,6 +4,13 @@ Last updated: 2026-08-20
 
 ## Completed
 
+- Stabilized the combined level BUILD selector order (2026-08-20). Catalog
+  payload order can differ depending on which byte-distinct map page was
+  opened, so it no longer determines presentation order. Every level now
+  lists the M3G phone builds first and keeps all Sony Ericsson Mascot builds
+  together at the bottom, while preserving recovered order within each
+  runtime family. The resident viewer receives that exact same ordered list.
+
 - Serialized museum WASM initialization across active and speculative pages
   (2026-08-20). The wasm-bindgen module wrapper owns one mutable instance and
   is not reentrant: letting adjacent-page warming call its default initializer

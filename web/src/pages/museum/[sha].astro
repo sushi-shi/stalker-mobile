@@ -154,7 +154,13 @@ const placementSets = resourceVersions.flatMap((variant) => variant.level_object
     source_id: set.id,
     resource_sha256: variant.sha256,
     placement_url: assetUrl(set.placement_url, base),
-  })));
+  })))
+  // A semantic map may be reached through either of its byte-distinct source
+  // payloads, whose catalog order is not a presentation contract. Keep the
+  // M3G phone builds first and the Sony Ericsson Mascot builds last on every
+  // level while preserving the recovered order within each runtime family.
+  .sort((left, right) =>
+    Number(left.runtime_profile === "mascot") - Number(right.runtime_profile === "mascot"));
 const initialRuntime = resource.level_object_sets[0]?.runtime_profile ?? placementSets[0]?.runtime_profile;
 // The shared character model ships no skin of its own: every body appearance
 // names `null.png`. What an enemy actually wears is bound at runtime from the
