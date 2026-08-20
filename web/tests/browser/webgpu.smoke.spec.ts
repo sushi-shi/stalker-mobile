@@ -1006,25 +1006,26 @@ test("main and in-game menus share fullscreen and save-transfer settings", async
   await pressKey(page, "ArrowRight");
   await pressKey(page, "Enter");
   await expect.poll(() => chromeScreen(page)).toBe("settings");
-  // Aim assist is the second value row and starts disabled. Enable it here;
-  // the same flow will persist its third settings bit when Settings closes.
-  await pressKey(page, "ArrowDown");
-  await pressKey(page, "Enter");
-  await pressKey(page, "ArrowDown");
+  // Fullscreen leads in both settings contexts.
   await pressKey(page, "Enter");
   expect(await page.evaluate(() =>
     (window as unknown as Record<string, string>).__stalkerFullscreenTarget
   )).toBe("play-frame");
 
-  // From Fullscreen, pass Language to reach Upload Save and verify that the
-  // Rust action opens the host file input.
+  // Pass Sound and Language to reach Aim Assist, which starts disabled. The
+  // same flow persists its third settings bit when Settings closes.
+  await pressKey(page, "ArrowDown");
+  await pressKey(page, "ArrowDown");
+  await pressKey(page, "ArrowDown");
+  await pressKey(page, "Enter");
+
+  // Upload Save directly follows Aim Assist.
   await page.evaluate(() => {
     document.querySelector("[data-play-load]")?.addEventListener("click", (event) => {
       event.preventDefault();
       (window as unknown as Record<string, boolean>).__stalkerUploadOpened = true;
     });
   });
-  await pressKey(page, "ArrowDown");
   await pressKey(page, "ArrowDown");
   await pressKey(page, "Enter");
   expect(await page.evaluate(() =>
@@ -1048,7 +1049,8 @@ test("main and in-game menus share fullscreen and save-transfer settings", async
   )).toBe("1");
 
   // Reload to the default New Game cursor, enter play, and open the pause
-  // menu's Settings row (Resume, Main Menu, Save Game, Settings). It must be
+  // menu's Settings row. Starting a fresh game leaves Load Game out of that
+  // session's pause list, so Settings follows Journal at row six. It must be
   // the same screen and return to the exact list parent.
   await page.reload({ waitUntil: "networkidle" });
   await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", {
@@ -1057,7 +1059,7 @@ test("main and in-game menus share fullscreen and save-transfer settings", async
   await enterPlaying(page);
   await pressKey(page, "Escape");
   await expect.poll(() => chromeScreen(page)).toBe("list");
-  for (let row = 0; row < 3; row += 1) await pressKey(page, "ArrowDown");
+  for (let row = 0; row < 6; row += 1) await pressKey(page, "ArrowDown");
   await pressKey(page, "Enter");
   await expect.poll(() => chromeScreen(page)).toBe("settings");
   await pressKey(page, "Escape");
@@ -1120,13 +1122,15 @@ test("saving then returning to the main menu exposes the same slot", async ({ pa
   await pressKey(page, "Escape");
   await expect.poll(() => chromeScreen(page)).toBe("list");
   await pressKey(page, "ArrowDown");
-  await pressKey(page, "ArrowDown");
   await pressKey(page, "Enter");
   await expect.poll(() => page.evaluate(() =>
     (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.has_save()
   )).toBe(true);
   await expect(page.locator("[data-play-status]")).toBeHidden();
 
+  // Main Menu is deliberately last: from Save Game, move through Resume and
+  // wrap to the final row.
+  await pressKey(page, "ArrowUp");
   await pressKey(page, "ArrowUp");
   await pressKey(page, "Enter");
   await expect.poll(() => chromeScreen(page)).toBe("main_menu");
@@ -1314,15 +1318,15 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
 
   // The pause menu's Inventory row (recovered InventoryController context 3)
   // through the real key model: grant something equippable, pause, step past
-  // Main menu, Save Game, and Settings (Load Game is absent while the slot is
-  // empty), and confirm into the equipment screen. Then equip with the recovered
-  // fire toggle and check the engine.
+  // Save Game (Load Game is absent while the slot is empty), and confirm into
+  // the equipment screen. Then equip with the recovered fire toggle and check
+  // the engine.
   await page.evaluate(() => {
     (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.give_item(110);
   });
   await pressKey(page, "Escape");
   await expect.poll(() => chromeScreen(page)).toBe("list");
-  for (let row = 0; row < 4; row += 1) await pressKey(page, "ArrowDown");
+  for (let row = 0; row < 2; row += 1) await pressKey(page, "ArrowDown");
   // The activation and the very first carousel key, inside one synchronous
   // block so no `requestAnimationFrame` can run between them -- exactly what
   // a loaded machine, a background tab, or a heavy first frame produces.
@@ -1385,10 +1389,10 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
 
   // Back out through the recovered right soft key. The generic window stack
   // restores the Inventory row rather than resetting the list, so walk back
-  // through Settings, Save Game, and Main menu to Resume.
+  // through Save Game to Resume.
   await pressKey(page, "KeyE");
   await expect.poll(() => chromeScreen(page)).toBe("list");
-  for (let row = 0; row < 4; row += 1) await pressKey(page, "ArrowUp");
+  for (let row = 0; row < 2; row += 1) await pressKey(page, "ArrowUp");
   await pressKey(page, "Enter");
   await expect.poll(() => chromeScreen(page)).toBe("playing");
 
@@ -1545,13 +1549,11 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   await pressKey(page, "Escape");
   await expect.poll(() => chromeScreen(page)).toBe("list");
   await pressKey(page, "ArrowDown");
-  await pressKey(page, "ArrowDown");
   await pressKey(page, "Enter");
   await expect.poll(() => chromeScreen(page)).toBe("list");
   await expect.poll(() => page.evaluate(() =>
     (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.has_save()
   )).toBe(false);
-  await pressKey(page, "ArrowUp");
   await pressKey(page, "ArrowUp");
   await pressKey(page, "Enter");
   await expect.poll(() => chromeScreen(page)).toBe("playing");

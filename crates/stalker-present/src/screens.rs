@@ -92,14 +92,14 @@ enum PauseMenuRow {
 
 const PAUSE_MENU_ROWS: [PauseMenuRow; 9] = [
     PauseMenuRow::Resume,
-    PauseMenuRow::ToMainMenu,
     PauseMenuRow::SaveGame,
     PauseMenuRow::LoadGame,
-    PauseMenuRow::Settings,
     PauseMenuRow::Inventory,
     PauseMenuRow::Character,
     PauseMenuRow::Map,
     PauseMenuRow::Journal,
+    PauseMenuRow::Settings,
+    PauseMenuRow::ToMainMenu,
 ];
 
 fn visible_pause_menu_rows(save_available: bool) -> impl Iterator<Item = PauseMenuRow> {
@@ -842,16 +842,16 @@ enum SettingsRowKind {
 /// pack. Slot 43 and its authored Vibra label remain in the content and can be
 /// put back into this table if touch controls make the option useful again.
 const SETTINGS_ROWS: [SettingsRowKind; 6] = [
+    SettingsRowKind::Fullscreen,
     SettingsRowKind::Toggle {
         setting: 0,
         recovered_label_slot: Some(42),
     },
+    SettingsRowKind::Language,
     SettingsRowKind::Toggle {
         setting: 2,
         recovered_label_slot: None,
     },
-    SettingsRowKind::Fullscreen,
-    SettingsRowKind::Language,
     SettingsRowKind::UploadSave,
     SettingsRowKind::DownloadSave,
 ];
@@ -862,7 +862,7 @@ const SETTINGS_ROWS: [SettingsRowKind; 6] = [
 /// content offers more than one language to cycle between, which is a fact
 /// about the tree rather than about this file. See
 /// [`PlayChrome::language_row`].
-pub const LANGUAGE_ROW_INDEX: usize = 3;
+pub const LANGUAGE_ROW_INDEX: usize = 2;
 
 fn visible_settings_rows(
     language_row: bool,
@@ -2929,7 +2929,7 @@ mod tests {
         );
     }
 
-    /// The settings screen exposes Sound, Aim Assist, and host Fullscreen
+    /// The settings screen exposes host Fullscreen, Sound, and Aim Assist
     /// while keeping the dormant vibration bit intact in the persisted record.
     #[test]
     fn the_settings_screen_reuses_sound_and_fullscreen_without_exposing_vibra() {
@@ -2949,7 +2949,15 @@ mod tests {
             .handle_input(ChromeInput::Fire, None, None, &mut dialogue, 0)
             .is_empty());
         assert!(matches!(flow.screen, ChromeScreen::Settings(_)));
-        // FIRE toggles the sound row off and applies live.
+        // Fullscreen leads because it is the immediate host presentation
+        // choice, in the same position in main-menu and pause-menu Settings.
+        let actions = flow.handle_input(ChromeInput::Fire, None, None, &mut dialogue, 0);
+        assert_eq!(
+            actions,
+            vec![ChromeAction::SetFullscreen { fullscreen: true }]
+        );
+        // Sound follows and still applies live.
+        flow.handle_input(ChromeInput::Down, None, None, &mut dialogue, 0);
         let actions = flow.handle_input(ChromeInput::Fire, None, None, &mut dialogue, 0);
         assert_eq!(
             actions,
@@ -2959,7 +2967,7 @@ mod tests {
                 aim_assist: false,
             }]
         );
-        // Aim assist is a modern value row and starts off.
+        // With no language selector, Aim Assist follows Sound and starts off.
         flow.handle_input(ChromeInput::Down, None, None, &mut dialogue, 0);
         let actions = flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
         assert_eq!(
@@ -2970,15 +2978,9 @@ mod tests {
                 aim_assist: true,
             }]
         );
-        // With no language selector, the next row is host Fullscreen. Vibra
-        // remains hidden and unchanged.
+        // The next DOWN wraps to Fullscreen. Pass it to Sound and restore the
+        // sound bit; Vibra remains hidden and unchanged.
         flow.handle_input(ChromeInput::Down, None, None, &mut dialogue, 0);
-        let actions = flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
-        assert_eq!(
-            actions,
-            vec![ChromeAction::SetFullscreen { fullscreen: true }]
-        );
-        // The next DOWN wraps to Sound, which can still be toggled live.
         flow.handle_input(ChromeInput::Down, None, None, &mut dialogue, 0);
         let actions = flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
         assert_eq!(
@@ -3014,7 +3016,7 @@ mod tests {
     #[test]
     fn browser_save_transfer_is_a_contiguous_valueless_settings_group() {
         assert_eq!(
-            settings_row_y(3) - settings_row_y(2),
+            settings_row_y(4) - settings_row_y(3),
             LIST_ROW_HEIGHT,
             "the first save action directly follows the last value row"
         );
@@ -3033,7 +3035,7 @@ mod tests {
             .is_empty());
         assert_eq!(flow.settings_row_count(), 5);
 
-        // Sound, Aim Assist, Fullscreen, then Upload Save.
+        // Fullscreen, Sound, Aim Assist, then Upload Save.
         for _ in 0..3 {
             flow.handle_input_with_save(ChromeInput::Down, false, None, None, &mut dialogue, 0);
         }
@@ -3058,10 +3060,21 @@ mod tests {
     fn pause_menu_only_inserts_load_when_the_slot_exists() {
         let snapshot = empty_snapshot();
         let mut list = ListChrome::pause_menu(0);
+        assert_eq!(
+            visible_pause_menu_rows(false).collect::<Vec<_>>(),
+            vec![
+                PauseMenuRow::Resume,
+                PauseMenuRow::SaveGame,
+                PauseMenuRow::Inventory,
+                PauseMenuRow::Character,
+                PauseMenuRow::Map,
+                PauseMenuRow::Journal,
+                PauseMenuRow::Settings,
+                PauseMenuRow::ToMainMenu,
+            ]
+        );
         list.move_down(&snapshot, false);
         assert_eq!(list.selected, 1);
-        list.move_down(&snapshot, false);
-        assert_eq!(list.selected, 2);
         assert_eq!(
             list.confirm(&snapshot, false, true),
             ListEntryAction::SaveGame
@@ -3069,15 +3082,10 @@ mod tests {
         list.move_down(&snapshot, false);
         assert_eq!(
             list.confirm(&snapshot, false, true),
-            ListEntryAction::OpenSettings,
+            ListEntryAction::OpenInventory,
             "Load Game is absent until the one slot exists"
         );
-        list.move_down(&snapshot, false);
-        assert_eq!(
-            list.confirm(&snapshot, false, true),
-            ListEntryAction::OpenInventory
-        );
-        list.selected = 3;
+        list.selected = 2;
         assert_eq!(
             list.confirm(&snapshot, true, true),
             ListEntryAction::LoadGame
@@ -3093,7 +3101,7 @@ mod tests {
         let ChromeScreen::List(list) = &mut flow.screen else {
             unreachable!()
         };
-        list.selected = 2;
+        list.selected = 1;
         assert_eq!(
             flow.handle_input(ChromeInput::Fire, Some(&snapshot), None, &mut dialogue, 0,),
             vec![ChromeAction::PersistSave]
@@ -3103,7 +3111,7 @@ mod tests {
         let ChromeScreen::List(list) = &mut flow.screen else {
             panic!("saving keeps the pause list open")
         };
-        assert_eq!(list.selected, 2, "inserting Load keeps Save selected");
+        assert_eq!(list.selected, 1, "inserting Load keeps Save selected");
         list.move_down(&snapshot, true);
         assert_eq!(
             flow.handle_input_with_save(
@@ -3133,7 +3141,7 @@ mod tests {
         let ChromeScreen::List(list) = &mut flow.screen else {
             unreachable!()
         };
-        list.selected = 2;
+        list.selected = 1;
         assert_eq!(
             list.confirm(&snapshot, false, false),
             ListEntryAction::None,
@@ -3163,7 +3171,7 @@ mod tests {
         let ChromeScreen::List(list) = &mut flow.screen else {
             unreachable!()
         };
-        list.selected = 1;
+        list.selected = 8;
         assert_eq!(
             list.confirm(&snapshot, true, true),
             ListEntryAction::ToMainMenu
@@ -3208,7 +3216,7 @@ mod tests {
         let ChromeScreen::List(list) = &mut flow.screen else {
             unreachable!()
         };
-        list.selected = 4;
+        list.selected = 2;
         assert_eq!(
             visible_pause_menu_rows(false).nth(list.selected),
             Some(PauseMenuRow::Inventory)
@@ -3224,7 +3232,7 @@ mod tests {
             Some(PauseMenuRow::Inventory)
         );
         assert_eq!(
-            list.selected, 5,
+            list.selected, 3,
             "Inventory moves past the inserted Load row"
         );
     }
@@ -3292,18 +3300,17 @@ mod tests {
         );
     }
 
-    /// Without a save, the shared Settings row sits before the recovered
-    /// inventory pair.
+    /// Without a save, the recovered inventory pair follows Save Game.
     #[test]
     fn pause_rows_route_to_the_recovered_inventory_screens() {
         let snapshot = empty_snapshot();
         let mut list = ListChrome::pause_menu(0);
-        list.selected = 4;
+        list.selected = 2;
         assert_eq!(
             list.confirm(&snapshot, false, true),
             ListEntryAction::OpenInventory
         );
-        list.selected = 5;
+        list.selected = 3;
         assert_eq!(
             list.confirm(&snapshot, false, true),
             ListEntryAction::OpenCharacter
@@ -3317,18 +3324,17 @@ mod tests {
         let mut flow = PlayChrome::new();
         flow.screen = ChromeScreen::List(ListChrome::pause_menu(0));
         if let ChromeScreen::List(list) = &mut flow.screen {
-            // No save slot: Settings follows Save Game.
-            list.selected = 3;
+            // No save slot: Settings is the penultimate row, immediately
+            // before the destructive Main Menu destination.
+            list.selected = 6;
         }
         assert!(flow
             .handle_input(ChromeInput::Fire, Some(&snapshot), None, &mut dialogue, 0,)
             .is_empty());
         assert!(matches!(flow.screen, ChromeScreen::Settings(_)));
 
-        // It is the same widget as the startup-menu path: Sound, Aim Assist,
-        // then the host Fullscreen toggle.
-        flow.handle_input(ChromeInput::Down, Some(&snapshot), None, &mut dialogue, 0);
-        flow.handle_input(ChromeInput::Down, Some(&snapshot), None, &mut dialogue, 0);
+        // It is the same widget as the startup-menu path, with Fullscreen
+        // first in both contexts.
         assert_eq!(
             flow.handle_input(ChromeInput::Fire, Some(&snapshot), None, &mut dialogue, 0),
             vec![ChromeAction::SetFullscreen { fullscreen: true }]
@@ -3342,7 +3348,7 @@ mod tests {
         );
         assert!(matches!(
             flow.screen,
-            ChromeScreen::List(ListChrome { selected: 3, .. })
+            ChromeScreen::List(ListChrome { selected: 6, .. })
         ));
     }
 
@@ -3356,7 +3362,7 @@ mod tests {
         let snapshot = empty_snapshot();
         flow.screen = ChromeScreen::List(ListChrome::pause_menu(0));
         if let ChromeScreen::List(list) = &mut flow.screen {
-            list.selected = 5;
+            list.selected = 3;
         }
         flow.handle_input(ChromeInput::Fire, Some(&snapshot), None, &mut dialogue, 0);
         assert!(matches!(flow.screen, ChromeScreen::Character));
@@ -3385,7 +3391,7 @@ mod tests {
         );
         assert!(matches!(
             &flow.screen,
-            ChromeScreen::List(list) if list.selected == 5
+            ChromeScreen::List(list) if list.selected == 3
         ));
         flow.screen = ChromeScreen::Character;
         assert_eq!(

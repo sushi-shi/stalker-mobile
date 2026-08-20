@@ -7,7 +7,7 @@ order = 60
 [settings]
 sound = "звуки"
 vibration = "вібро"
-aim_assist = "допомога прицілу"
+aim_assist = "автоприціл"
 fullscreen = "повний ек."
 language = "мова"
 

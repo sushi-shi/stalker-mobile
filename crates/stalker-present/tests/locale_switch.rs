@@ -196,6 +196,7 @@ const CONTENT_WIDTH: usize = 105;
 const CONTENT_Y: usize = 45;
 const LIST_ROW_HEIGHT: usize = 21;
 const LINE_HEIGHT: usize = 15;
+const SOUND_ROW_INDEX: usize = 1;
 
 /// The first column the row's own text can occupy.
 ///
@@ -623,7 +624,7 @@ fn the_language_row_is_drawn_at_the_size_of_the_rows_beside_it() {
         pack.set_locale(&language.tag, &bundle_asset)
             .unwrap_or_else(|error| panic!("{}: {error}", language.tag));
         let frame = settings_on_language_row(&pack);
-        let band = row_text_rows(&frame, 0);
+        let band = row_text_rows(&frame, SOUND_ROW_INDEX);
         assert!(
             !band.is_empty(),
             "{} Sound row drew nothing, so it cannot say what a row's size is",
@@ -704,8 +705,8 @@ fn the_language_row_cycles_and_asks_the_host_to_load() {
     flow.set_locale(pack.locale_tag());
     open_settings(&mut flow, &pack);
 
-    // Walk the cursor to the language row: Sound, Aim Assist, and Fullscreen
-    // first, with no hidden Vibra stop.
+    // Walk the cursor to the language row: Fullscreen and Sound first, with no
+    // hidden Vibra stop.
     let row = flow
         .language_row()
         .expect("the tree offers more than one language, so the row is there");
@@ -716,7 +717,11 @@ fn the_language_row_cycles_and_asks_the_host_to_load() {
         panic!("expected the settings screen");
     };
     assert_eq!(settings.selected, row);
-    assert_eq!(flow.settings_row_count(), row + 1);
+    assert_eq!(
+        flow.settings_row_count(),
+        row + 2,
+        "Aim Assist follows the language row"
+    );
 
     // One full cycle: every offered language once, in order, back to the
     // start, with a host load asked for at every step. The translations are in
@@ -979,6 +984,7 @@ fn runtime_authored_settings_labels_fit_the_recovered_list() {
 
         for label in [
             language.settings.sound.as_str(),
+            language.settings.aim_assist.as_str(),
             language.settings.fullscreen.as_str(),
             language.settings.language.as_str(),
         ] {

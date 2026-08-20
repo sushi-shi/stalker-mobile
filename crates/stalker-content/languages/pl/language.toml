@@ -8,7 +8,7 @@ order = 50
 [settings]
 sound = "dźwięki"
 vibration = "wibra"
-aim_assist = "wspomag. celow."
+aim_assist = "auto celow."
 fullscreen = "pełny ekran"
 language = "język"
 

@@ -529,6 +529,7 @@ fn the_settings_toggle_repaints_over_its_own_previous_frame() {
     // repaint owes nothing to what the surface already held.
     let mut fresh_flow = PlayChrome::new();
     fresh_flow.settings = flow.settings;
+    fresh_flow.set_fullscreen(true);
     fresh_flow.screen = ChromeScreen::Settings(SettingsChrome::open(0));
     let mut fresh = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
     fresh.begin_frame();

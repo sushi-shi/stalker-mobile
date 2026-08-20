@@ -618,13 +618,15 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
     assert!(question_ink > 50, "confirm question ink: {question_ink}");
 
     // "Yes" opens the menu; the recovered settings screen sits two rows
-    // down and draws its labels with the on/off glyphs right-aligned.
+    // down and draws its labels with the on/off glyphs right-aligned. Move
+    // past the leading Fullscreen action to exercise the recovered Sound row.
     chrome.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 10_000);
     chrome.handle_input(ChromeInput::Right, None, None, &mut dialogue, 10_000);
     assert!(chrome
         .handle_input(ChromeInput::Fire, None, None, &mut dialogue, 10_000)
         .is_empty());
     assert!(matches!(chrome.screen, ChromeScreen::Settings(_)));
+    chrome.handle_input(ChromeInput::Down, None, None, &mut dialogue, 10_000);
     let mut settings_frame = surface();
     assert!(chrome.render_overlay(&mut settings_frame, &pack, None, 10_050));
     save_png("settings-on.png", &settings_frame);
