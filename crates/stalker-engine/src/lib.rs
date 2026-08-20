@@ -26,9 +26,10 @@ pub use enemy_pose::{
 pub use gameplay::{
     available_map_journal, carried_weight_tenths, has_alternative_map_location,
     is_map_location_available, AimState, ConnectionState, EncounterState, EndingState,
-    GameplayState, InteractiveState, MuzzleFlash, PlayMode, PlayerCombat, ShopScreen, ShopState,
-    TargetMarker, TransitionState, TravelState, DAMAGE_VIBRATION_MILLIS, DEATH_MODE_MILLIS,
-    ENDING_MODE_MILLIS, ENEMY_MOVEMENT_CYCLE_MILLIS, ENEMY_SPAWN_STANCE, MAX_SECTIONS,
+    GameplayCameraPose, GameplayPlayerPose, GameplayScenePose, GameplayState, InteractiveState,
+    MuzzleFlash, PlayMode, PlayerCombat, ShopScreen, ShopState, TargetMarker, TransitionState,
+    TravelState, DAMAGE_VIBRATION_MILLIS, DEATH_MODE_MILLIS, ENDING_MODE_MILLIS,
+    ENEMY_MOVEMENT_CYCLE_MILLIS, ENEMY_SPAWN_STANCE, MAX_SECTIONS,
 };
 pub use level::LevelWorld;
 pub use random::JavaRandom;

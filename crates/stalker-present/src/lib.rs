@@ -190,148 +190,6 @@ pub use stalker_engine::{
     stance_death_window, DEATH_STANCE_SELECTOR, ENEMY_CORPSE_POSE_MS, ENEMY_DEATH_FALL_MILLIS,
 };
 
-/// `applyCameraBob()`'s pitch offset: the phase is `simulationTimeMillis &
-/// 1000` — a bitwise AND, not a modulo, exactly as the original computes it.
-fn camera_bob_degrees(now_millis: i32) -> f32 {
-    let phase = now_millis & 1000;
-    if phase > 1000 {
-        // Unreachable (`x & 1000 <= 1000`); Java reapplies the bare pitch.
-        0.0
-    } else if phase <= 500 {
-        (2.0 * phase as f32) / 1000.0
-    } else {
-        (2.0 * (1000 - phase) as f32) / 1000.0
-    }
-}
-
-/// The player camera in renderer convention. During a first-person
-/// `SUBLEVEL_CONNECTION` walk this is `animateSublevelConnection`'s exact
-/// camera path — the 500 ms aim-to-path yaw blend (pitch dropped, as the
-/// original's bare `setOrientation` drops it), then the two translation legs
-/// from the camera snapshot through the path control point to the walk-target
-/// viewpoint, with the frozen aim pitch plus `applyCameraBob`'s offset.
-/// Third-person transitions leave the camera at its held pose, exactly as the
-/// original animates the player group instead of the camera. Everywhere else:
-/// the recovered viewpoint plus free aim.
-fn game_camera(gameplay: &stalker_engine::GameplayState) -> CameraSnapshot {
-    let base = gameplay.base_camera_yaw_degrees as f32;
-    let held = CameraSnapshot {
-        position: gameplay.camera_position,
-        yaw_degrees: base + gameplay.aim.yaw_degrees,
-        // The recovered aim pitch is up-positive; the shared inspection
-        // camera's pitch is down-positive.
-        pitch_degrees: -gameplay.aim.pitch_degrees,
-        vertical_fov_degrees: 50.0,
-        free_flight: false,
-    };
-    let transition = &gameplay.transition;
-    if gameplay.mode != PlayMode::SublevelConnection
-        || gameplay.third_person_transition_active
-        || transition.source_viewpoint == transition.start_viewpoint
-    {
-        return held;
-    }
-    let now = gameplay.simulation_time_millis as i32;
-    let elapsed = now - transition.started_at_millis;
-    if elapsed <= 500 {
-        // The initial blend: live (frozen) aim yaw toward the path yaw, with
-        // the bare `setOrientation` dropping the pitch.
-        let blended = gameplay.aim.yaw_degrees
-            + ((transition.start_yaw_degrees - gameplay.aim.yaw_degrees) * elapsed as f32) / 500.0;
-        return CameraSnapshot {
-            position: gameplay.camera_position,
-            yaw_degrees: base + blended,
-            pitch_degrees: 0.0,
-            vertical_fov_degrees: 50.0,
-            free_flight: false,
-        };
-    }
-    let leg_elapsed = elapsed - 500;
-    let first = transition.first_leg_duration_millis;
-    let saved = transition.saved_camera_position;
-    let control = transition.control_point;
-    let (x, z, yaw) = if leg_elapsed <= first {
-        // Leg 1: snapshot -> control point, yaw start -> end.
-        let leg = leg_elapsed as f32;
-        (
-            saved[0] + ((control[0] - saved[0]) * leg) / first as f32,
-            saved[2] + ((control[1] - saved[2]) * leg) / first as f32,
-            transition.start_yaw_degrees
-                + ((transition.end_yaw_degrees - transition.start_yaw_degrees) * leg)
-                    / first as f32,
-        )
-    } else {
-        // Leg 2 restarts its own clock: control point -> walk target at the
-        // settled end yaw.
-        let leg = (leg_elapsed - first) as f32;
-        let target = transition.walk_target;
-        let second = transition.second_leg_duration_millis as f32;
-        (
-            control[0] + ((target[0] - control[0]) * leg) / second,
-            control[1] + ((target[1] - control[1]) * leg) / second,
-            transition.end_yaw_degrees,
-        )
-    };
-    CameraSnapshot {
-        position: [x, gameplay.camera_position[1], z],
-        yaw_degrees: base + yaw,
-        pitch_degrees: -(gameplay.aim.pitch_degrees + camera_bob_degrees(now)),
-        vertical_fov_degrees: 50.0,
-        free_flight: false,
-    }
-}
-
-fn third_person_player(gameplay: &stalker_engine::GameplayState) -> Option<PlayerFrame> {
-    if gameplay.mode != PlayMode::SublevelConnection || !gameplay.third_person_transition_active {
-        return None;
-    }
-    let transition = &gameplay.transition;
-    let elapsed = gameplay.simulation_time_millis as i32 - transition.started_at_millis;
-    // The recovered first 500 ms turns the held camera toward the path; the
-    // actor starts moving only when the two translation legs begin.
-    if elapsed <= 500 {
-        return None;
-    }
-    let leg_elapsed = elapsed - 500;
-    if leg_elapsed >= transition.first_leg_duration_millis + transition.second_leg_duration_millis {
-        return None;
-    }
-    let (position, path_yaw) = if leg_elapsed <= transition.first_leg_duration_millis {
-        let progress = leg_elapsed as f32 / transition.first_leg_duration_millis as f32;
-        (
-            [
-                transition.saved_camera_position[0]
-                    + (transition.control_point[0] - transition.saved_camera_position[0])
-                        * progress,
-                0.0,
-                transition.saved_camera_position[2]
-                    + (transition.control_point[1] - transition.saved_camera_position[2])
-                        * progress,
-            ],
-            transition.start_yaw_degrees,
-        )
-    } else {
-        let progress = (leg_elapsed - transition.first_leg_duration_millis) as f32
-            / transition.second_leg_duration_millis as f32;
-        (
-            [
-                transition.control_point[0]
-                    + (transition.walk_target[0] - transition.control_point[0]) * progress,
-                0.0,
-                transition.control_point[1]
-                    + (transition.walk_target[1] - transition.control_point[1]) * progress,
-            ],
-            transition.end_yaw_degrees,
-        )
-    };
-    let phase = gameplay.simulation_time_millis as i32 & 1000;
-    Some(PlayerFrame {
-        position,
-        yaw_degrees: gameplay.base_camera_yaw_degrees as f32 + 180.0 + path_yaw,
-        pose_time_ms: (2400 + (390 * phase) / 1000) as f32,
-    })
-}
-
 /// The dynamic gameplay state a resident level renderer needs each frame,
 /// derived from the engine's public [`GameSnapshot`]. The static side of the
 /// same level -- placement manifest and asset names -- comes once from
@@ -452,6 +310,7 @@ impl Presentation {
     /// world clock, and the play mode. `None` until a level is loaded.
     pub fn extract_game_frame(snapshot: &GameSnapshot) -> Option<GameFrame> {
         let gameplay = snapshot.gameplay.as_ref()?;
+        let scene_pose = gameplay.scene_pose();
         let section_index = gameplay.current_section;
         let enemies = (0..gameplay.enemies.count)
             .map(|index| {
@@ -489,9 +348,21 @@ impl Presentation {
             .collect();
         Some(GameFrame {
             section_index,
-            camera: game_camera(gameplay),
+            camera: CameraSnapshot {
+                position: scene_pose.camera.position,
+                yaw_degrees: scene_pose.camera.yaw_degrees,
+                // Gameplay retains the original up-positive pitch; the
+                // shared inspection camera consumes down-positive pitch.
+                pitch_degrees: -scene_pose.camera.pitch_degrees,
+                vertical_fov_degrees: 50.0,
+                free_flight: false,
+            },
             enemies,
-            player: third_person_player(gameplay),
+            player: scene_pose.player.map(|player| PlayerFrame {
+                position: player.position,
+                yaw_degrees: player.yaw_degrees,
+                pose_time_ms: player.pose_time_ms,
+            }),
             animation_time_milliseconds: gameplay.simulation_time_millis as f32,
             mode: gameplay.mode,
             paused: snapshot.paused,
@@ -834,7 +705,7 @@ mod tests {
     /// yaw blend with the pitch dropped, leg 1 from the snapshot to the
     /// control point, leg 2 restarting its own clock toward the walk target
     /// at the settled end yaw, `applyCameraBob`'s bitwise-AND phase, and the
-    /// third-person hold.
+    /// third-person camera prefix and detached-player walk.
     #[test]
     fn the_transition_camera_walks_the_recovered_legs() {
         let mut snapshot = slice_snapshot();
@@ -891,16 +762,26 @@ mod tests {
         assert_eq!(frame.camera.position, [2.5, 1.6, 6.5]);
         assert_eq!(frame.camera.yaw_degrees, 10.0 - 45.0);
 
-        // A third-person transition leaves the camera at its held pose.
+        // Third person changes only which node receives the two walk legs:
+        // the camera still completed the common 500-ms turn and dropped its
+        // pitch, then holds that resulting pose while the actor walks.
         snapshot
             .gameplay
             .as_mut()
             .unwrap()
             .third_person_transition_active = true;
+        snapshot.gameplay.as_mut().unwrap().simulation_time_millis = 250;
         let frame = Presentation::extract_game_frame(&snapshot).unwrap();
         assert_eq!(frame.camera.position, [0.0, 1.6, 5.0]);
-        assert_eq!(frame.camera.yaw_degrees, 30.0);
-        assert_eq!(frame.camera.pitch_degrees, -5.0);
+        assert_eq!(frame.camera.yaw_degrees, 10.0 + (20.0 + (-155.0) * 0.5));
+        assert_eq!(frame.camera.pitch_degrees, 0.0);
+        assert!(frame.player.is_none());
+
+        snapshot.gameplay.as_mut().unwrap().simulation_time_millis = 2_000;
+        let frame = Presentation::extract_game_frame(&snapshot).unwrap();
+        assert_eq!(frame.camera.position, [0.0, 1.6, 5.0]);
+        assert_eq!(frame.camera.yaw_degrees, 10.0 - 135.0);
+        assert_eq!(frame.camera.pitch_degrees, 0.0);
         let player = frame
             .player
             .expect("the detached camera walk draws its actor");

@@ -51,7 +51,29 @@ const BLOCKED_STASH_LOCATION: i32 = 9;
 const BLOCKED_STASH_SOURCE_SECTION: usize = 4;
 const BLOCKED_STASH_DESTINATION_SECTION: usize = 8;
 const BLOCKED_STASH_QUEST_ITEM: u8 = 127;
+const SUBLEVEL_CAMERA_TURN_MILLIS: i32 = 500;
+const WORLD_ANIMATION_PHASE_MASK: i32 = 1000;
+const CAMERA_BOB_HALF_CYCLE_MILLIS: i32 = 500;
+const CAMERA_BOB_PEAK_DEGREES: f32 = 2.0;
+const THIRD_PERSON_FACING_OFFSET_DEGREES: i32 = 180;
+const THIRD_PERSON_WALK_POSE_BASE_MILLIS: i32 = 2400;
+const THIRD_PERSON_WALK_POSE_RANGE_MILLIS: i32 = 390;
 use std::collections::BTreeMap;
+
+/// `applyCameraBob()`'s pitch offset. The phase is the recovered bitwise AND,
+/// not a modulo.
+fn camera_bob_degrees(now_millis: i32) -> f32 {
+    let phase = now_millis & WORLD_ANIMATION_PHASE_MASK;
+    if phase > WORLD_ANIMATION_PHASE_MASK {
+        // Unreachable for this mask; Java reapplies the bare pitch.
+        0.0
+    } else if phase <= CAMERA_BOB_HALF_CYCLE_MILLIS {
+        (CAMERA_BOB_PEAK_DEGREES * phase as f32) / WORLD_ANIMATION_PHASE_MASK as f32
+    } else {
+        (CAMERA_BOB_PEAK_DEGREES * (WORLD_ANIMATION_PHASE_MASK - phase) as f32)
+            / WORLD_ANIMATION_PHASE_MASK as f32
+    }
+}
 
 /// `World.enemyMovementCycleMillis` outside the ending cutscene.
 pub const ENEMY_MOVEMENT_CYCLE_MILLIS: i32 = 2000;
@@ -407,10 +429,10 @@ pub struct InteractiveState {
 ///
 /// Beyond the leg durations, this carries everything
 /// `animateSublevelConnection` reads to place the walking camera each frame,
-/// so a presentation layer can interpolate the exact recovered path
-/// statelessly from a snapshot: the transition-path control point, the
-/// derived start/end yaws (`computeTransitionYaw`), the camera snapshot the
-/// legs interpolate from, and the walk-target viewpoint position
+/// so [`GameplayState::scene_pose`] can derive the exact recovered path
+/// without a second mutable scene owner: the transition-path control point,
+/// the derived start/end yaws (`computeTransitionYaw`), the camera snapshot
+/// the legs interpolate from, and the walk-target viewpoint position
 /// (`viewpointRecords[...][transitionPathEndpointCode - 1]`, resolved at
 /// entry because the records cannot change mid-walk).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -459,6 +481,46 @@ impl Default for TransitionState {
             walk_target: [0.0; 2],
         }
     }
+}
+
+/// The camera pose produced by the live gameplay state, in the recovered
+/// world's coordinate and angle convention (pitch is up-positive).
+///
+/// This is derived state rather than another scene-graph owner. Keeping the
+/// transition interpolation here means every renderer sees the same camera
+/// path that gameplay timing selects.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GameplayCameraPose {
+    pub position: [f32; 3],
+    pub yaw_degrees: f32,
+    pub pitch_degrees: f32,
+}
+
+/// The detached player model pose during a recovered third-person room walk.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GameplayPlayerPose {
+    pub position: [f32; 3],
+    pub yaw_degrees: f32,
+    pub pose_time_ms: f32,
+}
+
+/// All player-owned scene nodes affected by `animateSublevelConnection`.
+///
+/// The original method always turns the camera during its first 500 ms, then
+/// moves either the camera or the detached player model for the two path legs.
+/// Exposing the pair together prevents consumers from reimplementing those
+/// two phases independently.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GameplayScenePose {
+    pub camera: GameplayCameraPose,
+    pub player: Option<GameplayPlayerPose>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct TransitionWalkPose {
+    position_xz: [f32; 2],
+    interpolated_yaw_degrees: f32,
+    leg_yaw_degrees: f32,
 }
 
 /// The map-travel marker animation (`Hud.mapTravel*`). It runs on the host
@@ -882,6 +944,133 @@ pub fn available_map_journal(context: &DialogueContext, current_location: i32) -
 }
 
 impl GameplayState {
+    /// Derives the one authoritative camera/player pose for the current
+    /// gameplay frame.
+    ///
+    /// `animateSublevelConnection` has an easily missed split owner: its
+    /// 500-ms prefix writes `activeCamera` even when the later walk is passed
+    /// `thirdPersonPlayerGroup`. After the prefix, first-person locations move
+    /// the camera and third-person locations leave that camera at the path's
+    /// start yaw while moving the player group. The complete split lives here
+    /// so presentation code only converts coordinate conventions.
+    pub fn scene_pose(&self) -> GameplayScenePose {
+        let base_yaw = self.base_camera_yaw_degrees as f32;
+        let held_camera = GameplayCameraPose {
+            position: self.camera_position,
+            yaw_degrees: base_yaw + self.aim.yaw_degrees,
+            pitch_degrees: self.aim.pitch_degrees,
+        };
+        let transition = &self.transition;
+        if self.mode != PlayMode::SublevelConnection
+            || transition.source_viewpoint == transition.start_viewpoint
+        {
+            return GameplayScenePose {
+                camera: held_camera,
+                player: None,
+            };
+        }
+
+        let now_millis = self.simulation_time_millis as i32;
+        let elapsed_millis = now_millis - transition.started_at_millis;
+        if elapsed_millis <= SUBLEVEL_CAMERA_TURN_MILLIS {
+            // The original stores the aim-relative blend before adding the
+            // integer base yaw. Keep that grouping, and model bare
+            // `setOrientation` dropping the old camera pitch.
+            let blended_aim_yaw = self.aim.yaw_degrees
+                + ((transition.start_yaw_degrees - self.aim.yaw_degrees) * elapsed_millis as f32)
+                    / SUBLEVEL_CAMERA_TURN_MILLIS as f32;
+            return GameplayScenePose {
+                camera: GameplayCameraPose {
+                    position: self.camera_position,
+                    yaw_degrees: base_yaw + blended_aim_yaw,
+                    pitch_degrees: 0.0,
+                },
+                player: None,
+            };
+        }
+
+        let leg_elapsed_millis = elapsed_millis - SUBLEVEL_CAMERA_TURN_MILLIS;
+        let walk = self.transition_walk_pose(leg_elapsed_millis);
+        if self.third_person_transition_active {
+            let player = (leg_elapsed_millis
+                < transition.first_leg_duration_millis + transition.second_leg_duration_millis)
+                .then(|| GameplayPlayerPose {
+                    position: [walk.position_xz[0], 0.0, walk.position_xz[1]],
+                    yaw_degrees: (self.base_camera_yaw_degrees + THIRD_PERSON_FACING_OFFSET_DEGREES)
+                        as f32
+                        + walk.leg_yaw_degrees,
+                    pose_time_ms: (THIRD_PERSON_WALK_POSE_BASE_MILLIS
+                        + (THIRD_PERSON_WALK_POSE_RANGE_MILLIS
+                            * (now_millis & WORLD_ANIMATION_PHASE_MASK))
+                            / WORLD_ANIMATION_PHASE_MASK) as f32,
+                });
+            GameplayScenePose {
+                // The 500-ms prefix ends at this exact pose. Later calls move
+                // only `thirdPersonPlayerGroup`, so the camera holds it.
+                camera: GameplayCameraPose {
+                    position: self.camera_position,
+                    yaw_degrees: base_yaw + transition.start_yaw_degrees,
+                    pitch_degrees: 0.0,
+                },
+                player,
+            }
+        } else {
+            GameplayScenePose {
+                camera: GameplayCameraPose {
+                    position: [
+                        walk.position_xz[0],
+                        self.camera_position[1],
+                        walk.position_xz[1],
+                    ],
+                    yaw_degrees: base_yaw + walk.interpolated_yaw_degrees,
+                    pitch_degrees: self.aim.pitch_degrees + camera_bob_degrees(now_millis),
+                },
+                player: None,
+            }
+        }
+    }
+
+    /// The shared two-leg path calculation. The caller decides which scene
+    /// node receives the result, exactly like `animateSublevelConnection`.
+    fn transition_walk_pose(&self, leg_elapsed_millis: i32) -> TransitionWalkPose {
+        let transition = &self.transition;
+        if leg_elapsed_millis <= transition.first_leg_duration_millis {
+            let elapsed = leg_elapsed_millis as f32;
+            let duration = transition.first_leg_duration_millis as f32;
+            TransitionWalkPose {
+                position_xz: [
+                    transition.saved_camera_position[0]
+                        + ((transition.control_point[0] - transition.saved_camera_position[0])
+                            * elapsed)
+                            / duration,
+                    transition.saved_camera_position[2]
+                        + ((transition.control_point[1] - transition.saved_camera_position[2])
+                            * elapsed)
+                            / duration,
+                ],
+                interpolated_yaw_degrees: transition.start_yaw_degrees
+                    + ((transition.end_yaw_degrees - transition.start_yaw_degrees) * elapsed)
+                        / duration,
+                leg_yaw_degrees: transition.start_yaw_degrees,
+            }
+        } else {
+            let elapsed = (leg_elapsed_millis - transition.first_leg_duration_millis) as f32;
+            let duration = transition.second_leg_duration_millis as f32;
+            TransitionWalkPose {
+                position_xz: [
+                    transition.control_point[0]
+                        + ((transition.walk_target[0] - transition.control_point[0]) * elapsed)
+                            / duration,
+                    transition.control_point[1]
+                        + ((transition.walk_target[1] - transition.control_point[1]) * elapsed)
+                            / duration,
+                ],
+                interpolated_yaw_degrees: transition.end_yaw_degrees,
+                leg_yaw_degrees: transition.end_yaw_degrees,
+            }
+        }
+    }
+
     /// Brings a restored save up to the current shape of the recovered state.
     ///
     /// `restore` installs a saved `GameplayState` verbatim rather than
@@ -2847,11 +3036,11 @@ impl GameplayState {
             return;
         }
         let elapsed = self.simulation_time_millis as i32 - self.transition.started_at_millis;
-        if elapsed <= 500 {
+        if elapsed <= SUBLEVEL_CAMERA_TURN_MILLIS {
             // The initial aim-to-path yaw blend: no walk, no footstep.
             return;
         }
-        let leg_elapsed = elapsed - 500;
+        let leg_elapsed = elapsed - SUBLEVEL_CAMERA_TURN_MILLIS;
         if leg_elapsed
             >= self.transition.first_leg_duration_millis
                 + self.transition.second_leg_duration_millis

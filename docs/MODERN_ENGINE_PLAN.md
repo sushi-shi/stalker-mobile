@@ -32,8 +32,11 @@ The architecture is now executable rather than only proposed:
   and validates/formats real Fluent catalogs.
 - `stalker-engine` provides private hybrid ECS storage, an explicit faithful
   schedule, deterministic input/time/RNG boundaries, typed dialogue execution,
-  current-format saves without a schema-version field, and a read-only
-  `InspectionSession`.
+  current-format saves without a schema-version field, a read-only
+  `InspectionSession`, and the authoritative derived gameplay scene pose. The
+  latter returns transition camera and detached-player transforms together, so
+  render extraction cannot duplicate or split `animateSublevelConnection`'s
+  camera-prefix/player-walk behavior.
 - `stalker-present` provides the 176x208 faithful logical canvas, shared render
   snapshots, and unrestricted free-camera behavior.
 - The WASM museum exports the shared JAR importer and inspection/presentation

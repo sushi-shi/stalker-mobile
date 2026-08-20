@@ -4,6 +4,17 @@ Last updated: 2026-08-20
 
 ## Completed
 
+- Unified the live section-transition pose under `stalker-engine`
+  (2026-08-20). `GameplayState::scene_pose` now derives the camera and detached
+  third-person player together from one two-leg path calculation, and
+  `stalker-present` only converts the recovered up-positive pitch to the
+  renderer convention. This also fixes third-person locations: the original
+  always turns `activeCamera` during the first 500 ms even though the later
+  legs move `thirdPersonPlayerGroup`; the earlier presentation branch skipped
+  that turn and incorrectly retained free-aim pitch. The existing production-
+  path unit coverage now checks both the shared camera prefix and the detached
+  actor walk; no new reference oracle or rendering path was added.
+
 - Corrected first-class M3G-effect and build-lens navigation (2026-08-20).
   Fire and glare texture resources are container-only navigation identities, so
   a build walk now visits each reconstructed `Fire1`, `LampGlare1`, or
