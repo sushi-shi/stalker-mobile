@@ -22,6 +22,11 @@ test("museum next reuses its WebGPU device", async ({
   browserErrors: _browserErrors,
 }) => {
   await openViewer(page, woodTable, "set-0", "webgpu");
+  const itemName = page.locator("[data-viewer-item-name]");
+  await expect(itemName).toHaveText("WoodTable1_00.mbac");
+  const itemNameBox = await itemName.boundingBox();
+  const orbitBox = await page.locator('[data-camera="orbit"]').boundingBox();
+  expect(itemNameBox?.y).toBeLessThan(orbitBox?.y ?? 0);
   const next = page.locator("[data-museum-next]");
   await expect(next).toHaveAttribute("href", new RegExp(`/museum/${woodTableLow}/`));
   const nextHref = await next.getAttribute("href");
@@ -55,6 +60,7 @@ test("museum next reuses its WebGPU device", async ({
   });
   expect(after.sameWindow).toBe(true);
   expect(after.device).toBe(before);
+  await expect(page.locator("[data-viewer-item-name]")).toHaveText("WoodTable1_00.mbac");
 });
 
 test("M3G connected grass plots have no raster seam", async ({

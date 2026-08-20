@@ -369,6 +369,7 @@ if (!hasRenderableExhibit) {
           <canvas aria-label={`3D viewer for ${name}`}></canvas>
           <div class="viewer-loading" data-viewer-loading>loading Rust/WASM renderer…</div>
           <div class="viewer-toolbar" aria-label="3D camera controls">
+            <strong class="viewer-item-name" data-viewer-item-name>{name}</strong>
             <button type="button" data-camera="orbit" aria-pressed="true">orbit</button>
             <button type="button" data-camera="reset">frame</button>
             <button type="button" data-back-faces aria-pressed="true" title="Show surfaces from both sides for free-camera inspection">back faces</button>

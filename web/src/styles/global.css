@@ -235,7 +235,8 @@ button:disabled, button:disabled:hover {
 .fly-hint { position: absolute; z-index: 3; top: .65rem; left: 50%; transform: translateX(-50%); margin: 0; padding: .3rem .6rem; border: 1px solid var(--line); background: #101210cc; color: var(--muted); font: .62rem ui-monospace,monospace; pointer-events: none; }
 .fly-hint[hidden] { display: none; }
 .fly-hint kbd { color: var(--accent); font: inherit; }
-.viewer-toolbar { position: absolute; z-index: 3; left: .65rem; bottom: .65rem; display: flex; align-items: end; gap: .25rem; padding: .25rem; border: 1px solid var(--line); background: #101210; }
+.viewer-toolbar { position: absolute; z-index: 3; left: .65rem; bottom: .65rem; display: flex; flex-wrap: wrap; align-items: end; gap: .25rem; padding: .25rem; border: 1px solid var(--line); background: #101210; }
+.viewer-item-name { flex-basis: 100%; padding: .08rem .3rem .18rem; overflow: hidden; color: var(--ink); font: .66rem ui-monospace,monospace; text-overflow: ellipsis; white-space: nowrap; }
 .viewer-toolbar button { padding: .32rem .55rem; font: .66rem ui-monospace,monospace; }
 .viewer-toolbar button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
 .texture-set-control, .animation-controls label { display: grid; gap: .15rem; font: .56rem ui-monospace,monospace; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
