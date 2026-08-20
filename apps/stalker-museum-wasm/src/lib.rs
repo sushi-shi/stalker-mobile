@@ -1406,11 +1406,16 @@ impl App {
         color_view: &wgpu::TextureView,
         depth: &stalker_gpu::DepthTexture,
     ) {
+        let background_primitives = self
+            .level_partitions
+            .as_ref()
+            .map_or(&[] as &[bool], |_| self.primitive_is_sky.as_slice());
         let draw_order = self.transparency.frame_order(
             &self.transforms,
             &self.camera_aligned,
             self.camera.position,
             self.animation_time_ms(),
+            background_primitives,
         );
         stalker_gpu::encode_scene_pass(
             encoder,
@@ -1426,6 +1431,7 @@ impl App {
                 material_bind_groups: &self.material_bind_groups,
                 material_blending_modes: &self.material_blending_modes,
                 material_cull_back_faces: &self.material_cull_back_faces,
+                background_primitives,
                 show_back_faces: self.show_back_faces,
                 clear_color: self.background_color(),
                 section_cameras: (self.render_scope != RenderScope::Section

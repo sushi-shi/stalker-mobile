@@ -540,9 +540,16 @@ impl TransparencyOrder {
         camera_aligned: &[bool],
         eye: glam::Vec3,
         animation_time_ms: f32,
+        background_primitives: &[bool],
     ) -> Vec<u32> {
         self.order
-            .frame_order(transforms, camera_aligned, eye, animation_time_ms)
+            .frame_order(
+                transforms,
+                camera_aligned,
+                eye,
+                animation_time_ms,
+                background_primitives,
+            )
             .into_iter()
             .map(|primitive| self.draw_by_primitive[primitive])
             .collect()
@@ -560,6 +567,9 @@ pub struct ScenePassResources<'a> {
     pub material_bind_groups: &'a [wgpu::BindGroup],
     pub material_blending_modes: &'a [i8],
     pub material_cull_back_faces: &'a [bool],
+    /// Per-primitive background identity. These draws keep depth testing but
+    /// use a pipeline with depth writes disabled.
+    pub background_primitives: &'a [bool],
     pub show_back_faces: bool,
     pub clear_color: wgpu::Color,
     /// Per-draw camera selection for level scope: each primitive's owning
@@ -640,7 +650,19 @@ pub fn encode_scene_pass(
         let blending_mode = resources.material_blending_modes[draw.material_index];
         let cull_back_faces =
             !resources.show_back_faces && resources.material_cull_back_faces[draw.material_index];
-        pass.set_pipeline(resources.pipelines.select(cull_back_faces, blending_mode));
+        let background = resources
+            .background_primitives
+            .get(draw.model_index)
+            .copied()
+            .unwrap_or(false);
+        let writes_depth = stalker_scene::depth_write_enabled(blending_mode, background);
+        pass.set_pipeline(if writes_depth {
+            resources.pipelines.select(cull_back_faces, blending_mode)
+        } else {
+            resources
+                .pipelines
+                .select_without_depth_write(cull_back_faces, blending_mode)
+        });
         if let Some(constant) = Jsr184Pipelines::blend_constant_for(blending_mode) {
             pass.set_blend_constant(constant);
         }
@@ -1241,6 +1263,7 @@ impl LevelSceneRenderer {
             &self.camera_aligned,
             frame.view.eye_position,
             frame.animation_time_ms,
+            &self.primitive_is_sky,
         );
         encode_scene_pass(
             encoder,
@@ -1256,6 +1279,7 @@ impl LevelSceneRenderer {
                 material_bind_groups: &self.material_bind_groups,
                 material_blending_modes: &self.material_blending_modes,
                 material_cull_back_faces: &self.material_cull_back_faces,
+                background_primitives: &self.primitive_is_sky,
                 show_back_faces: frame.show_back_faces,
                 clear_color: scoped_background_color(
                     self.render_scope,
@@ -1453,10 +1477,28 @@ mod tests {
             let order = TransparencyOrder::new(&scene, &draws);
             let transforms = vec![NodeTransform::default(); 3];
             assert_eq!(
-                order.frame_order(&transforms, &[false; 3], glam::Vec3::ZERO, 0.0),
+                order.frame_order(&transforms, &[false; 3], glam::Vec3::ZERO, 0.0, &[]),
                 [0, 1, 2]
             );
         }
+    }
+
+    #[test]
+    fn level_backgrounds_are_stably_moved_before_other_draws() {
+        let scene = scene_with(vec![primitive(), primitive(), primitive()], Vec::new());
+        let SceneGeometry { draws, .. } = SceneGeometry::new(&scene);
+        let order = TransparencyOrder::new(&scene, &draws);
+        let transforms = vec![NodeTransform::default(); 3];
+        assert_eq!(
+            order.frame_order(
+                &transforms,
+                &[false; 3],
+                glam::Vec3::ZERO,
+                0.0,
+                &[false, true, false],
+            ),
+            [1, 0, 2]
+        );
     }
 
     /// Occluding draws keep file order and come first; blended draws follow,
@@ -1498,7 +1540,7 @@ mod tests {
         let transforms = vec![at(0.0), at(1.0), at(0.0), at(5.0)];
         let camera_aligned = [false; 4];
         assert_eq!(
-            order.frame_order(&transforms, &camera_aligned, glam::Vec3::ZERO, 0.0),
+            order.frame_order(&transforms, &camera_aligned, glam::Vec3::ZERO, 0.0, &[],),
             [0, 2, 3, 1],
             "opaque first in file order, then the farthest blended draw"
         );
@@ -1507,7 +1549,8 @@ mod tests {
                 &transforms,
                 &camera_aligned,
                 glam::Vec3::new(0.0, 0.0, 10.0),
-                0.0
+                0.0,
+                &[],
             ),
             [0, 2, 1, 3],
             "moving the eye past both blended draws reverses their order"
@@ -1524,7 +1567,7 @@ mod tests {
         let order = TransparencyOrder::new(&scene, &draws);
         let transforms = vec![NodeTransform::default(); 3];
         assert_eq!(
-            order.frame_order(&transforms, &[false; 3], glam::Vec3::ONE, 0.0),
+            order.frame_order(&transforms, &[false; 3], glam::Vec3::ONE, 0.0, &[]),
             [0, 1, 2]
         );
     }
@@ -1565,7 +1608,7 @@ mod tests {
         // is moved to the tail.
         for eye in [glam::Vec3::ZERO, glam::Vec3::new(0.0, 0.0, 10.0)] {
             assert_eq!(
-                order.frame_order(&transforms, &camera_aligned, eye, 0.0),
+                order.frame_order(&transforms, &camera_aligned, eye, 0.0, &[]),
                 [0, 1, 3, 2],
                 "the cutouts must not be sorted from {eye:?}"
             );

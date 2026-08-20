@@ -848,11 +848,14 @@ pub fn render_level(
         .map(|primitive| primitive.sprite.is_some_and(|sprite| sprite.camera_aligned))
         .collect::<Vec<_>>();
     let screen_axes = stalker_scene::ScreenAxes::from_view(pose.target - pose.position, pose.up);
-    let draw_order = stalker_scene::TransparencyOrder::new(scene).frame_order(
+    let transparency = stalker_scene::TransparencyOrder::new(scene);
+    let background_primitives = level.map_or(&[] as &[bool], |level| level.sky_primitives);
+    let draw_order = transparency.frame_order(
         &transforms,
         &camera_aligned,
         pose.position,
         options.animation_time_ms,
+        background_primitives,
     );
 
     for primitive_index in draw_order {
@@ -889,7 +892,15 @@ pub fn render_level(
                     primitive.material_index
                 ))
             })?;
-        let writes_depth = material.draw_class().writes_depth();
+        // A placed sky is enclosing background geometry. It remains
+        // depth-tested, but never stamps the buffer: ordinary scenery drawn
+        // after it must survive even when it protrudes through the sky box.
+        let is_background = background_primitives
+            .get(primitive_index)
+            .copied()
+            .unwrap_or(false);
+        let writes_depth =
+            stalker_scene::depth_write_enabled(material.blending_mode, is_background);
         let lights = if let Some(outside) = &outside_level_lights {
             outside.as_slice()
         } else {
@@ -1334,6 +1345,59 @@ mod tests {
                 .chunks_exact(4)
                 .all(|pixel| pixel[1] < 10 || pixel == BACKGROUND),
             "a room the eye is not standing in contributed its sky"
+        );
+    }
+
+    #[test]
+    fn a_placed_sky_cannot_occlude_scenery_outside_its_box() {
+        let mut scene = two_quads(0);
+        // File order is deliberately hostile: the farther green scenery is
+        // first, then the nearer red sky wall. Ordinary opaque rendering
+        // would let that wall cover the scenery. Level background ordering
+        // moves the sky first, and its disabled depth write lets the later,
+        // farther scenery remain visible.
+        scene.primitives[0] = quad(-1.0, 0, [0.0, 1.0, 0.0, 1.0]);
+        scene.primitives[1] = quad(0.0, 1, [1.0, 0.0, 0.0, 1.0]);
+        let partitions = LevelPartitions::single_build(
+            "set-0",
+            vec![LevelSectionPartition {
+                index: 0,
+                primitive_range: 0..2,
+                light_range: 0..0,
+                bounds: Bounds {
+                    minimum: [-2.0; 3],
+                    maximum: [2.0; 3],
+                    center: [0.0; 3],
+                    radius: 2.0,
+                },
+                background_color: 0,
+            }],
+        );
+        let frame = LevelFrame {
+            partitions: &partitions,
+            sky_primitives: &[false, true],
+            sky_visible: true,
+            force_outside_inspection_light: false,
+            build_slot: 0,
+        };
+        let snapshot = render_level(
+            &scene,
+            &[None, None],
+            SnapshotOptions {
+                width: 32,
+                height: 32,
+                yaw_radians: 0.0,
+                pitch_radians: 0.0,
+                distance_in_radii: 0.25,
+                ..SnapshotOptions::default()
+            },
+            Some(frame),
+        )
+        .expect("renders");
+        let centre = centre_pixel(&snapshot);
+        assert!(
+            centre[1] > 200 && centre[0] < 10,
+            "sky wall covered the protruding scenery: {centre:?}"
         );
     }
 

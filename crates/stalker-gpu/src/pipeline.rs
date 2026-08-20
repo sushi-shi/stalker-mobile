@@ -209,6 +209,8 @@ impl Jsr184Layouts {
 /// `CompositingMode.ALPHA` rather than a convenience.
 pub struct BlendPipelines {
     pub opaque: wgpu::RenderPipeline,
+    /// Opaque background color with depth testing retained but writes off.
+    pub opaque_background: wgpu::RenderPipeline,
     /// `CompositingMode.ALPHA` over the recovered binary-alpha textures: the
     /// blend equation is retained -- at the alpha 1 every surviving fragment
     /// carries it evaluates to the source exactly -- while the depth write
@@ -279,13 +281,28 @@ impl BlendPipelines {
                 shader,
                 format,
                 cull_mode,
-                Composite { blend, class },
+                Composite {
+                    blend,
+                    writes_depth: class.writes_depth(),
+                },
                 label,
             )
         };
         let blended = |blend: wgpu::BlendState| build(Some(blend), DrawClass::Blended);
         Self {
             opaque: build(None, DrawClass::Opaque),
+            opaque_background: create_pipeline(
+                device,
+                layout,
+                shader,
+                format,
+                cull_mode,
+                Composite {
+                    blend: None,
+                    writes_depth: false,
+                },
+                label,
+            ),
             alpha_cutout: build(Some(wgpu::BlendState::ALPHA_BLENDING), DrawClass::Cutout),
             alpha: blended(wgpu::BlendState::ALPHA_BLENDING),
             additive: blended(additive),
@@ -314,6 +331,20 @@ impl BlendPipelines {
                 65 => &self.alpha_additive,
                 _ => &self.alpha,
             },
+        }
+    }
+
+    /// Selects the same blend equation without a depth write. Level skies use
+    /// this after being moved to the front of the draw order: they still test
+    /// against any earlier surface, but never hide later scenery.
+    pub fn for_mode_without_depth_write(&self, mode: i8) -> &wgpu::RenderPipeline {
+        match DrawClass::from_blending_mode(mode) {
+            DrawClass::Opaque => &self.opaque_background,
+            // The ordinary alpha fallback has the cutout's blend equation and
+            // already declines to write depth; the material uniform retains
+            // the cutout threshold, so transparent texels are still dropped.
+            DrawClass::Cutout => &self.alpha,
+            DrawClass::Blended => self.for_mode(mode),
         }
     }
 }
@@ -373,6 +404,18 @@ impl Jsr184Pipelines {
         }
     }
 
+    pub fn select_without_depth_write(
+        &self,
+        cull_back_faces: bool,
+        blending_mode: i8,
+    ) -> &wgpu::RenderPipeline {
+        if cull_back_faces {
+            self.culled.for_mode_without_depth_write(blending_mode)
+        } else {
+            self.unculled.for_mode_without_depth_write(blending_mode)
+        }
+    }
+
     /// The blend constant a mode needs, if any. Only mode 2 uses one.
     pub fn blend_constant_for(blending_mode: i8) -> Option<wgpu::Color> {
         (blending_mode == 2).then_some(HALF_BLEND_CONSTANT)
@@ -389,7 +432,7 @@ impl Jsr184Pipelines {
 #[derive(Clone, Copy)]
 struct Composite {
     blend: Option<wgpu::BlendState>,
-    class: DrawClass,
+    writes_depth: bool,
 }
 
 /// Builds one pipeline. Every field here is shared by both culling variants
@@ -431,7 +474,7 @@ fn create_pipeline(
             format: DEPTH_FORMAT,
             // Depth *testing* stays on for every pipeline: a blended surface
             // still hides behind opaque geometry, it just stops occluding.
-            depth_write_enabled: composite.class.writes_depth(),
+            depth_write_enabled: composite.writes_depth,
             depth_compare: wgpu::CompareFunction::Less,
             stencil: wgpu::StencilState::default(),
             bias: Default::default(),

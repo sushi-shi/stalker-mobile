@@ -465,6 +465,16 @@ impl DrawClass {
     }
 }
 
+/// The shared per-draw depth-write decision used by both rasterizers.
+///
+/// Material composition supplies the ordinary rule; placement semantics can
+/// only remove occlusion from an explicitly identified background. Keeping
+/// the combination here prevents the CPU prerenderer and GPU renderer from
+/// growing separate sky/depth policies.
+pub fn depth_write_enabled(blending_mode: i8, is_background: bool) -> bool {
+    DrawClass::from_blending_mode(blending_mode).writes_depth() && !is_background
+}
+
 /// Identifies a placed sky model by its recovered registry/archive name.
 ///
 /// The material rule above only reaches the M3G lineage, whose Z1 sky
@@ -1325,36 +1335,56 @@ impl TransparencyOrder {
         camera_aligned: &[bool],
         eye: glam::Vec3,
         animation_time_ms: f32,
+        background_primitives: &[bool],
     ) -> Vec<usize> {
         let mut order = self.opaque.clone();
-        if self.blended.is_empty() {
-            return order;
-        }
-        let distance = |primitive: usize| {
-            let matrix = transforms[primitive].matrix_at(animation_time_ms);
-            let origin = if camera_aligned[primitive] {
-                matrix.transform_point3(glam::Vec3::ZERO)
-            } else {
-                matrix.transform_point3(self.centroids[primitive])
+        if !self.blended.is_empty() {
+            let distance = |primitive: usize| {
+                let matrix = transforms[primitive].matrix_at(animation_time_ms);
+                let origin = if camera_aligned[primitive] {
+                    matrix.transform_point3(glam::Vec3::ZERO)
+                } else {
+                    matrix.transform_point3(self.centroids[primitive])
+                };
+                (origin - eye).length_squared()
             };
-            (origin - eye).length_squared()
-        };
-        let mut sorted = self
-            .blended
-            .iter()
-            .map(|primitive| (distance(*primitive), *primitive))
-            .collect::<Vec<_>>();
-        // Farthest first. `total_cmp` keeps a NaN centroid from making the sort
-        // order depend on comparison order, and the primitive index breaks ties
-        // so two coincident surfaces keep recovered file order.
-        sorted.sort_by(|left, right| {
-            right
-                .0
-                .total_cmp(&left.0)
-                .then_with(|| left.1.cmp(&right.1))
-        });
-        order.extend(sorted.into_iter().map(|(_, primitive)| primitive));
+            let mut sorted = self
+                .blended
+                .iter()
+                .map(|primitive| (distance(*primitive), *primitive))
+                .collect::<Vec<_>>();
+            // Farthest first. `total_cmp` keeps a NaN centroid from making the sort
+            // order depend on comparison order, and the primitive index breaks ties
+            // so two coincident surfaces keep recovered file order.
+            sorted.sort_by(|left, right| {
+                right
+                    .0
+                    .total_cmp(&left.0)
+                    .then_with(|| left.1.cmp(&right.1))
+            });
+            order.extend(sorted.into_iter().map(|(_, primitive)| primitive));
+        }
+
+        // Placed level skies are enclosing geometry, not occluders. Moving
+        // explicitly identified backgrounds to the head pairs with disabled
+        // depth writes so later scenery can protrude through the sky box. An
+        // empty slice is the ordinary exhibit path and leaves `order` intact.
         order
+            .iter()
+            .copied()
+            .filter(|&primitive| {
+                background_primitives
+                    .get(primitive)
+                    .copied()
+                    .unwrap_or(false)
+            })
+            .chain(order.iter().copied().filter(|&primitive| {
+                !background_primitives
+                    .get(primitive)
+                    .copied()
+                    .unwrap_or(false)
+            }))
+            .collect()
     }
 }
 
@@ -4173,6 +4203,11 @@ mod tests {
         for class in [DrawClass::Opaque, DrawClass::Cutout, DrawClass::Blended] {
             assert_eq!(class.writes_depth(), !class.sorts_back_to_front());
         }
+        assert!(depth_write_enabled(0, false));
+        assert!(depth_write_enabled(JSR184_ALPHA_BLENDING_MODE, false));
+        assert!(!depth_write_enabled(65, false));
+        assert!(!depth_write_enabled(0, true));
+        assert!(!depth_write_enabled(JSR184_ALPHA_BLENDING_MODE, true));
     }
 
     /// The cutout's cutoff has to *discard* something. `ForestDecors.m3g`

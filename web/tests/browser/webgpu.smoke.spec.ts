@@ -16,6 +16,8 @@ const woodTable = "26fc4d5e072553ca432a8a98e6edefd715888018e8283f8bbbb965aad65a6
 const woodTableLow = "b1dd5fce16c659bac46645151ebe87da62b82ded7b7184023390e973c46845e3";
 const twoRoomLevel = "b0ad2a3f56dc9c62d8491716822784e10b1f80181473b3b7e3a5100915fdf7b3";
 const connectedGrassLevel = "2160ff74ae96131015618e0a340d5b2b11279189a0bd99fefd98c561ccabdae0";
+const skyDepthLevel = "b0f75e64cb76ba2287781bf90be8cfb524b31f79b784df8d83a6c3d8101a437e";
+const objectDepthLevel = "29edaf0c1ca9638f44c1b5dd523d3ecc25003cbcb818386fac0101ca5ffbd611";
 
 test("museum next reuses its WebGPU device", async ({
   page,
@@ -105,6 +107,42 @@ test("M3G connected grass plots have no raster seam", async ({
     }));
   }));
   await expect(canvas).toHaveScreenshot("m3g-connected-grass.png");
+});
+
+test("M3G level skies stay behind trees protruding through the sky box", async ({
+  page,
+  browserErrors: _browserErrors,
+}) => {
+  const { stage, canvas } = await openLevel(
+    page,
+    skyDepthLevel,
+    "build=nokia-n70.jar&section=7&viewpoint=0&test=1",
+  );
+  await stage.locator(".viewer-toolbar, .fly-hint").evaluateAll((nodes) => {
+    nodes.forEach((node) => ((node as HTMLElement).style.visibility = "hidden"));
+  });
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  }));
+  await expect(canvas).toHaveScreenshot("m3g-sky-behind-trees.png");
+});
+
+test("M3G l4s9 keeps barrels, cover, and bandits in per-pixel depth", async ({
+  page,
+  browserErrors: _browserErrors,
+}) => {
+  const { stage, canvas } = await openLevel(
+    page,
+    objectDepthLevel,
+    "build=nokia-n70.jar&section=9&viewpoint=0&test=1",
+  );
+  await stage.locator(".viewer-toolbar, .fly-hint").evaluateAll((nodes) => {
+    nodes.forEach((node) => ((node as HTMLElement).style.visibility = "hidden"));
+  });
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  }));
+  await expect(canvas).toHaveScreenshot("m3g-l4s9-object-depth.png");
 });
 const armedMascotLevel = "2ef57b40bfa289caec008cab55825721b4329ef8a6bcab06400191c956f19da3";
 const mascotAk = "2b38edf03ab9838b0c7b812275074f9cd6ee6aba51d365f290bcd7a8a3e2324c";
