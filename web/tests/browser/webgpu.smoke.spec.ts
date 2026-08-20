@@ -871,6 +871,33 @@ test("the Rust menu stays interactive while l0 loads in the background", async (
   await expect(page.locator("[data-play-boot-canvas]")).toBeHidden();
 });
 
+test("a background browser tab keeps menu music alive", async ({ page, browserErrors: _browserErrors }) => {
+  test.setTimeout(180_000);
+  const jar = path.resolve("../_originals/nokia-n70_ru.jar");
+  test.skip(!existsSync(jar), "original archives are intentionally not distributed");
+
+  await page.goto("/play/?test=1", { waitUntil: "domcontentloaded" });
+  await expect.poll(() => page.evaluate(() => Boolean(
+    (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame,
+  ))).toBe(true);
+  if ((await chromeScreen(page)) === "sound_confirm") await pressKey(page, "KeyE");
+  await expect.poll(() => chromeScreen(page)).toBe("main_menu");
+  await expect.poll(() => page.evaluate(() => {
+    const game = (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame;
+    return JSON.parse(game.audio_stats_json()).director.started["menu-music"] ?? 0;
+  })).toBeGreaterThanOrEqual(1);
+
+  const stops = await page.evaluate(() => {
+    const game = (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame;
+    const before = JSON.parse(game.audio_stats_json()).director.stop_commands;
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    const after = JSON.parse(game.audio_stats_json()).director.stop_commands;
+    return { before, after };
+  });
+  expect(stops.after).toBe(stops.before);
+});
+
 test("main and in-game menus share fullscreen and save-transfer settings", async ({ page, browserErrors: _browserErrors }) => {
   test.setTimeout(180_000);
   const jar = path.resolve("../_originals/nokia-n70_ru.jar");

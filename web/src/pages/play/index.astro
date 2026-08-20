@@ -451,16 +451,12 @@ const base = import.meta.env.BASE_URL;
     });
     window.addEventListener("keyup", (event) => aimKeyEdge(event.code, false));
     window.addEventListener("blur", releaseAimKeys);
-    // The recovered hideNotify behavior: a hidden page stops whatever is
-    // sounding (the original stopped audio when the canvas lost the screen).
+    // A background tab must not leave an aim key latched. It does not map to
+    // MIDP hideNotify, though: the browser still owns a live page and WebAudio
+    // is expected to keep sounding while another tab is in front.
     document.addEventListener("visibilitychange", () => {
       if (document.hidden && game) {
         releaseAimKeys();
-        try {
-          game.host_hidden?.();
-        } catch (error) {
-          console.error(error);
-        }
       }
     });
   };
