@@ -13,8 +13,49 @@ import type { Page } from "@playwright/test";
 
 const woodReel = "1175ae798b6fe8de2c96bce1e2f348ff20491d9930f6c140bebf0c9dc00be854";
 const woodTable = "26fc4d5e072553ca432a8a98e6edefd715888018e8283f8bbbb965aad65a6007";
+const woodTableLow = "b1dd5fce16c659bac46645151ebe87da62b82ded7b7184023390e973c46845e3";
 const twoRoomLevel = "b0ad2a3f56dc9c62d8491716822784e10b1f80181473b3b7e3a5100915fdf7b3";
 const connectedGrassLevel = "2160ff74ae96131015618e0a340d5b2b11279189a0bd99fefd98c561ccabdae0";
+
+test("museum next reuses its WebGPU device", async ({
+  page,
+  browserErrors: _browserErrors,
+}) => {
+  await openViewer(page, woodTable, "set-0", "webgpu");
+  const next = page.locator("[data-museum-next]");
+  await expect(next).toHaveAttribute("href", new RegExp(`/museum/${woodTableLow}/`));
+  const nextHref = await next.getAttribute("href");
+  if (!nextHref) throw new Error("next exhibit has no URL");
+  await expect.poll(() => page.evaluate(async (href) => {
+    const url = new URL(href, window.location.href).href;
+    const pages = (window as unknown as Record<string, Map<string, Promise<unknown>>>)
+      .__stalkerMuseumWarmedPages;
+    const preload = pages?.get(url);
+    if (!preload) return false;
+    await preload;
+    return true;
+  }, nextHref)).toBe(true);
+
+  const before = await page.evaluate(() => {
+    (window as unknown as Record<string, unknown>).__museumWindowToken = {};
+    const viewer = (window as unknown as Record<string, any>).__stalkerActiveMuseumViewer;
+    return viewer.renderer_device_id();
+  });
+  await next.click();
+  await expect(page).toHaveURL(new RegExp(`/museum/${woodTableLow}/`));
+  await expect(page.locator("[data-rust-viewer]")).toHaveAttribute("data-viewer-ready", "true", {
+    timeout: 30_000,
+  });
+  const after = await page.evaluate(() => {
+    const values = window as unknown as Record<string, any>;
+    return {
+      device: values.__stalkerActiveMuseumViewer.renderer_device_id(),
+      sameWindow: Boolean(values.__museumWindowToken),
+    };
+  });
+  expect(after.sameWindow).toBe(true);
+  expect(after.device).toBe(before);
+});
 
 test("M3G connected grass plots have no raster seam", async ({
   page,

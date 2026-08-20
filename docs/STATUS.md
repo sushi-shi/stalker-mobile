@@ -4,6 +4,18 @@ Last updated: 2026-08-19
 
 ## Completed
 
+- Made museum Previous/Next navigation resident at the browser-session layer
+  (2026-08-20). Detail pages now swap through Astro without replacing the
+  window, stop the departing scene loop, retain one WebGPU adapter/device and
+  decoded-image cache, and warm both adjacent pages plus the exact placement,
+  model, and texture inputs they reference. The 616 raw catalog resources are
+  only about 3 MB, but generated scenes and snapshots occupy about 246 MB, so
+  instantiating every exhibit eagerly would be wasteful; bounded adjacent
+  preloading removes the visible restart while avoiding that derived-data
+  residency. WebGL2 remains correctly per-canvas because its device owns the
+  canvas GL context. A browser regression crosses two real Mascot exhibits and
+  proves the window and opaque WebGPU-device identity both survive Next.
+
 - Repaired the shipped l9 section-8 stash dead end with one explicit modern
   campaign rule (2026-08-20). Both the M3G and Mascot level payloads gate the
   sole section 4 -> section 8 route on temporary quest item 127, but neither

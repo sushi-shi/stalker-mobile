@@ -1,5 +1,6 @@
 ---
 import "../styles/global.css";
+import { ClientRouter } from "astro:transitions";
 
 interface Props {
   title?: string;
@@ -29,14 +30,15 @@ const current = (prefix: string) => path.startsWith(`${base}${prefix}`.replaceAl
     <meta name="description" content={description} />
     <meta name="theme-color" content={museum ? "#101210" : "#ffffff"} />
     <title>{title}</title>
+    {immersive && museum && <ClientRouter fallback="swap" />}
   </head>
   <body class:list={{ immersive, museum }}>
     <a class="skip-link" href="#main">Skip to content</a>
     <header class="site-header">
-      <a class="wordmark" href={base}>S.T.A.L.K.E.R. <span>Mobile archive</span></a>
+      <a class="wordmark" href={base} data-astro-reload>S.T.A.L.K.E.R. <span>Mobile archive</span></a>
       <nav aria-label="Primary navigation">
-        <a href={`${base}play/`} aria-current={current("play/") ? "page" : undefined}>Play</a>
-        <a href={`${base}museum/`} aria-current={current("museum/") ? "page" : undefined}>Museum</a>
+        <a href={`${base}play/`} data-astro-reload aria-current={current("play/") ? "page" : undefined}>Play</a>
+        <a href={`${base}museum/`} data-astro-reload aria-current={current("museum/") ? "page" : undefined}>Museum</a>
       </nav>
     </header>
     <main id="main">

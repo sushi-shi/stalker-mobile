@@ -476,18 +476,109 @@ if (!hasRenderableExhibit) {
       data-museum-navigation
       data-build-navigation={JSON.stringify(buildNavigation)}
     >
-      <a href={`${base}museum/${previous.sha256}/`} data-museum-previous rel="prev">← previous</a>
+      <a href={`${base}museum/${previous.sha256}/`} data-museum-previous data-astro-prefetch="load" rel="prev">← previous</a>
       <span class="museum-bottom-filter" data-museum-filter aria-label="Current museum filter">all builds</span>
-      <a href={`${base}museum/${next.sha256}/`} data-museum-next rel="next">next →</a>
+      <a href={`${base}museum/${next.sha256}/`} data-museum-next data-astro-prefetch="load" rel="next">next →</a>
     </nav>
   </div>
 </Layout>
 
-<script is:inline>
+<script is:inline data-astro-rerun>
+(() => {
   // The recovered rate. `Viewer::set_playback_speed` scales only the
   // wall-clock to exhibit-clock conversion, so the timeline this page reads
   // back and asserts on stays in recovered milliseconds at every setting.
   const RECOVERED_PLAYBACK_SPEED = 1;
+  window.__stalkerMuseumPageAbort?.abort();
+  const museumPageAbort = new AbortController();
+  window.__stalkerMuseumPageAbort = museumPageAbort;
+  const globalListener = { signal: museumPageAbort.signal };
+
+  // Astro keeps this window (and the WASM module's shared WebGPU device)
+  // alive while replacing one exhibit page with the next. Stop only the old
+  // scene loop before its canvas leaves the document.
+  document.addEventListener("astro:before-swap", () => {
+    document.dispatchEvent(new CustomEvent("stalker-before-museum-navigation"));
+    window.__stalkerActiveMuseumViewer?.stop?.();
+    delete window.__stalkerActiveMuseumViewer;
+    delete window.__stalkerMuseumViewer;
+    delete window.__stalkerLevelViewer;
+  }, { once: true, signal: museumPageAbort.signal });
+
+  const navigateMuseum = (destination) => {
+    document.dispatchEvent(new CustomEvent("stalker-before-museum-navigation"));
+    const link = document.createElement("a");
+    link.href = destination;
+    link.hidden = true;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  };
+
+  // Previous/Next are the only unbounded museum navigation path. Warm both
+  // adjacent pages and their actual renderer inputs while the current exhibit
+  // is being viewed; keep the cache on `window` so Astro page swaps retain it.
+  const warmedAssets = window.__stalkerMuseumWarmedAssets ||= new Map();
+  const warmedPages = window.__stalkerMuseumWarmedPages ||= new Map();
+  const warmAsset = (source, base = window.location.href) => {
+    if (!source || source.startsWith("data:")) return Promise.resolve();
+    const url = new URL(source, base).href;
+    if (!warmedAssets.has(url)) {
+      warmedAssets.set(url, fetch(url).then((response) => {
+        if (!response.ok) throw new Error(`museum preload failed: ${response.status} (${url})`);
+      }).catch(() => {}));
+    }
+    return warmedAssets.get(url);
+  };
+  const collectAssetUrls = (value, output) => {
+    if (Array.isArray(value)) {
+      value.forEach((entry) => collectAssetUrls(entry, output));
+      return;
+    }
+    if (!value || typeof value !== "object") return;
+    Object.entries(value).forEach(([key, entry]) => {
+      if ((key === "url" || key === "asset_url" || key === "placement_url") && typeof entry === "string") {
+        output.add(entry);
+      } else collectAssetUrls(entry, output);
+    });
+  };
+  const warmPage = (source) => {
+    const url = new URL(source, window.location.href).href;
+    if (!warmedPages.has(url)) {
+      warmedPages.set(url, fetch(url).then(async (response) => {
+        if (!response.ok) throw new Error(`museum page preload failed: ${response.status} (${url})`);
+        const documentCopy = new DOMParser().parseFromString(await response.text(), "text/html");
+        const assets = new Set();
+        documentCopy.querySelectorAll("img[src], source[src]").forEach((node) => assets.add(node.getAttribute("src")));
+        const viewer = documentCopy.querySelector("[data-rust-viewer]");
+        if (viewer?.dataset.blob) assets.add(viewer.dataset.blob);
+        for (const key of ["textureSets", "characterSkins"]) {
+          if (viewer?.dataset[key]) collectAssetUrls(JSON.parse(viewer.dataset[key]), assets);
+        }
+        const level = documentCopy.querySelector("[data-level-exhibit]");
+        const placementSets = level ? JSON.parse(level.dataset.placementSets || "[]") : [];
+        collectAssetUrls(placementSets, assets);
+        await Promise.all(placementSets.map(async (set) => {
+          if (!set.placement_url) return;
+          const manifestUrl = new URL(set.placement_url, url).href;
+          const manifest = await fetch(manifestUrl).then((entry) => entry.ok ? entry.json() : null).catch(() => null);
+          if (manifest) collectAssetUrls(manifest, assets);
+        }));
+        await Promise.all([...assets].map((asset) => warmAsset(asset, url)));
+        const wasm = viewer?.dataset.wasm || level?.dataset.wasm;
+        if (wasm) await import(new URL(wasm, url).href).then((module) => module.default()).catch(() => {});
+      }).catch(() => {}));
+    }
+    return warmedPages.get(url);
+  };
+  const warmAdjacentExhibits = () => {
+    const links = document.querySelectorAll("[data-museum-previous], [data-museum-next]");
+    links.forEach((link) => warmPage(link.href));
+  };
+  const scheduleAdjacentWarm = () => {
+    const schedule = window.requestIdleCallback || ((callback) => window.setTimeout(callback, 0));
+    schedule(warmAdjacentExhibits, { timeout: 1_000 });
+  };
   // Every other selection on this page persists by riding in the URL, because
   // the build lens, texture set and payload version all navigate rather than
   // mutate. The viewing speed persists the same way, and the recovered rate
@@ -520,7 +611,7 @@ if (!hasRenderableExhibit) {
       // clock without it would mean measuring pixels of a five-frame cycle.
       window.__stalkerSpriteAnimation = event.detail;
     }
-  });
+  }, globalListener);
   // Pointer Lock is only ever granted from a trusted user gesture, so a scene
   // that opens in fly cannot be handed the mouse until the visitor clicks it.
   // That is a browser rule the page must explain rather than fight; the hint
@@ -529,7 +620,7 @@ if (!hasRenderableExhibit) {
     const update = () => {
       if (hint) hint.hidden = viewer.camera_mode() !== "fly" || viewer.pointer_captured();
     };
-    document.addEventListener("pointerlockchange", update);
+    document.addEventListener("pointerlockchange", update, globalListener);
     update();
     return update;
   };
@@ -565,8 +656,8 @@ if (!hasRenderableExhibit) {
       nextLink.href = buildHref(selectedNavigation.next);
     };
     applyBuildLens();
-    window.addEventListener("popstate", applyBuildLens);
-    document.addEventListener("stalker-museum-lens-applied", applyBuildLens);
+    window.addEventListener("popstate", applyBuildLens, globalListener);
+    document.addEventListener("stalker-museum-lens-applied", applyBuildLens, globalListener);
   }
 
   const levelExhibit = document.querySelector("[data-level-exhibit]");
@@ -636,7 +727,7 @@ if (!hasRenderableExhibit) {
         // who asked for it, and there is no way to ask again except by
         // editing the URL.
         if (current.searchParams.get("test") === "1") url.searchParams.set("test", "1");
-        window.location.href = url.href;
+        navigateMuseum(url.href);
       });
     }
   }
@@ -659,7 +750,7 @@ if (!hasRenderableExhibit) {
         // Storage can be disabled; the selected build still remains usable.
       }
     };
-    document.addEventListener("stalker-before-museum-navigation", saveLevelCamera);
+    document.addEventListener("stalker-before-museum-navigation", saveLevelCamera, globalListener);
     const fetchLevelAsset = async (url, label) => {
       const normalized = url.startsWith("generated/") ? `${levelExhibit.dataset.base}${url}` : url;
       const resolved = new URL(normalized, window.location.origin);
@@ -864,7 +955,7 @@ if (!hasRenderableExhibit) {
         manifestBuffers = manifests.map((entry) =>
           new TextEncoder().encode(JSON.stringify(runtimeManifest(entry))));
         loading.textContent = `loading ${assets.size} exact model/texture pair${assets.size === 1 ? "" : "s"} and ${spriteTextures.size} sprite texture${spriteTextures.size === 1 ? "" : "s"}…`;
-        const imageCache = new Map();
+        const imageCache = window.__stalkerMuseumDecodedImages ||= new Map();
         const loadImage = (resource, label) => {
           if (!resource?.asset_url && !resource?.url) return Promise.resolve(undefined);
           const url = resource.asset_url || resource.url;
@@ -926,6 +1017,7 @@ if (!hasRenderableExhibit) {
           loadedSprites.map((asset) => asset.textureImage),
         );
         levelViewer = viewer;
+        window.__stalkerActiveMuseumViewer = viewer;
         // The selector's options and the viewer's resident builds must be the
         // same list in the same order, or "the build showing" would mean two
         // different things depending on which one you asked.
@@ -1117,7 +1209,7 @@ if (!hasRenderableExhibit) {
           const url = levelUrl(viewer.level_section(), null, archive);
           if (changed || url.href !== window.location.href) history.pushState(null, "", url);
           document.dispatchEvent(new CustomEvent("stalker-museum-lens-applied"));
-        });
+        }, globalListener);
         // Back and Forward move the lens the same way the selector does; the
         // viewer is the one owner, so history only ever has to say which build
         // it should be showing.
@@ -1129,7 +1221,7 @@ if (!hasRenderableExhibit) {
           if (Number.isInteger(requested) && requested !== viewer.level_section()) {
             switchSection(requested);
           }
-        });
+        }, globalListener);
         sceneStage.dataset.viewerReady = "true";
         if (new URL(window.location.href).searchParams.get("test") === "1") {
           window.__stalkerLevelViewer = viewer;
@@ -1201,6 +1293,7 @@ if (!hasRenderableExhibit) {
             viewer.set_animation_time_ms(Number(animationTime.value));
           });
           const updateAnimationControl = () => {
+            if (museumPageAbort.signal.aborted) return;
             if (playing && !animationTime.matches(":active")) {
               animationTime.value = String(viewer.animation_time_ms());
             }
@@ -1254,7 +1347,7 @@ if (!hasRenderableExhibit) {
           || textureSets[0];
         const selector = viewerHost.querySelector("[data-texture-set]");
         if (selector && selectedSet) selector.value = selectedSet.id;
-        const decodedTextureCache = new Map();
+        const decodedTextureCache = window.__stalkerMuseumDecodedImages ||= new Map();
         const loadTextureImages = async (textures) => {
           const images = [];
           await Promise.all((textures || []).map(async (texture) => {
@@ -1341,6 +1434,7 @@ if (!hasRenderableExhibit) {
             : viewerHost.dataset.format === "scene"
               ? module.start_scene_viewer_json
               : module.start_z1_viewer)(canvas, modelBytes, textureImages);
+        window.__stalkerActiveMuseumViewer = viewer;
         if (characterWeaponOnly) {
           viewer.set_animation_playing(false);
           viewer.set_animation_time_ms(0);
@@ -1473,7 +1567,7 @@ if (!hasRenderableExhibit) {
             // Storage can be disabled; fall back to a normal variant reload.
           }
         };
-        document.addEventListener("stalker-before-museum-navigation", saveCameraState);
+        document.addEventListener("stalker-before-museum-navigation", saveCameraState, globalListener);
         selector?.addEventListener("change", () => {
           const textureSet = textureSets.find((set) => set.id === selector.value);
           if (!applyCharacterTextureSet?.(textureSet)) {
@@ -1494,7 +1588,7 @@ if (!hasRenderableExhibit) {
           const currentParameters = new URL(window.location.href).searchParams;
           for (const [key, value] of currentParameters) url.searchParams.set(key, value);
           updateParameters(url.searchParams);
-          window.location.href = url.href;
+          navigateMuseum(url.href);
         };
         viewerHost.querySelector("[data-model-version]")?.addEventListener("change", (event) => {
           navigateToVersion(event.currentTarget.value, (parameters) => parameters.delete("build"));
@@ -1546,6 +1640,7 @@ if (!hasRenderableExhibit) {
             viewer.set_animation_time_ms(Number(animationTime.value));
           });
           const updateAnimationControl = () => {
+            if (museumPageAbort.signal.aborted) return;
             if (playing && !animationTime.matches(":active")) {
               animationTime.value = String(viewer.animation_time_ms());
             }
@@ -1568,6 +1663,9 @@ if (!hasRenderableExhibit) {
   };
   window.addEventListener("keydown", (event) => {
     const destination = links[event.key];
-    if (destination && !(event.target instanceof HTMLInputElement)) window.location.href = destination;
-  });
+    if (destination && !(event.target instanceof HTMLInputElement)) navigateMuseum(destination);
+  }, globalListener);
+  document.addEventListener("stalker-museum-lens-applied", scheduleAdjacentWarm, globalListener);
+  scheduleAdjacentWarm();
+})();
 </script>

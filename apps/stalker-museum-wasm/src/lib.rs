@@ -50,6 +50,122 @@ const STANDALONE_M3G_BACKGROUND: wgpu::Color = wgpu::Color {
     a: 1.0,
 };
 
+/// The browser's WebGPU device is a museum-session resource, not an exhibit
+/// resource. Astro swaps exhibit DOM in place, so retaining this handle avoids
+/// negotiating a new adapter/device every time Previous or Next is pressed.
+/// WebGL2 remains per-canvas: its device is backed by the canvas' GL context
+/// and cannot safely migrate to the next surface.
+struct SharedWebGpu {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    device_id: u32,
+}
+
+thread_local! {
+    static SHARED_WEBGPU: RefCell<Option<Rc<SharedWebGpu>>> = const { RefCell::new(None) };
+    static NEXT_GPU_DEVICE_ID: RefCell<u32> = const { RefCell::new(1) };
+}
+
+struct GpuHandles {
+    surface: wgpu::Surface<'static>,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    renderer_backend: &'static str,
+    device_id: u32,
+}
+
+fn next_gpu_device_id() -> u32 {
+    NEXT_GPU_DEVICE_ID.with(|next| {
+        let mut next = next.borrow_mut();
+        let current = *next;
+        *next = next.saturating_add(1);
+        current
+    })
+}
+
+async fn museum_gpu(canvas: HtmlCanvasElement) -> Result<GpuHandles, JsValue> {
+    let cached = SHARED_WEBGPU.with(|slot| slot.borrow().clone());
+    let instance = cached.as_ref().map_or_else(
+        || {
+            wgpu::Instance::new(&wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL,
+                ..Default::default()
+            })
+        },
+        |shared| shared.instance.clone(),
+    );
+    let surface = instance
+        .create_surface(wgpu::SurfaceTarget::Canvas(canvas))
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    if let Some(shared) = cached {
+        return Ok(GpuHandles {
+            surface,
+            adapter: shared.adapter.clone(),
+            device: shared.device.clone(),
+            queue: shared.queue.clone(),
+            renderer_backend: "webgpu",
+            device_id: shared.device_id,
+        });
+    }
+
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            // wgpu's `None` preference does not consider CPU/virtual
+            // adapters, while `LowPower` does. That distinction matters for
+            // deterministic Chromium/SwiftShader browser tests.
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+        })
+        .await
+        .map_err(|_| JsValue::from_str("no WebGPU or WebGL2 adapter is available"))?;
+    let backend = adapter.get_info().backend;
+    let renderer_backend = match backend {
+        wgpu::Backend::BrowserWebGpu => "webgpu",
+        wgpu::Backend::Gl => "webgl2",
+        _ => "unknown",
+    };
+    let limits = if backend == wgpu::Backend::Gl {
+        wgpu::Limits::downlevel_webgl2_defaults()
+    } else {
+        wgpu::Limits::default()
+    };
+    let (device, queue) = adapter
+        .request_device(&wgpu::DeviceDescriptor {
+            label: Some("museum device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: limits,
+            memory_hints: wgpu::MemoryHints::default(),
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        })
+        .await
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let device_id = next_gpu_device_id();
+    if backend == wgpu::Backend::BrowserWebGpu {
+        SHARED_WEBGPU.with(|slot| {
+            *slot.borrow_mut() = Some(Rc::new(SharedWebGpu {
+                instance,
+                adapter: adapter.clone(),
+                device: device.clone(),
+                queue: queue.clone(),
+                device_id,
+            }));
+        });
+    }
+    Ok(GpuHandles {
+        surface,
+        adapter,
+        device,
+        queue,
+        renderer_backend,
+        device_id,
+    })
+}
+
 /// Evaluates one scene node for the shared instance layout.
 ///
 /// Camera-aligned primitives are the museum's only reason to know about the
@@ -408,6 +524,7 @@ impl LevelBuildLens {
 struct App {
     canvas: HtmlCanvasElement,
     renderer_backend: &'static str,
+    renderer_device_id: u32,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -576,47 +693,14 @@ impl App {
             vertex_ranges,
         } = stalker_gpu::SceneGeometry::new(&scene);
 
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL,
-            ..Default::default()
-        });
-        let surface = instance
-            .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                // wgpu's `None` preference does not consider CPU/virtual
-                // adapters, while `LowPower` does. That distinction matters
-                // for deterministic Chromium/SwiftShader browser tests and is
-                // harmless for normal browsers, which still prefer an
-                // integrated or discrete adapter before software fallbacks.
-                power_preference: wgpu::PowerPreference::LowPower,
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: false,
-            })
-            .await
-            .map_err(|_| JsValue::from_str("no WebGPU or WebGL2 adapter is available"))?;
-        let renderer_backend = match adapter.get_info().backend {
-            wgpu::Backend::BrowserWebGpu => "webgpu",
-            wgpu::Backend::Gl => "webgl2",
-            _ => "unknown",
-        };
-        let limits = if adapter.get_info().backend == wgpu::Backend::Gl {
-            wgpu::Limits::downlevel_webgl2_defaults()
-        } else {
-            wgpu::Limits::default()
-        };
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("museum device"),
-                required_features: wgpu::Features::empty(),
-                required_limits: limits,
-                memory_hints: wgpu::MemoryHints::default(),
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-                trace: wgpu::Trace::Off,
-            })
-            .await
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        let GpuHandles {
+            surface,
+            adapter,
+            device,
+            queue,
+            renderer_backend,
+            device_id: renderer_device_id,
+        } = museum_gpu(canvas.clone()).await?;
         let capabilities = surface.get_capabilities(&adapter);
         // The shader's output is already display-encoded, so the swapchain
         // must not encode it a second time — the same rule both native hosts
@@ -772,6 +856,7 @@ impl App {
         Ok(Self {
             canvas,
             renderer_backend,
+            renderer_device_id,
             surface,
             device,
             queue,
@@ -1413,6 +1498,14 @@ impl Viewer {
     /// use this instead of assuming that a launch flag selected WebGPU/GL.
     pub fn renderer_backend(&self) -> String {
         self.app.borrow().renderer_backend.to_owned()
+    }
+
+    /// Opaque identity of the GPU device serving this viewer. It changes for
+    /// per-canvas WebGL2 contexts and remains stable across museum-page swaps
+    /// on WebGPU, which lets the browser regression prove device reuse without
+    /// exposing a backend object to JavaScript.
+    pub fn renderer_device_id(&self) -> u32 {
+        self.app.borrow().renderer_device_id
     }
 
     pub fn stop(&self) {
@@ -2372,6 +2465,9 @@ fn attach_events(app: &Rc<RefCell<App>>) -> Result<(), JsValue> {
     let pointer_lock_app = Rc::clone(app);
     add_event(&document_target, "pointerlockchange", move |_| {
         let mut app = pointer_lock_app.borrow_mut();
+        if !app.running {
+            return;
+        }
         // The lock counts only while *this* canvas holds it; another element
         // owning the pointer is not this scene's pointer.
         let held = document
@@ -2392,6 +2488,9 @@ fn attach_events(app: &Rc<RefCell<App>>) -> Result<(), JsValue> {
     let blur_app = Rc::clone(app);
     add_event(&window_target, "blur", move |_| {
         let mut app = blur_app.borrow_mut();
+        if !app.running {
+            return;
+        }
         app.pressed_keys.clear();
         app.drag_button = None;
         app.fly_pointer_buttons = 0;
@@ -2400,6 +2499,9 @@ fn attach_events(app: &Rc<RefCell<App>>) -> Result<(), JsValue> {
     add_event(&window_target, "keydown", move |event| {
         let event: KeyboardEvent = event.unchecked_into();
         let mut app = key_app.borrow_mut();
+        if !app.running {
+            return;
+        }
         if event.code() == "Escape" {
             // Esc ends the pointer *lock*, never the visitor's choice to fly.
             // `pointerlockchange` suspends look and locomotion; the next
@@ -2422,7 +2524,10 @@ fn attach_events(app: &Rc<RefCell<App>>) -> Result<(), JsValue> {
     let key_app = Rc::clone(app);
     add_event(&window_target, "keyup", move |event| {
         let event: KeyboardEvent = event.unchecked_into();
-        key_app.borrow_mut().pressed_keys.remove(&event.code());
+        let mut app = key_app.borrow_mut();
+        if app.running {
+            app.pressed_keys.remove(&event.code());
+        }
     })?;
     Ok(())
 }

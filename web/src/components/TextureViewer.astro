@@ -181,6 +181,9 @@ const { src, alt, naturalWidth, naturalHeight, spriteAnimation, playbackSpeeds =
       // exhibit time a second of wall clock buys.
       let previous: number | null = null;
       const step = (now: number) => {
+        // Astro museum navigation replaces the exhibit DOM without replacing
+        // the window. Stop this page's clock as soon as its viewer leaves.
+        if (!viewer.isConnected) return;
         if (animating && animation.loop_duration_ms > 0 && animation.frame_duration_ms > 0) {
           if (previous !== null) {
             const advance = (now - previous) * playbackSpeed;
@@ -218,5 +221,8 @@ const { src, alt, naturalWidth, naturalHeight, spriteAnimation, playbackSpeeds =
       }));
     }
   }
-  document.querySelectorAll<HTMLElement>("[data-texture-viewer]").forEach(initializeTextureViewer);
+  const initializeTextureViewers = () =>
+    document.querySelectorAll<HTMLElement>("[data-texture-viewer]").forEach(initializeTextureViewer);
+  initializeTextureViewers();
+  document.addEventListener("astro:page-load", initializeTextureViewers);
 </script>
