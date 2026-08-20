@@ -815,7 +815,7 @@ impl ListChrome {
 
 /// `SettingsScreen`: the settings list over the framed base. Sound, host
 /// fullscreen, and the modern language selector are value rows. Browser hosts
-/// may append save-transfer actions after a blank separator. The recovered
+/// may append save-transfer actions directly after them. The recovered
 /// vibration state and pipeline remain live but is intentionally not exposed
 /// until a touch-capable host gives the option a useful audience.
 #[derive(Debug, Clone)]
@@ -878,20 +878,8 @@ fn visible_settings_rows(
     })
 }
 
-fn settings_row_top(index: usize, row: SettingsRowKind) -> i32 {
-    let separated_index = index
-        + usize::from(matches!(
-            row,
-            SettingsRowKind::UploadSave | SettingsRowKind::DownloadSave
-        ));
-    LIST_ROW_HEIGHT * separated_index as i32
-}
-
-fn settings_row_layout(rows: &[SettingsRowKind]) -> Vec<(i32, i32)> {
-    rows.iter()
-        .enumerate()
-        .map(|(index, &row)| (settings_row_top(index, row), LIST_ROW_HEIGHT))
-        .collect()
+fn settings_row_y(index: usize) -> i32 {
+    CONTENT_Y + (LIST_ROW_HEIGHT * index as i32) + 3
 }
 
 impl SettingsChrome {
@@ -958,11 +946,8 @@ impl SettingsChrome {
         let list_text_x = composite_part_x(pack, composite_id::LIST_FRAME, 0);
         surface.set_clip(CONTENT_X, CONTENT_Y, CONTENT_WIDTH, CONTENT_HEIGHT);
         let rows = visible_settings_rows(language_row, save_transfer).collect::<Vec<_>>();
-        let row_layout = settings_row_layout(&rows);
-        let scroll_offset_y =
-            selected_row_scroll_offset(self.selected, &row_layout, CONTENT_HEIGHT);
         for (index, &row) in rows.iter().enumerate() {
-            let row_y = CONTENT_Y + settings_row_top(index, row) + scroll_offset_y + 3;
+            let row_y = settings_row_y(index);
             let language = pack.language();
             let label = language.map(|language| match row {
                 SettingsRowKind::Toggle { setting: 0, .. } => language.settings.sound.as_str(),
@@ -1052,18 +1037,17 @@ impl SettingsChrome {
         let frames = sprite_id::LIST_CURSOR_LAST - sprite_id::LIST_CURSOR_FIRST + 1;
         let frame = (((wall_now - self.entered_at) / 100).max(0) as i32) % frames;
         let cursor_width = crate::sprites::sprite_width(pack, sprite_id::LIST_CURSOR_FIRST);
-        if let Some(&row) = rows.get(self.selected) {
+        if rows.get(self.selected).is_some() {
             draw_sprite(
                 surface,
                 pack,
                 sprite_id::LIST_CURSOR_FIRST + frame,
                 (list_text_x - 2) - (cursor_width >> 1),
-                CONTENT_Y + settings_row_top(self.selected, row) + scroll_offset_y + 3,
+                settings_row_y(self.selected),
                 17,
             );
         }
         surface.reset_clip();
-        FramedScrollbar::for_elements(self.selected, rows.len()).draw(surface, pack);
     }
 }
 
@@ -3028,12 +3012,11 @@ mod tests {
     }
 
     #[test]
-    fn browser_save_transfer_is_a_separated_valueless_settings_group() {
+    fn browser_save_transfer_is_a_contiguous_valueless_settings_group() {
         assert_eq!(
-            settings_row_top(3, SettingsRowKind::UploadSave)
-                - settings_row_top(2, SettingsRowKind::Fullscreen),
-            LIST_ROW_HEIGHT * 2,
-            "one empty row separates values from actions"
+            settings_row_y(3) - settings_row_y(2),
+            LIST_ROW_HEIGHT,
+            "the first save action directly follows the last value row"
         );
 
         let mut flow = PlayChrome::new();
@@ -3050,7 +3033,7 @@ mod tests {
             .is_empty());
         assert_eq!(flow.settings_row_count(), 5);
 
-        // Sound, Aim Assist, Fullscreen, then the separated Upload Save.
+        // Sound, Aim Assist, Fullscreen, then Upload Save.
         for _ in 0..3 {
             flow.handle_input_with_save(ChromeInput::Down, false, None, None, &mut dialogue, 0);
         }
@@ -3259,20 +3242,14 @@ mod tests {
     }
 
     #[test]
-    fn settings_viewport_scrolls_the_last_action_into_view() {
+    fn every_settings_row_fits_without_scrolling() {
         let rows = visible_settings_rows(true, true).collect::<Vec<_>>();
         assert_eq!(rows.last(), Some(&SettingsRowKind::DownloadSave));
-        let layout = settings_row_layout(&rows);
-        let selected = rows.len() - 1;
-        let offset = selected_row_scroll_offset(selected, &layout, CONTENT_HEIGHT);
-        let (top, height) = layout[selected];
-        assert!(offset < 0, "the final row must require scrolling");
-        assert_eq!(top + height + offset, CONTENT_HEIGHT);
-
-        let (thumb_offset, thumb_height) = FramedScrollbar::for_elements(selected, rows.len())
-            .thumb()
-            .expect("the settings list has a scrollbar thumb");
-        assert_eq!(thumb_offset + thumb_height, SCROLLBAR_TRACK_HEIGHT);
+        let last_glyph_bottom = settings_row_y(rows.len() - 1) + UI_LINE_HEIGHT;
+        assert!(
+            last_glyph_bottom <= CONTENT_Y + CONTENT_HEIGHT,
+            "the final settings row must fit without a scroll offset"
+        );
     }
 
     #[test]

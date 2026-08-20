@@ -227,9 +227,10 @@ Last updated: 2026-08-20
   and Language, displays the host's current on/off state, and emits one typed
   host action; browser fullscreen/escape changes and native borderless-window
   changes synchronize back into that same row. Browser play appends localized
-  Upload Save and Download Save action rows after one empty separator; they
-  carry no value column, Download is disabled without a slot, and both are
-  available from either menu path. The redundant page-level fullscreen and
+  Upload Save and Download Save action rows directly after the value rows;
+  they carry no value column, Download is disabled without a slot, and both
+  are available from either menu path. All six possible rows fit the viewport
+  without a settings scrollbar. The redundant page-level fullscreen and
   save-transfer buttons are gone. Vibra remains intentionally hidden while
   its persisted bit and runtime behavior stay intact.
 
