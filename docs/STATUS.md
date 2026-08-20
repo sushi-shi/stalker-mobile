@@ -4,6 +4,15 @@ Last updated: 2026-08-20
 
 ## Completed
 
+- Removed renderer-startup interruptions between museum exhibits (2026-08-20).
+  Previous/Next now keeps the outgoing live scene on screen until the adjacent
+  page's exact manifests and model bytes are fully fetched, its texture images
+  are decoded, and the shared WASM module is initialized. The incoming canvas
+  briefly retains its generated reference frame while Rust constructs the new
+  scene; progress covers are presentation-hidden and only become visible for
+  real errors. This extends the existing shared WebGPU-device and decoded-image
+  caches without eagerly retaining the roughly 246 MiB complete museum.
+
 - Made location selection mean a fresh arrival at the recovered first spawn
   (2026-08-20). Selecting another museum level now clears only that destination
   level's remembered inspection camera before navigating, then starts at its

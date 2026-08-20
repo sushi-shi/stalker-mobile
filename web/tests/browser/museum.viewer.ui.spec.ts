@@ -15,6 +15,35 @@ const n70RedGlare = "f06302cdca0232f8e7a9ab5d6b5c23f5cb1281d480eacda8ebecae2bbfe
 const n70Character = "642315ad490375c0db7cce99069e75b66cc2b016185296eed14f15cac3940c06";
 const mascotAk = "2b38edf03ab9838b0c7b812275074f9cd6ee6aba51d365f290bcd7a8a3e2324c";
 
+test("a pending renderer keeps its prerendered exhibit visible without a loading cover", async ({
+  page,
+  browserErrors: _browserErrors,
+}) => {
+  let releaseResource!: () => void;
+  let markRequested!: () => void;
+  const resourceReleased = new Promise<void>((resolve) => { releaseResource = resolve; });
+  const resourceRequested = new Promise<void>((resolve) => { markRequested = resolve; });
+  await page.route(`**/generated/blobs/${n70Character}`, async (route) => {
+    markRequested();
+    await resourceReleased;
+    await route.continue();
+  });
+
+  await page.goto(`/museum/${n70Character}/?textures=set-0&test=1`, { waitUntil: "domcontentloaded" });
+  await resourceRequested;
+  const host = page.locator("[data-rust-viewer]");
+  try {
+    await expect(host.locator("[data-viewer-loading]")).toBeHidden();
+    await expect(host.locator(".viewer-fallback")).toBeVisible();
+    await expect(host).not.toHaveAttribute("data-viewer-ready", "true");
+  } finally {
+    releaseResource();
+  }
+  await expect(host).toHaveAttribute("data-viewer-ready", "true", { timeout: 30_000 });
+  await expect(host.locator("[data-viewer-loading]")).toHaveCount(0);
+  await expect(host.locator(".viewer-fallback")).toHaveCount(0);
+});
+
 test("two-sided depth inspection is the default for every source format", async ({ page, browserErrors: _browserErrors }) => {
   const { host: z1Host } = await openViewer(page, grass, "set-0", backend);
   await expect(z1Host.locator("[data-back-faces]")).toHaveAttribute("aria-pressed", "true");

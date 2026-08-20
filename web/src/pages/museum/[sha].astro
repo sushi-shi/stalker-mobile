@@ -273,6 +273,7 @@ if (!hasRenderableExhibit) {
       ) : level && placementSets.length ? (
           <div class="level-exhibit" data-level-exhibit data-resource={resource.sha256} data-resources={JSON.stringify(resourceVersions.map((variant) => variant.sha256))} data-initial-runtime={initialRuntime} data-level-name={resource.occurrences[0]?.path ?? ""} data-version-family={versionFamily} data-placement-sets={JSON.stringify(placementSets)} data-wasm={`${base}wasm/stalker-web/stalker_web.js?v=${ENGINE_BUILD_STAMP}`} data-base={base}>
             <div class="rust-viewer" data-level-scene-stage>
+              {preview && <img class="viewer-fallback" src={preview} alt={`Prerendered overview for ${name}`} />}
               <canvas aria-label={`Assembled 3D level viewer for ${name}`}></canvas>
               <div class="viewer-loading" data-level-loading>selecting exact room assets…</div>
               <p class="fly-hint" data-level-fly-hint hidden>click the scene to look around · <kbd>Esc</kbd> gives the mouse back</p>
@@ -544,15 +545,24 @@ if (!hasRenderableExhibit) {
       && currentNode !== null
       && targetNode !== currentNode;
   };
-  const navigateMuseum = (destination) => {
+  let pendingMuseumDestination = null;
+  const navigateMuseum = async (destination) => {
     if (isInPageNodeDestination(destination)) {
       history.pushState(null, "", destination);
       document.dispatchEvent(new CustomEvent("stalker-museum-node-navigation"));
       return;
     }
+    const target = new URL(destination, window.location.href).href;
+    if (pendingMuseumDestination) return;
+    pendingMuseumDestination = target;
     document.dispatchEvent(new CustomEvent("stalker-before-museum-navigation"));
+    // Leave the outgoing renderer live while the exact next exhibit is fetched
+    // and its textures are decoded. Scene construction still belongs to the
+    // incoming page, but it no longer waits on network or image decoding.
+    await warmPage(target);
+    if (museumPageAbort.signal.aborted) return;
     const link = document.createElement("a");
-    link.href = destination;
+    link.href = target;
     link.hidden = true;
     document.body.append(link);
     link.click();
@@ -564,6 +574,7 @@ if (!hasRenderableExhibit) {
   // is being viewed; keep the cache on `window` so Astro page swaps retain it.
   const warmedAssets = window.__stalkerMuseumWarmedAssets ||= new Map();
   const warmedPages = window.__stalkerMuseumWarmedPages ||= new Map();
+  const decodedImages = window.__stalkerMuseumDecodedImages ||= new Map();
   const initializedWasmModules = window.__stalkerMuseumWasmModules ||= new Map();
   const initializeMuseumWasm = (source, base = window.location.href) => {
     const url = new URL(source, base).href;
@@ -587,11 +598,29 @@ if (!hasRenderableExhibit) {
     const normalized = source.startsWith("generated/") ? `/${source}` : source;
     const url = new URL(normalized, base).href;
     if (!warmedAssets.has(url)) {
-      warmedAssets.set(url, fetch(url).then((response) => {
+      warmedAssets.set(url, fetch(url).then(async (response) => {
         if (!response.ok) throw new Error(`museum preload failed: ${response.status} (${url})`);
+        // `fetch` resolves when response headers arrive. Consume the body so a
+        // completed warm promise really means the payload is browser-resident.
+        await response.arrayBuffer();
       }).catch(() => {}));
     }
     return warmedAssets.get(url);
+  };
+  const warmDecodedImage = (source, base = window.location.href) => {
+    if (!source || source.startsWith("data:")) return Promise.resolve();
+    if (!decodedImages.has(source)) {
+      const normalized = source.startsWith("generated/") ? `/${source}` : source;
+      const url = new URL(normalized, base).href;
+      decodedImages.set(source, fetch(url).then((response) => {
+        if (!response.ok) throw new Error(`museum image preload failed: ${response.status} (${url})`);
+        return response.blob();
+      }).then((blob) => createImageBitmap(blob)).catch((error) => {
+        decodedImages.delete(source);
+        throw error;
+      }));
+    }
+    return decodedImages.get(source);
   };
   const collectAssetUrls = (value, output) => {
     if (Array.isArray(value)) {
@@ -605,6 +634,24 @@ if (!hasRenderableExhibit) {
       } else collectAssetUrls(entry, output);
     });
   };
+  const collectTextureUrls = (value, output) => {
+    if (Array.isArray(value)) {
+      value.forEach((entry) => collectTextureUrls(entry, output));
+      return;
+    }
+    if (!value || typeof value !== "object") return;
+    const source = typeof value.url === "string"
+      ? value.url
+      : typeof value.asset_url === "string"
+        ? value.asset_url
+        : null;
+    if (source && (Number.isInteger(value.material_index)
+      || value.kind?.startsWith("image/")
+      || /\.(?:png|jpe?g|gif|webp)(?:\?|$)/i.test(source))) {
+      output.add(source);
+    }
+    Object.values(value).forEach((entry) => collectTextureUrls(entry, output));
+  };
   const warmPage = (source) => {
     const url = new URL(source, window.location.href).href;
     if (!warmedPages.has(url)) {
@@ -612,11 +659,15 @@ if (!hasRenderableExhibit) {
         if (!response.ok) throw new Error(`museum page preload failed: ${response.status} (${url})`);
         const documentCopy = new DOMParser().parseFromString(await response.text(), "text/html");
         const assets = new Set();
+        const textureAssets = new Set();
         documentCopy.querySelectorAll("img[src], source[src]").forEach((node) => assets.add(node.getAttribute("src")));
         const viewer = documentCopy.querySelector("[data-rust-viewer]");
         if (viewer?.dataset.blob) assets.add(viewer.dataset.blob);
         for (const key of ["textureSets", "characterSkins"]) {
-          if (viewer?.dataset[key]) collectAssetUrls(JSON.parse(viewer.dataset[key]), assets);
+          if (!viewer?.dataset[key]) continue;
+          const value = JSON.parse(viewer.dataset[key]);
+          collectAssetUrls(value, assets);
+          collectTextureUrls(value, textureAssets);
         }
         const level = documentCopy.querySelector("[data-level-exhibit]");
         const placementSets = level ? JSON.parse(level.dataset.placementSets || "[]") : [];
@@ -625,9 +676,14 @@ if (!hasRenderableExhibit) {
           if (!set.placement_url) return;
           const manifestUrl = new URL(set.placement_url, url).href;
           const manifest = await fetch(manifestUrl).then((entry) => entry.ok ? entry.json() : null).catch(() => null);
-          if (manifest) collectAssetUrls(manifest, assets);
+          if (manifest) {
+            collectAssetUrls(manifest, assets);
+            collectTextureUrls(manifest, textureAssets);
+          }
         }));
-        await Promise.all([...assets].map((asset) => warmAsset(asset, url)));
+        await Promise.all([...assets].map((asset) => textureAssets.has(asset)
+          ? warmDecodedImage(asset, url).catch(() => {})
+          : warmAsset(asset, url)));
         const wasm = viewer?.dataset.wasm || level?.dataset.wasm;
         if (wasm) await initializeMuseumWasm(wasm, url).catch(() => {});
       }).catch(() => {}));
@@ -768,7 +824,7 @@ if (!hasRenderableExhibit) {
     document.addEventListener("stalker-museum-node-navigation", applySyntheticNodeNavigation, globalListener);
     for (const link of [previousLink, nextLink]) {
       link.addEventListener("click", (event) => {
-        if (!isInPageNodeDestination(link.href)) return;
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         navigateMuseum(link.href);
       });
@@ -1125,9 +1181,7 @@ if (!hasRenderableExhibit) {
         }));
         const loadedSprites = await Promise.all([...spriteTextures.entries()].map(async ([textureHash, texture]) => ({
           textureHash,
-          textureImage: await createImageBitmap(
-            await (await fetchLevelAsset(texture.asset_url, `sprite texture ${texture.name}`)).blob(),
-          ),
+          textureImage: await loadImage(texture, `sprite texture ${texture.name}`),
         })));
         loading.textContent = "assembling recovered animated room in Rust/WASM…";
         const module = await initializeMuseumWasm(levelExhibit.dataset.wasm);
@@ -1357,6 +1411,7 @@ if (!hasRenderableExhibit) {
           window.__stalkerLevelViewer = viewer;
         }
         loading.remove();
+        sceneStage.querySelector(".viewer-fallback")?.remove();
         const updateFlyHint = wireFlyHint(sceneStage.querySelector("[data-level-fly-hint]"), viewer);
         const updateCameraButtons = () => {
           sceneStage.querySelectorAll("[data-level-camera]:not([data-level-camera=reset])").forEach((item) =>
@@ -1434,6 +1489,7 @@ if (!hasRenderableExhibit) {
       } catch (error) {
         levelStarted = false;
         loading.textContent = `viewer error: ${error instanceof Error ? error.message : String(error)}`;
+        loading.classList.add("viewer-error");
       }
     };
     // A level exhibit *is* the 3D level: there is no second view to choose.
@@ -1788,7 +1844,10 @@ if (!hasRenderableExhibit) {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         viewerHost.dataset.viewerError = message;
-        if (loading) loading.textContent = `viewer error: ${message}`;
+        if (loading) {
+          loading.textContent = `viewer error: ${message}`;
+          loading.classList.add("viewer-error");
+        }
       }
     };
     loadViewer();
