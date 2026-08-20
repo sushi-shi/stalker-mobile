@@ -105,6 +105,21 @@ language or device, and no M3G build references a skin it does not ship. See
 All 29 M3G/Mascot builds share the recovered 18-speaker, 44-phase dialogue
 graphs. Device-facing control flow differs:
 
+- the static dialogue database and `advanceDialogue`, which applies every
+  quest flag, map unlock, reward, item transfer, travel, and ending action, are
+  bytecode-shape identical in all 20 M3G and nine Mascot builds;
+- consequently all 29 have exactly one ending, Ghost's finale. The timed death
+  screen is a failure state rather than another ending;
+- the shared major routes are Rusty's sewerage/radio choice and the campaign's
+  one consequential fork at Manikovskiy: sparing him goes directly to
+  Kainazovskiy's camp, while killing him routes through the second radio
+  broadcast and the otherwise-unused exit-point location before rejoining the
+  same finale;
+- shared retail quirks include Whistler's refusal still awarding money and a
+  Moonlight artifact, Rusty's same-press path handing over the radio even when
+  Whistler was refused, and Parent accepting an immediate 500 payment on the
+  asking press;
+
 - Nokia 6111 calls an extra HUD refresh after advancing dialogue and clearing
   cached title/text state.
 - Mascot K500 has its own dialogue-input shape.
