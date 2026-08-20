@@ -4,6 +4,15 @@ Last updated: 2026-08-20
 
 ## Completed
 
+- Unified inventory item placement across carried-item carousels and equipped
+  slots (2026-08-20). Both paths now call one bounds-based centering primitive:
+  carousel items use their complete grid-cell span and row, while equipped
+  items use the paired slot/outline anchors already authored into the panel.
+  Equipped sprites no longer fall back to the old upper-left anchor placement.
+  Odd vertical remainders choose the upper center pixel, and selection outlines
+  follow the occupied grid tiles rather than item dimensions, so tall clothing
+  such as the leather jacket cannot push selection past the strip boundary.
+
 - Audited numeric styling across every item-description row in the Russian,
   Ukrainian, Belarusian, and Polish packs (2026-08-20). Digits inside the
   recovered weapon and suit identifiers AKS-74U, OC-14, L85S, SSP-99, Fort 12,

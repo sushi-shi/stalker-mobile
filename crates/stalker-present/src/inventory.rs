@@ -156,11 +156,9 @@ fn grid_span_width(sprite_width: i32) -> i32 {
         * INVENTORY_GRID_CELL_WIDTH
 }
 
-/// Centers a painted extent inside its grid extent. An odd spare pixel goes
-/// on the leading side so a sprite cannot retain the old upper-left bias.
-/// Rust's truncating division also gives the desired ceiling for a negative
-/// difference, keeping oversized sprites balanced around the row.
-fn centered_item_offset(container_extent: i32, item_extent: i32) -> i32 {
+/// Centers a painted extent horizontally inside its grid extent. An odd spare
+/// pixel goes on the leading side so a sprite cannot retain the old left bias.
+fn centered_item_horizontal_offset(container_extent: i32, item_extent: i32) -> i32 {
     let difference = container_extent - item_extent;
     if difference > 0 {
         (difference + 1) / 2
@@ -169,11 +167,11 @@ fn centered_item_offset(container_extent: i32, item_extent: i32) -> i32 {
     }
 }
 
-fn item_in_span_offset(pack: &ChromePack, raw_item_id: i16) -> i32 {
-    centered_item_offset(
-        item_span_width(pack, raw_item_id),
-        item_width(pack, raw_item_id),
-    )
+/// Centers vertically on the upper pixel for odd differences. That is the
+/// visually balanced integer position for this top-left-origin artwork and
+/// keeps both small and oversized sprites one pixel above truncation-to-zero.
+fn centered_item_vertical_offset(container_extent: i32, item_extent: i32) -> i32 {
+    (container_extent - item_extent).div_euclid(2)
 }
 
 fn item_height(pack: &ChromePack, raw_item_id: i16) -> i32 {
@@ -186,17 +184,46 @@ fn item_height(pack: &ChromePack, raw_item_id: i16) -> i32 {
     composite_height(pack, sprite)
 }
 
-fn item_in_strip_offset(pack: &ChromePack, raw_item_id: i16, strip_height: i32) -> i32 {
-    centered_item_offset(strip_height, item_height(pack, raw_item_id))
+/// The one item-placement rule for carousel cells and equipped slots. The
+/// caller supplies the relevant artwork bounds; raw item dimensions never
+/// create a second top-left placement path.
+fn item_origin_in_bounds(
+    pack: &ChromePack,
+    raw_item_id: i16,
+    bounds_x: i32,
+    bounds_y: i32,
+    bounds_width: i32,
+    bounds_height: i32,
+) -> (i32, i32) {
+    (
+        bounds_x + centered_item_horizontal_offset(bounds_width, item_width(pack, raw_item_id)),
+        bounds_y + centered_item_vertical_offset(bounds_height, item_height(pack, raw_item_id)),
+    )
 }
 
-fn draw_item(surface: &mut Surface, pack: &ChromePack, raw_item_id: i16, x: i32, y: i32) {
+fn draw_item_in_bounds(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    raw_item_id: i16,
+    bounds_x: i32,
+    bounds_y: i32,
+    bounds_width: i32,
+    bounds_height: i32,
+) {
     let sprite = item_sprite_id(raw_item_id);
     if sprite < 0 {
         // The original's drawCompositeSprite(-2) throws mid-paint;
         // unreachable with recovered content, skipped here.
         return;
     }
+    let (x, y) = item_origin_in_bounds(
+        pack,
+        raw_item_id,
+        bounds_x,
+        bounds_y,
+        bounds_width,
+        bounds_height,
+    );
     draw_composite(surface, pack, sprite, x, y);
 }
 
@@ -725,6 +752,24 @@ impl ItemCarouselChrome {
             .sum()
     }
 
+    /// One tile-based selector for every carousel context. Item dimensions
+    /// determine only how many complete horizontal cells it occupies; they
+    /// never move or resize the selector inside the authored strip row.
+    fn selection_bounds(
+        &self,
+        pack: &ChromePack,
+        items: &[i16],
+        selected: i32,
+        selected_item: i16,
+    ) -> [i32; 4] {
+        [
+            (self.bounds_x + Self::item_offset(pack, items, selected)) + self.scroll_offset_x,
+            self.bounds_y,
+            item_span_width(pack, selected_item),
+            self.visible_height,
+        ]
+    }
+
     /// Rebuilds a newly activated viewport around its owning logical cursor.
     /// No cursor is copied into chrome state: replaying the recovered RIGHT
     /// scroll arithmetic derives only the viewport offset.
@@ -839,14 +884,15 @@ impl ItemCarouselChrome {
         let mut horizontal_offset = 0i32;
         loop {
             let raw = items[item_index];
-            draw_item(
+            let cell_x = (self.bounds_x + horizontal_offset) + self.scroll_offset_x;
+            draw_item_in_bounds(
                 surface,
                 pack,
                 raw,
-                (self.bounds_x + horizontal_offset)
-                    + self.scroll_offset_x
-                    + item_in_span_offset(pack, raw),
-                self.bounds_y + item_in_strip_offset(pack, raw, self.visible_height),
+                cell_x,
+                self.bounds_y,
+                item_span_width(pack, raw),
+                self.visible_height,
             );
             horizontal_offset += item_span_width(pack, raw);
             item_index += 1;
@@ -871,16 +917,9 @@ impl ItemCarouselChrome {
         selected_item: i16,
     ) {
         surface.set_color(EQUIPPED_OUTLINE_COLOR);
-        let outline_width = item_span_width(pack, selected_item);
-        let outline_height = item_height(pack, selected_item)
-            .min(composite_height(pack, composite_id::ITEM_SELECTION_OUTLINE) - 10);
+        let [x, y, width, height] = self.selection_bounds(pack, items, selected, selected_item);
         self.set_viewport_clip(surface);
-        surface.draw_rect(
-            (self.bounds_x + Self::item_offset(pack, items, selected)) + self.scroll_offset_x,
-            self.bounds_y + item_in_strip_offset(pack, selected_item, self.visible_height),
-            outline_width,
-            outline_height,
-        );
+        surface.draw_rect(x, y, width, height);
     }
 }
 
@@ -1224,12 +1263,16 @@ impl EquipmentChrome {
         for slot in 0..EQUIPMENT_SLOT_COUNT {
             let equipped = gameplay.player.equipped_item_ids_by_slot[slot];
             if equipped != -1 {
-                draw_item(
+                let slot_left = carousel.equipment_slot_x[slot * 2];
+                let slot_top = carousel.equipment_slot_y[slot * 2];
+                draw_item_in_bounds(
                     surface,
                     pack,
                     equipped,
-                    carousel.equipment_slot_x[slot * 2],
-                    carousel.equipment_slot_y[slot * 2],
+                    slot_left,
+                    slot_top,
+                    carousel.equipment_slot_x[slot * 2 + 1] - slot_left,
+                    carousel.equipment_slot_y[slot * 2 + 1] - slot_top,
                 );
             }
         }
@@ -1245,14 +1288,15 @@ impl EquipmentChrome {
         let mut horizontal_offset = 0i32;
         loop {
             let raw = items[item_index];
-            draw_item(
+            let cell_x = (carousel.bounds_x + horizontal_offset) + carousel.scroll_offset_x;
+            draw_item_in_bounds(
                 surface,
                 pack,
                 raw,
-                (carousel.bounds_x + horizontal_offset)
-                    + carousel.scroll_offset_x
-                    + item_in_span_offset(pack, raw),
-                carousel.bounds_y + item_in_strip_offset(pack, raw, carousel.visible_height),
+                cell_x,
+                carousel.bounds_y,
+                item_span_width(pack, raw),
+                carousel.visible_height,
             );
             horizontal_offset += item_span_width(pack, raw);
             item_index += 1;
@@ -1296,18 +1340,10 @@ impl EquipmentChrome {
             }
         }
         surface.set_color(outline_color);
-        let outline_width = item_span_width(pack, selected_item);
-        let outline_height = item_height(pack, selected_item)
-            .min(composite_height(pack, composite_id::ITEM_SELECTION_OUTLINE) - 10);
+        let [x, y, width, height] =
+            carousel.selection_bounds(pack, carried, self.selected_index, selected_item);
         carousel.set_equipment_strip_clip(surface);
-        surface.draw_rect(
-            (carousel.bounds_x
-                + ItemCarouselChrome::item_offset(pack, carried, self.selected_index))
-                + carousel.scroll_offset_x,
-            carousel.bounds_y + item_in_strip_offset(pack, selected_item, carousel.visible_height),
-            outline_width,
-            outline_height,
-        );
+        surface.draw_rect(x, y, width, height);
     }
 }
 
@@ -1967,10 +2003,11 @@ mod tests {
     #[test]
     fn carousel_items_are_centered_in_both_grid_axes() {
         assert_eq!(grid_span_width(21), 24);
-        assert_eq!(centered_item_offset(24, 21), 2);
-        assert_eq!(centered_item_offset(16, 15), 1);
-        assert_eq!(centered_item_offset(16, 14), 1);
-        assert_eq!(centered_item_offset(16, 20), -2);
+        assert_eq!(centered_item_horizontal_offset(24, 21), 2);
+        assert_eq!(centered_item_vertical_offset(16, 15), 0);
+        assert_eq!(centered_item_vertical_offset(16, 14), 1);
+        assert_eq!(centered_item_vertical_offset(16, 19), -2);
+        assert_eq!(centered_item_vertical_offset(16, 20), -2);
     }
 
     #[test]
