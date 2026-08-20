@@ -890,7 +890,7 @@ fn native_play_loot_pickup_opens_and_closes_the_recovered_transfer_screen() {
 /// The pause menu's Inventory and Character rows, driven for real.
 ///
 /// Both screens are recovered `InventoryController` children: after the
-/// modern Save Game and Settings rows, Inventory opens `EquipmentScreen`
+/// modern Save Game row, Inventory opens `EquipmentScreen`
 /// (context 3) and Character opens `CharacterScreen` (context 5). This
 /// opens each through the recovered key model and performs one real
 /// state-changing flow on each -- equipping an item and spending an upgrade
@@ -920,11 +920,11 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
         "the pistol, then the two grants, in recovered slot order"
     );
 
-    // Pause, then walk through Main menu, Save Game, and Settings to
-    // Inventory. Load Game is absent because this harness has no host slot.
+    // Pause, then walk through Resume and Save Game to Inventory. Load Game
+    // is absent because this harness has no host slot.
     harness.chrome_input(ChromeInput::SoftLeft);
     assert_eq!(harness.play.screen_name(), "list");
-    for _ in 0..4 {
+    for _ in 0..2 {
         harness.chrome_input(ChromeInput::Down);
     }
     harness.chrome_input(ChromeInput::Fire);
@@ -1177,7 +1177,7 @@ fn native_play_honors_a_carousel_key_that_beats_the_first_equipment_paint() {
     // recovered right arrow in the same event batch: no frame runs between
     // the activation and the key, exactly as it does under host load.
     harness.chrome_input(ChromeInput::SoftLeft);
-    for _ in 0..4 {
+    for _ in 0..2 {
         harness.chrome_input(ChromeInput::Down);
     }
     let queued = harness.chrome_input_without_frame(ChromeInput::Fire);
