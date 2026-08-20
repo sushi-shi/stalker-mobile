@@ -1841,7 +1841,14 @@ if (!hasRenderableExhibit) {
           };
           const applyRequestedNode = () => {
             const node = new URL(window.location.href).searchParams.get("node");
-            if (![...nodeSelector.options].some((option) => option.value === node)) return;
+            if (![...nodeSelector.options].some((option) => option.value === node)) {
+              // The selected option is also the recovered default exhibit.
+              // Apply it to the renderer and canonicalize the URL together;
+              // otherwise the control says "node 1" while the viewer draws
+              // the whole palette until the visitor changes the selector.
+              applyNode(true, true);
+              return;
+            }
             nodeSelector.value = node;
             applyNode(true, false);
           };
