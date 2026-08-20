@@ -33,7 +33,7 @@ upload_save = "импорт сохр."
 download_save = "экспорт сохр."
 
 [dialogue]
-whistler_key_hint = "-Спасибо, мужик. Держи ключ, авось ещё пригодится."
+whistler_key_hint = "-На, держи ключ. Дверь дальше им откроешь."
 
 [text]
 source = "recovered"

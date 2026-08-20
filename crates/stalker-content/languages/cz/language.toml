@@ -27,7 +27,7 @@ upload_save = "nahrát uložení"
 download_save = "stáhnout uložení"
 
 [dialogue]
-whistler_key_hint = "-Díky, chlape. Vezmi si ten klíč, třeba se ti ještě bude hodit."
+whistler_key_hint = "-Tu máš klíč. Odemkneš s ním dveře dál."
 
 [text]
 source = "recovered"

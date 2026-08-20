@@ -29,7 +29,7 @@ upload_save = "імпарт зах."
 download_save = "экспарт зах."
 
 [dialogue]
-whistler_key_hint = "-Дзякуй, мужык. Трымай ключ, можа, яшчэ спатрэбіцца."
+whistler_key_hint = "-На, трымай ключ. Дзверы далей ім адчыніш."
 
 [text]
 source = "translated"

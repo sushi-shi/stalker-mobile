@@ -58,7 +58,7 @@ const CAMERA_BOB_PEAK_DEGREES: f32 = 2.0;
 const THIRD_PERSON_FACING_OFFSET_DEGREES: i32 = 180;
 const THIRD_PERSON_WALK_POSE_BASE_MILLIS: i32 = 2400;
 const THIRD_PERSON_WALK_POSE_RANGE_MILLIS: i32 = 390;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// `applyCameraBob()`'s pitch offset. The phase is the recovered bitwise AND,
 /// not a modulo.
@@ -848,12 +848,6 @@ fn has_item(context: &DialogueContext, raw: i16) -> bool {
     context.inventory.contains(&raw)
 }
 
-/// `contains(int, short[])` over `questItemIds`: the locked-connection check
-/// consults the quest tail and nothing else.
-fn has_quest_item(context: &DialogueContext, raw: i16) -> bool {
-    context.quest_items.contains(&raw)
-}
-
 /// The recovered quest-key predicate plus the one reviewed campaign repair.
 ///
 /// Whistler's flag is intentionally an alternate requirement rather than an
@@ -864,17 +858,56 @@ fn connection_requirement_satisfied(
     current_section: usize,
     needs_no_item: bool,
     viewpoint: &stalker_scene::LevelViewpoint,
-    context: &DialogueContext,
+    quest_items: &[i16],
+    flags: &BTreeSet<String>,
 ) -> bool {
     needs_no_item
         || viewpoint
             .transition_index
-            .is_some_and(|required| has_quest_item(context, i16::from(required)))
+            .is_some_and(|required| quest_items.contains(&i16::from(required)))
         || (current_location == BLOCKED_STASH_LOCATION
             && current_section == BLOCKED_STASH_SOURCE_SECTION
             && viewpoint.destination_section_index == Some(BLOCKED_STASH_DESTINATION_SECTION)
             && viewpoint.transition_index == Some(BLOCKED_STASH_QUEST_ITEM)
-            && context.flags.contains(WHISTLER_RESCUE_FLAG))
+            && flags.contains(WHISTLER_RESCUE_FLAG))
+}
+
+/// `World.findNearbyUsableSublevelConnection()`, with the reviewed Whistler
+/// repair included in the same engine-owned predicate used by gameplay input.
+/// Presentation calls this query too, so an enterable door and its reticle can
+/// never disagree about whether the recovered requirement is satisfied.
+pub fn nearby_usable_connection_index(
+    gameplay: &GameplayState,
+    map: &LevelMap,
+    quest_items: &[i16],
+    flags: &BTreeSet<String>,
+) -> Option<usize> {
+    let section = map
+        .sections
+        .iter()
+        .find(|section| section.index == gameplay.current_section)?;
+    section
+        .viewpoints
+        .iter()
+        .enumerate()
+        .find_map(|(index, viewpoint)| {
+            (index as i8 != gameplay.current_connection
+                && gameplay.connections.inside_aim.get(index).copied() == Some(true)
+                && connection_requirement_satisfied(
+                    gameplay.current_location,
+                    gameplay.current_section,
+                    gameplay
+                        .connections
+                        .needs_no_item
+                        .get(index)
+                        .copied()
+                        .unwrap_or(false),
+                    viewpoint,
+                    quest_items,
+                    flags,
+                ))
+            .then_some(index)
+        })
 }
 
 /// The carry weight summed from the one inventory owner. Quest items are not
@@ -2709,23 +2742,14 @@ impl GameplayState {
         map: &LevelMap,
         context: &DialogueContext,
     ) -> bool {
-        let section = self.section(map);
-        for (index, viewpoint) in section.viewpoints.iter().enumerate() {
-            if index as i8 != self.current_connection
-                && self.connections.inside_aim[index]
-                && connection_requirement_satisfied(
-                    self.current_location,
-                    self.current_section,
-                    self.connections.needs_no_item[index],
-                    viewpoint,
-                    context,
-                )
-            {
-                self.connections.nearby_connection = index as i8;
-                return true;
-            }
+        if let Some(index) =
+            nearby_usable_connection_index(self, map, &context.quest_items, &context.flags)
+        {
+            self.connections.nearby_connection = index as i8;
+            true
+        } else {
+            false
         }
-        false
     }
 
     /// `findNearbyDialogueTrigger()`.
@@ -4559,7 +4583,8 @@ mod tests {
             BLOCKED_STASH_SOURCE_SECTION,
             false,
             &gated_stash,
-            &context,
+            &context.quest_items,
+            &context.flags,
         ));
 
         context.flags.insert(WHISTLER_RESCUE_FLAG.to_owned());
@@ -4568,21 +4593,71 @@ mod tests {
             BLOCKED_STASH_SOURCE_SECTION,
             false,
             &gated_stash,
-            &context,
+            &context.quest_items,
+            &context.flags,
         ));
+
+        let mut map = synthetic_map();
+        let template = map.sections[0].clone();
+        map.sections = (0..=BLOCKED_STASH_SOURCE_SECTION)
+            .map(|index| LevelMapSection {
+                index,
+                ..template.clone()
+            })
+            .collect();
+        map.initial_section_index = Some(BLOCKED_STASH_SOURCE_SECTION);
+        map.initial_viewpoint_index = Some(0);
+        map.sections[BLOCKED_STASH_SOURCE_SECTION].viewpoints = vec![gated_stash.clone()];
+        let mut state_context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            crate::CharacterRig::default(),
+            BLOCKED_STASH_LOCATION,
+            &mut state_context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        state.current_connection = -1;
+        state.connections.inside_aim[0] = true;
+        assert_eq!(
+            nearby_usable_connection_index(
+                &state,
+                &map,
+                &state_context.quest_items,
+                &state_context.flags,
+            ),
+            None,
+        );
+        state_context.flags.insert(WHISTLER_RESCUE_FLAG.to_owned());
+        assert_eq!(
+            nearby_usable_connection_index(
+                &state,
+                &map,
+                &state_context.quest_items,
+                &state_context.flags,
+            ),
+            Some(0),
+            "the query shared by input and HUD sees the rescued-stalker key",
+        );
+
         assert!(!connection_requirement_satisfied(
             4,
             BLOCKED_STASH_SOURCE_SECTION,
             false,
             &gated_stash,
-            &context,
+            &context.quest_items,
+            &context.flags,
         ));
         assert!(!connection_requirement_satisfied(
             BLOCKED_STASH_LOCATION,
             3,
             false,
             &gated_stash,
-            &context,
+            &context.quest_items,
+            &context.flags,
         ));
 
         context.flags.remove(WHISTLER_RESCUE_FLAG);
@@ -4594,7 +4669,8 @@ mod tests {
             BLOCKED_STASH_SOURCE_SECTION,
             false,
             &gated_stash,
-            &context,
+            &context.quest_items,
+            &context.flags,
         ));
     }
 

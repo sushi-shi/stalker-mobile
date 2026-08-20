@@ -19,7 +19,9 @@
 //! and hides the weapon/reticle layer exactly as `Hud.render` gates it.
 
 use stalker_engine::locations::{location_name, MAP_LOCATION_ORDER};
-use stalker_engine::{DialogueView, GameEvent, GameSnapshot, GameplayState, PlayMode};
+use stalker_engine::{
+    nearby_usable_connection_index, DialogueView, GameEvent, GameSnapshot, GameplayState, PlayMode,
+};
 use stalker_scene::LevelMap;
 
 use crate::pack::ChromePack;
@@ -247,33 +249,6 @@ pub fn nearby_dialogue_trigger(gameplay: &GameplayState) -> Option<usize> {
         (gameplay.interactives.inside_aim.get(index).copied() == Some(true) && *code != 0)
             .then_some(index)
     })
-}
-
-/// `World.findNearbyUsableSublevelConnection()`, evaluated statelessly.
-pub fn nearby_usable_connection(
-    gameplay: &GameplayState,
-    map: &LevelMap,
-    has_quest_item: &dyn Fn(i16) -> bool,
-) -> bool {
-    let Some(section) = map
-        .sections
-        .iter()
-        .find(|section| section.index == gameplay.current_section)
-    else {
-        return false;
-    };
-    section
-        .viewpoints
-        .iter()
-        .enumerate()
-        .any(|(index, viewpoint)| {
-            index as i8 != gameplay.current_connection
-                && gameplay.connections.inside_aim.get(index).copied() == Some(true)
-                && (gameplay.connections.needs_no_item.get(index).copied() == Some(true)
-                    || viewpoint
-                        .transition_index
-                        .is_some_and(|required| has_quest_item(i16::from(required))))
-        })
 }
 
 /// `Hud.interactionLockVisible` as `updateNearbyConnections` computes it: the
@@ -598,14 +573,6 @@ pub struct ChromeFrame<'a> {
     pub letov_easter_egg: bool,
 }
 
-impl<'a> ChromeFrame<'a> {
-    /// `contains(int, short[])` over `questItemIds`: the usable-connection
-    /// rule consults the quest tail alone, never the carried slots.
-    fn has_quest_item(&self, raw: i16) -> bool {
-        self.snapshot.quest_items.contains(&raw)
-    }
-}
-
 /// `Hud.render()`: the per-mode dispatch. Draws one frame of recovered chrome
 /// onto `surface` (call [`Surface::begin_frame`] first).
 pub fn render_hud(
@@ -646,7 +613,13 @@ pub fn render_hud(
                     }
                     let trigger = nearby_dialogue_trigger(gameplay);
                     let connection = frame.level_map.is_some_and(|map| {
-                        nearby_usable_connection(gameplay, map, &|raw| frame.has_quest_item(raw))
+                        nearby_usable_connection_index(
+                            gameplay,
+                            map,
+                            &frame.snapshot.quest_items,
+                            &frame.snapshot.flags,
+                        )
+                        .is_some()
                     });
                     if trigger.is_some() || connection {
                         draw_aim_reticle(surface, pack, gameplay, 0, frame.letov_easter_egg);
