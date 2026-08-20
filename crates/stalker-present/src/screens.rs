@@ -878,13 +878,20 @@ fn visible_settings_rows(
     })
 }
 
-fn settings_row_y(index: usize, row: SettingsRowKind) -> i32 {
+fn settings_row_top(index: usize, row: SettingsRowKind) -> i32 {
     let separated_index = index
         + usize::from(matches!(
             row,
             SettingsRowKind::UploadSave | SettingsRowKind::DownloadSave
         ));
-    CONTENT_Y + (LIST_ROW_HEIGHT * separated_index as i32) + 3
+    LIST_ROW_HEIGHT * separated_index as i32
+}
+
+fn settings_row_layout(rows: &[SettingsRowKind]) -> Vec<(i32, i32)> {
+    rows.iter()
+        .enumerate()
+        .map(|(index, &row)| (settings_row_top(index, row), LIST_ROW_HEIGHT))
+        .collect()
 }
 
 impl SettingsChrome {
@@ -950,8 +957,12 @@ impl SettingsChrome {
         );
         let list_text_x = composite_part_x(pack, composite_id::LIST_FRAME, 0);
         surface.set_clip(CONTENT_X, CONTENT_Y, CONTENT_WIDTH, CONTENT_HEIGHT);
-        for (index, row) in visible_settings_rows(language_row, save_transfer).enumerate() {
-            let row_y = settings_row_y(index, row);
+        let rows = visible_settings_rows(language_row, save_transfer).collect::<Vec<_>>();
+        let row_layout = settings_row_layout(&rows);
+        let scroll_offset_y =
+            selected_row_scroll_offset(self.selected, &row_layout, CONTENT_HEIGHT);
+        for (index, &row) in rows.iter().enumerate() {
+            let row_y = CONTENT_Y + settings_row_top(index, row) + scroll_offset_y + 3;
             let language = pack.language();
             let label = language.map(|language| match row {
                 SettingsRowKind::Toggle { setting: 0, .. } => language.settings.sound.as_str(),
@@ -1041,17 +1052,18 @@ impl SettingsChrome {
         let frames = sprite_id::LIST_CURSOR_LAST - sprite_id::LIST_CURSOR_FIRST + 1;
         let frame = (((wall_now - self.entered_at) / 100).max(0) as i32) % frames;
         let cursor_width = crate::sprites::sprite_width(pack, sprite_id::LIST_CURSOR_FIRST);
-        if let Some(row) = visible_settings_rows(language_row, save_transfer).nth(self.selected) {
+        if let Some(&row) = rows.get(self.selected) {
             draw_sprite(
                 surface,
                 pack,
                 sprite_id::LIST_CURSOR_FIRST + frame,
                 (list_text_x - 2) - (cursor_width >> 1),
-                settings_row_y(self.selected, row),
+                CONTENT_Y + settings_row_top(self.selected, row) + scroll_offset_y + 3,
                 17,
             );
         }
         surface.reset_clip();
+        FramedScrollbar::for_elements(self.selected, rows.len()).draw(surface, pack);
     }
 }
 
@@ -2969,8 +2981,8 @@ mod tests {
     #[test]
     fn browser_save_transfer_is_a_separated_valueless_settings_group() {
         assert_eq!(
-            settings_row_y(3, SettingsRowKind::UploadSave)
-                - settings_row_y(2, SettingsRowKind::Fullscreen),
+            settings_row_top(3, SettingsRowKind::UploadSave)
+                - settings_row_top(2, SettingsRowKind::Fullscreen),
             LIST_ROW_HEIGHT * 2,
             "one empty row separates values from actions"
         );
@@ -3195,6 +3207,23 @@ mod tests {
         assert!(journal_offset < map_offset);
         let (top, height) = rows[8];
         assert_eq!(top + height + journal_offset, CONTENT_HEIGHT);
+    }
+
+    #[test]
+    fn settings_viewport_scrolls_the_last_action_into_view() {
+        let rows = visible_settings_rows(true, true).collect::<Vec<_>>();
+        assert_eq!(rows.last(), Some(&SettingsRowKind::DownloadSave));
+        let layout = settings_row_layout(&rows);
+        let selected = rows.len() - 1;
+        let offset = selected_row_scroll_offset(selected, &layout, CONTENT_HEIGHT);
+        let (top, height) = layout[selected];
+        assert!(offset < 0, "the final row must require scrolling");
+        assert_eq!(top + height + offset, CONTENT_HEIGHT);
+
+        let (thumb_offset, thumb_height) = FramedScrollbar::for_elements(selected, rows.len())
+            .thumb()
+            .expect("the settings list has a scrollbar thumb");
+        assert_eq!(thumb_offset + thumb_height, SCROLLBAR_TRACK_HEIGHT);
     }
 
     #[test]
