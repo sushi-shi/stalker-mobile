@@ -4,6 +4,14 @@ Last updated: 2026-08-20
 
 ## Completed
 
+- Kept modern campaign money in one signed 32-bit owner (2026-08-20).
+  Native/WASM pickups, dialogue rewards, shop credits, and shop debits now all
+  use the existing `i32` balance instead of letting the two item paths narrow
+  it back to retail Java's signed `short`. Balances therefore cross 32,767
+  without becoming negative and JSON saves round-trip those larger values.
+  The named Java source and strict transliteration retain the original 16-bit
+  behavior as preservation specifications.
+
 - Removed equipped copies from the merchant's player-side sell list
   (2026-08-20) without adding another inventory owner. Engine transactions and
   presentation derive the same ordered source-slot view from the campaign

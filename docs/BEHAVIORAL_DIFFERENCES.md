@@ -133,6 +133,20 @@ graphs. Device-facing control flow differs:
 These distinctions must not be normalized merely because the dialogue records
 themselves are common.
 
+### Modern native/WASM campaign policies
+
+The maintained game deliberately widens `GameState.moneyBalance` from retail
+Java's signed `short` to one signed `i32` campaign field. Pickups, dialogue
+rewards and deductions, and both sides of merchant exchange use that owner, so
+a legitimate balance above 32,767 no longer wraps negative. JSON saves retain
+the wider value. The named Java source and strict Rust transliteration remain
+16-bit and continue to document the recovered behavior.
+
+The modern merchant sell list also subtracts one carried occurrence per
+equipped slot. An equipped item therefore cannot be sold out from under its
+slot, while an additional unequipped copy of the same item remains sellable.
+Item-transfer screens retain the complete recovered inventory view.
+
 ## Input and lifecycle
 
 ### N70 versus other M3G devices

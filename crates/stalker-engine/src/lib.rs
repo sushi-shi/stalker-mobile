@@ -1951,6 +1951,8 @@ pub struct GameSnapshot {
     /// The five-slot quest tail (`GameState.questItemIds`).
     #[serde(default)]
     pub quest_items: Vec<i16>,
+    /// Signed 32-bit modern balance. The JSON save keeps values above the
+    /// retail Java `short` ceiling without narrowing.
     pub money: i32,
     pub attributes: BTreeMap<String, i32>,
     pub entity_triggers: BTreeMap<String, String>,
@@ -2466,7 +2468,7 @@ mod tests {
                 dialogue_phases: BTreeMap::new(),
                 inventory: Vec::new(),
                 quest_items: Vec::new(),
-                money: 0,
+                money: 50_000,
                 attributes: BTreeMap::new(),
                 entity_triggers: BTreeMap::new(),
                 unlocked_locations: BTreeSet::new(),
@@ -2482,7 +2484,9 @@ mod tests {
         };
         let text = String::from_utf8(save.to_bytes().unwrap()).unwrap();
         assert!(!text.contains("schema"));
-        assert_eq!(SaveGame::from_bytes(text.as_bytes()).unwrap(), save);
+        let decoded = SaveGame::from_bytes(text.as_bytes()).unwrap();
+        assert_eq!(decoded.snapshot.money, 50_000);
+        assert_eq!(decoded, save);
     }
 
     #[test]

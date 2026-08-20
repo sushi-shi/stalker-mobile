@@ -58,6 +58,9 @@ pub struct DialogueContext {
     pub current_level: Option<LevelId>,
     pub combat_started: bool,
     pub entity_triggers: BTreeMap<EntityId, String>,
+    /// The modern campaign's signed 32-bit balance. Retail stores this in a
+    /// Java `short`; the strict transliteration retains that narrowing, while
+    /// native/WASM play does not wrap a valid balance past 32,767.
     pub money: i32,
     /// Locations unlocked on the world map (`World.locationUnlocked`).
     pub unlocked_locations: BTreeSet<String>,

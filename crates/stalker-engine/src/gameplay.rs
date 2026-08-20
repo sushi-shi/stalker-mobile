@@ -829,8 +829,9 @@ fn aim_assist_default() -> bool {
     true
 }
 
-/// Java `(short)` narrowing: `moneyBalance`, `maximumHealth`, and
-/// `maximumCarryWeightTenths` are shorts, so every write wraps at 16 bits.
+/// Java `(short)` narrowing retained for maximum health and carry capacity.
+/// The modern campaign money owner is deliberately `i32`; the strict
+/// transliteration preserves retail `moneyBalance` separately.
 fn wrap_short(value: i32) -> i32 {
     value as i16 as i32
 }
@@ -1570,7 +1571,7 @@ impl GameplayState {
             }
             raw if crate::items::item_class(raw) == crate::items::ItemClass::Money => {
                 let value = money_pickup_value(raw).expect("money range");
-                context.money = wrap_short(context.money.wrapping_add(value));
+                context.money = context.money.wrapping_add(value);
                 // `moneyNotificationAmount = value; Hud.startMoneyNotification()`.
                 effects
                     .game
@@ -1796,15 +1797,16 @@ impl GameplayState {
             .collect()
     }
 
-    /// `tryApplyTradeMoneyDelta(short)`: a signed item ID — positive is the
-    /// player selling at half price, negative the player buying at full
-    /// price. Only a buy that would leave the balance negative is refused
-    /// and rolled back; a sell always credits.
+    /// `tryApplyTradeMoneyDelta(short)`'s signed item selector and margins —
+    /// positive is the player selling at half price, negative the player
+    /// buying at full price. Modern play keeps the balance in `i32` instead
+    /// of applying retail's `(short)` narrowing. Only a buy that would leave
+    /// the balance negative is refused and rolled back; a sell always credits.
     fn try_apply_trade_money_delta(&mut self, context: &mut DialogueContext, signed: i16) -> bool {
         let previous = context.money;
         let margin_percent: i32 = if signed > 0 { 50 } else { -100 };
         let price = crate::items::item_price(signed.unsigned_abs() as i16);
-        context.money = wrap_short(context.money + price * margin_percent / 100);
+        context.money = context.money.wrapping_add(price * margin_percent / 100);
         if margin_percent >= 0 || context.money >= 0 {
             return true;
         }
@@ -5564,6 +5566,29 @@ mod tests {
         assert_eq!(state.player.bullet_defense_percent, 0);
         assert!(!has_item(&context, item_id::LEATHER_JACKET));
         assert_eq!(state.player.equipped_item_ids_by_slot[2], -1);
+    }
+
+    #[test]
+    fn modern_money_crosses_the_retail_short_ceiling_without_narrowing() {
+        let (mut state, mut context, _) = fresh();
+        let mut effects = FrameEffects::default();
+        context.money = i32::from(i16::MAX) - 7;
+
+        state.add_inventory_item(&mut context, item_id::MONEY_100, &mut effects);
+        assert_eq!(context.money, 32_860, "pickups retain the i32 balance");
+
+        assert!(state.try_apply_trade_money_delta(&mut context, item_id::BATTERY));
+        assert_eq!(
+            context.money, 33_260,
+            "selling credits half the Battery price without short wrapping"
+        );
+        assert!(
+            state.try_apply_trade_money_delta(&mut context, 0i16.wrapping_sub(item_id::BATTERY))
+        );
+        assert_eq!(
+            context.money, 32_460,
+            "buying debits the full price while preserving the i32 owner"
+        );
     }
 
     #[test]
