@@ -41,6 +41,16 @@ pub(crate) const SEVA_TRADER_UNLOCKED_FLAG: &str = "seva-trader-unlocked";
 const SEVA_PICKUP_LOCATION: i32 = 15;
 const SEVA_FALLBACK_TRADER_LOCATION: i32 = 1;
 const SEVA_FALLBACK_TRADER_SECTION: usize = 0;
+/// Accepted gameplay repair: helping Whistler is saved, while the temporary
+/// quest keys are intentionally cleared on every location load. The shipped
+/// l9 graph nevertheless gates its only route to the Hollow/Flash stash on a
+/// key the location cannot award. Let the persistent rescue outcome satisfy
+/// that one edge without changing item 127 or any other keyed connection.
+const WHISTLER_RESCUE_FLAG: &str = "gave-first-aid-to-whistler";
+const BLOCKED_STASH_LOCATION: i32 = 9;
+const BLOCKED_STASH_SOURCE_SECTION: usize = 4;
+const BLOCKED_STASH_DESTINATION_SECTION: usize = 8;
+const BLOCKED_STASH_QUEST_ITEM: u8 = 127;
 use std::collections::BTreeMap;
 
 /// `World.enemyMovementCycleMillis` outside the ending cutscene.
@@ -780,6 +790,29 @@ fn has_item(context: &DialogueContext, raw: i16) -> bool {
 /// consults the quest tail and nothing else.
 fn has_quest_item(context: &DialogueContext, raw: i16) -> bool {
     context.quest_items.contains(&raw)
+}
+
+/// The recovered quest-key predicate plus the one reviewed campaign repair.
+///
+/// Whistler's flag is intentionally an alternate requirement rather than an
+/// inserted quest item: quest items are location-local runtime state, whereas
+/// the rescue outcome is already part of the retail save record.
+fn connection_requirement_satisfied(
+    current_location: i32,
+    current_section: usize,
+    needs_no_item: bool,
+    viewpoint: &stalker_scene::LevelViewpoint,
+    context: &DialogueContext,
+) -> bool {
+    needs_no_item
+        || viewpoint
+            .transition_index
+            .is_some_and(|required| has_quest_item(context, i16::from(required)))
+        || (current_location == BLOCKED_STASH_LOCATION
+            && current_section == BLOCKED_STASH_SOURCE_SECTION
+            && viewpoint.destination_section_index == Some(BLOCKED_STASH_DESTINATION_SECTION)
+            && viewpoint.transition_index == Some(BLOCKED_STASH_QUEST_ITEM)
+            && context.flags.contains(WHISTLER_RESCUE_FLAG))
 }
 
 /// The carry weight summed from the one inventory owner. Quest items are not
@@ -2474,10 +2507,13 @@ impl GameplayState {
         for (index, viewpoint) in section.viewpoints.iter().enumerate() {
             if index as i8 != self.current_connection
                 && self.connections.inside_aim[index]
-                && (self.connections.needs_no_item[index]
-                    || viewpoint
-                        .transition_index
-                        .is_some_and(|required| has_quest_item(context, i16::from(required))))
+                && connection_requirement_satisfied(
+                    self.current_location,
+                    self.current_section,
+                    self.connections.needs_no_item[index],
+                    viewpoint,
+                    context,
+                )
             {
                 self.connections.nearby_connection = index as i8;
                 return true;
@@ -4300,6 +4336,61 @@ fn section_facing_yaw(camera: [f32; 3], anchor: [f32; 3]) -> f32 {
 mod tests {
     use super::*;
     use stalker_scene::{Bounds, LevelMapSection};
+
+    #[test]
+    fn helping_whistler_unlocks_only_the_shipped_l9_stash_dead_end() {
+        let gated_stash = stalker_scene::LevelViewpoint {
+            position: [0.0; 3],
+            destination_section_index: Some(BLOCKED_STASH_DESTINATION_SECTION),
+            destination_viewpoint_index: Some(0),
+            yaw_limits_degrees: [0; 2],
+            transition_kind: 1,
+            transition_index: Some(BLOCKED_STASH_QUEST_ITEM),
+        };
+        let mut context = DialogueContext::default();
+        assert!(!connection_requirement_satisfied(
+            BLOCKED_STASH_LOCATION,
+            BLOCKED_STASH_SOURCE_SECTION,
+            false,
+            &gated_stash,
+            &context,
+        ));
+
+        context.flags.insert(WHISTLER_RESCUE_FLAG.to_owned());
+        assert!(connection_requirement_satisfied(
+            BLOCKED_STASH_LOCATION,
+            BLOCKED_STASH_SOURCE_SECTION,
+            false,
+            &gated_stash,
+            &context,
+        ));
+        assert!(!connection_requirement_satisfied(
+            4,
+            BLOCKED_STASH_SOURCE_SECTION,
+            false,
+            &gated_stash,
+            &context,
+        ));
+        assert!(!connection_requirement_satisfied(
+            BLOCKED_STASH_LOCATION,
+            3,
+            false,
+            &gated_stash,
+            &context,
+        ));
+
+        context.flags.remove(WHISTLER_RESCUE_FLAG);
+        context
+            .quest_items
+            .push(i16::from(BLOCKED_STASH_QUEST_ITEM));
+        assert!(connection_requirement_satisfied(
+            BLOCKED_STASH_LOCATION,
+            BLOCKED_STASH_SOURCE_SECTION,
+            false,
+            &gated_stash,
+            &context,
+        ));
+    }
 
     /// A save written before the character-model arrays existed restores with
     /// them empty, and `restore` installs the saved state verbatim instead of

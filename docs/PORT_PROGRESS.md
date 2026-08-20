@@ -4360,7 +4360,10 @@ carousel. One room reveals a shipped level-graph defect:
 
 - location 9 section 8 contains Hollow and Flash records, but the only route
   requires quest item 127 and no location-9 reward, interaction or Cap dialogue
-  supplies it;
+  supplies it. Both surviving level lineages carry the same edge. The modern
+  game now accepts the already-persisted helped-Whistler flag as an alternate
+  requirement on only this connection; the strict transliteration and named
+  Java retain the shipped dead end, and item 127 remains temporary;
 Location 14 was initially misclassified here. Section 2 does not return to the
 one-way arrival room, but it continues forward. Clearing section 6's two enemies
 then awards quest item 127, which opens section 5's gated route to the Enfield

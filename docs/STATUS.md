@@ -4,6 +4,16 @@ Last updated: 2026-08-19
 
 ## Completed
 
+- Repaired the shipped l9 section-8 stash dead end with one explicit modern
+  campaign rule (2026-08-20). Both the M3G and Mascot level payloads gate the
+  sole section 4 -> section 8 route on temporary quest item 127, but neither
+  lineage has an l9 source for it and location loading deliberately clears all
+  quest-item slots. Giving Whistler a first-aid kit already sets the persistent
+  `gave-first-aid-to-whistler` save flag, so that flag now satisfies only this
+  otherwise-impossible connection. Item 127 remains location-local and every
+  other keyed edge stays recovered. Whistler's choices and Rusty's same-press
+  free-radio bug are unchanged.
+
 - Audited the surviving builds for the reported flashlight, SEVA, enemy-audio,
   town, and carry-limit behavior (2026-08-19). High-detail builds preserve a
   dedicated flashlight inventory sprite for item 104 plus its 0.4 weight and
