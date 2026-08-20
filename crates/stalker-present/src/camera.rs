@@ -322,6 +322,20 @@ impl Camera {
         *self = Self::new(bounds, self.up);
     }
 
+    /// Frames one assembled level from the same physical side in either
+    /// recovered runtime basis.
+    ///
+    /// Mascot maps M3G `(x, y, z)` into `(x, -z, y)`. The corresponding yaw
+    /// is `PI - yaw`; applying the generic numeric yaw to both bases is a
+    /// rotation, not a re-expression of the same view.
+    pub fn reset_level(&mut self, bounds: Bounds, profile: LevelRuntimeProfile) {
+        *self = Self::new(bounds, profile_up_axis(profile));
+        if profile == LevelRuntimeProfile::Mascot {
+            self.yaw = std::f32::consts::PI - self.yaw;
+            self.update_orbit_position();
+        }
+    }
+
     /// Leaves fly *by the visitor's decision* -- the toolbar button, or the
     /// desktop's mode key. The host releases the pointer with it, so the
     /// capture flag drops too.
@@ -447,6 +461,39 @@ mod tests {
         assert!((camera.distance - original_distance).abs() < 1e-4);
         assert!((camera.radius - original_radius).abs() < 1e-4);
         assert_eq!(camera.up, Vec3::Y);
+    }
+
+    #[test]
+    fn level_frame_is_the_same_physical_view_in_both_runtime_bases() {
+        let m3g_bounds = Bounds {
+            minimum: [8.0, 2.0, -7.0],
+            maximum: [12.0, 6.0, -3.0],
+            center: [10.0, 4.0, -5.0],
+            radius: 3.0,
+        };
+        let transform = |point: [f32; 3]| {
+            [point[0], -point[2], point[1]].map(|value| value * MASCOT_LEVEL_WORLD_TO_MODEL)
+        };
+        let mascot_bounds = Bounds {
+            minimum: transform(m3g_bounds.minimum),
+            maximum: transform(m3g_bounds.maximum),
+            center: transform(m3g_bounds.center),
+            radius: m3g_bounds.radius * MASCOT_LEVEL_WORLD_TO_MODEL,
+        };
+
+        let mut m3g = Camera::new(m3g_bounds, Vec3::Y);
+        m3g.reset_level(m3g_bounds, LevelRuntimeProfile::M3g);
+        let mut expected = Camera::new(m3g_bounds, Vec3::Y);
+        expected.rebase_level_profile(LevelRuntimeProfile::M3g, LevelRuntimeProfile::Mascot);
+        let mut mascot = Camera::new(mascot_bounds, Vec3::Z);
+        mascot.reset_level(mascot_bounds, LevelRuntimeProfile::Mascot);
+
+        assert!((mascot.target - expected.target).length() < 1e-6);
+        assert!((mascot.position - expected.position).length() < 1e-6);
+        assert!((mascot.yaw - expected.yaw).abs() < 1e-6);
+        assert!((mascot.pitch - expected.pitch).abs() < 1e-6);
+        assert!((mascot.distance - expected.distance).abs() < 1e-6);
+        assert_eq!(mascot.up, Vec3::Z);
     }
 
     /// The whole-level far plane may only widen the frustum: the active

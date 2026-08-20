@@ -875,7 +875,15 @@ impl App {
         let release_pointer = self.camera.mode == CameraMode::Fly || self.camera.pointer_captured;
         let fixed_mode = self.fixed_museum_camera_mode();
         let bounds = self.framing_bounds();
-        self.camera.reset(bounds);
+        if let Some(profile) = self.level_partitions.as_ref().and_then(|partitions| {
+            partitions
+                .build(self.selected_build_slot())
+                .map(|build| build.runtime_profile)
+        }) {
+            self.camera.reset_level(bounds, profile);
+        } else {
+            self.camera.reset(bounds);
+        }
         if let Some(mode) = fixed_mode {
             self.camera.mode = mode;
         }

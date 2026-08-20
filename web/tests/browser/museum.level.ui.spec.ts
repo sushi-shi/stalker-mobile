@@ -139,9 +139,18 @@ test("framing a level uses the selected renderer's coordinate space", async ({ p
     -m3gFrame.target[2],
     m3gFrame.target[1],
   ].map((value) => value * 0.0245);
+  const expectedMascotPosition = [
+    m3gFrame.position[0],
+    -m3gFrame.position[2],
+    m3gFrame.position[1],
+  ].map((value) => value * 0.0245);
   mascotFrame.target.forEach((value: number, index: number) =>
     expect(value).toBeCloseTo(expectedMascotTarget[index], 1));
+  mascotFrame.position.forEach((value: number, index: number) =>
+    expect(value).toBeCloseTo(expectedMascotPosition[index], 1));
   expect(mascotFrame.distance).toBeCloseTo(m3gFrame.distance * 0.0245, 1);
+  expect(mascotFrame.yaw).toBeCloseTo(Math.PI - m3gFrame.yaw, 5);
+  expect(mascotFrame.pitch).toBeCloseTo(m3gFrame.pitch, 5);
   expect(m3gFrame.mode).toBe("fly");
   expect(mascotFrame.mode).toBe("fly");
 });
