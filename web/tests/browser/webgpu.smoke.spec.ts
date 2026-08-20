@@ -31,6 +31,18 @@ test("museum next reuses its WebGPU device", async ({
   await expect(next).toHaveAttribute("href", new RegExp(`/museum/${woodTableLow}/`));
   const nextHref = await next.getAttribute("href");
   if (!nextHref) throw new Error("next exhibit has no URL");
+  await expect(page.locator("html")).toHaveClass(/museum/);
+  expect(await page.locator("html").evaluate((root) => ({
+    root: getComputedStyle(root).backgroundColor,
+    transition: getComputedStyle(root, "::view-transition").backgroundColor,
+    oldDuration: getComputedStyle(root, "::view-transition-old(root)").animationDuration,
+    newDuration: getComputedStyle(root, "::view-transition-new(root)").animationDuration,
+  }))).toEqual({
+    root: "rgb(13, 15, 13)",
+    transition: "rgb(5, 6, 5)",
+    oldDuration: "0s",
+    newDuration: "0s",
+  });
   await expect.poll(() => page.evaluate(async (href) => {
     const url = new URL(href, window.location.href).href;
     const pages = (window as unknown as Record<string, Map<string, Promise<unknown>>>)
@@ -1004,9 +1016,8 @@ test("main and in-game menus share fullscreen and save-transfer settings", async
     (window as unknown as Record<string, string>).__stalkerFullscreenTarget
   )).toBe("play-frame");
 
-  // Value rows are followed by a visually separated action group. From
-  // Fullscreen, pass Language to reach Upload Save and verify that the Rust
-  // action opens the host file input.
+  // From Fullscreen, pass Language to reach Upload Save and verify that the
+  // Rust action opens the host file input.
   await page.evaluate(() => {
     document.querySelector("[data-play-load]")?.addEventListener("click", (event) => {
       event.preventDefault();

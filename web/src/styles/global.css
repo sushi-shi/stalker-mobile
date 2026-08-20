@@ -23,6 +23,18 @@
 [hidden] { display: none !important; }
 html { min-width: 320px; background: #fff; }
 body { margin: 0; min-height: 100vh; background: #fff; color: var(--ink); line-height: 1.6; }
+/* ClientRouter swaps the body inside the persistent document root. Museum
+   pages must therefore theme the root too: otherwise the white encyclopedia
+   canvas is exposed between the old and new exhibit snapshots. Museum
+   navigation deliberately swaps without a root cross-fade; the incoming
+   exhibit owns its own prerender-to-first-GPU-frame transition. */
+html.museum { color-scheme: dark; background: #0d0f0d; }
+html.museum::view-transition { background: #050605; }
+html.museum::view-transition-old(root),
+html.museum::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
 body.immersive { overflow: hidden; }
 a { color: var(--accent); text-decoration: none; }
 a:visited { color: var(--accent-visited); }
