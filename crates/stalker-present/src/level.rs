@@ -424,17 +424,21 @@ fn third_person_player_components(
     asset_keys: &mut AssetKeys,
 ) -> Vec<LevelCharacterComponent> {
     let body_ids = CHARACTER_BODY_USER_IDS.to_vec();
-    let mut components = vec![
-        if use_sony_art {
-            character_component(
-                "ported/sony-k750/pers_stalker.mbac",
-                None,
-                Vec::new(),
-                Vec::new(),
-                0.0,
-                asset_keys,
-            )
-        } else {
+    let mut components = if use_sony_art {
+        // The ported Figure is one complete authored character. Node 25 is a
+        // rigid, independently animated child of the old M3G skeleton; adding
+        // it beside a Mascot body mixes incompatible attachment motion and
+        // makes the backpack jump during scripted walks.
+        vec![character_component(
+            "ported/sony-k750/pers_stalker.mbac",
+            None,
+            Vec::new(),
+            Vec::new(),
+            0.0,
+            asset_keys,
+        )]
+    } else {
+        vec![
             character_component(
                 "pers.m3g",
                 Some("pstalker.png"),
@@ -442,17 +446,17 @@ fn third_person_player_components(
                 body_ids,
                 0.0,
                 asset_keys,
-            )
-        },
-        character_component(
-            "pers.m3g",
-            None,
-            vec![PLAYER_ATTACHMENT_USER_ID],
-            Vec::new(),
-            0.0,
-            asset_keys,
-        ),
-    ];
+            ),
+            character_component(
+                "pers.m3g",
+                None,
+                vec![PLAYER_ATTACHMENT_USER_ID],
+                Vec::new(),
+                0.0,
+                asset_keys,
+            ),
+        ]
+    };
     for component in &mut components {
         component.initially_visible = false;
     }

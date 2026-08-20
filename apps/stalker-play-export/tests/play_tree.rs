@@ -225,6 +225,12 @@ fn packaged_m3g_levels_select_the_sony_character_art() {
             .model
             .name
             .starts_with(stalker_play_export::SONY_CHARACTER_ROOT)));
+    assert!(bundle.manifest.sections.iter().all(|section| {
+        section.player.as_ref().is_none_or(|player| {
+            player.components.len() == 1
+                && player.components[0].model.name == "ported/sony-k750/pers_stalker.mbac"
+        })
+    }));
 }
 
 /// The tree is game data. The 2007 Java program and the MIDlet manifest stay
