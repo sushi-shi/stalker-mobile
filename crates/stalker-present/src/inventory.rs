@@ -321,6 +321,23 @@ fn regular_text(glyphs: &[i8]) -> Vec<StyledGlyph> {
         .collect()
 }
 
+/// Units are part of their generated value, while a trailing separator remains
+/// punctuation. All shipped locales encode current/maximum weight's first
+/// suffix as text slot 65 (`kg/` or `кг/`).
+fn highlighted_value_suffix(glyphs: &[i8], has_trailing_separator: bool) -> Vec<StyledGlyph> {
+    let highlighted_len = glyphs
+        .len()
+        .saturating_sub(usize::from(has_trailing_separator));
+    glyphs
+        .iter()
+        .enumerate()
+        .map(|(index, &glyph)| StyledGlyph {
+            glyph,
+            highlighted: index < highlighted_len,
+        })
+        .collect()
+}
+
 fn append_styled(target: &mut Vec<StyledGlyph>, source: &[StyledGlyph]) {
     target.extend_from_slice(source);
 }
@@ -328,8 +345,8 @@ fn append_styled(target: &mut Vec<StyledGlyph>, source: &[StyledGlyph]) {
 /// Finds complete numeric tokens inside a paragraph already reviewed as
 /// containing numeric copy. On the English page lowercase `s` and digit `5`
 /// share one cell, so sentence punctuation is deliberately not evidence of a
-/// number. A sign, a percent suffix, a decimal separator, or a stat delimiter
-/// can disambiguate a run, and the complete signed/percent token is styled.
+/// number. A sign, a percent or recognized value-unit suffix, a decimal separator, or a
+/// stat delimiter can disambiguate a run, and the complete value is styled.
 fn numeric_token_mask(page: Option<&CodePage>, glyphs: &[i8]) -> Vec<bool> {
     let Some(page) = page else {
         return vec![false; glyphs.len()];
@@ -341,6 +358,8 @@ fn numeric_token_mask(page: Option<&CodePage>, glyphs: &[i8]) -> Vec<bool> {
         .collect();
     let is_digit = |glyph: i8| glyph >= 0 && digit_cells.contains(&(glyph as u8));
     let is_decimal = |glyph: i8| glyph >= 0 && punctuation_cells.contains(&(glyph as u8));
+    let glyph_reads =
+        |glyph: i8, character: char| glyph >= 0 && page.glyph(character) == Some(glyph as u8);
     let has_alpha_reading = |glyph: i8| {
         glyph >= 0
             && page
@@ -379,11 +398,30 @@ fn numeric_token_mask(page: Option<&CodePage>, glyphs: &[i8]) -> Vec<bool> {
                     .any(|character| page.glyph(character) == Some(glyph as u8))
         });
         let token_start = signed_start.unwrap_or(start);
-        let percent_end = (digit_end < glyphs.len()
-            && glyphs[digit_end] >= 0
-            && page.glyph('%') == Some(glyphs[digit_end] as u8))
-        .then_some(digit_end + 1);
-        let token_end = percent_end.unwrap_or(digit_end);
+        let suffix_start = glyphs[digit_end..]
+            .iter()
+            .position(|&glyph| i32::from(glyph) != SPACE_GLYPH)
+            .map(|offset| digit_end + offset)
+            .unwrap_or(digit_end);
+        let percent_end = glyphs
+            .get(suffix_start)
+            .copied()
+            .is_some_and(|glyph| glyph_reads(glyph, '%'))
+            .then_some(suffix_start + 1);
+        let value_unit_end = [['k', 'g'], ['к', 'г'], ['m', 'm'], ['м', 'м']]
+            .into_iter()
+            .find_map(|unit| {
+                (glyphs
+                    .get(suffix_start)
+                    .copied()
+                    .is_some_and(|glyph| glyph_reads(glyph, unit[0]))
+                    && glyphs
+                        .get(suffix_start + 1)
+                        .copied()
+                        .is_some_and(|glyph| glyph_reads(glyph, unit[1])))
+                .then_some(suffix_start + unit.len())
+            });
+        let token_end = percent_end.or(value_unit_end).unwrap_or(digit_end);
         let touches_alpha = start
             .checked_sub(1)
             .is_some_and(|previous| has_alpha_reading(glyphs[previous]))
@@ -409,6 +447,7 @@ fn numeric_token_mask(page: Option<&CodePage>, glyphs: &[i8]) -> Vec<bool> {
             || delimited_as_stat
             || signed_start.is_some()
             || percent_end.is_some()
+            || value_unit_end.is_some()
             || glyphs[start..digit_end]
                 .iter()
                 .any(|&glyph| is_decimal(glyph))
@@ -1174,7 +1213,7 @@ impl EquipmentChrome {
             generated_value(&tenths_decimal_glyphs(carried_weight_tenths(carried)));
         append_styled(
             &mut weight_glyphs,
-            &regular_text(&text_glyphs_signed(table, 65)),
+            &highlighted_value_suffix(&text_glyphs_signed(table, 65), true),
         );
         append_styled(
             &mut weight_glyphs,
@@ -1184,7 +1223,7 @@ impl EquipmentChrome {
         );
         append_styled(
             &mut weight_glyphs,
-            &regular_text(&text_glyphs_signed(table, 64)),
+            &highlighted_value_suffix(&text_glyphs_signed(table, 64), false),
         );
         draw_styled_run(
             surface,
@@ -1200,7 +1239,7 @@ impl EquipmentChrome {
             generated_value(&tenths_decimal_glyphs(item_weight_tenths(selected)));
         append_styled(
             &mut item_weight_glyphs,
-            &regular_text(&text_glyphs_signed(table, 64)),
+            &highlighted_value_suffix(&text_glyphs_signed(table, 64), false),
         );
         draw_styled_run(
             surface,
@@ -1587,7 +1626,7 @@ impl ExchangeChrome {
             generated_value(&tenths_decimal_glyphs(carried_weight_tenths(carried)));
         append_styled(
             &mut weight_glyphs,
-            &regular_text(&text_glyphs_signed(table, 65)),
+            &highlighted_value_suffix(&text_glyphs_signed(table, 65), true),
         );
         append_styled(
             &mut weight_glyphs,
@@ -1597,7 +1636,7 @@ impl ExchangeChrome {
         );
         append_styled(
             &mut weight_glyphs,
-            &regular_text(&text_glyphs_signed(table, 64)),
+            &highlighted_value_suffix(&text_glyphs_signed(table, 64), false),
         );
         let carried_part = if self.screen == ShopScreen::Trade {
             12
@@ -1615,7 +1654,7 @@ impl ExchangeChrome {
         let mut item_weight = generated_value(&tenths_decimal_glyphs(item_weight_tenths(selected)));
         append_styled(
             &mut item_weight,
-            &regular_text(&text_glyphs_signed(table, 64)),
+            &highlighted_value_suffix(&text_glyphs_signed(table, 64), false),
         );
         draw_styled_run(
             surface,
@@ -1639,7 +1678,7 @@ impl ExchangeChrome {
             let mut price_glyphs = generated_value(&unsigned_decimal_glyphs(shown));
             append_styled(
                 &mut price_glyphs,
-                &regular_text(&text_glyphs_signed(table, 66)),
+                &highlighted_value_suffix(&text_glyphs_signed(table, 66), false),
             );
             draw_styled_run(
                 surface,
@@ -1879,7 +1918,7 @@ impl CharacterChrome {
         ));
         append_styled(
             &mut weight_glyphs,
-            &regular_text(&text_glyphs_signed(table, 64)),
+            &highlighted_value_suffix(&text_glyphs_signed(table, 64), false),
         );
         draw_styled_run(
             surface,
@@ -1924,7 +1963,7 @@ mod tests {
         CodePage::new(
             vec![
                 'о', '1', '2', '3', '4', 's', '6', '7', '8', '9', ':', '.', ',', '%', 'а', 'ч',
-                'к', 'в', '+', '-',
+                'к', 'в', '+', '-', 'г', 'k', 'g', 'м', 'm',
             ],
             vec![(0, '0'), (5, '5')],
         )
@@ -1971,6 +2010,37 @@ mod tests {
             numeric_token_mask(Some(&page), &[18, 6, 0, 13]),
             vec![true; 4],
             "the whole +60% token uses the highlight face"
+        );
+        assert_eq!(
+            numeric_token_mask(Some(&page), &[1, 0, 0, -1, 13]),
+            vec![true; 5],
+            "a separated percent suffix remains part of the value"
+        );
+        assert_eq!(
+            numeric_token_mask(Some(&page), &[18, 6, 0, -1, 16, 20]),
+            vec![true; 6],
+            "the Cyrillic kg suffix is highlighted with its value"
+        );
+        assert_eq!(
+            numeric_token_mask(Some(&page), &[19, 1, 0, -1, 21, 22]),
+            vec![true; 6],
+            "the Latin kg suffix is highlighted with its value"
+        );
+        assert_eq!(
+            numeric_token_mask(Some(&page), &[9, 23, 23]),
+            vec![true; 3],
+            "the authored Cyrillic 9mm quantity is one highlighted value"
+        );
+        assert!(highlighted_value_suffix(&[21, 22], false)
+            .iter()
+            .all(|glyph| glyph.highlighted));
+        assert_eq!(
+            highlighted_value_suffix(&[21, 22, 10], true)
+                .iter()
+                .map(|glyph| glyph.highlighted)
+                .collect::<Vec<_>>(),
+            vec![true, true, false],
+            "the carry-weight slash stays regular"
         );
     }
 

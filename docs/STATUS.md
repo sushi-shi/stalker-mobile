@@ -19,7 +19,12 @@ Last updated: 2026-08-20
   and AK-47 now remain ordinary title/prose text, while quantities and actual
   statistics retain the highlight face. The same audit restored the final
   weight values that the Groza and Enfield descriptions had accidentally left
-  outside the styled ranges.
+  outside the styled ranges. A follow-up unit pass treats both Latin `kg` and
+  Cyrillic `кг` as part of their highlighted values (with or without a space),
+  including every generated equipment, trade, and character weight readout;
+  the current/maximum slash remains regular punctuation. The same dedicated
+  suffix pass covers the authored `9mm`/`9мм` quantity and the generated shop
+  price's currency sign, while units inside stat labels remain regular copy.
 
 - Aligned every inventory and exchange carousel to the panel artwork's
   eight-pixel grid (2026-08-20). Each sprite now reserves a whole-cell span,
