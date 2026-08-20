@@ -18,6 +18,7 @@ const woodTableK750 = "26fc4d5e072553ca432a8a98e6edefd715888018e8283f8bbbb965aad
 const woodTableK500 = "b1dd5fce16c659bac46645151ebe87da62b82ded7b7184023390e973c46845e3";
 const n70RussianData = "1aa9c0f94dd5681640ab77e2ad113f72dc396cd8592f6bbc512ff9a1db21de7c";
 const n70CzechData = "25d532291b19ae62c479fbc2636f0562d5f46c033b68021190f0bf8ff8ba9791";
+const n70RussianI10 = "58da1c523d084fa4dbf90b2519fc53999336bf80bce99ed0b1857ca79a22d7d6";
 
 test("the museum opens on the baseline build and `all` asks for the corpus", async ({ page, browserErrors: _browserErrors }) => {
   // Entering the museum shows one game, not 46 overlapping inventories. The
@@ -83,6 +84,26 @@ test("a catalog PNG without a redundant derivative opens its source blob", async
   await expect(page.locator("[data-museum-filter]")).toHaveText("nokia-n70.jar");
   for (const link of await page.locator(".museum-bottom-nav a").all()) {
     await expect(link).toHaveAttribute("href", /build=nokia-n70\.jar/);
+  }
+});
+
+test("a combined build advances from every byte-distinct family member", async ({ page, browserErrors: _browserErrors }) => {
+  // These are known positions after another member of the same family: custom
+  // data and PNG. The old build-lens projection selected the family's first
+  // payload while rendering the exact later payload, which made its Next URL
+  // a self-link. Navigation is projected for every resource by the same code,
+  // so this also covers byte-distinct audio families.
+  for (const sha256 of [n70CzechData, n70RussianI10]) {
+    await page.goto(`/museum/${sha256}/?build=nokia-n70.jar`, { waitUntil: "networkidle" });
+    const current = new URL(page.url());
+    const next = page.locator("[data-museum-next]");
+    const href = await next.getAttribute("href");
+    expect(href, `${sha256} has a Next URL`).not.toBeNull();
+    expect(new URL(href!, current).pathname, `${sha256} must not link to itself`)
+      .not.toBe(current.pathname);
+    await next.click();
+    await page.waitForURL((url) => url.pathname !== current.pathname, { timeout: 30_000 });
+    expect(new URL(page.url()).searchParams.get("build")).toBe("nokia-n70.jar");
   }
 });
 

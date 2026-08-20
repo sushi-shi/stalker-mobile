@@ -48,7 +48,15 @@ export function getStaticPaths() {
       buildNavigation: catalog.builds.flatMap((build) => {
         const buildExhibits = exhibitsByBuild.get(build.archive) ?? [];
         if (!buildExhibits.length) return [];
-        const target = buildExhibits.find((candidate) => resourceVersionKey(candidate) === resourceVersionKey(resource)) ?? buildExhibits[0];
+        // A combined build can contain multiple byte-distinct members of one
+        // family (for example the Czech and Russian N70 `d`, i10.png, and AMR
+        // payloads). Prefer this exact payload whenever the selected build
+        // contains it. Choosing the family's first member instead makes the
+        // next edge of every later member point back to the page it is already
+        // on, so Next appears inert.
+        const target = buildExhibits.find((candidate) => candidate.sha256 === resource.sha256)
+          ?? buildExhibits.find((candidate) => resourceVersionKey(candidate) === resourceVersionKey(resource))
+          ?? buildExhibits[0];
         const targetIndex = buildExhibits.findIndex((candidate) => candidate.sha256 === target.sha256);
         return [{
           archive: build.archive,
