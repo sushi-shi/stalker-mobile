@@ -1,7 +1,20 @@
 import fs from "node:fs";
-import type { BuildRecord, CatalogV1, ResourceRecord } from "./types";
+import type { BuildRecord, CatalogV1, DerivedAsset, ResourceRecord } from "./types";
 
 const catalogPath = new URL("../../_public/generated/catalog-v1.json", import.meta.url);
+
+export interface MuseumM3gNode {
+  userId: number | string;
+  label: string;
+  eyebrow?: string;
+  derivative?: DerivedAsset;
+}
+
+const M3G_EFFECT_LABELS = new Map<string, readonly [string, string]>([
+  ["sfire1.png", ["Fire1", "M3G effect · animated crossed sprites"]],
+  ["sglare1.png", ["LampGlare1", "M3G effect · static crossed sprites"]],
+  ["sredglare1.png", ["RedGlare", "M3G effect · static crossed sprites"]],
+] as const);
 
 export function loadCatalog(): CatalogV1 {
   const catalog = validateCatalog(JSON.parse(fs.readFileSync(catalogPath, "utf8")));
@@ -165,6 +178,27 @@ export function displayName(resource: ResourceRecord): string {
     .filter((name): name is string => Boolean(name))
     .sort(compareText);
   return names[0] ?? resource.sha256.slice(0, 12);
+}
+
+/** Synthetic museum exhibits which select one runtime-addressable M3G node. */
+export function museumM3gNodes(resource: ResourceRecord): MuseumM3gNode[] {
+  if (resource.kind === "model/m3g" && resource.character_skin_sets.length > 0) {
+    const names = new Map(resource.character_skin_sets.flatMap((set) =>
+      set.archetypes.map((option) => [option.weapon_user_id, option.weapon_name] as const)));
+    return resource.model_nodes
+      .filter((node) => node.kind === "mesh" && node.role === "enemy weapon")
+      .map((node) => ({
+        userId: node.user_id,
+        label: names.get(node.user_id) ?? `Weapon node ${node.user_id}`,
+        derivative: resource.derivatives.find((asset) =>
+          asset.url.endsWith(`/snapshot-weapon-${node.user_id}.png`)),
+      }));
+  }
+  if (resource.kind !== "image/png") return [];
+  const effect = M3G_EFFECT_LABELS.get(displayName(resource).toLocaleLowerCase("en"));
+  if (!effect) return [];
+  const [label, eyebrow] = effect;
+  return [{ userId: "effect", label, eyebrow }];
 }
 
 /** Stable family key for byte-distinct versions of the same named resource. */

@@ -4,6 +4,17 @@ Last updated: 2026-08-20
 
 ## Completed
 
+- Made synthetic M3G nodes first-class museum navigation entries (2026-08-20).
+  One shared catalog helper now owns the weapon/effect labels used by both the
+  shelf and detail page, so node 22 is `AK-47` rather than inheriting the
+  container name `pers.m3g`. The parent and its weapon children form a
+  bidirectional sequence (`pers.m3g`, AK-47, Groza, L85, then the next raw
+  exhibit), while the build lens stays attached. Switching between sibling
+  weapon nodes updates the resident plain-M3G viewer in place, including
+  browser history, the footer links, document title, selected mesh, framing,
+  and visible item name; returning to the composed parent remains a real viewer
+  transition because it uses a different scene contract.
+
 - Stabilized the combined level BUILD selector order (2026-08-20). Catalog
   payload order can differ depending on which byte-distinct map page was
   opened, so it no longer determines presentation order. Every level now

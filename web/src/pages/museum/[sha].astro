@@ -2,7 +2,7 @@
 import { ENGINE_BUILD_STAMP } from "../../lib/buildStamp";
 import Layout from "../../layouts/Layout.astro";
 import TextureViewer from "../../components/TextureViewer.astro";
-import { assetUrl, displayName, isExhibit, loadCatalog, resourceArchives, resourceVersionKey, textureAtlasLabel } from "../../lib/catalog";
+import { assetUrl, displayName, isExhibit, loadCatalog, museumM3gNodes, resourceArchives, resourceVersionKey, textureAtlasLabel } from "../../lib/catalog";
 import type { ResourceRecord } from "../../lib/types";
 
 export function getStaticPaths() {
@@ -67,6 +67,7 @@ interface Props { resource: ResourceRecord; resourceVersions: ResourceRecord[]; 
 const { resource, resourceVersions, buildNavigation, levelNavigation, previous, next } = Astro.props as Props;
 const base = import.meta.env.BASE_URL;
 const name = displayName(resource);
+const syntheticM3gNodes = museumM3gNodes(resource).map(({ derivative: _derivative, ...node }) => node);
 const versionFamily = resourceVersionKey(resource);
 const standaloneMascotWeapon = resource.kind === "model/mascot-mbac"
   && name.toLowerCase().startsWith("weap_");
@@ -482,6 +483,9 @@ if (!hasRenderableExhibit) {
       aria-label="Museum exhibit navigation"
       data-museum-navigation
       data-build-navigation={JSON.stringify(buildNavigation)}
+      data-resource={resource.sha256}
+      data-resource-name={name}
+      data-m3g-nodes={JSON.stringify(syntheticM3gNodes)}
     >
       <a href={`${base}museum/${previous.sha256}/`} data-museum-previous data-astro-prefetch="load" rel="prev">← previous</a>
       <span class="museum-bottom-filter" data-museum-filter aria-label="Current museum filter">all builds</span>
@@ -512,7 +516,34 @@ if (!hasRenderableExhibit) {
     delete window.__stalkerLevelViewer;
   }, { once: true, signal: museumPageAbort.signal });
 
+  const parametersWithoutNode = (url) => {
+    const parameters = new URLSearchParams(url.searchParams);
+    parameters.delete("node");
+    parameters.sort();
+    return parameters.toString();
+  };
+  const isInPageNodeDestination = (destination) => {
+    const target = new URL(destination, window.location.href);
+    const current = new URL(window.location.href);
+    const targetNode = target.searchParams.get("node");
+    const currentNode = current.searchParams.get("node");
+    return target.origin === current.origin
+      && target.pathname === current.pathname
+      && parametersWithoutNode(target) === parametersWithoutNode(current)
+      // Sibling M3G nodes share one plain-model viewer and can switch in
+      // place. Entering or leaving the parent `pers.m3g` exhibit changes
+      // between the plain-node and composed-character viewer, so that remains
+      // a real page transition.
+      && targetNode !== null
+      && currentNode !== null
+      && targetNode !== currentNode;
+  };
   const navigateMuseum = (destination) => {
+    if (isInPageNodeDestination(destination)) {
+      history.pushState(null, "", destination);
+      document.dispatchEvent(new CustomEvent("stalker-museum-node-navigation"));
+      return;
+    }
     document.dispatchEvent(new CustomEvent("stalker-before-museum-navigation"));
     const link = document.createElement("a");
     link.href = destination;
@@ -655,6 +686,41 @@ if (!hasRenderableExhibit) {
   if (museumNavigation) {
     const buildSessionKey = "stalker-museum-build";
     const buildNavigation = JSON.parse(museumNavigation.dataset.buildNavigation || "[]");
+    const resourceName = museumNavigation.dataset.resourceName;
+    const m3gNodes = JSON.parse(museumNavigation.dataset.m3gNodes || "[]");
+    const previousLink = museumNavigation.querySelector("[data-museum-previous]");
+    const nextLink = museumNavigation.querySelector("[data-museum-next]");
+    const defaultPreviousHref = previousLink.href;
+    const defaultNextHref = nextLink.href;
+    let basePreviousHref = defaultPreviousHref;
+    let baseNextHref = defaultNextHref;
+    const nodeHref = (node) => {
+      const url = new URL(window.location.href);
+      if (node === null) url.searchParams.delete("node");
+      else url.searchParams.set("node", String(node));
+      return url.href;
+    };
+    const applyM3gNodeNavigation = () => {
+      const requestedNode = new URL(window.location.href).searchParams.get("node");
+      const selectedIndex = m3gNodes.findIndex((node) => String(node.userId) === requestedNode);
+      const selectedNode = m3gNodes[selectedIndex];
+      const visibleName = selectedNode?.label || resourceName;
+      const itemName = document.querySelector("[data-viewer-item-name]");
+      if (itemName && visibleName) itemName.textContent = visibleName;
+      if (visibleName) document.title = `${visibleName} · Museum`;
+      if (!m3gNodes.length) return;
+      if (selectedIndex < 0) {
+        previousLink.href = basePreviousHref;
+        nextLink.href = nodeHref(m3gNodes[0].userId);
+        return;
+      }
+      previousLink.href = selectedIndex === 0
+        ? nodeHref(null)
+        : nodeHref(m3gNodes[selectedIndex - 1].userId);
+      nextLink.href = selectedIndex === m3gNodes.length - 1
+        ? baseNextHref
+        : nodeHref(m3gNodes[selectedIndex + 1].userId);
+    };
     // Preserve an existing build lens in the bottom previous/next menu even
     // though the removed information plaque no longer owns a build selector.
     const applyBuildLens = () => {
@@ -670,20 +736,30 @@ if (!hasRenderableExhibit) {
       const selectedNavigation = buildNavigation.find((entry) => entry.archive === requestedBuild);
       const filter = museumNavigation.querySelector("[data-museum-filter]");
       if (filter) filter.textContent = selectedNavigation?.archive || "all builds";
-      if (!selectedNavigation) return;
-      const previousLink = document.querySelector("[data-museum-previous]");
-      const nextLink = document.querySelector("[data-museum-next]");
-      const buildHref = (sha256) => {
-        const url = new URL(`museum/${sha256}/`, new URL(document.documentElement.dataset.base || "/", window.location.origin));
-        url.searchParams.set("build", requestedBuild);
-        return url.href;
-      };
-      previousLink.href = buildHref(selectedNavigation.previous);
-      nextLink.href = buildHref(selectedNavigation.next);
+      basePreviousHref = defaultPreviousHref;
+      baseNextHref = defaultNextHref;
+      if (selectedNavigation) {
+        const buildHref = (sha256) => {
+          const url = new URL(`museum/${sha256}/`, new URL(document.documentElement.dataset.base || "/", window.location.origin));
+          url.searchParams.set("build", requestedBuild);
+          return url.href;
+        };
+        basePreviousHref = buildHref(selectedNavigation.previous);
+        baseNextHref = buildHref(selectedNavigation.next);
+      }
+      applyM3gNodeNavigation();
     };
     applyBuildLens();
     window.addEventListener("popstate", applyBuildLens, globalListener);
     document.addEventListener("stalker-museum-lens-applied", applyBuildLens, globalListener);
+    document.addEventListener("stalker-museum-node-navigation", applyM3gNodeNavigation, globalListener);
+    for (const link of [previousLink, nextLink]) {
+      link.addEventListener("click", (event) => {
+        if (!isInPageNodeDestination(link.href)) return;
+        event.preventDefault();
+        navigateMuseum(link.href);
+      });
+    }
   }
 
   const levelExhibit = document.querySelector("[data-level-exhibit]");
@@ -1536,22 +1612,30 @@ if (!hasRenderableExhibit) {
         // rides in the URL so build and texture navigation preserves it.
         const nodeSelector = viewerHost.querySelector("[data-model-node]");
         if (nodeSelector && (!characterSet || characterWeaponOnly)) {
-          if ([...nodeSelector.options].some((option) => option.value === requestedNode)) {
-            nodeSelector.value = requestedNode;
-          }
-          const applyNode = (frame) => {
+          const applyNode = (frame, updateHistory) => {
             const value = nodeSelector.value;
             viewer.set_node_selection(value === "all" ? [] : [Number(value)]);
             if (frame) {
               if (characterWeaponOnly) viewer.frame_weapon_profile();
               else viewer.reset_camera();
             }
-            const url = new URL(window.location.href);
-            url.searchParams.set("node", value);
-            history.replaceState(null, "", url);
+            if (updateHistory) {
+              const url = new URL(window.location.href);
+              url.searchParams.set("node", value);
+              history.replaceState(null, "", url);
+              document.dispatchEvent(new CustomEvent("stalker-museum-node-navigation"));
+            }
           };
-          applyNode(true);
-          nodeSelector.addEventListener("change", () => applyNode(true));
+          const applyRequestedNode = () => {
+            const node = new URL(window.location.href).searchParams.get("node");
+            if (![...nodeSelector.options].some((option) => option.value === node)) return;
+            nodeSelector.value = node;
+            applyNode(true, false);
+          };
+          applyRequestedNode();
+          nodeSelector.addEventListener("change", () => applyNode(true, true));
+          document.addEventListener("stalker-museum-node-navigation", applyRequestedNode, globalListener);
+          window.addEventListener("popstate", applyRequestedNode, globalListener);
         }
         // A weapon-only node has a different orbit centre from the composed
         // `pers.m3g` character. Never restore the parent exhibit's camera over
@@ -1681,12 +1765,9 @@ if (!hasRenderableExhibit) {
     loadViewer();
   }
 
-  const links = {
-    ArrowLeft: document.querySelector('a[rel="prev"]')?.href,
-    ArrowRight: document.querySelector('a[rel="next"]')?.href,
-  };
   window.addEventListener("keydown", (event) => {
-    const destination = links[event.key];
+    const relation = event.key === "ArrowLeft" ? "prev" : event.key === "ArrowRight" ? "next" : null;
+    const destination = relation ? document.querySelector(`a[rel="${relation}"]`)?.href : null;
     if (destination && !(event.target instanceof HTMLInputElement)) navigateMuseum(destination);
   }, globalListener);
   document.addEventListener("stalker-museum-lens-applied", scheduleAdjacentWarm, globalListener);

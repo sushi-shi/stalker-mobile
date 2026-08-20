@@ -279,6 +279,13 @@ test("WebGPU opens pers.m3g weapon nodes without a character", async ({ page, br
   await expect(host.locator("[data-animation-controls]")).toBeHidden();
   await expect(page.locator("[data-m3g-animation]:visible")).toHaveCount(0);
   await expect(host.locator("[data-model-node]")).toHaveValue("22");
+  await expect(page.locator("[data-viewer-item-name]")).toHaveText("AK-47");
+  await expect(page).toHaveTitle("AK-47 · Museum");
+  await expect(page.locator("[data-museum-previous]")).toHaveAttribute(
+    "href",
+    new RegExp(`/museum/${characterModel}/\\?build=nokia-n70\\.jar&test=1$`),
+  );
+  await expect(page.locator("[data-museum-next]")).toHaveAttribute("href", /node=23/);
   const state = await page.evaluate(() => {
     const viewer = (window as unknown as Record<string, any>).__stalkerMuseumViewer;
     const camera = JSON.parse(viewer.camera_state_json());
@@ -305,6 +312,24 @@ test("WebGPU opens pers.m3g weapon nodes without a character", async ({ page, br
   expect(state.pitch).toBeCloseTo(0, 5);
   const capture = await captureViewer(page, "__stalkerMuseumViewer", 160, 200);
   expect(capture.foregroundPixels).toBeGreaterThan(0);
+
+  const viewerToken = await page.evaluate(() => {
+    (window as unknown as Record<string, unknown>).__m3gNodeViewer =
+      (window as unknown as Record<string, unknown>).__stalkerMuseumViewer;
+    return true;
+  });
+  expect(viewerToken).toBe(true);
+  await page.locator("[data-museum-next]").click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("node")).toBe("23");
+  await expect(host.locator("[data-model-node]")).toHaveValue("23");
+  await expect(page.locator("[data-viewer-item-name]")).toHaveText("OC-14 Groza");
+  expect(await page.evaluate(() => {
+    const values = window as unknown as Record<string, unknown>;
+    return values.__m3gNodeViewer === values.__stalkerMuseumViewer;
+  })).toBe(true);
+  expect(await page.evaluate(() => [
+    ...(window as unknown as Record<string, any>).__stalkerMuseumViewer.node_selection(),
+  ])).toEqual([23]);
 });
 
 const characterArchetype = (page: Page) =>

@@ -1,7 +1,7 @@
 ---
 import Layout from "../../layouts/Layout.astro";
 import ResourceCard from "../../components/ResourceCard.astro";
-import { isExhibit, kindLabel, loadCatalog, resourceArchives, resourceVersionKey } from "../../lib/catalog";
+import { isExhibit, kindLabel, loadCatalog, museumM3gNodes, resourceArchives, resourceVersionKey } from "../../lib/catalog";
 import type { DerivedAsset, ResourceRecord } from "../../lib/types";
 
 interface ExhibitEntry {
@@ -56,33 +56,21 @@ const resourceGroups = [...resourcesByKind].map(([kind, resources]) => {
     entries,
   };
 });
-const weaponNodeEntries = exhibits.flatMap<ExhibitEntry>((resource) => {
-  if (resource.kind !== "model/m3g" || resource.character_skin_sets.length === 0) return [];
-  const names = new Map(resource.character_skin_sets.flatMap((set) =>
-    set.archetypes.map((option) => [option.weapon_user_id, option.weapon_name] as const)));
-  return resource.model_nodes
-    .filter((node) => node.kind === "mesh" && node.role === "enemy weapon")
-    .map((node) => ({
-      resource,
-      variants: [resource],
-      derivative: resource.derivatives.find((asset) => asset.url.endsWith(`/snapshot-weapon-${node.user_id}.png`)),
-      node: { userId: node.user_id, label: names.get(node.user_id) ?? `Weapon node ${node.user_id}` },
-    }));
-});
-const m3gEffectLabels = new Map<string, readonly [string, string]>([
-  ["sfire1.png", ["Fire1", "M3G effect · animated crossed sprites"]],
-  ["sglare1.png", ["LampGlare1", "M3G effect · static crossed sprites"]],
-  ["sredglare1.png", ["RedGlare", "M3G effect · static crossed sprites"]],
-] as const);
+const m3gNodeEntries = exhibits.flatMap<ExhibitEntry>((resource) =>
+  museumM3gNodes(resource).map(({ derivative, ...node }) => ({
+    resource,
+    variants: [resource],
+    derivative,
+    node,
+  })));
+const weaponNodeEntries = m3gNodeEntries.filter((entry) => typeof entry.node?.userId === "number");
 const m3gEffectEntries = [...Map.groupBy(
-  exhibits.filter((resource) => resource.kind === "image/png" && resource.occurrences.some((occurrence) =>
-    m3gEffectLabels.has(occurrence.path.split("/").at(-1)?.toLocaleLowerCase("en") ?? ""))),
-  (resource) => resourceVersionKey(resource),
-).values()].map<ExhibitEntry>((variants) => {
-  const resource = variants.find((variant) => resourceArchives(variant).includes(BASELINE_BUILD)) ?? variants[0];
-  const basename = resource.occurrences[0].path.split("/").at(-1)?.toLocaleLowerCase("en") ?? "";
-  const [label, eyebrow] = m3gEffectLabels.get(basename)!;
-  return { resource, variants, node: { userId: "effect", label, eyebrow } };
+  m3gNodeEntries.filter((entry) => entry.node?.userId === "effect"),
+  (entry) => resourceVersionKey(entry.resource),
+).values()].map((entries) => {
+  const preferred = entries.find((entry) => resourceArchives(entry.resource).includes(BASELINE_BUILD));
+  const entry = preferred ?? entries[0];
+  return { ...entry, variants: entries.map((candidate) => candidate.resource) };
 });
 const exhibitGroups = [
   ...resourceGroups,
