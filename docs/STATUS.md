@@ -4,6 +4,14 @@ Last updated: 2026-08-20
 
 ## Completed
 
+- Corrected first-class M3G-effect and build-lens navigation (2026-08-20).
+  Fire and glare texture resources are container-only navigation identities, so
+  a build walk now visits each reconstructed `Fire1`, `LampGlare1`, or
+  `RedGlare` effect once instead of inserting its raw texture as an extra stop.
+  Ordinary resources now also receive the computed build-scoped Previous/Next
+  URLs; the earlier synthetic-node refactor updated those URLs only when the
+  current resource had children, which made an N70 walk fall back to all builds.
+
 - Removed renderer-startup interruptions between museum exhibits (2026-08-20).
   Previous/Next now keeps the outgoing live scene on screen until the adjacent
   page's exact manifests and model bytes are fully fetched, its texture images

@@ -76,6 +76,14 @@ test("a catalog PNG without a redundant derivative opens its source blob", async
   for (const link of await page.locator(".museum-bottom-nav a").all()) {
     await expect(link).toHaveAttribute("href", /build=nokia-n70\.jar/);
   }
+  const firstUrl = page.url();
+  await page.locator("[data-museum-next]").click();
+  await page.waitForURL((url) => url.href !== firstUrl, { timeout: 30_000 });
+  expect(new URL(page.url()).searchParams.get("build")).toBe("nokia-n70.jar");
+  await expect(page.locator("[data-museum-filter]")).toHaveText("nokia-n70.jar");
+  for (const link of await page.locator(".museum-bottom-nav a").all()) {
+    await expect(link).toHaveAttribute("href", /build=nokia-n70\.jar/);
+  }
 });
 
 test("the exhibit footer names the corpus-wide lens", async ({ page, browserErrors: _browserErrors }) => {
@@ -384,10 +392,15 @@ test("the Fire1 effect does not repeat its source texture sheet", async ({ page,
   await expect(page.locator("[data-sprite-animation-speed]")).toHaveCount(0);
   await expect(page.locator("[data-viewer-item-name]")).toHaveText("Fire1");
   await expect(page).toHaveTitle("Fire1 · Museum");
-  await expect(page.locator("[data-museum-previous]")).toHaveAttribute(
-    "href",
-    new RegExp(`/museum/${n70Fire}/\\?build=nokia-n70\\.jar&test=1$`),
-  );
+  await expect(page.locator("[data-museum-previous]")).not.toHaveAttribute("href", new RegExp(n70Fire));
+  const fireUrl = page.url();
+  await page.locator("[data-museum-next]").click();
+  await page.waitForURL((url) => url.href !== fireUrl, { timeout: 30_000 });
+  expect(new URL(page.url()).pathname).toContain(n70Glare);
+  await expect.poll(() => new URL(page.url()).searchParams.get("node")).toBe("effect");
+  expect(new URL(page.url()).searchParams.get("build")).toBe("nokia-n70.jar");
+  await expect(page.locator("[data-viewer-item-name]")).toHaveText("LampGlare1");
+  await expect(page.locator("[data-museum-filter]")).toHaveText("nokia-n70.jar");
 });
 
 test("a build choice survives a level change", async ({ page, browserErrors: _browserErrors }) => {

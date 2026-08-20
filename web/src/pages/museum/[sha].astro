@@ -72,6 +72,10 @@ const syntheticM3gNodes = museumM3gNodes(resource);
 const syntheticG2dNodes = museumG2dNodes(resource);
 const syntheticNodes = [...syntheticM3gNodes, ...syntheticG2dNodes]
   .map(({ derivative: _derivative, ...node }) => node);
+// `pers.m3g` is a real composed exhibit followed by its weapon children.
+// Effect PNGs and G2D packs are containers only: their synthetic presentation
+// replaces the container in museum navigation instead of adding another stop.
+const syntheticNodeHasParent = syntheticM3gNodes.some((node) => typeof node.userId === "number");
 const versionFamily = resourceVersionKey(resource);
 const standaloneMascotWeapon = resource.kind === "model/mascot-mbac"
   && name.toLowerCase().startsWith("weap_");
@@ -492,7 +496,7 @@ if (!hasRenderableExhibit) {
       data-resource={resource.sha256}
       data-resource-name={name}
       data-synthetic-nodes={JSON.stringify(syntheticNodes)}
-      data-synthetic-node-parent={syntheticM3gNodes.length > 0 ? "true" : "false"}
+      data-synthetic-node-parent={syntheticNodeHasParent ? "true" : "false"}
     >
       <a href={`${base}museum/${previous.sha256}/`} data-museum-previous data-astro-prefetch="load" rel="prev">← previous</a>
       <span class="museum-bottom-filter" data-museum-filter aria-label="Current museum filter">all builds</span>
@@ -773,11 +777,21 @@ if (!hasRenderableExhibit) {
         ? 0
         : requestedIndex;
       const selectedNode = syntheticNodes[selectedIndex];
+      if (requestedIndex < 0 && selectedNode && !syntheticNodeHasParent) {
+        // Container-only resources have one canonical exhibit identity. This
+        // turns a build's raw sfire/sglare/sredglare step into Fire/Glare once,
+        // rather than inserting both the texture container and its effect.
+        history.replaceState(null, "", nodeHref(selectedNode.userId));
+      }
       const visibleName = selectedNode?.label || resourceName;
       const itemName = document.querySelector("[data-viewer-item-name]");
       if (itemName && visibleName) itemName.textContent = visibleName;
       if (visibleName) document.title = `${visibleName} · Museum`;
-      if (!syntheticNodes.length) return;
+      if (!syntheticNodes.length) {
+        previousLink.href = basePreviousHref;
+        nextLink.href = baseNextHref;
+        return;
+      }
       if (selectedIndex < 0) {
         previousLink.href = basePreviousHref;
         nextLink.href = nodeHref(syntheticNodes[0].userId);
