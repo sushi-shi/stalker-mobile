@@ -86,6 +86,16 @@ test("a catalog PNG without a redundant derivative opens its source blob", async
   }
 });
 
+test("the museum warms five exhibits in both directions within the active build lens", async ({ page, browserErrors: _browserErrors }) => {
+  await page.goto(`/museum/${directPng}/?build=nokia-n70.jar`, { waitUntil: "networkidle" });
+  await expect.poll(() => page.evaluate(() => {
+    const warmed = (window as any).__stalkerMuseumWarmedPages as Map<string, Promise<unknown>> | undefined;
+    const urls = [...(warmed?.keys() || [])];
+    return urls.length >= 10
+      && urls.every((source) => new URL(source).searchParams.get("build") === "nokia-n70.jar");
+  }), { timeout: 60_000 }).toBe(true);
+});
+
 test("the exhibit footer names the corpus-wide lens", async ({ page, browserErrors: _browserErrors }) => {
   await page.goto(`/museum/${directPng}/`, { waitUntil: "networkidle" });
   await expect(page.locator("[data-museum-filter]")).toHaveText("all builds");

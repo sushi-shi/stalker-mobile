@@ -573,9 +573,11 @@ if (!hasRenderableExhibit) {
     link.remove();
   };
 
-  // Previous/Next are the only unbounded museum navigation path. Warm both
-  // adjacent pages and their actual renderer inputs while the current exhibit
-  // is being viewed; keep the cache on `window` so Astro page swaps retain it.
+  // Previous/Next are the only unbounded museum navigation path. Warm a small
+  // window in both directions, including actual renderer inputs, while the
+  // current exhibit is being viewed; keep the cache on `window` so Astro page
+  // swaps retain it.
+  const MUSEUM_WARM_RADIUS = 5;
   const warmedAssets = window.__stalkerMuseumWarmedAssets ||= new Map();
   const warmedPages = window.__stalkerMuseumWarmedPages ||= new Map();
   const decodedImages = window.__stalkerMuseumDecodedImages ||= new Map();
@@ -656,12 +658,66 @@ if (!hasRenderableExhibit) {
     }
     Object.values(value).forEach((entry) => collectTextureUrls(entry, output));
   };
+  // Static exhibit HTML contains corpus-wide links. Reproduce the page's
+  // build-lens and synthetic-node navigation against a fetched copy so a
+  // background walk follows exactly the same sequence the visitor sees.
+  const museumPageNeighbors = (documentCopy, source) => {
+    const pageUrl = new URL(source, window.location.href);
+    const navigation = documentCopy.querySelector("[data-museum-navigation]");
+    if (!navigation) return null;
+    const linkHref = (selector) => {
+      const href = navigation.querySelector(selector)?.getAttribute("href");
+      return href ? new URL(href, pageUrl).href : null;
+    };
+    let previous = linkHref("[data-museum-previous]");
+    let next = linkHref("[data-museum-next]");
+    const parameter = pageUrl.searchParams.get("build") || "";
+    const requestedBuild = parameter === "all" ? "" : parameter;
+    const buildNavigation = JSON.parse(navigation.dataset.buildNavigation || "[]");
+    const selectedNavigation = buildNavigation.find((entry) => entry.archive === requestedBuild);
+    if (selectedNavigation) {
+      const root = new URL(documentCopy.documentElement.dataset.base || "/", pageUrl);
+      const buildHref = (sha256) => {
+        const url = new URL(`museum/${sha256}/`, root);
+        url.searchParams.set("build", requestedBuild);
+        return url.href;
+      };
+      previous = buildHref(selectedNavigation.previous);
+      next = buildHref(selectedNavigation.next);
+    }
+    const syntheticNodes = JSON.parse(navigation.dataset.syntheticNodes || "[]");
+    if (!syntheticNodes.length) return { previous, next };
+    const syntheticNodeHasParent = navigation.dataset.syntheticNodeParent === "true";
+    const requestedNode = pageUrl.searchParams.get("node");
+    const requestedIndex = syntheticNodes.findIndex((node) => String(node.userId) === requestedNode);
+    const selectedIndex = requestedIndex < 0 && !syntheticNodeHasParent
+      ? 0
+      : requestedIndex;
+    const nodeHref = (node) => {
+      const url = new URL(pageUrl);
+      if (node === null) url.searchParams.delete("node");
+      else url.searchParams.set("node", String(node));
+      return url.href;
+    };
+    if (selectedIndex < 0) {
+      next = nodeHref(syntheticNodes[0].userId);
+    } else {
+      previous = selectedIndex === 0
+        ? (syntheticNodeHasParent ? nodeHref(null) : previous)
+        : nodeHref(syntheticNodes[selectedIndex - 1].userId);
+      next = selectedIndex === syntheticNodes.length - 1
+        ? next
+        : nodeHref(syntheticNodes[selectedIndex + 1].userId);
+    }
+    return { previous, next };
+  };
   const warmPage = (source) => {
     const url = new URL(source, window.location.href).href;
     if (!warmedPages.has(url)) {
       warmedPages.set(url, fetch(url).then(async (response) => {
         if (!response.ok) throw new Error(`museum page preload failed: ${response.status} (${url})`);
         const documentCopy = new DOMParser().parseFromString(await response.text(), "text/html");
+        const neighbors = museumPageNeighbors(documentCopy, url);
         const assets = new Set();
         const textureAssets = new Set();
         documentCopy.querySelectorAll("img[src], source[src]").forEach((node) => assets.add(node.getAttribute("src")));
@@ -690,17 +746,33 @@ if (!hasRenderableExhibit) {
           : warmAsset(asset, url)));
         const wasm = viewer?.dataset.wasm || level?.dataset.wasm;
         if (wasm) await initializeMuseumWasm(wasm, url).catch(() => {});
+        return neighbors;
       }).catch(() => {}));
     }
     return warmedPages.get(url);
   };
-  const warmAdjacentExhibits = () => {
-    const links = document.querySelectorAll("[data-museum-previous], [data-museum-next]");
-    links.forEach((link) => warmPage(link.href));
+  let adjacentWarmGeneration = 0;
+  const warmExhibitDirection = async (source, direction, generation) => {
+    let destination = source;
+    const seen = new Set([new URL(window.location.href).href]);
+    for (let distance = 0; distance < MUSEUM_WARM_RADIUS && destination; distance += 1) {
+      const url = new URL(destination, window.location.href).href;
+      if (seen.has(url) || generation !== adjacentWarmGeneration || museumPageAbort.signal.aborted) return;
+      seen.add(url);
+      const neighbors = await warmPage(url);
+      destination = neighbors?.[direction] || null;
+    }
+  };
+  const warmAdjacentExhibits = (generation) => {
+    const previous = document.querySelector("[data-museum-previous]")?.href;
+    const next = document.querySelector("[data-museum-next]")?.href;
+    if (previous) void warmExhibitDirection(previous, "previous", generation);
+    if (next) void warmExhibitDirection(next, "next", generation);
   };
   const scheduleAdjacentWarm = () => {
+    const generation = ++adjacentWarmGeneration;
     const schedule = window.requestIdleCallback || ((callback) => window.setTimeout(callback, 0));
-    schedule(warmAdjacentExhibits, { timeout: 1_000 });
+    schedule(() => warmAdjacentExhibits(generation), { timeout: 1_000 });
   };
   // Every other selection on this page persists by riding in the URL, because
   // the build lens, texture set and payload version all navigate rather than
@@ -1881,6 +1953,7 @@ if (!hasRenderableExhibit) {
     if (destination && !(event.target instanceof HTMLInputElement)) navigateMuseum(destination);
   }, globalListener);
   document.addEventListener("stalker-museum-lens-applied", scheduleAdjacentWarm, globalListener);
+  document.addEventListener("stalker-museum-node-navigation", scheduleAdjacentWarm, globalListener);
   scheduleAdjacentWarm();
 })();
 </script>
