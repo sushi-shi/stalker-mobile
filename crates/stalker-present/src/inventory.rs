@@ -156,8 +156,24 @@ fn grid_span_width(sprite_width: i32) -> i32 {
         * INVENTORY_GRID_CELL_WIDTH
 }
 
+/// Centers a painted extent inside its grid extent. An odd spare pixel goes
+/// on the leading side so a sprite cannot retain the old upper-left bias.
+/// Rust's truncating division also gives the desired ceiling for a negative
+/// difference, keeping oversized sprites balanced around the row.
+fn centered_item_offset(container_extent: i32, item_extent: i32) -> i32 {
+    let difference = container_extent - item_extent;
+    if difference > 0 {
+        (difference + 1) / 2
+    } else {
+        difference / 2
+    }
+}
+
 fn item_in_span_offset(pack: &ChromePack, raw_item_id: i16) -> i32 {
-    (item_span_width(pack, raw_item_id) - item_width(pack, raw_item_id)) / 2
+    centered_item_offset(
+        item_span_width(pack, raw_item_id),
+        item_width(pack, raw_item_id),
+    )
 }
 
 fn item_height(pack: &ChromePack, raw_item_id: i16) -> i32 {
@@ -168,6 +184,10 @@ fn item_height(pack: &ChromePack, raw_item_id: i16) -> i32 {
         return 0;
     }
     composite_height(pack, sprite)
+}
+
+fn item_in_strip_offset(pack: &ChromePack, raw_item_id: i16, strip_height: i32) -> i32 {
+    centered_item_offset(strip_height, item_height(pack, raw_item_id))
 }
 
 fn draw_item(surface: &mut Surface, pack: &ChromePack, raw_item_id: i16, x: i32, y: i32) {
@@ -822,7 +842,7 @@ impl ItemCarouselChrome {
                 (self.bounds_x + horizontal_offset)
                     + self.scroll_offset_x
                     + item_in_span_offset(pack, raw),
-                self.bounds_y,
+                self.bounds_y + item_in_strip_offset(pack, raw, self.visible_height),
             );
             horizontal_offset += item_span_width(pack, raw);
             item_index += 1;
@@ -853,7 +873,7 @@ impl ItemCarouselChrome {
         self.set_viewport_clip(surface);
         surface.draw_rect(
             (self.bounds_x + Self::item_offset(pack, items, selected)) + self.scroll_offset_x,
-            self.bounds_y,
+            self.bounds_y + item_in_strip_offset(pack, selected_item, self.visible_height),
             outline_width,
             outline_height,
         );
@@ -1228,7 +1248,7 @@ impl EquipmentChrome {
                 (carousel.bounds_x + horizontal_offset)
                     + carousel.scroll_offset_x
                     + item_in_span_offset(pack, raw),
-                carousel.bounds_y,
+                carousel.bounds_y + item_in_strip_offset(pack, raw, carousel.visible_height),
             );
             horizontal_offset += item_span_width(pack, raw);
             item_index += 1;
@@ -1280,7 +1300,7 @@ impl EquipmentChrome {
             (carousel.bounds_x
                 + ItemCarouselChrome::item_offset(pack, carried, self.selected_index))
                 + carousel.scroll_offset_x,
-            carousel.bounds_y,
+            carousel.bounds_y + item_in_strip_offset(pack, selected_item, carousel.visible_height),
             outline_width,
             outline_height,
         );
@@ -1924,6 +1944,15 @@ mod tests {
         assert!(item_paragraph_has_numbers(329, 2));
         assert!(!item_paragraph_has_numbers(329, 1));
         assert!(!item_paragraph_has_numbers(314, 0));
+    }
+
+    #[test]
+    fn carousel_items_are_centered_in_both_grid_axes() {
+        assert_eq!(grid_span_width(21), 24);
+        assert_eq!(centered_item_offset(24, 21), 2);
+        assert_eq!(centered_item_offset(16, 15), 1);
+        assert_eq!(centered_item_offset(16, 14), 1);
+        assert_eq!(centered_item_offset(16, 20), -2);
     }
 
     #[test]
