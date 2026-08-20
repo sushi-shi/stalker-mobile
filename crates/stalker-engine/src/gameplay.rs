@@ -1755,6 +1755,47 @@ impl GameplayState {
     // the merchant / item-transfer screen machines.
     // ------------------------------------------------------------------
 
+    /// Derives the player-side exchange list from the campaign inventory.
+    /// Trade subtracts one carried occurrence for every equipped slot, so an
+    /// equipped copy cannot be sold while later duplicate copies remain
+    /// available. Transfer retains the recovered complete inventory.
+    ///
+    /// The returned indices point into `inventory`; no second item owner is
+    /// stored in [`ShopState`]. Engine transactions and presentation both use
+    /// this same derivation.
+    pub fn shop_player_inventory_slots(&self, screen: ShopScreen, inventory: &[i16]) -> Vec<usize> {
+        if screen == ShopScreen::Transfer {
+            return (0..inventory.len()).collect();
+        }
+        let mut equipped: Vec<i16> = self
+            .player
+            .equipped_item_ids_by_slot
+            .iter()
+            .copied()
+            .filter(|&raw| raw != -1)
+            .collect();
+        inventory
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, &raw)| {
+                if let Some(equipped_slot) = equipped.iter().position(|&item| item == raw) {
+                    equipped.remove(equipped_slot);
+                    None
+                } else {
+                    Some(slot)
+                }
+            })
+            .collect()
+    }
+
+    /// Value view of [`Self::shop_player_inventory_slots`] for presentation.
+    pub fn shop_player_inventory(&self, screen: ShopScreen, inventory: &[i16]) -> Vec<i16> {
+        self.shop_player_inventory_slots(screen, inventory)
+            .into_iter()
+            .map(|slot| inventory[slot])
+            .collect()
+    }
+
     /// `tryApplyTradeMoneyDelta(short)`: a signed item ID — positive is the
     /// player selling at half price, negative the player buying at full
     /// price. Only a buy that would leave the balance negative is refused
@@ -1780,11 +1821,10 @@ impl GameplayState {
         }
     }
 
-    /// `sellItem(short)` from the player carousel: the credit is
-    /// unconditional; an equipped item is deactivated on the way out.
-    /// Selling one of two copies of an equipped item still strips the
-    /// equipped stats — preserved quirk, because the equipped slots hold IDs
-    /// and no slot can disambiguate them.
+    /// `sellItem(short)`: the recovered primitive credits unconditionally and
+    /// deactivates an equipped item on the way out. The modern trade carousel
+    /// cannot select equipped copies; this arm remains reachable to focused
+    /// behavioral tests and strict callers.
     ///
     /// Which copy *leaves* is the divergent half: see
     /// [`Self::slot_accurate_item_selection`].
@@ -1807,9 +1847,16 @@ impl GameplayState {
     /// policy keeps a selection when it remains valid and clamps it only
     /// after a shrinking list removes its tail.
     fn relatch_shop_carousels(&mut self, context: &DialogueContext) {
-        let carried = context.inventory.len() as i32;
+        let player_count = self
+            .shop
+            .as_ref()
+            .map(|shop| {
+                self.shop_player_inventory_slots(shop.screen, &context.inventory)
+                    .len() as i32
+            })
+            .unwrap_or(0);
         if let Some(shop) = self.shop.as_mut() {
-            shop.player_count = carried;
+            shop.player_count = player_count;
             shop.counterparty_count = shop.counterparty_items.len() as i32;
             if self.preserve_shop_selection {
                 shop.player_selected = shop
@@ -1821,6 +1868,9 @@ impl GameplayState {
             } else {
                 shop.player_selected = 0;
                 shop.counterparty_selected = 0;
+            }
+            if shop.player_count == 0 {
+                shop.player_panel_active = false;
             }
         }
     }
@@ -1870,6 +1920,9 @@ impl GameplayState {
         } else {
             (&mut shop.counterparty_selected, shop.counterparty_count)
         };
+        if count <= 0 {
+            return;
+        }
         if forward {
             *selected += 1;
             if *selected >= count {
@@ -1890,6 +1943,20 @@ impl GameplayState {
         let Some(shop) = self.shop.as_mut() else {
             return;
         };
+        if shop.player_count == 0 {
+            shop.player_panel_active = false;
+            if shop.counterparty_count <= 0 {
+                return;
+            }
+            if forward {
+                shop.counterparty_selected =
+                    (shop.counterparty_selected + 1) % shop.counterparty_count;
+            } else {
+                shop.counterparty_selected =
+                    (shop.counterparty_selected - 1).rem_euclid(shop.counterparty_count);
+            }
+            return;
+        }
         if forward {
             if !shop.player_panel_active {
                 if shop.counterparty_selected + 1 < shop.counterparty_count {
@@ -1949,13 +2016,18 @@ impl GameplayState {
                     // unrelated old cursor. A refused debit/weight gate leaves
                     // the selection untouched.
                     if context.inventory.len() > previous_inventory_len {
+                        let purchased_slot = context
+                            .inventory
+                            .iter()
+                            .rposition(|&item| item == raw)
+                            .unwrap_or(previous_inventory_len);
+                        let selected = self
+                            .shop_player_inventory_slots(ShopScreen::Trade, &context.inventory)
+                            .iter()
+                            .position(|&slot| slot == purchased_slot)
+                            .unwrap_or(0) as i32;
                         if let Some(shop) = self.shop.as_mut() {
-                            shop.player_selected = context
-                                .inventory
-                                .iter()
-                                .rposition(|&item| item == raw)
-                                .unwrap_or(previous_inventory_len)
-                                as i32;
+                            shop.player_selected = selected;
                         }
                     }
                     self.relatch_shop_carousels(context);
@@ -1963,7 +2035,11 @@ impl GameplayState {
                     // never shrinks, so the close arm and the sell arm
                     // nested behind it are dead code in the original.
                 } else if shop.player_panel_active {
-                    let slot = shop.player_selected as usize;
+                    let player_slots =
+                        self.shop_player_inventory_slots(shop.screen, &context.inventory);
+                    let Some(&slot) = player_slots.get(shop.player_selected as usize) else {
+                        return;
+                    };
                     let raw = context.inventory[slot];
                     self.sell_item(context, raw, slot, effects);
                     self.relatch_shop_carousels(context);
@@ -1999,7 +2075,11 @@ impl GameplayState {
                     // Giving from the player panel: deactivate if equipped,
                     // then discard. The same cursor the sale uses names the
                     // slot that leaves.
-                    let slot = shop.player_selected as usize;
+                    let player_slots =
+                        self.shop_player_inventory_slots(shop.screen, &context.inventory);
+                    let Some(&slot) = player_slots.get(shop.player_selected as usize) else {
+                        return;
+                    };
                     let raw = context.inventory[slot];
                     if self.is_item_equipped(raw) {
                         self.deactivate_inventory_item(context, raw, effects);
@@ -2040,7 +2120,14 @@ impl GameplayState {
             return;
         };
         if input.shop_switch_panel {
-            shop.player_panel_active = !shop.player_panel_active;
+            let target_count = if shop.player_panel_active {
+                shop.counterparty_count
+            } else {
+                shop.player_count
+            };
+            if target_count > 0 {
+                shop.player_panel_active = !shop.player_panel_active;
+            }
         }
         if input.shop_previous {
             self.move_shop_selection(false);
@@ -5479,6 +5566,33 @@ mod tests {
         assert_eq!(state.player.equipped_item_ids_by_slot[2], -1);
     }
 
+    #[test]
+    fn trade_stock_subtracts_one_occurrence_for_each_equipped_copy() {
+        let (mut state, mut context, _) = fresh();
+        context.inventory.extend([
+            item_id::BATTERY,
+            item_id::FIELD_FIRST_AID_KIT,
+            item_id::BATTERY,
+        ]);
+        state.player.equipped_item_ids_by_slot[3] = item_id::BATTERY;
+
+        assert_eq!(
+            state.shop_player_inventory_slots(ShopScreen::Trade, &context.inventory),
+            vec![2, 3],
+            "the equipped pistol and one Battery copy leave the sell list"
+        );
+        assert_eq!(
+            state.shop_player_inventory(ShopScreen::Trade, &context.inventory),
+            vec![item_id::FIELD_FIRST_AID_KIT, item_id::BATTERY],
+            "the duplicate unequipped Battery remains sellable"
+        );
+        assert_eq!(
+            state.shop_player_inventory_slots(ShopScreen::Transfer, &context.inventory),
+            vec![0, 1, 2, 3],
+            "item-transfer screens retain their recovered complete list"
+        );
+    }
+
     /// A buy the weight gate then refuses still keeps the money spent — the
     /// preserved pay-and-lose quirk.
     #[test]
@@ -5724,14 +5838,16 @@ mod tests {
         let shop = state.shop.as_ref().expect("the trade screen is up");
         assert_eq!(shop.screen, ShopScreen::Trade);
         assert_eq!(shop.counterparty_items, vec![101, 103, 107, 117, 110, 111]);
-        assert!(shop.player_panel_active);
+        assert!(
+            !shop.player_panel_active,
+            "the equipped pistol leaves no player stock to focus"
+        );
         assert_eq!(shop.counterparty_count, 6);
-        assert_eq!(shop.player_count, 1);
+        assert_eq!(shop.player_count, 0);
 
-        // Switch to the merchant panel, wrap the selection left onto the
-        // last line, then buy it (chain armor, 400).
+        // The merchant panel is already active; wrap the selection left onto
+        // the last line, then buy it (chain armor, 400).
         let mut input = FrameInput {
-            shop_switch_panel: true,
             shop_previous: true,
             ..FrameInput::default()
         };
@@ -5752,12 +5868,12 @@ mod tests {
             "activate reset the selection"
         );
         assert_eq!(shop.counterparty_items.len(), 6, "stock never shrinks");
-        assert_eq!(shop.player_count, 2);
+        assert_eq!(shop.player_count, 1);
 
-        // Back to the player panel: select the jacket and sell it for half.
+        // The bought, unequipped jacket is the only player-side item and can
+        // be sold; the equipped pistol never enters that list.
         input = FrameInput {
             shop_switch_panel: true,
-            shop_next: true,
             ..FrameInput::default()
         };
         state.handle_shop_input(&mut context, &input, &mut effects);
@@ -5954,6 +6070,7 @@ mod tests {
             &BTreeMap::new(),
             &mut effects,
         );
+        state.add_inventory_item(&mut context, item_id::FIELD_FIRST_AID_KIT, &mut effects);
         state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
         let shop = state.shop.as_ref().unwrap();
         assert!(!shop.player_panel_active, "merchant stock owns first focus");
@@ -6049,9 +6166,9 @@ mod tests {
         );
         let shop = state.shop.as_ref().unwrap();
         assert_eq!(shop.counterparty_selected, 2);
-        assert_eq!(shop.player_count, 2, "the bought magazine relatched");
+        assert_eq!(shop.player_count, 1, "the bought magazine relatched");
         assert_eq!(
-            shop.player_selected, 1,
+            shop.player_selected, 0,
             "the player strip follows the newly bought item"
         );
 
@@ -6105,7 +6222,7 @@ mod tests {
                 item_id::AK_47
             ]
         );
-        assert_eq!(state.shop.as_ref().unwrap().player_selected, 2);
+        assert_eq!(state.shop.as_ref().unwrap().player_selected, 1);
     }
 
     /// An ordinary item code opens the one-item transfer screen; taking the

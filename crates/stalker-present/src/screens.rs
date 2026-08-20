@@ -1997,10 +1997,12 @@ impl PlayChrome {
                 if snapshot.gameplay.is_none() {
                     return;
                 }
+                let gameplay = snapshot.gameplay.as_ref().expect("checked above");
                 self.show_screen(ChromeScreen::Exchange(ExchangeChrome::open(
                     pack,
                     shop.screen,
                     shop,
+                    gameplay,
                     &snapshot.inventory,
                     wall_now,
                 )));
@@ -2193,17 +2195,23 @@ impl PlayChrome {
                 };
                 // Every arm is an engine command; the screen leaves when the
                 // engine's own close arm drops the shop state.
-                let command =
-                    match exchange.key_pressed(input, shop, &snapshot.inventory, pack, wall_now) {
-                        ExchangeOutcome::None => return Vec::new(),
-                        ExchangeOutcome::SwitchPanel => InputCommand::ShopSwitchPanel,
-                        ExchangeOutcome::Previous => InputCommand::ShopPrevious,
-                        ExchangeOutcome::Next => InputCommand::ShopNext,
-                        ExchangeOutcome::BrowseNext => InputCommand::ShopBrowseNext,
-                        ExchangeOutcome::BrowsePrevious => InputCommand::ShopBrowsePrevious,
-                        ExchangeOutcome::Confirm => InputCommand::ShopConfirm,
-                        ExchangeOutcome::Close => InputCommand::ShopClose,
-                    };
+                let command = match exchange.key_pressed(
+                    input,
+                    shop,
+                    gameplay,
+                    &snapshot.inventory,
+                    pack,
+                    wall_now,
+                ) {
+                    ExchangeOutcome::None => return Vec::new(),
+                    ExchangeOutcome::SwitchPanel => InputCommand::ShopSwitchPanel,
+                    ExchangeOutcome::Previous => InputCommand::ShopPrevious,
+                    ExchangeOutcome::Next => InputCommand::ShopNext,
+                    ExchangeOutcome::BrowseNext => InputCommand::ShopBrowseNext,
+                    ExchangeOutcome::BrowsePrevious => InputCommand::ShopBrowsePrevious,
+                    ExchangeOutcome::Confirm => InputCommand::ShopConfirm,
+                    ExchangeOutcome::Close => InputCommand::ShopClose,
+                };
                 vec![ChromeAction::Engine(command)]
             }
             ChromeScreen::Character => match self.character.key_pressed(input) {

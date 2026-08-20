@@ -1432,6 +1432,7 @@ impl ExchangeChrome {
         pack: &ChromePack,
         screen: ShopScreen,
         shop: &ShopState,
+        gameplay: &GameplayState,
         carried: &[i16],
         wall_now: i64,
     ) -> Self {
@@ -1443,7 +1444,8 @@ impl ExchangeChrome {
             counterparty: ItemCarouselChrome::from_panel_parts(pack, 0, 1, 0),
             description: DescriptionPanel::default(),
         };
-        chrome.activate(pack, shop, carried, wall_now);
+        let player_items = gameplay.shop_player_inventory(screen, carried);
+        chrome.activate(pack, shop, &player_items, wall_now);
         chrome
     }
 
@@ -1457,7 +1459,13 @@ impl ExchangeChrome {
         }
     }
 
-    fn activate(&mut self, pack: &ChromePack, shop: &ShopState, carried: &[i16], wall_now: i64) {
+    fn activate(
+        &mut self,
+        pack: &ChromePack,
+        shop: &ShopState,
+        player_items: &[i16],
+        wall_now: i64,
+    ) {
         self.description.initialize();
         let panel = self.anchor_panel();
         let header_left = composite_part_x(pack, panel, 2);
@@ -1475,7 +1483,7 @@ impl ExchangeChrome {
         );
         self.description.reset_auto_scroll(wall_now);
         self.player
-            .activate_offsets_at(pack, carried, shop.player_selected);
+            .activate_offsets_at(pack, player_items, shop.player_selected);
         self.counterparty.activate_offsets_at(
             pack,
             &shop.counterparty_items,
@@ -1488,9 +1496,9 @@ impl ExchangeChrome {
     /// mirror; the same carousel primitive retains the viewport used by the
     /// equipment screen and moves it only to keep an engine-owned cursor
     /// visible.
-    fn sync(&mut self, pack: &ChromePack, shop: &ShopState, carried: &[i16]) {
+    fn sync(&mut self, pack: &ChromePack, shop: &ShopState, player_items: &[i16]) {
         self.player
-            .relatch_offsets(pack, carried, shop.player_selected);
+            .relatch_offsets(pack, player_items, shop.player_selected);
         self.counterparty.relatch_offsets(
             pack,
             &shop.counterparty_items,
@@ -1499,9 +1507,9 @@ impl ExchangeChrome {
     }
 
     /// The list and cursor the focused panel selects.
-    fn focused<'a>(&self, shop: &'a ShopState, carried: &'a [i16]) -> (&'a [i16], i32) {
+    fn focused<'a>(&self, shop: &'a ShopState, player_items: &'a [i16]) -> (&'a [i16], i32) {
         if shop.player_panel_active {
-            (carried, shop.player_selected)
+            (player_items, shop.player_selected)
         } else {
             (&shop.counterparty_items, shop.counterparty_selected)
         }
@@ -1514,12 +1522,14 @@ impl ExchangeChrome {
         &mut self,
         input: crate::screens::ChromeInput,
         shop: &ShopState,
+        gameplay: &GameplayState,
         carried: &[i16],
         pack: &ChromePack,
         wall_now: i64,
     ) -> ExchangeOutcome {
         use crate::screens::ChromeInput;
-        self.sync(pack, shop, carried);
+        let player_items = gameplay.shop_player_inventory(self.screen, carried);
+        self.sync(pack, shop, &player_items);
         match input {
             ChromeInput::Up | ChromeInput::Down => {
                 self.description.reset_auto_scroll(wall_now);
@@ -1564,11 +1574,12 @@ impl ExchangeChrome {
             return;
         };
         let carried = snapshot.inventory.as_slice();
-        self.sync(pack, shop, carried);
+        let player_items = gameplay.shop_player_inventory(self.screen, carried);
+        self.sync(pack, shop, &player_items);
         let table = &pack.data.text;
         let font1 = pack.font(1);
         let panel = self.anchor_panel();
-        let (items, index) = self.focused(shop, carried);
+        let (items, index) = self.focused(shop, &player_items);
         // The original indexes unchecked; an exhausted transfer list closes
         // the screen before it can be read, so the fallback is unreachable.
         let selected = items.get(index.max(0) as usize).copied().unwrap_or(-1);
@@ -1703,14 +1714,19 @@ impl ExchangeChrome {
 
         // Both strips draw; only the focused one is outlined.
         self.player
-            .render_run(surface, pack, carried, shop.player_count);
+            .render_run(surface, pack, &player_items, shop.player_count);
         if shop.player_panel_active {
-            let item = carried
+            let item = player_items
                 .get(shop.player_selected.max(0) as usize)
                 .copied()
                 .unwrap_or(-1);
-            self.player
-                .draw_exchange_outline(surface, pack, carried, shop.player_selected, item);
+            self.player.draw_exchange_outline(
+                surface,
+                pack,
+                &player_items,
+                shop.player_selected,
+                item,
+            );
         }
         self.counterparty.render_run(
             surface,

@@ -4,6 +4,14 @@ Last updated: 2026-08-20
 
 ## Completed
 
+- Removed equipped copies from the merchant's player-side sell list
+  (2026-08-20) without adding another inventory owner. Engine transactions and
+  presentation derive the same ordered source-slot view from the campaign
+  inventory: trade subtracts one occurrence per equipped slot, so an equipped
+  artifact is protected while duplicate unequipped copies of that artifact
+  remain sellable. Transfer screens retain their recovered complete list, and
+  panel switching/browsing skips an empty sell list safely.
+
 - Unified inventory item placement across carried-item carousels and equipped
   slots (2026-08-20). Both paths now call one bounds-based centering primitive:
   carousel items use their complete grid-cell span and row, while equipped
