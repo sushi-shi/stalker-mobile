@@ -50,7 +50,10 @@ test("level starts at the recovered player pose in fly mode", async ({ page, bro
   const recovered = await page.evaluate(async () => {
     const exhibit = document.querySelector<HTMLElement>("[data-level-exhibit]");
     const sets = JSON.parse(exhibit?.dataset.placementSets || "[]");
-    const manifest = await (await fetch(sets[0].placement_url)).json();
+    const activeBuild = (window as any).__stalkerLevelViewer.level_build();
+    const activeSet = sets.find((entry: any) => entry.id === activeBuild);
+    if (!activeSet) throw new Error(`active level build ${activeBuild} has no placement manifest`);
+    const manifest = await (await fetch(activeSet.placement_url)).json();
     const section = manifest.sections.find((entry: any) => entry.index === manifest.initial_section_index);
     const viewpoint = section.viewpoints.find((entry: any) => entry.index === manifest.initial_viewpoint_index);
     return {
