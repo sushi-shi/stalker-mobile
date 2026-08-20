@@ -635,7 +635,7 @@ test("mouse buttons and wheel route through the recovered game controls", async 
       const gameplay = JSON.parse(
         await game(page, (handle) => handle.snapshot_json()),
       ).gameplay;
-      return !gameplay.aim.connection_in_crosshair
+      return !gameplay.connections.inside_aim.some((inside: boolean) => inside)
         && !gameplay.interactives.inside_aim.some((inside: boolean) => inside);
     })
     .toBe(true);
