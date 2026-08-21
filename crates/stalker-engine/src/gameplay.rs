@@ -33,11 +33,6 @@ use crate::{DialogueContext, GameEvent, HostCommand};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use stalker_scene::{Bounds, LevelMap, LevelMapSection};
 
-/// Accepted gameplay aid: after the player completes Parent's coffee-maker
-/// battery quest, the first camp trader carries SEVA indefinitely. This is
-/// campaign state rather than level state so save/continue cannot lose the
-/// fallback once it has been earned.
-pub(crate) const SEVA_TRADER_UNLOCKED_FLAG: &str = "seva-trader-unlocked";
 const SEVA_FALLBACK_TRADER_LOCATION: i32 = 1;
 const SEVA_FALLBACK_TRADER_SECTION: usize = 0;
 /// Accepted gameplay repair: helping Whistler is saved, while the temporary
@@ -1234,7 +1229,6 @@ impl GameplayState {
         context.flags.remove("ending-cutscene-active");
         context.flags.remove("gave-first-aid-to-whistler");
         context.flags.remove("chose-to-kill-manikovskiy");
-        context.flags.remove(SEVA_TRADER_UNLOCKED_FLAG);
         context.ending_triggered = false;
         context.pending_travel_location = None;
         // World.resetForNewGame's three location tables: everything locked
@@ -3191,7 +3185,7 @@ impl GameplayState {
                 let mut stock = stock.to_vec();
                 if self.current_location == SEVA_FALLBACK_TRADER_LOCATION
                     && self.current_section == SEVA_FALLBACK_TRADER_SECTION
-                    && context.flags.contains(SEVA_TRADER_UNLOCKED_FLAG)
+                    && seva_trader_unlocked(context)
                     && !stock.contains(&item_id::SEVA_FLAK_JACKET)
                 {
                     stock.push(item_id::SEVA_FLAK_JACKET);
@@ -4964,6 +4958,16 @@ fn section_facing_yaw(camera: [f32; 3], anchor: [f32; 3]) -> f32 {
     acos_degrees(cosine)
 }
 
+/// Accepted gameplay aid: Parent's recovered dialogue phase is already the
+/// save-backed owner of the coffee-maker battery quest. Derive SEVA stock from
+/// that owner instead of adding a second flag to the recovered dialogue graph.
+fn seva_trader_unlocked(context: &DialogueContext) -> bool {
+    context
+        .dialogue_phases
+        .iter()
+        .any(|(dialogue, phase)| dialogue.as_str() == "parent" && *phase >= 3)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5760,7 +5764,7 @@ mod tests {
         assert!(context.closed_locations.contains(&name));
         assert!(!context.repeatable_locations.contains(&name));
         assert!(
-            !context.flags.contains(SEVA_TRADER_UNLOCKED_FLAG),
+            !seva_trader_unlocked(&context),
             "travel does not substitute for completing Parent's coffee quest"
         );
     }
@@ -6492,7 +6496,7 @@ mod tests {
         dialogue.choose(0, &mut context).unwrap();
         dialogue.choose(1, &mut context).unwrap();
         assert!(dialogue.is_finished());
-        assert!(context.flags.contains(SEVA_TRADER_UNLOCKED_FLAG));
+        assert!(seva_trader_unlocked(&context));
 
         let mut battery_context = DialogueContext::default();
         battery_context.push_inventory_item(item_id::BATTERY);
@@ -6500,7 +6504,7 @@ mod tests {
             .expect("the battery hand-in opens");
         battery_dialogue.choose(0, &mut battery_context).unwrap();
         assert!(battery_dialogue.is_finished());
-        assert!(battery_context.flags.contains(SEVA_TRADER_UNLOCKED_FLAG));
+        assert!(seva_trader_unlocked(&battery_context));
 
         state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
         let stock = &state.shop.as_ref().unwrap().counterparty_items;

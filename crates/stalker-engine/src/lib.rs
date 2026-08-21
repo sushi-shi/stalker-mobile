@@ -1045,11 +1045,7 @@ impl GameSession {
         // the two story booleans, money, experience and level, and the three
         // location tables. Everything else resets.
         let mut context = DialogueContext::default();
-        for flag in [
-            "gave-first-aid-to-whistler",
-            "chose-to-kill-manikovskiy",
-            gameplay::SEVA_TRADER_UNLOCKED_FLAG,
-        ] {
+        for flag in ["gave-first-aid-to-whistler", "chose-to-kill-manikovskiy"] {
             if snapshot.flags.contains(flag) {
                 context.flags.insert(flag.to_owned());
             }
