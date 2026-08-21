@@ -70,10 +70,12 @@ Last updated: 2026-08-21
   selector follows that same complete grid-cell footprint: a three-cell
   weapon receives a three-by-two-cell outline, while a two-cell jacket
   receives a two-by-two-cell outline.
-  The plain inventory no longer owns a copied item-render loop, and scrolling
-  now excludes the panel's terminal right-edge grid line from its usable
-  width. Long carried lists therefore retain the same eight-pixel phase as
-  trade and equipped slots instead of shifting one pixel at the tail.
+  The plain inventory no longer owns a copied item-render loop or a copied
+  panel-anchor constructor: inventory, trade, and transfer all create their
+  strips through `ItemCarouselChrome::from_panel_parts`. Scrolling now excludes
+  the panel's terminal right-edge grid line from its usable width. Long carried
+  lists therefore retain the same eight-pixel phase as trade and equipped slots
+  instead of shifting one pixel at the tail.
 
 - Audited numeric styling across every item-description row in the Russian,
   Ukrainian, Belarusian, and Polish packs (2026-08-20). Digits inside the

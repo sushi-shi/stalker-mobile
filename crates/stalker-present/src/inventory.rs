@@ -1084,23 +1084,8 @@ impl EquipmentChrome {
     /// top).
     pub fn open(pack: &ChromePack, carried: &[InventoryItem], wall_now: i64) -> Self {
         let item_types: Vec<_> = carried.iter().map(|item| item.item_type).collect();
-        let strip_x = composite_part_x(pack, composite_id::INVENTORY_PANEL, 14);
-        let strip_y = composite_part_y(pack, composite_id::INVENTORY_PANEL, 14);
         let mut chrome = Self {
-            carousel: ItemCarouselChrome {
-                bounds_x: strip_x,
-                bounds_y: strip_y,
-                visible_width: grid_viewport_width(
-                    strip_x,
-                    composite_part_x(pack, composite_id::INVENTORY_PANEL, 15),
-                ),
-                visible_height: viewport_extent(
-                    strip_y,
-                    composite_part_y(pack, composite_id::INVENTORY_PANEL, 15),
-                ),
-                item_top_inset: 2,
-                ..ItemCarouselChrome::default()
-            },
+            carousel: ItemCarouselChrome::from_panel_parts(pack, 14, 15, 2),
             description: DescriptionPanel::default(),
             selected_index: 0,
             item_count: 0,
