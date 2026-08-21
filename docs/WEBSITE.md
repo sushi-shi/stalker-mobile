@@ -75,7 +75,9 @@ The museum also has a global build lens. `all builds · complete dump` exposes
 the complete deduplicated collection. Choosing one of the 46 archives filters
 the museum index, makes ordinary previous/next traverse only artifacts present
 in that archive, and selects the same-name model hash and texture set belonging
-to it. This remains independent of the model-version and texture-set controls.
+to it. Standalone exhibits expose model payload and texture atlas as one
+model/material selector; same-payload atlas changes stay resident while a
+different payload preserves the inspection camera through navigation.
 
 The index groups all recovered level resources under **Built maps**, ordered
 naturally by name, each with a whole-level render of the scene the viewer

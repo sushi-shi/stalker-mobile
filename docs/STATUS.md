@@ -1,8 +1,18 @@
 # Status
 
-Last updated: 2026-08-20
+Last updated: 2026-08-21
 
 ## Completed
+
+- Combined standalone museum model and texture choices into one recovered
+  model/material selector (2026-08-21). Each row is now a valid payload and
+  atlas pair labelled by renderer lineage, texture dimensions, and source
+  builds. Choosing another atlas for the current payload remains an immediate
+  GPU-resident bind-group swap with no loading state or camera movement;
+  choosing Z1 versus either Mascot MBAC payload retains the same camera through
+  the existing in-site navigation path. The old independent controls are gone,
+  so they can no longer display model and texture provenance from conflicting
+  builds.
 
 - Kept modern campaign money in one signed 32-bit owner (2026-08-20).
   Native/WASM pickups, dialogue rewards, shop credits, and shop debits now all

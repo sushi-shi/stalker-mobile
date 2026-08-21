@@ -285,6 +285,16 @@ test("WebGPU keeps Sony Ericsson Mascot weapons attached in a level", async ({ p
 // The shared character model, whose payload every M3G build carries.
 const characterModel = "642315ad490375c0db7cce99069e75b66cc2b016185296eed14f15cac3940c06";
 
+const selectCharacterMaterialSet = async (page: Page, materialSet: string) => {
+  const selector = page.locator("[data-model-variant]");
+  const option = selector.locator(
+    `option[data-resource="${characterModel}"][data-material-set="${materialSet}"]`,
+  );
+  const value = await option.getAttribute("value");
+  if (!value) throw new Error(`character exhibit has no ${materialSet} model/material option`);
+  await selector.selectOption(value);
+};
+
 const settleCharacter = async (page: Page) => {
   const host = page.locator("[data-rust-viewer]");
   await expect
@@ -490,7 +500,7 @@ test("WebGPU plays the recovered death fall and then holds the corpse", async ({
   expect(restored.pose).toBe(1_400);
 });
 
-test("WebGPU character exhibit keeps its enemy across a texture-set change", async ({ page, browserErrors: _browserErrors }) => {
+test("WebGPU character exhibit keeps its enemy across a model/material choice", async ({ page, browserErrors: _browserErrors }) => {
   const host = await openCharacter(page, "");
   // Compose an enemy that is not the default in any of its three selections.
   await page.selectOption("[data-character-faction]", "soldier");
@@ -499,20 +509,20 @@ test("WebGPU character exhibit keeps its enemy across a texture-set change", asy
   await expect.poll(() => characterArchetype(page)).toBe(12);
   await page.selectOption("[data-character-stance]", "3");
 
-  const textureSets = host.locator("[data-texture-set] option");
-  await expect(textureSets).toHaveCount(3);
-  const selected = await page.inputValue("[data-texture-set]");
-  const other = (await textureSets.all().then((options) =>
-    Promise.all(options.map((option) => option.getAttribute("value"))))).find((value) => value !== selected);
-  if (!other) throw new Error("the exhibit offers no second texture set");
+  const selector = host.locator("[data-model-variant]");
+  await expect(selector.locator("option")).toHaveCount(3);
+  const otherOption = selector.locator("option:not(:checked)").first();
+  const other = await otherOption.getAttribute("value");
+  const otherMaterialSet = await otherOption.getAttribute("data-material-set");
+  if (!other || !otherMaterialSet) throw new Error("the exhibit offers no second model/material choice");
 
   // The texture set is a synchronous resident-handle swap. Its URL state must
   // still preserve the other three controls.
-  await page.selectOption("[data-texture-set]", other);
-  await page.waitForURL(new RegExp(`textures=${other}`));
+  await selector.selectOption(other);
+  await page.waitForURL(new RegExp(`textures=${otherMaterialSet}`));
   await settleCharacter(page);
 
-  await expect(page.locator("[data-texture-set]")).toHaveValue(other);
+  await expect(selector.locator("option:checked")).toHaveAttribute("data-material-set", otherMaterialSet);
   await expect(page.locator("[data-character-faction]")).toHaveValue("soldier");
   await expect(page.locator("[data-character-weapon]")).toHaveValue("24");
   await expect(page.locator("[data-character-stance]")).toHaveValue("3");
@@ -526,10 +536,11 @@ test("WebGPU character texture tiers stay on resident skinned material sets", as
     waitUntil: "networkidle",
   });
   const host = await settleCharacter(page);
-  const selector = host.locator("[data-texture-set]");
+  const selector = host.locator("[data-model-variant]");
 
   for (const textureSet of ["set-1", "set-0", "set-2", "set-0"]) {
-    await selector.selectOption(textureSet);
+    await selectCharacterMaterialSet(page, textureSet);
+    await expect(selector.locator("option:checked")).toHaveAttribute("data-material-set", textureSet);
     await expect(host).toHaveAttribute("data-active-texture-set", textureSet);
     await expect.poll(() => page.evaluate(() =>
       (window as unknown as Record<string, any>).__stalkerMuseumViewer.material_set_id(),
@@ -612,13 +623,13 @@ test("WebGPU exhibits offer slower playback without moving the recovered clock",
   // node, archetype and stance selections: it rides in the URL.
   await speed.selectOption("0.5");
   await expect.poll(() => page.url()).toContain("speed=0.5");
-  const textureSets = host.locator("[data-texture-set] option");
-  const selected = await page.inputValue("[data-texture-set]");
-  const other = (await textureSets.all().then((options) =>
-    Promise.all(options.map((option) => option.getAttribute("value"))))).find((value) => value !== selected);
-  if (!other) throw new Error("the exhibit offers no second texture set");
-  await page.selectOption("[data-texture-set]", other);
-  await page.waitForURL(new RegExp(`textures=${other}`));
+  const modelVariants = host.locator("[data-model-variant]");
+  const otherOption = modelVariants.locator("option:not(:checked)").first();
+  const other = await otherOption.getAttribute("value");
+  const otherMaterialSet = await otherOption.getAttribute("data-material-set");
+  if (!other || !otherMaterialSet) throw new Error("the exhibit offers no second model/material choice");
+  await modelVariants.selectOption(other);
+  await page.waitForURL(new RegExp(`textures=${otherMaterialSet}`));
   await settleCharacter(page);
   await expect(page.locator("[data-animation-speed]")).toHaveValue("0.5");
   expect(await playbackSpeed()).toBe(0.5);

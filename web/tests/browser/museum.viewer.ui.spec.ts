@@ -95,7 +95,7 @@ test("two-sided depth inspection is the default for every source format", async 
   expect(await page.evaluate(() => (window as any).__stalkerMuseumViewer.show_back_faces())).toBe(true);
 });
 
-test("preloaded texture switching preserves the live viewer and inspection transform", async ({ page, browserErrors: _browserErrors }) => {
+test("the combined model and texture selector keeps same-model textures resident", async ({ page, browserErrors: _browserErrors }) => {
   const { host } = await openViewer(page, grass, "set-0", backend);
   await setPose(page, { yawOffset: 1.25, pitch: -0.2, distanceScale: 1.35 });
   const before = await cameraState(page);
@@ -111,9 +111,15 @@ test("preloaded texture switching preserves the live viewer and inspection trans
   page.on("request", (request) => {
     if (/\/(generated|wasm)\//.test(request.url())) lateAssetRequests.push(request.url());
   });
-  const selector = host.locator("[data-texture-set]");
-  await expect(selector.locator("option")).toHaveCount(2);
-  await selector.selectOption("set-1");
+  const selector = host.locator("[data-model-variant]");
+  const sameModelOptions = selector.locator(`option[data-resource="${grass}"]`);
+  await expect(sameModelOptions).toHaveCount(2);
+  await expect(host.locator("select[data-texture-set], select[data-model-version]")).toHaveCount(0);
+  const targetValue = await selector.locator(
+    `option[data-resource="${grass}"][data-material-set="set-1"]`,
+  ).getAttribute("value");
+  expect(targetValue).not.toBeNull();
+  await selector.selectOption(targetValue!);
   await page.waitForURL(/textures=set-1/);
   expect(await page.evaluate(() => (window as any).__stalkerTexturePageToken)).toBe(token);
   expect(await page.evaluate(() => (window as any).__stalkerTextureChanges)).toBe(1);
@@ -174,7 +180,7 @@ test("an M3G character viewer parses the original M3G payload", async ({ page, b
   expect(await page.evaluate(() => (window as any).__stalkerMuseumViewer.renderer_backend())).toBe(backend);
 });
 
-test("cross-format level-object versions are connected and preserve the inspection transform", async ({ page, browserErrors: _browserErrors }) => {
+test("the combined model and texture selector preserves cross-format inspection transforms", async ({ page, browserErrors: _browserErrors }) => {
   const footprint = () => page.evaluate(async () => {
     const viewer = (window as any).__stalkerMuseumViewer;
     const width = 240;
@@ -211,11 +217,12 @@ test("cross-format level-object versions are connected and preserve the inspecti
   await setPose(page, { yawOffset: 0.8, pitch: -0.25, distanceScale: 1.2 });
   const before = await cameraState(page);
   const beforeFootprint = await footprint();
-  const selector = host.locator("[data-model-version]");
-  await expect(selector.locator("option")).toHaveCount(3);
-  await expect(selector.locator(`option[value*="${uazZ1}"]`)).toContainText("Z1 · Nokia/Samsung");
+  const selector = host.locator("[data-model-variant]");
+  await expect(selector.locator("option")).toHaveCount(4);
+  await expect(selector.locator(`option[data-resource="${uazZ1}"]`)).toHaveCount(2);
+  await expect(selector.locator(`option[value*="${uazZ1}"]`).first()).toContainText("Z1 · Nokia/Samsung");
   await expect(selector.locator(`option[value*="${uazK750}"]`)).toContainText("Mascot MBAC · Sony Ericsson");
-  await expect(page.locator("[data-model-version-link]")).toHaveCount(0);
+  await expect(host.locator("select[data-texture-set], select[data-model-version]")).toHaveCount(0);
   const targetOption = selector.locator(`option[value*="${uazK500}"]`);
   await expect(targetOption).toHaveCount(1);
   const targetValue = await targetOption.getAttribute("value");

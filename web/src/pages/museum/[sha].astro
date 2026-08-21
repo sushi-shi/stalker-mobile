@@ -2,7 +2,7 @@
 import { ENGINE_BUILD_STAMP } from "../../lib/buildStamp";
 import Layout from "../../layouts/Layout.astro";
 import TextureViewer from "../../components/TextureViewer.astro";
-import { assetUrl, displayName, isExhibit, loadCatalog, museumG2dNodes, museumM3gNodes, resourceArchives, resourceVersionKey, textureAtlasLabel } from "../../lib/catalog";
+import { assetUrl, displayName, isExhibit, loadCatalog, museumG2dNodes, museumM3gNodes, resourceArchives, resourceVersionKey } from "../../lib/catalog";
 import type { ResourceRecord } from "../../lib/types";
 
 export function getStaticPaths() {
@@ -93,16 +93,16 @@ const cameraVersionFamily = resource.model_version_family
   : versionFamily;
 const standaloneMascotWeapon = resource.kind === "model/mascot-mbac"
   && name.toLowerCase().startsWith("weap_");
-// What actually separates two payloads of one model name is the texture atlas
-// their coordinates index -- the geometry is byte-identical -- so the switcher
-// is labelled by that resolution and by the builds that ship it. It is
-// deliberately not labelled by polygon count, which is the same on both sides.
-const versionOptions = resourceVersions.map((variant) => {
-  const archives = resourceArchives(variant);
-  const atlas = textureAtlasLabel(variant);
-  const builds = `${archives[0] ?? "unknown build"}${archives.length > 1 ? ` +${archives.length - 1}` : ""}`;
+const textureSetLabel = (set: ResourceRecord["texture_sets"][number]) => {
+  const dimensions = set.textures
+    .filter((texture) => texture.width && texture.height)
+    .map((texture) => `${texture.width}×${texture.height}`);
+  const resolution = [...new Set(dimensions)].join(" + ");
+  return `${resolution ? `${resolution} · ` : ""}${set.archives[0]}${set.archives.length > 1 ? ` +${set.archives.length - 1}` : ""}`;
+};
+const modelRuntimeLabel = (variant: ResourceRecord) => {
   const runtime = variant.level_object_sets[0]?.runtime_profile;
-  const runtimeLabel = variant.kind === "custom/z1"
+  return variant.kind === "custom/z1"
     ? "Z1 · Nokia/Samsung"
     : variant.kind === "model/mascot-mbac"
       ? "Mascot MBAC · Sony Ericsson"
@@ -111,22 +111,29 @@ const versionOptions = resourceVersions.map((variant) => {
         : runtime === "mascot"
           ? "Mascot · Sony Ericsson"
           : null;
-  const preferredBuild = archives.includes("nokia-n70.jar") ? "nokia-n70.jar" : archives[0];
-  return {
-    sha256: variant.sha256,
-    label: runtimeLabel
-      ? `${runtimeLabel} · ${builds}`
-      : atlas
-        ? `${atlas} · ${builds}`
-        : `${builds} · ${variant.sha256.slice(0, 8)}`,
-    href: `${base}museum/${variant.sha256}/${preferredBuild ? `?build=${encodeURIComponent(preferredBuild)}` : ""}`,
-    archives,
-  };
+};
+// Model payload and material atlas are one presentation choice. Keeping them
+// in separate controls allowed the visible model and texture labels to
+// describe different builds, and made a cross-format comparison take two
+// operations. Each option below is one valid recovered pair. A same-payload
+// choice remains a resident material swap; only a different payload navigates.
+const modelVariantOptions = resourceVersions.flatMap((variant) => {
+  const archives = resourceArchives(variant);
+  const builds = `${archives[0] ?? "unknown build"}${archives.length > 1 ? ` +${archives.length - 1}` : ""}`;
+  const modelLabel = modelRuntimeLabel(variant)
+    ?? (resourceVersions.length > 1 ? variant.sha256.slice(0, 8) : null);
+  const sets = variant.texture_sets.length > 0 ? variant.texture_sets : [null];
+  return sets.map((set) => {
+    const query = set ? `?textures=${encodeURIComponent(set.id)}` : "";
+    const materialLabel = set ? textureSetLabel(set) : builds;
+    return {
+      sha256: variant.sha256,
+      textureSet: set?.id ?? null,
+      label: modelLabel ? `${modelLabel} · ${materialLabel}` : materialLabel,
+      href: `${base}museum/${variant.sha256}/${query}`,
+    };
+  });
 });
-const variantsShareKind = new Set(resourceVersions.map((variant) => variant.kind)).size === 1;
-const variantsDifferByAtlas = variantsShareKind
-  && new Set(resourceVersions.map(textureAtlasLabel)).size === resourceVersions.length
-  && resourceVersions.every((variant) => textureAtlasLabel(variant));
 // Original PNG resources are already browser-ready and deliberately have no
 // redundant derived preview. Their own blob is the exhibit image.
 const preview = assetUrl(
@@ -163,13 +170,7 @@ const viewerSource = resource.kind === "model/m3g"
   : sceneAsset?.url ?? resource.blob_url;
 const textureSets = resource.texture_sets.map((set) => ({
   ...set,
-  label: (() => {
-    const dimensions = set.textures
-      .filter((texture) => texture.width && texture.height)
-      .map((texture) => `${texture.width}×${texture.height}`);
-    const resolution = [...new Set(dimensions)].join(" + ");
-    return `${resolution ? `${resolution} · ` : ""}${set.archives[0]}${set.archives.length > 1 ? ` +${set.archives.length - 1}` : ""}`;
-  })(),
+  label: textureSetLabel(set),
   textures: set.textures.map((texture) => ({ ...texture, url: assetUrl(texture.url, base) })),
 }));
 // A semantic map page owns every recovered runtime version. Prefixing the
@@ -409,12 +410,17 @@ if (!hasRenderableExhibit) {
             <button type="button" data-camera="orbit" aria-pressed="true">orbit</button>
             <button type="button" data-camera="reset">frame</button>
             <button type="button" data-back-faces aria-pressed="true" title="Show surfaces from both sides for free-camera inspection">back faces</button>
-            {versionOptions.length > 1 && (
+            {modelVariantOptions.length > 1 && (
               <label class="texture-set-control">
-                {variantsDifferByAtlas ? "texture atlas" : "model version"}
-                <select data-model-version aria-label={variantsDifferByAtlas ? "Texture atlas variant" : "Model resource version"}>
-                  {versionOptions.map((variant) => (
-                    <option value={`${base}museum/${variant.sha256}/`} selected={variant.sha256 === resource.sha256}>{variant.label}</option>
+                model + textures
+                <select data-model-variant aria-label="Model and texture variant">
+                  {modelVariantOptions.map((variant) => (
+                    <option
+                      value={variant.href}
+                      data-resource={variant.sha256}
+                      data-material-set={variant.textureSet ?? undefined}
+                      selected={variant.sha256 === resource.sha256 && variant.textureSet === (resource.texture_sets[0]?.id ?? null)}
+                    >{variant.label}</option>
                   ))}
                 </select>
               </label>
@@ -472,16 +478,6 @@ if (!hasRenderableExhibit) {
                   </select>
                 </label>
               </div>
-            )}
-            {textureSets.length > 0 && (
-              <label class="texture-set-control">
-                texture set
-                <select data-texture-set aria-label="Texture variant">
-                  {textureSets.map((set) => (
-                    <option value={set.id}>{set.label}</option>
-                  ))}
-                </select>
-              </label>
             )}
           </div>
         </div>
@@ -1670,8 +1666,13 @@ if (!hasRenderableExhibit) {
         const selectedSet = textureSets.find((set) => set.archives.includes(requestedBuild))
           || textureSets.find((set) => set.id === requestedSet)
           || textureSets[0];
-        const selector = viewerHost.querySelector("[data-texture-set]");
-        if (selector && selectedSet) selector.value = selectedSet.id;
+        const variantSelector = viewerHost.querySelector("[data-model-variant]");
+        if (variantSelector && selectedSet) {
+          const selectedOption = [...variantSelector.options].find((option) =>
+            option.dataset.resource === viewerHost.dataset.resource
+            && option.dataset.materialSet === selectedSet.id);
+          if (selectedOption) variantSelector.value = selectedOption.value;
+        }
         const decodedTextureCache = window.__stalkerMuseumDecodedImages ||= new Map();
         const loadTextureImages = async (textures) => {
           const images = [];
@@ -1908,20 +1909,20 @@ if (!hasRenderableExhibit) {
           }
         };
         document.addEventListener("stalker-before-museum-navigation", saveCameraState, globalListener);
-        selector?.addEventListener("change", () => {
-          const textureSet = textureSets.find((set) => set.id === selector.value);
+        const applyTextureSet = (textureSetId) => {
+          const textureSet = textureSets.find((set) => set.id === textureSetId);
           if (!applyCharacterTextureSet?.(textureSet)) {
-            viewer.set_material_set(`texture:${selector.value}`);
+            viewer.set_material_set(`texture:${textureSetId}`);
           }
           const url = new URL(window.location.href);
-          url.searchParams.set("textures", selector.value);
+          url.searchParams.set("textures", textureSetId);
           url.searchParams.delete("build");
           history.replaceState(null, "", url);
-          viewerHost.dataset.activeTextureSet = selector.value;
+          viewerHost.dataset.activeTextureSet = textureSetId;
           viewerHost.dispatchEvent(new CustomEvent("stalker-texture-set-change", {
-            detail: { textureSet: selector.value },
+            detail: { textureSet: textureSetId },
           }));
-        });
+        };
         const navigateToVersion = (targetValue, updateParameters = () => {}) => {
           saveCameraState();
           const url = new URL(targetValue, window.location.origin);
@@ -1930,8 +1931,19 @@ if (!hasRenderableExhibit) {
           updateParameters(url.searchParams);
           navigateMuseum(url.href);
         };
-        viewerHost.querySelector("[data-model-version]")?.addEventListener("change", (event) => {
-          navigateToVersion(event.currentTarget.value, (parameters) => parameters.delete("build"));
+        variantSelector?.addEventListener("change", (event) => {
+          const option = event.currentTarget.selectedOptions[0];
+          const targetResource = option?.dataset.resource;
+          const targetTextureSet = option?.dataset.materialSet;
+          if (targetResource === viewerHost.dataset.resource && targetTextureSet) {
+            applyTextureSet(targetTextureSet);
+            return;
+          }
+          navigateToVersion(event.currentTarget.value, (parameters) => {
+            parameters.delete("build");
+            if (targetTextureSet) parameters.set("textures", targetTextureSet);
+            else parameters.delete("textures");
+          });
         });
         viewerHost.querySelectorAll("[data-camera]").forEach((button) => {
           button.addEventListener("click", () => {
