@@ -81,6 +81,7 @@ fn boot_snapshot() -> stalker_engine::GameSnapshot {
         flags: BTreeSet::new(),
         dialogue_phases: BTreeMap::new(),
         inventory: Vec::new(),
+        next_inventory_item_id: 1,
         quest_items: Vec::new(),
         money: 0,
         attributes: BTreeMap::new(),
@@ -677,6 +678,7 @@ impl PlayBoot {
                 ChromeAction::Engine(command) => self.pending_engine.push(command),
                 ChromeAction::ActivateItem { .. }
                 | ChromeAction::DeactivateItem { .. }
+                | ChromeAction::SortInventory
                 | ChromeAction::UpgradeAttribute { .. } => {}
                 ChromeAction::Exit => page_action = "exit".to_owned(),
             }
