@@ -231,6 +231,7 @@ fn open_world() -> Option<World> {
                 screen,
                 counterparty_count: counterparty.len() as i32,
                 counterparty_items: counterparty,
+                player_item_ids: snapshot.inventory.iter().map(|item| item.id).collect(),
                 counterparty_items_free: false,
                 player_panel_active: true,
                 player_selected: 0,

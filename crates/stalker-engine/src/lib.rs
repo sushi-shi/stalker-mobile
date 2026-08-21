@@ -654,6 +654,7 @@ impl GameSession {
             .clamp(0, shop.counterparty_count.saturating_sub(1));
         shop.counterparty_items_free = true;
         shop.player_panel_active = false;
+        shop.player_item_ids.clear();
         shop.player_count = 0;
         for event in events {
             if let GameEvent::MerchantOpened { stock } = event {

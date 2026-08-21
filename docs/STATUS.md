@@ -4,6 +4,19 @@ Last updated: 2026-08-21
 
 ## Completed
 
+- Made inventory actions and merchant sales occurrence-safe (2026-08-21).
+  Medkits and anti-radiation medicine now show a localized `Use` action;
+  magazines and a second occurrence of an already equipped artifact show the
+  regular gray `Take` prompt and Fire cannot bypass that state. The equipment
+  carousel and engine ask one shared action resolver. Sorting retains the
+  selected occurrence, keeps equipped gear in rifle/pistol/armor/artifact slot
+  order, places military first aid ahead of field first aid, and orders the
+  three magazine types. A merchant now initializes one sellable occurrence-ID
+  list when trade opens: equipped items never enter it, successful purchases
+  append to its end, and sales remove exactly their selected ID. Selling an
+  unequipped duplicate artifact therefore cannot unequip or expose the copy on
+  the player.
+
 - Combined standalone museum model and texture choices into one recovered
   model/material selector (2026-08-21). Each row is now a valid payload and
   atlas pair labelled by renderer lineage, texture dimensions, and source
