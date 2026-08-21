@@ -52,9 +52,9 @@
 //!   A carousel selection covers the selected item's complete grid-cell span:
 //!   a three-cell weapon therefore gets a three-by-two-cell outline. Armor is
 //!   quarter-turned in carousel rows and reserves the same three-by-two-cell
-//!   footprint, while its equipped-slot portrait stays upright. The player's
-//!   two-pixel top inset applies only to its item sprites; the outline stays on
-//!   the authored row shared with the counterparty strip.
+//!   footprint, while its equipped-slot portrait stays upright. The recovered
+//!   player's two-pixel shift moves the complete carousel rectangle: item
+//!   clip and outline retain its full height and one Y origin.
 //! - Item-information rows retain localized legacy wording but use Help's
 //!   authored-row spacing and hanging continuation indent. Complete numeric
 //!   tokens use the highlight face; atlas-cell numbers never stand in for
@@ -240,6 +240,22 @@ fn draw_item_in_bounds(
     draw_composite(surface, pack, sprite, x, y);
 }
 
+/// One carousel row has one authored vertical origin. Item height is
+/// deliberately absent: centering each icon independently made mixed-height
+/// carried items drift onto different Y phases even though their tile row was
+/// shared.
+fn carousel_item_origin(
+    bounds_x: i32,
+    bounds_y: i32,
+    bounds_width: i32,
+    painted_width: i32,
+) -> (i32, i32) {
+    (
+        bounds_x + centered_item_horizontal_offset(bounds_width, painted_width),
+        bounds_y,
+    )
+}
+
 /// Carousel rows present armor sideways so its tall portrait becomes a
 /// three-cell-wide thumbnail. Equipped-slot art intentionally keeps the
 /// authored upright orientation through [`draw_item_in_bounds`].
@@ -250,29 +266,24 @@ fn draw_carousel_item_in_bounds(
     bounds_x: i32,
     bounds_y: i32,
     bounds_width: i32,
-    bounds_height: i32,
 ) {
-    if item_class(raw_item_id) != ItemClass::Armor {
-        draw_item_in_bounds(
-            surface,
-            pack,
-            raw_item_id,
-            bounds_x,
-            bounds_y,
-            bounds_width,
-            bounds_height,
-        );
-        return;
-    }
     let sprite = item_sprite_id(raw_item_id);
     if sprite < 0 {
         return;
     }
-    let rotated_width = item_height(pack, raw_item_id);
-    let rotated_height = item_width(pack, raw_item_id);
-    let x = bounds_x + centered_item_horizontal_offset(bounds_width, rotated_width);
-    let y = bounds_y + centered_item_vertical_offset(bounds_height, rotated_height);
-    draw_composite_rotated_90(surface, pack, sprite, x, y);
+    if item_class(raw_item_id) == ItemClass::Armor {
+        let rotated_width = item_height(pack, raw_item_id);
+        let (x, y) = carousel_item_origin(bounds_x, bounds_y, bounds_width, rotated_width);
+        draw_composite_rotated_90(surface, pack, sprite, x, y);
+    } else {
+        let (x, y) = carousel_item_origin(
+            bounds_x,
+            bounds_y,
+            bounds_width,
+            item_width(pack, raw_item_id),
+        );
+        draw_composite(surface, pack, sprite, x, y);
+    }
 }
 
 /// `GameState.isItemEquipped(short)` over the snapshot's equipped slots.
@@ -762,7 +773,6 @@ pub struct ItemCarouselChrome {
     bounds_y: i32,
     visible_width: i32,
     visible_height: i32,
-    item_top_inset: i32,
     scroll_offset_x: i32,
     content_width: i32,
     equipment_slot_x: [i32; PANEL_ANCHOR_COUNT],
@@ -797,32 +807,13 @@ fn outline_extent(extent: i32) -> i32 {
 }
 
 impl ItemCarouselChrome {
-    fn item_bounds_y(&self) -> i32 {
-        self.bounds_y + self.item_top_inset
-    }
-
-    fn item_visible_height(&self) -> i32 {
-        (self.visible_height - self.item_top_inset).max(0)
-    }
-
-    /// The complete authored tile row. Selection always uses this clip.
+    /// The complete authored tile row used by items and selection together.
     fn set_viewport_clip(&self, surface: &mut Surface) {
         surface.set_clip(
             self.bounds_x,
             self.bounds_y,
             self.visible_width,
             self.visible_height,
-        );
-    }
-
-    /// The recovered player strip moves item sprites down two pixels. Keep
-    /// that presentation inset without moving or shrinking its tile cursor.
-    fn set_item_viewport_clip(&self, surface: &mut Surface) {
-        surface.set_clip(
-            self.bounds_x,
-            self.item_bounds_y(),
-            self.visible_width,
-            self.item_visible_height(),
         );
     }
 
@@ -841,7 +832,10 @@ impl ItemCarouselChrome {
         let y = composite_part_y(pack, composite_id::INVENTORY_PANEL, top_part);
         Self {
             bounds_x: x,
-            bounds_y: y,
+            // The recovered constructor shifts the player's complete
+            // rectangle, not only its sprites. Its height remains measured
+            // from the unshifted anchor.
+            bounds_y: y + top_pad,
             visible_width: grid_viewport_width(
                 x,
                 composite_part_x(pack, composite_id::INVENTORY_PANEL, bottom_part),
@@ -850,7 +844,6 @@ impl ItemCarouselChrome {
                 y,
                 composite_part_y(pack, composite_id::INVENTORY_PANEL, bottom_part),
             ),
-            item_top_inset: top_pad,
             ..Self::default()
         }
     }
@@ -999,7 +992,7 @@ impl ItemCarouselChrome {
     /// carousels. Context changes the source and cursor, never grid geometry
     /// or clipping.
     fn render_run(&self, surface: &mut Surface, pack: &ChromePack, items: &[i16], count: i32) {
-        self.set_item_viewport_clip(surface);
+        self.set_viewport_clip(surface);
         if items.is_empty() {
             return;
         }
@@ -1013,9 +1006,8 @@ impl ItemCarouselChrome {
                 pack,
                 raw,
                 cell_x,
-                self.item_bounds_y(),
+                self.bounds_y,
                 item_span_width(pack, raw),
-                self.item_visible_height(),
             );
             horizontal_offset += item_span_width(pack, raw);
             item_index += 1;
@@ -2170,13 +2162,20 @@ mod tests {
     }
 
     #[test]
-    fn carousel_items_are_centered_in_both_grid_axes() {
+    fn item_bounds_center_on_the_upper_pixel() {
         assert_eq!(grid_span_width(21), 24);
         assert_eq!(centered_item_horizontal_offset(24, 21), 2);
         assert_eq!(centered_item_vertical_offset(16, 15), 0);
         assert_eq!(centered_item_vertical_offset(16, 14), 1);
         assert_eq!(centered_item_vertical_offset(16, 19), -2);
         assert_eq!(centered_item_vertical_offset(16, 20), -2);
+    }
+
+    #[test]
+    fn every_carousel_item_shares_the_authored_row_origin() {
+        assert_eq!(carousel_item_origin(17, 166, 24, 21), (19, 166));
+        assert_eq!(carousel_item_origin(41, 166, 24, 13), (47, 166));
+        assert_eq!(carousel_item_origin(65, 166, 8, 8), (65, 166));
     }
 
     #[test]
@@ -2276,7 +2275,7 @@ mod tests {
     }
 
     #[test]
-    fn selection_tiles_use_grid_spans_and_the_full_row_above_the_item_inset() {
+    fn selection_tiles_use_grid_spans_and_one_complete_row_rectangle() {
         assert_eq!(viewport_extent(100, 140), 40);
         assert_eq!(viewport_extent(102, 140), 38);
         assert_eq!(grid_viewport_width(17, 162), 144);
@@ -2288,34 +2287,22 @@ mod tests {
 
         let carousel = ItemCarouselChrome {
             bounds_x: 2,
-            bounds_y: 3,
+            bounds_y: 5,
             visible_width: 4,
             visible_height: 5,
-            item_top_inset: 2,
             ..ItemCarouselChrome::default()
         };
-        assert_eq!(carousel.item_bounds_y(), 5);
-        assert_eq!(carousel.item_visible_height(), 3);
         let mut surface = Surface::new(10, 10);
         carousel.set_viewport_clip(&mut surface);
         surface.set_color(0x12_34_56);
         surface.fill_rect(0, 0, 10, 10);
-        assert_eq!(surface.pixel(2, 3), [0x12, 0x34, 0x56, 0xff]);
-        assert_eq!(surface.pixel(5, 7), [0x12, 0x34, 0x56, 0xff]);
-        assert_eq!(surface.pixel(6, 7), [0; 4]);
-        assert_eq!(surface.pixel(5, 8), [0; 4]);
-
-        let mut surface = Surface::new(10, 10);
-        carousel.set_item_viewport_clip(&mut surface);
-        surface.set_color(0x12_34_56);
-        surface.fill_rect(0, 0, 10, 10);
         assert_eq!(surface.pixel(2, 4), [0; 4]);
         assert_eq!(surface.pixel(2, 5), [0x12, 0x34, 0x56, 0xff]);
-        assert_eq!(surface.pixel(5, 7), [0x12, 0x34, 0x56, 0xff]);
-        assert_eq!(surface.pixel(5, 8), [0; 4]);
+        assert_eq!(surface.pixel(5, 9), [0x12, 0x34, 0x56, 0xff]);
+        assert_eq!(surface.pixel(6, 9), [0; 4]);
 
         // There is deliberately no equipment-specific clip: every carousel
-        // enters through the viewport methods checked above.
+        // enters through the one viewport checked above.
     }
 
     #[test]

@@ -1547,14 +1547,14 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   const selectionTilePixels = await page.evaluate(async () => {
     const viewer = (window as unknown as Record<string, any>).__stalkerPlayViewer;
     const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(176, 208);
-    // INVENTORY_PANEL parts 14/15 author the complete y=164..179 row. The
-    // player's two-pixel item inset must not move or shrink the selected
-    // jacket's 24×16 cyan grid footprint away from those lines.
+    // The recovered player carousel shifts the part-14 Y origin by two while
+    // retaining the full 16-pixel height: item clip and selector therefore
+    // share the complete y=166..181 row.
     const cyanAt = (y: number) => Array.from({ length: 176 }, (_, x) => x).filter((x) => {
       const offset = (y * 176 + x) * 4;
       return ((rgba[offset] << 16) | (rgba[offset + 1] << 8) | rgba[offset + 2]) === 0x10e0c8;
     });
-    return { top: cyanAt(164), bottom: cyanAt(179) };
+    return { top: cyanAt(166), bottom: cyanAt(181) };
   });
   expect(selectionTilePixels.top).toHaveLength(24);
   expect(selectionTilePixels.bottom).toEqual(selectionTilePixels.top);
@@ -1572,7 +1572,7 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
     const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(176, 208);
     let amber = 0;
     for (let x = 17; x < 162; x += 1) {
-      const offset = (164 * 176 + x) * 4;
+      const offset = (166 * 176 + x) * 4;
       const color = (rgba[offset] << 16) | (rgba[offset + 1] << 8) | rgba[offset + 2];
       if (color === 0xee9d31) amber += 1;
     }

@@ -953,7 +953,8 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
     let panel = stalker_present::sprites::composite_id::INVENTORY_PANEL;
     let strip_left = stalker_present::sprites::composite_part_x(&pack, panel, 14).max(0) as u32;
     let strip_right = stalker_present::sprites::composite_part_x(&pack, panel, 15).max(0) as u32;
-    let strip_top = stalker_present::sprites::composite_part_y(&pack, panel, 14).max(0) as u32;
+    let strip_top =
+        (stalker_present::sprites::composite_part_y(&pack, panel, 14) + 2).max(0) as u32;
     let pistol_tile = (strip_left..strip_right)
         .filter(|&x| pixel(&inventory_frame, x, strip_top) == 0x00ee_9d31)
         .collect::<Vec<_>>();
