@@ -324,7 +324,10 @@ fn the_tree_carries_one_preprocessed_browser_audio_set() {
             .find(|member| member.path == name)
             .expect("derived menu member is listed");
         assert!(member.boot, "{name} must reach the interactive menu");
-        assert!(member.bytes > 1_000, "{name} is not an empty Ogg shell");
+        assert!(
+            member.bytes > 80_000,
+            "{name} regressed to a low-rate derivative that damages the synthesized timbre"
+        );
         assert!(
             built.members[name].starts_with(b"OggS"),
             "{name} is an Ogg stream"

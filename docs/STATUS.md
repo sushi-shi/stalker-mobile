@@ -4,6 +4,17 @@ Last updated: 2026-08-21
 
 ## Completed
 
+- Removed the last equipment-only carousel rendering branch (2026-08-21).
+  Equipment, corpse search, and merchant strips now use the same item clip,
+  grid placement, and selected-tile outline code; equipment-slot artwork is a
+  separate overlay rather than a second carousel implementation.
+
+- Re-exported both browser menu themes at constrained 48-kbit Opus
+  (2026-08-21). The former 12-kbit derivatives introduced audible warble into
+  the synthesized sustained harmonics even though the shared asynchronous
+  WebAudio path itself was healthy. Both themes remain boot-priority assets,
+  totaling under 285 KiB.
+
 - Removed the obsolete browser-audio deferral queue (2026-08-21). Menu music
   now reaches the asynchronous preprocessed-Ogg sink directly from the trusted
   sound-confirm input, so the WebAudio source cannot be lost between a boot
@@ -352,7 +363,7 @@ Last updated: 2026-08-21
   chooses the N70 or Sony Ericsson/Samsung menu composition, while WebAudio
   decodes the whole browser audio set through one asynchronous path. Original
   MIDI, AMR, and WAV parsing no longer exists in the WASM playback endpoint.
-  The sparse menu renders use constrained 12-kbit Opus; the full-band hidden
+  The menu renders use constrained 48-kbit Opus; the full-band hidden
   guitar recording uses constrained 20 kbit/s after the original 10-kbit
   derivative audibly damaged its attacks and high end. The source MIDI stays
   authoritative in the preserved archives but no longer duplicates its

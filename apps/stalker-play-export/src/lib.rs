@@ -79,7 +79,11 @@ pub use stalker_audio::browser::{
     EFFECT_AUDIO_MEMBERS, MENU_AUDIO_MEMBERS,
 };
 
-const MENU_AUDIO_BITRATE: &str = "12k";
+// The synthesized score has bright, sustained harmonics. Twelve-kilobit Opus
+// makes those tones warble even though speech-like AMR effects remain clean at
+// a similar rate. Forty-eight kilobits is still a small boot asset and keeps
+// the preprocessed loop perceptually intact.
+const MENU_AUDIO_BITRATE: &str = "48k";
 const EFFECT_AUDIO_BITRATE: &str = "16k";
 // The hidden track is a full-band guitar recording, not the sparse synthesized
 // menu score. Ten-kilobit Opus audibly smeared its attacks and high end.
@@ -414,7 +418,7 @@ fn encode_menu_audio(midi: &[u8], source: &str) -> Result<Vec<u8>> {
     encode_pcm_audio(
         stalker_audio::synth::render(&song),
         stalker_audio::synth::SAMPLE_RATE,
-        format!("menu:{}", digest(midi)),
+        format!("menu-{MENU_AUDIO_BITRATE}:{}", digest(midi)),
         source,
         MENU_AUDIO_BITRATE,
     )
