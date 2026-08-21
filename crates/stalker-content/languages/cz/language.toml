@@ -26,6 +26,9 @@ load_game = "načíst hru"
 upload_save = "nahrát uložení"
 download_save = "stáhnout uložení"
 
+[inventory]
+use_item = "použít"
+
 [dialogue]
 whistler_key_hint = "-Tu máš klíč. Odemkneš s ním dveře dál."
 

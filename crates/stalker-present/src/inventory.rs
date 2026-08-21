@@ -36,11 +36,12 @@
 //!   at the next chrome entry (input or paint) instead of synchronously
 //!   inside the key handler; no paint can occur in between, so the pixels
 //!   cannot differ.
-//! - That post-toggle re-activation preserves the selected slot instead of
-//!   reproducing the recovered reset to zero. It uses the same shared
-//!   carousel relatch as exchange mutations. The relatch retains the pixel
-//!   viewport wherever it remains valid, independently of list growth after
-//!   the visible run, while still keeping the selected item on-screen.
+//! - That post-toggle re-activation preserves the selected occurrence instead
+//!   of reproducing the recovered reset to zero. Sorting and equipment
+//!   mutations resolve its stable ID to the fresh slot before using the same
+//!   shared carousel relatch as exchange mutations. The relatch retains the
+//!   pixel viewport wherever it remains valid, independently of list growth
+//!   after the visible run, while still keeping the selected item on-screen.
 //! - Exchange Up/Down (including browser wheel input) walks counterparty
 //!   stock followed by player inventory instead of blindly toggling panels.
 //! - Carousel items occupy whole cells in the panel's eight-pixel grid. The
@@ -56,7 +57,7 @@
 //!   tokens use the highlight face; atlas-cell numbers never stand in for
 //!   that classification because some Cyrillic letters share digit cells.
 
-use stalker_engine::items::item_weight_tenths;
+use stalker_engine::items::{item_weight_tenths, InventorySlotAction};
 use stalker_engine::{items::InventoryItem, GameSnapshot, GameplayState, ShopScreen, ShopState};
 use stalker_formats::text::CodePage;
 
@@ -1069,9 +1070,9 @@ pub struct EquipmentChrome {
     selected_index: i32,
     /// `ItemCarousel.playerItemCount`, latched with the equipment cursor.
     item_count: i32,
-    /// The pending shared-carousel relatch after an equip toggle; consumed at
-    /// the next chrome entry with the fresh snapshot.
-    pending_reactivate: bool,
+    /// The selected occurrence retained across an engine mutation. Its new
+    /// slot is resolved at the next chrome entry from the fresh inventory.
+    pending_selected_item: Option<stalker_engine::items::InventoryItemId>,
 }
 
 impl EquipmentChrome {
@@ -1100,7 +1101,7 @@ impl EquipmentChrome {
             description: DescriptionPanel::default(),
             selected_index: 0,
             item_count: 0,
-            pending_reactivate: false,
+            pending_selected_item: None,
         };
         chrome.activate(pack, &item_types, wall_now);
         chrome
@@ -1150,11 +1151,21 @@ impl EquipmentChrome {
     /// Runs the latched post-toggle re-activation against the fresh
     /// snapshot. Call at every chrome entry (input and paint) before
     /// reading the carousel.
-    fn ensure_activation(&mut self, pack: &ChromePack, carried: &[i16], wall_now: i64) {
-        if self.pending_reactivate {
-            self.pending_reactivate = false;
-            self.relatch_carousel(pack, carried, wall_now);
+    fn ensure_activation(&mut self, pack: &ChromePack, carried: &[InventoryItem], wall_now: i64) {
+        if self.resolve_pending_selection(carried) {
+            let item_types: Vec<_> = carried.iter().map(|item| item.item_type).collect();
+            self.relatch_carousel(pack, &item_types, wall_now);
         }
+    }
+
+    fn resolve_pending_selection(&mut self, carried: &[InventoryItem]) -> bool {
+        let Some(selected_id) = self.pending_selected_item.take() else {
+            return false;
+        };
+        if let Some(slot) = carried.iter().position(|item| item.id == selected_id) {
+            self.selected_index = slot as i32;
+        }
+        true
     }
 
     /// `GameState.inventoryItemIds[ItemCarousel.playerSelectedIndex]`. The
@@ -1188,7 +1199,7 @@ impl EquipmentChrome {
     ) -> EquipmentOutcome {
         use crate::screens::ChromeInput;
         let item_types: Vec<_> = carried.iter().map(|item| item.item_type).collect();
-        self.ensure_activation(pack, &item_types, wall_now);
+        self.ensure_activation(pack, carried, wall_now);
         match input {
             ChromeInput::Left => {
                 self.carousel_key(
@@ -1213,18 +1224,20 @@ impl EquipmentChrome {
             ChromeInput::SoftRight => EquipmentOutcome::BackToPauseMenu,
             ChromeInput::SoftLeft | ChromeInput::Fire => {
                 let slot = self.selected_slot();
-                // The shared-carousel relatch follows the toggle; it is
-                // latched for the next entry with the fresh state.
-                self.pending_reactivate = true;
-                if is_inventory_slot_equipped(gameplay, carried, slot) {
-                    EquipmentOutcome::DeactivateItem { slot }
-                } else {
-                    EquipmentOutcome::ActivateItem { slot }
+                match gameplay.inventory_slot_action(carried, slot) {
+                    InventorySlotAction::Deactivate => {
+                        self.pending_selected_item = carried.get(slot).map(|item| item.id);
+                        EquipmentOutcome::DeactivateItem { slot }
+                    }
+                    InventorySlotAction::Activate | InventorySlotAction::Use => {
+                        self.pending_selected_item = carried.get(slot).map(|item| item.id);
+                        EquipmentOutcome::ActivateItem { slot }
+                    }
+                    InventorySlotAction::Disabled => EquipmentOutcome::None,
                 }
             }
             ChromeInput::Sort => {
-                self.selected_index = 0;
-                self.pending_reactivate = true;
+                self.pending_selected_item = carried.get(self.selected_slot()).map(|item| item.id);
                 EquipmentOutcome::SortItems
             }
             _ => EquipmentOutcome::None,
@@ -1279,8 +1292,7 @@ impl EquipmentChrome {
             return;
         };
         let carried = &snapshot.inventory;
-        let item_types: Vec<_> = carried.iter().map(|item| item.item_type).collect();
-        self.ensure_activation(pack, &item_types, wall_now);
+        self.ensure_activation(pack, carried, wall_now);
         draw_composite(surface, pack, composite_id::EQUIPMENT_BACKGROUND, 0, 0);
         surface.set_clip(0, 0, WIDTH, HEIGHT);
         hud::draw_soft_keys(surface, pack, gameplay, 0, 1, 6, true);
@@ -1347,17 +1359,24 @@ impl EquipmentChrome {
 
         hud::draw_equipment_health_bar(surface, pack, gameplay);
 
-        // Text 373 is TAKE OFF's counterpart: the pistol is the one equipped
-        // item whose prompt stays on the "equip" wording, because
-        // `deactivateInventoryItem` refuses to unequip it.
-        let prompt = if !is_inventory_slot_equipped(gameplay, carried, self.selected_slot())
-            || selected == 116
-        {
-            373
-        } else {
-            374
+        let action = gameplay.inventory_slot_action(carried, self.selected_slot());
+        let (prompt, enabled) = match action {
+            InventorySlotAction::Deactivate if selected != 116 => {
+                (text_glyphs_signed(&pack.data.text, 374), true)
+            }
+            InventorySlotAction::Use => {
+                let glyphs = pack
+                    .language()
+                    .and_then(|language| pack.encode(&language.inventory.use_item).ok())
+                    .unwrap_or_else(|| text_glyphs_signed(&pack.data.text, 373));
+                (glyphs, true)
+            }
+            InventorySlotAction::Disabled => (text_glyphs_signed(&pack.data.text, 373), false),
+            InventorySlotAction::Activate | InventorySlotAction::Deactivate => {
+                (text_glyphs_signed(&pack.data.text, 373), true)
+            }
         };
-        hud::draw_soft_keys(surface, pack, gameplay, 1, 0, prompt, true);
+        hud::draw_left_soft_key_label(surface, pack, gameplay, &prompt, true, enabled);
 
         self.description.body_text_id = item_description_text_id(selected);
         self.description.render(surface, pack, wall_now);
@@ -2172,6 +2191,38 @@ mod tests {
             "removing the selected tail lands on the new tail"
         );
         assert_eq!(ItemCarouselChrome::clamp_selection(4, 0), 0);
+    }
+
+    #[test]
+    fn equipment_mutations_follow_the_selected_occurrence_to_its_new_slot() {
+        let mut chrome = EquipmentChrome {
+            selected_index: 3,
+            pending_selected_item: Some(stalker_engine::items::InventoryItemId(4)),
+            ..EquipmentChrome::default()
+        };
+        let reordered = [
+            InventoryItem {
+                id: stalker_engine::items::InventoryItemId(1),
+                item_type: 116,
+            },
+            InventoryItem {
+                id: stalker_engine::items::InventoryItemId(4),
+                item_type: 125,
+            },
+            InventoryItem {
+                id: stalker_engine::items::InventoryItemId(2),
+                item_type: 101,
+            },
+            InventoryItem {
+                id: stalker_engine::items::InventoryItemId(3),
+                item_type: 103,
+            },
+        ];
+
+        assert!(chrome.resolve_pending_selection(&reordered));
+        assert_eq!(chrome.selected_slot(), 1);
+        assert_eq!(chrome.selected_item(&reordered), 125);
+        assert!(!chrome.resolve_pending_selection(&reordered));
     }
 
     #[test]

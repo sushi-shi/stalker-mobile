@@ -127,6 +127,19 @@ pub enum EquipItemResult {
     NotEquipment,
 }
 
+/// The action exposed for one occurrence in the equipment carousel.
+///
+/// This is shared by presentation and input dispatch so a gray prompt cannot
+/// still activate through Fire. Consumables remain usable from the carousel,
+/// while magazines are reserved for the dedicated reload path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InventorySlotAction {
+    Activate,
+    Deactivate,
+    Use,
+    Disabled,
+}
+
 /// Assigns one item to the recovered loadout owner.
 ///
 /// Artifact IDs are unique within the loadout: carrying duplicate artifacts
@@ -246,6 +259,40 @@ pub const fn item_class(raw: i16) -> ItemClass {
         item_id::MONEY_100..=item_id::MONEY_75 => ItemClass::Money,
         item_id::RADIO => ItemClass::Radio,
         _ => ItemClass::Other,
+    }
+}
+
+/// Resolves the one equipment-carousel action for a concrete carried slot.
+///
+/// Artifact capacity and duplicate-type rules are asked through
+/// [`equip_item`] on a copy of the loadout, keeping the button state on the
+/// same eligibility path as the actual assignment.
+pub fn inventory_slot_action(
+    equipped: &[Option<InventoryItemId>; 7],
+    inventory: &[InventoryItem],
+    inventory_slot: usize,
+) -> InventorySlotAction {
+    let Some(item) = inventory.get(inventory_slot) else {
+        return InventorySlotAction::Disabled;
+    };
+    if equipped.contains(&Some(item.id)) {
+        return InventorySlotAction::Deactivate;
+    }
+    match item_class(item.item_type) {
+        ItemClass::FirstAid | ItemClass::AntiRadiation => InventorySlotAction::Use,
+        ItemClass::Magazine => InventorySlotAction::Disabled,
+        ItemClass::Artifact => {
+            let mut probe = *equipped;
+            if matches!(
+                equip_item(&mut probe, inventory, inventory_slot),
+                EquipItemResult::Equipped { .. }
+            ) {
+                InventorySlotAction::Activate
+            } else {
+                InventorySlotAction::Disabled
+            }
+        }
+        _ => InventorySlotAction::Activate,
     }
 }
 
@@ -596,5 +643,58 @@ mod tests {
         for raw in 140..=148 {
             assert_eq!(item_class(raw), ItemClass::Money);
         }
+    }
+
+    #[test]
+    fn equipment_carousel_actions_share_artifact_and_consumable_rules() {
+        let inventory = vec![
+            InventoryItem {
+                id: InventoryItemId(1),
+                item_type: item_id::FIELD_FIRST_AID_KIT,
+            },
+            InventoryItem {
+                id: InventoryItemId(2),
+                item_type: item_id::ANTI_RADIATION_COMPLEX,
+            },
+            InventoryItem {
+                id: InventoryItemId(3),
+                item_type: item_id::AKS_74U_MAGAZINE,
+            },
+            InventoryItem {
+                id: InventoryItemId(4),
+                item_type: item_id::BATTERY,
+            },
+            InventoryItem {
+                id: InventoryItemId(5),
+                item_type: item_id::BATTERY,
+            },
+        ];
+        let mut equipped = [None; 7];
+        equipped[equipped_slot::ARTIFACT_FIRST] = Some(InventoryItemId(4));
+
+        assert_eq!(
+            inventory_slot_action(&equipped, &inventory, 0),
+            InventorySlotAction::Use
+        );
+        assert_eq!(
+            inventory_slot_action(&equipped, &inventory, 1),
+            InventorySlotAction::Use
+        );
+        assert_eq!(
+            inventory_slot_action(&equipped, &inventory, 2),
+            InventorySlotAction::Disabled
+        );
+        assert_eq!(
+            inventory_slot_action(&equipped, &inventory, 3),
+            InventorySlotAction::Deactivate
+        );
+        assert_eq!(
+            inventory_slot_action(&equipped, &inventory, 4),
+            InventorySlotAction::Disabled
+        );
+        assert_eq!(
+            inventory_slot_action(&equipped, &inventory, inventory.len()),
+            InventorySlotAction::Disabled
+        );
     }
 }

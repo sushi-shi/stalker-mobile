@@ -28,7 +28,7 @@ use stalker_present::screens::{
     information_context, ChromeAction, ChromeInput, ChromeScreen, InformationChrome,
     MainMenuChrome, PlayChrome, LANGUAGE_ROW_INDEX,
 };
-use stalker_present::sprites::{composite_id, draw_composite};
+use stalker_present::sprites::{composite_id, composite_width, draw_composite};
 use stalker_present::surface::Surface;
 use stalker_present::text::{measure_glyphs, text_glyphs_signed};
 use stalker_present::{FAITHFUL_LOGICAL_HEIGHT, FAITHFUL_LOGICAL_WIDTH};
@@ -901,6 +901,7 @@ fn runtime_authored_text_is_spellable_in_every_offered_font() {
             .chain(std::iter::once(language.code.as_str()))
             .chain(language.help.iter())
             .chain(language.saves.iter())
+            .chain(language.inventory.iter())
             .chain(language.dialogue.iter())
             .collect();
         for text in &drawn {
@@ -955,7 +956,7 @@ fn runtime_authored_text_is_spellable_in_every_offered_font() {
 /// its clip rectangle to hide their endings. Value rows also reserve the
 /// space occupied by the recovered on/off glyph at the right edge.
 #[test]
-fn runtime_authored_settings_labels_fit_the_recovered_list() {
+fn runtime_authored_labels_fit_their_recovered_slots() {
     let Some(mut pack) = pack() else {
         return; // original archives are intentionally not distributed
     };
@@ -1006,6 +1007,15 @@ fn runtime_authored_settings_labels_fit_the_recovered_list() {
                 language.tag
             );
         }
+        let use_width = tight_width(0, &language.inventory.use_item);
+        let soft_key_x = composite_width(&pack, composite_id::SOFT_KEY_BAR) / 4;
+        let soft_key_half = FAITHFUL_LOGICAL_WIDTH as i32 / 2 - soft_key_x;
+        assert!(
+            use_width <= soft_key_half,
+            "{} inventory action {:?} is {use_width}px wide, past the {soft_key_half}px soft-key half",
+            language.tag,
+            language.inventory.use_item
+        );
     }
 }
 

@@ -32,7 +32,8 @@ use crate::sprites::{
 use crate::surface::Surface;
 use crate::text::{
     draw_glyph_run, draw_text, draw_unsigned_integer, draw_wrapped_text, key_slot,
-    measure_glyphs_with_cell_spacing, measure_text_with_cell_spacing, wrap_text,
+    measure_glyphs_with_cell_spacing, measure_text_with_cell_spacing, text_glyphs_signed,
+    wrap_text,
 };
 use crate::{FAITHFUL_LOGICAL_HEIGHT as HEIGHT_U32, FAITHFUL_LOGICAL_WIDTH as WIDTH_U32};
 
@@ -827,23 +828,18 @@ pub fn draw_soft_keys(
     let bar_height = composite_height(pack, composite_id::SOFT_KEY_BAR);
     let in_connection = gameplay.mode == PlayMode::SublevelConnection;
     if left == 1 {
-        let (x, y) = if draw_center {
-            (bar_width / 4, (HEIGHT - bar_height) + 1)
-        } else {
-            draw_composite(surface, pack, composite_id::SOFT_KEY_BAR, 0, 0);
-            (bar_width / 4, (HEIGHT - bar_height) + 2)
-        };
         if center_text != -1 {
-            let font = if in_connection { 1 } else { 0 };
-            draw_text(
+            let glyphs = text_glyphs_signed(&pack.data.text, center_text.max(0) as usize);
+            draw_left_soft_key_label(
                 surface,
-                &pack.data.text,
-                pack.font(font),
-                center_text.max(0) as usize,
-                x,
-                y,
-                0,
+                pack,
+                gameplay,
+                &glyphs,
+                draw_center,
+                !in_connection,
             );
+        } else if !draw_center {
+            draw_composite(surface, pack, composite_id::SOFT_KEY_BAR, 0, 0);
         }
         return;
     }
@@ -874,6 +870,29 @@ pub fn draw_soft_keys(
             );
         }
     }
+}
+
+/// Draws runtime-authored text in the left soft-key slot. `enabled = false`
+/// uses the recovered regular/gray face, matching every other unavailable
+/// soft action.
+pub fn draw_left_soft_key_label(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    gameplay: &GameplayState,
+    glyphs: &[i8],
+    draw_center: bool,
+    enabled: bool,
+) {
+    let bar_width = composite_width(pack, composite_id::SOFT_KEY_BAR);
+    let bar_height = composite_height(pack, composite_id::SOFT_KEY_BAR);
+    let (x, y) = if draw_center {
+        (bar_width / 4, (HEIGHT - bar_height) + 1)
+    } else {
+        draw_composite(surface, pack, composite_id::SOFT_KEY_BAR, 0, 0);
+        (bar_width / 4, (HEIGHT - bar_height) + 2)
+    };
+    let enabled = enabled && gameplay.mode != PlayMode::SublevelConnection;
+    draw_glyph_run(surface, pack.font(usize::from(!enabled)), glyphs, x, y, 0);
 }
 
 /// `drawBottomHud()`.

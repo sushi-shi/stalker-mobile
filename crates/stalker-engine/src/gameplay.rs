@@ -1570,6 +1570,19 @@ impl GameplayState {
         .is_equipped(slot)
     }
 
+    /// The one authoritative equipment-carousel action for this occurrence.
+    pub fn inventory_slot_action(
+        &self,
+        inventory: &[InventoryItem],
+        slot: usize,
+    ) -> crate::items::InventorySlotAction {
+        crate::items::inventory_slot_action(
+            &self.player.equipped_item_instance_ids_by_slot,
+            inventory,
+            slot,
+        )
+    }
+
     /// Keeps the concrete occurrences represented by the equipment slots at
     /// the front of the one canonical carried list, in loadout order: rifle,
     /// pistol, armor, then artifacts. Unequipped occurrences retain their
@@ -1622,6 +1635,9 @@ impl GameplayState {
             let priority = match item.item_type {
                 item_id::MILITARY_FIRST_AID_KIT => 0,
                 item_id::FIELD_FIRST_AID_KIT => 1,
+                item_id::AKS_74U_MAGAZINE => 0,
+                item_id::GROZA_OC_14_MAGAZINE => 1,
+                item_id::ENFIELD_L85S_MAGAZINE => 2,
                 _ => 0,
             };
             (category, priority)
@@ -1656,12 +1672,11 @@ impl GameplayState {
         let Some(raw) = context.inventory.get(slot).map(|item| item.item_type) else {
             return;
         };
-        // A one-slot equipment class cannot equip a second occurrence of the
-        // same raw item. Treating it as a fresh activation used to stack
-        // armor effects; treating every equal ID as equipped in chrome used
-        // to unequip the first copy. The selected duplicate is simply a
-        // no-op. Artifacts are intentionally excluded because four equal
-        // artifact occurrences may occupy the four recovered slots.
+        if self.inventory_slot_action(&context.inventory, slot)
+            == crate::items::InventorySlotAction::Disabled
+        {
+            return;
+        }
         self.activate_item(context, raw, Some(slot), effects);
         self.keep_equipped_items_first(&mut context.inventory);
     }
@@ -5786,6 +5801,34 @@ mod tests {
     }
 
     #[test]
+    fn equipment_carousel_cannot_use_a_magazine_as_an_equip_action() {
+        let (mut state, mut context, _) = fresh();
+        let mut effects = FrameEffects::default();
+        let rifle = context.push_inventory_item(item_id::AK_47);
+        let rifle_slot = context
+            .inventory
+            .iter()
+            .position(|item| item.id == rifle)
+            .expect("rifle occurrence");
+        state.activate_inventory_slot(&mut context, rifle_slot, &mut effects);
+        state.player.weapon_ammo_by_slot[1] = 0;
+        let magazine = context.push_inventory_item(item_id::AKS_74U_MAGAZINE);
+        let magazine_slot = context
+            .inventory
+            .iter()
+            .position(|item| item.id == magazine)
+            .expect("magazine occurrence");
+
+        assert_eq!(
+            state.inventory_slot_action(&context.inventory, magazine_slot),
+            crate::items::InventorySlotAction::Disabled
+        );
+        state.activate_inventory_slot(&mut context, magazine_slot, &mut effects);
+        assert_eq!(state.player.weapon_ammo_by_slot[1], 0);
+        assert!(context.inventory.iter().any(|item| item.id == magazine));
+    }
+
+    #[test]
     fn equipping_moves_that_occurrence_to_the_front_without_losing_identity() {
         let (mut state, mut context, _) = fresh();
         let mut effects = FrameEffects::default();
@@ -5803,6 +5846,8 @@ mod tests {
         let (mut state, mut context, _) = fresh();
         let mut effects = FrameEffects::default();
         context.push_inventory_item(item_id::ENFIELD_L85S_MAGAZINE);
+        context.push_inventory_item(item_id::GROZA_OC_14_MAGAZINE);
+        context.push_inventory_item(item_id::AKS_74U_MAGAZINE);
         context.push_inventory_item(item_id::FIELD_FIRST_AID_KIT);
         context.push_inventory_item(item_id::MILITARY_FIRST_AID_KIT);
         context.push_inventory_item(item_id::HOLLOW);
@@ -5834,6 +5879,8 @@ mod tests {
                 item_id::MILITARY_FIRST_AID_KIT,
                 item_id::FIELD_FIRST_AID_KIT,
                 item_id::ANTI_RADIATION_COMPLEX,
+                item_id::AKS_74U_MAGAZINE,
+                item_id::GROZA_OC_14_MAGAZINE,
                 item_id::ENFIELD_L85S_MAGAZINE,
             ]
         );

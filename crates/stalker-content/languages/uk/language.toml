@@ -27,6 +27,9 @@ load_game = "завантажити гру"
 upload_save = "імпорт збер."
 download_save = "експорт збер."
 
+[inventory]
+use_item = "використати"
+
 [dialogue]
 whistler_key_hint = "-На, тримай ключ. Двері далі ним відчиниш."
 

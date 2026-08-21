@@ -32,9 +32,9 @@ pub use import::{
 };
 pub use languages::{
     authored_languages_dir, manifest_tag, page_member_name, parse_language, shipped_manifest,
-    AuthoredLanguages, CodePages, DialogueLabels, HelpLabels, Language, LanguageError,
-    LanguageFont, LanguageSet, LanguageText, SaveLabels, SettingsLabels, TextOverride, TextSource,
-    LANGUAGES_DIR, LANGUAGE_MANIFEST, LANGUAGE_PACK, PAGES_DIR,
+    AuthoredLanguages, CodePages, DialogueLabels, HelpLabels, InventoryLabels, Language,
+    LanguageError, LanguageFont, LanguageSet, LanguageText, SaveLabels, SettingsLabels,
+    TextOverride, TextSource, LANGUAGES_DIR, LANGUAGE_MANIFEST, LANGUAGE_PACK, PAGES_DIR,
 };
 pub use localization::{
     legacy_slot, n70_legacy_text_map, pseudo_localize, CatalogState, LegacyTextClass,

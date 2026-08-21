@@ -28,6 +28,9 @@ load_game = "wczytaj grę"
 upload_save = "wgraj zapis"
 download_save = "pobierz zapis"
 
+[inventory]
+use_item = "użyj"
+
 [dialogue]
 whistler_key_hint = "-Masz, trzymaj klucz. Otworzysz nim dalsze drzwi."
 

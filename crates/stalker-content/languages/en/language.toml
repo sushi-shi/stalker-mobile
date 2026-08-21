@@ -28,6 +28,9 @@ load_game = "Load Game"
 upload_save = "Upload Save"
 download_save = "Download Save"
 
+[inventory]
+use_item = "use"
+
 [dialogue]
 whistler_key_hint = "-Here, take the key. It'll open a door farther on."
 

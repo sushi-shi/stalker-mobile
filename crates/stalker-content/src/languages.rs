@@ -131,6 +131,8 @@ pub struct Language {
     /// Localized labels for the modern single-slot save rows added to the
     /// in-game pause menu.
     pub saves: SaveLabels,
+    /// Localized action labels added to the recovered inventory chrome.
+    pub inventory: InventoryLabels,
     /// Localized dialogue copy added by the modern port without occupying or
     /// rewriting one of the recovered 395 legacy text slots.
     pub dialogue: DialogueLabels,
@@ -210,6 +212,18 @@ pub struct SaveLabels {
     pub load_game: String,
     pub upload_save: String,
     pub download_save: String,
+}
+
+/// Modern equipment-carousel actions with no recovered text-table slot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InventoryLabels {
+    pub use_item: String,
+}
+
+impl InventoryLabels {
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        [&self.use_item].into_iter().map(String::as_str)
+    }
 }
 
 /// Modern dialogue copy that supplements, but never mutates, recovered slots.
@@ -316,6 +330,7 @@ struct LanguageFile {
     settings: SettingsLabels,
     help: HelpLabels,
     saves: SaveLabels,
+    inventory: InventoryLabels,
     dialogue: DialogueLabels,
     text: LanguageText,
     font: FontFile,
@@ -379,6 +394,16 @@ pub fn parse_language(
         return Err(LanguageError::SaveLabel(tag.to_owned(), label.to_owned()));
     }
     if let Some(label) = file
+        .inventory
+        .iter()
+        .find(|label| label.trim().is_empty() || label.trim() != *label)
+    {
+        return Err(LanguageError::InventoryLabel(
+            tag.to_owned(),
+            label.to_owned(),
+        ));
+    }
+    if let Some(label) = file
         .dialogue
         .iter()
         .find(|label| label.trim().is_empty() || label.trim() != *label)
@@ -404,6 +429,7 @@ pub fn parse_language(
         settings: file.settings,
         help: file.help,
         saves: file.saves,
+        inventory: file.inventory,
         dialogue: file.dialogue,
         code: file.code,
         order: file.order,
@@ -432,6 +458,7 @@ pub fn shipped_manifest(language: &Language) -> String {
         settings: language.settings.clone(),
         help: language.help.clone(),
         saves: language.saves.clone(),
+        inventory: language.inventory.clone(),
         dialogue: language.dialogue.clone(),
         text: LanguageText {
             catalog: None,
@@ -832,6 +859,7 @@ pub enum LanguageError {
     SettingsLabel(String, String),
     HelpLabel(String, String),
     SaveLabel(String, String),
+    InventoryLabel(String, String),
     DialogueLabel(String, String),
     TextOverride(String, usize, String),
     Code(String, String),
@@ -877,6 +905,10 @@ impl fmt::Display for LanguageError {
             Self::SaveLabel(tag, label) => write!(
                 formatter,
                 "{tag}: the save-row label {label:?} must be nonempty with no edge whitespace"
+            ),
+            Self::InventoryLabel(tag, label) => write!(
+                formatter,
+                "{tag}: the inventory-action label {label:?} must be nonempty with no edge whitespace"
             ),
             Self::DialogueLabel(tag, label) => write!(
                 formatter,
@@ -939,6 +971,9 @@ load_game = "load game xx"
 upload_save = "upload save xx"
 download_save = "download save xx"
 
+[inventory]
+use_item = "use xx"
+
 [dialogue]
 whistler_key_hint = "thanks xx"
 
@@ -978,6 +1013,9 @@ save_game = "save game yy"
 load_game = "load game yy"
 upload_save = "upload save yy"
 download_save = "download save yy"
+
+[inventory]
+use_item = "use yy"
 
 [dialogue]
 whistler_key_hint = "thanks yy"
