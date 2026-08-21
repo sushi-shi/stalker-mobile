@@ -72,15 +72,16 @@ pub const SONY_CHARACTER_MEMBERS: [&str; 11] = [
 ];
 
 /// Browser-ready renders of the two recovered menu themes. The source MIDI
-/// remains in the play tree as the authority; these derived files only move
-/// the shared synthesizer's expensive work from the browser UI thread to the
-/// site build.
+/// remains authoritative in the preserved archives; it does not need to be
+/// duplicated in the deployable play tree once these derivatives exist.
 pub use stalker_audio::browser::{
     is_preprocessed_audio_member, EASTER_EGG_AUDIO_MEMBER, MENU_AUDIO_MEMBERS,
 };
 
-const MENU_AUDIO_BITRATE: &str = "16k";
-const EASTER_EGG_AUDIO_BITRATE: &str = "10k";
+const MENU_AUDIO_BITRATE: &str = "12k";
+// The hidden track is a full-band guitar recording, not the sparse synthesized
+// menu score. Ten-kilobit Opus audibly smeared its attacks and high end.
+const EASTER_EGG_AUDIO_BITRATE: &str = "20k";
 
 /// Every member class the engine reads to run the game.
 ///
@@ -101,8 +102,6 @@ const RUNTIME_MEMBERS: &[MemberRule] = &[
     MemberRule::Suffix(".mbac"),
     MemberRule::Suffix(".mtra"),
     MemberRule::Suffix(".amr"),
-    MemberRule::Suffix(".mid"),
-    MemberRule::Suffix(".mmf"),
 ];
 
 enum MemberRule {
@@ -180,8 +179,6 @@ pub fn is_boot_member(name: &str) -> bool {
         "d" | "g2d" | "fr_game.png" | "lock.png" | "dmgL.png" | "wm.png" | "antirad.png"
     ) || is_preprocessed_audio_member(name)
         || name.ends_with(".amr")
-        || name.ends_with(".mid")
-        || name.ends_with(".mmf")
         || name
             .strip_prefix('i')
             .and_then(|name| name.strip_suffix(".png"))
@@ -367,6 +364,8 @@ fn encode_pcm_audio(
             "libopus",
             "-b:a",
             bitrate,
+            "-vbr",
+            "constrained",
             "-fflags",
             "+bitexact",
             "-serial_offset",
@@ -452,7 +451,7 @@ fn add_menu_audio(
         encode_pcm_audio(
             clip,
             sample_rate,
-            "menu-easter-egg-v1".to_owned(),
+            "menu-easter-egg-v2-20k".to_owned(),
             "menu easter-egg WAV",
             EASTER_EGG_AUDIO_BITRATE,
         )?,
@@ -743,8 +742,6 @@ mod tests {
             "Fire1_00.mbac",
             "a1.mtra",
             "1.amr",
-            "0.mid",
-            "sound.mmf",
         ] {
             assert!(is_runtime_member(name), "{name} must ship");
         }
@@ -755,6 +752,8 @@ mod tests {
             "readme.txt",
             "levels.json",
             "placements.bin",
+            "0.mid",
+            "sound.mmf",
         ] {
             assert!(!is_runtime_member(name), "{name} must not ship");
         }
@@ -778,9 +777,7 @@ mod tests {
             "languages/en/d",
             "languages/en/language.toml",
             "pages/english/page",
-            "0.mid",
             "1.amr",
-            "sound.mmf",
             "ported/audio/menu-n70.ogg",
             "ported/audio/menu-sony-ericsson.ogg",
             "ported/audio/menu-easter-egg.ogg",

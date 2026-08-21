@@ -339,6 +339,10 @@ fn the_tree_carries_both_preprocessed_menu_variants() {
         .expect("the preprocessed hidden excerpt ships");
     assert!(excerpt.boot);
     assert!(built.members[&excerpt.path].starts_with(b"OggS"));
+    assert!(
+        excerpt.bytes > 75_000,
+        "the full-band hidden recording must not regress to the damaged low-rate derivative"
+    );
 }
 
 /// A recovered language rides along as its build's `d` pack, with only its

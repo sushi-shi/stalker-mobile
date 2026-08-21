@@ -279,6 +279,11 @@ Last updated: 2026-08-20
   surviving menu compositions and the hidden excerpt once at build time and
   ships compact Ogg derivatives; a game session randomly chooses the N70 or
   Sony Ericsson/Samsung composition and WebAudio decodes it asynchronously.
+  The sparse menu renders use constrained 12-kbit Opus; the full-band hidden
+  guitar recording uses constrained 20 kbit/s after the original 10-kbit
+  derivative audibly damaged its attacks and high end. The source MIDI stays
+  authoritative in the preserved archives but no longer duplicates its
+  browser-ready render in the deployable play tree.
   This removes the former 1,307,251-sample MIDI synthesis and 727,650-sample
   excerpt decode from the UI thread. AMR effects remain lazy.
   A browser regression holds `l0` unavailable, navigates the Rust menu into
@@ -448,7 +453,8 @@ Last updated: 2026-08-20
   one-shot `death_music` channel starts only
   while this exact scene is resident, ends at its decoded sample boundary,
   and routes through the ordinary timed death/game-over flow. The one-shot
-  hidden-code request is consumed as soon as the camp becomes resident, so
+  hidden-code request is consumed once an active campaign enters the resident
+  camp, not when a previous l1 session merely preloads it behind Main Menu, so
   leaving through Main Menu, death, or any later session exit cannot stage it
   again; only typing `letov` requests another autumn camp, never a menu-music
   loop count. Scene identity,

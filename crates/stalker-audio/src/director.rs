@@ -370,22 +370,23 @@ impl AudioDirector {
         ops: &mut Vec<SinkOp>,
     ) -> Option<AudioDirectorEvent> {
         self.observe_screen(screen, ops);
+        let campaign_visible = matches!(
+            screen,
+            ScreenKind::Narrative | ScreenKind::Playing | ScreenKind::List
+        );
         // The code is a one-shot request to stage the next l1 resident scene,
-        // not campaign state. As soon as that autumn camp is actually on
-        // screen, consume it. The resident scene identity continues to drive
-        // its labels, terminal controls, and death music without allowing any
-        // Main Menu/Exit path to leak the request into another campaign.
-        if autumn_camp_visible && self.letov_easter_egg {
+        // not campaign state. A browser may assemble that scene behind the
+        // main menu while its previous campaign is still parked in l1; that
+        // is preparation, not entry. Consume the request only once an active
+        // campaign actually presents the autumn camp. The resident identity
+        // then continues to drive labels, terminal controls, and death music.
+        if campaign_visible && autumn_camp_visible && self.letov_easter_egg {
             self.letov_easter_egg = false;
             self.menu_code_position = 0;
         }
         if screen == ScreenKind::MainMenu && matches!(self.death_music, DeathMusicState::Finished) {
             self.death_music = DeathMusicState::Inactive;
         }
-        let campaign_visible = matches!(
-            screen,
-            ScreenKind::Narrative | ScreenKind::Playing | ScreenKind::List
-        );
         let should_play = self.sound_enabled && campaign_visible && autumn_camp_visible;
         match (self.death_music, should_play) {
             (DeathMusicState::Inactive, true) => {
@@ -819,6 +820,42 @@ mod tests {
                 .any(|op| matches!(op, SinkOp::StartDeathMusic { .. })),
             "an ordinary later camp must remain ordinary"
         );
+    }
+
+    #[test]
+    fn a_camp_prepared_behind_the_main_menu_does_not_consume_the_request() {
+        let mut director = AudioDirector::default();
+        let mut ops = Vec::new();
+        director.observe_context(ScreenKind::MainMenu, false, 0, &mut ops);
+        ops.clear();
+        assert!(director.menu_text_input("letov", &mut ops));
+        ops.clear();
+
+        director.observe_context(ScreenKind::MainMenu, true, 100, &mut ops);
+        assert!(
+            director.letov_easter_egg_active(),
+            "preloading a previous campaign's l1 scene behind the menu is not entry"
+        );
+        assert!(
+            ops.is_empty(),
+            "hidden camp music cannot start behind the menu"
+        );
+
+        director.observe_context(ScreenKind::Playing, false, 200, &mut ops);
+        assert!(
+            director.letov_easter_egg_active(),
+            "starting a new campaign keeps the request for its future l1 arrival"
+        );
+        ops.clear();
+        director.observe_context(ScreenKind::Playing, true, 300, &mut ops);
+        assert!(
+            !director.letov_easter_egg_active(),
+            "the request is consumed when the new campaign enters l1s4"
+        );
+        assert!(matches!(
+            ops.as_slice(),
+            [SinkOp::StartDeathMusic { .. }] | [SinkOp::StopActive, SinkOp::StartDeathMusic { .. }]
+        ));
     }
 
     #[test]

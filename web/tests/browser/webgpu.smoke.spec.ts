@@ -1329,7 +1329,20 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   savePng(testInfo.outputPath("play-main-menu.png"), menuFrame.png);
   expect(menuFrame.distinctColors).toBeGreaterThanOrEqual(8);
   expect(menuFrame.foregroundPixels).toBeGreaterThan(2_000);
+  // Reproduce the real re-entry route: start an ordinary campaign, leave it
+  // through the pause menu, type the code only after returning to Main Menu,
+  // then begin again. The request must survive that reset until l1s4 is
+  // actually entered.
+  await enterPlaying(page);
+  await pressKey(page, "Escape");
+  await expect.poll(() => chromeScreen(page)).toBe("list");
+  await pressKey(page, "ArrowUp");
+  await pressKey(page, "Enter");
+  await expect.poll(() => chromeScreen(page)).toBe("main_menu");
   await page.keyboard.type("letov");
+  await expect.poll(() => page.evaluate(() => JSON.parse(
+    (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.audio_stats_json(),
+  ).director.letov_easter_egg)).toBe(true);
   await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-resident-scene", "");
   await enterPlaying(page);
 
@@ -1413,7 +1426,6 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
     return mismatched;
   });
   expect(inventoryMismatch, "the equipment screen composites byte-identically").toBe(0);
-
   // The recovered fire toggle equips whatever the early arrow selected. It
   // reaches the jacket only if that arrow was honored: a dropped one leaves
   // the cursor on the pistol, which `deactivateInventoryItem` refuses to
