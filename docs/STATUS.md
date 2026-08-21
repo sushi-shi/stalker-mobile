@@ -131,6 +131,15 @@ Last updated: 2026-08-21
   and visible item name; returning to the composed parent remains a real viewer
   transition because it uses a different scene contract.
 
+- Joined the standalone Mascot enemy weapons to those synthetic M3G weapon
+  exhibits by recovered gameplay slot (2026-08-21). AK, Groza, and L85 each
+  expose one `model + textures` comparison with the three distinct M3G
+  material tiers followed by the 196-pixel and 256-pixel Mascot mesh/atlas
+  tiers. The comparison works in both directions and preserves the exact M3G
+  node in its URL. The redundant `weapon node` control is gone: the existing
+  first-class Previous/Next sequence remains the sole weapon-type navigator
+  and still swaps sibling M3G nodes inside one resident viewer.
+
 - Stabilized the combined level BUILD selector order (2026-08-20). Catalog
   payload order can differ depending on which byte-distinct map page was
   opened, so it no longer determines presentation order. Every level now
@@ -383,7 +392,10 @@ Last updated: 2026-08-21
   changing gameplay timing; the switch transition is intentionally omitted.
   The original `pers.m3g` card keeps its filename, while a separate `m3g nodes`
   shelf exposes weapon nodes 22–24 as weapon-only pages with no character
-  mesh or animation. Each node derives bounds from the exact frozen frame-zero
+  mesh or animation. Those pages and the corresponding standalone Mascot
+  weapons share a gameplay-slot-based model comparison instead of presenting
+  their source filenames as unrelated objects. Each node derives bounds from
+  the exact frozen frame-zero
   pose and has a revisioned camera-state identity, so orbiting pivots on the
   selected weapon instead of its bind pose, animation sweep, or the full
   character rig. Standalone MBAC weapons and these node exhibits open in a

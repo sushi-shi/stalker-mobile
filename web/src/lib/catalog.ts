@@ -202,6 +202,17 @@ export function museumM3gNodes(resource: ResourceRecord): MuseumSyntheticNode[] 
   return [{ userId: "effect", label, eyebrow }];
 }
 
+/** Gameplay-equivalent M3G user ID for a standalone Mascot enemy weapon. */
+export function museumMascotWeaponNode(resource: ResourceRecord): number | null {
+  if (resource.kind !== "model/mascot-mbac") return null;
+  switch (displayName(resource).toLocaleLowerCase("en")) {
+    case "weap_ak74.mbac": return 22;
+    case "weap_groza.mbac": return 23;
+    case "weap_l85.mbac": return 24;
+    default: return null;
+  }
+}
+
 /** Image panels stored as individually addressable nodes in one recovered G2D pack. */
 export function museumG2dNodes(resource: ResourceRecord): MuseumSyntheticNode[] {
   if (resource.kind !== "custom/g2d") return [];

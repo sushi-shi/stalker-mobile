@@ -2,12 +2,16 @@
 import { ENGINE_BUILD_STAMP } from "../../lib/buildStamp";
 import Layout from "../../layouts/Layout.astro";
 import TextureViewer from "../../components/TextureViewer.astro";
-import { assetUrl, displayName, isExhibit, loadCatalog, museumG2dNodes, museumM3gNodes, resourceArchives, resourceVersionKey } from "../../lib/catalog";
+import { assetUrl, displayName, isExhibit, loadCatalog, museumG2dNodes, museumM3gNodes, museumMascotWeaponNode, resourceArchives, resourceVersionKey } from "../../lib/catalog";
 import type { ResourceRecord } from "../../lib/types";
 
 export function getStaticPaths() {
   const catalog = loadCatalog();
   const exhibits = catalog.resources.filter(isExhibit);
+  const mascotWeaponResources = exhibits.filter((exhibit) => museumMascotWeaponNode(exhibit) !== null);
+  const m3gWeaponContainer = exhibits.find((exhibit) =>
+    exhibit.kind === "model/m3g"
+    && museumM3gNodes(exhibit).some((node) => typeof node.userId === "number")) ?? null;
   const versionsByFamily = new Map<string, ResourceRecord[]>();
   for (const exhibit of exhibits) {
     const family = resourceVersionKey(exhibit);
@@ -45,6 +49,12 @@ export function getStaticPaths() {
         })
         : [],
       resourceVersions: versionsByFamily.get(resourceVersionKey(resource)) ?? [resource],
+      weaponMeshResources: resource.sha256 === m3gWeaponContainer?.sha256 || museumMascotWeaponNode(resource) !== null
+        ? mascotWeaponResources
+        : [],
+      m3gWeaponContainer: resource.sha256 === m3gWeaponContainer?.sha256 || museumMascotWeaponNode(resource) !== null
+        ? m3gWeaponContainer
+        : null,
       buildNavigation: catalog.builds.flatMap((build) => {
         const buildExhibits = exhibitsByBuild.get(build.archive) ?? [];
         if (!buildExhibits.length) return [];
@@ -72,8 +82,8 @@ export function getStaticPaths() {
 }
 interface BuildNavigation { archive: string; target: string; previous: string; next: string }
 interface LevelNavigation { name: string; sha: string; cameraIdentity: string; byArchive: Record<string, string> }
-interface Props { resource: ResourceRecord; resourceVersions: ResourceRecord[]; buildNavigation: BuildNavigation[]; levelNavigation: LevelNavigation[]; previous: ResourceRecord; next: ResourceRecord }
-const { resource, resourceVersions, buildNavigation, levelNavigation, previous, next } = Astro.props as Props;
+interface Props { resource: ResourceRecord; resourceVersions: ResourceRecord[]; weaponMeshResources: ResourceRecord[]; m3gWeaponContainer: ResourceRecord | null; buildNavigation: BuildNavigation[]; levelNavigation: LevelNavigation[]; previous: ResourceRecord; next: ResourceRecord }
+const { resource, resourceVersions, weaponMeshResources, m3gWeaponContainer, buildNavigation, levelNavigation, previous, next } = Astro.props as Props;
 const base = import.meta.env.BASE_URL;
 const name = displayName(resource);
 const buildOrder = new Map(buildNavigation.map((entry, index) => [entry.archive, index]));
@@ -100,8 +110,8 @@ const versionFamily = resourceVersionKey(resource);
 const cameraVersionFamily = resource.model_version_family
   ? `${versionFamily}:canonical-model-coordinates-v1`
   : versionFamily;
-const standaloneMascotWeapon = resource.kind === "model/mascot-mbac"
-  && name.toLowerCase().startsWith("weap_");
+const standaloneMascotWeaponNode = museumMascotWeaponNode(resource);
+const standaloneMascotWeapon = standaloneMascotWeaponNode !== null;
 const textureSetLabel = (set: ResourceRecord["texture_sets"][number]) => {
   const dimensions = set.textures
     .filter((texture) => texture.width && texture.height)
@@ -129,7 +139,7 @@ const isMascotModelVariant = (variant: ResourceRecord) =>
 // describe different builds, and made a cross-format comparison take two
 // operations. Each option below is one valid recovered pair. A same-payload
 // choice remains a resident material swap; only a different payload navigates.
-const modelVariantOptions = resourceVersions.flatMap((variant) => {
+const ordinaryModelVariantOptions = resourceVersions.flatMap((variant) => {
   const archives = resourceArchives(variant);
   const builds = `${archives[0] ?? "unknown build"}${archives.length > 1 ? ` +${archives.length - 1}` : ""}`;
   const modelLabel = modelRuntimeLabel(variant)
@@ -145,6 +155,8 @@ const modelVariantOptions = resourceVersions.flatMap((variant) => {
       href: `${base}museum/${variant.sha256}/${query}`,
       archives: set?.archives ?? archives,
       mascot: isMascotModelVariant(variant),
+      weaponNode: null as number | null,
+      m3gWeapon: false,
     };
   });
 })
@@ -152,6 +164,46 @@ const modelVariantOptions = resourceVersions.flatMap((variant) => {
   // Sony Ericsson Mascot presentations last, using the canonical build order
   // inside each family and keeping every texture set beside its model payload.
   .sort(compareBuildPresentation);
+const weaponComparisonNodes = resource.character_skin_sets.length > 0
+  ? [22, 23, 24]
+  : standaloneMascotWeaponNode !== null
+    ? [standaloneMascotWeaponNode]
+    : [];
+const weaponModelVariantOptions = m3gWeaponContainer
+  ? weaponComparisonNodes.flatMap((weaponNode) => [m3gWeaponContainer, ...weaponMeshResources
+    .filter((variant) => museumMascotWeaponNode(variant) === weaponNode)]
+    .flatMap((variant) => {
+      const archives = resourceArchives(variant);
+      const sets = variant.texture_sets.length > 0 ? variant.texture_sets : [null];
+      const m3gWeapon = variant.sha256 === m3gWeaponContainer.sha256;
+      const modelLabel = m3gWeapon ? "M3G · Nokia/Samsung" : "Mascot MBAC · Sony Ericsson";
+      return sets.map((set) => {
+        const parameters = new URLSearchParams();
+        if (m3gWeapon) parameters.set("node", String(weaponNode));
+        if (set) parameters.set("textures", set.id);
+        const materialLabel = set ? textureSetLabel(set) : archives[0] ?? "unknown build";
+        return {
+          sha256: variant.sha256,
+          textureSet: set?.id ?? null,
+          label: `${modelLabel} · ${materialLabel}`,
+          href: `${base}museum/${variant.sha256}/${parameters.size ? `?${parameters}` : ""}`,
+          archives: set?.archives ?? archives,
+          mascot: !m3gWeapon,
+          weaponNode,
+          m3gWeapon,
+        };
+      });
+    }))
+    .sort((left, right) => left.weaponNode - right.weaponNode || compareBuildPresentation(left, right))
+  : [];
+// The character parent keeps its ordinary M3G texture choices. Its synthetic
+// weapon children use the matching M3G/Mascot mesh family instead; standalone
+// Mascot weapons expose that same comparison in the other direction.
+const modelVariantOptions = resource.character_skin_sets.length > 0
+  ? [...ordinaryModelVariantOptions, ...weaponModelVariantOptions]
+  : standaloneMascotWeapon
+    ? weaponModelVariantOptions
+    : ordinaryModelVariantOptions;
 // Original PNG resources are already browser-ready and deliberately have no
 // redundant derived preview. Their own blob is the exhibit image.
 const preview = assetUrl(
@@ -419,6 +471,7 @@ if (!hasRenderableExhibit) {
           data-format={resource.kind === "model/m3g" ? "m3g" : sceneAsset ? "scene" : "z1"}
           data-inspection-default="true"
           data-static-weapon={standaloneMascotWeapon ? "true" : undefined}
+          data-weapon-comparison-node={standaloneMascotWeaponNode ?? undefined}
           data-texture-sets={JSON.stringify(textureSets)}
           data-character-skins={characterExhibit ? JSON.stringify(characterSkinSets) : undefined}
           data-character-weapon-nodes={characterExhibit ? JSON.stringify(characterWeaponNodes.map((node) => node.user_id)) : undefined}
@@ -440,20 +493,22 @@ if (!hasRenderableExhibit) {
                       value={variant.href}
                       data-resource={variant.sha256}
                       data-material-set={variant.textureSet ?? undefined}
+                      data-weapon-node={variant.weaponNode ?? undefined}
+                      data-m3g-weapon={variant.m3gWeapon ? "true" : undefined}
                       selected={variant.sha256 === resource.sha256 && variant.textureSet === (resource.texture_sets[0]?.id ?? null)}
                     >{variant.label}</option>
                   ))}
                 </select>
               </label>
             )}
-            {selectableNodes.length > 1 && (
-              <label class="texture-set-control" data-node-control hidden={characterExhibit}>
-                {characterExhibit ? "weapon node" : "node"}
+            {!characterExhibit && selectableNodes.length > 1 && (
+              <label class="texture-set-control" data-node-control>
+                node
                 <select data-model-node aria-label="M3G palette node">
                   {selectableNodes.map((node) => (
                     <option value={String(node.user_id)} selected={node.user_id === defaultNode}>{nodeLabel(node)}</option>
                   ))}
-                  {!characterExhibit && <option value="all">all {selectableNodes.length} · never drawn together</option>}
+                  <option value="all">all {selectableNodes.length} · never drawn together</option>
                 </select>
               </label>
             )}
@@ -1684,19 +1739,39 @@ if (!hasRenderableExhibit) {
         const requestedNode = parameters.get("node");
         const characterWeaponNodeIds = new Set(JSON.parse(viewerHost.dataset.characterWeaponNodes || "[]").map(Number));
         const characterWeaponOnly = requestedNode !== null && characterWeaponNodeIds.has(Number(requestedNode));
+        const standaloneWeaponNode = Number(viewerHost.dataset.weaponComparisonNode);
+        const activeWeaponComparisonNode = () => Number.isFinite(standaloneWeaponNode)
+          ? standaloneWeaponNode
+          : characterWeaponOnly
+            ? Number(new URL(window.location.href).searchParams.get("node"))
+            : null;
         if (characterWeaponOnly) viewerHost.querySelector(".viewer-fallback")?.remove();
         viewerHost.querySelectorAll("[data-character-control]").forEach((control) => {
           control.hidden = characterWeaponOnly;
         });
-        const nodeControl = viewerHost.querySelector("[data-node-control]");
-        if (nodeControl && characterWeaponNodeIds.size > 0) nodeControl.hidden = !characterWeaponOnly;
         const selectedSet = textureSets.find((set) => set.archives.includes(requestedBuild))
           || textureSets.find((set) => set.id === requestedSet)
           || textureSets[0];
         const variantSelector = viewerHost.querySelector("[data-model-variant]");
+        const applyModelVariantScope = () => {
+          if (!variantSelector) return;
+          const weaponNode = activeWeaponComparisonNode();
+          [...variantSelector.options].forEach((option) => {
+            const optionNode = option.dataset.weaponNode ? Number(option.dataset.weaponNode) : null;
+            option.hidden = weaponNode === null ? optionNode !== null : optionNode !== weaponNode;
+            option.disabled = option.hidden;
+          });
+          const selectedOption = [...variantSelector.options].find((option) =>
+            !option.hidden
+            && option.dataset.resource === viewerHost.dataset.resource
+            && option.dataset.materialSet === selectedSet?.id);
+          if (selectedOption) variantSelector.value = selectedOption.value;
+        };
+        applyModelVariantScope();
         if (variantSelector && selectedSet) {
           const selectedOption = [...variantSelector.options].find((option) =>
-            option.dataset.resource === viewerHost.dataset.resource
+            !option.hidden
+            && option.dataset.resource === viewerHost.dataset.resource
             && option.dataset.materialSet === selectedSet.id);
           if (selectedOption) variantSelector.value = selectedOption.value;
         }
@@ -1789,8 +1864,10 @@ if (!hasRenderableExhibit) {
               : module.start_z1_viewer)(canvas, modelBytes, textureImages);
         window.__stalkerActiveMuseumViewer = viewer;
         if (characterWeaponOnly) {
+          viewer.set_node_selection([Number(requestedNode)]);
           viewer.set_animation_playing(false);
           viewer.set_animation_time_ms(0);
+          viewer.frame_weapon_profile();
         } else if (viewerHost.dataset.staticWeapon === "true") {
           viewer.frame_weapon_profile();
         }
@@ -1859,19 +1936,29 @@ if (!hasRenderableExhibit) {
             return true;
           };
         }
-        // An M3G container is a palette: the runtime duplicates one
-        // `World.find` node per placed record and discards the rest. The
-        // exhibit opens on a single entry for that reason, and the choice
-        // rides in the URL so build and texture navigation preserves it.
+        // Synthetic character weapons are separate museum exhibits, so their
+        // Previous/Next sequence owns the selected node. A second "weapon
+        // node" control merely duplicated that navigation; keep the resident
+        // M3G viewer synchronized directly from the URL instead.
         const nodeSelector = viewerHost.querySelector("[data-model-node]");
-        if (nodeSelector && (!characterSet || characterWeaponOnly)) {
+        if (characterWeaponOnly) {
+          const applyRequestedWeaponNode = () => {
+            const node = Number(new URL(window.location.href).searchParams.get("node"));
+            if (!characterWeaponNodeIds.has(node)) return;
+            viewer.set_node_selection([node]);
+            viewer.frame_weapon_profile();
+            applyModelVariantScope();
+          };
+          applyRequestedWeaponNode();
+          document.addEventListener("stalker-museum-node-navigation", applyRequestedWeaponNode, globalListener);
+          window.addEventListener("popstate", applyRequestedWeaponNode, globalListener);
+        // Other M3G containers are palettes: the runtime duplicates one
+        // `World.find` node per placed record and discards the rest.
+        } else if (nodeSelector && !characterSet) {
           const applyNode = (frame, updateHistory) => {
             const value = nodeSelector.value;
             viewer.set_node_selection(value === "all" ? [] : [Number(value)]);
-            if (frame) {
-              if (characterWeaponOnly) viewer.frame_weapon_profile();
-              else viewer.reset_camera();
-            }
+            if (frame) viewer.reset_camera();
             if (updateHistory) {
               const url = new URL(window.location.href);
               url.searchParams.set("node", value);
@@ -1962,6 +2049,7 @@ if (!hasRenderableExhibit) {
           const option = event.currentTarget.selectedOptions[0];
           const targetResource = option?.dataset.resource;
           const targetTextureSet = option?.dataset.materialSet;
+          const targetWeaponNode = option?.dataset.weaponNode;
           if (targetResource === viewerHost.dataset.resource && targetTextureSet) {
             applyTextureSet(targetTextureSet);
             return;
@@ -1970,6 +2058,11 @@ if (!hasRenderableExhibit) {
             parameters.delete("build");
             if (targetTextureSet) parameters.set("textures", targetTextureSet);
             else parameters.delete("textures");
+            if (targetWeaponNode && option?.dataset.m3gWeapon === "true") {
+              parameters.set("node", targetWeaponNode);
+            } else if (targetWeaponNode) {
+              parameters.delete("node");
+            }
           });
         });
         viewerHost.querySelectorAll("[data-camera]").forEach((button) => {

@@ -146,6 +146,9 @@ test("M3G l4s9 keeps barrels, cover, and bandits in per-pixel depth", async ({
 });
 const armedMascotLevel = "2ef57b40bfa289caec008cab55825721b4329ef8a6bcab06400191c956f19da3";
 const mascotAk = "2b38edf03ab9838b0c7b812275074f9cd6ee6aba51d365f290bcd7a8a3e2324c";
+const mascotAkK750 = "49f5d8290f44dbc1db8b8808522c3afdc77b3bd063014c4f227b17c243f82110";
+const mascotGroza = "7fcd0b02ffa6d9decc69b4b40516c215e87b3a63a31e924e8bf8a31f77ba1831";
+const mascotGrozaK750 = "758c608a7a2eb41e818f812fe3b53fa6552fc980eff03bdf98097aee64b49ef8";
 const m3gFire = "b3c93cbef9893bbb00b9f4279f0b854ff75c4f0f6db8e3441517d070a8853cd9";
 const m3gGlare = "bd45fa7a0afe8126dc4a15fc062588c97397a29a0d4c8b0e138537e5343f4d99";
 const m3gRedGlare = "f06302cdca0232f8e7a9ab5d6b5c23f5cb1281d480eacda8ebecae2bbfe24896";
@@ -288,7 +291,7 @@ const characterModel = "642315ad490375c0db7cce99069e75b66cc2b016185296eed14f15ca
 const selectCharacterMaterialSet = async (page: Page, materialSet: string) => {
   const selector = page.locator("[data-model-variant]");
   const option = selector.locator(
-    `option[data-resource="${characterModel}"][data-material-set="${materialSet}"]`,
+    `option:not([hidden])[data-resource="${characterModel}"][data-material-set="${materialSet}"]`,
   );
   const value = await option.getAttribute("value");
   if (!value) throw new Error(`character exhibit has no ${materialSet} model/material option`);
@@ -335,10 +338,26 @@ test("WebGPU opens pers.m3g weapon nodes without a character", async ({ page, br
   });
   const host = await settleCharacter(page);
   await expect(host.locator("[data-character-control]:visible")).toHaveCount(0);
-  await expect(host.locator("[data-node-control]")).toBeVisible();
+  await expect(host.locator("[data-node-control], [data-model-node]")).toHaveCount(0);
   await expect(host.locator("[data-animation-controls]")).toBeHidden();
   await expect(page.locator("[data-m3g-animation]:visible")).toHaveCount(0);
-  await expect(host.locator("[data-model-node]")).toHaveValue("22");
+  const meshVariants = host.locator("[data-model-variant]");
+  const visibleMeshVariants = meshVariants.locator("option:not([hidden])");
+  await expect(visibleMeshVariants).toHaveCount(5);
+  expect(await visibleMeshVariants.evaluateAll((options) => options.map((option) => [
+    option.getAttribute("data-resource"),
+    option.getAttribute("data-material-set"),
+  ]))).toEqual([
+    [characterModel, "set-0"],
+    [characterModel, "set-1"],
+    [characterModel, "set-2"],
+    [mascotAk, "set-0"],
+    [mascotAkK750, "set-0"],
+  ]);
+  expect((await visibleMeshVariants.allTextContents()).slice(0, 3).every((label) =>
+    label.startsWith("M3G · Nokia/Samsung"))).toBe(true);
+  expect((await visibleMeshVariants.allTextContents()).slice(3).every((label) =>
+    label.startsWith("Mascot MBAC · Sony Ericsson"))).toBe(true);
   await expect(page.locator("[data-viewer-item-name]")).toHaveText("AK-47");
   await expect(page).toHaveTitle("AK-47 · Museum");
   await expect(page.locator("[data-museum-previous]")).toHaveAttribute(
@@ -384,7 +403,6 @@ test("WebGPU opens pers.m3g weapon nodes without a character", async ({ page, br
   expect(viewerToken).toBe(true);
   await page.locator("[data-museum-next]").click();
   await expect.poll(() => new URL(page.url()).searchParams.get("node")).toBe("23");
-  await expect(host.locator("[data-model-node]")).toHaveValue("23");
   await expect(page.locator("[data-viewer-item-name]")).toHaveText("OC-14 Groza");
   expect(await page.evaluate(() => {
     const values = window as unknown as Record<string, unknown>;
@@ -393,6 +411,37 @@ test("WebGPU opens pers.m3g weapon nodes without a character", async ({ page, br
   expect(await page.evaluate(() => [
     ...(window as unknown as Record<string, any>).__stalkerMuseumViewer.node_selection(),
   ])).toEqual([23]);
+  await expect(visibleMeshVariants).toHaveCount(5);
+  expect(await visibleMeshVariants.evaluateAll((options) => options.map((option) =>
+    option.getAttribute("data-resource")))).toEqual([
+    characterModel,
+    characterModel,
+    characterModel,
+    mascotGroza,
+    mascotGrozaK750,
+  ]);
+
+  // The comparison is bidirectional: choosing the high-resolution Mascot
+  // mesh opens its static weapon exhibit, whose same control can return to
+  // the exact M3G Groza node and texture tier.
+  const mascotValue = await meshVariants.locator(
+    `option:not([hidden])[data-resource="${mascotGrozaK750}"]`,
+  ).getAttribute("value");
+  expect(mascotValue).not.toBeNull();
+  await meshVariants.selectOption(mascotValue!);
+  await page.waitForURL(new RegExp(`/museum/${mascotGrozaK750}/`));
+  const mascotHost = await settleCharacter(page);
+  await expect(mascotHost.locator("[data-node-control], [data-model-node]")).toHaveCount(0);
+  const mascotVariants = mascotHost.locator("[data-model-variant] option:not([hidden])");
+  await expect(mascotVariants).toHaveCount(5);
+  const m3gValue = await mascotHost.locator("[data-model-variant]").locator(
+    `option:not([hidden])[data-resource="${characterModel}"][data-material-set="set-2"]`,
+  ).getAttribute("value");
+  expect(m3gValue).not.toBeNull();
+  await mascotHost.locator("[data-model-variant]").selectOption(m3gValue!);
+  await page.waitForURL(new RegExp(`/museum/${characterModel}/`));
+  await expect.poll(() => new URL(page.url()).searchParams.get("node")).toBe("23");
+  await settleCharacter(page);
 });
 
 const characterArchetype = (page: Page) =>
