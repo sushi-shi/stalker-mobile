@@ -218,7 +218,8 @@ fn chrome_input_for(code: KeyCode) -> Option<ChromeInput> {
         KeyCode::ArrowLeft | KeyCode::KeyA | KeyCode::Digit4 => ChromeInput::Left,
         KeyCode::ArrowRight | KeyCode::KeyD | KeyCode::Digit6 => ChromeInput::Right,
         KeyCode::ArrowUp | KeyCode::KeyW | KeyCode::Digit2 => ChromeInput::Up,
-        KeyCode::ArrowDown | KeyCode::KeyS | KeyCode::Digit8 => ChromeInput::Down,
+        KeyCode::ArrowDown | KeyCode::Digit8 => ChromeInput::Down,
+        KeyCode::KeyS => ChromeInput::Sort,
         KeyCode::Enter | KeyCode::Space | KeyCode::NumpadEnter | KeyCode::Digit5 => {
             ChromeInput::Fire
         }
@@ -242,7 +243,11 @@ fn aim_key_for(code: KeyCode) -> Option<AimKey> {
 fn is_direction(input: ChromeInput) -> bool {
     matches!(
         input,
-        ChromeInput::Left | ChromeInput::Right | ChromeInput::Up | ChromeInput::Down
+        ChromeInput::Left
+            | ChromeInput::Right
+            | ChromeInput::Up
+            | ChromeInput::Down
+            | ChromeInput::Sort
     )
 }
 
@@ -999,5 +1004,20 @@ impl ApplicationHandler for PlayApp {
         }
         self.gpu = None;
         self.window = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn physical_s_is_inventory_sort_and_remains_a_free_play_direction() {
+        let input = chrome_input_for(KeyCode::KeyS).expect("S has a chrome binding");
+        assert_eq!(input, ChromeInput::Sort);
+        assert!(
+            is_direction(input),
+            "free play still routes S to backward aim"
+        );
     }
 }

@@ -485,7 +485,7 @@ mod tests {
                 radiation_defense_percent: 0,
                 maximum_carry_weight_tenths: 350,
                 attribute_upgrade_counts: [0; 3],
-                equipped_item_ids_by_slot: [-1; 7],
+                equipped_item_instance_ids_by_slot: [None; 7],
                 anti_radiation_active: false,
                 anti_radiation_remaining_millis: 20_000,
                 switch_animation_active: false,
@@ -615,6 +615,7 @@ mod tests {
             flags: BTreeSet::new(),
             dialogue_phases: BTreeMap::new(),
             inventory: Vec::new(),
+            next_inventory_item_id: 1,
             quest_items: Vec::new(),
             money: 45,
             attributes: BTreeMap::from([

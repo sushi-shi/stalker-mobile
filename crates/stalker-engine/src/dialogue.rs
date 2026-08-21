@@ -1,3 +1,4 @@
+use crate::items::{InventoryItem, InventoryItemId};
 use serde::{Deserialize, Serialize};
 use stalker_content::{
     Action, Comparison, Condition, DialogueGraph, DialogueId, DialogueNode, EntityId, ItemId,
@@ -35,7 +36,8 @@ pub struct DialogueContext {
     pub flags: BTreeSet<String>,
     pub world_flags: BTreeSet<String>,
     /// `GameState.inventoryItemIds[0..inventoryItemCount]`: the ordered
-    /// carried slots, and the campaign's **one** inventory owner.
+    /// carried slots, modernized with a stable identity for every occurrence,
+    /// and the campaign's **one** inventory owner.
     ///
     /// The original keeps a single `short[]` and answers every question by
     /// scanning it — `hasInventoryItem` walks it, `removeInventoryItem`
@@ -43,7 +45,10 @@ pub struct DialogueContext {
     /// array's populated prefix, so there is nothing to keep in step with it
     /// and no second representation that can drift. Counts are a scan, the
     /// carry weight is a sum, and "do I hold one?" is a search.
-    pub inventory: Vec<i16>,
+    pub inventory: Vec<InventoryItem>,
+    /// Monotonic allocator for [`InventoryItem::id`]. Zero is reserved for
+    /// migrating saves written before occurrence identity existed.
+    pub next_inventory_item_id: u32,
     /// `GameState.questItemIds`: the separate five-slot quest tail.
     ///
     /// The original keeps quest items out of the carried array entirely, so
@@ -85,9 +90,51 @@ impl DialogueContext {
     /// How many copies of one raw item the campaign holds, carried slots and
     /// quest tail together. A scan, because the owner is a list.
     pub fn held_count(&self, raw: i16) -> u32 {
-        let carried = self.inventory.iter().filter(|held| **held == raw).count();
+        let carried = self
+            .inventory
+            .iter()
+            .filter(|held| held.item_type == raw)
+            .count();
         let quest = self.quest_items.iter().filter(|held| **held == raw).count();
         (carried + quest) as u32
+    }
+
+    /// Appends one carried occurrence and returns its never-zero identity.
+    pub fn push_inventory_item(&mut self, item_type: i16) -> InventoryItemId {
+        let floor = self
+            .inventory
+            .iter()
+            .map(|item| item.id.0)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        let id = InventoryItemId(self.next_inventory_item_id.max(floor).max(1));
+        self.next_inventory_item_id = id.0.saturating_add(1);
+        self.inventory.push(InventoryItem { id, item_type });
+        id
+    }
+
+    /// Assigns IDs to legacy save entries and repairs a stale allocator.
+    /// Returns whether at least one legacy entry was migrated.
+    pub(crate) fn migrate_inventory_item_ids(&mut self) -> bool {
+        let mut next = self
+            .inventory
+            .iter()
+            .map(|item| item.id.0)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1)
+            .max(1);
+        let mut migrated = false;
+        for item in &mut self.inventory {
+            if item.id.0 == 0 {
+                item.id = InventoryItemId(next);
+                next = next.saturating_add(1);
+                migrated = true;
+            }
+        }
+        self.next_inventory_item_id = self.next_inventory_item_id.max(next).max(1);
+        migrated
     }
 
     /// Performs one logged dialogue operation with no gameplay world loaded:
@@ -108,17 +155,18 @@ impl DialogueContext {
                         self.quest_items.push(raw);
                     }
                 } else {
-                    self.inventory.push(raw);
+                    self.push_inventory_item(raw);
                 }
             }
             DialogueItemOperation::Take(raw) => {
-                let list = if QUEST_ITEM_RANGE.contains(&raw) {
-                    &mut self.quest_items
-                } else {
-                    &mut self.inventory
-                };
-                if let Some(slot) = list.iter().position(|held| *held == raw) {
-                    list.remove(slot);
+                if QUEST_ITEM_RANGE.contains(&raw) {
+                    if let Some(slot) = self.quest_items.iter().position(|held| *held == raw) {
+                        self.quest_items.remove(slot);
+                    }
+                } else if let Some(slot) =
+                    self.inventory.iter().position(|held| held.item_type == raw)
+                {
+                    self.inventory.remove(slot);
                 }
             }
         }
@@ -353,7 +401,7 @@ fn evaluate(condition: &Condition, context: &DialogueContext) -> bool {
         // `hasInventoryItem(short)` scans the carried slots only; the quest
         // tail is invisible to it, as it is to the original.
         Condition::HasItem { item } => crate::items::item_raw_id(item.as_str())
-            .is_some_and(|raw| context.inventory.contains(&raw)),
+            .is_some_and(|raw| context.inventory.iter().any(|held| held.item_type == raw)),
         Condition::DialoguePhase {
             dialogue,
             comparison,

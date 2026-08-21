@@ -22,13 +22,19 @@ Last updated: 2026-08-21
   The named Java source and strict transliteration retain the original 16-bit
   behavior as preservation specifications.
 
-- Removed equipped copies from the merchant's player-side sell list
-  (2026-08-20) without adding another inventory owner. Engine transactions and
-  presentation derive the same ordered source-slot view from the campaign
-  inventory: trade subtracts one occurrence per equipped slot, so an equipped
-  artifact is protected while duplicate unequipped copies of that artifact
-  remain sellable. Transfer screens retain their recovered complete list, and
-  panel switching/browsing skips an empty sell list safely.
+- Gave every carried occurrence a stable `u32` identity (2026-08-21) while
+  retaining the recovered `short` item type as separate balance/content data.
+  The campaign's ordered `Vec<InventoryItem>` remains the single inventory
+  owner; equipment slots now reference instance IDs, and presentation, trade,
+  activation, deactivation, and sorting share one occurrence projection.
+  Duplicate artifacts therefore remain separately sellable but a second copy
+  of an already equipped artifact cannot occupy another slot or stack stats.
+  Equipped occurrences stay at the beginning of modern inventory, and S
+  stable-sorts the rest as weapons, armor, artifacts, first aid,
+  anti-radiation medicine, then ammunition. Legacy numeric-array saves are
+  assigned occurrence IDs and have their old type-based equipment references
+  resolved during restore. The strict oracle still compares the recovered raw
+  item-type order with modern ordering disabled.
 
 - Unified inventory item placement across carried-item carousels and equipped
   slots (2026-08-20). Both paths now call one bounds-based centering primitive:

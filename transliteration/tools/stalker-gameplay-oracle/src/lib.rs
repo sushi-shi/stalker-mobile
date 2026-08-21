@@ -629,7 +629,17 @@ impl Pair {
             accuracy: gameplay.player.weapon_accuracy_percent,
             max_carry: gameplay.player.maximum_carry_weight_tenths,
             carried_weight: stalker_engine::carried_weight_tenths(campaign),
-            equipped: gameplay.player.equipped_item_ids_by_slot.to_vec(),
+            equipped: gameplay
+                .player
+                .equipped_item_instance_ids_by_slot
+                .iter()
+                .map(|equipped| {
+                    equipped
+                        .and_then(|id| campaign.inventory.iter().find(|item| item.id == id))
+                        .map(|item| item.item_type)
+                        .unwrap_or(-1)
+                })
+                .collect(),
             upgrades: gameplay.player.attribute_upgrade_counts.to_vec(),
             radio: campaign.flags.contains("radio-available"),
             anti_radiation: gameplay.player.anti_radiation_active,
@@ -704,7 +714,10 @@ impl Pair {
         // counts are a scan of exactly what the reference's two arrays hold.
         let campaign = self.candidate.campaign();
         let mut candidate = BTreeMap::<i16, u32>::new();
-        for raw in campaign.inventory.iter().chain(&campaign.quest_items) {
+        for item in &campaign.inventory {
+            *candidate.entry(item.item_type).or_default() += 1;
+        }
+        for raw in &campaign.quest_items {
             *candidate.entry(*raw).or_default() += 1;
         }
         assert_eq!(reference, candidate, "{at}: item counts diverged");
@@ -712,9 +725,13 @@ impl Pair {
         // slots are compared in order too, here and after every exchange.
         let reference_order =
             &state.fields.inventory_item_ids[..state.fields.inventory_item_count as usize];
+        let candidate_order: Vec<_> = campaign
+            .inventory
+            .iter()
+            .map(|item| item.item_type)
+            .collect();
         assert_eq!(
-            reference_order,
-            &campaign.inventory[..],
+            reference_order, &candidate_order,
             "{at}: carried slot order diverged"
         );
         assert_eq!(
@@ -999,9 +1016,15 @@ impl Pair {
         );
         // The carried slot order is what the player carousel indexes; it
         // must match the reference's live slot table exactly.
-        let order = &self.candidate.campaign().inventory;
+        let order: Vec<_> = self
+            .candidate
+            .campaign()
+            .inventory
+            .iter()
+            .map(|item| item.item_type)
+            .collect();
         let reference_order = &fields.inventory_item_ids[..fields.inventory_item_count as usize];
-        assert_eq!(reference_order, &order[..], "{at}: slot order diverged");
+        assert_eq!(reference_order, &order, "{at}: slot order diverged");
     }
 
     /// Fights until no visible undefeated enemy remains in the current

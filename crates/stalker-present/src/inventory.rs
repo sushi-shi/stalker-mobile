@@ -56,7 +56,7 @@
 //!   that classification because some Cyrillic letters share digit cells.
 
 use stalker_engine::items::item_weight_tenths;
-use stalker_engine::{GameSnapshot, GameplayState, ShopScreen, ShopState};
+use stalker_engine::{items::InventoryItem, GameSnapshot, GameplayState, ShopScreen, ShopState};
 use stalker_formats::text::CodePage;
 
 use crate::hud;
@@ -232,18 +232,22 @@ fn draw_item_in_bounds(
 }
 
 /// `GameState.isItemEquipped(short)` over the snapshot's equipped slots.
-pub fn is_item_equipped(gameplay: &GameplayState, raw_item_id: i16) -> bool {
-    gameplay
-        .player
-        .equipped_item_ids_by_slot
-        .contains(&raw_item_id)
+pub fn is_inventory_slot_equipped(
+    gameplay: &GameplayState,
+    carried: &[InventoryItem],
+    slot: usize,
+) -> bool {
+    gameplay.is_inventory_slot_equipped(carried, slot)
 }
 
 /// The steady-state `GameState.currentCarryWeightTenths`: the sum of the
 /// carried slots' recovered weights (quest items and money never stay in the
 /// inventory), summed from the campaign's one inventory owner.
-pub fn carried_weight_tenths(carried: &[i16]) -> i32 {
-    carried.iter().map(|&raw| item_weight_tenths(raw)).sum()
+pub fn carried_weight_tenths(carried: &[InventoryItem]) -> i32 {
+    carried
+        .iter()
+        .map(|item| item_weight_tenths(item.item_type))
+        .sum()
 }
 
 const DESCRIPTION_CONTINUATION_INDENT: i32 = 7;
@@ -1029,6 +1033,9 @@ pub enum EquipmentOutcome {
     DeactivateItem {
         slot: usize,
     },
+    /// Modern keyboard convenience: stable-sort the carried owner by the
+    /// requested gameplay categories, retaining equipped occurrences first.
+    SortItems,
 }
 
 /// The recovered equipment screen: the strip, the description panel, and the
@@ -1051,7 +1058,8 @@ impl EquipmentChrome {
     /// `EquipmentScreen.activate(byte)` over `initializeSharedWidgets`'s
     /// strip bounds (INVENTORY_PANEL parts 14/15, two pixels added to the
     /// top).
-    pub fn open(pack: &ChromePack, carried: &[i16], wall_now: i64) -> Self {
+    pub fn open(pack: &ChromePack, carried: &[InventoryItem], wall_now: i64) -> Self {
+        let item_types: Vec<_> = carried.iter().map(|item| item.item_type).collect();
         let strip_x = composite_part_x(pack, composite_id::INVENTORY_PANEL, 14);
         let strip_y = composite_part_y(pack, composite_id::INVENTORY_PANEL, 14);
         let mut chrome = Self {
@@ -1073,7 +1081,7 @@ impl EquipmentChrome {
             item_count: 0,
             pending_reactivate: false,
         };
-        chrome.activate(pack, carried, wall_now);
+        chrome.activate(pack, &item_types, wall_now);
         chrome
     }
 
@@ -1132,8 +1140,11 @@ impl EquipmentChrome {
     /// original indexes the fixed 100-slot array unchecked; the engine's
     /// live list is exactly the populated prefix, so an out-of-range read is
     /// unreachable and answers 0 (no item) instead of throwing.
-    pub fn selected_item(&self, carried: &[i16]) -> i16 {
-        carried.get(self.selected_slot()).copied().unwrap_or(0)
+    pub fn selected_item(&self, carried: &[InventoryItem]) -> i16 {
+        carried
+            .get(self.selected_slot())
+            .map(|item| item.item_type)
+            .unwrap_or(0)
     }
 
     /// `ItemCarousel.playerSelectedIndex` as a carried-slot index.
@@ -1149,18 +1160,19 @@ impl EquipmentChrome {
         &mut self,
         input: crate::screens::ChromeInput,
         gameplay: &GameplayState,
-        carried: &[i16],
+        carried: &[InventoryItem],
         pack: &ChromePack,
         wall_now: i64,
         carousel_context: i32,
     ) -> EquipmentOutcome {
         use crate::screens::ChromeInput;
-        self.ensure_activation(pack, carried, wall_now);
+        let item_types: Vec<_> = carried.iter().map(|item| item.item_type).collect();
+        self.ensure_activation(pack, &item_types, wall_now);
         match input {
             ChromeInput::Left => {
                 self.carousel_key(
                     CarouselDirection::Left,
-                    carried,
+                    &item_types,
                     pack,
                     wall_now,
                     carousel_context,
@@ -1170,7 +1182,7 @@ impl EquipmentChrome {
             ChromeInput::Right => {
                 self.carousel_key(
                     CarouselDirection::Right,
-                    carried,
+                    &item_types,
                     pack,
                     wall_now,
                     carousel_context,
@@ -1180,15 +1192,19 @@ impl EquipmentChrome {
             ChromeInput::SoftRight => EquipmentOutcome::BackToPauseMenu,
             ChromeInput::SoftLeft | ChromeInput::Fire => {
                 let slot = self.selected_slot();
-                let selected = self.selected_item(carried);
                 // The shared-carousel relatch follows the toggle; it is
                 // latched for the next entry with the fresh state.
                 self.pending_reactivate = true;
-                if is_item_equipped(gameplay, selected) {
+                if is_inventory_slot_equipped(gameplay, carried, slot) {
                     EquipmentOutcome::DeactivateItem { slot }
                 } else {
                     EquipmentOutcome::ActivateItem { slot }
                 }
+            }
+            ChromeInput::Sort => {
+                self.selected_index = 0;
+                self.pending_reactivate = true;
+                EquipmentOutcome::SortItems
             }
             _ => EquipmentOutcome::None,
         }
@@ -1242,7 +1258,8 @@ impl EquipmentChrome {
             return;
         };
         let carried = &snapshot.inventory;
-        self.ensure_activation(pack, carried, wall_now);
+        let item_types: Vec<_> = carried.iter().map(|item| item.item_type).collect();
+        self.ensure_activation(pack, &item_types, wall_now);
         draw_composite(surface, pack, composite_id::EQUIPMENT_BACKGROUND, 0, 0);
         surface.set_clip(0, 0, WIDTH, HEIGHT);
         hud::draw_soft_keys(surface, pack, gameplay, 0, 1, 6, true);
@@ -1312,7 +1329,9 @@ impl EquipmentChrome {
         // Text 373 is TAKE OFF's counterpart: the pistol is the one equipped
         // item whose prompt stays on the "equip" wording, because
         // `deactivateInventoryItem` refuses to unequip it.
-        let prompt = if !is_item_equipped(gameplay, selected) || selected == 116 {
+        let prompt = if !is_inventory_slot_equipped(gameplay, carried, self.selected_slot())
+            || selected == 116
+        {
             373
         } else {
             374
@@ -1337,7 +1356,7 @@ impl EquipmentChrome {
         surface: &mut Surface,
         pack: &ChromePack,
         gameplay: &GameplayState,
-        carried: &[i16],
+        carried: &[InventoryItem],
     ) {
         let carousel = &self.carousel;
         carousel.set_equipment_strip_clip(surface);
@@ -1345,14 +1364,16 @@ impl EquipmentChrome {
         // opposite corner the outline measures against.
         surface.set_clip(0, 0, WIDTH, HEIGHT);
         for slot in 0..EQUIPMENT_SLOT_COUNT {
-            let equipped = gameplay.player.equipped_item_ids_by_slot[slot];
-            if equipped != -1 {
+            let equipped = gameplay.player.equipped_item_instance_ids_by_slot[slot];
+            if let Some(equipped) =
+                equipped.and_then(|id| carried.iter().find(|item| item.id == id))
+            {
                 let slot_left = carousel.equipment_slot_x[slot * 2];
                 let slot_top = carousel.equipment_slot_y[slot * 2];
                 draw_item_in_bounds(
                     surface,
                     pack,
-                    equipped,
+                    equipped.item_type,
                     slot_left,
                     slot_top,
                     carousel.equipment_slot_x[slot * 2 + 1] - slot_left,
@@ -1366,7 +1387,10 @@ impl EquipmentChrome {
         carousel.render_run(
             surface,
             pack,
-            carried,
+            &carried
+                .iter()
+                .map(|item| item.item_type)
+                .collect::<Vec<_>>(),
             self.item_count,
             CarouselClip::EquipmentStrip,
         );
@@ -1379,18 +1403,20 @@ impl EquipmentChrome {
         surface: &mut Surface,
         pack: &ChromePack,
         gameplay: &GameplayState,
-        carried: &[i16],
+        carried: &[InventoryItem],
     ) {
         let carousel = &self.carousel;
         let selected_item = self.selected_item(carried);
         let mut outline_color = SELECTION_OUTLINE_COLOR;
-        if is_item_equipped(gameplay, selected_item) {
+        if is_inventory_slot_equipped(gameplay, carried, self.selected_slot()) {
             outline_color = EQUIPPED_OUTLINE_COLOR;
             // drawEquippedItemOutline: every slot holding the selected item.
             surface.set_clip(0, 0, WIDTH, HEIGHT);
             surface.set_color(EQUIPPED_OUTLINE_COLOR);
             for slot in 0..EQUIPMENT_SLOT_COUNT {
-                if selected_item == gameplay.player.equipped_item_ids_by_slot[slot] {
+                if carried.get(self.selected_slot()).is_some_and(|selected| {
+                    gameplay.player.equipped_item_instance_ids_by_slot[slot] == Some(selected.id)
+                }) {
                     let slot_left = carousel.equipment_slot_x[slot * 2];
                     let slot_top = carousel.equipment_slot_y[slot * 2];
                     surface.draw_rect(
@@ -1403,8 +1429,15 @@ impl EquipmentChrome {
             }
         }
         surface.set_color(outline_color);
-        let [x, y, width, height] =
-            carousel.selection_bounds(pack, carried, self.selected_index, selected_item);
+        let [x, y, width, height] = carousel.selection_bounds(
+            pack,
+            &carried
+                .iter()
+                .map(|item| item.item_type)
+                .collect::<Vec<_>>(),
+            self.selected_index,
+            selected_item,
+        );
         carousel.set_equipment_strip_clip(surface);
         surface.draw_rect(x, y, width, height);
     }
@@ -1457,7 +1490,7 @@ impl ExchangeChrome {
         screen: ShopScreen,
         shop: &ShopState,
         gameplay: &GameplayState,
-        carried: &[i16],
+        carried: &[InventoryItem],
         wall_now: i64,
     ) -> Self {
         let mut chrome = Self {
@@ -1547,7 +1580,7 @@ impl ExchangeChrome {
         input: crate::screens::ChromeInput,
         shop: &ShopState,
         gameplay: &GameplayState,
-        carried: &[i16],
+        carried: &[InventoryItem],
         pack: &ChromePack,
         wall_now: i64,
     ) -> ExchangeOutcome {
@@ -1555,7 +1588,7 @@ impl ExchangeChrome {
         let player_items = gameplay.shop_player_inventory(self.screen, carried);
         self.sync(pack, shop, &player_items);
         match input {
-            ChromeInput::Up | ChromeInput::Down => {
+            ChromeInput::Up | ChromeInput::Down | ChromeInput::Sort => {
                 self.description.reset_auto_scroll(wall_now);
                 ExchangeOutcome::SwitchPanel
             }

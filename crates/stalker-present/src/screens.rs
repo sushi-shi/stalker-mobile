@@ -1515,6 +1515,9 @@ pub enum ChromeInput {
     Down,
     ScrollPrevious,
     ScrollNext,
+    /// Physical S on the equipment screen; normalized to Down everywhere
+    /// else so existing keypad/menu navigation remains unchanged.
+    Sort,
     Fire,
     SoftLeft,
     SoftRight,
@@ -1580,6 +1583,8 @@ pub enum ChromeAction {
     /// The equipment toggle's take-off half (`deactivateInventoryItem`), for
     /// the same carried slot.
     DeactivateItem { slot: usize },
+    /// Stable-sort the campaign's carried inventory.
+    SortInventory,
     /// The character screen's left soft key (`upgradeAttribute`).
     UpgradeAttribute { attribute_index: usize },
     /// Leave to the host (close the page section / exit the process).
@@ -2078,7 +2083,11 @@ impl PlayChrome {
             .map(|gameplay| gameplay.mode);
         // A screen the world opened since the last paint takes this key.
         self.sync_exchange_screen(snapshot, pack, wall_now);
-        let input = if matches!(self.screen, ChromeScreen::Exchange(_)) {
+        let input = if matches!(input, ChromeInput::Sort)
+            && !matches!(self.screen, ChromeScreen::Inventory(_))
+        {
+            ChromeInput::Down
+        } else if matches!(self.screen, ChromeScreen::Exchange(_)) {
             input
         } else {
             match input {
@@ -2181,6 +2190,7 @@ impl PlayChrome {
                     EquipmentOutcome::DeactivateItem { slot } => {
                         vec![ChromeAction::DeactivateItem { slot }]
                     }
+                    EquipmentOutcome::SortItems => vec![ChromeAction::SortInventory],
                 }
             }
             ChromeScreen::Exchange(exchange) => {
@@ -3479,6 +3489,7 @@ mod tests {
             flags: Default::default(),
             dialogue_phases: Default::default(),
             inventory: Default::default(),
+            next_inventory_item_id: 1,
             quest_items: Default::default(),
             money: 0,
             attributes: Default::default(),

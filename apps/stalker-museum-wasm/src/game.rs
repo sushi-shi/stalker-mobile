@@ -102,7 +102,8 @@ fn chrome_input(code: &str) -> Option<ChromeInput> {
         "ArrowLeft" | "KeyA" | "Digit4" => ChromeInput::Left,
         "ArrowRight" | "KeyD" | "Digit6" => ChromeInput::Right,
         "ArrowUp" | "KeyW" | "Digit2" => ChromeInput::Up,
-        "ArrowDown" | "KeyS" | "Digit8" => ChromeInput::Down,
+        "ArrowDown" | "Digit8" => ChromeInput::Down,
+        "KeyS" => ChromeInput::Sort,
         "WheelUp" => ChromeInput::ScrollPrevious,
         "WheelDown" => ChromeInput::ScrollNext,
         "Space" | "Enter" | "NumpadEnter" | "Digit5" => ChromeInput::Fire,
@@ -1064,7 +1065,8 @@ impl ModernGame {
             "ArrowLeft" | "KeyA" | "Digit4" => ChromeInput::Left,
             "ArrowRight" | "KeyD" | "Digit6" => ChromeInput::Right,
             "ArrowUp" | "KeyW" | "Digit2" => ChromeInput::Up,
-            "ArrowDown" | "KeyS" | "Digit8" => ChromeInput::Down,
+            "ArrowDown" | "Digit8" => ChromeInput::Down,
+            "KeyS" => ChromeInput::Sort,
             "WheelUp" => ChromeInput::ScrollPrevious,
             "WheelDown" => ChromeInput::ScrollNext,
             "Space" | "Enter" | "NumpadEnter" | "Digit5" => ChromeInput::Fire,
@@ -1098,7 +1100,11 @@ impl ModernGame {
         if !chrome.flow.captures_input(mode)
             && matches!(
                 input,
-                ChromeInput::Left | ChromeInput::Right | ChromeInput::Up | ChromeInput::Down
+                ChromeInput::Left
+                    | ChromeInput::Right
+                    | ChromeInput::Up
+                    | ChromeInput::Down
+                    | ChromeInput::Sort
             )
         {
             return Ok(r#"{"handled":false,"action":"none"}"#.to_owned());
@@ -1191,6 +1197,13 @@ impl ModernGame {
                     if let Err(error) = self.session.borrow_mut().deactivate_item_in_slot(slot) {
                         web_sys::console::error_1(&JsValue::from_str(&format!(
                             "deactivate item failed: {error}"
+                        )));
+                    }
+                }
+                ChromeAction::SortInventory => {
+                    if let Err(error) = self.session.borrow_mut().sort_inventory() {
+                        web_sys::console::error_1(&JsValue::from_str(&format!(
+                            "sort inventory failed: {error}"
                         )));
                     }
                 }

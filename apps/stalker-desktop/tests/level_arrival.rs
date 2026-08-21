@@ -538,7 +538,8 @@ fn autumn_camp_is_a_distinct_first_camp_scene_bundle() {
     assert!(session
         .campaign()
         .inventory
-        .contains(&stalker_engine::items::item_id::FORT_12_PISTOL));
+        .iter()
+        .any(|item| item.item_type == stalker_engine::items::item_id::FORT_12_PISTOL));
     assert!(session.campaign().flags.contains("map-available"));
     let play = NativePlay::new(
         Arc::clone(&content),
@@ -567,7 +568,8 @@ fn autumn_camp_is_a_distinct_first_camp_scene_bundle() {
         .session
         .campaign()
         .inventory
-        .contains(&stalker_engine::items::item_id::FORT_12_PISTOL));
+        .iter()
+        .any(|item| item.item_type == stalker_engine::items::item_id::FORT_12_PISTOL));
     assert!(!play.session.campaign().flags.contains("map-available"));
 }
 

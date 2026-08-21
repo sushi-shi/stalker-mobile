@@ -676,7 +676,7 @@ impl GameSession {
         if active {
             self.dialogue_context
                 .inventory
-                .retain(|item| *item != items::item_id::FORT_12_PISTOL);
+                .retain(|item| item.item_type != items::item_id::FORT_12_PISTOL);
             self.dialogue_context.flags.remove("map-available");
             self.sync_dialogue_context();
         }
@@ -931,10 +931,29 @@ impl GameSession {
     /// than slots, so this resolves the slot and runs the recovered
     /// `deactivateInventoryItem` unchanged.
     pub fn deactivate_item_in_slot(&mut self, slot: usize) -> Result<(), EngineError> {
-        let Some(raw) = self.dialogue_context.inventory.get(slot).copied() else {
-            return Ok(());
-        };
-        self.deactivate_item(raw)
+        let gameplay = self
+            .gameplay
+            .as_mut()
+            .ok_or_else(|| EngineError::Save("no level is loaded".into()))?;
+        let mut effects = FrameEffects::default();
+        gameplay.deactivate_inventory_slot(&mut self.dialogue_context, slot, &mut effects);
+        self.sync_dialogue_context();
+        let mut pending = self.world.resource_mut::<PendingEvents>();
+        pending.game.extend(effects.game);
+        pending.host.extend(effects.host);
+        Ok(())
+    }
+
+    /// Reorders the one canonical carried list for the modern equipment
+    /// screen while retaining the recovered ID-based equipment owner.
+    pub fn sort_inventory(&mut self) -> Result<(), EngineError> {
+        let gameplay = self
+            .gameplay
+            .as_ref()
+            .ok_or_else(|| EngineError::Save("no level is loaded".into()))?;
+        gameplay.sort_inventory(&mut self.dialogue_context.inventory);
+        self.sync_dialogue_context();
+        Ok(())
     }
 
     /// Uses or equips an item through the recovered `activateInventoryItem`
@@ -1009,10 +1028,11 @@ impl GameSession {
             });
         }
         let snapshot = &save.snapshot;
-        let saved = snapshot
+        let mut saved = snapshot
             .gameplay
             .as_ref()
-            .ok_or_else(|| EngineError::Save("the save carries no gameplay state".into()))?;
+            .ok_or_else(|| EngineError::Save("the save carries no gameplay state".into()))?
+            .clone();
         let location = saved.current_location;
         let level_id = locations::level_of_location(location)
             .map_err(|error| EngineError::Save(error.to_string()))?;
@@ -1052,9 +1072,12 @@ impl GameSession {
         // The record stores the carried slot order; the quest tail is not in
         // the retail record and is lost, exactly as the original loses it.
         context.inventory = snapshot.inventory.clone();
+        context.next_inventory_item_id = snapshot.next_inventory_item_id;
+        let legacy_item_types = context.migrate_inventory_item_ids();
+        saved.migrate_inventory_references(&mut context.inventory, legacy_item_types);
 
         let gameplay =
-            GameplayState::continue_saved_game(level.map(), self.rig.clone(), &mut context, saved);
+            GameplayState::continue_saved_game(level.map(), self.rig.clone(), &mut context, &saved);
         self.dialogue = None;
         self.dialogue_context = context;
         self.level = Some(level);
@@ -1627,6 +1650,7 @@ impl GameSession {
             // projection: the carried slots have no second home to fall out
             // of step with.
             inventory: self.dialogue_context.inventory.clone(),
+            next_inventory_item_id: self.dialogue_context.next_inventory_item_id,
             quest_items: self.dialogue_context.quest_items.clone(),
             money: campaign.money,
             attributes: campaign.attributes,
@@ -1685,6 +1709,7 @@ impl GameSession {
         self.dialogue_context = DialogueContext {
             flags: snapshot.flags.clone(),
             inventory: snapshot.inventory.clone(),
+            next_inventory_item_id: snapshot.next_inventory_item_id,
             quest_items: snapshot.quest_items.clone(),
             dialogue_phases: snapshot
                 .dialogue_phases
@@ -1713,6 +1738,13 @@ impl GameSession {
             ending_triggered: snapshot.ending_triggered,
             ..DialogueContext::default()
         };
+        let legacy_item_types = self.dialogue_context.migrate_inventory_item_ids();
+        if let Some(gameplay) = self.gameplay.as_mut() {
+            gameplay.migrate_inventory_references(
+                &mut self.dialogue_context.inventory,
+                legacy_item_types,
+            );
+        }
         self.world.insert_resource(CampaignState {
             paused: snapshot.paused,
             flags: snapshot.flags,
@@ -1947,7 +1979,11 @@ pub struct GameSnapshot {
     /// The carried slots in order (`GameState.inventoryItemIds`), the
     /// campaign's one inventory owner. Not a count map: the record stores
     /// the order because the order is the state.
-    pub inventory: Vec<i16>,
+    pub inventory: Vec<items::InventoryItem>,
+    /// Next stable carried-occurrence identity. Old saves omit it and are
+    /// repaired from the maximum migrated ID during restore.
+    #[serde(default)]
+    pub next_inventory_item_id: u32,
     /// The five-slot quest tail (`GameState.questItemIds`).
     #[serde(default)]
     pub quest_items: Vec<i16>,
@@ -2467,6 +2503,7 @@ mod tests {
                 flags: BTreeSet::new(),
                 dialogue_phases: BTreeMap::new(),
                 inventory: Vec::new(),
+                next_inventory_item_id: 1,
                 quest_items: Vec::new(),
                 money: 50_000,
                 attributes: BTreeMap::new(),

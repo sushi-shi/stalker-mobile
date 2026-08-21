@@ -782,6 +782,10 @@ impl NativePlay {
                     .session
                     .deactivate_item_in_slot(slot)
                     .map_err(|error| DesktopError(error.to_string()))?,
+                ChromeAction::SortInventory => self
+                    .session
+                    .sort_inventory()
+                    .map_err(|error| DesktopError(error.to_string()))?,
                 ChromeAction::UpgradeAttribute { attribute_index } => self
                     .session
                     .upgrade_attribute(attribute_index)

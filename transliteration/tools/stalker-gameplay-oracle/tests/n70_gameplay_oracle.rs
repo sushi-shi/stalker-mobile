@@ -262,7 +262,11 @@ fn inventory_operations_match_the_live_reference() {
     pair.give(117);
     assert_eq!(pair.candidate_trace().0.ammo[1], 0);
     assert!(
-        pair.candidate.campaign().inventory.contains(&107),
+        pair.candidate
+            .campaign()
+            .inventory
+            .iter()
+            .any(|item| item.item_type == 107),
         "the implicit magazine stays held"
     );
     // Activating the rifle switches to it and loads the held magazine.
@@ -1537,7 +1541,13 @@ fn merchant_tiers_two_and_three_match_the_reference() {
             .as_ref()
             .unwrap()
             .player_selected as usize;
-        if pair.candidate.campaign().inventory.get(selected) == Some(&118) {
+        if pair
+            .candidate
+            .campaign()
+            .inventory
+            .get(selected)
+            .is_some_and(|item| item.item_type == 118)
+        {
             break;
         }
         pair.press_shop_next();
@@ -1686,7 +1696,13 @@ fn remote_scripted_arms_match_the_reference() {
             .as_ref()
             .unwrap()
             .player_selected as usize;
-        if pair.candidate.campaign().inventory.get(selected) == Some(&101) {
+        if pair
+            .candidate
+            .campaign()
+            .inventory
+            .get(selected)
+            .is_some_and(|item| item.item_type == 101)
+        {
             break;
         }
         pair.press_shop_next();
@@ -1694,7 +1710,12 @@ fn remote_scripted_arms_match_the_reference() {
     pair.press_shop_confirm();
     pair.compare_items("after the give-panel discard");
     assert!(
-        !pair.candidate.campaign().inventory.contains(&101),
+        !pair
+            .candidate
+            .campaign()
+            .inventory
+            .iter()
+            .any(|item| item.item_type == 101),
         "the given kit is destroyed, not transferred"
     );
     // Take both offered items; the exhausted list closes and spends the
@@ -2132,9 +2153,9 @@ fn the_modernization_takes_the_selected_slot_and_nothing_else() {
     );
     // The documented difference, and only it: the same items in both runs,
     // and the copy that left is the one the cursor was on.
-    let mut recovered_sorted = recovered.clone();
+    let mut recovered_sorted: Vec<_> = recovered.iter().map(|item| item.item_type).collect();
     recovered_sorted.sort_unstable();
-    let mut modernized_sorted = modernized.clone();
+    let mut modernized_sorted: Vec<_> = modernized.iter().map(|item| item.item_type).collect();
     modernized_sorted.sort_unstable();
     assert_eq!(
         recovered_sorted, modernized_sorted,

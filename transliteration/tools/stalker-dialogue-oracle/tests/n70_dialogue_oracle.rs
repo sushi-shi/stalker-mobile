@@ -504,13 +504,13 @@ fn candidate_begin(content: &Arc<ContentDatabase>, scenario: &Scenario) -> GameS
     // the pistol in carried slot 0. The seed then splits the way
     // `addInventoryItem` splits it — quest IDs fill the separate five-slot
     // quest tail and never touch the carried order.
-    let mut inventory = vec![116i16];
+    let mut inventory_types = vec![116i16];
     let mut quest_items = Vec::new();
     for raw in scenario.seed.items {
         if (127..=129).contains(raw) {
             quest_items.push(*raw);
         } else {
-            inventory.push(*raw);
+            inventory_types.push(*raw);
         }
     }
     let mut flags = BTreeSet::new();
@@ -523,6 +523,14 @@ fn candidate_begin(content: &Arc<ContentDatabase>, scenario: &Scenario) -> GameS
     if scenario.seed.radio_available {
         flags.insert("radio-available".to_string());
     }
+    let inventory: Vec<_> = inventory_types
+        .into_iter()
+        .enumerate()
+        .map(|(index, item_type)| stalker_engine::items::InventoryItem {
+            id: stalker_engine::items::InventoryItemId(index as u32 + 1),
+            item_type,
+        })
+        .collect();
     let snapshot = GameSnapshot {
         content_fingerprint: content.fingerprint(),
         now_milliseconds: 0,
@@ -531,6 +539,7 @@ fn candidate_begin(content: &Arc<ContentDatabase>, scenario: &Scenario) -> GameS
         flags,
         dialogue_phases: BTreeMap::from([(scenario.dialogue.to_string(), scenario.phase)]),
         inventory,
+        next_inventory_item_id: 1 + scenario.seed.items.len() as u32 + 1,
         quest_items,
         money: scenario.seed.money,
         attributes: BTreeMap::from([("player-level".to_string(), 1)]),
@@ -666,7 +675,10 @@ fn assert_states_match(
     // The candidate's one owner is a pair of ordered lists; counting is a
     // scan, exactly as it is on the reference side.
     let mut candidate_items = BTreeMap::<i16, u32>::new();
-    for raw in snapshot.inventory.iter().chain(&snapshot.quest_items) {
+    for item in &snapshot.inventory {
+        *candidate_items.entry(item.item_type).or_insert(0) += 1;
+    }
+    for raw in &snapshot.quest_items {
         *candidate_items.entry(*raw).or_insert(0) += 1;
     }
     for (raw, name) in ITEMS {

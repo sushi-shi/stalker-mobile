@@ -380,13 +380,7 @@ fn sell(pair: &mut Pair, raw: i16) {
 }
 
 fn total_carried(pair: &Pair, raw: i16) -> u32 {
-    let campaign = pair.candidate.campaign();
-    campaign
-        .inventory
-        .iter()
-        .chain(&campaign.quest_items)
-        .filter(|held| **held == raw)
-        .count() as u32
+    pair.candidate.campaign().held_count(raw)
 }
 
 /// Opens the merchant behind `code` in the current section.

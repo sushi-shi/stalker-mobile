@@ -26,11 +26,11 @@ use crate::enemy_pose::{ENEMY_CORPSE_POSE_MS, ENEMY_DEATH_FALL_MILLIS};
 use crate::items::{
     enemy_attack, enemy_weapon_type, first_aid_heal, item_id, item_weight_tenths, kill_experience,
     magazine_rule, money_pickup_value, rifle_magazine, trigger_code, weapon_fire_accuracy,
-    weapon_slot,
+    weapon_slot, InventoryItem, InventoryItemId,
 };
 use crate::random::JavaRandom;
 use crate::{DialogueContext, GameEvent, HostCommand};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use stalker_scene::{Bounds, LevelMap, LevelMapSection};
 
 /// Accepted gameplay aid: after the player leaves the one authored SEVA
@@ -162,7 +162,12 @@ pub struct PlayerCombat {
     pub radiation_defense_percent: i32,
     pub maximum_carry_weight_tenths: i32,
     pub attribute_upgrade_counts: [i32; 3],
-    pub equipped_item_ids_by_slot: [i16; 7],
+    #[serde(
+        default = "empty_equipment_instance_slots",
+        alias = "equipped_item_ids_by_slot",
+        with = "equipment_instance_slots_wire"
+    )]
+    pub equipped_item_instance_ids_by_slot: [Option<InventoryItemId>; 7],
     pub anti_radiation_active: bool,
     pub anti_radiation_remaining_millis: i32,
     pub switch_animation_active: bool,
@@ -176,6 +181,46 @@ pub struct PlayerCombat {
     /// `hostileTargetInCrosshair` — refreshed by the update tail, read by the
     /// *next* frame's fire handling, exactly as in the original frame order.
     pub hostile_target_in_crosshair: bool,
+}
+
+fn empty_equipment_instance_slots() -> [Option<InventoryItemId>; 7] {
+    [None; 7]
+}
+
+mod equipment_instance_slots_wire {
+    use super::*;
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Wire {
+        Current([Option<InventoryItemId>; 7]),
+        Legacy([i16; 7]),
+    }
+
+    pub fn serialize<S>(
+        slots: &[Option<InventoryItemId>; 7],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        slots.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<[Option<InventoryItemId>; 7], D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Ok(match Wire::deserialize(deserializer)? {
+            Wire::Current(slots) => slots,
+            // A legacy positive value is temporarily carried in the ID
+            // newtype. Restore detects legacy inventory entries and resolves
+            // these item types to their newly allocated occurrence IDs.
+            Wire::Legacy(slots) => {
+                slots.map(|raw| (raw >= 0).then_some(InventoryItemId(raw as u32)))
+            }
+        })
+    }
 }
 
 impl PlayerCombat {
@@ -193,7 +238,7 @@ impl PlayerCombat {
             radiation_defense_percent: 0,
             maximum_carry_weight_tenths: 350,
             attribute_upgrade_counts: [0; 3],
-            equipped_item_ids_by_slot: [-1; 7],
+            equipped_item_instance_ids_by_slot: [None; 7],
             anti_radiation_active: false,
             anti_radiation_remaining_millis: 20_000,
             switch_animation_active: false,
@@ -846,7 +891,7 @@ fn wrap_byte(value: i32) -> i32 {
 /// invisible to it, exactly as it is to the original's loop over
 /// `inventoryItemIds[0..inventoryItemCount]`.
 fn has_item(context: &DialogueContext, raw: i16) -> bool {
-    context.inventory.contains(&raw)
+    context.inventory.iter().any(|item| item.item_type == raw)
 }
 
 /// The recovered quest-key predicate plus the one reviewed campaign repair.
@@ -918,7 +963,7 @@ pub fn carried_weight_tenths(context: &DialogueContext) -> i32 {
     context
         .inventory
         .iter()
-        .map(|raw| item_weight_tenths(*raw))
+        .map(|item| item_weight_tenths(item.item_type))
         .sum()
 }
 
@@ -1123,6 +1168,44 @@ impl GameplayState {
         self.interactive_visual_bounds.clear();
     }
 
+    /// Resolves legacy type-based equipment slots and validates current
+    /// instance references against the canonical inventory. One item type can
+    /// appear in the loadout only once; duplicate artifacts carried by old
+    /// saves remain carried but only the first stays equipped.
+    pub(crate) fn migrate_inventory_references(
+        &mut self,
+        inventory: &mut Vec<InventoryItem>,
+        legacy_type_references: bool,
+    ) {
+        let mut used_ids = Vec::new();
+        let mut used_types = Vec::new();
+        for reference in &mut self.player.equipped_item_instance_ids_by_slot {
+            let Some(saved) = *reference else {
+                continue;
+            };
+            let candidate = if legacy_type_references {
+                let item_type = saved.0 as i16;
+                inventory
+                    .iter()
+                    .find(|item| item.item_type == item_type && !used_ids.contains(&item.id))
+            } else {
+                inventory.iter().find(|item| item.id == saved)
+            };
+            let Some(candidate) = candidate else {
+                *reference = None;
+                continue;
+            };
+            if used_ids.contains(&candidate.id) || used_types.contains(&candidate.item_type) {
+                *reference = None;
+                continue;
+            }
+            *reference = Some(candidate.id);
+            used_ids.push(candidate.id);
+            used_types.push(candidate.item_type);
+        }
+        self.keep_equipped_items_first(inventory);
+    }
+
     /// `resetForNewGame` + `loadLocation`'s level-scoped state, then the
     /// first `loadSublevelRuntime` for the initial section and viewpoint.
     pub fn new_game(
@@ -1136,6 +1219,7 @@ impl GameplayState {
     ) -> Self {
         // resetForNewGame: clear the campaign-owned player values.
         context.inventory.clear();
+        context.next_inventory_item_id = 1;
         context.quest_items.clear();
         context.money = 0;
         set_attribute(context, "experience", 0);
@@ -1328,7 +1412,7 @@ impl GameplayState {
             );
             self.activate_inventory_item(context, magazine, effects);
         }
-        context.inventory.push(raw);
+        context.push_inventory_item(raw);
         let is_money = (item_id::MONEY_100..=item_id::MONEY_75).contains(&raw);
         if is_money || raw == item_id::MAP_UNLOCK {
             self.activate_inventory_item(context, raw, effects);
@@ -1352,7 +1436,7 @@ impl GameplayState {
             .inventory
             .iter()
             .skip(1)
-            .position(|candidate| *candidate == raw)
+            .position(|candidate| candidate.item_type == raw)
             .map(|offset| offset + 1)
         else {
             return;
@@ -1369,7 +1453,7 @@ impl GameplayState {
         if slot == 0 || slot >= context.inventory.len() {
             return;
         }
-        if context.inventory[slot] == item_id::FORT_12_PISTOL {
+        if context.inventory[slot].item_type == item_id::FORT_12_PISTOL {
             return;
         }
         context.inventory.remove(slot);
@@ -1441,45 +1525,94 @@ impl GameplayState {
             }
             return;
         }
-        if self.is_item_equipped(raw) {
+        if self.is_item_type_equipped(&context.inventory, raw) {
             self.deactivate_inventory_item(context, raw, effects);
         }
         self.remove_inventory_item(context, raw);
     }
 
-    /// `isItemEquipped(short)`.
-    pub fn is_item_equipped(&self, raw: i16) -> bool {
-        self.player.equipped_item_ids_by_slot.contains(&raw)
+    /// ID-only recovered predicate, now resolved through occurrence identity.
+    pub fn is_item_type_equipped(&self, inventory: &[InventoryItem], raw: i16) -> bool {
+        self.player
+            .equipped_item_instance_ids_by_slot
+            .iter()
+            .flatten()
+            .any(|id| {
+                inventory
+                    .iter()
+                    .find(|item| item.id == *id)
+                    .is_some_and(|item| item.item_type == raw)
+            })
     }
 
-    /// `clearEquippedItemSlot(short)`: clears every slot holding the item.
-    fn clear_equipped_item_slot(&mut self, raw: i16) {
-        for slot in self.player.equipped_item_ids_by_slot.iter_mut() {
-            if *slot == raw {
-                *slot = -1;
-            }
-        }
+    /// Derives the carried occurrences represented by the recovered
+    /// ID-based equipment slots. Each equipped slot consumes at most one
+    /// matching inventory occurrence, in carried order, so duplicate items
+    /// remain independently selectable without adding a second inventory
+    /// owner to saves or runtime state.
+    pub fn equipped_inventory_slots(&self, inventory: &[InventoryItem]) -> Vec<usize> {
+        crate::items::EquipmentInventoryView::new(
+            inventory,
+            &self.player.equipped_item_instance_ids_by_slot,
+        )
+        .inventory_slots()
+        .collect()
     }
 
-    /// `assignEquippedItemSlot(short)`.
-    fn assign_equipped_item_slot(&mut self, raw: i16) -> bool {
-        use crate::items::{equipped_slot, item_class, ItemClass};
-        match item_class(raw) {
-            ItemClass::Armor => self.player.equipped_item_ids_by_slot[equipped_slot::ARMOR] = raw,
-            ItemClass::Pistol => self.player.equipped_item_ids_by_slot[equipped_slot::PISTOL] = raw,
-            ItemClass::Rifle => self.player.equipped_item_ids_by_slot[equipped_slot::RIFLE] = raw,
-            ItemClass::Artifact => {
-                for slot in equipped_slot::ARTIFACT_FIRST..equipped_slot::ARTIFACT_END {
-                    if self.player.equipped_item_ids_by_slot[slot] == -1 {
-                        self.player.equipped_item_ids_by_slot[slot] = raw;
-                        return true;
-                    }
-                }
-                return false;
-            }
-            _ => return false,
+    /// Whether one concrete carried occurrence is represented by an
+    /// equipment slot.
+    pub fn is_inventory_slot_equipped(&self, inventory: &[InventoryItem], slot: usize) -> bool {
+        crate::items::EquipmentInventoryView::new(
+            inventory,
+            &self.player.equipped_item_instance_ids_by_slot,
+        )
+        .is_equipped(slot)
+    }
+
+    /// Keeps the concrete occurrences represented by the equipment slots at
+    /// the front of the one canonical carried list. The partition is stable,
+    /// preserving the pistol at slot zero and retaining order within both
+    /// groups.
+    fn keep_equipped_items_first(&self, inventory: &mut Vec<InventoryItem>) {
+        if !self.slot_accurate_item_selection {
+            return;
         }
-        true
+        let equipped_slots = self.equipped_inventory_slots(inventory);
+        let mut reordered = Vec::with_capacity(inventory.len());
+        reordered.extend(
+            inventory
+                .iter()
+                .enumerate()
+                .filter(|(slot, _)| equipped_slots.contains(slot))
+                .map(|(_, &item)| item),
+        );
+        reordered.extend(
+            inventory
+                .iter()
+                .enumerate()
+                .filter(|(slot, _)| !equipped_slots.contains(slot))
+                .map(|(_, &item)| item),
+        );
+        *inventory = reordered;
+    }
+
+    /// Modern equipment-screen sort: equipped occurrences first, followed
+    /// by weapons, armor, artifacts, first aid, anti-radiation medicine, and
+    /// ammunition. Unknown and quest-like carried rows remain at the end.
+    pub fn sort_inventory(&self, inventory: &mut Vec<InventoryItem>) {
+        use crate::items::{item_class, ItemClass};
+
+        self.keep_equipped_items_first(inventory);
+        let equipped_count = self.equipped_inventory_slots(inventory).len();
+        inventory[equipped_count..].sort_by_key(|item| match item_class(item.item_type) {
+            ItemClass::Pistol | ItemClass::Rifle => 0,
+            ItemClass::Armor => 1,
+            ItemClass::Artifact => 2,
+            ItemClass::FirstAid => 3,
+            ItemClass::AntiRadiation => 4,
+            ItemClass::Magazine => 5,
+            _ => 6,
+        });
     }
 
     /// `activateInventoryItem(short)` for a caller that holds only an item
@@ -1493,6 +1626,7 @@ impl GameplayState {
         effects: &mut FrameEffects,
     ) {
         self.activate_item(context, raw, None, effects);
+        self.keep_equipped_items_first(&mut context.inventory);
     }
 
     /// `activateInventoryItem(inventoryItemIds[playerSelectedIndex])` for a
@@ -1506,10 +1640,17 @@ impl GameplayState {
         slot: usize,
         effects: &mut FrameEffects,
     ) {
-        let Some(raw) = context.inventory.get(slot).copied() else {
+        let Some(raw) = context.inventory.get(slot).map(|item| item.item_type) else {
             return;
         };
+        // A one-slot equipment class cannot equip a second occurrence of the
+        // same raw item. Treating it as a fresh activation used to stack
+        // armor effects; treating every equal ID as equipped in chrome used
+        // to unequip the first copy. The selected duplicate is simply a
+        // no-op. Artifacts are intentionally excluded because four equal
+        // artifact occurrences may occupy the four recovered slots.
         self.activate_item(context, raw, Some(slot), effects);
+        self.keep_equipped_items_first(&mut context.inventory);
     }
 
     // The RADIO arm keeps the original's nested availability check rather
@@ -1522,7 +1663,35 @@ impl GameplayState {
         selected: Option<usize>,
         effects: &mut FrameEffects,
     ) {
-        let assigned_equipment_slot = self.assign_equipped_item_slot(raw);
+        let selected_slot = selected.or_else(|| {
+            context
+                .inventory
+                .iter()
+                .position(|item| item.item_type == raw)
+        });
+        let equip_result =
+            selected_slot.map_or(crate::items::EquipItemResult::NotEquipment, |slot| {
+                crate::items::equip_item(
+                    &mut self.player.equipped_item_instance_ids_by_slot,
+                    &context.inventory,
+                    slot,
+                )
+            });
+        if equip_result == crate::items::EquipItemResult::AlreadyEquipped
+            && crate::items::item_class(raw) == crate::items::ItemClass::Artifact
+        {
+            return;
+        }
+        if let crate::items::EquipItemResult::Equipped {
+            replaced: Some(replaced),
+        } = equip_result
+        {
+            if let Some(replaced) = context.inventory.iter().find(|item| item.id == replaced) {
+                if crate::items::item_class(replaced.item_type) == crate::items::ItemClass::Armor {
+                    self.apply_item_stat_effects(replaced.item_type, -1);
+                }
+            }
+        }
         match raw {
             item_id::MAP_UNLOCK => {
                 // In location 10 the map unlock grants the radio instead.
@@ -1551,7 +1720,9 @@ impl GameplayState {
                 }
             }
             raw if crate::items::item_class(raw) == crate::items::ItemClass::Armor => {
-                self.apply_item_stat_effects(raw, 1)
+                if matches!(equip_result, crate::items::EquipItemResult::Equipped { .. }) {
+                    self.apply_item_stat_effects(raw, 1)
+                }
             }
             item_id::FORT_12_PISTOL => self.select_weapon_slot((raw - 116) as i8),
             raw if crate::items::item_class(raw) == crate::items::ItemClass::Rifle => {
@@ -1565,7 +1736,7 @@ impl GameplayState {
             // a no-op. Previously the missing assignment still applied the
             // fifth artifact's stats, leaving an invisible equipped effect.
             raw if crate::items::item_class(raw) == crate::items::ItemClass::Artifact
-                && assigned_equipment_slot =>
+                && matches!(equip_result, crate::items::EquipItemResult::Equipped { .. }) =>
             {
                 self.apply_item_stat_effects(raw, 1)
             }
@@ -1608,7 +1779,23 @@ impl GameplayState {
         if raw == item_id::FORT_12_PISTOL {
             return;
         }
-        self.clear_equipped_item_slot(raw);
+        let Some(equipment_slot) = self
+            .player
+            .equipped_item_instance_ids_by_slot
+            .iter()
+            .position(|equipped| {
+                equipped.is_some_and(|id| {
+                    context
+                        .inventory
+                        .iter()
+                        .find(|item| item.id == id)
+                        .is_some_and(|item| item.item_type == raw)
+                })
+            })
+        else {
+            return;
+        };
+        self.player.equipped_item_instance_ids_by_slot[equipment_slot] = None;
         match raw {
             item_id::ANTI_RADIATION_COMPLEX => {
                 self.player.anti_radiation_active = false;
@@ -1625,6 +1812,46 @@ impl GameplayState {
             _ => {}
         }
         self.clamp_player_stats();
+        self.keep_equipped_items_first(&mut context.inventory);
+    }
+
+    /// Unequips the concrete occurrence selected by the equipment carousel.
+    /// Duplicate raw IDs no longer make an unequipped copy take off a
+    /// different copy, and duplicate artifacts clear only one occupied slot.
+    pub fn deactivate_inventory_slot(
+        &mut self,
+        context: &mut DialogueContext,
+        inventory_slot: usize,
+        effects: &mut FrameEffects,
+    ) {
+        let equipment = crate::items::EquipmentInventoryView::new(
+            &context.inventory,
+            &self.player.equipped_item_instance_ids_by_slot,
+        );
+        let Some(equipment_slot) = equipment.equipment_slot(inventory_slot) else {
+            return;
+        };
+        let Some(raw) = context
+            .inventory
+            .get(inventory_slot)
+            .map(|item| item.item_type)
+        else {
+            return;
+        };
+        if raw == item_id::FORT_12_PISTOL {
+            return;
+        }
+        self.player.equipped_item_instance_ids_by_slot[equipment_slot] = None;
+        match crate::items::item_class(raw) {
+            crate::items::ItemClass::Armor => self.apply_item_stat_effects(raw, -1),
+            crate::items::ItemClass::Rifle => {
+                self.activate_inventory_item(context, item_id::FORT_12_PISTOL, effects)
+            }
+            crate::items::ItemClass::Artifact => self.apply_item_stat_effects(raw, -1),
+            _ => {}
+        }
+        self.clamp_player_stats();
+        self.keep_equipped_items_first(&mut context.inventory);
     }
 
     /// `adjustArmorProtectionStats(short, short, short, int)`: each stat
@@ -1764,23 +1991,20 @@ impl GameplayState {
     /// The returned indices point into `inventory`; no second item owner is
     /// stored in [`ShopState`]. Engine transactions and presentation both use
     /// this same derivation.
-    pub fn shop_player_inventory_slots(&self, screen: ShopScreen, inventory: &[i16]) -> Vec<usize> {
+    pub fn shop_player_inventory_slots(
+        &self,
+        screen: ShopScreen,
+        inventory: &[InventoryItem],
+    ) -> Vec<usize> {
         if screen == ShopScreen::Transfer {
             return (0..inventory.len()).collect();
         }
-        let mut equipped: Vec<i16> = self
-            .player
-            .equipped_item_ids_by_slot
-            .iter()
-            .copied()
-            .filter(|&raw| raw != -1)
-            .collect();
+        let equipped = self.equipped_inventory_slots(inventory);
         inventory
             .iter()
             .enumerate()
-            .filter_map(|(slot, &raw)| {
-                if let Some(equipped_slot) = equipped.iter().position(|&item| item == raw) {
-                    equipped.remove(equipped_slot);
+            .filter_map(|(slot, _)| {
+                if equipped.contains(&slot) {
                     None
                 } else {
                     Some(slot)
@@ -1790,10 +2014,14 @@ impl GameplayState {
     }
 
     /// Value view of [`Self::shop_player_inventory_slots`] for presentation.
-    pub fn shop_player_inventory(&self, screen: ShopScreen, inventory: &[i16]) -> Vec<i16> {
+    pub fn shop_player_inventory(
+        &self,
+        screen: ShopScreen,
+        inventory: &[InventoryItem],
+    ) -> Vec<i16> {
         self.shop_player_inventory_slots(screen, inventory)
             .into_iter()
-            .map(|slot| inventory[slot])
+            .map(|slot| inventory[slot].item_type)
             .collect()
     }
 
@@ -1838,7 +2066,7 @@ impl GameplayState {
         effects: &mut FrameEffects,
     ) {
         self.try_apply_trade_money_delta(context, raw);
-        if self.is_item_equipped(raw) {
+        if self.is_item_type_equipped(&context.inventory, raw) {
             self.deactivate_inventory_item(context, raw, effects);
         }
         self.remove_selected_item(context, raw, slot);
@@ -2021,7 +2249,7 @@ impl GameplayState {
                         let purchased_slot = context
                             .inventory
                             .iter()
-                            .rposition(|&item| item == raw)
+                            .rposition(|item| item.item_type == raw)
                             .unwrap_or(previous_inventory_len);
                         let selected = self
                             .shop_player_inventory_slots(ShopScreen::Trade, &context.inventory)
@@ -2042,7 +2270,7 @@ impl GameplayState {
                     let Some(&slot) = player_slots.get(shop.player_selected as usize) else {
                         return;
                     };
-                    let raw = context.inventory[slot];
+                    let raw = context.inventory[slot].item_type;
                     self.sell_item(context, raw, slot, effects);
                     self.relatch_shop_carousels(context);
                 }
@@ -2082,8 +2310,8 @@ impl GameplayState {
                     let Some(&slot) = player_slots.get(shop.player_selected as usize) else {
                         return;
                     };
-                    let raw = context.inventory[slot];
-                    if self.is_item_equipped(raw) {
+                    let raw = context.inventory[slot].item_type;
+                    if self.is_inventory_slot_equipped(&context.inventory, slot) {
                         self.deactivate_inventory_item(context, raw, effects);
                     }
                     self.remove_selected_item(context, raw, slot);
@@ -3793,7 +4021,7 @@ impl GameplayState {
                 radiation_defense_percent: saved.player.radiation_defense_percent,
                 maximum_carry_weight_tenths: saved.player.maximum_carry_weight_tenths,
                 attribute_upgrade_counts: saved.player.attribute_upgrade_counts,
-                equipped_item_ids_by_slot: saved.player.equipped_item_ids_by_slot,
+                equipped_item_instance_ids_by_slot: saved.player.equipped_item_instance_ids_by_slot,
                 ..PlayerCombat::new_game()
             },
             aim: AimState::default(),
@@ -4443,7 +4671,13 @@ impl GameplayState {
         effects: &mut FrameEffects,
     ) {
         let target = if self.player.current_weapon_slot == 0 {
-            self.player.equipped_item_ids_by_slot[0]
+            let Some(id) = self.player.equipped_item_instance_ids_by_slot[0] else {
+                return;
+            };
+            let Some(item) = context.inventory.iter().find(|item| item.id == id) else {
+                return;
+            };
+            item.item_type
         } else {
             item_id::FORT_12_PISTOL
         };
@@ -5258,14 +5492,14 @@ mod tests {
         state.player.maximum_carry_weight_tenths = 12;
         state.add_inventory_item(&mut context, item_id::AK_47, &mut effects);
         assert!(
-            !context.inventory.contains(&item_id::AK_47),
+            !has_item(&context, item_id::AK_47),
             "an over-limit rifle is refused"
         );
         state.player.maximum_carry_weight_tenths = 350;
         state.add_inventory_item(&mut context, item_id::MONEY_100, &mut effects);
         assert_eq!(context.money, 100);
         assert!(
-            !context.inventory.contains(&item_id::MONEY_100),
+            !has_item(&context, item_id::MONEY_100),
             "money pickups consume themselves"
         );
         assert!(
@@ -5464,22 +5698,122 @@ mod tests {
         assert_eq!(state.player.anomaly_defense_percent, 0, "clamped at zero");
         assert_eq!(state.player.maximum_carry_weight_tenths, 450);
         assert_eq!(state.player.maximum_health, 120);
-        assert_eq!(state.player.equipped_item_ids_by_slot[3], item_id::BATTERY);
-        assert!(state.is_item_equipped(item_id::BATTERY));
+        let battery_id = context
+            .inventory
+            .iter()
+            .find(|item| item.item_type == item_id::BATTERY)
+            .expect("Battery is carried")
+            .id;
+        assert_eq!(
+            state.player.equipped_item_instance_ids_by_slot[3],
+            Some(battery_id)
+        );
+        assert!(state.is_item_type_equipped(&context.inventory, item_id::BATTERY));
 
         state.deactivate_inventory_item(&mut context, item_id::BATTERY, &mut effects);
         assert_eq!(state.player.radiation_defense_percent, 0);
         assert_eq!(state.player.maximum_carry_weight_tenths, 350);
         assert_eq!(state.player.maximum_health, 100);
-        assert_eq!(state.player.equipped_item_ids_by_slot[3], -1);
+        assert_eq!(state.player.equipped_item_instance_ids_by_slot[3], None);
         // Health is clamped down with the maximum.
         assert_eq!(state.player.current_health, 100);
 
         // The pistol refuses deactivation outright.
         state.deactivate_inventory_item(&mut context, item_id::FORT_12_PISTOL, &mut effects);
+        assert!(state.player.equipped_item_instance_ids_by_slot[1].is_some());
+    }
+
+    #[test]
+    fn carried_occurrences_have_unique_ids_and_duplicate_artifacts_do_not_stack() {
+        let (mut state, mut context, _) = fresh();
+        let mut effects = FrameEffects::default();
+        state.add_inventory_item(&mut context, item_id::BATTERY, &mut effects);
+        state.add_inventory_item(&mut context, item_id::BATTERY, &mut effects);
+        let batteries: Vec<_> = context
+            .inventory
+            .iter()
+            .filter(|item| item.item_type == item_id::BATTERY)
+            .copied()
+            .collect();
+        assert_eq!(batteries.len(), 2);
+        assert_ne!(batteries[0].id, batteries[1].id);
+
+        let first = context
+            .inventory
+            .iter()
+            .position(|item| item.id == batteries[0].id)
+            .expect("first Battery occurrence");
+        state.activate_inventory_slot(&mut context, first, &mut effects);
+        let second = context
+            .inventory
+            .iter()
+            .position(|item| item.id == batteries[1].id)
+            .expect("second Battery occurrence");
+        state.activate_inventory_slot(&mut context, second, &mut effects);
+
         assert_eq!(
-            state.player.equipped_item_ids_by_slot[1],
-            item_id::FORT_12_PISTOL
+            state
+                .player
+                .equipped_item_instance_ids_by_slot
+                .iter()
+                .filter(|equipped| equipped.is_some())
+                .count(),
+            2,
+            "only the pistol and one Battery are equipped"
+        );
+        assert_eq!(state.player.radiation_defense_percent, 10);
+        assert!(!state.is_inventory_slot_equipped(&context.inventory, second));
+    }
+
+    #[test]
+    fn equipping_moves_that_occurrence_to_the_front_without_losing_identity() {
+        let (mut state, mut context, _) = fresh();
+        let mut effects = FrameEffects::default();
+        context.push_inventory_item(item_id::FIELD_FIRST_AID_KIT);
+        let battery = context.push_inventory_item(item_id::BATTERY);
+        state.activate_inventory_slot(&mut context, 2, &mut effects);
+
+        assert_eq!(context.inventory[0].item_type, item_id::FORT_12_PISTOL);
+        assert_eq!(context.inventory[1].id, battery);
+        assert_eq!(context.inventory[2].item_type, item_id::FIELD_FIRST_AID_KIT);
+    }
+
+    #[test]
+    fn inventory_sort_keeps_equipment_first_then_uses_gameplay_categories() {
+        let (mut state, mut context, _) = fresh();
+        let mut effects = FrameEffects::default();
+        context.push_inventory_item(item_id::ENFIELD_L85S_MAGAZINE);
+        context.push_inventory_item(item_id::FIELD_FIRST_AID_KIT);
+        context.push_inventory_item(item_id::HOLLOW);
+        context.push_inventory_item(item_id::LEATHER_JACKET);
+        context.push_inventory_item(item_id::AK_47);
+        context.push_inventory_item(item_id::ANTI_RADIATION_COMPLEX);
+        let battery = context.push_inventory_item(item_id::BATTERY);
+        let battery_slot = context
+            .inventory
+            .iter()
+            .position(|item| item.id == battery)
+            .expect("Battery occurrence");
+        state.activate_inventory_slot(&mut context, battery_slot, &mut effects);
+
+        state.sort_inventory(&mut context.inventory);
+        let item_types: Vec<_> = context
+            .inventory
+            .iter()
+            .map(|item| item.item_type)
+            .collect();
+        assert_eq!(
+            item_types,
+            vec![
+                item_id::FORT_12_PISTOL,
+                item_id::BATTERY,
+                item_id::AK_47,
+                item_id::LEATHER_JACKET,
+                item_id::HOLLOW,
+                item_id::FIELD_FIRST_AID_KIT,
+                item_id::ANTI_RADIATION_COMPLEX,
+                item_id::ENFIELD_L85S_MAGAZINE,
+            ]
         );
     }
 
@@ -5493,9 +5827,18 @@ mod tests {
         for artifact in item_id::JELLYFISH..item_id::MOONLIGHT {
             state.activate_inventory_item(&mut context, artifact, &mut effects);
         }
+        let equipped_types: Vec<_> = state.player.equipped_item_instance_ids_by_slot[3..7]
+            .iter()
+            .map(|equipped| {
+                equipped
+                    .and_then(|id| context.inventory.iter().find(|item| item.id == id))
+                    .map(|item| item.item_type)
+                    .unwrap_or(-1)
+            })
+            .collect();
         assert_eq!(
-            state.player.equipped_item_ids_by_slot[3..7],
-            [
+            equipped_types,
+            vec![
                 item_id::JELLYFISH,
                 item_id::FIREBALL,
                 item_id::CRYSTAL,
@@ -5510,7 +5853,7 @@ mod tests {
 
         state.activate_inventory_item(&mut context, item_id::MOONLIGHT, &mut effects);
 
-        assert!(!state.is_item_equipped(item_id::MOONLIGHT));
+        assert!(!state.is_item_type_equipped(&context.inventory, item_id::MOONLIGHT));
         assert_eq!(
             (
                 state.player.weapon_accuracy_percent,
@@ -5533,7 +5876,7 @@ mod tests {
         assert_eq!(state.player.current_weapon_slot, 1);
         state.deactivate_inventory_item(&mut context, item_id::AK_47, &mut effects);
         assert_eq!(state.player.current_weapon_slot, 0);
-        assert_eq!(state.player.equipped_item_ids_by_slot[0], -1);
+        assert_eq!(state.player.equipped_item_instance_ids_by_slot[0], None);
     }
 
     /// The trade arithmetic: buying debits the full price and refuses only
@@ -5565,7 +5908,7 @@ mod tests {
         assert_eq!(context.money, 150);
         assert_eq!(state.player.bullet_defense_percent, 0);
         assert!(!has_item(&context, item_id::LEATHER_JACKET));
-        assert_eq!(state.player.equipped_item_ids_by_slot[2], -1);
+        assert_eq!(state.player.equipped_item_instance_ids_by_slot[2], None);
     }
 
     #[test]
@@ -5594,12 +5937,10 @@ mod tests {
     #[test]
     fn trade_stock_subtracts_one_occurrence_for_each_equipped_copy() {
         let (mut state, mut context, _) = fresh();
-        context.inventory.extend([
-            item_id::BATTERY,
-            item_id::FIELD_FIRST_AID_KIT,
-            item_id::BATTERY,
-        ]);
-        state.player.equipped_item_ids_by_slot[3] = item_id::BATTERY;
+        let battery = context.push_inventory_item(item_id::BATTERY);
+        context.push_inventory_item(item_id::FIELD_FIRST_AID_KIT);
+        context.push_inventory_item(item_id::BATTERY);
+        state.player.equipped_item_instance_ids_by_slot[3] = Some(battery);
 
         assert_eq!(
             state.shop_player_inventory_slots(ShopScreen::Trade, &context.inventory),

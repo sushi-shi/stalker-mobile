@@ -77,7 +77,7 @@ fn whistlers_rescue_reply_draws_the_localized_key_hint() {
         .cloned()
         .unwrap();
     let mut context = DialogueContext::default();
-    context.inventory.push(101);
+    context.push_inventory_item(101);
     let mut conversation = DialogueMachine::start(graph, 0, &mut context).unwrap();
     conversation.choose(0, &mut context).unwrap();
     conversation.choose(0, &mut context).unwrap();

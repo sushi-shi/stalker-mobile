@@ -855,11 +855,7 @@ pub fn draw_soft_keys(
             (WIDTH - ((3 * bar_width) / 4), (HEIGHT - bar_height) + 2)
         };
         if center_text != -1 {
-            let rifle_equipped = gameplay
-                .player
-                .equipped_item_ids_by_slot
-                .iter()
-                .any(|&item| item == 117 || item == 118 || item == 119);
+            let rifle_equipped = gameplay.player.equipped_item_instance_ids_by_slot[0].is_some();
             let font = if (center_text != text_id::WEAPON_TOGGLE as i32 || rifle_equipped)
                 && !in_connection
             {

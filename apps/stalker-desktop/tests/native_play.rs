@@ -958,12 +958,21 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
         harness.chrome_input(ChromeInput::Right);
     }
     assert_eq!(selected(&harness), 110, "the carousel reached the jacket");
+    let jacket_id = harness
+        .play
+        .session
+        .campaign()
+        .inventory
+        .iter()
+        .find(|item| item.item_type == 110)
+        .expect("jacket is carried")
+        .id;
     assert!(
         !harness
             .gameplay()
             .player
-            .equipped_item_ids_by_slot
-            .contains(&110),
+            .equipped_item_instance_ids_by_slot
+            .contains(&Some(jacket_id)),
         "not equipped yet"
     );
     let before_equip = harness.capture();
@@ -975,8 +984,8 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
         harness
             .gameplay()
             .player
-            .equipped_item_ids_by_slot
-            .contains(&110),
+            .equipped_item_instance_ids_by_slot
+            .contains(&Some(jacket_id)),
         "the recovered toggle equipped the jacket"
     );
     let equipped_frame = harness.capture();

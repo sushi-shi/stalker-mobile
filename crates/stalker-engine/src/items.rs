@@ -8,6 +8,55 @@
 //! dialogue DSL uses, so dialogue and gameplay move items through one shared
 //! inventory vocabulary.
 
+use serde::{Deserialize, Deserializer, Serialize};
+
+/// Stable identity of one carried occurrence. This is deliberately distinct
+/// from the recovered `short` item type: two Batteries have equal item types
+/// and different instance IDs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct InventoryItemId(pub u32);
+
+/// One entry in the campaign's canonical ordered inventory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct InventoryItem {
+    pub id: InventoryItemId,
+    pub item_type: i16,
+}
+
+impl PartialEq<i16> for InventoryItem {
+    fn eq(&self, other: &i16) -> bool {
+        self.item_type == *other
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum InventoryItemWire {
+    Current {
+        id: InventoryItemId,
+        item_type: i16,
+    },
+    /// Saves written before per-occurrence identity stored only the recovered
+    /// raw item type. ID zero is a migration marker and is never allocated.
+    Legacy(i16),
+}
+
+impl<'de> Deserialize<'de> for InventoryItem {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Ok(match InventoryItemWire::deserialize(deserializer)? {
+            InventoryItemWire::Current { id, item_type } => Self { id, item_type },
+            InventoryItemWire::Legacy(item_type) => Self {
+                id: InventoryItemId(0),
+                item_type,
+            },
+        })
+    }
+}
+
 /// Raw N70 item IDs (`ItemId.java`).
 pub mod item_id {
     pub const MAP_UNLOCK: i16 = 100;
@@ -58,13 +107,112 @@ pub mod weapon_slot {
     pub const COUNT: usize = 4;
 }
 
-/// Indices in `equipped_item_ids_by_slot` recovered from `GameState`.
+/// Indices in the recovered seven-slot loadout.
 pub mod equipped_slot {
     pub const RIFLE: usize = 0;
     pub const PISTOL: usize = 1;
     pub const ARMOR: usize = 2;
     pub const ARTIFACT_FIRST: usize = 3;
     pub const ARTIFACT_END: usize = 7;
+}
+
+/// Result of asking the recovered seven-slot loadout to equip an item.
+/// Keeping these cases explicit prevents callers from applying item effects
+/// after an assignment was refused or was already represented.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EquipItemResult {
+    Equipped { replaced: Option<InventoryItemId> },
+    AlreadyEquipped,
+    SlotsFull,
+    NotEquipment,
+}
+
+/// Assigns one item to the recovered loadout owner.
+///
+/// Artifact IDs are unique within the loadout: carrying duplicate artifacts
+/// is allowed, but a second occurrence of an already equipped artifact cannot
+/// consume another artifact slot or stack its stat row.
+pub fn equip_item(
+    equipped: &mut [Option<InventoryItemId>; 7],
+    inventory: &[InventoryItem],
+    inventory_slot: usize,
+) -> EquipItemResult {
+    let Some(item) = inventory.get(inventory_slot).copied() else {
+        return EquipItemResult::NotEquipment;
+    };
+    if equipped.contains(&Some(item.id))
+        || equipped.iter().flatten().any(|equipped_id| {
+            inventory
+                .iter()
+                .find(|candidate| candidate.id == *equipped_id)
+                .is_some_and(|candidate| candidate.item_type == item.item_type)
+        })
+    {
+        return EquipItemResult::AlreadyEquipped;
+    }
+    let destination = match item_class(item.item_type) {
+        ItemClass::Armor => equipped_slot::ARMOR,
+        ItemClass::Pistol => equipped_slot::PISTOL,
+        ItemClass::Rifle => equipped_slot::RIFLE,
+        ItemClass::Artifact => {
+            let Some(slot) = (equipped_slot::ARTIFACT_FIRST..equipped_slot::ARTIFACT_END)
+                .find(|&slot| equipped[slot].is_none())
+            else {
+                return EquipItemResult::SlotsFull;
+            };
+            slot
+        }
+        _ => return EquipItemResult::NotEquipment,
+    };
+    let replaced = equipped[destination];
+    equipped[destination] = Some(item.id);
+    EquipItemResult::Equipped { replaced }
+}
+
+/// One occurrence-aware projection from the recovered loadout onto the
+/// canonical carried list. All inventory UI and transactions use this view;
+/// item types are never used as occurrence identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EquipmentInventoryView {
+    equipment_slot_by_inventory_slot: Vec<Option<usize>>,
+}
+
+impl EquipmentInventoryView {
+    pub fn new(inventory: &[InventoryItem], equipped: &[Option<InventoryItemId>; 7]) -> Self {
+        let equipment_slot_by_inventory_slot = inventory
+            .iter()
+            .map(|item| {
+                equipped
+                    .iter()
+                    .position(|equipped_id| *equipped_id == Some(item.id))
+            })
+            .collect();
+        Self {
+            equipment_slot_by_inventory_slot,
+        }
+    }
+
+    pub fn equipment_slot(&self, inventory_slot: usize) -> Option<usize> {
+        self.equipment_slot_by_inventory_slot
+            .get(inventory_slot)
+            .copied()
+            .flatten()
+    }
+
+    pub fn is_equipped(&self, inventory_slot: usize) -> bool {
+        self.equipment_slot(inventory_slot).is_some()
+    }
+
+    pub fn inventory_slots(&self) -> impl Iterator<Item = usize> + '_ {
+        self.equipment_slot_by_inventory_slot
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, equipment)| equipment.map(|_| slot))
+    }
+
+    pub fn count(&self) -> usize {
+        self.inventory_slots().count()
+    }
 }
 
 /// Reviewed behavioral class of a raw N70 item ID.
