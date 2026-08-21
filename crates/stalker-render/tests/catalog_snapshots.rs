@@ -221,7 +221,7 @@ fn ported_stalker_walk_pose_closes_the_head_seam() {
     for (time, expected_hash, expected_foreground) in [
         (0.0, 0x48c8_36d8_6f93_25bd, 11_366),
         (1_400.0, 0x757c_3592_a2fc_08f9, 17_534),
-        (2_400.0, 0x4fb1_3d6a_71c_01189, 15_471),
+        (2_400.0, 0x4fb1_3d6a_71c0_1189, 15_471),
     ] {
         let snapshot = render(
             &loaded.scene,
