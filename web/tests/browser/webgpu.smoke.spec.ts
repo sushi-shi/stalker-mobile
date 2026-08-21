@@ -1249,6 +1249,24 @@ test("saving then returning to the main menu exposes the same slot", async ({ pa
   )).toBe(true);
   await expect(page.locator("[data-play-status]")).toBeHidden();
 
+  // A later pause-menu visit has not saved yet. Saving into the occupied
+  // single slot must therefore ask before overwriting it, retain the exact
+  // Save Game row when cancelled, and only mark this visit safe after Yes.
+  await pressKey(page, "ArrowUp");
+  await pressKey(page, "Enter");
+  await expect.poll(() => chromeScreen(page)).toBe("playing");
+  await pressKey(page, "Escape");
+  await expect.poll(() => chromeScreen(page)).toBe("list");
+  await pressKey(page, "ArrowDown");
+  await pressKey(page, "Enter");
+  await expect.poll(() => chromeScreen(page)).toBe("confirmation");
+  await pressKey(page, "Escape");
+  await expect.poll(() => chromeScreen(page)).toBe("list");
+  await pressKey(page, "Enter");
+  await expect.poll(() => chromeScreen(page)).toBe("confirmation");
+  await pressKey(page, "KeyE");
+  await expect.poll(() => chromeScreen(page)).toBe("list");
+
   // Main Menu is deliberately last: from Save Game, move through Resume and
   // wrap to the final row.
   await pressKey(page, "ArrowUp");
@@ -1425,6 +1443,8 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   await expect.poll(() => chromeScreen(page)).toBe("list");
   await pressKey(page, "ArrowUp");
   await pressKey(page, "Enter");
+  await expect.poll(() => chromeScreen(page)).toBe("confirmation");
+  await pressKey(page, "KeyE");
   await expect.poll(() => chromeScreen(page)).toBe("main_menu");
   await page.keyboard.type("letov");
   await expect.poll(() => page.evaluate(() => JSON.parse(
