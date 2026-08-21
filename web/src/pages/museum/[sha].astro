@@ -76,6 +76,15 @@ interface Props { resource: ResourceRecord; resourceVersions: ResourceRecord[]; 
 const { resource, resourceVersions, buildNavigation, levelNavigation, previous, next } = Astro.props as Props;
 const base = import.meta.env.BASE_URL;
 const name = displayName(resource);
+const buildOrder = new Map(buildNavigation.map((entry, index) => [entry.archive, index]));
+const firstBuildRank = (archives: string[]) => Math.min(
+  ...archives.map((archive) => buildOrder.get(archive) ?? Number.MAX_SAFE_INTEGER),
+);
+const compareBuildPresentation = (
+  left: { archives: string[]; mascot: boolean },
+  right: { archives: string[]; mascot: boolean },
+) => Number(left.mascot) - Number(right.mascot)
+  || firstBuildRank(left.archives) - firstBuildRank(right.archives);
 const syntheticM3gNodes = museumM3gNodes(resource);
 const syntheticG2dNodes = museumG2dNodes(resource);
 const syntheticNodes = [...syntheticM3gNodes, ...syntheticG2dNodes]
@@ -112,6 +121,9 @@ const modelRuntimeLabel = (variant: ResourceRecord) => {
           ? "Mascot · Sony Ericsson"
           : null;
 };
+const isMascotModelVariant = (variant: ResourceRecord) =>
+  variant.kind === "model/mascot-mbac"
+  || variant.level_object_sets[0]?.runtime_profile === "mascot";
 // Model payload and material atlas are one presentation choice. Keeping them
 // in separate controls allowed the visible model and texture labels to
 // describe different builds, and made a cross-format comparison take two
@@ -131,9 +143,15 @@ const modelVariantOptions = resourceVersions.flatMap((variant) => {
       textureSet: set?.id ?? null,
       label: modelLabel ? `${modelLabel} · ${materialLabel}` : materialLabel,
       href: `${base}museum/${variant.sha256}/${query}`,
+      archives: set?.archives ?? archives,
+      mascot: isMascotModelVariant(variant),
     };
   });
-});
+})
+  // Match the level build selector: Nokia/Samsung presentations first and
+  // Sony Ericsson Mascot presentations last, using the canonical build order
+  // inside each family and keeping every texture set beside its model payload.
+  .sort(compareBuildPresentation);
 // Original PNG resources are already browser-ready and deliberately have no
 // redundant derived preview. Their own blob is the exhibit image.
 const preview = assetUrl(
@@ -188,9 +206,12 @@ const placementSets = resourceVersions.flatMap((variant) => variant.level_object
   // A semantic map may be reached through either of its byte-distinct source
   // payloads, whose catalog order is not a presentation contract. Keep the
   // M3G phone builds first and the Sony Ericsson Mascot builds last on every
-  // level while preserving the recovered order within each runtime family.
-  .sort((left, right) =>
-    Number(left.runtime_profile === "mascot") - Number(right.runtime_profile === "mascot"));
+  // level. The canonical build rank is shared with the model + textures
+  // selector, so both controls put K300 before K750 within the Mascot family.
+  .sort((left, right) => compareBuildPresentation(
+    { archives: left.archives, mascot: left.runtime_profile === "mascot" },
+    { archives: right.archives, mascot: right.runtime_profile === "mascot" },
+  ));
 const initialRuntime = resource.level_object_sets[0]?.runtime_profile ?? placementSets[0]?.runtime_profile;
 // The shared character model ships no skin of its own: every body appearance
 // names `null.png`. What an enemy actually wears is bound at runtime from the

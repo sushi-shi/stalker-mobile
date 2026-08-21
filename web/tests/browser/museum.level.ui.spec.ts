@@ -28,6 +28,9 @@ test("a built map build selector switches between resident M3G and Mascot varian
     ...runtimeOrder.filter((runtime) => runtime === "m3g"),
     ...runtimeOrder.filter((runtime) => runtime === "mascot"),
   ]);
+  const buildLabels = await selector.locator("option").allTextContents();
+  expect(buildLabels.findIndex((label) => label.includes("sony-ericsson-k300.jar")))
+    .toBeLessThan(buildLabels.findIndex((label) => label.includes("sony-ericsson-k750.jar")));
 
   // The museum intentionally warms five exhibits in each direction during
   // idle time. Finish that unrelated work before observing the stricter

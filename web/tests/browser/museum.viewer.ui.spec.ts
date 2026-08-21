@@ -219,6 +219,11 @@ test("the combined model and texture selector preserves cross-format inspection 
   const beforeFootprint = await footprint();
   const selector = host.locator("[data-model-variant]");
   await expect(selector.locator("option")).toHaveCount(4);
+  const orderedVariants = await selector.locator("option").allTextContents();
+  expect(orderedVariants.slice(0, 2).every((label) => label.startsWith("Z1 · Nokia/Samsung"))).toBe(true);
+  expect(orderedVariants.slice(2).every((label) => label.startsWith("Mascot MBAC · Sony Ericsson"))).toBe(true);
+  expect(await selector.locator("option").evaluateAll((options) => options.map((option) =>
+    option.getAttribute("data-resource")))).toEqual([uazZ1, uazZ1, uazK500, uazK750]);
   await expect(selector.locator(`option[data-resource="${uazZ1}"]`)).toHaveCount(2);
   await expect(selector.locator(`option[value*="${uazZ1}"]`).first()).toContainText("Z1 · Nokia/Samsung");
   await expect(selector.locator(`option[value*="${uazK750}"]`)).toContainText("Mascot MBAC · Sony Ericsson");
