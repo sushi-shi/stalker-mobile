@@ -27,7 +27,7 @@ use stalker_engine::{
     GameConfig, GameEvent, GameSession, HostCommand, InputCommand, InspectionCamera, SaveGame,
 };
 use stalker_formats::data_pack::DataPack;
-use stalker_present::driver::{apply_resident_scene_policy, GamePresenter};
+use stalker_present::driver::{apply_resident_scene_policy, GamePresenter, PrimitiveRoles};
 use stalker_present::hud::HudState;
 use stalker_present::pack::ChromePack;
 use stalker_present::screens::{ChromeAction, ChromeInput, PlayChrome};
@@ -1759,6 +1759,7 @@ impl ModernGame {
             .borrow_mut()
             .configure_interactive_visual_bounds(interactive_bounds.clone());
         *self.resident_interactive_bounds.borrow_mut() = interactive_bounds;
+        let primitive_roles = PrimitiveRoles::from(&assembled);
         let texture_array = js_sys::Array::new();
         for image in assembled.texture_images {
             texture_array.push(&image.unwrap_or(JsValue::UNDEFINED));
@@ -1770,10 +1771,7 @@ impl ModernGame {
             .collect();
         let primitive_count = assembled.scene.primitives.len();
         let presenter = GamePresenter::new(
-            assembled.enemy_primitives,
-            assembled.character_primitives,
-            assembled.player_primitives,
-            assembled.target_marker_primitives,
+            primitive_roles,
             base_phase_offsets_ms,
             &assembled.partitions,
             primitive_count,
@@ -1825,7 +1823,7 @@ impl ModernGame {
             audio: Rc::clone(&self.audio),
             discard_save: Rc::clone(&self.discard_save),
         };
-        start_scene_viewer(
+        let viewer = start_scene_viewer(
             canvas,
             assembled.scene,
             texture_array,
@@ -1836,6 +1834,10 @@ impl ModernGame {
             Some(driver),
             None,
         )
-        .await
+        .await?;
+        // Live play follows JSR-184's default back-face culling. The museum's
+        // inspection viewer remains explicitly two-sided.
+        viewer.set_show_back_faces(false);
+        Ok(viewer)
     }
 }

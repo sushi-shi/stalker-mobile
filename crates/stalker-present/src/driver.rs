@@ -19,7 +19,10 @@
 
 use stalker_content::LevelId;
 use stalker_engine::{GameEvent, GameSession, GameSnapshot};
-use stalker_scene::{compose::LevelPartitions, LevelRuntimeProfile};
+use stalker_scene::{
+    compose::{AssembledLevelScene, LevelPartitions},
+    LevelRuntimeProfile,
+};
 
 use crate::{GameFrame, LevelRenderBundle};
 
@@ -131,10 +134,33 @@ pub struct LivePose {
 }
 
 /// Composition-derived identity of the resident primitives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrimitiveRoles {
+    pub enemies: Vec<Option<usize>>,
+    pub characters: Vec<bool>,
+    pub players: Vec<bool>,
+    pub player_weapon_slots: Vec<Option<i8>>,
+    pub target_markers: Vec<bool>,
+}
+
+impl<T> From<&AssembledLevelScene<T>> for PrimitiveRoles {
+    fn from(assembled: &AssembledLevelScene<T>) -> Self {
+        Self {
+            enemies: assembled.enemy_primitives.clone(),
+            characters: assembled.character_primitives.clone(),
+            players: assembled.player_primitives.clone(),
+            player_weapon_slots: assembled.player_weapon_slots.clone(),
+            target_markers: assembled.target_marker_primitives.clone(),
+        }
+    }
+}
+
+/// Composition-derived identity of the resident primitives.
 pub struct GamePresenter {
     enemy_primitives: Vec<Option<usize>>,
     character_primitives: Vec<bool>,
     player_primitives: Vec<bool>,
+    player_weapon_slots: Vec<Option<i8>>,
     target_marker_primitives: Vec<bool>,
     base_phase_offsets_ms: Vec<f32>,
     primitive_slots: Vec<Option<usize>>,
@@ -148,10 +174,7 @@ impl GamePresenter {
     /// `live_phase_offsets` are the assembly-time `phase_offset_ms` values
     /// (0.0 for non-live primitives).
     pub fn new(
-        enemy_primitives: Vec<Option<usize>>,
-        character_primitives: Vec<bool>,
-        player_primitives: Vec<bool>,
-        target_marker_primitives: Vec<bool>,
+        roles: PrimitiveRoles,
         base_phase_offsets_ms: Vec<f32>,
         partitions: &LevelPartitions,
         primitive_count: usize,
@@ -167,10 +190,11 @@ impl GamePresenter {
             }
         }
         Self {
-            enemy_primitives,
-            character_primitives,
-            player_primitives,
-            target_marker_primitives,
+            enemy_primitives: roles.enemies,
+            character_primitives: roles.characters,
+            player_primitives: roles.players,
+            player_weapon_slots: roles.player_weapon_slots,
+            target_marker_primitives: roles.target_markers,
             base_phase_offsets_ms,
             primitive_slots: partitions.primitive_slots(primitive_count),
             primitive_profiles,
@@ -238,6 +262,7 @@ impl GamePresenter {
             .len()
             .max(self.character_primitives.len())
             .max(self.player_primitives.len());
+        let count = count.max(self.player_weapon_slots.len());
         let count = count.max(self.target_marker_primitives.len());
         (0..count)
             .filter_map(|index| {
@@ -300,6 +325,7 @@ impl GamePresenter {
             .len()
             .max(self.character_primitives.len())
             .max(self.player_primitives.len());
+        let count = count.max(self.player_weapon_slots.len());
         let count = count.max(self.target_marker_primitives.len());
         for index in 0..count {
             let enemy = self.enemy_primitives.get(index).copied().flatten();
@@ -341,6 +367,15 @@ impl GamePresenter {
                         glam::Quat::from_rotation_y(player.yaw_degrees.to_radians()).to_array(),
                     );
                     pose.phase_offset_ms = player.pose_time_ms - world_time_ms;
+                    if self
+                        .player_weapon_slots
+                        .get(index)
+                        .copied()
+                        .flatten()
+                        .is_some_and(|weapon_slot| weapon_slot != player.weapon_slot)
+                    {
+                        pose.hidden = true;
+                    }
                 } else {
                     pose.hidden = true;
                 }
@@ -442,10 +477,13 @@ mod tests {
         // Primitives: 0 = character (section 0), 1 = enemy 0 (section 0),
         // 2 = enemy 0 of section 1, 3 = plain scenery.
         let presenter = GamePresenter::new(
-            vec![None, Some(0), Some(0), None],
-            vec![true, false, false, false],
-            vec![false; 4],
-            vec![false; 4],
+            PrimitiveRoles {
+                enemies: vec![None, Some(0), Some(0), None],
+                characters: vec![true, false, false, false],
+                players: vec![false; 4],
+                player_weapon_slots: vec![None; 4],
+                target_markers: vec![false; 4],
+            },
             vec![250.0, 300.0, 500.0, 0.0],
             &partitions(),
             4,
@@ -491,10 +529,13 @@ mod tests {
     #[test]
     fn a_third_person_player_is_visible_only_in_the_active_walk() {
         let presenter = GamePresenter::new(
-            vec![None; 4],
-            vec![false; 4],
-            vec![true, false, true, false],
-            vec![false; 4],
+            PrimitiveRoles {
+                enemies: vec![None; 4],
+                characters: vec![false; 4],
+                players: vec![true; 4],
+                player_weapon_slots: vec![None, Some(2), None, Some(2)],
+                target_markers: vec![false; 4],
+            },
             vec![0.0; 4],
             &partitions(),
             4,
@@ -504,16 +545,27 @@ mod tests {
             position: [2.5, 0.0, 6.5],
             yaw_degrees: 145.0,
             pose_time_ms: 2_400.0,
+            weapon_slot: 0,
         });
         let poses = presenter.frame_poses(&walking);
-        assert_eq!(poses.len(), 2);
+        assert_eq!(poses.len(), 4);
         assert!(!poses[0].hidden);
         assert_eq!(poses[0].translation, Some([2.5, 0.0, 6.5]));
         assert!(poses[0].orientation.is_some());
         assert_eq!(poses[0].phase_offset_ms, 1_400.0);
+        assert!(poses[1].hidden, "the pistol has no third-person mesh");
         assert!(
-            poses[1].hidden,
-            "the next room's resident copy stays hidden"
+            poses[2].hidden && poses[3].hidden,
+            "the next room stays hidden"
+        );
+
+        walking.player.as_mut().unwrap().weapon_slot = 2;
+        let armed = presenter.frame_poses(&walking);
+        assert!(!armed[0].hidden, "the player body remains visible");
+        assert!(!armed[1].hidden, "Groza selects the resident Groza mesh");
+        assert!(
+            armed[2].hidden && armed[3].hidden,
+            "other rooms stay hidden"
         );
 
         walking.player = None;
@@ -526,10 +578,13 @@ mod tests {
     #[test]
     fn the_blood_marker_uses_only_the_active_sections_resident_sprite() {
         let presenter = GamePresenter::new(
-            vec![None; 4],
-            vec![false; 4],
-            vec![false; 4],
-            vec![false, true, false, true],
+            PrimitiveRoles {
+                enemies: vec![None; 4],
+                characters: vec![false; 4],
+                players: vec![false; 4],
+                player_weapon_slots: vec![None; 4],
+                target_markers: vec![false, true, false, true],
+            },
             vec![0.0; 4],
             &partitions(),
             4,
@@ -562,10 +617,13 @@ mod tests {
     #[test]
     fn archival_poses_hold_the_recovered_clocks_rather_than_the_clip() {
         let presenter = GamePresenter::new(
-            vec![None, Some(0), Some(0), None],
-            vec![true, false, false, false],
-            vec![false; 4],
-            vec![false; 4],
+            PrimitiveRoles {
+                enemies: vec![None, Some(0), Some(0), None],
+                characters: vec![true, false, false, false],
+                players: vec![false; 4],
+                player_weapon_slots: vec![None; 4],
+                target_markers: vec![false; 4],
+            },
             vec![250.0, 0.0, 0.0, 0.0],
             &partitions(),
             4,
@@ -615,10 +673,13 @@ mod tests {
     #[test]
     fn archival_enemy_poses_agree_with_the_stance_cycle_owner() {
         let presenter = GamePresenter::new(
-            vec![Some(0)],
-            vec![false],
-            vec![false],
-            vec![false],
+            PrimitiveRoles {
+                enemies: vec![Some(0)],
+                characters: vec![false],
+                players: vec![false],
+                player_weapon_slots: vec![None],
+                target_markers: vec![false],
+            },
             vec![0.0],
             &partitions(),
             1,
@@ -655,10 +716,13 @@ mod tests {
             }],
         );
         let presenter = GamePresenter::new(
-            vec![Some(0)],
-            vec![false],
-            vec![false],
-            vec![false],
+            PrimitiveRoles {
+                enemies: vec![Some(0)],
+                characters: vec![false],
+                players: vec![false],
+                player_weapon_slots: vec![None],
+                target_markers: vec![false],
+            },
             vec![0.0],
             &partitions,
             1,

@@ -38,6 +38,17 @@ fn third_person_locations_ship_the_scripted_player_group() {
         .sections
         .iter()
         .all(|section| section.player.is_some()));
+    for section in &bundle.manifest.sections {
+        let weapon_slots: Vec<_> = section
+            .player
+            .as_ref()
+            .expect("third-person player")
+            .components
+            .iter()
+            .filter_map(|component| component.player_weapon_slot)
+            .collect();
+        assert_eq!(weapon_slots, vec![1, 2, 3]);
+    }
     assert!(bundle.assets.iter().any(|asset| {
         asset.model == "pers.m3g" && asset.texture.as_deref() == Some("pstalker.png")
     }));

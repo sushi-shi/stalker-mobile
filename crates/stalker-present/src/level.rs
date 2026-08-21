@@ -344,6 +344,7 @@ fn character_component(
         source_user_ids,
         texture_override_user_ids,
         animation_time_ms,
+        player_weapon_slot: None,
         initially_visible: true,
     }
 }
@@ -459,6 +460,27 @@ fn third_person_player_components(
     };
     for component in &mut components {
         component.initially_visible = false;
+    }
+    for (weapon_slot, user_id) in [
+        (stalker_engine::items::weapon_slot::AK_47, 22),
+        (stalker_engine::items::weapon_slot::GROZA_OC_14, 23),
+        (stalker_engine::items::weapon_slot::ENFIELD_L85S, 24),
+    ] {
+        let mut weapon = if use_sony_art {
+            character_component(
+                sony_weapon_model(user_id).expect("the recovered long-gun node is mapped"),
+                None,
+                Vec::new(),
+                Vec::new(),
+                0.0,
+                asset_keys,
+            )
+        } else {
+            character_component("pers.m3g", None, vec![user_id], Vec::new(), 0.0, asset_keys)
+        };
+        weapon.initially_visible = false;
+        weapon.player_weapon_slot = Some(weapon_slot);
+        components.push(weapon);
     }
     components
 }

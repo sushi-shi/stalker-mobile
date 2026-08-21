@@ -467,6 +467,18 @@ Last updated: 2026-08-21
   character-weapon nodes or weapon semantics, and no weapon filtering is
   applied to it.
 
+- Restored the scripted third-person player's equipped long gun and faithful
+  face culling (2026-08-21). `configureThirdPersonPlayerEquipment` in the
+  reviewed Java and strict transliteration maps weapon slots 1/2/3 to
+  `pers.m3g` user IDs 22/23/24 while pistol slot 0 adds no mesh. Shared level
+  composition now keeps all three Sony-ported/M3G weapon components resident
+  and tags them by weapon slot; the live presenter reveals only the current
+  slot alongside the animated player body. Live native and WASM play also use
+  recovered back-face culling: `configureThirdPersonPlayerMaterials` creates
+  no `PolygonMode`, so JSR-184 retains its default `CULL_BACK`. Museum
+  inspection remains deliberately two-sided, and material-level `CULL_NONE`
+  exceptions remain honored in play.
+
 - Finished the hidden Letov first-camp replacement as the distinct
   `autumn_camp` scene (`l1s4`, replacing ordinary `l1s0`) (2026-08-19).
   Activating `letov` makes native and browser hosts assemble the same shared

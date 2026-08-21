@@ -414,7 +414,10 @@ impl PlayGpu {
                 up: self.camera.up,
             },
             screen_axes: self.camera.screen_axes(),
-            show_back_faces: true,
+            // `configureThirdPersonPlayerMaterials` installs no PolygonMode;
+            // JSR-184 therefore keeps its default CULL_BACK. Material-level
+            // recovered CULL_NONE exceptions still remain two-sided.
+            show_back_faces: false,
             active_section: self
                 .last_frame
                 .as_ref()

@@ -189,7 +189,7 @@ fn frame_params(
             up: camera.up,
         },
         screen_axes: camera.screen_axes(),
-        show_back_faces: true,
+        show_back_faces: false,
         active_section: Some(
             frame
                 .map(|frame| frame.section_index)

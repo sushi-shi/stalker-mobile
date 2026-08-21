@@ -27,7 +27,7 @@ use stalker_gpu::{
     CameraUniform, CameraView, Draw, FrameScope, GpuModel, MaterialUniform, RenderScope,
     SectionLightCameras,
 };
-use stalker_present::driver::GamePresenter;
+use stalker_present::driver::{GamePresenter, PrimitiveRoles};
 use stalker_present::{
     fly_pointer_direction, fly_speed_scale, level_inspection_runtime, profile_up_axis,
     up_axis_vector, Camera, CameraMode, FLY_KEYBOARD_RADII_PER_SECOND, FLY_POINTER_CLICK_RADII,
@@ -2605,6 +2605,7 @@ fn assemble_level_builds(
     let assembled =
         stalker_scene::compose::assemble_level_builds(&sources, assets, sprite_textures)
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let primitive_roles = PrimitiveRoles::from(&assembled);
     let texture_images = js_sys::Array::new();
     for image in assembled.texture_images {
         texture_images.push(&image.unwrap_or(JsValue::UNDEFINED));
@@ -2615,10 +2616,7 @@ fn assemble_level_builds(
         .map(|live| live.as_ref().map_or(0.0, |live| live.phase_offset_ms))
         .collect();
     let exhibit = GamePresenter::new(
-        assembled.enemy_primitives,
-        assembled.character_primitives,
-        assembled.player_primitives,
-        assembled.target_marker_primitives,
+        primitive_roles,
         base_phase_offsets_ms,
         &assembled.partitions,
         assembled.scene.primitives.len(),

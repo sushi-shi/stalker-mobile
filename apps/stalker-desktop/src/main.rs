@@ -371,10 +371,7 @@ impl HostApp {
             .map(|live| live.as_ref().map_or(0.0, |live| live.phase_offset_ms))
             .collect();
         let level_exhibit = stalker_present::driver::GamePresenter::new(
-            assembled.enemy_primitives.clone(),
-            assembled.character_primitives.clone(),
-            assembled.player_primitives.clone(),
-            assembled.target_marker_primitives.clone(),
+            stalker_present::driver::PrimitiveRoles::from(&assembled),
             base_phase_offsets_ms,
             &assembled.partitions,
             assembled.scene.primitives.len(),

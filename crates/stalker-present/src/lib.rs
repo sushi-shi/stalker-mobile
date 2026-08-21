@@ -178,6 +178,9 @@ pub struct PlayerFrame {
     pub position: [f32; 3],
     pub yaw_degrees: f32,
     pub pose_time_ms: f32,
+    /// Recovered weapon slot: pistol 0 has no third-person mesh; long guns
+    /// select their resident AK/Groza/L85 component.
+    pub weapon_slot: i8,
 }
 
 /// The recovered stance clocks live in `stalker-engine`, which calls them
@@ -362,6 +365,7 @@ impl Presentation {
                 position: player.position,
                 yaw_degrees: player.yaw_degrees,
                 pose_time_ms: player.pose_time_ms,
+                weapon_slot: gameplay.player.current_weapon_slot,
             }),
             animation_time_milliseconds: gameplay.simulation_time_millis as f32,
             mode: gameplay.mode,

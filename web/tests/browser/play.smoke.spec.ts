@@ -144,6 +144,18 @@ test("the packaged game draws the Sony character artwork on the M3G level", asyn
   );
   expect(models).toContain("ported/sony-k750/pers_bandit.mbac");
   expect(models).toContain("ported/sony-k750/weap_AK74.mbac");
+  // l0 only references the AK through its resident enemies. The player's
+  // three possible third-person weapons are selected on movement sections,
+  // but all of them must still be present in the deployable play tree.
+  const manifest = await page.evaluate(async () =>
+    (await fetch("/play/manifest.json")).json() as Promise<{
+      members: Array<{ path: string }>;
+    }>,
+  );
+  const memberPaths = manifest.members.map((member) => member.path);
+  expect(memberPaths).toContain("ported/sony-k750/weap_AK74.mbac");
+  expect(memberPaths).toContain("ported/sony-k750/weap_groza.mbac");
+  expect(memberPaths).toContain("ported/sony-k750/weap_l85.mbac");
   await page.evaluate(async () => {
     const game = (window as unknown as Record<string, Game>).__stalkerPlayGame;
     for (let step = 0; step < 24; step += 1) {
@@ -161,6 +173,13 @@ test("the packaged game draws the Sony character artwork on the M3G level", asyn
     viewer.set_animation_time_ms(0);
   });
   await expect.poll(() => game(page, (handle) => handle.chrome_screen())).toBe("playing");
+  expect(
+    await page.evaluate(() =>
+      (window as typeof window & { __stalkerPlayViewer?: { show_back_faces(): boolean } })
+        .__stalkerPlayViewer?.show_back_faces(),
+    ),
+    "live play follows JSR-184 CULL_BACK rather than museum inspection mode",
+  ).toBe(false);
   await expect(canvas).toHaveScreenshot("play-l0-sony-characters.png");
 });
 

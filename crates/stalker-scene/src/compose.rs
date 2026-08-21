@@ -130,6 +130,10 @@ pub struct LevelCharacterComponent {
     pub texture_override_user_ids: Vec<u32>,
     #[serde(default)]
     pub animation_time_ms: f32,
+    /// Scripted-player weapon slot (AK 1, Groza 2, L85 3). `None` identifies
+    /// the body/accessory primitives that stay visible for every walk weapon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player_weapon_slot: Option<i8>,
     pub initially_visible: bool,
 }
 
@@ -431,6 +435,9 @@ pub struct AssembledLevelScene<T> {
     pub interactive_character_primitives: Vec<Option<usize>>,
     /// Per-primitive membership of the scripted third-person player group.
     pub player_primitives: Vec<bool>,
+    /// Weapon slot for scripted-player weapon primitives. Meaningful only
+    /// where `player_primitives` is true; body primitives carry `None`.
+    pub player_weapon_slots: Vec<Option<i8>>,
     /// Per-primitive membership of the resident blood target-marker sprite.
     pub target_marker_primitives: Vec<bool>,
     pub partitions: LevelPartitions,
@@ -504,7 +511,7 @@ enum SeedOrigin {
     Instance,
     Character(Option<usize>),
     Enemy(usize),
-    Player,
+    Player(Option<i8>),
 }
 
 struct LevelSceneSeed {
@@ -602,6 +609,7 @@ pub type AssembledLevelSection<T> = (
     Vec<bool>,
     Vec<Option<usize>>,
     Vec<bool>,
+    Vec<Option<i8>>,
     Vec<bool>,
 );
 
@@ -708,7 +716,7 @@ pub fn assemble_level_section<T: Clone>(
                     source_user_ids: &component.source_user_ids,
                     texture_override_user_ids: &component.texture_override_user_ids,
                     animation_time_ms: component.animation_time_ms,
-                    origin: SeedOrigin::Player,
+                    origin: SeedOrigin::Player(component.player_weapon_slot),
                 },
             );
         }
@@ -743,6 +751,7 @@ pub fn assemble_level_section<T: Clone>(
     let mut character_primitives = Vec::with_capacity(scene.primitives.len());
     let mut interactive_character_primitives = Vec::with_capacity(scene.primitives.len());
     let mut player_primitives = Vec::with_capacity(scene.primitives.len());
+    let mut player_weapon_slots = Vec::with_capacity(scene.primitives.len());
     let mut target_marker_primitives = Vec::with_capacity(scene.primitives.len());
     for seed in &scene_seeds {
         for (source_primitive_index, primitive) in seed.scene.primitives.iter().enumerate() {
@@ -774,7 +783,11 @@ pub fn assemble_level_section<T: Clone>(
                 SeedOrigin::Character(interactive_index) => interactive_index,
                 _ => None,
             });
-            player_primitives.push(seed.origin == SeedOrigin::Player);
+            player_primitives.push(matches!(seed.origin, SeedOrigin::Player(_)));
+            player_weapon_slots.push(match seed.origin {
+                SeedOrigin::Player(weapon_slot) => weapon_slot,
+                _ => None,
+            });
             target_marker_primitives.push(false);
         }
         if let Some(duration) = seed.scene.animation_duration_ms {
@@ -975,6 +988,7 @@ pub fn assemble_level_section<T: Clone>(
     character_primitives.resize(scene.primitives.len(), false);
     interactive_character_primitives.resize(scene.primitives.len(), None);
     player_primitives.resize(scene.primitives.len(), false);
+    player_weapon_slots.resize(scene.primitives.len(), None);
     target_marker_primitives.resize(scene.primitives.len(), false);
     if section.target_marker.is_some() {
         if let Some(marker) = target_marker_primitives.last_mut() {
@@ -990,6 +1004,7 @@ pub fn assemble_level_section<T: Clone>(
         character_primitives,
         interactive_character_primitives,
         player_primitives,
+        player_weapon_slots,
         target_marker_primitives,
     ))
 }
@@ -1057,6 +1072,7 @@ pub fn assemble_level_builds<T: Clone>(
     let mut character_primitives = Vec::new();
     let mut interactive_character_primitives = Vec::new();
     let mut player_primitives = Vec::new();
+    let mut player_weapon_slots = Vec::new();
     let mut target_marker_primitives = Vec::new();
     let mut sections = Vec::new();
     let mut build_partitions = Vec::with_capacity(builds.len());
@@ -1075,6 +1091,7 @@ pub fn assemble_level_builds<T: Clone>(
             &mut character_primitives,
             &mut interactive_character_primitives,
             &mut player_primitives,
+            &mut player_weapon_slots,
             &mut target_marker_primitives,
             &mut sections,
         )?;
@@ -1097,6 +1114,7 @@ pub fn assemble_level_builds<T: Clone>(
         character_primitives,
         interactive_character_primitives,
         player_primitives,
+        player_weapon_slots,
         target_marker_primitives,
         partitions: LevelPartitions {
             sections,
@@ -1118,6 +1136,7 @@ fn append_level_build<T: Clone>(
     character_primitives: &mut Vec<bool>,
     interactive_character_primitives: &mut Vec<Option<usize>>,
     player_primitives: &mut Vec<bool>,
+    player_weapon_slots: &mut Vec<Option<i8>>,
     target_marker_primitives: &mut Vec<bool>,
     sections: &mut Vec<LevelSectionPartition>,
 ) -> Result<(), SceneError> {
@@ -1151,6 +1170,7 @@ fn append_level_build<T: Clone>(
             section_character_primitives,
             section_interactive_character_primitives,
             section_player_primitives,
+            section_player_weapon_slots,
             section_target_marker_primitives,
         ) = assemble_level_section(manifest, manifest_section.index, assets, sprite_textures)?;
         if section.skeleton.is_some() {
@@ -1191,6 +1211,7 @@ fn append_level_build<T: Clone>(
         character_primitives.extend(section_character_primitives);
         interactive_character_primitives.extend(section_interactive_character_primitives);
         player_primitives.extend(section_player_primitives);
+        player_weapon_slots.extend(section_player_weapon_slots);
         target_marker_primitives.extend(section_target_marker_primitives);
         sections.push(LevelSectionPartition {
             index: manifest_section.index,
@@ -1636,6 +1657,7 @@ mod tests {
             source_user_ids: Vec::new(),
             texture_override_user_ids: Vec::new(),
             animation_time_ms: 300.0,
+            player_weapon_slot: None,
             initially_visible: true,
         }];
         let mut section = section(0, vec![instance("m.m3g", ""), character]);
@@ -1649,6 +1671,7 @@ mod tests {
                     source_user_ids: Vec::new(),
                     texture_override_user_ids: Vec::new(),
                     animation_time_ms: 0.0,
+                    player_weapon_slot: None,
                     initially_visible: true,
                 },
                 // The accessory selects a user ID the source scene does not
@@ -1661,6 +1684,7 @@ mod tests {
                     source_user_ids: vec![22],
                     texture_override_user_ids: Vec::new(),
                     animation_time_ms: 0.0,
+                    player_weapon_slot: None,
                     initially_visible: true,
                 },
             ],
@@ -1674,6 +1698,7 @@ mod tests {
                 source_user_ids: Vec::new(),
                 texture_override_user_ids: Vec::new(),
                 animation_time_ms: 0.0,
+                player_weapon_slot: None,
                 initially_visible: false,
             }],
         });

@@ -373,7 +373,9 @@ use stalker_audio::director::{
     AudioDirector, AudioDirectorEvent, AudioSink, CountingSink, ScreenKind, SinkOp,
 };
 use stalker_engine::{GameEvent, GameSession, HostCommand, InputCommand, SaveGame};
-use stalker_present::driver::{apply_resident_scene_policy, GamePresenter, LivePose};
+use stalker_present::driver::{
+    apply_resident_scene_policy, GamePresenter, LivePose, PrimitiveRoles,
+};
 use stalker_present::hud::HudState;
 use stalker_present::pack::ChromePack;
 use stalker_present::screens::{ChromeAction, ChromeInput, ChromeScreen, PlayChrome};
@@ -459,10 +461,7 @@ fn level_presenter(assembled: &AssembledLevelScene<TextureHandle>) -> GamePresen
         .map(|live| live.as_ref().map_or(0.0, |live| live.phase_offset_ms))
         .collect();
     GamePresenter::new(
-        assembled.enemy_primitives.clone(),
-        assembled.character_primitives.clone(),
-        assembled.player_primitives.clone(),
-        assembled.target_marker_primitives.clone(),
+        PrimitiveRoles::from(assembled),
         base_phase_offsets,
         &assembled.partitions,
         assembled.scene.primitives.len(),

@@ -3624,6 +3624,7 @@ impl BuildBoundLevelPlacementManifest {
                 source_user_ids: value.source_user_ids.clone(),
                 texture_override_user_ids: value.texture_override_user_ids.clone(),
                 animation_time_ms: value.animation_time_ms,
+                player_weapon_slot: None,
                 initially_visible: value.initially_visible,
             }
         }
