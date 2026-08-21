@@ -737,15 +737,6 @@ pub enum CarouselDirection {
     Right,
 }
 
-/// The only recovered drawing distinction between carousel contexts. Item
-/// placement and scrolling remain one path; the equipment screen alone lets
-/// tall sprites extend outside the nominal row vertically.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CarouselClip {
-    Viewport,
-    EquipmentStrip,
-}
-
 fn viewport_extent(start: i32, end: i32) -> i32 {
     (end - start).max(0)
 }
@@ -793,13 +784,6 @@ impl ItemCarouselChrome {
             self.visible_width,
             self.item_visible_height(),
         );
-    }
-
-    /// Equipment keeps the strip's horizontal boundary but allows the full
-    /// item composite below its nominal row, matching the recovered
-    /// equipment arm without restoring its right-edge overflow.
-    fn set_equipment_strip_clip(&self, surface: &mut Surface) {
-        surface.set_clip(self.bounds_x, 0, self.visible_width, HEIGHT);
     }
 
     /// Keeps a carousel cursor valid when its item source is relatched. This
@@ -971,22 +955,11 @@ impl ItemCarouselChrome {
         }
     }
 
-    /// `ItemCarousel.render(Graphics)` + `drawItems`'s pickup/merchant arms:
-    /// clip to the strip, then draw the visible run. The counterparty arms
-    /// check the array length first (the player arm famously does not), and
-    /// every arm draws its first item unconditionally.
-    fn render_run(
-        &self,
-        surface: &mut Surface,
-        pack: &ChromePack,
-        items: &[i16],
-        count: i32,
-        clip: CarouselClip,
-    ) {
-        match clip {
-            CarouselClip::Viewport => self.set_item_viewport_clip(surface),
-            CarouselClip::EquipmentStrip => self.set_equipment_strip_clip(surface),
-        }
+    /// The one item-row renderer used by equipment, pickup, and merchant
+    /// carousels. Context changes the source and cursor, never grid geometry
+    /// or clipping.
+    fn render_run(&self, surface: &mut Surface, pack: &ChromePack, items: &[i16], count: i32) {
+        self.set_item_viewport_clip(surface);
         if items.is_empty() {
             return;
         }
@@ -1015,17 +988,17 @@ impl ItemCarouselChrome {
         }
     }
 
-    /// `drawSelectionOutline(Graphics)` for the four exchange contexts,
-    /// whose outline is always the amber one and which never draw the
-    /// equipped-slot boxes.
-    fn draw_exchange_outline(
+    /// The one selected-tile outline used by equipment, pickup, and merchant
+    /// carousels. The caller supplies only the semantic colour.
+    fn draw_outline(
         &self,
         surface: &mut Surface,
         pack: &ChromePack,
         items: &[i16],
         selected: i32,
+        color: u32,
     ) {
-        surface.set_color(EQUIPPED_OUTLINE_COLOR);
+        surface.set_color(color);
         let [x, y, width, height] = self.selection_bounds(pack, items, selected);
         self.set_viewport_clip(surface);
         surface.draw_rect(x, y, width, height);
@@ -1387,7 +1360,6 @@ impl EquipmentChrome {
         carried: &[InventoryItem],
     ) {
         let carousel = &self.carousel;
-        carousel.set_equipment_strip_clip(surface);
         // drawEquippedItems: even anchors are positions; odd anchors are the
         // opposite corner the outline measures against.
         surface.set_clip(0, 0, WIDTH, HEIGHT);
@@ -1409,9 +1381,8 @@ impl EquipmentChrome {
                 );
             }
         }
-        // The item run uses exactly the same placement loop as both exchange
-        // strips. Equipment differs only in its recovered vertical-overflow
-        // clip, selected explicitly here instead of duplicating layout math.
+        // The item run uses exactly the same placement and clip as both
+        // exchange strips.
         carousel.render_run(
             surface,
             pack,
@@ -1420,7 +1391,6 @@ impl EquipmentChrome {
                 .map(|item| item.item_type)
                 .collect::<Vec<_>>(),
             self.item_count,
-            CarouselClip::EquipmentStrip,
         );
     }
 
@@ -1455,17 +1425,16 @@ impl EquipmentChrome {
                 }
             }
         }
-        surface.set_color(outline_color);
-        let [x, y, width, height] = carousel.selection_bounds(
+        carousel.draw_outline(
+            surface,
             pack,
             &carried
                 .iter()
                 .map(|item| item.item_type)
                 .collect::<Vec<_>>(),
             self.selected_index,
+            outline_color,
         );
-        carousel.set_equipment_strip_clip(surface);
-        surface.draw_rect(x, y, width, height);
     }
 }
 
@@ -1796,30 +1765,30 @@ impl ExchangeChrome {
         }
 
         // Both strips draw; only the focused one is outlined.
-        self.player.render_run(
-            surface,
-            pack,
-            &player_items,
-            shop.player_count,
-            CarouselClip::Viewport,
-        );
+        self.player
+            .render_run(surface, pack, &player_items, shop.player_count);
         if shop.player_panel_active {
-            self.player
-                .draw_exchange_outline(surface, pack, &player_items, shop.player_selected);
+            self.player.draw_outline(
+                surface,
+                pack,
+                &player_items,
+                shop.player_selected,
+                EQUIPPED_OUTLINE_COLOR,
+            );
         }
         self.counterparty.render_run(
             surface,
             pack,
             &shop.counterparty_items,
             shop.counterparty_count,
-            CarouselClip::Viewport,
         );
         if !shop.player_panel_active {
-            self.counterparty.draw_exchange_outline(
+            self.counterparty.draw_outline(
                 surface,
                 pack,
                 &shop.counterparty_items,
                 shop.counterparty_selected,
+                EQUIPPED_OUTLINE_COLOR,
             );
         }
         surface.reset_clip();
@@ -2305,13 +2274,8 @@ mod tests {
         assert_eq!(surface.pixel(5, 7), [0x12, 0x34, 0x56, 0xff]);
         assert_eq!(surface.pixel(5, 8), [0; 4]);
 
-        let mut surface = Surface::new(10, 10);
-        carousel.set_equipment_strip_clip(&mut surface);
-        surface.set_color(0x65_43_21);
-        surface.fill_rect(0, 0, 10, 10);
-        assert_eq!(surface.pixel(2, 0), [0x65, 0x43, 0x21, 0xff]);
-        assert_eq!(surface.pixel(5, 9), [0x65, 0x43, 0x21, 0xff]);
-        assert_eq!(surface.pixel(6, 9), [0; 4]);
+        // There is deliberately no equipment-specific clip: every carousel
+        // enters through the viewport methods checked above.
     }
 
     #[test]
