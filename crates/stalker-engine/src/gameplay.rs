@@ -782,7 +782,8 @@ pub struct ShopState {
     /// `ItemCarousel.counterpartyItemCount`, latched at the last activate.
     pub counterparty_count: i32,
     /// Hidden `autumn_camp` policy: counterparty purchases skip the recovered
-    /// debit. Player sales retain the ordinary half-price credit.
+    /// debit and the player sale panel is unavailable. This prevents turning
+    /// unlimited free stock into an unlimited money loop.
     #[serde(default)]
     pub counterparty_items_free: bool,
     /// `GameState.interactionWorldEntityIndex`: the interactive that opened
@@ -1996,6 +1997,13 @@ impl GameplayState {
         screen: ShopScreen,
         inventory: &[InventoryItem],
     ) -> Vec<usize> {
+        if self
+            .shop
+            .as_ref()
+            .is_some_and(|shop| shop.screen == screen && shop.counterparty_items_free)
+        {
+            return Vec::new();
+        }
         if screen == ShopScreen::Transfer {
             return (0..inventory.len()).collect();
         }
@@ -6419,6 +6427,29 @@ mod tests {
             crate::items::ALL_ARTIFACTS,
             "the free stock remains unlimited"
         );
+        let carried_before = context.inventory.len();
+        state.handle_shop_input(
+            &mut context,
+            &FrameInput {
+                shop_switch_panel: true,
+                ..FrameInput::default()
+            },
+            &mut effects,
+        );
+        assert!(
+            !state.shop.as_ref().unwrap().player_panel_active,
+            "the terminal free shop has no player sale panel"
+        );
+        state.handle_shop_input(
+            &mut context,
+            &FrameInput {
+                shop_confirm: true,
+                ..FrameInput::default()
+            },
+            &mut effects,
+        );
+        assert_eq!(context.money, 0, "free stock cannot be sold back");
+        assert_eq!(context.inventory.len(), carried_before + 1);
     }
 
     #[test]
@@ -6588,7 +6619,7 @@ mod tests {
                 item_id::AK_47
             ]
         );
-        assert_eq!(state.shop.as_ref().unwrap().player_selected, 1);
+        assert_eq!(state.shop.as_ref().unwrap().player_selected, 0);
     }
 
     /// An ordinary item code opens the one-item transfer screen; taking the

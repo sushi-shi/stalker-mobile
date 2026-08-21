@@ -36,6 +36,12 @@ Last updated: 2026-08-21
   resolved during restore. The strict oracle still compares the recovered raw
   item-type order with modern ordering disabled.
 
+- Made the `autumn_camp` free artifact merchant buy-only (2026-08-21).
+  Unlimited stock remains free and non-depleting, but the player-side sale
+  carousel is absent, closing the free-purchase/half-price resale loop and
+  removing the stale identical icon that made the last artifact appear
+  infinitely sellable.
+
 - Unified inventory item placement across carried-item carousels and equipped
   slots (2026-08-20). Both paths now call one bounds-based centering primitive:
   carousel items use their complete grid-cell span and row, while equipped
