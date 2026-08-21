@@ -4,6 +4,12 @@ Last updated: 2026-08-21
 
 ## Completed
 
+- Restored the horizontal three-by-two-cell armor presentation in every
+  carried-item carousel (2026-08-21). The shared inventory/trade/search
+  renderer quarter-turns and centers all six suit sprites while the distinct
+  equipped-body slot keeps its authored upright portrait. Selector geometry
+  remains anchored to the same eight-pixel grid as weapons and supplies.
+
 - Made the modern inventory sort total across every item type (2026-08-21).
   Equipped occurrences remain first in loadout order; the remainder now uses
   one shared category-plus-raw-type key for weapons, all six armors, all seven

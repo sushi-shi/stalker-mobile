@@ -50,8 +50,9 @@
 //!   The right anchor includes one terminal grid line, so scrolling uses only
 //!   the complete eight-pixel cells before it and cannot change grid phase.
 //!   A carousel selection covers the selected item's complete grid-cell span:
-//!   a three-cell weapon therefore gets a three-by-two-cell outline, while a
-//!   two-cell jacket gets a two-by-two-cell outline. The player's recovered
+//!   a three-cell weapon therefore gets a three-by-two-cell outline. Armor is
+//!   quarter-turned in carousel rows and reserves the same three-by-two-cell
+//!   footprint, while its equipped-slot portrait stays upright. The player's
 //!   two-pixel top inset applies only to its item sprites; the outline stays on
 //!   the authored row shared with the counterparty strip.
 //! - Item-information rows retain localized legacy wording but use Help's
@@ -59,7 +60,7 @@
 //!   tokens use the highlight face; atlas-cell numbers never stand in for
 //!   that classification because some Cyrillic letters share digit cells.
 
-use stalker_engine::items::{item_weight_tenths, InventorySlotAction};
+use stalker_engine::items::{item_class, item_weight_tenths, InventorySlotAction, ItemClass};
 use stalker_engine::{items::InventoryItem, GameSnapshot, GameplayState, ShopScreen, ShopState};
 use stalker_formats::text::CodePage;
 
@@ -67,8 +68,8 @@ use crate::hud;
 use crate::pack::ChromePack;
 use crate::sprites::{
     composite_height, composite_id, composite_part_bounds, composite_part_x, composite_part_y,
-    composite_width, draw_composite, draw_sprite_run, number_sprite_ids, sprite_id,
-    sprite_run_anchor,
+    composite_width, draw_composite, draw_composite_rotated_90, draw_sprite_run, number_sprite_ids,
+    sprite_id, sprite_run_anchor,
 };
 use crate::surface::Surface;
 use crate::text::{
@@ -155,7 +156,11 @@ fn item_width(pack: &ChromePack, raw_item_id: i16) -> i32 {
 /// cells; smaller supplies still receive enough complete cells to contain
 /// their sprite without shifting every item that follows off-grid.
 fn item_span_width(pack: &ChromePack, raw_item_id: i16) -> i32 {
-    grid_span_width(item_width(pack, raw_item_id))
+    if item_class(raw_item_id) == ItemClass::Armor {
+        INVENTORY_GRID_CELL_WIDTH * 3
+    } else {
+        grid_span_width(item_width(pack, raw_item_id))
+    }
 }
 
 fn grid_span_width(sprite_width: i32) -> i32 {
@@ -233,6 +238,41 @@ fn draw_item_in_bounds(
         bounds_height,
     );
     draw_composite(surface, pack, sprite, x, y);
+}
+
+/// Carousel rows present armor sideways so its tall portrait becomes a
+/// three-cell-wide thumbnail. Equipped-slot art intentionally keeps the
+/// authored upright orientation through [`draw_item_in_bounds`].
+fn draw_carousel_item_in_bounds(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    raw_item_id: i16,
+    bounds_x: i32,
+    bounds_y: i32,
+    bounds_width: i32,
+    bounds_height: i32,
+) {
+    if item_class(raw_item_id) != ItemClass::Armor {
+        draw_item_in_bounds(
+            surface,
+            pack,
+            raw_item_id,
+            bounds_x,
+            bounds_y,
+            bounds_width,
+            bounds_height,
+        );
+        return;
+    }
+    let sprite = item_sprite_id(raw_item_id);
+    if sprite < 0 {
+        return;
+    }
+    let rotated_width = item_height(pack, raw_item_id);
+    let rotated_height = item_width(pack, raw_item_id);
+    let x = bounds_x + centered_item_horizontal_offset(bounds_width, rotated_width);
+    let y = bounds_y + centered_item_vertical_offset(bounds_height, rotated_height);
+    draw_composite_rotated_90(surface, pack, sprite, x, y);
 }
 
 /// `GameState.isItemEquipped(short)` over the snapshot's equipped slots.
@@ -968,7 +1008,7 @@ impl ItemCarouselChrome {
         loop {
             let raw = items[item_index];
             let cell_x = (self.bounds_x + horizontal_offset) + self.scroll_offset_x;
-            draw_item_in_bounds(
+            draw_carousel_item_in_bounds(
                 surface,
                 pack,
                 raw,

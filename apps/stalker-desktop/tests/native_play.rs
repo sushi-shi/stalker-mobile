@@ -999,8 +999,8 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
         .collect::<Vec<_>>();
     assert_eq!(
         jacket_tile.len(),
-        16,
-        "the jacket selection covers its complete two-cell grid span"
+        24,
+        "the quarter-turned jacket selection covers its complete three-cell grid span"
     );
 
     // Fire is the recovered equip toggle.

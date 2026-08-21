@@ -50,6 +50,34 @@ pub fn draw_sprite(
     y: i32,
     anchor: i32,
 ) {
+    draw_sprite_with_extra_rot90(surface, pack, sprite_id, x, y, anchor, false);
+}
+
+/// Draws one sprite-table entry after one additional clockwise quarter-turn.
+///
+/// The extra turn is composed with the entry's authored MIDP transform. This
+/// is used by the recovered inventory's horizontal armor thumbnails; callers
+/// that need the authored orientation continue through [`draw_sprite`].
+pub fn draw_sprite_rotated_90(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    sprite_id: i32,
+    x: i32,
+    y: i32,
+    anchor: i32,
+) {
+    draw_sprite_with_extra_rot90(surface, pack, sprite_id, x, y, anchor, true);
+}
+
+fn draw_sprite_with_extra_rot90(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    sprite_id: i32,
+    x: i32,
+    y: i32,
+    anchor: i32,
+    extra_rot90: bool,
+) {
     if sprite_id == MISSING_SPRITE || sprite_id < 0 {
         return;
     }
@@ -68,6 +96,16 @@ pub fn draw_sprite(
     let Some(image) = pack.image(image_slot.max(0) as usize) else {
         return;
     };
+    let transform = if extra_rot90 {
+        // `Sprite.TRANS_ROT90` applied after the stored transform. The table
+        // is the complete eight-element MIDP transform group.
+        [5, 4, 7, 6, 2, 3, 0, 1]
+            .get(transform as usize)
+            .copied()
+            .unwrap_or(5)
+    } else {
+        transform
+    };
     surface.draw_region(
         image,
         i32::from(sx),
@@ -79,6 +117,106 @@ pub fn draw_sprite(
         y,
         anchor,
     );
+}
+
+/// Draws a composite after one clockwise quarter-turn around its recovered
+/// first-sprite extent. Inventory item composites in the N70 authority pack
+/// are single zero-offset parts, but the recursion and part placement remain
+/// correct for nested/multipart records as well.
+pub fn draw_composite_rotated_90(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    composite_id: i32,
+    x: i32,
+    y: i32,
+) {
+    draw_composite_rotated_90_with_height(
+        surface,
+        pack,
+        composite_id,
+        x,
+        y,
+        composite_rendered_height(pack, composite_id),
+    );
+}
+
+fn draw_composite_rotated_90_with_height(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    composite_id: i32,
+    x: i32,
+    y: i32,
+    composite_height: i32,
+) {
+    let sprites = &pack.data.sprites;
+    let Some(&start) = sprites.group_offsets.get(composite_id.max(0) as usize) else {
+        return;
+    };
+    let Some(&end) = sprites.group_offsets.get(composite_id.max(0) as usize + 1) else {
+        return;
+    };
+    for part_slot in start..end {
+        let slot = part_slot.max(0) as usize;
+        let (Some(&reference), Some(&dx), Some(&dy)) = (
+            sprites.composition_sprite.get(slot),
+            sprites.composition_x.get(slot),
+            sprites.composition_y.get(slot),
+        ) else {
+            continue;
+        };
+        let dx = i32::from(dx);
+        let dy = i32::from(dy);
+        if reference < 0 {
+            let nested = i32::from(reference) & 0x7fff;
+            let nested_height = composite_rendered_height(pack, nested);
+            draw_composite_rotated_90_with_height(
+                surface,
+                pack,
+                nested,
+                x + composite_height - dy - nested_height,
+                y + dx,
+                nested_height,
+            );
+        } else {
+            let sprite = i32::from(reference);
+            let rendered_height = sprite_rendered_size(pack, sprite).1;
+            draw_sprite_rotated_90(
+                surface,
+                pack,
+                sprite,
+                x + composite_height - dy - rendered_height,
+                y + dx,
+                0,
+            );
+        }
+    }
+}
+
+fn sprite_rendered_size(pack: &ChromePack, sprite_id: i32) -> (i32, i32) {
+    let sprites = &pack.data.sprites;
+    let index = sprite_id.max(0) as usize;
+    let width = sprites
+        .width
+        .get(index)
+        .copied()
+        .map(i32::from)
+        .unwrap_or(0);
+    let height = sprites
+        .height
+        .get(index)
+        .copied()
+        .map(i32::from)
+        .unwrap_or(0);
+    match sprites.transforms.get(index).copied().unwrap_or(0) {
+        4..=7 => (height, width),
+        _ => (width, height),
+    }
+}
+
+fn composite_rendered_height(pack: &ChromePack, composite_id: i32) -> i32 {
+    composite_first_sprite(pack, composite_id)
+        .map(|sprite| sprite_rendered_size(pack, sprite).1)
+        .unwrap_or(0)
 }
 
 /// `ResourceManager.drawCompositeSprite`: draws every part of a composite,

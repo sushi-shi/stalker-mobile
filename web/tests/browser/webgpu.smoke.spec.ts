@@ -1529,19 +1529,19 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
     const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(176, 208);
     // INVENTORY_PANEL parts 14/15 author the complete y=164..179 row. The
     // player's two-pixel item inset must not move or shrink the selected
-    // jacket's 16×16 cyan grid footprint away from those lines.
+    // jacket's 24×16 cyan grid footprint away from those lines.
     const cyanAt = (y: number) => Array.from({ length: 176 }, (_, x) => x).filter((x) => {
       const offset = (y * 176 + x) * 4;
       return ((rgba[offset] << 16) | (rgba[offset + 1] << 8) | rgba[offset + 2]) === 0x10e0c8;
     });
     return { top: cyanAt(164), bottom: cyanAt(179) };
   });
-  expect(selectionTilePixels.top).toHaveLength(16);
+  expect(selectionTilePixels.top).toHaveLength(24);
   expect(selectionTilePixels.bottom).toEqual(selectionTilePixels.top);
   expect((selectionTilePixels.top[0] - 17) % 8, "the selector starts on the tile grid").toBe(0);
 
-  // The pistol is three minor grid cells wide while the jacket is two. The
-  // selector follows that authored footprint, but remains snapped to the
+  // The pistol and quarter-turned jacket are three minor grid cells wide. The
+  // selector follows that presentation footprint, but remains snapped to the
   // same eight-pixel grid rather than following raw sprite pixels.
   await pressKey(page, "ArrowLeft");
   await page.evaluate(() => new Promise<void>((resolve) => {
