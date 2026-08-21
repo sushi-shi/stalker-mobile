@@ -5,7 +5,7 @@ edition = "2021"
 description = "Deterministic native reference renderer for Stalker Mobile scenes"
 
 [dependencies]
-glam = "0.30"
+glam.workspace = true
 image = { version = "0.25", default-features = false, features = ["bmp", "png"] }
 rusqlite = { version = "0.38", features = ["bundled"] }
 stalker-formats = { path = "../stalker-formats" }

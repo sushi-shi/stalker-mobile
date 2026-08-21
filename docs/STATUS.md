@@ -4,6 +4,12 @@ Last updated: 2026-08-21
 
 ## Completed
 
+- Aligned every project-owned math dependency on workspace `glam` 0.32
+  (2026-08-21), matching Bevy 0.19's existing version and removing the complete
+  0.30 package family from the resolved graph. Desktop, WASM, scene,
+  presentation, GPU, and reference-renderer crates now inherit one workspace
+  pin instead of carrying six independently drifting declarations.
+
 - Closed the Sony character port's floating-head seam (2026-08-21). The shared
   Mascot-to-M3G conversion lowers only the two authored head bones by two
   source fixed-point units, leaving all other body bones, action channels, and

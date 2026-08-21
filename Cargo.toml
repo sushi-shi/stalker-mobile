@@ -22,3 +22,6 @@ members = [
     "transliteration/tools/stalker-gameplay-oracle",
 ]
 resolver = "2"
+
+[workspace.dependencies]
+glam = "0.32"

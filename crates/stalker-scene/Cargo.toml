@@ -5,7 +5,7 @@ edition = "2021"
 description = "Shared scene representation for the native port and WASM museum"
 
 [dependencies]
-glam = "0.30"
+glam.workspace = true
 serde = { version = "1", features = ["derive"] }
 stalker-formats = { path = "../stalker-formats" }
 

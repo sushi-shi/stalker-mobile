@@ -6,7 +6,7 @@ description = "Native Linux/Windows desktop frontend for the shared Stalker leve
 
 [dependencies]
 cpal = { version = "0.18.2", default-features = false }
-glam = "0.30"
+glam.workspace = true
 image = { version = "0.25", default-features = false, features = ["bmp", "png"] }
 libc = "0.2"
 pollster = "0.4"

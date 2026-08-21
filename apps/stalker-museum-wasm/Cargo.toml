@@ -10,7 +10,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 bytemuck = { version = "1", features = ["derive", "min_const_generics"] }
 console_error_panic_hook = "0.1"
-glam = "0.30"
+glam.workspace = true
 futures-channel = "0.3"
 js-sys = "0.3"
 serde = { version = "1", features = ["derive"] }

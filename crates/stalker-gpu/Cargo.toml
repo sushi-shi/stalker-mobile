@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 bytemuck = { version = "1", features = ["derive", "min_const_generics"] }
-glam = "0.30"
+glam.workspace = true
 stalker-scene = { path = "../stalker-scene" }
 wgpu = "27"
 
