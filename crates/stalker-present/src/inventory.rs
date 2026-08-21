@@ -46,6 +46,8 @@
 //! - Carousel items occupy whole cells in the panel's eight-pixel grid. The
 //!   recovered code packed sprites by their raw widths, which made every
 //!   non-multiple width push the following item off the artwork's cell lines.
+//!   The player's recovered two-pixel top inset is deducted from its viewport
+//!   height so the inclusive MIDP selection outline remains inside that row.
 //! - Item-information rows retain localized legacy wording but use Help's
 //!   authored-row spacing and hanging continuation indent. Complete numeric
 //!   tokens use the highlight face; atlas-cell numbers never stand in for
@@ -728,6 +730,12 @@ fn viewport_extent(start: i32, end: i32) -> i32 {
     (end - start).max(0)
 }
 
+/// `Graphics.drawRect` includes both endpoints, so an outline covering an
+/// `extent`-pixel tile passes `extent - 1` to MIDP's width/height arguments.
+fn outline_extent(extent: i32) -> i32 {
+    extent.saturating_sub(1).max(0)
+}
+
 impl ItemCarouselChrome {
     fn set_viewport_clip(&self, surface: &mut Surface) {
         surface.set_clip(
@@ -758,12 +766,13 @@ impl ItemCarouselChrome {
     fn from_panel_parts(pack: &ChromePack, top_part: i32, bottom_part: i32, top_pad: i32) -> Self {
         let x = composite_part_x(pack, composite_id::INVENTORY_PANEL, top_part);
         let y = composite_part_y(pack, composite_id::INVENTORY_PANEL, top_part);
+        let padded_y = y + top_pad;
         Self {
             bounds_x: x,
-            bounds_y: y + top_pad,
+            bounds_y: padded_y,
             visible_width: composite_part_x(pack, composite_id::INVENTORY_PANEL, bottom_part) - x,
             visible_height: viewport_extent(
-                y,
+                padded_y,
                 composite_part_y(pack, composite_id::INVENTORY_PANEL, bottom_part),
             ),
             ..Self::default()
@@ -804,8 +813,8 @@ impl ItemCarouselChrome {
         [
             (self.bounds_x + Self::item_offset(pack, items, selected)) + self.scroll_offset_x,
             self.bounds_y,
-            item_span_width(pack, selected_item),
-            self.visible_height,
+            outline_extent(item_span_width(pack, selected_item)),
+            outline_extent(self.visible_height),
         ]
     }
 
@@ -1018,7 +1027,7 @@ impl EquipmentChrome {
                 bounds_y: strip_y + 2,
                 visible_width: composite_part_x(pack, composite_id::INVENTORY_PANEL, 15) - strip_x,
                 visible_height: viewport_extent(
-                    strip_y,
+                    strip_y + 2,
                     composite_part_y(pack, composite_id::INVENTORY_PANEL, 15),
                 ),
                 ..ItemCarouselChrome::default()
@@ -2139,8 +2148,11 @@ mod tests {
     }
 
     #[test]
-    fn the_player_strip_padding_retains_the_recovered_height() {
+    fn tile_outlines_stay_inside_the_padded_player_strip() {
         assert_eq!(viewport_extent(100, 140), 40);
+        assert_eq!(viewport_extent(102, 140), 38);
+        assert_eq!(outline_extent(8), 7);
+        assert_eq!(outline_extent(1), 0);
 
         let carousel = ItemCarouselChrome {
             bounds_x: 2,

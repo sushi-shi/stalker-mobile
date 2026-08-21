@@ -1426,6 +1426,21 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
     return mismatched;
   });
   expect(inventoryMismatch, "the equipment screen composites byte-identically").toBe(0);
+  const selectionBottomPixels = await page.evaluate(async () => {
+    const viewer = (window as unknown as Record<string, any>).__stalkerPlayViewer;
+    const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(176, 208);
+    // INVENTORY_PANEL part 15 ends at y=180. MIDP drawRect is inclusive, so
+    // the player-strip tile closes at y=179 rather than being clipped below
+    // the artwork. The selected jacket is unequipped and therefore cyan.
+    let cyan = 0;
+    for (let x = 0; x < 176; x += 1) {
+      const offset = (179 * 176 + x) * 4;
+      const color = (rgba[offset] << 16) | (rgba[offset + 1] << 8) | rgba[offset + 2];
+      if (color === 0x10e0c8) cyan += 1;
+    }
+    return cyan;
+  });
+  expect(selectionBottomPixels, "the selector closes on the final in-grid row").toBeGreaterThan(0);
   // The recovered fire toggle equips whatever the early arrow selected. It
   // reaches the jacket only if that arrow was honored: a dropped one leaves
   // the cursor on the pistol, which `deactivateInventoryItem` refuses to

@@ -1234,6 +1234,14 @@ fn native_play_merchant_opens_the_recovered_trade_screen() {
 
     // A money record self-activates into the balance on pickup.
     harness.play.session.give_item(140).expect("money record");
+    // The equipped pistol is correctly withheld from the sell strip. Carry a
+    // separate item so this regression exercises the player's selector too,
+    // rather than asking the engine to focus an empty panel.
+    harness
+        .play
+        .session
+        .give_item(stalker_engine::items::item_id::FIELD_FIRST_AID_KIT)
+        .expect("sellable player item");
     harness.step(Vec::new());
     let money_before = harness.play.session.snapshot().money;
     assert_eq!(money_before, 100, "the recovered MONEY_100 record");
@@ -1329,6 +1337,19 @@ fn native_play_merchant_opens_the_recovered_trade_screen() {
             .as_ref()
             .expect("still open")
             .player_panel_active
+    );
+    let player_focused = harness.capture();
+    save_png("native-play-trade-player.png", &player_focused);
+    let pack = stalker_present::pack::ChromePack::from_content(&content).unwrap();
+    let panel = stalker_present::sprites::composite_id::INVENTORY_PANEL;
+    let strip_left = stalker_present::sprites::composite_part_x(&pack, panel, 14).max(0) as u32;
+    let strip_right = stalker_present::sprites::composite_part_x(&pack, panel, 15).max(0) as u32;
+    let strip_bottom = stalker_present::sprites::composite_part_y(&pack, panel, 15)
+        .saturating_sub(1)
+        .max(0) as u32;
+    assert!(
+        (strip_left..strip_right).any(|x| pixel(&player_focused, x, strip_bottom) == 0x00ee_9d31),
+        "the player's yellow selector closes on the final in-grid row"
     );
     harness.chrome_input(ChromeInput::Up);
     assert!(

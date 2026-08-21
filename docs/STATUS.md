@@ -302,6 +302,14 @@ Last updated: 2026-08-20
   save-transfer buttons are gone. Vibra remains intentionally hidden while
   its persisted bit and runtime behavior stay intact.
 
+- Kept inventory items and selectors on one panel-grid geometry (2026-08-21).
+  Both equipment and exchange strips reserve complete eight-pixel cells and
+  center item art inside them. Because MIDP `drawRect` includes both endpoints,
+  selector extents are one less than their tile extents; the player's authored
+  two-pixel top inset is also deducted from its viewport height. Its yellow
+  sell selector now closes on the final visible row exactly like the merchant
+  selector instead of losing its bottom edge below the panel.
+
 - Matched Mascot character weapons to the equivalent M3G composition
   (2026-08-19). Ordinary enemy variant 0 now carries the AK74 companion because
   the M3G factory attaches node 22 to that variant. Special characters instead
