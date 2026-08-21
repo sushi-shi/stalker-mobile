@@ -49,9 +49,11 @@
 //!   non-multiple width push the following item off the artwork's cell lines.
 //!   The right anchor includes one terminal grid line, so scrolling uses only
 //!   the complete eight-pixel cells before it and cannot change grid phase.
-//!   Every carousel selection is the same two-by-two-cell tile. The player's
-//!   recovered two-pixel top inset applies only to its item sprites; the tile
-//!   outline stays on the authored row shared with the counterparty strip.
+//!   A carousel selection covers the selected item's complete grid-cell span:
+//!   a three-cell weapon therefore gets a three-by-two-cell outline, while a
+//!   two-cell jacket gets a two-by-two-cell outline. The player's recovered
+//!   two-pixel top inset applies only to its item sprites; the outline stays on
+//!   the authored row shared with the counterparty strip.
 //! - Item-information rows retain localized legacy wording but use Help's
 //!   authored-row spacing and hanging continuation indent. Complete numeric
 //!   tokens use the highlight face; atlas-cell numbers never stand in for
@@ -96,11 +98,6 @@ const PANEL_ANCHOR_COUNT: usize = 14;
 
 /// Horizontal pitch painted into both inventory-panel item strips.
 const INVENTORY_GRID_CELL_WIDTH: i32 = 8;
-
-/// One logical selection tile in the inventory panel's eight-pixel grid.
-/// Item sprites may occupy more cells, but item dimensions never resize the
-/// cursor the user is moving.
-const INVENTORY_SELECTION_TILE_WIDTH: i32 = INVENTORY_GRID_CELL_WIDTH * 2;
 
 /// `itemSpriteId(ItemType)`: item raw id -> composite sprite id. An item
 /// with no match (and `UNRESOLVED_105` explicitly) maps to `SpriteId.MISSING`
@@ -855,14 +852,20 @@ impl ItemCarouselChrome {
             .sum()
     }
 
-    /// One fixed tile selector for every carousel context. Item dimensions
-    /// determine only where the item's grid-aligned span begins; they never
-    /// resize or vertically inset the selector itself.
+    /// The selected item's complete grid footprint. The outline follows the
+    /// same span used to place and advance the item, so both geometry owners
+    /// agree whether this is a two-cell jacket or a three-cell weapon. It is
+    /// never vertically inset with the player's sprite art.
     fn selection_bounds(&self, pack: &ChromePack, items: &[i16], selected: i32) -> [i32; 4] {
+        let selection_width = usize::try_from(selected)
+            .ok()
+            .and_then(|slot| items.get(slot))
+            .map(|&raw| item_span_width(pack, raw))
+            .unwrap_or(INVENTORY_GRID_CELL_WIDTH * 2);
         [
             (self.bounds_x + Self::item_offset(pack, items, selected)) + self.scroll_offset_x,
             self.bounds_y,
-            outline_extent(INVENTORY_SELECTION_TILE_WIDTH),
+            outline_extent(selection_width),
             outline_extent(self.visible_height),
         ]
     }
@@ -2279,13 +2282,13 @@ mod tests {
     }
 
     #[test]
-    fn selection_tiles_use_the_full_authored_row_above_the_item_inset() {
+    fn selection_tiles_use_grid_spans_and_the_full_row_above_the_item_inset() {
         assert_eq!(viewport_extent(100, 140), 40);
         assert_eq!(viewport_extent(102, 140), 38);
         assert_eq!(grid_viewport_width(17, 162), 144);
         assert_eq!(grid_viewport_width(17, 161), 144);
-        assert_eq!(INVENTORY_SELECTION_TILE_WIDTH, 16);
-        assert_eq!(outline_extent(INVENTORY_SELECTION_TILE_WIDTH), 15);
+        assert_eq!(outline_extent(grid_span_width(21)), 23);
+        assert_eq!(outline_extent(grid_span_width(15)), 15);
         assert_eq!(outline_extent(8), 7);
         assert_eq!(outline_extent(1), 0);
 

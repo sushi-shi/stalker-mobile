@@ -67,9 +67,9 @@ Last updated: 2026-08-21
   items use the paired slot/outline anchors already authored into the panel.
   Equipped sprites no longer fall back to the old upper-left anchor placement.
   Odd vertical remainders choose the upper center pixel. Every carried-item
-  carousel now uses one fixed 16-by-16 selection tile, independent of the
-  selected sprite's dimensions, so a pistol, jacket, and artifact move the
-  same grid cursor instead of resizing it.
+  selector follows that same complete grid-cell footprint: a three-cell
+  weapon receives a three-by-two-cell outline, while a two-cell jacket
+  receives a two-by-two-cell outline.
   The plain inventory no longer owns a copied item-render loop, and scrolling
   now excludes the panel's terminal right-edge grid line from its usable
   width. Long carried lists therefore retain the same eight-pixel phase as
@@ -363,12 +363,13 @@ Last updated: 2026-08-21
 - Kept inventory items and selectors on one panel-grid geometry (2026-08-21).
   Both equipment and exchange strips reserve complete eight-pixel cells and
   center item art inside them. Because MIDP `drawRect` includes both endpoints,
-  the fixed two-by-two-cell selector uses 15-pixel draw extents to cover a
-  complete 16-by-16 tile. The player's authored two-pixel top inset applies to
-  item sprites only: its cursor uses the full row and closes on the same final
-  visible grid line as the merchant cursor. Native and browser canaries compare
-  differently sized pistol and jacket art and also walk plain inventory to its
-  tail, verifying both constant cursor size and an unchanged grid phase.
+  the selector subtracts one from the selected item's grid span: 23 pixels of
+  draw extent cover the pistol's complete 24-pixel width and 15 cover the
+  jacket's 16. The player's authored two-pixel top inset applies to item sprites
+  only: its cursor uses the full row and closes on the same final visible grid
+  line as the merchant cursor. Native and browser canaries compare those
+  differently sized footprints and also walk plain inventory to its tail,
+  verifying the selector footprint and an unchanged grid phase.
 
 - Matched Mascot character weapons to the equivalent M3G composition
   (2026-08-19). Ordinary enemy variant 0 now carries the AK74 companion because

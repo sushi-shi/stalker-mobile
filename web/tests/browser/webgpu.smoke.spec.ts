@@ -1503,8 +1503,8 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
     const viewer = (window as unknown as Record<string, any>).__stalkerPlayViewer;
     const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(176, 208);
     // INVENTORY_PANEL parts 14/15 author the complete y=164..179 row. The
-    // player's two-pixel item inset must not move or shrink its 16×16 cyan
-    // selection tile away from those grid lines.
+    // player's two-pixel item inset must not move or shrink the selected
+    // jacket's 16×16 cyan grid footprint away from those lines.
     const cyanAt = (y: number) => Array.from({ length: 176 }, (_, x) => x).filter((x) => {
       const offset = (y * 176 + x) * 4;
       return ((rgba[offset] << 16) | (rgba[offset + 1] << 8) | rgba[offset + 2]) === 0x10e0c8;
@@ -1516,8 +1516,8 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   expect((selectionTilePixels.top[0] - 17) % 8, "the selector starts on the tile grid").toBe(0);
 
   // The pistol is three minor grid cells wide while the jacket is two. The
-  // cursor itself remains one 16×16 tile for both rather than following the
-  // selected sprite's dimensions.
+  // selector follows that authored footprint, but remains snapped to the
+  // same eight-pixel grid rather than following raw sprite pixels.
   await pressKey(page, "ArrowLeft");
   await page.evaluate(() => new Promise<void>((resolve) => {
     requestAnimationFrame(() => resolve());
@@ -1533,7 +1533,7 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
     }
     return amber;
   });
-  expect(pistolSelectionWidth).toBe(16);
+  expect(pistolSelectionWidth).toBe(24);
   await pressKey(page, "ArrowRight");
   await page.evaluate(() => new Promise<void>((resolve) => {
     requestAnimationFrame(() => resolve());
