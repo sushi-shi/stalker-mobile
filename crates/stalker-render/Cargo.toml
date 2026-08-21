@@ -20,7 +20,7 @@ stalker-scene = { path = "../stalker-scene" }
 # stay free of wgpu so it runs anywhere, adapter or not.
 pollster = "0.4"
 stalker-gpu = { path = "../stalker-gpu" }
-wgpu = "27"
+wgpu = { version = "27", default-features = false }
 
 [[bin]]
 name = "stalker-snapshot"

@@ -23,7 +23,7 @@ stalker-present = { path = "../../crates/stalker-present" }
 stalker-scene = { path = "../../crates/stalker-scene" }
 wasm-bindgen = "=0.2.121"
 wasm-bindgen-futures = "0.4"
-wgpu = { version = "27", features = ["webgl"] }
+wgpu = { version = "27", default-features = false }
 stalker-gpu = { path = "../../crates/stalker-gpu" }
 
 [dependencies.web-sys]

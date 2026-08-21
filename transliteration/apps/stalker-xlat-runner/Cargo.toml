@@ -17,13 +17,13 @@ stalker-scene = { path = "../../../crates/stalker-scene" }
 # wgpu is in the build and the native and browser paths share a shader.
 bevy_a11y = "0.19"
 bevy_app = "0.19"
-bevy_ecs = "0.19"
+bevy_ecs = { version = "0.19", default-features = false, features = ["std"] }
 bevy_input = "0.19"
 bevy_log = "0.19"
 bevy_window = "0.19"
 bevy_winit = "0.19"
 raw-window-handle = "0.6"
-wgpu = "27"
+wgpu = { version = "27", default-features = false }
 pollster = "0.4"
 
 image = { version = "0.25", default-features = false, features = ["png"] }

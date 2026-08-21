@@ -4,6 +4,15 @@ Last updated: 2026-08-21
 
 ## Completed
 
+- Narrowed the shared ECS and GPU dependency features to the behavior each
+  target actually uses (2026-08-21). `stalker-engine` now requests only
+  `bevy_ecs`'s `std` feature, so the browser game no longer inherits reflection,
+  executor, or backtrace support from Bevy's defaults. `stalker-gpu` now owns
+  the platform policy for wgpu: WebGPU plus WebGL on WASM, Vulkan plus GLES on
+  Linux and other Unix targets, DX12 on Windows, and Metal on Apple targets.
+  Direct renderer clients disable wgpu defaults and inherit that shared policy;
+  the WASM graph contains neither native graphics backends nor `bevy_reflect`.
+
 - Upgraded all project-owned TOML consumers from workspace `toml` 0.8 to 1.1
   (2026-08-21). Content definitions, language manifests, dialogue ledgers, and
   gameplay coverage ledgers round-trip and validate unchanged. The resolved

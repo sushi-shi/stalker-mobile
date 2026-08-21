@@ -8,7 +8,19 @@ publish = false
 bytemuck = { version = "1", features = ["derive", "min_const_generics"] }
 glam.workspace = true
 stalker-scene = { path = "../stalker-scene" }
-wgpu = "27"
+wgpu = { version = "27", default-features = false, features = ["std", "wgsl"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "27", default-features = false, features = ["webgpu", "webgl"] }
+
+[target.'cfg(all(not(target_arch = "wasm32"), target_os = "windows"))'.dependencies]
+wgpu = { version = "27", default-features = false, features = ["parking_lot", "dx12"] }
+
+[target.'cfg(all(not(target_arch = "wasm32"), target_vendor = "apple"))'.dependencies]
+wgpu = { version = "27", default-features = false, features = ["parking_lot", "metal"] }
+
+[target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "windows"), not(target_vendor = "apple")))'.dependencies]
+wgpu = { version = "27", default-features = false, features = ["parking_lot", "vulkan", "gles"] }
 
 [dev-dependencies]
 pollster = "0.4"
