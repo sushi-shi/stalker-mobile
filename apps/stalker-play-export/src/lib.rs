@@ -71,14 +71,16 @@ pub const SONY_CHARACTER_MEMBERS: [&str; 11] = [
     "ported/sony-k750/t3.png",
 ];
 
-/// Browser-ready renders of the two recovered menu themes. The source MIDI
-/// remains authoritative in the preserved archives; it does not need to be
-/// duplicated in the deployable play tree once these derivatives exist.
+/// Browser-ready renders of every sound the web game can play. Original
+/// MIDI, AMR, and authored WAV sources remain authoritative outside the
+/// deployable tree; the browser receives only Ogg Opus derivatives.
 pub use stalker_audio::browser::{
-    is_preprocessed_audio_member, EASTER_EGG_AUDIO_MEMBER, MENU_AUDIO_MEMBERS,
+    is_preprocessed_audio_member, DEATH_MUSIC_AUDIO_MEMBER, EASTER_EGG_AUDIO_MEMBER,
+    EFFECT_AUDIO_MEMBERS, MENU_AUDIO_MEMBERS,
 };
 
 const MENU_AUDIO_BITRATE: &str = "12k";
+const EFFECT_AUDIO_BITRATE: &str = "16k";
 // The hidden track is a full-band guitar recording, not the sparse synthesized
 // menu score. Ten-kilobit Opus audibly smeared its attacks and high end.
 const EASTER_EGG_AUDIO_BITRATE: &str = "20k";
@@ -101,7 +103,6 @@ const RUNTIME_MEMBERS: &[MemberRule] = &[
     MemberRule::Suffix(".bmp"),
     MemberRule::Suffix(".mbac"),
     MemberRule::Suffix(".mtra"),
-    MemberRule::Suffix(".amr"),
 ];
 
 enum MemberRule {
@@ -177,8 +178,7 @@ pub fn is_boot_member(name: &str) -> bool {
     matches!(
         name,
         "d" | "g2d" | "fr_game.png" | "lock.png" | "dmgL.png" | "wm.png" | "antirad.png"
-    ) || is_preprocessed_audio_member(name)
-        || name.ends_with(".amr")
+    ) || (is_preprocessed_audio_member(name) && name != DEATH_MUSIC_AUDIO_MEMBER)
         || name
             .strip_prefix('i')
             .and_then(|name| name.strip_suffix(".png"))
@@ -347,7 +347,7 @@ fn encode_pcm_audio(
     // Corpus tests build the same tree in parallel. Keep the first render
     // behind this process-local lock so they do not launch one synthesizer
     // and encoder apiece for identical source bytes.
-    let mut cached = cache.lock().expect("menu cache lock");
+    let mut cached = cache.lock().expect("browser audio cache lock");
     if let Some(encoded) = cached.get(&cache_key).cloned() {
         return Ok(encoded);
     }
@@ -420,7 +420,7 @@ fn encode_menu_audio(midi: &[u8], source: &str) -> Result<Vec<u8>> {
     )
 }
 
-fn add_menu_audio(
+fn add_browser_audio(
     baseline_archive: &str,
     source: &BTreeMap<String, Vec<u8>>,
     sony: &BTreeMap<String, Vec<u8>>,
@@ -444,6 +444,36 @@ fn add_menu_audio(
     for (target, archive, midi) in variants {
         members.insert(target.to_owned(), encode_menu_audio(midi, archive)?);
     }
+    for (track, target) in stalker_audio::tracks::TrackId::ALL
+        .into_iter()
+        .skip(1)
+        .zip(EFFECT_AUDIO_MEMBERS)
+    {
+        let original = source.get(track.archive_asset()).ok_or_else(|| {
+            format!(
+                "{baseline_archive} has no required `{}`",
+                track.archive_asset()
+            )
+        })?;
+        let samples = stalker_audio::amr::parse(original)
+            .and_then(|parsed| parsed.decode_f32())
+            .map_err(|error| {
+                format!(
+                    "{baseline_archive}/{} cannot be decoded: {error}",
+                    track.archive_asset()
+                )
+            })?;
+        members.insert(
+            target.to_owned(),
+            encode_pcm_audio(
+                samples,
+                stalker_audio::amr::SAMPLE_RATE,
+                format!("effect:{}", digest(original)),
+                track.archive_asset(),
+                EFFECT_AUDIO_BITRATE,
+            )?,
+        );
+    }
     let (clip, sample_rate) = stalker_audio::easter_egg::clip_samples()
         .map_err(|error| format!("menu easter-egg WAV: {error}"))?;
     members.insert(
@@ -453,6 +483,18 @@ fn add_menu_audio(
             sample_rate,
             "menu-easter-egg-v2-20k".to_owned(),
             "menu easter-egg WAV",
+            EASTER_EGG_AUDIO_BITRATE,
+        )?,
+    );
+    let (death_music, sample_rate) = stalker_audio::death_music::samples()
+        .map_err(|error| format!("death-music WAV: {error}"))?;
+    members.insert(
+        DEATH_MUSIC_AUDIO_MEMBER.to_owned(),
+        encode_pcm_audio(
+            death_music,
+            sample_rate,
+            "death-music-v1-20k".to_owned(),
+            "death-music WAV",
             EASTER_EGG_AUDIO_BITRATE,
         )?,
     );
@@ -507,7 +549,7 @@ pub fn build_tree_from(originals: &Path, authored: &AuthoredLanguages) -> Result
     }
     let sony = read_archive(originals, SONY_CHARACTER_ARCHIVE)?;
     add_sony_character_port(&sony, &mut members)?;
-    add_menu_audio(&baseline, &source, &sony, &mut members)?;
+    add_browser_audio(&baseline, &source, &sony, &mut members)?;
 
     // The reading tables. They travel with the content because the runtime
     // resolves a language's manifest against them, and a compiled-in copy
@@ -741,7 +783,6 @@ mod tests {
             "t1.bmp",
             "Fire1_00.mbac",
             "a1.mtra",
-            "1.amr",
         ] {
             assert!(is_runtime_member(name), "{name} must ship");
         }
@@ -753,6 +794,7 @@ mod tests {
             "levels.json",
             "placements.bin",
             "0.mid",
+            "1.amr",
             "sound.mmf",
         ] {
             assert!(!is_runtime_member(name), "{name} must not ship");
@@ -777,16 +819,20 @@ mod tests {
             "languages/en/d",
             "languages/en/language.toml",
             "pages/english/page",
-            "1.amr",
             "ported/audio/menu-n70.ogg",
             "ported/audio/menu-sony-ericsson.ogg",
             "ported/audio/menu-easter-egg.ogg",
+            "ported/audio/rifle-fire.ogg",
         ] {
             assert!(
                 is_boot_member(name),
                 "{name} is needed before background levels finish"
             );
         }
+        assert!(
+            !is_boot_member("ported/audio/death-music.ogg"),
+            "the seven-minute ending track follows the background content"
+        );
         for name in ["l0", "l16", "objects", "pers.m3g", "texobj1.png"] {
             assert!(!is_boot_member(name), "{name} may load behind the menu");
         }

@@ -6,6 +6,14 @@ pub const N70_MENU_AUDIO_MEMBER: &str = "ported/audio/menu-n70.ogg";
 pub const SONY_ERICSSON_MENU_AUDIO_MEMBER: &str = "ported/audio/menu-sony-ericsson.ogg";
 pub const MENU_AUDIO_MEMBERS: [&str; 2] = [N70_MENU_AUDIO_MEMBER, SONY_ERICSSON_MENU_AUDIO_MEMBER];
 pub const EASTER_EGG_AUDIO_MEMBER: &str = "ported/audio/menu-easter-egg.ogg";
+pub const DEATH_MUSIC_AUDIO_MEMBER: &str = "ported/audio/death-music.ogg";
+pub const EFFECT_AUDIO_MEMBERS: [&str; 5] = [
+    "ported/audio/rifle-fire.ogg",
+    "ported/audio/weapon-reload.ogg",
+    "ported/audio/weapon-switch.ogg",
+    "ported/audio/pistol-fire.ogg",
+    "ported/audio/footstep.ogg",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MenuAudioVariant {
@@ -30,7 +38,18 @@ pub fn select_menu_variant(roll: f64) -> MenuAudioVariant {
 }
 
 pub fn is_preprocessed_audio_member(name: &str) -> bool {
-    MENU_AUDIO_MEMBERS.contains(&name) || name == EASTER_EGG_AUDIO_MEMBER
+    MENU_AUDIO_MEMBERS.contains(&name)
+        || EFFECT_AUDIO_MEMBERS.contains(&name)
+        || matches!(name, EASTER_EGG_AUDIO_MEMBER | DEATH_MUSIC_AUDIO_MEMBER)
+}
+
+/// Browser-ready member for an ordinary director track. The menu entry is a
+/// session choice and therefore remains resolved by [`select_menu_variant`].
+pub fn effect_audio_member(track: crate::tracks::TrackId) -> Option<&'static str> {
+    track
+        .index()
+        .checked_sub(1)
+        .map(|index| EFFECT_AUDIO_MEMBERS[index])
 }
 
 #[cfg(test)]
@@ -49,5 +68,14 @@ mod tests {
             select_menu_variant(0.999).member,
             SONY_ERICSSON_MENU_AUDIO_MEMBER
         );
+    }
+
+    #[test]
+    fn every_effect_has_one_browser_derivative() {
+        for track in crate::tracks::TrackId::ALL.into_iter().skip(1) {
+            let member = effect_audio_member(track).expect("effect member");
+            assert!(is_preprocessed_audio_member(member));
+        }
+        assert_eq!(effect_audio_member(crate::tracks::TrackId::MenuMusic), None);
     }
 }

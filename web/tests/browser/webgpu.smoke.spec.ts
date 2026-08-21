@@ -1045,9 +1045,23 @@ test("the Rust menu stays interactive while l0 loads in the background", async (
     return {
       context: audio.sink.context,
       menuBuffered: audio.sink.buffered.includes("menu-music"),
+      effectsBuffered: [
+        "rifle-fire",
+        "weapon-reload",
+        "weapon-switch",
+        "pistol-fire",
+        "footstep",
+      ].every((track) => audio.sink.buffered.includes(track)),
+      menuSource: audio.sink.menu_source_active,
       menuStarts: audio.director.started["menu-music"] ?? 0,
     };
-  }), { timeout: 30_000 }).toEqual({ context: "running", menuBuffered: true, menuStarts: 1 });
+  }), { timeout: 30_000 }).toEqual({
+    context: "running",
+    menuBuffered: true,
+    effectsBuffered: true,
+    menuSource: true,
+    menuStarts: 1,
+  });
   await pressKey(page, "ArrowRight");
   await pressKey(page, "Enter");
   await expect.poll(() => chromeScreen(page)).toBe("settings");
@@ -1056,6 +1070,10 @@ test("the Rust menu stays interactive while l0 loads in the background", async (
   await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
   await expect.poll(() => chromeScreen(page)).toBe("settings");
   await expect(page.locator("[data-play-boot-canvas]")).toBeHidden();
+  await expect.poll(() => page.evaluate(() => {
+    const game = (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame;
+    return JSON.parse(game.audio_stats_json()).sink.death_music;
+  })).toMatch(/^ready:/);
 });
 
 test("a background browser tab keeps menu music alive", async ({ page, browserErrors: _browserErrors }) => {
@@ -1266,10 +1284,10 @@ test("typing letov on the main menu schedules the hidden track", async ({ page, 
   ));
   expect(audio.director.started["menu-easter-egg"]).toBe(1);
   expect(audio.director.letov_easter_egg).toBe(true);
-  expect(audio.sink.easter_egg).toContain("buffered");
+  expect(audio.sink.easter_egg).toMatch(/^ready:/);
 });
 
-test("sound confirmation paints the menu before preparing music", async ({ page, browserErrors: _browserErrors }) => {
+test("sound confirmation starts preprocessed menu music without blocking menu paint", async ({ page, browserErrors: _browserErrors }) => {
   test.setTimeout(180_000);
   const jar = path.resolve("../_originals/nokia-n70_ru.jar");
   test.skip(!existsSync(jar), "original archives are intentionally not distributed");
@@ -1319,15 +1337,22 @@ test("sound confirmation paints the menu before preparing music", async ({ page,
   expect(painted.audio.sink.tracks["menu-music"]).toMatch(/^(pending|ready:)/);
 
   await expect.poll(() => page.evaluate(() => {
-    const sink = JSON.parse(
+    const audio = JSON.parse(
       (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.audio_stats_json(),
-    ).sink;
+    );
+    const sink = audio.sink;
     return {
+      directorActive: audio.director.active,
+      directorStarts: audio.director.started["menu-music"] ?? 0,
       buffered: sink.buffered.includes("menu-music"),
+      source: sink.menu_source_active,
       variant: sink.menu_variant,
     };
   })).toMatchObject({
+    directorActive: "menu-music",
+    directorStarts: 1,
     buffered: true,
+    source: true,
     variant: expect.stringMatching(/^(Nokia N70|Sony Ericsson\/Samsung)$/),
   });
   await expect.poll(() => page.evaluate(() =>
@@ -1658,12 +1683,12 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   expect(aimedCanary, "the aimed-bandit canary was captured").toBe(true);
 
   // Audio: the same real inputs drove the recovered trigger table through
-  // the shared director. The menu edge started one preprocessed rendering of
-  // a recovered menu composition, entering play
+  // the shared director. The browser decoded one build-time Ogg derivative
+  // for every source format; the menu edge started a recovered composition,
+  // entering play
   // latched the weapon-switch midpoint cue, and every trusted fire key above
-  // started the pistol track. Used AMR effects decode in the browser through
-  // the port's own 3GPP decoder; unused ones remain deliberately lazy. The
-  // keyboard gestures resumed the autoplay-gated context.
+  // started the pistol track. The keyboard gestures resumed the
+  // autoplay-gated context.
   const audio = await page.evaluate(() => {
     const game = (window as unknown as { __stalkerPlayGame?: { audio_stats_json(): string } }).__stalkerPlayGame;
     if (!game) throw new Error("play game handle was not published");
@@ -1674,35 +1699,27 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   expect(audio.director.started["pistol-fire"] ?? 0).toBeGreaterThanOrEqual(1);
   expect(audio.director.unknown_assets).toEqual({});
   expect(audio.director.suppressed_plays).toBe(0);
-  // The sample counts are the evidence that the decoders ran *in the
-  // browser*, not merely that a track was labelled ready: each effect is its
-  // recovered frame count times the 160 samples an AMR-NB frame carries, at
-  // the codec's own 8 kHz. A `ready` label alone would also be printed for an
-  // empty buffer.
-  // WebAudio decodes compressed inputs at the AudioContext's output rate;
-  // pinned Chromium/SwiftShader exposes 48 kHz here.
+  // Every browser track is preprocessed to Ogg and decoded eagerly through
+  // the same WebAudio path at the AudioContext's 48 kHz output rate.
   expect(audio.sink.tracks["menu-music"]).toMatch(/^ready: \d{6,} at 48000 Hz$/);
-  for (const [effect, samples] of [
-    ["rifle-fire", 27 * 160],
-    ["weapon-reload", 16 * 160],
-    ["weapon-switch", 5 * 160],
-    ["pistol-fire", 19 * 160],
-    ["footstep", 54 * 160],
-  ] as const) {
-    if ((audio.director.started[effect] ?? 0) > 0) {
-      expect(audio.sink.tracks[effect], effect).toBe(`ready: ${samples} at 8000 Hz`);
-    } else {
-      expect(audio.sink.tracks[effect], `${effect} decoded before first use`).toBe("pending");
-    }
+  for (const effect of [
+    "rifle-fire",
+    "weapon-reload",
+    "weapon-switch",
+    "pistol-fire",
+    "footstep",
+  ]) {
+    expect(audio.sink.tracks[effect], effect).toMatch(/^ready: \d+ at 48000 Hz$/);
+    expect(audio.sink.buffered).toContain(effect);
   }
-  // Decoded is not audible. The counts above prove the shared decoders ran
-  // in the browser; this proves their samples reached the audio graph, which
-  // is the step between the two and the one a page cannot be asked about
-  // from outside.
-  expect(audio.sink.buffered.length, "no decoded track reached WebAudio").toBeGreaterThan(0);
-  for (const asset of audio.sink.buffered) {
-    expect(audio.director.started[asset] ?? 0, `${asset} was buffered without being started`).toBeGreaterThan(0);
-  }
+  expect(audio.sink.buffered).toEqual(expect.arrayContaining([
+    "menu-music",
+    "rifle-fire",
+    "weapon-reload",
+    "weapon-switch",
+    "pistol-fire",
+    "footstep",
+  ]));
   expect(["running", "suspended"], "the context resumed or awaits a gesture").toContain(audio.sink.context);
   await expect(page.locator("[data-play-audio]")).toContainText("ctx");
   expect(
@@ -1788,7 +1805,7 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   ));
   expect(autumnAudio.director.death_music).toBe(true);
   expect(autumnAudio.director.started.death_music).toBe(1);
-  expect(autumnAudio.sink.death_music).toContain("buffered");
+  expect(autumnAudio.sink.death_music).toMatch(/^ready:/);
   const campCodes = (await playGameplay(page)).gameplay.interactive_trigger_codes[0] as number[];
   // The camp carries several speakers (galosh 7, fence 5, rusty 6, wonk 4);
   // engage Wonk so the asserted lines are his ledger slots.

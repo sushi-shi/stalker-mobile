@@ -4,16 +4,10 @@
 //! [`SinkOp`]s against one `AudioContext` and reports honestly what it can
 //! and cannot sound:
 //!
-//! - **Menu music** plays from one of two recovered compositions chosen per
-//!   session. `stalker-play-export` renders their source MIDI with the shared
-//!   placeholder synthesizer at site-build time; WebAudio decodes the compact
-//!   Opus result asynchronously, so accepting the sound prompt never runs a
-//!   1.3-million-sample synthesizer on the browser UI thread.
-//! - **The five AMR effects** decode for real, through the shared 3GPP
-//!   decoder in `stalker_audio::amr`. No browser API decodes AMR-NB, so
-//!   this is the port's own decoder — the same integer code the desktop
-//!   host runs, producing the same samples — handed to WebAudio as an 8 kHz
-//!   `AudioBuffer` for the browser to resample on playback.
+//! - **Every sound** reaches the browser as an Ogg Opus derivative produced
+//!   by `stalker-play-export`. MIDI synthesis, AMR decoding, and authored WAV
+//!   parsing happen once at site-build time; WebAudio asynchronously decodes
+//!   every resulting member through this one runtime path.
 //! - **Autoplay**: menu music is scheduled immediately and the context asks
 //!   to resume at boot. If browser policy keeps it suspended, the scheduled
 //!   source waits on the audio clock and the page's first gesture resumes
@@ -35,7 +29,10 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{spawn_local, JsFuture};
 use web_sys::{AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextState};
 
-use stalker_audio::browser::{select_menu_variant, EASTER_EGG_AUDIO_MEMBER, MENU_AUDIO_MEMBERS};
+use stalker_audio::browser::{
+    effect_audio_member, select_menu_variant, DEATH_MUSIC_AUDIO_MEMBER, EASTER_EGG_AUDIO_MEMBER,
+    MENU_AUDIO_MEMBERS,
+};
 use stalker_audio::director::{AudioDirector, AudioSink, SinkOp};
 use stalker_audio::easter_egg::CLIP_FADE_OUT_SECONDS;
 use stalker_audio::tracks::TrackId;
@@ -77,62 +74,41 @@ fn vibrate_through_navigator(millis: u32) -> bool {
     }
 }
 
-enum TrackSource {
-    /// Original bytes retained until this track is first requested. Keeping
-    /// the expensive MIDI synthesis and PCM conversion out of game
-    /// construction lets the recovered menu become interactive first.
-    PendingTrack { track: TrackId, bytes: Vec<u8> },
-    /// The bundled hidden excerpt is likewise decoded only if its menu
-    /// sequence actually starts.
-    PendingEasterEgg,
-    /// Rendered PCM waiting for (or already uploaded to) an `AudioBuffer`.
-    Pcm {
-        samples: Vec<f32>,
-        sample_rate: u32,
-        buffer: Option<AudioBuffer>,
-    },
-    /// The asset is absent or failed its parser.
-    Failed { reason: String },
-}
-
 enum EncodedBufferState {
     Decoding,
     Ready(AudioBuffer),
     Failed(String),
 }
 
-struct AsyncMenuState {
+struct EncodedAudioState {
     variant: String,
-    menu: EncodedBufferState,
+    tracks: [EncodedBufferState; 6],
     easter_egg: EncodedBufferState,
-    requested_gain: Option<f32>,
-    menu_source: Option<AudioBufferSourceNode>,
+    death_music: EncodedBufferState,
+    menu_request: Option<(f32, bool)>,
+    death_music_request: Option<(f32, u32)>,
+    current_track: Option<TrackId>,
+    current_source: Option<AudioBufferSourceNode>,
+    death_music_source: Option<AudioBufferSourceNode>,
     scheduled: Vec<AudioBufferSourceNode>,
     easter_egg_requests: Vec<(f32, u32)>,
 }
 
 #[derive(Clone, Copy)]
 enum EncodedPart {
-    Menu,
+    Track(TrackId),
     EasterEgg,
+    DeathMusic,
 }
 
-struct AsyncMenuAudio {
-    state: Rc<RefCell<AsyncMenuState>>,
+struct EncodedAudio {
+    state: Rc<RefCell<EncodedAudioState>>,
 }
 
 /// The browser playback endpoint.
 pub struct WebAudioSink {
     context: Option<AudioContext>,
-    tracks: [TrackSource; 6],
-    easter_egg: TrackSource,
-    async_menu: Option<AsyncMenuAudio>,
-    /// Lazily decoded: an undiscovered easter egg must not tax ordinary page
-    /// startup with seven minutes of PCM allocation.
-    death_music: Option<TrackSource>,
-    /// Includes explicitly delayed hidden excerpts.
-    active: Vec<AudioBufferSourceNode>,
-    death_music_source: Option<AudioBufferSourceNode>,
+    encoded: Option<EncodedAudio>,
     logged: BTreeSet<String>,
     vibrations_attempted: u32,
     vibrations_delivered: u32,
@@ -148,22 +124,21 @@ pub struct SinkStats {
     pub context: String,
     /// Which recovered menu composition this game session chose.
     pub menu_variant: Option<String>,
+    /// Whether the decoded menu loop has a live WebAudio source node.
+    /// A decoded/buffered track alone can still be silent when its start
+    /// request was lost before reaching the sink.
+    pub menu_source_active: bool,
     /// Per engine asset name: `ready: <samples> at <rate> Hz`, or
     /// `failed: ...`.
     ///
     /// The sample count is reported rather than a bare `ready` so a browser
-    /// test can check that the shared decoders actually ran in the browser
-    /// and produced the expected amount of PCM. `ready` alone would still be
-    /// printed by a sink that prepared an empty buffer.
+    /// test can check that WebAudio decoded a non-empty derivative.
     pub tracks: std::collections::BTreeMap<String, String>,
     /// Engine asset names whose decoded PCM has been uploaded into a
     /// WebAudio buffer.
     ///
-    /// This is the browser's equivalent of hearing the sink. The track table
-    /// above proves the shared decoders ran and produced the expected number
-    /// of samples; this proves those samples reached the audio graph, which
-    /// is the step between "decoded" and "audible" that nothing else here
-    /// can observe from outside the page.
+    /// The track table above proves that the common Ogg decoder produced
+    /// samples; this identifies every buffer available to the audio graph.
     pub buffered: Vec<String>,
     /// Preparation state for the hidden main-menu excerpt.
     pub easter_egg: String,
@@ -178,10 +153,10 @@ fn log_warn(message: &str) {
 }
 
 impl WebAudioSink {
-    /// Retains the six recovered sources for lazy preparation. Track failures
-    /// degrade per-track; a missing WebAudio API degrades to counting-only.
+    /// Starts asynchronous WebAudio decoding for the browser-ready set. Track
+    /// failures degrade per member; no original MIDI/AMR decoder exists here.
     pub fn new(content: &ContentDatabase) -> Self {
-        Self::from_track_bytes(|name| content.asset(name).map(|record| record.bytes().to_vec()))
+        Self::from_encoded_bytes(|name| content.asset(name).map(|record| record.bytes().to_vec()))
     }
 
     /// Constructs the same sink from the priority members owned by
@@ -189,10 +164,37 @@ impl WebAudioSink {
     /// accepting the sound prompt can begin playback while levels continue to
     /// download rather than waiting for a complete [`ContentDatabase`].
     pub fn from_members(files: &BTreeMap<String, Vec<u8>>) -> Self {
-        Self::from_track_bytes(|name| files.get(name).cloned())
+        Self::from_encoded_bytes(|name| files.get(name).cloned())
     }
 
-    fn from_track_bytes(mut load: impl FnMut(&str) -> Option<Vec<u8>>) -> Self {
+    /// Adds the one non-boot audio member after the complete play tree arrives.
+    /// The seven-minute ending track stays out of the menu's critical fetch,
+    /// but enters the exact same Ogg/WebAudio pipeline before gameplay begins.
+    pub fn add_background_content(&mut self, content: &ContentDatabase) {
+        let (Some(context), Some(encoded), Some(record)) = (
+            self.context.clone(),
+            self.encoded.as_ref(),
+            content.asset(DEATH_MUSIC_AUDIO_MEMBER),
+        ) else {
+            return;
+        };
+        let state = Rc::clone(&encoded.state);
+        {
+            let mut state_ref = state.borrow_mut();
+            if !matches!(state_ref.death_music, EncodedBufferState::Failed(_)) {
+                return;
+            }
+            state_ref.death_music = EncodedBufferState::Decoding;
+        }
+        decode_encoded_audio(
+            context,
+            record.bytes().to_vec(),
+            state,
+            EncodedPart::DeathMusic,
+        );
+    }
+
+    fn from_encoded_bytes(mut load: impl FnMut(&str) -> Option<Vec<u8>>) -> Self {
         let context = match AudioContext::new() {
             Ok(context) => {
                 // Do not manufacture an input requirement of our own. Some
@@ -227,95 +229,67 @@ impl WebAudioSink {
             } else {
                 (None, selected.label)
             };
-        let encoded_easter_egg = load(EASTER_EGG_AUDIO_MEMBER);
-        let tracks = TrackId::ALL.map(|track| Self::defer(load(track.archive_asset()), track));
-        let easter_egg = TrackSource::PendingEasterEgg;
-        let async_menu = match (&context, selected_bytes) {
-            (Some(context), Some(menu_bytes)) => {
-                let state = Rc::new(RefCell::new(AsyncMenuState {
-                    variant: selected_variant.to_owned(),
-                    menu: EncodedBufferState::Decoding,
-                    easter_egg: if encoded_easter_egg.is_some() {
-                        EncodedBufferState::Decoding
-                    } else {
-                        EncodedBufferState::Failed(format!(
-                            "archive asset {EASTER_EGG_AUDIO_MEMBER} is absent"
-                        ))
-                    },
-                    requested_gain: None,
-                    menu_source: None,
-                    scheduled: Vec::new(),
-                    easter_egg_requests: Vec::new(),
-                }));
-                decode_encoded_audio(
-                    context.clone(),
-                    menu_bytes,
-                    Rc::clone(&state),
-                    EncodedPart::Menu,
-                );
-                if let Some(bytes) = encoded_easter_egg {
+        let mut inputs: [Option<Vec<u8>>; 6] = std::array::from_fn(|_| None);
+        inputs[TrackId::MenuMusic.index()] = selected_bytes;
+        for track in TrackId::ALL.into_iter().skip(1) {
+            inputs[track.index()] = effect_audio_member(track).and_then(&mut load);
+        }
+        let easter_egg = load(EASTER_EGG_AUDIO_MEMBER);
+        let death_music = load(DEATH_MUSIC_AUDIO_MEMBER);
+        let encoded = context.as_ref().map(|context| {
+            let state = Rc::new(RefCell::new(EncodedAudioState {
+                variant: selected_variant.to_owned(),
+                tracks: std::array::from_fn(|index| {
+                    encoded_state(
+                        &inputs[index],
+                        track_member(TrackId::ALL[index], selected.member),
+                    )
+                }),
+                easter_egg: encoded_state(&easter_egg, EASTER_EGG_AUDIO_MEMBER),
+                death_music: encoded_state(&death_music, DEATH_MUSIC_AUDIO_MEMBER),
+                menu_request: None,
+                death_music_request: None,
+                current_track: None,
+                current_source: None,
+                death_music_source: None,
+                scheduled: Vec::new(),
+                easter_egg_requests: Vec::new(),
+            }));
+            for (index, bytes) in inputs.into_iter().enumerate() {
+                if let Some(bytes) = bytes {
                     decode_encoded_audio(
                         context.clone(),
                         bytes,
                         Rc::clone(&state),
-                        EncodedPart::EasterEgg,
+                        EncodedPart::Track(TrackId::ALL[index]),
                     );
                 }
-                Some(AsyncMenuAudio { state })
             }
-            _ => None,
-        };
+            if let Some(bytes) = easter_egg {
+                decode_encoded_audio(
+                    context.clone(),
+                    bytes,
+                    Rc::clone(&state),
+                    EncodedPart::EasterEgg,
+                );
+            }
+            if let Some(bytes) = death_music {
+                decode_encoded_audio(
+                    context.clone(),
+                    bytes,
+                    Rc::clone(&state),
+                    EncodedPart::DeathMusic,
+                );
+            }
+            EncodedAudio { state }
+        });
         Self {
             context,
-            tracks,
-            easter_egg,
-            async_menu,
-            death_music: None,
-            active: Vec::new(),
-            death_music_source: None,
+            encoded,
             logged: BTreeSet::new(),
             vibrations_attempted: 0,
             vibrations_delivered: 0,
             vibration_millis: 0,
-        }
-    }
-
-    fn defer(bytes: Option<Vec<u8>>, track: TrackId) -> TrackSource {
-        let name = track.archive_asset();
-        let Some(bytes) = bytes else {
-            return TrackSource::Failed {
-                reason: format!("archive asset {name} is absent"),
-            };
-        };
-        TrackSource::PendingTrack { track, bytes }
-    }
-
-    fn decode_track(track: TrackId, bytes: &[u8]) -> TrackSource {
-        if track.is_midi() {
-            match stalker_audio::midi::parse(bytes) {
-                Ok(song) => TrackSource::Pcm {
-                    samples: stalker_audio::synth::render(&song),
-                    sample_rate: stalker_audio::synth::SAMPLE_RATE,
-                    buffer: None,
-                },
-                Err(error) => TrackSource::Failed {
-                    reason: error.to_string(),
-                },
-            }
-        } else {
-            // AMR-NB decodes at 8 kHz; WebAudio accepts that rate directly
-            // and resamples on playback, so the host does no conversion of
-            // its own.
-            match stalker_audio::amr::parse(bytes).and_then(|parsed| parsed.decode_f32()) {
-                Ok(samples) => TrackSource::Pcm {
-                    samples,
-                    sample_rate: stalker_audio::amr::SAMPLE_RATE,
-                    buffer: None,
-                },
-                Err(error) => TrackSource::Failed {
-                    reason: error.to_string(),
-                },
-            }
         }
     }
 
@@ -342,14 +316,8 @@ impl WebAudioSink {
     }
 
     fn stop_active(&mut self) {
-        for source in self.active.drain(..) {
-            // The subclass duplicates of `stop` are deprecated in web-sys;
-            // the base `AudioScheduledSourceNode::stop` is the live binding.
-            let scheduled: &web_sys::AudioScheduledSourceNode = source.as_ref();
-            let _ = scheduled.stop();
-        }
-        if let Some(menu) = &self.async_menu {
-            stop_async_menu(&mut menu.state.borrow_mut());
+        if let Some(encoded) = &self.encoded {
+            stop_current(&mut encoded.state.borrow_mut());
         }
     }
 
@@ -358,67 +326,22 @@ impl WebAudioSink {
             self.warn_once("audio: no AudioContext; starts are counted but silent".into());
             return;
         };
-        match &self.tracks[track.index()] {
-            TrackSource::Failed { reason } => {
-                let reason = reason.clone();
-                self.warn_once(format!(
-                    "audio: {} failed to prepare: {reason}",
-                    track.engine_asset()
-                ));
-                return;
-            }
-            TrackSource::PendingTrack { .. }
-            | TrackSource::PendingEasterEgg
-            | TrackSource::Pcm { .. } => {}
-        }
-        if self.suspended() && !track.is_midi() {
+        if self.suspended() && track != TrackId::MenuMusic {
             // Effects describe an event that is happening now. Replaying one
             // later, after an autoplay gesture, would attach it to the wrong
-            // event; the looping menu source is safe to schedule below.
+            // event; the menu source is safe to schedule while decoding.
             return;
         }
-        if track == TrackId::MenuMusic && repeat {
-            if let Some(state) = self.async_menu.as_ref().map(|menu| Rc::clone(&menu.state)) {
-                let result = {
-                    let mut state = state.borrow_mut();
-                    state.requested_gain = Some(gain);
-                    schedule_async_menu(&context, &mut state)
-                };
-                if let Err(error) = result {
-                    self.warn_once(format!("audio: preprocessed menu loop failed: {error:?}"));
-                }
-                return;
-            }
-            if let Err(error) = self.start_menu_sequence(&context, gain) {
-                self.warn_once(format!("audio: menu loop failed: {error:?}"));
-            }
+        let Some(state) = self.encoded.as_ref().map(|audio| Rc::clone(&audio.state)) else {
+            self.warn_once("audio: browser-ready audio set is unavailable".into());
             return;
-        }
-        let buffer = match ensure_buffer(&context, &mut self.tracks[track.index()]) {
-            Ok(buffer) => buffer,
-            Err(error) => {
-                self.warn_once(format!(
-                    "audio: {} AudioBuffer creation failed: {error:?}",
-                    track.engine_asset()
-                ));
-                return;
-            }
         };
-        let started = start_source(&context, &buffer, gain, repeat, None, None);
-        match started {
-            Ok(source) => self.active.push(source),
-            Err(error) => self.warn_once(format!(
-                "audio: starting {} failed: {error:?}",
-                track.engine_asset()
-            )),
+        let warning = start_encoded_track(&context, &mut state.borrow_mut(), track, gain, repeat)
+            .err()
+            .map(|error| format!("audio: starting {} failed: {error}", track.engine_asset()));
+        if let Some(warning) = warning {
+            self.warn_once(warning);
         }
-    }
-
-    fn start_menu_sequence(&mut self, context: &AudioContext, gain: f32) -> Result<(), JsValue> {
-        let menu = ensure_buffer(context, &mut self.tracks[TrackId::MenuMusic.index()])?;
-        self.active
-            .push(start_source(context, &menu, gain, true, None, None)?);
-        Ok(())
     }
 
     fn start_menu_easter_egg(&mut self, gain: f32, delay_seconds: u32) {
@@ -426,7 +349,7 @@ impl WebAudioSink {
             self.warn_once("audio: no AudioContext; easter egg is silent".into());
             return;
         };
-        if let Some(state) = self.async_menu.as_ref().map(|menu| Rc::clone(&menu.state)) {
+        if let Some(state) = self.encoded.as_ref().map(|audio| Rc::clone(&audio.state)) {
             let warning = {
                 let mut state = state.borrow_mut();
                 match &state.easter_egg {
@@ -438,18 +361,18 @@ impl WebAudioSink {
                                 state.scheduled.push(source);
                                 None
                             }
-                            Err(error) => Some(format!(
-                                "audio: starting preprocessed menu easter egg failed: {error:?}"
-                            )),
+                            Err(error) => {
+                                Some(format!("audio: starting menu easter egg failed: {error:?}"))
+                            }
                         }
                     }
                     EncodedBufferState::Decoding => {
                         state.easter_egg_requests.push((gain, delay_seconds));
                         None
                     }
-                    EncodedBufferState::Failed(reason) => Some(format!(
-                        "audio: preprocessed menu easter egg failed: {reason}"
-                    )),
+                    EncodedBufferState::Failed(reason) => {
+                        Some(format!("audio: menu easter egg failed: {reason}"))
+                    }
                 }
             };
             if let Some(warning) = warning {
@@ -457,22 +380,7 @@ impl WebAudioSink {
             }
             return;
         }
-        let clip = match ensure_buffer(&context, &mut self.easter_egg) {
-            Ok(buffer) => buffer,
-            Err(error) => {
-                self.warn_once(format!(
-                    "audio: menu easter-egg AudioBuffer creation failed: {error:?}"
-                ));
-                return;
-            }
-        };
-        let when = context.current_time() + f64::from(delay_seconds);
-        match start_source(&context, &clip, gain, false, Some(when), None) {
-            Ok(source) => self.active.push(source),
-            Err(error) => {
-                self.warn_once(format!("audio: starting menu easter egg failed: {error:?}"))
-            }
-        }
+        self.warn_once("audio: browser-ready audio set is unavailable".into());
     }
 
     fn start_death_music(&mut self, gain: f32, fade_in_seconds: u32) {
@@ -480,58 +388,22 @@ impl WebAudioSink {
             self.warn_once("audio: no AudioContext; first-death music is silent".into());
             return;
         };
-        if self.death_music.is_none() {
-            self.death_music = Some(match stalker_audio::death_music::samples() {
-                Ok((samples, sample_rate)) => TrackSource::Pcm {
-                    samples,
-                    sample_rate,
-                    buffer: None,
-                },
-                Err(reason) => TrackSource::Failed { reason },
-            });
-        }
-        let buffer = match ensure_buffer(
-            &context,
-            self.death_music
-                .as_mut()
-                .expect("death music initialized above"),
-        ) {
-            Ok(buffer) => buffer,
-            Err(error) => {
-                self.warn_once(format!(
-                    "audio: first-death music AudioBuffer creation failed: {error:?}"
-                ));
-                return;
-            }
+        let Some(state) = self.encoded.as_ref().map(|audio| Rc::clone(&audio.state)) else {
+            self.warn_once("audio: browser-ready audio set is unavailable".into());
+            return;
         };
-        let result = (|| {
-            let source = context.create_buffer_source()?;
-            source.set_buffer(Some(&buffer));
-            source.set_loop(false);
-            let gain_node = context.create_gain()?;
-            let now = context.current_time();
-            gain_node.gain().set_value_at_time(0.0, now)?;
-            gain_node.gain().linear_ramp_to_value_at_time(
-                gain.clamp(0.0, 1.0),
-                now + f64::from(fade_in_seconds),
-            )?;
-            source.connect_with_audio_node(&gain_node)?;
-            gain_node.connect_with_audio_node(&context.destination())?;
-            source.start()?;
-            Ok::<_, JsValue>(source)
-        })();
-        match result {
-            Ok(source) => self.death_music_source = Some(source),
-            Err(error) => self.warn_once(format!(
-                "audio: starting first-death music failed: {error:?}"
-            )),
+        let result = {
+            let mut state = state.borrow_mut();
+            start_encoded_death_music(&context, &mut state, gain, fade_in_seconds)
+        };
+        if let Err(error) = result {
+            self.warn_once(format!("audio: starting first-death music failed: {error}"));
         }
     }
 
     fn stop_death_music(&mut self) {
-        if let Some(source) = self.death_music_source.take() {
-            let scheduled: &web_sys::AudioScheduledSourceNode = source.as_ref();
-            let _ = scheduled.stop();
+        if let Some(encoded) = &self.encoded {
+            stop_death_music(&mut encoded.state.borrow_mut());
         }
     }
 
@@ -553,105 +425,40 @@ impl WebAudioSink {
                 _ => "unknown".to_owned(),
             },
         };
-        let async_state = self.async_menu.as_ref().map(|menu| menu.state.borrow());
+        let encoded = self.encoded.as_ref().map(|audio| audio.state.borrow());
         let tracks = TrackId::ALL
             .into_iter()
             .map(|track| {
-                let state = if track == TrackId::MenuMusic {
-                    async_state.as_ref().map(|state| match &state.menu {
-                        EncodedBufferState::Decoding => "pending".to_owned(),
-                        EncodedBufferState::Ready(buffer) => {
-                            format!("ready: {} at {} Hz", buffer.length(), buffer.sample_rate())
-                        }
-                        EncodedBufferState::Failed(reason) => format!("failed: {reason}"),
-                    })
-                } else {
-                    None
-                }
-                .unwrap_or_else(|| match &self.tracks[track.index()] {
-                    TrackSource::PendingTrack { .. } | TrackSource::PendingEasterEgg => {
-                        "pending".to_owned()
-                    }
-                    TrackSource::Pcm {
-                        samples,
-                        sample_rate,
-                        ..
-                    } => format!("ready: {} at {sample_rate} Hz", samples.len()),
-                    TrackSource::Failed { reason } => format!("failed: {reason}"),
-                });
+                let state = encoded
+                    .as_ref()
+                    .map(|state| encoded_label(&state.tracks[track.index()]))
+                    .unwrap_or_else(|| "failed: WebAudio unavailable".to_owned());
                 (track.engine_asset().to_owned(), state)
             })
             .collect();
         let buffered = TrackId::ALL
             .into_iter()
             .filter(|track| {
-                (*track == TrackId::MenuMusic
-                    && async_state
-                        .as_ref()
-                        .is_some_and(|state| matches!(&state.menu, EncodedBufferState::Ready(_))))
-                    || matches!(
-                        &self.tracks[track.index()],
-                        TrackSource::Pcm {
-                            buffer: Some(_),
-                            ..
-                        }
-                    )
+                encoded.as_ref().is_some_and(|state| {
+                    matches!(&state.tracks[track.index()], EncodedBufferState::Ready(_))
+                })
             })
             .map(|track| track.engine_asset().to_owned())
             .collect();
-        let easter_egg = async_state
+        let easter_egg = encoded
             .as_ref()
-            .map(|state| match &state.easter_egg {
-                EncodedBufferState::Decoding => "pending".to_owned(),
-                EncodedBufferState::Ready(buffer) => format!(
-                    "ready: {} at {} Hz (buffered)",
-                    buffer.length(),
-                    buffer.sample_rate()
-                ),
-                EncodedBufferState::Failed(reason) => format!("failed: {reason}"),
-            })
-            .unwrap_or_else(|| match &self.easter_egg {
-                TrackSource::PendingTrack { .. } | TrackSource::PendingEasterEgg => {
-                    "pending".to_owned()
-                }
-                TrackSource::Pcm {
-                    samples,
-                    sample_rate,
-                    buffer,
-                } => format!(
-                    "ready: {} at {sample_rate} Hz ({})",
-                    samples.len(),
-                    if buffer.is_some() {
-                        "buffered"
-                    } else {
-                        "not buffered"
-                    }
-                ),
-                TrackSource::Failed { reason } => format!("failed: {reason}"),
-            });
-        let death_music = match &self.death_music {
-            None => "not decoded".to_owned(),
-            Some(TrackSource::Pcm {
-                samples,
-                sample_rate,
-                buffer,
-            }) => format!(
-                "ready: {} at {sample_rate} Hz ({})",
-                samples.len(),
-                if buffer.is_some() {
-                    "buffered"
-                } else {
-                    "not buffered"
-                }
-            ),
-            Some(TrackSource::Failed { reason }) => format!("failed: {reason}"),
-            Some(TrackSource::PendingTrack { .. } | TrackSource::PendingEasterEgg) => {
-                "pending".to_owned()
-            }
-        };
+            .map(|state| encoded_label(&state.easter_egg))
+            .unwrap_or_else(|| "failed: WebAudio unavailable".to_owned());
+        let death_music = encoded
+            .as_ref()
+            .map(|state| encoded_label(&state.death_music))
+            .unwrap_or_else(|| "failed: WebAudio unavailable".to_owned());
         SinkStats {
             context,
-            menu_variant: async_state.as_ref().map(|state| state.variant.clone()),
+            menu_variant: encoded.as_ref().map(|state| state.variant.clone()),
+            menu_source_active: encoded.as_ref().is_some_and(|state| {
+                state.current_track == Some(TrackId::MenuMusic) && state.current_source.is_some()
+            }),
             tracks,
             buffered,
             easter_egg,
@@ -662,18 +469,21 @@ impl WebAudioSink {
     }
 }
 
-fn set_encoded_failure(state: &Rc<RefCell<AsyncMenuState>>, part: EncodedPart, reason: String) {
+fn set_encoded_failure(state: &Rc<RefCell<EncodedAudioState>>, part: EncodedPart, reason: String) {
     let mut state = state.borrow_mut();
     match part {
-        EncodedPart::Menu => state.menu = EncodedBufferState::Failed(reason),
+        EncodedPart::Track(track) => {
+            state.tracks[track.index()] = EncodedBufferState::Failed(reason)
+        }
         EncodedPart::EasterEgg => state.easter_egg = EncodedBufferState::Failed(reason),
+        EncodedPart::DeathMusic => state.death_music = EncodedBufferState::Failed(reason),
     }
 }
 
 fn decode_encoded_audio(
     context: AudioContext,
     bytes: Vec<u8>,
-    state: Rc<RefCell<AsyncMenuState>>,
+    state: Rc<RefCell<EncodedAudioState>>,
     part: EncodedPart,
 ) {
     let encoded = js_sys::Uint8Array::new_from_slice(&bytes).buffer();
@@ -700,7 +510,16 @@ fn decode_encoded_audio(
         let mut state = state.borrow_mut();
         match decoded {
             Ok(buffer) => match part {
-                EncodedPart::Menu => state.menu = EncodedBufferState::Ready(buffer),
+                EncodedPart::Track(track) => {
+                    state.tracks[track.index()] = EncodedBufferState::Ready(buffer);
+                    if track == TrackId::MenuMusic {
+                        if let Err(error) = schedule_menu_request(&context, &mut state) {
+                            log_warn(&format!(
+                                "audio: scheduling decoded menu loop failed: {error}"
+                            ));
+                        }
+                    }
+                }
                 EncodedPart::EasterEgg => {
                     state.easter_egg = EncodedBufferState::Ready(buffer);
                     let requests = std::mem::take(&mut state.easter_egg_requests);
@@ -717,38 +536,88 @@ fn decode_encoded_audio(
                         }
                     }
                 }
+                EncodedPart::DeathMusic => {
+                    state.death_music = EncodedBufferState::Ready(buffer);
+                    if let Err(error) = schedule_death_music_request(&context, &mut state) {
+                        log_warn(&format!(
+                            "audio: scheduling decoded death music failed: {error}"
+                        ));
+                    }
+                }
             },
             Err(reason) => match part {
-                EncodedPart::Menu => state.menu = EncodedBufferState::Failed(reason),
+                EncodedPart::Track(track) => {
+                    state.tracks[track.index()] = EncodedBufferState::Failed(reason)
+                }
                 EncodedPart::EasterEgg => state.easter_egg = EncodedBufferState::Failed(reason),
+                EncodedPart::DeathMusic => state.death_music = EncodedBufferState::Failed(reason),
             },
-        }
-        if let Err(error) = schedule_async_menu(&context, &mut state) {
-            log_warn(&format!(
-                "audio: scheduling decoded menu loop failed: {error:?}"
-            ));
         }
     });
 }
 
-fn schedule_async_menu(context: &AudioContext, state: &mut AsyncMenuState) -> Result<(), JsValue> {
-    if state.menu_source.is_none() {
-        let Some(gain) = state.requested_gain else {
-            return Ok(());
-        };
-        let menu = match &state.menu {
-            EncodedBufferState::Decoding => return Ok(()),
-            EncodedBufferState::Failed(reason) => return Err(JsValue::from_str(reason)),
-            EncodedBufferState::Ready(buffer) => buffer.clone(),
-        };
-        state.menu_source = Some(start_source(context, &menu, gain, true, None, None)?);
-        state.requested_gain = None;
+fn encoded_state(bytes: &Option<Vec<u8>>, member: &str) -> EncodedBufferState {
+    if bytes.is_some() {
+        EncodedBufferState::Decoding
+    } else {
+        EncodedBufferState::Failed(format!("browser audio member {member} is absent"))
     }
+}
+
+fn track_member(track: TrackId, selected_menu: &'static str) -> &'static str {
+    if track == TrackId::MenuMusic {
+        selected_menu
+    } else {
+        effect_audio_member(track).expect("every non-menu track has a browser derivative")
+    }
+}
+
+fn encoded_label(state: &EncodedBufferState) -> String {
+    match state {
+        EncodedBufferState::Decoding => "pending".to_owned(),
+        EncodedBufferState::Ready(buffer) => {
+            format!("ready: {} at {} Hz", buffer.length(), buffer.sample_rate())
+        }
+        EncodedBufferState::Failed(reason) => format!("failed: {reason}"),
+    }
+}
+
+fn start_encoded_track(
+    context: &AudioContext,
+    state: &mut EncodedAudioState,
+    track: TrackId,
+    gain: f32,
+    repeat: bool,
+) -> Result<(), String> {
+    let buffer = match &state.tracks[track.index()] {
+        EncodedBufferState::Decoding if track == TrackId::MenuMusic => {
+            state.menu_request = Some((gain, repeat));
+            return Ok(());
+        }
+        EncodedBufferState::Decoding => return Ok(()),
+        EncodedBufferState::Ready(buffer) => buffer.clone(),
+        EncodedBufferState::Failed(reason) => return Err(reason.clone()),
+    };
+    let source = start_source(context, &buffer, gain, repeat, None, None)
+        .map_err(|error| format!("{error:?}"))?;
+    state.menu_request = None;
+    state.current_track = Some(track);
+    state.current_source = Some(source);
     Ok(())
 }
 
-fn stop_async_menu(state: &mut AsyncMenuState) {
-    if let Some(source) = state.menu_source.take() {
+fn schedule_menu_request(
+    context: &AudioContext,
+    state: &mut EncodedAudioState,
+) -> Result<(), String> {
+    let Some((gain, repeat)) = state.menu_request else {
+        return Ok(());
+    };
+    start_encoded_track(context, state, TrackId::MenuMusic, gain, repeat)
+}
+
+fn stop_current(state: &mut EncodedAudioState) {
+    if let Some(source) = state.current_source.take() {
         let scheduled: &web_sys::AudioScheduledSourceNode = source.as_ref();
         let _ = scheduled.stop();
     }
@@ -756,47 +625,48 @@ fn stop_async_menu(state: &mut AsyncMenuState) {
         let scheduled: &web_sys::AudioScheduledSourceNode = source.as_ref();
         let _ = scheduled.stop();
     }
-    state.requested_gain = None;
+    state.current_track = None;
+    state.menu_request = None;
     state.easter_egg_requests.clear();
 }
 
-fn ensure_buffer(context: &AudioContext, source: &mut TrackSource) -> Result<AudioBuffer, JsValue> {
-    let decoded = match source {
-        TrackSource::PendingTrack { track, bytes } => {
-            Some(WebAudioSink::decode_track(*track, bytes))
+fn start_encoded_death_music(
+    context: &AudioContext,
+    state: &mut EncodedAudioState,
+    gain: f32,
+    fade_in_seconds: u32,
+) -> Result<(), String> {
+    let buffer = match &state.death_music {
+        EncodedBufferState::Decoding => {
+            state.death_music_request = Some((gain, fade_in_seconds));
+            return Ok(());
         }
-        TrackSource::PendingEasterEgg => Some(match stalker_audio::easter_egg::clip_samples() {
-            Ok((samples, sample_rate)) => TrackSource::Pcm {
-                samples,
-                sample_rate,
-                buffer: None,
-            },
-            Err(reason) => TrackSource::Failed { reason },
-        }),
-        TrackSource::Pcm { .. } | TrackSource::Failed { .. } => None,
+        EncodedBufferState::Ready(buffer) => buffer.clone(),
+        EncodedBufferState::Failed(reason) => return Err(reason.clone()),
     };
-    if let Some(decoded) = decoded {
-        *source = decoded;
+    let source = start_rising_source(context, &buffer, gain, fade_in_seconds)
+        .map_err(|error| format!("{error:?}"))?;
+    state.death_music_request = None;
+    state.death_music_source = Some(source);
+    Ok(())
+}
+
+fn schedule_death_music_request(
+    context: &AudioContext,
+    state: &mut EncodedAudioState,
+) -> Result<(), String> {
+    let Some((gain, fade_in_seconds)) = state.death_music_request else {
+        return Ok(());
+    };
+    start_encoded_death_music(context, state, gain, fade_in_seconds)
+}
+
+fn stop_death_music(state: &mut EncodedAudioState) {
+    if let Some(source) = state.death_music_source.take() {
+        let scheduled: &web_sys::AudioScheduledSourceNode = source.as_ref();
+        let _ = scheduled.stop();
     }
-    match source {
-        TrackSource::PendingTrack { .. } | TrackSource::PendingEasterEgg => {
-            unreachable!("pending audio decoded above")
-        }
-        TrackSource::Failed { reason } => Err(JsValue::from_str(reason)),
-        TrackSource::Pcm {
-            samples,
-            sample_rate,
-            buffer,
-        } => {
-            if buffer.is_none() {
-                let created =
-                    context.create_buffer(1, samples.len() as u32, *sample_rate as f32)?;
-                created.copy_to_channel(samples, 0)?;
-                *buffer = Some(created);
-            }
-            Ok(buffer.clone().expect("AudioBuffer filled above"))
-        }
-    }
+    state.death_music_request = None;
 }
 
 fn start_source(
@@ -822,6 +692,27 @@ fn start_source(
         let scheduled: &web_sys::AudioScheduledSourceNode = source.as_ref();
         scheduled.stop_with_when(stop_at)?;
     }
+    Ok(source)
+}
+
+fn start_rising_source(
+    context: &AudioContext,
+    buffer: &AudioBuffer,
+    gain: f32,
+    fade_in_seconds: u32,
+) -> Result<AudioBufferSourceNode, JsValue> {
+    let source = context.create_buffer_source()?;
+    source.set_buffer(Some(buffer));
+    source.set_loop(false);
+    let gain_node = context.create_gain()?;
+    let now = context.current_time();
+    gain_node.gain().set_value_at_time(0.0, now)?;
+    gain_node
+        .gain()
+        .linear_ramp_to_value_at_time(gain.clamp(0.0, 1.0), now + f64::from(fade_in_seconds))?;
+    source.connect_with_audio_node(&gain_node)?;
+    gain_node.connect_with_audio_node(&context.destination())?;
+    source.start()?;
     Ok(source)
 }
 
@@ -918,5 +809,9 @@ impl PlayAudio {
         for op in ops {
             self.sink.apply(op);
         }
+    }
+
+    pub fn add_background_content(&mut self, content: &ContentDatabase) {
+        self.sink.add_background_content(content);
     }
 }

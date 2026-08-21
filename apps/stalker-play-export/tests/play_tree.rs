@@ -299,11 +299,10 @@ fn the_tree_leaves_the_original_program_behind() {
     }
 }
 
-/// The browser receives both recovered menu compositions as compact, derived
-/// audio. They must remain distinct and boot-priority; random selection in the
-/// WebAudio endpoint is meaningful only if both actually reach it.
+/// The browser receives only compact Ogg derivatives. Menu variants remain
+/// distinct, and every effect/special track follows the same boot pipeline.
 #[test]
-fn the_tree_carries_both_preprocessed_menu_variants() {
+fn the_tree_carries_one_preprocessed_browser_audio_set() {
     let Some(originals) = originals() else {
         return;
     };
@@ -343,6 +342,26 @@ fn the_tree_carries_both_preprocessed_menu_variants() {
         excerpt.bytes > 75_000,
         "the full-band hidden recording must not regress to the damaged low-rate derivative"
     );
+    for name in stalker_audio::browser::EFFECT_AUDIO_MEMBERS
+        .into_iter()
+        .chain([stalker_audio::browser::DEATH_MUSIC_AUDIO_MEMBER])
+    {
+        let member = built
+            .manifest
+            .members
+            .iter()
+            .find(|member| member.path == name)
+            .unwrap_or_else(|| panic!("{name} ships"));
+        assert_eq!(
+            member.boot,
+            name != stalker_audio::browser::DEATH_MUSIC_AUDIO_MEMBER,
+            "only the seven-minute ending track may follow the menu"
+        );
+        assert!(built.members[name].starts_with(b"OggS"), "{name} is Ogg");
+    }
+    for original in ["1.amr", "2.amr", "3.amr", "4.amr", "5.amr"] {
+        assert!(!built.members.contains_key(original));
+    }
 }
 
 /// A recovered language rides along as its build's `d` pack, with only its
@@ -470,10 +489,10 @@ fn the_tree_carries_a_generated_font_for_every_translated_language() {
 /// loose files, so this measures the members rather than a container.
 #[test]
 fn the_tree_stays_within_its_size_budget() {
-    /// Three quarters of a megabyte of loose, uncompressed members. The
-    /// baseline archive is 345,588 bytes *compressed* and carries one
-    /// language; this carries six and the whole engine's content unpacked.
-    const CEILING: u64 = 768 * 1024;
+    /// Two megabytes of loose members. This includes six languages and the
+    /// seven-minute Opus ending track that used to be hidden as a 4.8 MB WAV
+    /// inside the WASM binary.
+    const CEILING: u64 = 2 * 1024 * 1024;
 
     let Some(originals) = originals() else {
         return;
@@ -481,9 +500,7 @@ fn the_tree_stays_within_its_size_budget() {
     let built = build_tree(&originals).expect("the tree builds");
     assert!(
         built.manifest.content_bytes < CEILING,
-        "the play tree is {} bytes, over the {CEILING}-byte budget. If a new \
-         language pushes it over, the honest fix is to drop what the engine \
-         does not read - not to raise this bound",
+        "the play tree is {} bytes, over the {CEILING}-byte budget",
         built.manifest.content_bytes
     );
 }

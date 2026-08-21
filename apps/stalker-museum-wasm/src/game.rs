@@ -21,7 +21,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::HtmlCanvasElement;
 
-use stalker_audio::director::{AudioDirectorEvent, ScreenKind, SinkOp};
+use stalker_audio::director::{AudioDirectorEvent, ScreenKind};
 use stalker_content::{ContentDatabase, ContentFingerprint, LanguageSet, LevelId};
 use stalker_engine::{
     GameConfig, GameEvent, GameSession, HostCommand, InputCommand, InspectionCamera, SaveGame,
@@ -543,7 +543,6 @@ pub struct PlayBoot {
     files: BTreeMap<String, Vec<u8>>,
     chrome: ChromeContext,
     audio: crate::audio::PlayAudio,
-    deferred_audio: Vec<SinkOp>,
     /// Engine-bound actions selected before the full session exists. This is
     /// normally empty while browsing the main menu, but it matters when a
     /// player starts/skips the narrative before a slow level fetch finishes.
@@ -586,16 +585,17 @@ impl PlayBoot {
                 overlay_dirty: false,
             },
             audio,
-            deferred_audio: Vec::new(),
             pending_engine: Vec::new(),
         })
     }
 
     pub fn configure_settings(&mut self, sound: bool, vibration: bool, aim_assist: bool) {
         self.chrome.flow.set_settings(sound, vibration, aim_assist);
+        let mut ops = Vec::new();
         self.audio
             .director
-            .apply_settings(sound, vibration, &mut self.deferred_audio);
+            .apply_settings(sound, vibration, &mut ops);
+        self.audio.apply(&ops);
     }
 
     pub fn set_locale(&mut self, tag: String) -> Result<(), JsValue> {
@@ -610,9 +610,10 @@ impl PlayBoot {
 
     pub fn menu_text(&mut self, text: String) -> bool {
         self.audio.sink.resume_from_gesture();
-        self.audio
-            .director
-            .menu_text_input(&text, &mut self.deferred_audio)
+        let mut ops = Vec::new();
+        let consumed = self.audio.director.menu_text_input(&text, &mut ops);
+        self.audio.apply(&ops);
+        consumed
     }
 
     pub fn chrome_key(&mut self, code: String) -> Result<String, JsValue> {
@@ -634,6 +635,7 @@ impl PlayBoot {
             self.chrome.wall_now_ms,
         );
         let mut page_action = "none".to_owned();
+        let mut ops = Vec::new();
         for action in actions {
             match action {
                 ChromeAction::StartNewGame => page_action = "new_game".to_owned(),
@@ -653,7 +655,7 @@ impl PlayBoot {
                 } => self
                     .audio
                     .director
-                    .apply_settings(sound, vibration, &mut self.deferred_audio),
+                    .apply_settings(sound, vibration, &mut ops),
                 ChromeAction::PersistSettings {
                     sound,
                     vibration,
@@ -662,7 +664,7 @@ impl PlayBoot {
                 } => {
                     self.audio
                         .director
-                        .apply_settings(sound, vibration, &mut self.deferred_audio);
+                        .apply_settings(sound, vibration, &mut ops);
                     page_action = format!(
                         r#"persist_settings:{}{}{}{locale}"#,
                         i8::from(sound),
@@ -688,8 +690,9 @@ impl PlayBoot {
             screen,
             false,
             self.chrome.wall_now_ms.max(0) as u64,
-            &mut self.deferred_audio,
+            &mut ops,
         );
+        self.audio.apply(&ops);
         Ok(format!(r#"{{"handled":true,"action":"{page_action}"}}"#))
     }
 
@@ -739,17 +742,7 @@ impl PlayBoot {
         self.audio.sink.resume_from_gesture();
     }
 
-    pub fn has_deferred_audio(&self) -> bool {
-        !self.deferred_audio.is_empty()
-    }
-
-    pub fn flush_deferred_audio(&mut self) {
-        let ops = std::mem::take(&mut self.deferred_audio);
-        self.audio.apply(&ops);
-    }
-
     pub fn host_hidden(&mut self) {
-        self.deferred_audio.clear();
         let mut ops = Vec::new();
         self.audio.director.stop(&mut ops);
         self.audio.apply(&ops);
@@ -778,11 +771,6 @@ pub struct ModernGame {
     events: Rc<RefCell<Vec<GameEvent>>>,
     chrome: Rc<RefCell<ChromeContext>>,
     audio: Rc<RefCell<crate::audio::PlayAudio>>,
-    /// Sink work inherited from the lightweight boot flow, or deliberately
-    /// held until the browser has painted the first main-menu frame. The
-    /// packaged tracks decode asynchronously, but deferring their start still
-    /// lets the accepted sound-confirm key paint before browser audio work.
-    deferred_audio: Rc<RefCell<Vec<SinkOp>>>,
     /// The one record of what the page has uploaded, shared with the render
     /// loop. See [`PlayResidency`].
     residency: Rc<RefCell<PlayResidency>>,
@@ -811,13 +799,13 @@ fn build_modern_game(
     let level_map = session.level_world().map(|world| Arc::clone(world.map()));
     let inherited_boot = boot.is_some();
     let mut pending_engine = Vec::new();
-    let (chrome, audio, deferred_audio) = if let Some(mut boot) = boot {
+    let (chrome, audio) = if let Some(mut boot) = boot {
         boot.chrome.level_map = level_map;
+        boot.audio.add_background_content(&content);
         pending_engine = boot.pending_engine;
         (
             Rc::new(RefCell::new(boot.chrome)),
             Rc::new(RefCell::new(boot.audio)),
-            Rc::new(RefCell::new(boot.deferred_audio)),
         )
     } else {
         let pack = ChromePack::from_content(&content)
@@ -839,7 +827,6 @@ fn build_modern_game(
                 overlay_dirty: false,
             })),
             Rc::new(RefCell::new(crate::audio::PlayAudio::new(&content))),
-            Rc::new(RefCell::new(Vec::new())),
         )
     };
     let game = ModernGame {
@@ -850,7 +837,6 @@ fn build_modern_game(
         events: Rc::new(RefCell::new(Vec::new())),
         chrome,
         audio,
-        deferred_audio,
         residency: Rc::new(RefCell::new(PlayResidency {
             resident: None,
             pending_reload: None,
@@ -1089,7 +1075,6 @@ impl ModernGame {
         let letov_easter_egg = self.audio.borrow().director.letov_easter_egg_active()
             || self.residency.borrow().is_autumn_camp();
         let mut chrome = self.chrome.borrow_mut();
-        let previous_screen = chrome.screen_kind();
         // The device delivers `paint` and `keyPressed` through one
         // serialized event queue, so the repaint `showScreen` posts at
         // activation always runs before the next key. `keydown` arrives here
@@ -1226,8 +1211,6 @@ impl ModernGame {
         // entered and left between two animation frames, so the edge is
         // taken here as well; the director ignores a repeated screen.
         let screen = chrome.screen_kind();
-        let defer_first_menu_audio =
-            previous_screen == ScreenKind::SoundConfirm && screen == ScreenKind::MainMenu;
         drop(chrome);
         {
             let mut audio = self.audio.borrow_mut();
@@ -1239,11 +1222,7 @@ impl ModernGame {
                 self.chrome.borrow().wall_now_ms.max(0) as u64,
                 &mut ops,
             );
-            if defer_first_menu_audio {
-                self.deferred_audio.borrow_mut().extend(ops);
-            } else {
-                audio.apply(&ops);
-            }
+            audio.apply(&ops);
             drop(audio);
             if audio_event == Some(AudioDirectorEvent::DeathMusicFinished) {
                 self.session.borrow_mut().trigger_death_music_game_over();
@@ -1392,25 +1371,10 @@ impl ModernGame {
     /// The recovered `hideNotify`/`pauseApp` behavior: a hidden page stops
     /// whatever is sounding.
     pub fn host_hidden(&self) {
-        self.deferred_audio.borrow_mut().clear();
         let mut audio = self.audio.borrow_mut();
         let mut ops = Vec::new();
         audio.director.stop(&mut ops);
         audio.apply(&ops);
-    }
-
-    /// Applies audio starts after the sound-confirm input handler. The page
-    /// calls this after two animation frames; preprocessed menu audio is
-    /// decoded asynchronously and never synthesizes MIDI on this UI thread.
-    pub fn has_deferred_audio(&self) -> bool {
-        !self.deferred_audio.borrow().is_empty()
-    }
-
-    pub fn flush_deferred_audio(&self) {
-        let ops = std::mem::take(&mut *self.deferred_audio.borrow_mut());
-        if !ops.is_empty() {
-            self.audio.borrow_mut().apply(&ops);
-        }
     }
 
     /// The honest audio state: the shared director's counters plus the
