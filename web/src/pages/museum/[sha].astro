@@ -112,12 +112,58 @@ const cameraVersionFamily = resource.model_version_family
   : versionFamily;
 const standaloneMascotWeaponNode = museumMascotWeaponNode(resource);
 const standaloneMascotWeapon = standaloneMascotWeaponNode !== null;
-const textureSetLabel = (set: ResourceRecord["texture_sets"][number]) => {
-  const dimensions = set.textures
+type TextureSet = ResourceRecord["texture_sets"][number];
+interface MaterialChoice {
+  key: string;
+  set: TextureSet | null;
+  textureSetAliases: string[];
+  archives: string[];
+  effectiveTextures: TextureSet["textures"];
+}
+const textureSetLabel = (
+  set: TextureSet,
+  effectiveTextures = set.textures,
+  archives = set.archives,
+) => {
+  const dimensions = effectiveTextures
     .filter((texture) => texture.width && texture.height)
     .map((texture) => `${texture.width}×${texture.height}`);
   const resolution = [...new Set(dimensions)].join(" + ");
-  return `${resolution ? `${resolution} · ` : ""}${set.archives[0]}${set.archives.length > 1 ? ` +${set.archives.length - 1}` : ""}`;
+  return `${resolution ? `${resolution} · ` : ""}${archives[0]}${archives.length > 1 ? ` +${archives.length - 1}` : ""}`;
+};
+// A node-specific M3G exhibit only binds the texture named by that node's
+// material. `pers.m3g` also carries `null.png` for its character body: some
+// builds package that solid-black placeholder at 16×16 and others at 1×1,
+// but neither image participates in a weapon-node draw. Merge choices only
+// when every effective material binding has the same payload identity.
+const materialChoices = (
+  sets: Array<TextureSet | null>,
+  usedTextureName: string | null = null,
+): MaterialChoice[] => {
+  const choices: MaterialChoice[] = [];
+  for (const set of sets) {
+    if (!set) {
+      choices.push({ key: "none", set, textureSetAliases: [], archives: [], effectiveTextures: [] });
+      continue;
+    }
+    const effectiveTextures = usedTextureName === null
+      ? set.textures
+      : set.textures.filter((texture) => texture.name.toLocaleLowerCase("en") === usedTextureName.toLocaleLowerCase("en"));
+    // Ordinary model choices keep their recovered set identities. A
+    // node-specific key is based on material slot and payload, not dimensions
+    // or filenames, so byte-distinct visible textures can never be collapsed.
+    const key = usedTextureName === null
+      ? set.id
+      : effectiveTextures.map((texture) => `${texture.material_index}:${texture.sha256 ?? "missing"}`).join("|");
+    const existing = choices.find((choice) => choice.key === key);
+    if (existing) {
+      existing.textureSetAliases.push(set.id);
+      existing.archives = [...new Set([...existing.archives, ...set.archives])];
+    } else {
+      choices.push({ key, set, textureSetAliases: [set.id], archives: [...set.archives], effectiveTextures });
+    }
+  }
+  return choices;
 };
 const modelRuntimeLabel = (variant: ResourceRecord) => {
   const runtime = variant.level_object_sets[0]?.runtime_profile;
@@ -144,16 +190,17 @@ const ordinaryModelVariantOptions = resourceVersions.flatMap((variant) => {
   const builds = `${archives[0] ?? "unknown build"}${archives.length > 1 ? ` +${archives.length - 1}` : ""}`;
   const modelLabel = modelRuntimeLabel(variant)
     ?? (resourceVersions.length > 1 ? variant.sha256.slice(0, 8) : null);
-  const sets = variant.texture_sets.length > 0 ? variant.texture_sets : [null];
-  return sets.map((set) => {
+  const sets: Array<TextureSet | null> = variant.texture_sets.length > 0 ? variant.texture_sets : [null];
+  return materialChoices(sets).map(({ set, textureSetAliases, archives: choiceArchives }) => {
     const query = set ? `?textures=${encodeURIComponent(set.id)}` : "";
     const materialLabel = set ? textureSetLabel(set) : builds;
     return {
       sha256: variant.sha256,
       textureSet: set?.id ?? null,
+      textureSetAliases,
       label: modelLabel ? `${modelLabel} · ${materialLabel}` : materialLabel,
       href: `${base}museum/${variant.sha256}/${query}`,
-      archives: set?.archives ?? archives,
+      archives: choiceArchives.length > 0 ? choiceArchives : archives,
       mascot: isMascotModelVariant(variant),
       weaponNode: null as number | null,
       m3gWeapon: false,
@@ -174,20 +221,31 @@ const weaponModelVariantOptions = m3gWeaponContainer
     .filter((variant) => museumMascotWeaponNode(variant) === weaponNode)]
     .flatMap((variant) => {
       const archives = resourceArchives(variant);
-      const sets = variant.texture_sets.length > 0 ? variant.texture_sets : [null];
+      const sets: Array<TextureSet | null> = variant.texture_sets.length > 0 ? variant.texture_sets : [null];
       const m3gWeapon = variant.sha256 === m3gWeaponContainer.sha256;
       const modelLabel = m3gWeapon ? "M3G · Nokia/Samsung" : "Mascot MBAC · Sony Ericsson";
-      return sets.map((set) => {
+      const weaponTextureName = m3gWeapon
+        ? m3gWeaponContainer.model_nodes.find((node) => node.user_id === weaponNode)?.texture ?? null
+        : null;
+      return materialChoices(sets, weaponTextureName).map(({
+        set,
+        textureSetAliases,
+        archives: choiceArchives,
+        effectiveTextures,
+      }) => {
         const parameters = new URLSearchParams();
         if (m3gWeapon) parameters.set("node", String(weaponNode));
         if (set) parameters.set("textures", set.id);
-        const materialLabel = set ? textureSetLabel(set) : archives[0] ?? "unknown build";
+        const materialLabel = set
+          ? textureSetLabel(set, effectiveTextures, choiceArchives)
+          : archives[0] ?? "unknown build";
         return {
           sha256: variant.sha256,
           textureSet: set?.id ?? null,
+          textureSetAliases,
           label: `${modelLabel} · ${materialLabel}`,
           href: `${base}museum/${variant.sha256}/${parameters.size ? `?${parameters}` : ""}`,
-          archives: set?.archives ?? archives,
+          archives: choiceArchives.length > 0 ? choiceArchives : archives,
           mascot: !m3gWeapon,
           weaponNode,
           m3gWeapon,
@@ -493,6 +551,7 @@ if (!hasRenderableExhibit) {
                       value={variant.href}
                       data-resource={variant.sha256}
                       data-material-set={variant.textureSet ?? undefined}
+                      data-material-sets={variant.textureSetAliases.join(" ") || undefined}
                       data-weapon-node={variant.weaponNode ?? undefined}
                       data-m3g-weapon={variant.m3gWeapon ? "true" : undefined}
                       selected={variant.sha256 === resource.sha256 && variant.textureSet === (resource.texture_sets[0]?.id ?? null)}
@@ -1753,6 +1812,8 @@ if (!hasRenderableExhibit) {
           || textureSets.find((set) => set.id === requestedSet)
           || textureSets[0];
         const variantSelector = viewerHost.querySelector("[data-model-variant]");
+        const optionHasMaterialSet = (option, materialSet) =>
+          (option.dataset.materialSets || option.dataset.materialSet || "").split(" ").includes(materialSet);
         const applyModelVariantScope = () => {
           if (!variantSelector) return;
           const weaponNode = activeWeaponComparisonNode();
@@ -1764,7 +1825,7 @@ if (!hasRenderableExhibit) {
           const selectedOption = [...variantSelector.options].find((option) =>
             !option.hidden
             && option.dataset.resource === viewerHost.dataset.resource
-            && option.dataset.materialSet === selectedSet?.id);
+            && optionHasMaterialSet(option, selectedSet?.id));
           if (selectedOption) variantSelector.value = selectedOption.value;
         };
         applyModelVariantScope();
@@ -1772,7 +1833,7 @@ if (!hasRenderableExhibit) {
           const selectedOption = [...variantSelector.options].find((option) =>
             !option.hidden
             && option.dataset.resource === viewerHost.dataset.resource
-            && option.dataset.materialSet === selectedSet.id);
+            && optionHasMaterialSet(option, selectedSet.id));
           if (selectedOption) variantSelector.value = selectedOption.value;
         }
         const decodedTextureCache = window.__stalkerMuseumDecodedImages ||= new Map();

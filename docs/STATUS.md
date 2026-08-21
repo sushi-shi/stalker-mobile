@@ -26,7 +26,12 @@ Last updated: 2026-08-21
   choosing Z1 versus either Mascot MBAC payload retains the same camera through
   the existing in-site navigation path. The old independent controls are gone,
   so they can no longer display model and texture provenance from conflicting
-  builds.
+  builds. M3G weapon-node rows are deduplicated by the payloads bound to that
+  node: the low-tier `16×16` and `1×1` `null.png` files are byte-distinct
+  solid-black character-body placeholders, but both weapon choices bind the
+  same `128×128` `texobj2.png`, so the museum presents them as one recovered
+  choice while retaining their combined build provenance. The genuinely
+  different `256×256` weapon atlas remains separate.
 
 - Kept modern campaign money in one signed 32-bit owner (2026-08-20).
   Native/WASM pickups, dialogue rewards, shop credits, and shop debits now all

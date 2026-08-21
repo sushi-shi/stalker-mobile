@@ -343,20 +343,23 @@ test("WebGPU opens pers.m3g weapon nodes without a character", async ({ page, br
   await expect(page.locator("[data-m3g-animation]:visible")).toHaveCount(0);
   const meshVariants = host.locator("[data-model-variant]");
   const visibleMeshVariants = meshVariants.locator("option:not([hidden])");
-  await expect(visibleMeshVariants).toHaveCount(5);
+  await expect(visibleMeshVariants).toHaveCount(4);
   expect(await visibleMeshVariants.evaluateAll((options) => options.map((option) => [
     option.getAttribute("data-resource"),
     option.getAttribute("data-material-set"),
   ]))).toEqual([
     [characterModel, "set-0"],
-    [characterModel, "set-1"],
     [characterModel, "set-2"],
     [mascotAk, "set-0"],
     [mascotAkK750, "set-0"],
   ]);
-  expect((await visibleMeshVariants.allTextContents()).slice(0, 3).every((label) =>
+  await expect(visibleMeshVariants.first()).toHaveAttribute("data-material-sets", "set-0 set-1");
+  await expect(visibleMeshVariants.first()).toContainText("128×128");
+  await expect(visibleMeshVariants.first()).not.toContainText("16×16");
+  await expect(visibleMeshVariants.first()).not.toContainText("1×1");
+  expect((await visibleMeshVariants.allTextContents()).slice(0, 2).every((label) =>
     label.startsWith("M3G · Nokia/Samsung"))).toBe(true);
-  expect((await visibleMeshVariants.allTextContents()).slice(3).every((label) =>
+  expect((await visibleMeshVariants.allTextContents()).slice(2).every((label) =>
     label.startsWith("Mascot MBAC · Sony Ericsson"))).toBe(true);
   await expect(page.locator("[data-viewer-item-name]")).toHaveText("AK-47");
   await expect(page).toHaveTitle("AK-47 · Museum");
@@ -411,10 +414,9 @@ test("WebGPU opens pers.m3g weapon nodes without a character", async ({ page, br
   expect(await page.evaluate(() => [
     ...(window as unknown as Record<string, any>).__stalkerMuseumViewer.node_selection(),
   ])).toEqual([23]);
-  await expect(visibleMeshVariants).toHaveCount(5);
+  await expect(visibleMeshVariants).toHaveCount(4);
   expect(await visibleMeshVariants.evaluateAll((options) => options.map((option) =>
     option.getAttribute("data-resource")))).toEqual([
-    characterModel,
     characterModel,
     characterModel,
     mascotGroza,
@@ -433,7 +435,7 @@ test("WebGPU opens pers.m3g weapon nodes without a character", async ({ page, br
   const mascotHost = await settleCharacter(page);
   await expect(mascotHost.locator("[data-node-control], [data-model-node]")).toHaveCount(0);
   const mascotVariants = mascotHost.locator("[data-model-variant] option:not([hidden])");
-  await expect(mascotVariants).toHaveCount(5);
+  await expect(mascotVariants).toHaveCount(4);
   const m3gValue = await mascotHost.locator("[data-model-variant]").locator(
     `option:not([hidden])[data-resource="${characterModel}"][data-material-set="set-2"]`,
   ).getAttribute("value");
