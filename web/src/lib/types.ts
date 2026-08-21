@@ -402,6 +402,8 @@ export interface ResourceRecord {
   sha256: string;
   /** Decoded RGBA identity for PNG shelf deduplication; source identity stays `sha256`. */
   pixel_sha256: string | null;
+  /** Same logical placed object expressed as Z1 or Mascot MBAC geometry. */
+  model_version_family?: string;
   size: number;
   kind: string;
   extension: string;

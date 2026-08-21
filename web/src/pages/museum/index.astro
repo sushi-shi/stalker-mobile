@@ -16,7 +16,11 @@ const exhibits = catalog.resources.filter(isExhibit);
 const BASELINE_BUILD = "nokia-n70.jar";
 const resourcesByKind = new Map<string, ResourceRecord[]>();
 for (const exhibit of exhibits) {
-  resourcesByKind.set(exhibit.kind, [...(resourcesByKind.get(exhibit.kind) ?? []), exhibit]);
+  // Z1 and Mascot MBAC files paired by the recovered level records are one
+  // logical object family. Keep unpaired Mascot-only characters, effects and
+  // props in their source-format group.
+  const shelfKind = exhibit.model_version_family ? "model/level-object" : exhibit.kind;
+  resourcesByKind.set(shelfKind, [...(resourcesByKind.get(shelfKind) ?? []), exhibit]);
 }
 // Most museum items remain byte-distinct payloads: grouping arbitrary files by
 // name would hide localized resources such as the Czech N70 `d` pack. Built
@@ -29,6 +33,11 @@ for (const exhibit of exhibits) {
 const resourceGroups = [...resourcesByKind].map(([kind, resources]) => {
   let entries: ExhibitEntry[];
   if (kind === "custom/level") {
+    entries = [...Map.groupBy(resources, (resource) => resourceVersionKey(resource)).values()].map((variants) => ({
+      resource: variants.find((variant) => resourceArchives(variant).includes(BASELINE_BUILD)) ?? variants[0],
+      variants,
+    }));
+  } else if (kind === "model/level-object") {
     entries = [...Map.groupBy(resources, (resource) => resourceVersionKey(resource)).values()].map((variants) => ({
       resource: variants.find((variant) => resourceArchives(variant).includes(BASELINE_BUILD)) ?? variants[0],
       variants,
@@ -62,7 +71,11 @@ const resourceGroups = [...resourcesByKind].map(([kind, resources]) => {
   }
   return {
     kind,
-    label: kind === "custom/level" ? "Built maps" : kindLabel(kind),
+    label: kind === "custom/level"
+      ? "Built maps"
+      : kind === "model/level-object"
+        ? "Level object models"
+        : kindLabel(kind),
     entries,
   };
 });

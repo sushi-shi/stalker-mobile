@@ -2253,12 +2253,17 @@ Last updated: 2026-08-20
   contract while leaving faithful `SnapshotOptions::default()` unchanged. This
   restores the visible textured slabs for `Lamp3_00.mbac` and
   `IndustryBuildB1_00.mbac`; checked browser images now cover both plus Fire.
-- Connected byte-distinct same-name/same-kind museum resources into explicit
-  version families. The two `UAZ1_00.mbac` hashes and 81 other two-version MBAC
-  families now share a model-version dropdown and previous/next-set links;
-  single-member families show disabled links. Texture-set selection remains a
-  separate dropdown. Orbit/fly camera transforms survive either switching path
-  because storage is keyed by the family rather than the individual hash.
+- Connected byte-distinct model resources into explicit version families, then
+  extended the identity across the Z1 and MBAC formats (2026-08-20). Matching
+  logical level, section, record kind, and record ordinal proves 61 placed
+  cross-format pairs without relying on filenames; that evidence establishes
+  the packaging stem convention used to pair the two shipped-but-unplaced
+  models as well. The resulting 63 level-object families each contain one Z1
+  payload and both Mascot texture tiers. They share one museum shelf card and a
+  model-version dropdown labelled by renderer lineage. Unpaired Mascot-only
+  characters and effects remain separate. Texture-set selection remains a
+  separate dropdown, and orbit/fly transforms survive switching because camera
+  storage is keyed by the family rather than the individual hash.
 - Added a museum-wide game-build lens with an explicit complete-dump mode and
   all 46 archives. The selected build filters the museum index, persists in
   links, scopes ordinary exhibit previous/next navigation, and resolves a

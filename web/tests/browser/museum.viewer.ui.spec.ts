@@ -7,6 +7,7 @@ import { test, expect, openViewer, setPose, cameraState } from "./helpers";
 const backend = "webgpu";
 const grass = "15913695d01d2b3a1fbe9f102de8b35ae8daae0bb7c027f6ffac58d4f05f3825";
 const countryHouse = "f53aa977ebab9ae27d41f5e3236cc5a56f57cf15ed77eb03d1dcca42a0e23c49";
+const uazZ1 = "988885071bb84779b5532a019fe58fd92d4e264d0d1f81c7dd08d923afb5aaff";
 const uazK750 = "0584ffd3b272773097d240d20c86ee32de1ed3be4e3aa441105e8998690ad62d";
 const uazK500 = "9d5e3311a633848651199ee77671d64e2a09505522545d1243a6acc86471be7b";
 const n70Fire = "ad458c0cc28831de242ab9d1cfc66f84c0fb96bbdc0388dc97d3017b1f5c0891";
@@ -173,12 +174,14 @@ test("an M3G character viewer parses the original M3G payload", async ({ page, b
   expect(await page.evaluate(() => (window as any).__stalkerMuseumViewer.renderer_backend())).toBe(backend);
 });
 
-test("same-name model versions are connected and preserve the inspection transform", async ({ page, browserErrors: _browserErrors }) => {
+test("cross-format level-object versions are connected and preserve the inspection transform", async ({ page, browserErrors: _browserErrors }) => {
   const { host } = await openViewer(page, uazK750, "set-0", backend);
   await setPose(page, { yawOffset: 0.8, pitch: -0.25, distanceScale: 1.2 });
   const before = await cameraState(page);
   const selector = host.locator("[data-model-version]");
-  await expect(selector.locator("option")).toHaveCount(2);
+  await expect(selector.locator("option")).toHaveCount(3);
+  await expect(selector.locator(`option[value*="${uazZ1}"]`)).toContainText("Z1 · Nokia/Samsung");
+  await expect(selector.locator(`option[value*="${uazK750}"]`)).toContainText("Mascot MBAC · Sony Ericsson");
   await expect(page.locator("[data-model-version-link]")).toHaveCount(0);
   const targetOption = selector.locator(`option[value*="${uazK500}"]`);
   await expect(targetOption).toHaveCount(1);

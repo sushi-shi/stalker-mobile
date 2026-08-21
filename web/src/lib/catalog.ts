@@ -215,9 +215,10 @@ export function museumG2dNodes(resource: ResourceRecord): MuseumSyntheticNode[] 
     }));
 }
 
-/** Stable family key for byte-distinct versions of the same named resource. */
+/** Stable family key for byte-distinct or cross-renderer versions of one resource. */
 export function resourceVersionKey(resource: ResourceRecord): string {
-  return `${resource.kind}:${displayName(resource).toLocaleLowerCase("en")}`;
+  return resource.model_version_family
+    ?? `${resource.kind}:${displayName(resource).toLocaleLowerCase("en")}`;
 }
 
 /**

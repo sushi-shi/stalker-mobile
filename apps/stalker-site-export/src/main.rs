@@ -320,6 +320,11 @@ struct ResourceRecord {
     /// Source bytes remain independently catalogued; this identity is only
     /// for collapsing encoding-only duplicates on the museum shelf.
     pixel_sha256: Option<String>,
+    /// Cross-renderer identity recovered from corresponding level records.
+    /// Z1 and Mascot MBAC payloads in one family depict the same logical
+    /// level object, even though their source formats and geometry differ.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_version_family: Option<String>,
     size: u64,
     kind: String,
     extension: String,
@@ -350,6 +355,250 @@ struct ResourceRecord {
     animation_track: Option<AnimationTrackReference>,
     analysis: Option<FormatAnalysis>,
     occurrences: Vec<OccurrenceRecord>,
+}
+
+#[derive(Debug, Clone)]
+struct ModelIdentityCandidate {
+    sha256: String,
+    kind: String,
+    stem: String,
+}
+
+#[derive(Debug)]
+struct ResolvedLevelOccurrence {
+    build_id: i64,
+    runtime_profile: stalker_scene::LevelRuntimeProfile,
+    graph: stalker_scene::LevelPlacementGraph,
+}
+
+/// Recovers which Z1 and Mascot MBAC payloads are two renderings of one level
+/// object.
+///
+/// Registry indices are not semantic across the renderer split: M3G palette
+/// and sprite slots shift the later entries. The shared level record identity
+/// is semantic, however. A record at `(level, section, kind, kind_index)` is
+/// the same placed object in both lineages, so resolving that record through
+/// each build's own registry gives an evidence-backed cross-format pair.
+fn cross_format_model_version_families(
+    connection: &Connection,
+    resources_by_build: &HashMap<i64, HashMap<String, BuildResource>>,
+    registries_by_build: &HashMap<i64, BuildObjectRegistry>,
+) -> Result<HashMap<String, String>> {
+    let mut statement = connection.prepare(
+        "SELECT o.build_id, b.lineage, o.path, r.data \
+         FROM occurrences o \
+         JOIN builds b ON b.id=o.build_id \
+         JOIN resources r ON r.id=o.resource_id \
+         WHERE r.kind='custom/level' \
+         ORDER BY o.path, b.archive",
+    )?;
+    let mut levels = BTreeMap::<String, Vec<ResolvedLevelOccurrence>>::new();
+    for row in statement.query_map([], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, Vec<u8>>(3)?,
+        ))
+    })? {
+        let (build_id, lineage, path, data) = row?;
+        let runtime_profile = level_runtime_profile(&lineage)?;
+        let registry = registries_by_build
+            .get(&build_id)
+            .ok_or_else(|| format!("build {build_id} has no same-build objects registry"))?;
+        let map = stalker_scene::from_level_with_objects(&data, &registry.data)?;
+        let graph = map.placement_graph(runtime_profile)?;
+        let level_name = normalized_resource_path(&path)
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        levels
+            .entry(level_name)
+            .or_default()
+            .push(ResolvedLevelOccurrence {
+                build_id,
+                runtime_profile,
+                graph,
+            });
+    }
+
+    let mut placed_pairs = HashSet::<(String, String)>::new();
+    for (level_name, occurrences) in &levels {
+        let m3g = occurrences
+            .iter()
+            .filter(|occurrence| {
+                occurrence.runtime_profile == stalker_scene::LevelRuntimeProfile::M3g
+            })
+            .collect::<Vec<_>>();
+        let mascot = occurrences
+            .iter()
+            .filter(|occurrence| {
+                occurrence.runtime_profile == stalker_scene::LevelRuntimeProfile::Mascot
+            })
+            .collect::<Vec<_>>();
+        if m3g.is_empty() || mascot.is_empty() {
+            continue;
+        }
+        for left in &m3g {
+            for right in &mascot {
+                if left.graph.sections.len() != right.graph.sections.len() {
+                    return Err(format!(
+                        "{level_name} cross-format section count differs: {} M3G, {} Mascot",
+                        left.graph.sections.len(),
+                        right.graph.sections.len()
+                    )
+                    .into());
+                }
+                let left_resources = resources_by_build
+                    .get(&left.build_id)
+                    .expect("level occurrence build resources");
+                let right_resources = resources_by_build
+                    .get(&right.build_id)
+                    .expect("level occurrence build resources");
+                for (left_section, right_section) in
+                    left.graph.sections.iter().zip(&right.graph.sections)
+                {
+                    for left_instance in &left_section.instances {
+                        let Some(right_instance) =
+                            right_section.instances.iter().find(|candidate| {
+                                candidate.kind == left_instance.kind
+                                    && candidate.kind_index == left_instance.kind_index
+                            })
+                        else {
+                            return Err(format!(
+                                "{level_name} section {} has no Mascot {:?} record {}",
+                                left_section.index, left_instance.kind, left_instance.kind_index
+                            )
+                            .into());
+                        };
+                        let Some(left_model) =
+                            left_resources.get(&normalized_resource_path(&left_instance.model))
+                        else {
+                            continue;
+                        };
+                        let Some(right_model) =
+                            right_resources.get(&normalized_resource_path(&right_instance.model))
+                        else {
+                            continue;
+                        };
+                        if left_model.kind == "custom/z1" && right_model.kind == "model/mascot-mbac"
+                        {
+                            placed_pairs
+                                .insert((left_model.sha256.clone(), right_model.sha256.clone()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut candidates = HashMap::<String, ModelIdentityCandidate>::new();
+    for resources in resources_by_build.values() {
+        for (path, resource) in resources {
+            if resource.kind != "custom/z1" && resource.kind != "model/mascot-mbac" {
+                continue;
+            }
+            let file_name = path.rsplit('/').next().unwrap_or(path);
+            let stem = file_name
+                .rsplit_once('.')
+                .map_or(file_name, |(stem, _)| stem)
+                .to_ascii_lowercase();
+            candidates
+                .entry(resource.sha256.clone())
+                .or_insert_with(|| ModelIdentityCandidate {
+                    sha256: resource.sha256.clone(),
+                    kind: resource.kind.clone(),
+                    stem,
+                });
+        }
+    }
+    model_version_families_from_evidence(placed_pairs, candidates.into_values())
+}
+
+/// Assigns stable family IDs from placement pairs and the packaging convention
+/// those pairs prove. The name fallback is deliberately secondary: it covers
+/// packaged-but-unplaced models only after placed records establish that the
+/// two renderer branches consistently preserve the semantic model stem.
+fn model_version_families_from_evidence(
+    placed_pairs: HashSet<(String, String)>,
+    candidates: impl IntoIterator<Item = ModelIdentityCandidate>,
+) -> Result<HashMap<String, String>> {
+    let has_placement_evidence = !placed_pairs.is_empty();
+    let candidates = candidates
+        .into_iter()
+        .map(|candidate| (candidate.sha256.clone(), candidate))
+        .collect::<HashMap<_, _>>();
+    let mut z1_for_mbac = HashMap::<String, String>::new();
+    for (z1, mbac) in placed_pairs {
+        let left = candidates
+            .get(&z1)
+            .ok_or_else(|| format!("placed Z1 model {z1} is missing from the resource index"))?;
+        let right = candidates.get(&mbac).ok_or_else(|| {
+            format!("placed MBAC model {mbac} is missing from the resource index")
+        })?;
+        if left.kind != "custom/z1" || right.kind != "model/mascot-mbac" {
+            return Err(format!(
+                "cross-format placement pair has unexpected kinds: {} and {}",
+                left.kind, right.kind
+            )
+            .into());
+        }
+        if let Some(previous) = z1_for_mbac.insert(mbac.clone(), z1.clone()) {
+            if previous != z1 {
+                return Err(format!(
+                    "MBAC model {mbac} maps to both Z1 models {previous} and {z1}"
+                )
+                .into());
+            }
+        }
+    }
+
+    let mut z1_by_stem = HashMap::<String, Vec<String>>::new();
+    let mut mbac_by_stem = HashMap::<String, Vec<String>>::new();
+    for candidate in candidates.values() {
+        match candidate.kind.as_str() {
+            "custom/z1" => z1_by_stem
+                .entry(candidate.stem.clone())
+                .or_default()
+                .push(candidate.sha256.clone()),
+            "model/mascot-mbac" => mbac_by_stem
+                .entry(candidate.stem.clone())
+                .or_default()
+                .push(candidate.sha256.clone()),
+            _ => {}
+        }
+    }
+    if has_placement_evidence {
+        for (stem, z1_models) in z1_by_stem {
+            let Some(mbac_models) = mbac_by_stem.get(&stem) else {
+                continue;
+            };
+            let z1_models = z1_models.into_iter().collect::<HashSet<_>>();
+            if z1_models.len() != 1 {
+                continue;
+            }
+            let z1 = z1_models.into_iter().next().expect("one Z1 model");
+            for mbac in mbac_models {
+                if let Some(previous) = z1_for_mbac.insert(mbac.clone(), z1.clone()) {
+                    if previous != z1 {
+                        return Err(format!(
+                            "packaging stem {stem} conflicts with placed model pair {previous}/{mbac}"
+                        )
+                        .into());
+                    }
+                }
+            }
+        }
+    }
+
+    let mut families = HashMap::new();
+    for (mbac, z1) in z1_for_mbac {
+        let family = format!("level-object:{z1}");
+        families.insert(z1, family.clone());
+        families.insert(mbac, family);
+    }
+    Ok(families)
 }
 
 fn decoded_pixel_sha256(kind: &str, data: &[u8]) -> Result<Option<String>> {
@@ -4020,6 +4269,11 @@ fn export(arguments: Arguments) -> Result<()> {
     }
     let m3g_node_usage = m3g_node_usage_index(&connection, &registries_by_build)?;
     let sprite_exhibits = sprite_exhibit_index(&connection, &registries_by_build)?;
+    let model_version_families = cross_format_model_version_families(
+        &connection,
+        &resources_by_build,
+        &registries_by_build,
+    )?;
     let mut resource_rows = resource_statement.query([])?;
     let mut resources = Vec::new();
     let mut occurrence_count = 0;
@@ -4314,6 +4568,7 @@ fn export(arguments: Arguments) -> Result<()> {
         let resource = ResourceRecord {
             sha256: sha256.clone(),
             pixel_sha256: decoded_pixel_sha256(&kind, &data)?,
+            model_version_family: model_version_families.get(&sha256).cloned(),
             size,
             kind: kind.clone(),
             extension,
@@ -4377,6 +4632,48 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn model_candidate(sha256: &str, kind: &str, stem: &str) -> ModelIdentityCandidate {
+        ModelIdentityCandidate {
+            sha256: sha256.to_owned(),
+            kind: kind.to_owned(),
+            stem: stem.to_owned(),
+        }
+    }
+
+    #[test]
+    fn placement_evidence_maps_cross_format_models_even_when_names_differ() {
+        let families = model_version_families_from_evidence(
+            HashSet::from([("z1-radio".to_owned(), "mbac-wireless".to_owned())]),
+            [
+                model_candidate("z1-radio", "custom/z1", "radio"),
+                model_candidate("mbac-wireless", "model/mascot-mbac", "wireless"),
+            ],
+        )
+        .unwrap();
+
+        assert_eq!(families["z1-radio"], "level-object:z1-radio");
+        assert_eq!(families["mbac-wireless"], families["z1-radio"]);
+    }
+
+    #[test]
+    fn proven_packaging_stems_cover_unplaced_cross_format_models() {
+        let families = model_version_families_from_evidence(
+            HashSet::from([("z1-placed".to_owned(), "mbac-placed".to_owned())]),
+            [
+                model_candidate("z1-placed", "custom/z1", "placed"),
+                model_candidate("mbac-placed", "model/mascot-mbac", "placed"),
+                model_candidate("z1-unplaced", "custom/z1", "unplaced"),
+                model_candidate("mbac-unplaced-low", "model/mascot-mbac", "unplaced"),
+                model_candidate("mbac-unplaced-high", "model/mascot-mbac", "unplaced"),
+            ],
+        )
+        .unwrap();
+
+        assert_eq!(families["z1-unplaced"], "level-object:z1-unplaced");
+        assert_eq!(families["mbac-unplaced-low"], families["z1-unplaced"]);
+        assert_eq!(families["mbac-unplaced-high"], families["z1-unplaced"]);
+    }
 
     fn level_resource(name: &str) -> LevelResourceReference {
         LevelResourceReference {
@@ -4456,6 +4753,7 @@ mod tests {
         ResourceRecord {
             sha256: sha256.to_owned(),
             pixel_sha256: None,
+            model_version_family: None,
             size: 0,
             kind: kind.to_owned(),
             extension: String::new(),

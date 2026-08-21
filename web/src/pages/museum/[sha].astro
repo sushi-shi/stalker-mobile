@@ -96,11 +96,15 @@ const versionOptions = resourceVersions.map((variant) => {
   const atlas = textureAtlasLabel(variant);
   const builds = `${archives[0] ?? "unknown build"}${archives.length > 1 ? ` +${archives.length - 1}` : ""}`;
   const runtime = variant.level_object_sets[0]?.runtime_profile;
-  const runtimeLabel = runtime === "m3g"
-    ? "M3G · Nokia/Samsung"
-    : runtime === "mascot"
-      ? "Mascot · Sony Ericsson"
-      : null;
+  const runtimeLabel = variant.kind === "custom/z1"
+    ? "Z1 · Nokia/Samsung"
+    : variant.kind === "model/mascot-mbac"
+      ? "Mascot MBAC · Sony Ericsson"
+      : runtime === "m3g"
+        ? "M3G · Nokia/Samsung"
+        : runtime === "mascot"
+          ? "Mascot · Sony Ericsson"
+          : null;
   const preferredBuild = archives.includes("nokia-n70.jar") ? "nokia-n70.jar" : archives[0];
   return {
     sha256: variant.sha256,
@@ -113,7 +117,9 @@ const versionOptions = resourceVersions.map((variant) => {
     archives,
   };
 });
-const variantsDifferByAtlas = new Set(resourceVersions.map(textureAtlasLabel)).size === resourceVersions.length
+const variantsShareKind = new Set(resourceVersions.map((variant) => variant.kind)).size === 1;
+const variantsDifferByAtlas = variantsShareKind
+  && new Set(resourceVersions.map(textureAtlasLabel)).size === resourceVersions.length
   && resourceVersions.every((variant) => textureAtlasLabel(variant));
 // Original PNG resources are already browser-ready and deliberately have no
 // redundant derived preview. Their own blob is the exhibit image.

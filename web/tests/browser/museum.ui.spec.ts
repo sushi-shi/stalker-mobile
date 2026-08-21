@@ -16,6 +16,7 @@ const n70Character = "642315ad490375c0db7cce99069e75b66cc2b016185296eed14f15cac3
 // 196x196 atlas (the other seven Sony Ericsson builds).
 const woodTableK750 = "26fc4d5e072553ca432a8a98e6edefd715888018e8283f8bbbb965aad65a6007";
 const woodTableK500 = "b1dd5fce16c659bac46645151ebe87da62b82ded7b7184023390e973c46845e3";
+const woodTableZ1 = "30808eb0275d54f0d3b383153862a9ab6a9f72b163719fb509604308b88498c7";
 const n70RussianData = "1aa9c0f94dd5681640ab77e2ad113f72dc396cd8592f6bbc512ff9a1db21de7c";
 const n70CzechData = "25d532291b19ae62c479fbc2636f0562d5f46c033b68021190f0bf8ff8ba9791";
 const n70RussianI10 = "58da1c523d084fa4dbf90b2519fc53999336bf80bce99ed0b1857ca79a22d7d6";
@@ -162,29 +163,34 @@ test("all builds folds pixel-identical PNG encodings into one exhibit", async ({
   expect(targets["nokia-6111.jar"]).toBe("b3c93cbef9893bbb00b9f4279f0b854ff75c4f0f6db8e3441517d070a8853cd9");
 });
 
-test("each byte-distinct model is listed and a build lens picks that build's payload", async ({ page, browserErrors: _browserErrors }) => {
+test("cross-format level objects share one card and a build lens picks that build's payload", async ({ page, browserErrors: _browserErrors }) => {
   await page.goto("/museum/?build=all", { waitUntil: "networkidle" });
-  // Both WoodTable payloads keep their own card. They share a name but address
-  // different atlas resolutions and therefore are not byte duplicates.
-  const high = page.locator(`[data-resource-sha="${woodTableK750}"]`);
-  const low = page.locator(`[data-resource-sha="${woodTableK500}"]`);
-  await expect(high).toHaveCount(1);
-  await expect(low).toHaveCount(1);
+  // The Z1 object and both Mascot geometry/atlas tiers are one semantic card;
+  // the per-build targets retain every byte-distinct source payload.
+  const family = page.locator(`#type-model-level-object [data-resource-sha="${woodTableZ1}"]`);
+  await expect(family).toHaveCount(1);
+  const targets = JSON.parse((await family.getAttribute("data-resource-targets")) || "{}");
+  expect(targets["nokia-n70.jar"]).toBe(woodTableZ1);
+  expect(targets["sony-ericsson-k300.jar"]).toBe(woodTableK500);
+  expect(targets["sony-ericsson-k750.jar"]).toBe(woodTableK750);
+  await expect(page.locator('#type-model-level-object [data-resource-card]')).toHaveCount(63);
   const models = page.locator('#type-model-mascot-mbac [data-resource-card]');
-  await expect(models).toHaveCount(164);
+  await expect(models).toHaveCount(38);
 
   const selector = page.locator("[data-museum-index-build]");
   await selector.selectOption("sony-ericsson-k300.jar");
-  await expect(high).toBeHidden();
-  await expect(low).toBeVisible();
-  expect(await low.locator("a").first().getAttribute("href")).toContain("build=sony-ericsson-k300.jar");
+  await expect(family).toBeVisible();
+  expect(await family.locator("a").first().getAttribute("href")).toContain(woodTableK500);
+  expect(await family.locator("a").first().getAttribute("href")).toContain("build=sony-ericsson-k300.jar");
 
   await selector.selectOption("sony-ericsson-k750.jar");
-  await expect(high).toBeVisible();
-  await expect(low).toBeHidden();
+  await expect(family).toBeVisible();
+  expect(await family.locator("a").first().getAttribute("href")).toContain(woodTableK750);
   // A build that ships no Mascot models hides the whole group rather than
   // linking cards it does not contain.
   await selector.selectOption("nokia-n70.jar");
+  await expect(family).toBeVisible();
+  expect(await family.locator("a").first().getAttribute("href")).toContain(woodTableZ1);
   await expect(page.locator("#type-model-mascot-mbac")).toBeHidden();
 });
 
