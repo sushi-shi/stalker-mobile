@@ -210,6 +210,43 @@ fn mascot_character_binds_its_atlas_and_changes_pose() {
 }
 
 #[test]
+fn ported_stalker_walk_pose_closes_the_head_seam() {
+    let mut loaded = load_catalog_scene(
+        &database(),
+        "e530b484a7dc1ce77908c1362d8e5fc43058c1de927e80dc9752c07e4caac204",
+        "sony-ericsson-k750_en.jar",
+    )
+    .unwrap();
+    loaded.scene = stalker_scene::port_mascot_character_to_m3g(loaded.scene).unwrap();
+    for (time, expected_hash, expected_foreground) in [
+        (0.0, 0x48c8_36d8_6f93_25bd, 11_366),
+        (1_400.0, 0x757c_3592_a2fc_08f9, 17_534),
+        (2_400.0, 0x4fb1_3d6a_71c_01189, 15_471),
+    ] {
+        let snapshot = render(
+            &loaded.scene,
+            &loaded.textures,
+            SnapshotOptions {
+                width: 640,
+                height: 480,
+                yaw_radians: std::f32::consts::PI,
+                pitch_radians: 0.0,
+                distance_in_radii: 2.0,
+                animation_time_ms: time,
+                show_back_faces: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(snapshot.fnv1a64(), expected_hash, "pose at {time} ms");
+        assert_eq!(
+            snapshot.foreground_pixels(),
+            expected_foreground,
+            "coverage at {time} ms"
+        );
+    }
+}
+
+#[test]
 fn orphaned_mascot_sky3_does_not_borrow_fire_and_foliage_atlas_cells() {
     let sky3 = load_catalog_scene(
         &database(),

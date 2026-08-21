@@ -4,6 +4,13 @@ Last updated: 2026-08-21
 
 ## Completed
 
+- Closed the Sony character port's floating-head seam (2026-08-21). The shared
+  Mascot-to-M3G conversion lowers only the two authored head bones by two
+  source fixed-point units, leaving all other body bones, action channels, and
+  one-bone weapons untouched. Every enemy and scripted third-person player
+  using that port now receives the same correction; three fixed CPU walk poses
+  guard its silhouette and the live renderer keeps recovered back-face culling.
+
 - Added localized pause-menu confirmations for destructive save actions
   (2026-08-21). Loading a slot or returning to the main menu now warns that
   unsaved progress will be lost, while saving over an existing slot warns that

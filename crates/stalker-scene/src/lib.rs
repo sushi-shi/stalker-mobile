@@ -2961,6 +2961,13 @@ pub fn from_z1_presentation(data: &[u8]) -> Result<Scene, SceneError> {
 }
 
 const MASCOT_FIXED_POINT: f32 = 1.0 / 4_096.0;
+const MASCOT_CHARACTER_BONE_COUNT: usize = 12;
+const MASCOT_CHARACTER_HEAD_BONE_COUNT: usize = 2;
+/// The Sony body art leaves a narrow open neck when projected through the M3G
+/// third-person camera. Lowering both authored head halves by two Mascot
+/// fixed-point source units closes that gap without changing any animation
+/// channel or the one-bone weapon companions.
+const MASCOT_CHARACTER_HEAD_SEAM_CORRECTION: f32 = 2.0 * MASCOT_FIXED_POINT;
 
 fn mascot_keyframes3(keyframes: &[MascotKeyframe3], scale: f32) -> Vec<SkeletonKeyframe3> {
     keyframes
@@ -3370,6 +3377,19 @@ pub fn port_mascot_character_to_m3g(mut scene: Scene) -> Result<Scene, SceneErro
     }
 
     let scale = 1.0 / MASCOT_LEVEL_WORLD_TO_MODEL;
+    if let Some(skeleton) = scene.skeleton.as_mut() {
+        if skeleton.bones.len() == MASCOT_CHARACTER_BONE_COUNT {
+            for head in skeleton
+                .bones
+                .iter_mut()
+                .take(MASCOT_CHARACTER_HEAD_BONE_COUNT)
+            {
+                // AffineTrans is a row-major 3x4 matrix. Slot 11 is its Z
+                // translation, which becomes vertical Y below.
+                head.bind_transform[11] -= MASCOT_CHARACTER_HEAD_SEAM_CORRECTION;
+            }
+        }
+    }
     // Mascot -> M3G: (x, y, z) becomes (x, z, -y), then returns from the
     // Mascot world's 0.0245 placement scale to the M3G metre-like scale.
     let mascot_to_m3g = glam::Mat4::from_cols(
@@ -5431,6 +5451,39 @@ mod tests {
                     .iter()
                     .all(|primitive| scene.primitive_visible_at(primitive, 4_000.0)));
             }
+        }
+    }
+
+    #[test]
+    fn the_m3g_character_port_closes_only_the_two_part_head_seam() {
+        let database = rusqlite::Connection::open("../../_reference/resources.sqlite3").unwrap();
+        let payload = |path: &str| -> Vec<u8> {
+            database
+                .query_row(
+                    "SELECT r.data FROM occurrences o JOIN resources r ON r.id=o.resource_id \
+                     JOIN builds b ON b.id=o.build_id WHERE o.path=?1 AND b.archive='sony-ericsson-k750_en.jar'",
+                    [path],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        let scene = from_mascot(
+            &payload("pers_stalker.mbac"),
+            "t3.bmp",
+            [256, 256],
+            Some(&payload("anim_pers.mtra")),
+        )
+        .unwrap();
+        let before = scene.skeleton.as_ref().unwrap().bones.clone();
+        assert_eq!(before.len(), MASCOT_CHARACTER_BONE_COUNT);
+        let ported = port_mascot_character_to_m3g(scene).unwrap();
+        let after = &ported.skeleton.as_ref().unwrap().bones;
+        for (index, (before, after)) in before.iter().zip(after).enumerate() {
+            let mut expected = *before;
+            if index < MASCOT_CHARACTER_HEAD_BONE_COUNT {
+                expected.bind_transform[11] -= MASCOT_CHARACTER_HEAD_SEAM_CORRECTION;
+            }
+            assert_eq!(*after, expected, "bone {index}");
         }
     }
 
