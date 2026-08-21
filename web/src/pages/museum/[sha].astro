@@ -808,13 +808,19 @@ if (!hasRenderableExhibit) {
   const warmAdjacentExhibits = (generation) => {
     const previous = document.querySelector("[data-museum-previous]")?.href;
     const next = document.querySelector("[data-museum-next]")?.href;
-    if (previous) void warmExhibitDirection(previous, "previous", generation);
-    if (next) void warmExhibitDirection(next, "next", generation);
+    const directions = [];
+    if (previous) directions.push(warmExhibitDirection(previous, "previous", generation));
+    if (next) directions.push(warmExhibitDirection(next, "next", generation));
+    return Promise.all(directions);
   };
   const scheduleAdjacentWarm = () => {
     const generation = ++adjacentWarmGeneration;
     const schedule = window.requestIdleCallback || ((callback) => window.setTimeout(callback, 0));
-    schedule(() => warmAdjacentExhibits(generation), { timeout: 1_000 });
+    window.__stalkerMuseumAdjacentWarm = new Promise((resolve) => {
+      schedule(() => {
+        warmAdjacentExhibits(generation).then(resolve, resolve);
+      }, { timeout: 1_000 });
+    });
   };
   // Every other selection on this page persists by riding in the URL, because
   // the build lens, texture set and payload version all navigate rather than

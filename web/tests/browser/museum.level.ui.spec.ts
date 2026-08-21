@@ -29,6 +29,16 @@ test("a built map build selector switches between resident M3G and Mascot varian
     ...runtimeOrder.filter((runtime) => runtime === "mascot"),
   ]);
 
+  // The museum intentionally warms five exhibits in each direction during
+  // idle time. Finish that unrelated work before observing the stricter
+  // resident-level contract below; otherwise its late fetches are wrongly
+  // attributed to the build selector.
+  await page.evaluate(async () => {
+    const warm = (window as unknown as Record<string, Promise<unknown>>)
+      .__stalkerMuseumAdjacentWarm;
+    await warm;
+  });
+
   const lateRequests: string[] = [];
   page.on("request", (request) => lateRequests.push(request.url()));
   const m3gBuild = await selector.locator('option[value^="m3g:"]').last().getAttribute("value");
