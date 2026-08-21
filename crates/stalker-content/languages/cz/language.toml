@@ -25,6 +25,8 @@ save_game = "uložit hru"
 load_game = "načíst hru"
 upload_save = "nahrát uložení"
 download_save = "stáhnout uložení"
+discard_progress_warning = "Neuložený postup bude ztracen. Pokračovat?"
+overwrite_save_warning = "Předchozí uložení bude přepsáno. Pokračovat?"
 
 [inventory]
 use_item = "použít"

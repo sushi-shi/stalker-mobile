@@ -42,8 +42,9 @@ use stalker_engine::{
 use stalker_present::hud::{DialogueChromeState, HudState};
 use stalker_present::pack::ChromePack;
 use stalker_present::screens::{
-    ChromeAction, ChromeInput, ChromeScreen, InformationChrome, ListChrome, MainMenuChrome,
-    MenuEntryAction, OpeningNarrative, PlayChrome, SettingsChrome,
+    ChromeAction, ChromeInput, ChromeScreen, ConfirmationAction, ConfirmationChrome,
+    InformationChrome, ListChrome, MainMenuChrome, MenuEntryAction, OpeningNarrative, PlayChrome,
+    SettingsChrome,
 };
 use stalker_present::surface::Surface;
 use stalker_present::{FAITHFUL_LOGICAL_HEIGHT, FAITHFUL_LOGICAL_WIDTH};
@@ -154,6 +155,7 @@ fn screen_name(screen: &ChromeScreen) -> &'static str {
         ChromeScreen::Playing => "playing",
         ChromeScreen::List(_) => "list",
         ChromeScreen::SoundConfirm => "sound_confirm",
+        ChromeScreen::Confirmation(_) => "confirmation",
         ChromeScreen::Settings(_) => "settings",
         ChromeScreen::Information(_) => "information",
         ChromeScreen::Inventory(_) => "inventory",
@@ -162,12 +164,13 @@ fn screen_name(screen: &ChromeScreen) -> &'static str {
     }
 }
 
-const ALL_SCREENS: [&str; 10] = [
+const ALL_SCREENS: [&str; 11] = [
     "main_menu",
     "narrative",
     "playing",
     "list",
     "sound_confirm",
+    "confirmation",
     "settings",
     "information",
     "inventory",
@@ -270,6 +273,12 @@ fn states(world: &World) -> Vec<(ChromeScreen, &GameSnapshot)> {
     );
     vec![
         (ChromeScreen::SoundConfirm, playing),
+        (
+            ChromeScreen::Confirmation(ConfirmationChrome {
+                action: ConfirmationAction::MainMenu,
+            }),
+            playing,
+        ),
         (ChromeScreen::MainMenu(MainMenuChrome::new()), playing),
         (ChromeScreen::MainMenu(MainMenuChrome::new()), playing),
         (

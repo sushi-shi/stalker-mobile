@@ -4,6 +4,13 @@ Last updated: 2026-08-21
 
 ## Completed
 
+- Added localized pause-menu confirmations for destructive save actions
+  (2026-08-21). Loading a slot or returning to the main menu now warns that
+  unsaved progress will be lost, while saving over an existing slot warns that
+  the previous save will be replaced. Either dialog can return to the exact
+  pause-menu row. A successfully saved pause-menu visit suppresses only its
+  later load/main-menu warning; opening the menu again starts a fresh guard.
+
 - Restored the horizontal three-by-two-cell armor presentation in every
   carried-item carousel (2026-08-21). The shared inventory/trade/search
   renderer quarter-turns and centers all six suit sprites while the distinct

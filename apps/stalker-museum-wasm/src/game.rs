@@ -64,6 +64,7 @@ fn chrome_screen_name(flow: &PlayChrome) -> &'static str {
         stalker_present::screens::ChromeScreen::Playing => "playing",
         stalker_present::screens::ChromeScreen::List(_) => "list",
         stalker_present::screens::ChromeScreen::SoundConfirm => "sound_confirm",
+        stalker_present::screens::ChromeScreen::Confirmation(_) => "confirmation",
         stalker_present::screens::ChromeScreen::Settings(_) => "settings",
         stalker_present::screens::ChromeScreen::Information(_) => "information",
         stalker_present::screens::ChromeScreen::Inventory(_) => "inventory",

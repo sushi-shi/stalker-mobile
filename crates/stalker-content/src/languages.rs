@@ -212,6 +212,8 @@ pub struct SaveLabels {
     pub load_game: String,
     pub upload_save: String,
     pub download_save: String,
+    pub discard_progress_warning: String,
+    pub overwrite_save_warning: String,
 }
 
 /// Modern equipment-carousel actions with no recovered text-table slot.
@@ -246,6 +248,8 @@ impl SaveLabels {
             &self.load_game,
             &self.upload_save,
             &self.download_save,
+            &self.discard_progress_warning,
+            &self.overwrite_save_warning,
         ]
         .into_iter()
         .map(String::as_str)
@@ -970,6 +974,8 @@ save_game = "save game xx"
 load_game = "load game xx"
 upload_save = "upload save xx"
 download_save = "download save xx"
+discard_progress_warning = "unsaved progress xx"
+overwrite_save_warning = "overwrite save xx"
 
 [inventory]
 use_item = "use xx"
@@ -1013,6 +1019,8 @@ save_game = "save game yy"
 load_game = "load game yy"
 upload_save = "upload save yy"
 download_save = "download save yy"
+discard_progress_warning = "unsaved progress yy"
+overwrite_save_warning = "overwrite save yy"
 
 [inventory]
 use_item = "use yy"

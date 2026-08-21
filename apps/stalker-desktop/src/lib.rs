@@ -642,6 +642,7 @@ impl NativePlay {
             ChromeScreen::Playing => "playing",
             ChromeScreen::List(_) => "list",
             ChromeScreen::SoundConfirm => "sound_confirm",
+            ChromeScreen::Confirmation(_) => "confirmation",
             ChromeScreen::Settings(_) => "settings",
             ChromeScreen::Information(_) => "information",
             ChromeScreen::Inventory(_) => "inventory",

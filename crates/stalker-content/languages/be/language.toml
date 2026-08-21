@@ -27,6 +27,8 @@ save_game = "захаваць гульню"
 load_game = "загрузіць гульню"
 upload_save = "імпарт зах."
 download_save = "экспарт зах."
+discard_progress_warning = "Незахаваны прагрэс будзе страчаны. Працягнуць?"
+overwrite_save_warning = "Папярэдняе захаванне будзе перазапісана. Працягнуць?"
 
 [inventory]
 use_item = "выкарыстаць"

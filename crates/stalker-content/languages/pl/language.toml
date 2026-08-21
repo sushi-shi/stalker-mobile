@@ -27,6 +27,8 @@ save_game = "zapisz grę"
 load_game = "wczytaj grę"
 upload_save = "wgraj zapis"
 download_save = "pobierz zapis"
+discard_progress_warning = "Niezapisany postęp zostanie utracony. Kontynuować?"
+overwrite_save_warning = "Poprzedni zapis zostanie nadpisany. Kontynuować?"
 
 [inventory]
 use_item = "użyj"

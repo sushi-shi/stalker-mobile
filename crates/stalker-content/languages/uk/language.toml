@@ -26,6 +26,8 @@ save_game = "зберегти гру"
 load_game = "завантажити гру"
 upload_save = "імпорт збер."
 download_save = "експорт збер."
+discard_progress_warning = "Незбережений прогрес буде втрачено. Продовжити?"
+overwrite_save_warning = "Попереднє збереження буде перезаписано. Продовжити?"
 
 [inventory]
 use_item = "використати"

@@ -27,6 +27,8 @@ save_game = "Save Game"
 load_game = "Load Game"
 upload_save = "Upload Save"
 download_save = "Download Save"
+discard_progress_warning = "Unsaved progress will be lost. Continue?"
+overwrite_save_warning = "The previous save will be overwritten. Continue?"
 
 [inventory]
 use_item = "use"

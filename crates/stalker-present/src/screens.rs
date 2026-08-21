@@ -464,6 +464,10 @@ pub struct ListChrome {
     pub context: ListContext,
     pub selected: usize,
     entered_at: i64,
+    /// Modern destructive-navigation guard. This belongs to the concrete
+    /// pause-menu instance: child windows restore it, while opening the pause
+    /// menu again creates a fresh unsaved visit.
+    saved_this_visit: bool,
 }
 
 /// Keeps one selected row inside a clipped list viewport. The row positions
@@ -557,6 +561,7 @@ impl ListChrome {
             context: ListContext::PauseMenu,
             selected: 0,
             entered_at: wall_now,
+            saved_this_visit: false,
         }
     }
 
@@ -565,6 +570,7 @@ impl ListChrome {
             context: ListContext::Journal,
             selected: 0,
             entered_at: wall_now,
+            saved_this_visit: false,
         }
     }
 
@@ -1395,6 +1401,19 @@ impl InformationChrome {
 /// dialog frame, a blank title, NO/YES on the soft keys, the recovered black
 /// panel, and the centered question.
 fn render_sound_confirm(surface: &mut Surface, pack: &ChromePack) {
+    render_confirmation(surface, pack, ConfirmationQuestion::Recovered(34));
+}
+
+enum ConfirmationQuestion<'a> {
+    Recovered(usize),
+    Message(&'a str),
+}
+
+fn render_confirmation(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    question: ConfirmationQuestion<'_>,
+) {
     surface.reset_clip();
     surface.set_color(0);
     surface.fill_rect(0, 0, WIDTH, HEIGHT);
@@ -1434,16 +1453,47 @@ fn render_sound_confirm(surface: &mut Surface, pack: &ChromePack) {
     // The recovered black panel over the middle half.
     surface.set_color(0);
     surface.fill_rect(WIDTH / 4, HEIGHT / 4 - 5, 2 * WIDTH / 4, 2 * HEIGHT / 4 + 5);
-    // The centered question ENABLE_SOUND_34.
-    draw_text(
-        surface,
-        &pack.data.text,
-        font0,
-        34,
-        CONTENT_X + (CONTENT_WIDTH >> 1),
-        CONTENT_Y + (CONTENT_HEIGHT >> 1),
-        9,
-    );
+    match question {
+        // The centered recovered question ENABLE_SOUND_34.
+        ConfirmationQuestion::Recovered(text_id) => draw_text(
+            surface,
+            &pack.data.text,
+            font0,
+            text_id,
+            CONTENT_X + (CONTENT_WIDTH >> 1),
+            CONTENT_Y + (CONTENT_HEIGHT >> 1),
+            9,
+        ),
+        ConfirmationQuestion::Message(message) => {
+            let font = pack.font(1);
+            let lines =
+                wrap_help_description(pack, message, CONTENT_WIDTH - 24, CONTENT_WIDTH - 24);
+            let block_height = lines.len() as i32 * font.height();
+            let first_y = CONTENT_Y + (CONTENT_HEIGHT - block_height) / 2;
+            for (line, glyphs) in lines.iter().enumerate() {
+                draw_glyph_run(
+                    surface,
+                    font,
+                    glyphs,
+                    CONTENT_X + CONTENT_WIDTH / 2,
+                    first_y + line as i32 * font.height(),
+                    1,
+                );
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfirmationAction {
+    MainMenu,
+    LoadGame,
+    OverwriteSave,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConfirmationChrome {
+    pub action: ConfirmationAction,
 }
 
 /// The host-agnostic play flow: which chrome screen is up and how raw input
@@ -1459,6 +1509,8 @@ pub enum ChromeScreen {
     /// The first-boot ENABLE_SOUND confirmation, shown whenever the stored
     /// sound setting is 1 — every boot, exactly as the original asks.
     SoundConfirm,
+    /// Confirmation shown before abandoning an unsaved pause-menu visit.
+    Confirmation(ConfirmationChrome),
     /// The recovered settings screen.
     Settings(SettingsChrome),
     /// The recovered InformationScreen (Help / About).
@@ -1491,6 +1543,7 @@ impl ChromeScreen {
             ChromeScreen::Playing => ScreenKind::Playing,
             ChromeScreen::List(_) => ScreenKind::List,
             ChromeScreen::SoundConfirm => ScreenKind::SoundConfirm,
+            ChromeScreen::Confirmation(_) => ScreenKind::List,
             ChromeScreen::Settings(_) => ScreenKind::Settings,
             // Help/About sit over the menu and keep its music playing.
             ChromeScreen::Information(_) => ScreenKind::Information,
@@ -1967,6 +2020,7 @@ impl PlayChrome {
                 | ChromeScreen::Inventory(_)
                 | ChromeScreen::Character
                 | ChromeScreen::Exchange(_)
+                | ChromeScreen::Confirmation(_)
         )
     }
 
@@ -2257,6 +2311,33 @@ impl PlayChrome {
                 }
                 _ => Vec::new(),
             },
+            ChromeScreen::Confirmation(confirm) => match input {
+                ChromeInput::SoftLeft => {
+                    self.close_window(ChromeScreen::List(ListChrome::pause_menu(wall_now)));
+                    Vec::new()
+                }
+                ChromeInput::SoftRight | ChromeInput::Fire => match confirm.action {
+                    ConfirmationAction::MainMenu => {
+                        self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new()));
+                        Vec::new()
+                    }
+                    ConfirmationAction::LoadGame => {
+                        self.show_screen(ChromeScreen::Playing);
+                        vec![
+                            ChromeAction::Engine(InputCommand::Pause { paused: false }),
+                            ChromeAction::RestoreSave,
+                        ]
+                    }
+                    ConfirmationAction::OverwriteSave => {
+                        self.close_window(ChromeScreen::List(ListChrome::pause_menu(wall_now)));
+                        if let ChromeScreen::List(list) = &mut self.screen {
+                            list.saved_this_visit = true;
+                        }
+                        vec![ChromeAction::PersistSave]
+                    }
+                },
+                _ => Vec::new(),
+            },
             ChromeScreen::Settings(settings) => match input {
                 ChromeInput::Up => {
                     let rows =
@@ -2353,12 +2434,31 @@ impl PlayChrome {
                                 self.show_screen(ChromeScreen::Playing);
                                 vec![ChromeAction::Engine(InputCommand::Pause { paused: false })]
                             }
+                            ListEntryAction::ToMainMenu if !list.saved_this_visit => {
+                                self.open_window(ChromeScreen::Confirmation(ConfirmationChrome {
+                                    action: ConfirmationAction::MainMenu,
+                                }));
+                                Vec::new()
+                            }
                             ListEntryAction::ToMainMenu => {
                                 self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new()));
                                 Vec::new()
                             }
+                            ListEntryAction::SaveGame if save_available => {
+                                self.open_window(ChromeScreen::Confirmation(ConfirmationChrome {
+                                    action: ConfirmationAction::OverwriteSave,
+                                }));
+                                Vec::new()
+                            }
                             ListEntryAction::SaveGame => {
+                                list.saved_this_visit = true;
                                 vec![ChromeAction::PersistSave]
+                            }
+                            ListEntryAction::LoadGame if !list.saved_this_visit => {
+                                self.open_window(ChromeScreen::Confirmation(ConfirmationChrome {
+                                    action: ConfirmationAction::LoadGame,
+                                }));
+                                Vec::new()
                             }
                             ListEntryAction::LoadGame => {
                                 self.show_screen(ChromeScreen::Playing);
@@ -2583,6 +2683,28 @@ impl PlayChrome {
             }
             ChromeScreen::SoundConfirm => {
                 render_sound_confirm(surface, pack);
+                true
+            }
+            ChromeScreen::Confirmation(confirm) => {
+                let warning = pack.language().map_or_else(
+                    || match confirm.action {
+                        ConfirmationAction::OverwriteSave => {
+                            "The previous save will be overwritten. Continue?"
+                        }
+                        ConfirmationAction::MainMenu | ConfirmationAction::LoadGame => {
+                            "Unsaved progress will be lost. Continue?"
+                        }
+                    },
+                    |language| match confirm.action {
+                        ConfirmationAction::OverwriteSave => {
+                            language.saves.overwrite_save_warning.as_str()
+                        }
+                        ConfirmationAction::MainMenu | ConfirmationAction::LoadGame => {
+                            language.saves.discard_progress_warning.as_str()
+                        }
+                    },
+                );
+                render_confirmation(surface, pack, ConfirmationQuestion::Message(warning));
                 true
             }
             ChromeScreen::Settings(settings) => {
@@ -3179,7 +3301,7 @@ mod tests {
     }
 
     #[test]
-    fn saved_slot_remains_available_after_returning_to_main_menu() {
+    fn destructive_pause_routes_warn_and_allow_backoff_until_this_visit_saves() {
         let snapshot = empty_snapshot();
         let mut dialogue = crate::hud::DialogueChromeState::default();
         let mut flow = PlayChrome::new();
@@ -3205,8 +3327,44 @@ mod tests {
                 0,
             )
             .is_empty());
+        assert!(matches!(
+            flow.screen,
+            ChromeScreen::Confirmation(ConfirmationChrome {
+                action: ConfirmationAction::MainMenu
+            })
+        ));
+        assert!(flow
+            .handle_input_with_save(
+                ChromeInput::SoftLeft,
+                true,
+                Some(&snapshot),
+                None,
+                &mut dialogue,
+                0,
+            )
+            .is_empty());
+        assert!(matches!(
+            flow.screen,
+            ChromeScreen::List(ListChrome { selected: 8, .. })
+        ));
+        flow.handle_input_with_save(
+            ChromeInput::Fire,
+            true,
+            Some(&snapshot),
+            None,
+            &mut dialogue,
+            0,
+        );
+        flow.handle_input_with_save(
+            ChromeInput::SoftRight,
+            true,
+            Some(&snapshot),
+            None,
+            &mut dialogue,
+            0,
+        );
         let ChromeScreen::MainMenu(menu) = &mut flow.screen else {
-            panic!("returning from a saved game did not open the main menu")
+            panic!("confirming the warning did not open the main menu")
         };
         menu.move_next(true);
         assert_eq!(menu.selected_action(true), MenuEntryAction::LoadSave);
@@ -3225,6 +3383,87 @@ mod tests {
             ]
         );
         assert!(matches!(flow.screen, ChromeScreen::Playing));
+
+        // Clicking Save inside this concrete pause-menu visit suppresses the
+        // warning for its later destructive action.
+        flow.screen = ChromeScreen::List(ListChrome::pause_menu(0));
+        let ChromeScreen::List(list) = &mut flow.screen else {
+            unreachable!()
+        };
+        list.selected = 1;
+        assert_eq!(
+            flow.handle_input_with_save(
+                ChromeInput::Fire,
+                false,
+                Some(&snapshot),
+                None,
+                &mut dialogue,
+                0,
+            ),
+            vec![ChromeAction::PersistSave]
+        );
+        flow.save_slot_changed(false, true);
+        let ChromeScreen::List(list) = &mut flow.screen else {
+            unreachable!()
+        };
+        list.selected = 8;
+        flow.handle_input_with_save(
+            ChromeInput::Fire,
+            true,
+            Some(&snapshot),
+            None,
+            &mut dialogue,
+            0,
+        );
+        assert!(matches!(flow.screen, ChromeScreen::MainMenu(_)));
+    }
+
+    #[test]
+    fn saving_over_an_existing_slot_requires_confirmation() {
+        let snapshot = empty_snapshot();
+        let mut dialogue = crate::hud::DialogueChromeState::default();
+        let mut flow = PlayChrome::new();
+        flow.screen = ChromeScreen::List(ListChrome::pause_menu(0));
+        let ChromeScreen::List(list) = &mut flow.screen else {
+            unreachable!()
+        };
+        list.selected = 1;
+
+        assert!(flow
+            .handle_input_with_save(
+                ChromeInput::Fire,
+                true,
+                Some(&snapshot),
+                None,
+                &mut dialogue,
+                0,
+            )
+            .is_empty());
+        assert!(matches!(
+            flow.screen,
+            ChromeScreen::Confirmation(ConfirmationChrome {
+                action: ConfirmationAction::OverwriteSave
+            })
+        ));
+        assert_eq!(
+            flow.handle_input_with_save(
+                ChromeInput::SoftRight,
+                true,
+                Some(&snapshot),
+                None,
+                &mut dialogue,
+                0,
+            ),
+            vec![ChromeAction::PersistSave]
+        );
+        assert!(matches!(
+            flow.screen,
+            ChromeScreen::List(ListChrome {
+                selected: 1,
+                saved_this_visit: true,
+                ..
+            })
+        ));
     }
 
     #[test]
