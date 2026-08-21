@@ -511,21 +511,47 @@ pub fn item_price(raw: i16) -> i32 {
     }
 }
 
-/// The three merchant stock lists (`dispatchWorldEntityInteraction`, trigger
-/// codes 1..=3). The arrays are rebuilt on every dispatch and never shrink:
-/// merchant stock is unlimited.
-pub fn merchant_stock(tier: i16) -> Option<&'static [i16]> {
+/// One semantic merchant tier. The first three come directly from recovered
+/// trigger codes; `Secret` is the accepted post-coffee l1s0 gameplay aid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MerchantTier {
+    Basic,
+    Standard,
+    Full,
+    Secret,
+}
+
+impl MerchantTier {
+    pub const fn from_trigger(trigger: i16) -> Option<Self> {
+        match trigger {
+            trigger_code::BASIC_TRADER => Some(Self::Basic),
+            trigger_code::STANDARD_TRADER => Some(Self::Standard),
+            trigger_code::FULL_TRADER => Some(Self::Full),
+            _ => None,
+        }
+    }
+}
+
+/// Merchant stock is rebuilt on every dispatch and never shrinks. The secret
+/// trader deliberately carries only the green military medkit and the two
+/// rare suits; it does not inherit ordinary merchant equipment.
+pub const fn merchant_stock(tier: MerchantTier) -> &'static [i16] {
     const BASIC: [i16; 6] = [101, 103, 107, 117, 110, 111];
     const STANDARD: [i16; 10] = [101, 102, 103, 107, 117, 110, 111, 112, 118, 108];
     const FULL: [i16; 13] = [
         101, 102, 103, 107, 117, 110, 111, 112, 114, 118, 108, 119, 109,
     ];
-    Some(match tier {
-        1 => &BASIC,
-        2 => &STANDARD,
-        3 => &FULL,
-        _ => return None,
-    })
+    const SECRET_TRADER: [i16; 3] = [
+        item_id::MILITARY_FIRST_AID_KIT,
+        item_id::SEVA_FLAK_JACKET,
+        item_id::ECOLOGIST_SSP_99,
+    ];
+    match tier {
+        MerchantTier::Basic => &BASIC,
+        MerchantTier::Standard => &STANDARD,
+        MerchantTier::Full => &FULL,
+        MerchantTier::Secret => &SECRET_TRADER,
+    }
 }
 
 /// Every equippable artifact in the recovered item table, in item-ID order.
@@ -594,6 +620,9 @@ pub fn kill_experience(variant: i8) -> Option<i32> {
 /// Dialogue trigger codes (`DialogueTriggerCode`).
 pub mod trigger_code {
     pub const NONE: i16 = 0;
+    pub const BASIC_TRADER: i16 = 1;
+    pub const STANDARD_TRADER: i16 = 2;
+    pub const FULL_TRADER: i16 = 3;
     pub const MERCHANT_FIRST: i16 = 1;
     pub const MERCHANT_LAST: i16 = 3;
     pub const SPEAKER_FIRST: i16 = 4;

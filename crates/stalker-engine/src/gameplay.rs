@@ -26,15 +26,15 @@ use crate::enemy_pose::{ENEMY_CORPSE_POSE_MS, ENEMY_DEATH_FALL_MILLIS};
 use crate::items::{
     enemy_attack, enemy_weapon_type, first_aid_heal, item_id, item_weight_tenths, kill_experience,
     magazine_rule, money_pickup_value, rifle_magazine, trigger_code, weapon_fire_accuracy,
-    weapon_slot, InventoryItem, InventoryItemId,
+    weapon_slot, InventoryItem, InventoryItemId, MerchantTier,
 };
 use crate::random::JavaRandom;
 use crate::{DialogueContext, GameEvent, HostCommand};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use stalker_scene::{Bounds, LevelMap, LevelMapSection};
 
-const SEVA_FALLBACK_TRADER_LOCATION: i32 = 1;
-const SEVA_FALLBACK_TRADER_SECTION: usize = 0;
+const SECRET_TRADER_LOCATION: i32 = 1;
+const SECRET_TRADER_SECTION: usize = 0;
 /// Accepted gameplay repair: helping Whistler is saved, while the temporary
 /// quest keys are intentionally cleared on every location load. The shipped
 /// l9 graph nevertheless gates its only route to the Hollow/Flash stash on a
@@ -3210,16 +3210,21 @@ impl GameplayState {
                 trigger_code::NONE;
         };
         if trigger == trigger_code::NONE || trigger <= trigger_code::SPEAKER_RANGE_LAST {
-            if let Some(stock) = crate::items::merchant_stock(trigger) {
-                let mut stock = stock.to_vec();
-                if self.current_location == SEVA_FALLBACK_TRADER_LOCATION
-                    && self.current_section == SEVA_FALLBACK_TRADER_SECTION
-                    && seva_trader_unlocked(context)
-                    && !stock.contains(&item_id::SEVA_FLAK_JACKET)
+            if let Some(mut tier) = MerchantTier::from_trigger(trigger) {
+                if tier == MerchantTier::Basic
+                    && self.current_location == SECRET_TRADER_LOCATION
+                    && self.current_section == SECRET_TRADER_SECTION
+                    && post_coffee_armor_stock_unlocked(context)
                 {
-                    stock.push(item_id::SEVA_FLAK_JACKET);
+                    tier = MerchantTier::Secret;
                 }
-                self.open_shop(context, ShopScreen::Trade, stock, entity_index, effects);
+                self.open_shop(
+                    context,
+                    ShopScreen::Trade,
+                    crate::items::merchant_stock(tier).to_vec(),
+                    entity_index,
+                    effects,
+                );
                 return;
             }
             if trigger != trigger_code::NONE {
@@ -4988,9 +4993,9 @@ fn section_facing_yaw(camera: [f32; 3], anchor: [f32; 3]) -> f32 {
 }
 
 /// Accepted gameplay aid: Parent's recovered dialogue phase is already the
-/// save-backed owner of the coffee-maker battery quest. Derive SEVA stock from
-/// that owner instead of adding a second flag to the recovered dialogue graph.
-fn seva_trader_unlocked(context: &DialogueContext) -> bool {
+/// save-backed owner of the coffee-maker battery quest. Derive the late armor
+/// stock from that owner instead of adding a second flag to the dialogue graph.
+fn post_coffee_armor_stock_unlocked(context: &DialogueContext) -> bool {
     context
         .dialogue_phases
         .iter()
@@ -5793,7 +5798,7 @@ mod tests {
         assert!(context.closed_locations.contains(&name));
         assert!(!context.repeatable_locations.contains(&name));
         assert!(
-            !seva_trader_unlocked(&context),
+            !post_coffee_armor_stock_unlocked(&context),
             "travel does not substitute for completing Parent's coffee quest"
         );
     }
@@ -6531,7 +6536,7 @@ mod tests {
     }
 
     #[test]
-    fn completing_the_coffee_quest_adds_seva_only_to_the_l1s0_trader() {
+    fn completing_the_coffee_quest_adds_late_armor_only_to_the_l1s0_trader() {
         let map = map_with_interactive(1);
         let mut context = DialogueContext::default();
         let mut random = JavaRandom::new(1);
@@ -6539,14 +6544,14 @@ mod tests {
         let mut state = GameplayState::new_game(
             &map,
             crate::CharacterRig::default(),
-            SEVA_FALLBACK_TRADER_LOCATION,
+            SECRET_TRADER_LOCATION,
             &mut context,
             &mut random,
             &BTreeMap::new(),
             &mut effects,
         );
 
-        state.current_location = SEVA_FALLBACK_TRADER_LOCATION;
+        state.current_location = SECRET_TRADER_LOCATION;
         state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
         assert!(
             !state
@@ -6555,7 +6560,7 @@ mod tests {
                 .unwrap()
                 .counterparty_items
                 .contains(&item_id::SEVA_FLAK_JACKET),
-            "the fallback is not available before completing the coffee quest"
+            "the secret stock is not available before completing the coffee quest"
         );
 
         state.shop = None;
@@ -6576,7 +6581,7 @@ mod tests {
         dialogue.choose(0, &mut context).unwrap();
         dialogue.choose(1, &mut context).unwrap();
         assert!(dialogue.is_finished());
-        assert!(seva_trader_unlocked(&context));
+        assert!(post_coffee_armor_stock_unlocked(&context));
 
         let mut battery_context = DialogueContext::default();
         battery_context.push_inventory_item(item_id::BATTERY);
@@ -6584,29 +6589,23 @@ mod tests {
             .expect("the battery hand-in opens");
         battery_dialogue.choose(0, &mut battery_context).unwrap();
         assert!(battery_dialogue.is_finished());
-        assert!(seva_trader_unlocked(&battery_context));
+        assert!(post_coffee_armor_stock_unlocked(&battery_context));
 
         state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
-        let stock = &state.shop.as_ref().unwrap().counterparty_items;
         assert_eq!(
-            stock
-                .iter()
-                .filter(|item| **item == item_id::SEVA_FLAK_JACKET)
-                .count(),
-            1,
-            "l1s0 gains exactly one unlimited SEVA stock row"
+            state.shop.as_ref().unwrap().counterparty_items,
+            crate::items::merchant_stock(MerchantTier::Secret),
+            "l1s0 replaces ordinary equipment with the focused secret stock"
         );
 
         state.shop = None;
         state.current_location = 6;
         state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
+        let other_stock = &state.shop.as_ref().unwrap().counterparty_items;
         assert!(
-            !state
-                .shop
-                .as_ref()
-                .unwrap()
-                .counterparty_items
-                .contains(&item_id::SEVA_FLAK_JACKET),
+            [item_id::SEVA_FLAK_JACKET, item_id::ECOLOGIST_SSP_99]
+                .iter()
+                .all(|armor| !other_stock.contains(armor)),
             "other traders keep the recovered stock"
         );
     }

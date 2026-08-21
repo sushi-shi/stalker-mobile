@@ -258,8 +258,9 @@ Last updated: 2026-08-21
   art but is rejected by the original inventory insertion path. SEVA is the real
   item 113 in every recovered item table and an authored pickup in l15 section
   3 in both 3D lineages. As the one accepted availability aid, completing
-  Parent's coffee-maker battery quest makes unlimited SEVA stock available
-  only from the l1s0 trader. The rule derives from Parent's existing
+  Parent's coffee-maker battery quest turns l1s0's military-skinned merchant
+  into the `Secret` tier, carrying only unlimited green military medkits, SEVA,
+  and SSP-99. The rule derives from Parent's existing
   save-backed dialogue phase, without adding state or an action to the
   recovered dialogue graph; every recovered merchant list otherwise stays
   exact. A

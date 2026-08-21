@@ -74,3 +74,27 @@ fn m3g_levels_ship_one_resident_blood_marker_per_section() {
         .iter()
         .any(|name| name == "blood.png"));
 }
+
+#[test]
+fn l1s0_secret_trader_uses_the_military_character_skin() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar");
+    if !path.exists() {
+        return;
+    }
+    let content = Arc::new(ContentDatabase::import_jar(&fs::read(path).unwrap()).unwrap());
+    let level = LevelId::new("levels/l1").unwrap();
+    let session = InspectionSession::open_level(content, &level).unwrap();
+    let bundle = level_render_bundle(&session, LevelRuntimeProfile::M3g).unwrap();
+    let trader = bundle.manifest.sections[0]
+        .instances
+        .iter()
+        .find(|instance| instance.interactive_index == Some(3))
+        .expect("l1s0 trader placement");
+    assert!(trader.character_components.iter().any(|component| {
+        component.model.name.ends_with("pers_soldier.mbac")
+            || component
+                .texture_override
+                .as_ref()
+                .is_some_and(|texture| texture.name == "psoldier.png")
+    }));
+}

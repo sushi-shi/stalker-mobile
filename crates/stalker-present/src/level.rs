@@ -91,6 +91,10 @@ const AUTUMN_CAMP_BACKGROUND_COLOR: u32 = 0x0039_2e3d;
 const AUTUMN_CAMP_SEATED_POSE_MS: f32 = 2_100.0;
 pub const AUTUMN_CAMP_SCENE_ID: &str = "autumn_camp";
 pub const AUTUMN_CAMP_LOCATION_ID: &str = "l1s4";
+const SECRET_TRADER_LEVEL: &str = "levels/l1";
+const SECRET_TRADER_SECTION: usize = 0;
+const SECRET_TRADER_INTERACTIVE_INDEX: usize = 3;
+const SECRET_TRADER_TEXTURE: &str = "psoldier.png";
 
 /// Applies the hidden Letov staging to the live first-camp render bundle.
 ///
@@ -791,10 +795,12 @@ pub fn world_render_bundle(
         .copied()
         .unwrap_or(false)
         && profile == LevelRuntimeProfile::M3g;
+    let contains_secret_trader = world.level_id().as_str() == SECRET_TRADER_LEVEL;
     let sections = graph
         .sections
         .into_iter()
         .map(|placement_section| {
+            let section_index = placement_section.index;
             let source = level.sections.get(placement_section.index).ok_or_else(|| {
                 LevelBundleError(format!(
                     "level section {} is absent",
@@ -807,9 +813,16 @@ pub fn world_render_bundle(
                 .map(|instance| {
                     let model = (!instance.model.is_empty() && instance.model != "*")
                         .then_some(instance.model.clone());
-                    let recovered_texture = (!instance.texture.is_empty()
-                        && instance.texture != "null.png")
-                        .then_some(instance.texture.clone());
+                    let is_secret_trader = contains_secret_trader
+                        && section_index == SECRET_TRADER_SECTION
+                        && instance.kind == LevelInstanceKind::Interactive
+                        && instance.kind_index == SECRET_TRADER_INTERACTIVE_INDEX;
+                    let recovered_texture = if is_secret_trader {
+                        Some(SECRET_TRADER_TEXTURE.to_owned())
+                    } else {
+                        (!instance.texture.is_empty() && instance.texture != "null.png")
+                            .then_some(instance.texture.clone())
+                    };
                     let texture = recovered_texture
                         .clone()
                         .filter(|name| content.asset(name).is_some());
