@@ -216,15 +216,36 @@ pub struct SaveLabels {
     pub overwrite_save_warning: String,
 }
 
-/// Modern equipment-carousel actions with no recovered text-table slot.
+/// Inventory, exchange, and character-screen labels whose recovered chrome
+/// is either a caption sprite or an untranslated legacy slot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InventoryLabels {
+    pub equipment: String,
+    pub info: String,
+    pub search: String,
+    pub trade: String,
+    pub character: String,
+    pub parameters: String,
+    pub weight: String,
+    pub price: String,
     pub use_item: String,
 }
 
 impl InventoryLabels {
     pub fn iter(&self) -> impl Iterator<Item = &str> {
-        [&self.use_item].into_iter().map(String::as_str)
+        [
+            &self.equipment,
+            &self.info,
+            &self.search,
+            &self.trade,
+            &self.character,
+            &self.parameters,
+            &self.weight,
+            &self.price,
+            &self.use_item,
+        ]
+        .into_iter()
+        .map(String::as_str)
     }
 }
 
@@ -978,6 +999,14 @@ discard_progress_warning = "unsaved progress xx"
 overwrite_save_warning = "overwrite save xx"
 
 [inventory]
+equipment = "equipment xx"
+info = "info xx"
+search = "search xx"
+trade = "trade xx"
+character = "character xx"
+parameters = "parameters xx"
+weight = "weight xx"
+price = "price xx"
 use_item = "use xx"
 
 [dialogue]
@@ -1023,6 +1052,14 @@ discard_progress_warning = "unsaved progress yy"
 overwrite_save_warning = "overwrite save yy"
 
 [inventory]
+equipment = "equipment yy"
+info = "info yy"
+search = "search yy"
+trade = "trade yy"
+character = "character yy"
+parameters = "parameters yy"
+weight = "weight yy"
+price = "price yy"
 use_item = "use yy"
 
 [dialogue]

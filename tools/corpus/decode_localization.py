@@ -90,6 +90,22 @@ SLOT_OVERRIDES = {
     384: [("шшш.помос.сом", "www.nomoc.com")],
 }
 
+# Reviewed presentation corrections to the original Russian pack's visible
+# Latin placeholders. The immutable extract remains the input and the language
+# manifest repeats these as shipped-pack overrides; keeping the catalog's
+# generation here makes `--check` prove that the reviewed baseline and its
+# exporter policy cannot drift apart.
+REVIEWED_TEXT_OVERRIDES = {
+    31: "вот и мы",
+    69: "урон:",
+    70: "скорострельность:",
+    71: "защита от пуль:",
+    72: "защита от радиации:",
+    73: "защита от аномалий:",
+    309: "вес",
+    310: "цена",
+}
+
 LETTER = "0-9А-Яа-яЁёA-Za-z"
 NUMBER = re.compile(rf"(?<![{LETTER}])([0-9о]+(?:[.,][0-9о]+)*)(?![{LETTER}])")
 # A lone `о` in a stat value (`Вес: о,5.`, `...(%): о.`) is a zero; the three
@@ -206,9 +222,9 @@ HEADER = """\
 #     context resolves both;
 #   * glyph 77's atlas shape is a percent sign even though `BASIC_GLYPHS` in
 #     `stalker-formats` labels it `&`; the stat lines confirm the reading;
-#   * slots left untranslated in Latin by the Russian build are preserved
-#     verbatim (31, 69-73, 309, 310, 380, 381, 383, 384, 392), as are the Latin
-#     words inside otherwise Russian slots (`PDA`, `Enfield L85S`).
+#   * proper names, URLs, and the game title remain in Latin where authored;
+#     the manifest explicitly records modern corrections for the original's
+#     untranslated visible UI slots 31, 69-73, 309, and 310.
 #
 # The dollar sign, a leading `#`, and edge whitespace that Fluent would trim are
 # escaped as string literals; slot 101 is empty in the original.
@@ -224,7 +240,7 @@ def render_catalog(slots: dict[int, list[int]]) -> str:
     for slot in range(SLOT_COUNT):
         if slot in BLANK_SLOTS:
             continue
-        text = resolve(decode(slots[slot]), slot)
+        text = REVIEWED_TEXT_OVERRIDES.get(slot, resolve(decode(slots[slot]), slot))
         lines.append(f"{message_key(slot)} = {escape(text)}")
     return "\n".join(lines) + "\n"
 

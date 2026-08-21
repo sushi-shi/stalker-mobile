@@ -1,7 +1,7 @@
 # Czech: the surviving Nokia N70 Czech build's own words. Its page is also
 # where the acute, the caron and `Ó`/`ó` are recovered from for the cut faces.
 code = "cz"
-order = 30
+order = 60
 
 [settings]
 sound = "zvuk"
@@ -29,6 +29,14 @@ discard_progress_warning = "Neuložený postup bude ztracen. Pokračovat?"
 overwrite_save_warning = "Předchozí uložení bude přepsáno. Pokračovat?"
 
 [inventory]
+equipment = "inventář"
+info = "info"
+search = "prohlídka"
+trade = "obchod"
+character = "postava"
+parameters = "param."
+weight = "váha"
+price = "cena"
 use_item = "použít"
 
 [dialogue]

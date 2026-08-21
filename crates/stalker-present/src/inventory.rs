@@ -81,6 +81,33 @@ use crate::{FAITHFUL_LOGICAL_HEIGHT as HEIGHT_U32, FAITHFUL_LOGICAL_WIDTH as WID
 const WIDTH: i32 = WIDTH_U32 as i32;
 const HEIGHT: i32 = HEIGHT_U32 as i32;
 
+type InventoryLabel = for<'a> fn(&'a stalker_content::InventoryLabels) -> &'a str;
+
+fn inventory_label_glyphs(pack: &ChromePack, label: InventoryLabel) -> Option<Vec<i8>> {
+    pack.language()
+        .and_then(|language| pack.encode(label(&language.inventory)).ok())
+}
+
+/// The recovered N70 chrome spells these captions with five-pixel sprite
+/// groups, so changing only the text/font language leaves Russian words on
+/// screen. A language tree replaces each caption with the active face at one
+/// consistent height; a raw research archive with no tree retains its exact
+/// recovered composite.
+fn draw_inventory_caption(
+    surface: &mut Surface,
+    pack: &ChromePack,
+    recovered_composite: i32,
+    label: InventoryLabel,
+    x: i32,
+    y: i32,
+) {
+    if let Some(glyphs) = inventory_label_glyphs(pack, label) {
+        draw_glyph_run(surface, pack.font(0), &glyphs, x, y, 0);
+    } else {
+        draw_composite(surface, pack, recovered_composite, 0, 0);
+    }
+}
+
 /// `CarouselContext.EQUIPMENT` — the one carousel context the chrome
 /// constructs. The static's boot value is 0 (no context), which is what
 /// [`crate::screens::PlayChrome`] seeds its owned copy with.
@@ -1289,9 +1316,8 @@ impl EquipmentChrome {
         draw_composite(surface, pack, composite_id::EQUIPMENT_BACKGROUND, 0, 0);
         surface.set_clip(0, 0, WIDTH, HEIGHT);
         hud::draw_soft_keys(surface, pack, gameplay, 0, 1, 6, true);
-        for chrome in [77, 79] {
-            draw_composite(surface, pack, chrome, 0, 0);
-        }
+        draw_inventory_caption(surface, pack, 77, |labels| &labels.equipment, 17, 3);
+        draw_inventory_caption(surface, pack, 79, |labels| &labels.info, 108, 21);
 
         let panel = composite_id::EQUIPMENT_SLOT_PANEL;
         let table = &pack.data.text;
@@ -1358,9 +1384,7 @@ impl EquipmentChrome {
                 (text_glyphs_signed(&pack.data.text, 374), true)
             }
             InventorySlotAction::Use => {
-                let glyphs = pack
-                    .language()
-                    .and_then(|language| pack.encode(&language.inventory.use_item).ok())
+                let glyphs = inventory_label_glyphs(pack, |labels| &labels.use_item)
                     .unwrap_or_else(|| text_glyphs_signed(&pack.data.text, 373));
                 (glyphs, true)
             }
@@ -1679,12 +1703,27 @@ impl ExchangeChrome {
         self.description.body_text_id = item_description_text_id(selected);
         self.description.render(surface, pack, wall_now);
         surface.set_clip(0, 0, WIDTH, HEIGHT);
-        let readout = match self.screen {
-            ShopScreen::Transfer => composite_id::TRANSFER_ACTION_ROW,
-            ShopScreen::Trade => composite_id::TRADE_PRICE_READOUT,
+        let (title_composite, title_label) = match self.screen {
+            ShopScreen::Transfer => (
+                composite_id::TRANSFER_ACTION_ROW,
+                (|labels: &stalker_content::InventoryLabels| labels.search.as_str())
+                    as InventoryLabel,
+            ),
+            ShopScreen::Trade => (
+                composite_id::TRADE_PRICE_READOUT,
+                (|labels: &stalker_content::InventoryLabels| labels.trade.as_str())
+                    as InventoryLabel,
+            ),
         };
-        draw_composite(surface, pack, readout, 0, 0);
-        draw_composite(surface, pack, composite_id::TRANSFER_WEIGHT_READOUT, 0, 0);
+        draw_inventory_caption(surface, pack, title_composite, title_label, 26, 3);
+        draw_inventory_caption(
+            surface,
+            pack,
+            composite_id::TRANSFER_WEIGHT_READOUT,
+            |labels| &labels.info,
+            26,
+            45,
+        );
         let prompt = match (self.screen, shop.player_panel_active) {
             (ShopScreen::Transfer, true) => 372,
             (ShopScreen::Transfer, false) => 10,
@@ -1694,22 +1733,26 @@ impl ExchangeChrome {
         hud::draw_soft_keys(surface, pack, gameplay, 1, 0, prompt, true);
         hud::draw_soft_keys(surface, pack, gameplay, 0, 1, 6, true);
 
-        // WEIGHT_309, and PRICE_310 on the trade screen only.
-        draw_text(
+        // The surviving N70 Russian table left these two labels in English;
+        // draw the language tree's wording through the same active bitmap
+        // face as every other localized row.
+        let weight_label = inventory_label_glyphs(pack, |labels| &labels.weight)
+            .unwrap_or_else(|| text_glyphs_signed(table, 309));
+        draw_glyph_run(
             surface,
-            table,
             font1,
-            309,
+            &weight_label,
             composite_part_x(pack, panel, 6),
             composite_part_y(pack, panel, 6),
             5,
         );
         if self.screen == ShopScreen::Trade {
-            draw_text(
+            let price_label = inventory_label_glyphs(pack, |labels| &labels.price)
+                .unwrap_or_else(|| text_glyphs_signed(table, 310));
+            draw_glyph_run(
                 surface,
-                table,
                 font1,
-                310,
+                &price_label,
                 composite_part_x(pack, panel, 10),
                 composite_part_y(pack, panel, 10),
                 5,
@@ -1892,9 +1935,8 @@ impl CharacterChrome {
         let rows = composite_id::CHARACTER_STAT_ROWS;
         draw_composite(surface, pack, composite_id::CHARACTER_PANEL, 0, 0);
         surface.set_clip(0, 0, WIDTH, HEIGHT);
-        for chrome in [86, 85] {
-            draw_composite(surface, pack, chrome, 0, 0);
-        }
+        draw_inventory_caption(surface, pack, 86, |labels| &labels.character, 18, 3);
+        draw_inventory_caption(surface, pack, 85, |labels| &labels.parameters, 119, 48);
 
         let level = snapshot
             .attributes

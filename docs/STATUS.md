@@ -248,12 +248,22 @@ Last updated: 2026-08-21
 
 - Added Whistler's rescue-key hint without altering the recovered dialogue
   state machine (2026-08-20). His successful first-aid reply now retains the
-  original line and continues it inline with a localized explanation that his
-  stash is deeper in the Zone and this is its key. The copy lives in each
+  original line and continues it inline with a localized, colloquial
+  explanation that he has a stash deeper in the Zone and this is its key. The copy lives in each
   language manifest, is cut into that language's active bitmap font, and is
   drawn only for Whistler's successful-rescue text slot. It adds no extra
   choice or dismissal press and grants no duplicate quest item; the persisted
   rescue flag remains the sole owner of the modern l9 stash unlock.
+
+- Closed the mixed-language inventory chrome (2026-08-21). The recovered N70
+  presentation spells Inventory, Info, Search, Trade, Character, and Parameters
+  with Russian-only five-pixel sprite groups, while its visible item-stat,
+  Weight, and Price text slots were left in English. Localized play now replaces
+  the caption groups with equal-height active-font runs, and the manifest owns
+  every inventory/exchange caption plus the shortened Use action. Reviewed
+  Russian overrides and the translated catalogs also correct the exposed Latin
+  placeholders without modifying the immutable source archive. The selector
+  order is English, Russian, Ukrainian, Belarusian, Polish, Czech.
 
 - Made museum Previous/Next navigation resident at the browser-session layer
   (2026-08-20). Detail pages now swap through Astro without replacing the

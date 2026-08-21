@@ -2,7 +2,7 @@
 # are `Э`/`э` mirrored and `Ї`/`ї` are the one pair drawn from rules, the
 # recovered `I` and `i` being single-pixel bars with nowhere to put two dots.
 code = "uk"
-order = 60
+order = 30
 
 [settings]
 sound = "звуки"
@@ -30,10 +30,18 @@ discard_progress_warning = "Незбережений прогрес буде в�
 overwrite_save_warning = "Попереднє збереження буде перезаписано. Продовжити?"
 
 [inventory]
-use_item = "використати"
+equipment = "інвентар"
+info = "інфо"
+search = "обшук"
+trade = "торгівля"
+character = "персонаж"
+parameters = "парам."
+weight = "вага"
+price = "ціна"
+use_item = "вик."
 
 [dialogue]
-whistler_key_hint = "Глибше в Зоні моя схованка. Ось ключ від неї."
+whistler_key_hint = "У мене там, далі в Зоні, є схованка. Ось ключ."
 
 [text]
 source = "translated"

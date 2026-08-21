@@ -5,7 +5,7 @@
 # catalog beside this file is the reviewed reading of that very text table,
 # and the re-encode gate holds the two to each other slot for slot.
 code = "ru"
-order = 10
+order = 20
 baseline = true
 pack = "d"
 
@@ -35,16 +35,56 @@ discard_progress_warning = "Несохраненный прогресс буде
 overwrite_save_warning = "Предыдущее сохранение будет перезаписано. Продолжить?"
 
 [inventory]
-use_item = "использовать"
+equipment = "инвентарь"
+info = "инфо"
+search = "обыск"
+trade = "торговля"
+character = "персонаж"
+parameters = "парам."
+weight = "вес"
+price = "цена"
+use_item = "исп."
 
 [dialogue]
-whistler_key_hint = "Глубже в Зоне мой тайник. Вот ключ от него."
+whistler_key_hint = "У меня там, дальше в Зоне, тайник есть. Вот ключ."
 
 [text]
 source = "recovered"
 archive = "nokia-n70_ru.jar"
 catalog = "ru.ftl"
 state = "release"
+
+[[text.overrides]]
+slot = 31
+value = "вот и мы"
+
+[[text.overrides]]
+slot = 69
+value = "урон:"
+
+[[text.overrides]]
+slot = 70
+value = "скорострельность:"
+
+[[text.overrides]]
+slot = 71
+value = "защита от пуль:"
+
+[[text.overrides]]
+slot = 72
+value = "защита от радиации:"
+
+[[text.overrides]]
+slot = 73
+value = "защита от аномалий:"
+
+[[text.overrides]]
+slot = 309
+value = "вес"
+
+[[text.overrides]]
+slot = 310
+value = "цена"
 
 [font]
 archive = "nokia-n70_ru.jar"

@@ -57,7 +57,7 @@ legacy-text-30 =
     8,dół - przesunięcie celownika w dół.
     0 - wrócić z powrotem.
     {"#"} - celownik optyczny (jeśli dostępny).
-legacy-text-31 = here we are
+legacy-text-31 = oto jesteśmy
 legacy-text-32 = wyjść z aplikacji?
 legacy-text-33 = wyjść z gry?
 legacy-text-34 = włączyć dźwięk?
@@ -94,11 +94,11 @@ legacy-text-65 = kg/
 legacy-text-66 = {"\u0024"}
 legacy-text-67 = +
 legacy-text-68 = celność:
-legacy-text-69 = damage:
-legacy-text-70 = rate of overcharge:
-legacy-text-71 = bullet faka:
-legacy-text-72 = radiation faka:
-legacy-text-73 = anomaly faka:
+legacy-text-69 = obrażenia:
+legacy-text-70 = szybkostrzelność:
+legacy-text-71 = ochrona przed kulami:
+legacy-text-72 = ochrona przed radiacją:
+legacy-text-73 = ochrona przed anomaliami:
 legacy-text-74 = zdrowie:
 legacy-text-75 = siła:
 legacy-text-76 = %
@@ -334,8 +334,8 @@ dialogue-line-305 = -Orzeł to gniazdo! Odbiór!
 dialogue-line-306 = -Rozkaz wykonany! Odbiór!
 dialogue-line-307 = -Orzeł siedem, przekazujemy wam współrzędne "punktu wyjścia". Wasza misja wykonana. Opuszczacie Zonę. Odbiór.
 dialogue-line-308 = -Rozkaz zrozumiałem. Bez odbioru.
-legacy-text-309 = weight
-legacy-text-310 = price
+legacy-text-309 = waga
+legacy-text-310 = cena
 legacy-text-311 =
     Apteczka polowa.
     Pozwala leczyć nieznaczne rany.

@@ -31,10 +31,18 @@ discard_progress_warning = "Niezapisany postęp zostanie utracony. Kontynuować?
 overwrite_save_warning = "Poprzedni zapis zostanie nadpisany. Kontynuować?"
 
 [inventory]
+equipment = "ekwipunek"
+info = "info"
+search = "przeszuk."
+trade = "handel"
+character = "postać"
+parameters = "param."
+weight = "waga"
+price = "cena"
 use_item = "użyj"
 
 [dialogue]
-whistler_key_hint = "Głębiej w Zonie mam skrytkę. Oto klucz."
+whistler_key_hint = "Mam tam, głębiej w Zonie, skrytkę. Oto klucz."
 
 [text]
 source = "translated"

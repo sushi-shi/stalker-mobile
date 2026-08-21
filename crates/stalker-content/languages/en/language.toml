@@ -2,7 +2,7 @@
 # fresh profile opens in. That is a presentation decision and nothing more —
 # the baseline above is still what the tree is built from.
 code = "en"
-order = 20
+order = 10
 default = true
 
 [settings]
@@ -31,10 +31,18 @@ discard_progress_warning = "Unsaved progress will be lost. Continue?"
 overwrite_save_warning = "The previous save will be overwritten. Continue?"
 
 [inventory]
+equipment = "inventory"
+info = "info"
+search = "search"
+trade = "trade"
+character = "character"
+parameters = "stats"
+weight = "weight"
+price = "price"
 use_item = "use"
 
 [dialogue]
-whistler_key_hint = "Deeper in the Zone is my stash. Here's the key."
+whistler_key_hint = "I've got a stash deeper in the Zone. Here's the key."
 
 [text]
 source = "recovered"

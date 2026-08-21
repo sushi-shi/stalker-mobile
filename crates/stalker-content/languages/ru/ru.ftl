@@ -18,9 +18,9 @@
 #     context resolves both;
 #   * glyph 77's atlas shape is a percent sign even though `BASIC_GLYPHS` in
 #     `stalker-formats` labels it `&`; the stat lines confirm the reading;
-#   * slots left untranslated in Latin by the Russian build are preserved
-#     verbatim (31, 69-73, 309, 310, 380, 381, 383, 384, 392), as are the Latin
-#     words inside otherwise Russian slots (`PDA`, `Enfield L85S`).
+#   * proper names, URLs, and the game title remain in Latin where authored;
+#     the manifest explicitly records modern corrections for the original's
+#     untranslated visible UI slots 31, 69-73, 309, and 310.
 #
 # The dollar sign, a leading `#`, and edge whitespace that Fluent would trim are
 # escaped as string literals; slot 101 is empty in the original.
@@ -65,7 +65,7 @@ legacy-text-30 =
     8,вниз - перемещение прицела вниз.
     0 - вернуться назад.
     {"#"} - оптический прицел (если доступен).
-legacy-text-31 = here we are
+legacy-text-31 = вот и мы
 legacy-text-32 = выйти из приложения?
 legacy-text-33 = выйти из игры?
 legacy-text-34 = включить звук?
@@ -102,11 +102,11 @@ legacy-text-65 = кг/
 legacy-text-66 = {"\u0024"}
 legacy-text-67 = +
 legacy-text-68 = точность:
-legacy-text-69 = damage:
-legacy-text-70 = rate of overcharge:
-legacy-text-71 = bullet faka:
-legacy-text-72 = radiation faka:
-legacy-text-73 = anomaly faka:
+legacy-text-69 = урон:
+legacy-text-70 = скорострельность:
+legacy-text-71 = защита от пуль:
+legacy-text-72 = защита от радиации:
+legacy-text-73 = защита от аномалий:
 legacy-text-74 = здоровье:
 legacy-text-75 = сила:
 legacy-text-76 = %
@@ -342,8 +342,8 @@ dialogue-line-305 = -Орел это гнездо! Прием!
 dialogue-line-306 = -Приказ выполнен! Прием!
 dialogue-line-307 = -Орел семь, мы передаем вам координаты "точки выхода". Ваша миссия выполнена. Вы покидаете зону. Прием.
 dialogue-line-308 = -Приказ понял. Отбой.
-legacy-text-309 = weight
-legacy-text-310 = price
+legacy-text-309 = вес
+legacy-text-310 = цена
 legacy-text-311 = 
     Аптечка полевая.
     Позволяет залечивать незначительные ранения.

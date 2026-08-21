@@ -53,7 +53,7 @@ legacy-text-30 =
     8,вниз - переміщення прицілу вниз.
     0 - повернутися назад.
     {"#"} - оптичний приціл (якщо доступний).
-legacy-text-31 = here we are
+legacy-text-31 = ось і ми
 legacy-text-32 = вийти з програми?
 legacy-text-33 = вийти з гри?
 legacy-text-34 = увімкнути звук?
@@ -90,11 +90,11 @@ legacy-text-65 = кг/
 legacy-text-66 = {"\u0024"}
 legacy-text-67 = +
 legacy-text-68 = точність:
-legacy-text-69 = damage:
-legacy-text-70 = rate of overcharge:
-legacy-text-71 = bullet faka:
-legacy-text-72 = radiation faka:
-legacy-text-73 = anomaly faka:
+legacy-text-69 = ушкодження:
+legacy-text-70 = скорострільність:
+legacy-text-71 = захист від куль:
+legacy-text-72 = захист від радіації:
+legacy-text-73 = захист від аномалій:
 legacy-text-74 = здоров'я:
 legacy-text-75 = сила:
 legacy-text-76 = %
@@ -330,8 +330,8 @@ dialogue-line-305 = -Орел це гніздо! Прийом!
 dialogue-line-306 = -Наказ виконано! Прийом!
 dialogue-line-307 = -Орел сім, ми передаємо вам координати "точки виходу". Ваша місія виконана. Ви покидаєте зону. Прийом.
 dialogue-line-308 = -Наказ зрозумів. Відбій.
-legacy-text-309 = weight
-legacy-text-310 = price
+legacy-text-309 = вага
+legacy-text-310 = ціна
 legacy-text-311 = 
     Аптечка польова.
     Дозволяє залікувати незначні поранення.

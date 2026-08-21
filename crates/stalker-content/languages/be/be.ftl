@@ -53,7 +53,7 @@ legacy-text-30 =
     8,уніз - перамяшчэнне прыцэла ўніз.
     0 - вярнуцца назад.
     {"#"} - аптычны прыцэл (калі даступны).
-legacy-text-31 = here we are
+legacy-text-31 = вось і мы
 legacy-text-32 = выйсці з праграмы?
 legacy-text-33 = выйсці з гульні?
 legacy-text-34 = уключыць гук?
@@ -90,11 +90,11 @@ legacy-text-65 = кг/
 legacy-text-66 = {"\u0024"}
 legacy-text-67 = +
 legacy-text-68 = трапнасць:
-legacy-text-69 = damage:
-legacy-text-70 = rate of overcharge:
-legacy-text-71 = bullet faka:
-legacy-text-72 = radiation faka:
-legacy-text-73 = anomaly faka:
+legacy-text-69 = шкода:
+legacy-text-70 = хуткастрэльнасць:
+legacy-text-71 = абарона ад куль:
+legacy-text-72 = абарона ад радыяцыі:
+legacy-text-73 = абарона ад анамалій:
 legacy-text-74 = здароўе:
 legacy-text-75 = сіла:
 legacy-text-76 = %
@@ -330,8 +330,8 @@ dialogue-line-305 = -Арол гэта гняздо! Прыём!
 dialogue-line-306 = -Загад выкананы! Прыём!
 dialogue-line-307 = -Арол сем, мы перадаём вам каардынаты "кропкі выхаду". Ваша місія выканана. Вы пакідаеце зону. Прыём.
 dialogue-line-308 = -Загад зразумеў. Адбой.
-legacy-text-309 = weight
-legacy-text-310 = price
+legacy-text-309 = вага
+legacy-text-310 = кошт
 legacy-text-311 = 
     Аптэчка палявая.
     Дазваляе залечваць нязначныя раненні.

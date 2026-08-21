@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use stalker_content::{
     legacy_slot, n70_localization_registry, pseudo_localize, AuthoredLanguages, CatalogState,
-    CodePages, FontDonors, LocaleCatalog,
+    CodePages, FontDonors, LocaleCatalog, TextKey,
 };
 
 fn authored() -> AuthoredLanguages {
@@ -86,6 +86,46 @@ fn the_tree_names_one_default_and_one_baseline() {
     // The default is a presentation decision and may be any language the tree
     // holds; what it may not be is a language the tree does not hold.
     assert!(set.get(&default.tag).is_some());
+}
+
+#[test]
+fn the_selector_uses_the_requested_language_order() {
+    assert_eq!(
+        authored().set().tags(),
+        ["en", "ru", "uk", "be", "pl", "cz"],
+    );
+}
+
+#[test]
+fn translated_locales_do_not_retain_the_baselines_visible_english_placeholders() {
+    let arguments = BTreeMap::new();
+    for tag in ["ru", "uk", "be", "pl"] {
+        let catalog = authored()
+            .catalog(tag)
+            .unwrap_or_else(|error| panic!("{tag}: {error}"))
+            .unwrap_or_else(|| panic!("{tag} has no catalog"));
+        for slot in [31, 69, 70, 71, 72, 73, 309, 310] {
+            let key = TextKey::new(format!("legacy-text-{slot}"))
+                .expect("a generated legacy key is stable");
+            let value = catalog
+                .format(&key, &arguments)
+                .unwrap_or_else(|error| panic!("{tag} slot {slot}: {error}"));
+            assert!(
+                !matches!(
+                    value.as_str(),
+                    "here we are"
+                        | "damage:"
+                        | "rate of overcharge:"
+                        | "bullet faka:"
+                        | "radiation faka:"
+                        | "anomaly faka:"
+                        | "weight"
+                        | "price"
+                ),
+                "{tag} slot {slot} still exposes the baseline's English placeholder {value:?}",
+            );
+        }
+    }
 }
 
 #[test]
@@ -237,12 +277,12 @@ fn the_recovered_pages_draw_the_recovered_languages_and_not_the_translations() {
 
 /// The baseline's catalog, re-encoded into the shipped glyph runs.
 ///
-/// The baseline names a catalog that is the decoded reading of its build's own
-/// text table, so encoding it back through that build's reading table has to
-/// reproduce the archive's bytes slot for slot. This is the gate on the
-/// non-Latin half of the table: decoding reports the Latin primary of a shared
-/// cell, so nothing else notices if two homoglyph readings swap places, while
-/// this fails the moment a pair addresses the wrong cell.
+/// The baseline names a catalog that is the reviewed reading of its build's
+/// text table. Encoding it back through that build's reading table has to
+/// reproduce the pack the exporter ships after applying the manifest's
+/// explicit corrections. This remains the gate on the non-Latin half of the
+/// table: decoding reports the Latin primary of a shared cell, so nothing else
+/// notices if two homoglyph readings swap places.
 #[test]
 fn the_baselines_catalog_re_encodes_to_the_shipped_glyphs() {
     let authored = authored();
@@ -254,7 +294,9 @@ fn the_baselines_catalog_re_encodes_to_the_shipped_glyphs() {
     let Some(bytes) = data_pack(archive) else {
         return; // original archives are intentionally not distributed
     };
-    let pack = stalker_formats::data_pack::parse(&bytes).expect("the data pack parses");
+    let recovered = stalker_formats::data_pack::parse(&bytes).expect("the data pack parses");
+    let pack = stalker_content::apply_text_overrides(baseline, &recovered)
+        .expect("the reviewed corrections apply");
     let catalog = authored
         .catalog(&baseline.tag)
         .expect("the catalog parses")
@@ -345,7 +387,7 @@ fn a_language_added_to_the_tree_is_offered() {
     std::fs::write(
         root.join("zz").join("language.toml"),
         format!(
-            "code = \"zz\"\norder = 99\n\n[settings]\nsound = {:?}\nvibration = {:?}\naim_assist = {:?}\nfullscreen = {:?}\nlanguage = {:?}\n\n[help]\naim = {:?}\nfire = {:?}\nmenu = {:?}\naction = {:?}\nreload = {:?}\nfirst_aid = {:?}\nreturn_through_door = {:?}\npause = {:?}\n\n[saves]\nsave_game = {:?}\nload_game = {:?}\nupload_save = {:?}\ndownload_save = {:?}\ndiscard_progress_warning = {:?}\noverwrite_save_warning = {:?}\n\n[inventory]\nuse_item = {:?}\n\n[dialogue]\nwhistler_key_hint = {:?}\n\n[text]\nsource = \"recovered\"\narchive = \
+            "code = \"zz\"\norder = 99\n\n[settings]\nsound = {:?}\nvibration = {:?}\naim_assist = {:?}\nfullscreen = {:?}\nlanguage = {:?}\n\n[help]\naim = {:?}\nfire = {:?}\nmenu = {:?}\naction = {:?}\nreload = {:?}\nfirst_aid = {:?}\nreturn_through_door = {:?}\npause = {:?}\n\n[saves]\nsave_game = {:?}\nload_game = {:?}\nupload_save = {:?}\ndownload_save = {:?}\ndiscard_progress_warning = {:?}\noverwrite_save_warning = {:?}\n\n[inventory]\nequipment = {:?}\ninfo = {:?}\nsearch = {:?}\ntrade = {:?}\ncharacter = {:?}\nparameters = {:?}\nweight = {:?}\nprice = {:?}\nuse_item = {:?}\n\n[dialogue]\nwhistler_key_hint = {:?}\n\n[text]\nsource = \"recovered\"\narchive = \
              \"{}\"\n\n[font]\narchive = \"{}\"\npage = \"{}\"\n",
             donor.settings.sound,
             donor.settings.vibration,
@@ -366,6 +408,14 @@ fn a_language_added_to_the_tree_is_offered() {
             donor.saves.download_save,
             donor.saves.discard_progress_warning,
             donor.saves.overwrite_save_warning,
+            donor.inventory.equipment,
+            donor.inventory.info,
+            donor.inventory.search,
+            donor.inventory.trade,
+            donor.inventory.character,
+            donor.inventory.parameters,
+            donor.inventory.weight,
+            donor.inventory.price,
             donor.inventory.use_item,
             donor.dialogue.whistler_key_hint,
             donor.text_archive().expect("a recovered build"),

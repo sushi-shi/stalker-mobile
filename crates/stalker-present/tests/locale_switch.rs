@@ -97,8 +97,12 @@ fn language_pack(language: &Language, donors: &FontDonors) -> (Vec<u8>, Language
         let archive = language
             .text_archive()
             .expect("recovered words name the build they came from");
+        let raw = member(archive, "d").expect("the donors read, so the archive is here");
+        let parsed = stalker_formats::data_pack::parse(&raw).expect("the recovered pack parses");
+        let corrected = stalker_content::apply_text_overrides(language, &parsed)
+            .unwrap_or_else(|error| panic!("{}: {error}", language.tag));
         (
-            member(archive, "d").expect("the donors read, so the archive is here"),
+            stalker_formats::data_pack::write(&corrected),
             language.clone(),
         )
     }
@@ -1016,6 +1020,33 @@ fn runtime_authored_labels_fit_their_recovered_slots() {
             language.tag,
             language.inventory.use_item
         );
+
+        // Caption sprites are replaced by these runs. Every locale uses face
+        // 0 at the same height; only natural word width varies, within the
+        // recovered caption bands.
+        assert_eq!(
+            pack.font(0).height(),
+            9,
+            "{} changed the inventory caption height",
+            language.tag
+        );
+        for (label, max_width) in [
+            (language.inventory.equipment.as_str(), 55),
+            (language.inventory.info.as_str(), 52),
+            (language.inventory.search.as_str(), 62),
+            (language.inventory.trade.as_str(), 62),
+            (language.inventory.character.as_str(), 55),
+            (language.inventory.parameters.as_str(), 38),
+            (language.inventory.weight.as_str(), 42),
+            (language.inventory.price.as_str(), 42),
+        ] {
+            let width = tight_width(0, label);
+            assert!(
+                width <= max_width,
+                "{} inventory caption {label:?} is {width}px wide, past its {max_width}px band",
+                language.tag
+            );
+        }
     }
 }
 

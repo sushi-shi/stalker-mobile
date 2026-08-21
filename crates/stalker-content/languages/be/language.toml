@@ -31,10 +31,18 @@ discard_progress_warning = "Незахаваны прагрэс будзе ст�
 overwrite_save_warning = "Папярэдняе захаванне будзе перазапісана. Працягнуць?"
 
 [inventory]
-use_item = "выкарыстаць"
+equipment = "інвентар"
+info = "інфа"
+search = "ператрус"
+trade = "гандаль"
+character = "персанаж"
+parameters = "парам."
+weight = "вага"
+price = "кошт"
+use_item = "вык."
 
 [dialogue]
-whistler_key_hint = "Глыбей у Зоне мая схованка. Вось ключ ад яе."
+whistler_key_hint = "У мяне там, далей у Зоне, ёсць схованка. Вось ключ."
 
 [text]
 source = "translated"

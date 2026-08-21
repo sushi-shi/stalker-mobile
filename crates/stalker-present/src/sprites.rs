@@ -409,11 +409,12 @@ pub mod composite_id {
     /// carries the trade screen's description bounds and readout anchors.
     pub const INVENTORY_PANEL: i32 = 48;
     pub const DIALOG_FRAME: i32 = 49;
-    /// The weight readout both exchange screens stamp over their panel.
+    /// The recovered `ИНФО` caption both exchange screens stamp over their
+    /// panel. Localized play replaces it with active-language bitmap text.
     pub const TRANSFER_WEIGHT_READOUT: i32 = 81;
-    /// The transfer screen's action row.
+    /// The recovered `ОБЫСК` caption. Localized play replaces it.
     pub const TRANSFER_ACTION_ROW: i32 = 90;
-    /// The trade screen's price readout.
+    /// The recovered `ТОРГОВЛЯ` caption. Localized play replaces it.
     pub const TRADE_PRICE_READOUT: i32 = 95;
 }
 
