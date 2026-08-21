@@ -1442,6 +1442,12 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
     return mismatched;
   });
   expect(inventoryMismatch, "the equipment screen composites byte-identically").toBe(0);
+  // The service-repaint above proves that the key cannot overtake the
+  // screen's first paint. Let the ordinary game frame paint the selection
+  // change itself before inspecting its colour and bottom edge.
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => resolve());
+  }));
   const selectionBottomPixels = await page.evaluate(async () => {
     const viewer = (window as unknown as Record<string, any>).__stalkerPlayViewer;
     const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(176, 208);
@@ -1463,8 +1469,12 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   // unequip, so nothing at all would change.
   await pressKey(page, "Enter");
   await expect
-    .poll(async () =>
-      (await playGameplay(page)).gameplay.player.equipped_item_ids_by_slot.includes(110))
+    .poll(async () => {
+      const snapshot = await playGameplay(page);
+      const jacket = snapshot.inventory.find((item: { item_type: number }) => item.item_type === 110);
+      return jacket !== undefined
+        && snapshot.gameplay.player.equipped_item_instance_ids_by_slot.includes(jacket.id);
+    })
     .toBe(true);
   savePng(
     testInfo.outputPath("play-inventory-equipped.png"),
@@ -1690,7 +1700,7 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   await expect.poll(() => chromeScreen(page)).toBe("playing");
   await expect(page.locator("[data-play-status]")).toBeHidden();
   const terminalCampaign = await playGameplay(page);
-  expect(terminalCampaign.inventory).not.toContain(116);
+  expect(terminalCampaign.inventory.map((item: { item_type: number }) => item.item_type)).not.toContain(116);
   expect(terminalCampaign.flags).not.toContain("map-available");
   const autumnCamp = await captureViewer(page, "__stalkerPlayViewer", 176, 208);
   savePng(testInfo.outputPath("play-autumn-camp.png"), autumnCamp.png);
