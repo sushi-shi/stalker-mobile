@@ -1449,8 +1449,8 @@ impl EquipmentChrome {
                     surface.draw_rect(
                         slot_left,
                         slot_top,
-                        carousel.equipment_slot_x[slot * 2 + 1] - slot_left,
-                        carousel.equipment_slot_y[slot * 2 + 1] - slot_top,
+                        outline_extent(carousel.equipment_slot_x[slot * 2 + 1] - slot_left),
+                        outline_extent(carousel.equipment_slot_y[slot * 2 + 1] - slot_top),
                     );
                 }
             }

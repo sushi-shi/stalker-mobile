@@ -1040,6 +1040,26 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
         amber > amber_before,
         "the equipped item draws more of the recovered amber ({amber_before} -> {amber})"
     );
+    let equipment_panel = stalker_present::sprites::composite_id::EQUIPMENT_SLOT_PANEL;
+    let armor_left = stalker_present::sprites::composite_part_x(&pack, equipment_panel, 4) as u32;
+    let armor_top = stalker_present::sprites::composite_part_y(&pack, equipment_panel, 4) as u32;
+    let armor_right = stalker_present::sprites::composite_part_x(&pack, equipment_panel, 5) as u32;
+    let armor_bottom = stalker_present::sprites::composite_part_y(&pack, equipment_panel, 5) as u32;
+    assert_eq!(pixel(&equipped_frame, armor_left, armor_top), 0x00ee_9d31);
+    assert_eq!(
+        pixel(&equipped_frame, armor_right - 1, armor_bottom - 1),
+        0x00ee_9d31
+    );
+    assert_ne!(
+        pixel(&equipped_frame, armor_right, armor_top),
+        0x00ee_9d31,
+        "the inclusive drawRect endpoint must stop before the next grid line"
+    );
+    assert_ne!(
+        pixel(&equipped_frame, armor_left, armor_bottom),
+        0x00ee_9d31,
+        "the equipped outline must stay inside the authored slot height"
+    );
 
     // Consuming an item changes the weight the screen draws.
     let weight_before = stalker_present::inventory::carried_weight_tenths(
