@@ -1038,6 +1038,41 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
     );
     save_png("native-play-inventory-consumed.png", &harness.capture());
 
+    // A short strip starts on the panel grid even with a bad right-edge
+    // extent. Fill and reopen it so reaching the tail exercises scrolling:
+    // the selected item's left edge must retain the same eight-pixel phase
+    // as the authored tiles instead of inheriting the terminal grid line's
+    // one-pixel remainder.
+    for _ in 0..12 {
+        harness
+            .play
+            .session
+            .give_item(stalker_engine::items::item_id::FIELD_FIRST_AID_KIT)
+            .expect("scrolling inventory item");
+    }
+    harness.step(Vec::new());
+    harness.chrome_input(ChromeInput::SoftRight);
+    assert_eq!(harness.play.screen_name(), "list");
+    harness.chrome_input(ChromeInput::Fire);
+    assert_eq!(harness.play.screen_name(), "inventory");
+    for _ in 0..13 {
+        harness.chrome_input(ChromeInput::Right);
+    }
+    let scrolled_inventory = harness.capture();
+    save_png("native-play-inventory-scrolled.png", &scrolled_inventory);
+    let pack = stalker_present::pack::ChromePack::from_content(&content).unwrap();
+    let panel = stalker_present::sprites::composite_id::INVENTORY_PANEL;
+    let strip_left = stalker_present::sprites::composite_part_x(&pack, panel, 14);
+    let strip_top = stalker_present::sprites::composite_part_y(&pack, panel, 14) + 2;
+    let selector_left = (strip_left.max(0) as u32..WIDTH)
+        .find(|&x| pixel(&scrolled_inventory, x, strip_top.max(0) as u32) == 0x0010_e0c8)
+        .expect("the cyan tail selector is visible");
+    assert_eq!(
+        (selector_left as i32 - strip_left).rem_euclid(8),
+        0,
+        "scrolling retained the inventory panel's eight-pixel grid phase"
+    );
+
     // Right soft restores the exact pause-menu window that opened Inventory,
     // including its Inventory cursor. Character is the next row.
     harness.chrome_input(ChromeInput::SoftRight);

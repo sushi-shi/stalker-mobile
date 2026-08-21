@@ -38,6 +38,10 @@ Last updated: 2026-08-21
   Odd vertical remainders choose the upper center pixel, and selection outlines
   follow the occupied grid tiles rather than item dimensions, so tall clothing
   such as the leather jacket cannot push selection past the strip boundary.
+  The plain inventory no longer owns a copied item-render loop, and scrolling
+  now excludes the panel's terminal right-edge grid line from its usable
+  width. Long carried lists therefore retain the same eight-pixel phase as
+  trade and equipped slots instead of shifting one pixel at the tail.
 
 - Audited numeric styling across every item-description row in the Russian,
   Ukrainian, Belarusian, and Polish packs (2026-08-20). Digits inside the
@@ -318,7 +322,9 @@ Last updated: 2026-08-21
   selector extents are one less than their tile extents; the player's authored
   two-pixel top inset is also deducted from its viewport height. Its yellow
   sell selector now closes on the final visible row exactly like the merchant
-  selector instead of losing its bottom edge below the panel.
+  selector instead of losing its bottom edge below the panel. A long-list
+  native/browser canary also walks plain inventory to its tail and verifies
+  that the scroll offset remains aligned to the authored grid.
 
 - Matched Mascot character weapons to the equivalent M3G composition
   (2026-08-19). Ordinary enemy variant 0 now carries the AK74 companion because

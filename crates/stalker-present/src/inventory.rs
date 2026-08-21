@@ -46,6 +46,8 @@
 //! - Carousel items occupy whole cells in the panel's eight-pixel grid. The
 //!   recovered code packed sprites by their raw widths, which made every
 //!   non-multiple width push the following item off the artwork's cell lines.
+//!   The right anchor includes one terminal grid line, so scrolling uses only
+//!   the complete eight-pixel cells before it and cannot change grid phase.
 //!   The player's recovered two-pixel top inset is deducted from its viewport
 //!   height so the inclusive MIDP selection outline remains inside that row.
 //! - Item-information rows retain localized legacy wording but use Help's
@@ -726,8 +728,26 @@ pub enum CarouselDirection {
     Right,
 }
 
+/// The only recovered drawing distinction between carousel contexts. Item
+/// placement and scrolling remain one path; the equipment screen alone lets
+/// tall sprites extend outside the nominal row vertically.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CarouselClip {
+    Viewport,
+    EquipmentStrip,
+}
+
 fn viewport_extent(start: i32, end: i32) -> i32 {
     (end - start).max(0)
+}
+
+/// The panel anchors include the terminal grid line at the right edge. Item
+/// layout must stop before that line: using the complete anchor distance as
+/// the scroll viewport leaves a one-pixel remainder and shifts every item off
+/// the eight-pixel grid as soon as the carousel scrolls toward its tail.
+fn grid_viewport_width(start: i32, end: i32) -> i32 {
+    let extent = viewport_extent(start, end);
+    extent - extent.rem_euclid(INVENTORY_GRID_CELL_WIDTH)
 }
 
 /// `Graphics.drawRect` includes both endpoints, so an outline covering an
@@ -770,7 +790,10 @@ impl ItemCarouselChrome {
         Self {
             bounds_x: x,
             bounds_y: padded_y,
-            visible_width: composite_part_x(pack, composite_id::INVENTORY_PANEL, bottom_part) - x,
+            visible_width: grid_viewport_width(
+                x,
+                composite_part_x(pack, composite_id::INVENTORY_PANEL, bottom_part),
+            ),
             visible_height: viewport_extent(
                 padded_y,
                 composite_part_y(pack, composite_id::INVENTORY_PANEL, bottom_part),
@@ -923,8 +946,18 @@ impl ItemCarouselChrome {
     /// clip to the strip, then draw the visible run. The counterparty arms
     /// check the array length first (the player arm famously does not), and
     /// every arm draws its first item unconditionally.
-    fn render_run(&self, surface: &mut Surface, pack: &ChromePack, items: &[i16], count: i32) {
-        self.set_viewport_clip(surface);
+    fn render_run(
+        &self,
+        surface: &mut Surface,
+        pack: &ChromePack,
+        items: &[i16],
+        count: i32,
+        clip: CarouselClip,
+    ) {
+        match clip {
+            CarouselClip::Viewport => self.set_viewport_clip(surface),
+            CarouselClip::EquipmentStrip => self.set_equipment_strip_clip(surface),
+        }
         if items.is_empty() {
             return;
         }
@@ -1025,7 +1058,10 @@ impl EquipmentChrome {
             carousel: ItemCarouselChrome {
                 bounds_x: strip_x,
                 bounds_y: strip_y + 2,
-                visible_width: composite_part_x(pack, composite_id::INVENTORY_PANEL, 15) - strip_x,
+                visible_width: grid_viewport_width(
+                    strip_x,
+                    composite_part_x(pack, composite_id::INVENTORY_PANEL, 15),
+                ),
                 visible_height: viewport_extent(
                     strip_y + 2,
                     composite_part_y(pack, composite_id::INVENTORY_PANEL, 15),
@@ -1324,37 +1360,16 @@ impl EquipmentChrome {
                 );
             }
         }
-        carousel.set_equipment_strip_clip(surface);
-        // The strip's do-loop draws slot 0 unconditionally in the original;
-        // an empty inventory cannot occur (slot 0 holds the unremovable
-        // pistol) and is skipped here instead of throwing.
-        let items = carried;
-        if items.is_empty() {
-            return;
-        }
-        let mut item_index = 0usize;
-        let mut horizontal_offset = 0i32;
-        loop {
-            let raw = items[item_index];
-            let cell_x = (carousel.bounds_x + horizontal_offset) + carousel.scroll_offset_x;
-            draw_item_in_bounds(
-                surface,
-                pack,
-                raw,
-                cell_x,
-                carousel.bounds_y,
-                item_span_width(pack, raw),
-                carousel.visible_height,
-            );
-            horizontal_offset += item_span_width(pack, raw);
-            item_index += 1;
-            if !(item_index < self.item_count.max(0) as usize
-                && horizontal_offset + carousel.scroll_offset_x < carousel.visible_width)
-                || item_index >= items.len()
-            {
-                return;
-            }
-        }
+        // The item run uses exactly the same placement loop as both exchange
+        // strips. Equipment differs only in its recovered vertical-overflow
+        // clip, selected explicitly here instead of duplicating layout math.
+        carousel.render_run(
+            surface,
+            pack,
+            carried,
+            self.item_count,
+            CarouselClip::EquipmentStrip,
+        );
     }
 
     /// `drawSelectionOutline(Graphics)` (equipment context) +
@@ -1722,8 +1737,13 @@ impl ExchangeChrome {
         }
 
         // Both strips draw; only the focused one is outlined.
-        self.player
-            .render_run(surface, pack, &player_items, shop.player_count);
+        self.player.render_run(
+            surface,
+            pack,
+            &player_items,
+            shop.player_count,
+            CarouselClip::Viewport,
+        );
         if shop.player_panel_active {
             let item = player_items
                 .get(shop.player_selected.max(0) as usize)
@@ -1742,6 +1762,7 @@ impl ExchangeChrome {
             pack,
             &shop.counterparty_items,
             shop.counterparty_count,
+            CarouselClip::Viewport,
         );
         if !shop.player_panel_active {
             let item = shop
@@ -2139,6 +2160,28 @@ mod tests {
     }
 
     #[test]
+    fn scrolled_carousels_retain_the_panel_grid_phase() {
+        let mut carousel = ItemCarouselChrome {
+            // The recovered panel anchors are 145 pixels apart because the
+            // latter includes the terminal grid line. Layout owns the 144
+            // complete pixels before it.
+            visible_width: grid_viewport_width(17, 162),
+            content_width: 176,
+            ..ItemCarouselChrome::default()
+        };
+
+        carousel.relatch_metrics(160, 16);
+        assert_eq!(carousel.visible_width, 144);
+        assert_eq!(carousel.scroll_offset_x, -32);
+        assert_eq!(
+            carousel
+                .scroll_offset_x
+                .rem_euclid(INVENTORY_GRID_CELL_WIDTH),
+            0
+        );
+    }
+
+    #[test]
     fn inventory_items_occupy_complete_grid_cells() {
         assert_eq!(grid_span_width(1), 8);
         assert_eq!(grid_span_width(8), 8);
@@ -2151,6 +2194,8 @@ mod tests {
     fn tile_outlines_stay_inside_the_padded_player_strip() {
         assert_eq!(viewport_extent(100, 140), 40);
         assert_eq!(viewport_extent(102, 140), 38);
+        assert_eq!(grid_viewport_width(17, 162), 144);
+        assert_eq!(grid_viewport_width(17, 161), 144);
         assert_eq!(outline_extent(8), 7);
         assert_eq!(outline_extent(1), 0);
 

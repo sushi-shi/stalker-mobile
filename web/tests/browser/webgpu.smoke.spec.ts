@@ -1387,7 +1387,12 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   // the equipment screen. Then equip with the recovered fire toggle and check
   // the engine.
   await page.evaluate(() => {
-    (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.give_item(110);
+    const game = (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame;
+    game.give_item(110);
+    // Keep enough items behind the jacket to force the plain equipment strip
+    // to scroll. The trade canary's short player list never reaches this
+    // right-edge case.
+    for (let item = 0; item < 12; item += 1) game.give_item(101);
   });
   await pressKey(page, "Escape");
   await expect.poll(() => chromeScreen(page)).toBe("list");
@@ -1465,6 +1470,26 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
     testInfo.outputPath("play-inventory-equipped.png"),
     (await captureViewer(page, "__stalkerPlayViewer", 176, 208)).png,
   );
+
+  // The jacket remains selected after equipping. Walk to the final carried
+  // item and inspect the live browser composite: the cyan selector must keep
+  // the panel's x=17 + 8n grid phase after the viewport scrolls.
+  for (let item = 0; item < 12; item += 1) await pressKey(page, "ArrowRight");
+  const scrolledInventory = await captureViewer(page, "__stalkerPlayViewer", 176, 208);
+  savePng(testInfo.outputPath("play-inventory-scrolled.png"), scrolledInventory.png);
+  const scrolledSelectorLeft = await page.evaluate(async () => {
+    const viewer = (window as unknown as Record<string, any>).__stalkerPlayViewer;
+    const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(176, 208);
+    for (let x = 17; x < 162; x += 1) {
+      // INVENTORY_PANEL part 14 plus its recovered two-pixel inset.
+      const offset = (166 * 176 + x) * 4;
+      const color = (rgba[offset] << 16) | (rgba[offset + 1] << 8) | rgba[offset + 2];
+      if (color === 0x10e0c8) return x;
+    }
+    return -1;
+  });
+  expect(scrolledSelectorLeft, "the scrolled selector stays visible").toBeGreaterThanOrEqual(17);
+  expect((scrolledSelectorLeft - 17) % 8, "the scrolled selector stays on the tile grid").toBe(0);
 
   // Back out through the recovered right soft key. The generic window stack
   // restores the Inventory row rather than resetting the list, so walk back
