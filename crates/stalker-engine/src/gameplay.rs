@@ -1571,28 +1571,32 @@ impl GameplayState {
     }
 
     /// Keeps the concrete occurrences represented by the equipment slots at
-    /// the front of the one canonical carried list. The partition is stable,
-    /// preserving the pistol at slot zero and retaining order within both
-    /// groups.
+    /// the front of the one canonical carried list, in loadout order: rifle,
+    /// pistol, armor, then artifacts. Unequipped occurrences retain their
+    /// relative order.
     fn keep_equipped_items_first(&self, inventory: &mut Vec<InventoryItem>) {
         if !self.slot_accurate_item_selection {
             return;
         }
-        let equipped_slots = self.equipped_inventory_slots(inventory);
+        let equipped_ids: Vec<_> = self
+            .player
+            .equipped_item_instance_ids_by_slot
+            .iter()
+            .flatten()
+            .copied()
+            .collect();
         let mut reordered = Vec::with_capacity(inventory.len());
+        reordered.extend(equipped_ids.iter().filter_map(|equipped_id| {
+            inventory
+                .iter()
+                .find(|item| item.id == *equipped_id)
+                .copied()
+        }));
         reordered.extend(
             inventory
                 .iter()
-                .enumerate()
-                .filter(|(slot, _)| equipped_slots.contains(slot))
-                .map(|(_, &item)| item),
-        );
-        reordered.extend(
-            inventory
-                .iter()
-                .enumerate()
-                .filter(|(slot, _)| !equipped_slots.contains(slot))
-                .map(|(_, &item)| item),
+                .filter(|item| !equipped_ids.contains(&item.id))
+                .copied(),
         );
         *inventory = reordered;
     }
@@ -1605,14 +1609,22 @@ impl GameplayState {
 
         self.keep_equipped_items_first(inventory);
         let equipped_count = self.equipped_inventory_slots(inventory).len();
-        inventory[equipped_count..].sort_by_key(|item| match item_class(item.item_type) {
-            ItemClass::Pistol | ItemClass::Rifle => 0,
-            ItemClass::Armor => 1,
-            ItemClass::Artifact => 2,
-            ItemClass::FirstAid => 3,
-            ItemClass::AntiRadiation => 4,
-            ItemClass::Magazine => 5,
-            _ => 6,
+        inventory[equipped_count..].sort_by_key(|item| {
+            let category = match item_class(item.item_type) {
+                ItemClass::Pistol | ItemClass::Rifle => 0,
+                ItemClass::Armor => 1,
+                ItemClass::Artifact => 2,
+                ItemClass::FirstAid => 3,
+                ItemClass::AntiRadiation => 4,
+                ItemClass::Magazine => 5,
+                _ => 6,
+            };
+            let priority = match item.item_type {
+                item_id::MILITARY_FIRST_AID_KIT => 0,
+                item_id::FIELD_FIRST_AID_KIT => 1,
+                _ => 0,
+            };
+            (category, priority)
         });
     }
 
@@ -5792,6 +5804,7 @@ mod tests {
         let mut effects = FrameEffects::default();
         context.push_inventory_item(item_id::ENFIELD_L85S_MAGAZINE);
         context.push_inventory_item(item_id::FIELD_FIRST_AID_KIT);
+        context.push_inventory_item(item_id::MILITARY_FIRST_AID_KIT);
         context.push_inventory_item(item_id::HOLLOW);
         context.push_inventory_item(item_id::LEATHER_JACKET);
         context.push_inventory_item(item_id::AK_47);
@@ -5818,9 +5831,40 @@ mod tests {
                 item_id::AK_47,
                 item_id::LEATHER_JACKET,
                 item_id::HOLLOW,
+                item_id::MILITARY_FIRST_AID_KIT,
                 item_id::FIELD_FIRST_AID_KIT,
                 item_id::ANTI_RADIATION_COMPLEX,
                 item_id::ENFIELD_L85S_MAGAZINE,
+            ]
+        );
+    }
+
+    #[test]
+    fn equipped_occurrences_always_follow_loadout_order() {
+        let (mut state, mut context, _) = fresh();
+        let mut effects = FrameEffects::default();
+        for item in [item_id::BATTERY, item_id::LEATHER_JACKET, item_id::AK_47] {
+            let id = context.push_inventory_item(item);
+            let slot = context
+                .inventory
+                .iter()
+                .position(|candidate| candidate.id == id)
+                .expect("new occurrence");
+            state.activate_inventory_slot(&mut context, slot, &mut effects);
+        }
+
+        assert_eq!(
+            context
+                .inventory
+                .iter()
+                .take(4)
+                .map(|item| item.item_type)
+                .collect::<Vec<_>>(),
+            vec![
+                item_id::AK_47,
+                item_id::FORT_12_PISTOL,
+                item_id::LEATHER_JACKET,
+                item_id::BATTERY,
             ]
         );
     }
