@@ -32,7 +32,7 @@ use stalker_present::hud::HudState;
 use stalker_present::pack::ChromePack;
 use stalker_present::screens::{ChromeAction, ChromeInput, PlayChrome};
 use stalker_present::surface::Surface;
-use stalker_present::{world_render_bundle, GameFrame, Presentation};
+use stalker_present::{world_render_bundle_for_campaign, GameFrame, Presentation};
 use stalker_scene::compose::LevelModelAsset;
 
 use crate::{array_string, start_scene_viewer, Viewer};
@@ -1318,10 +1318,11 @@ impl ModernGame {
         let world = session
             .level_world()
             .ok_or_else(|| JsValue::from_str("no level is loaded"))?;
-        let mut bundle = world_render_bundle(
+        let mut bundle = world_render_bundle_for_campaign(
             world,
             session.content(),
             stalker_scene::LevelRuntimeProfile::M3g,
+            session.campaign(),
         )
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
         if self.audio.borrow().director.letov_easter_egg_active()

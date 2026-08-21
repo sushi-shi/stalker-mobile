@@ -219,9 +219,13 @@ pub fn assemble_live_level_with_letov(
     let world = session
         .level_world()
         .ok_or_else(|| DesktopError("the game session has no level world".into()))?;
-    let mut bundle =
-        stalker_present::world_render_bundle(world, session.content(), LevelRuntimeProfile::M3g)
-            .map_err(|error| DesktopError(error.to_string()))?;
+    let mut bundle = stalker_present::world_render_bundle_for_campaign(
+        world,
+        session.content(),
+        LevelRuntimeProfile::M3g,
+        session.campaign(),
+    )
+    .map_err(|error| DesktopError(error.to_string()))?;
     if letov_easter_egg {
         if let Some(gameplay) = session.gameplay() {
             stalker_present::stage_autumn_camp(

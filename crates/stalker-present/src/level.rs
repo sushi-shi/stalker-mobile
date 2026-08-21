@@ -14,8 +14,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use stalker_content::{ContentDatabase, LevelId};
 use stalker_engine::{
-    InspectionCamera, InspectionRuntime, InspectionRuntimeError, InspectionSection,
-    InspectionSession, LevelWorld,
+    secret_trader_unlocked, DialogueContext, InspectionCamera, InspectionRuntime,
+    InspectionRuntimeError, InspectionSection, InspectionSession, LevelWorld,
 };
 use stalker_scene::compose::{
     LevelCharacterComponent, LevelPartitions, LevelPlacementEnemy, LevelPlacementInstance,
@@ -763,6 +763,28 @@ pub fn world_render_bundle(
     content: &ContentDatabase,
     profile: LevelRuntimeProfile,
 ) -> Result<LevelRenderBundle, LevelBundleError> {
+    world_render_bundle_with_trader_state(world, content, profile, false)
+}
+
+/// Live-game variant of [`world_render_bundle`]. The static museum view keeps
+/// the authored novice trader, while a campaign that completed Parent's
+/// coffee quest substitutes the military body at the same moment the engine
+/// promotes that merchant to the secret stock tier.
+pub fn world_render_bundle_for_campaign(
+    world: &LevelWorld,
+    content: &ContentDatabase,
+    profile: LevelRuntimeProfile,
+    campaign: &DialogueContext,
+) -> Result<LevelRenderBundle, LevelBundleError> {
+    world_render_bundle_with_trader_state(world, content, profile, secret_trader_unlocked(campaign))
+}
+
+fn world_render_bundle_with_trader_state(
+    world: &LevelWorld,
+    content: &ContentDatabase,
+    profile: LevelRuntimeProfile,
+    secret_trader_active: bool,
+) -> Result<LevelRenderBundle, LevelBundleError> {
     let level = world.map();
     let graph = level
         .placement_graph(profile)
@@ -813,7 +835,8 @@ pub fn world_render_bundle(
                 .map(|instance| {
                     let model = (!instance.model.is_empty() && instance.model != "*")
                         .then_some(instance.model.clone());
-                    let is_secret_trader = contains_secret_trader
+                    let is_secret_trader = secret_trader_active
+                        && contains_secret_trader
                         && section_index == SECRET_TRADER_SECTION
                         && instance.kind == LevelInstanceKind::Interactive
                         && instance.kind_index == SECRET_TRADER_INTERACTIVE_INDEX;

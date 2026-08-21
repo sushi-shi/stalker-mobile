@@ -3214,7 +3214,7 @@ impl GameplayState {
                 if tier == MerchantTier::Basic
                     && self.current_location == SECRET_TRADER_LOCATION
                     && self.current_section == SECRET_TRADER_SECTION
-                    && post_coffee_armor_stock_unlocked(context)
+                    && secret_trader_unlocked(context)
                 {
                     tier = MerchantTier::Secret;
                 }
@@ -4995,7 +4995,7 @@ fn section_facing_yaw(camera: [f32; 3], anchor: [f32; 3]) -> f32 {
 /// Accepted gameplay aid: Parent's recovered dialogue phase is already the
 /// save-backed owner of the coffee-maker battery quest. Derive the late armor
 /// stock from that owner instead of adding a second flag to the dialogue graph.
-fn post_coffee_armor_stock_unlocked(context: &DialogueContext) -> bool {
+pub fn secret_trader_unlocked(context: &DialogueContext) -> bool {
     context
         .dialogue_phases
         .iter()
@@ -5798,7 +5798,7 @@ mod tests {
         assert!(context.closed_locations.contains(&name));
         assert!(!context.repeatable_locations.contains(&name));
         assert!(
-            !post_coffee_armor_stock_unlocked(&context),
+            !secret_trader_unlocked(&context),
             "travel does not substitute for completing Parent's coffee quest"
         );
     }
@@ -6581,7 +6581,7 @@ mod tests {
         dialogue.choose(0, &mut context).unwrap();
         dialogue.choose(1, &mut context).unwrap();
         assert!(dialogue.is_finished());
-        assert!(post_coffee_armor_stock_unlocked(&context));
+        assert!(secret_trader_unlocked(&context));
 
         let mut battery_context = DialogueContext::default();
         battery_context.push_inventory_item(item_id::BATTERY);
@@ -6589,7 +6589,7 @@ mod tests {
             .expect("the battery hand-in opens");
         battery_dialogue.choose(0, &mut battery_context).unwrap();
         assert!(battery_dialogue.is_finished());
-        assert!(post_coffee_armor_stock_unlocked(&battery_context));
+        assert!(secret_trader_unlocked(&battery_context));
 
         state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
         assert_eq!(

@@ -1,6 +1,6 @@
-use stalker_content::{ContentDatabase, LevelId};
-use stalker_engine::InspectionSession;
-use stalker_present::{level_render_bundle, Presentation};
+use stalker_content::{ContentDatabase, DialogueId, LevelId};
+use stalker_engine::{DialogueContext, InspectionSession};
+use stalker_present::{level_render_bundle, world_render_bundle_for_campaign, Presentation};
 use stalker_scene::LevelRuntimeProfile;
 use std::{fs, path::PathBuf, sync::Arc};
 
@@ -76,7 +76,7 @@ fn m3g_levels_ship_one_resident_blood_marker_per_section() {
 }
 
 #[test]
-fn l1s0_secret_trader_uses_the_military_character_skin() {
+fn l1s0_trader_changes_to_the_military_skin_only_after_coffee() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar");
     if !path.exists() {
         return;
@@ -84,17 +84,34 @@ fn l1s0_secret_trader_uses_the_military_character_skin() {
     let content = Arc::new(ContentDatabase::import_jar(&fs::read(path).unwrap()).unwrap());
     let level = LevelId::new("levels/l1").unwrap();
     let session = InspectionSession::open_level(content, &level).unwrap();
-    let bundle = level_render_bundle(&session, LevelRuntimeProfile::M3g).unwrap();
-    let trader = bundle.manifest.sections[0]
-        .instances
-        .iter()
-        .find(|instance| instance.interactive_index == Some(3))
-        .expect("l1s0 trader placement");
-    assert!(trader.character_components.iter().any(|component| {
-        component.model.name.ends_with("pers_soldier.mbac")
-            || component
-                .texture_override
-                .as_ref()
-                .is_some_and(|texture| texture.name == "psoldier.png")
-    }));
+    let is_military = |bundle: &stalker_present::LevelRenderBundle| {
+        let trader = bundle.manifest.sections[0]
+            .instances
+            .iter()
+            .find(|instance| instance.interactive_index == Some(3))
+            .expect("l1s0 trader placement");
+        trader.character_components.iter().any(|component| {
+            component.model.name.ends_with("pers_soldier.mbac")
+                || component
+                    .texture_override
+                    .as_ref()
+                    .is_some_and(|texture| texture.name == "psoldier.png")
+        })
+    };
+
+    let novice = level_render_bundle(&session, LevelRuntimeProfile::M3g).unwrap();
+    assert!(!is_military(&novice));
+
+    let mut campaign = DialogueContext::default();
+    campaign
+        .dialogue_phases
+        .insert(DialogueId::new("parent").unwrap(), 3);
+    let secret = world_render_bundle_for_campaign(
+        session.level_world(),
+        session.content(),
+        LevelRuntimeProfile::M3g,
+        &campaign,
+    )
+    .unwrap();
+    assert!(is_military(&secret));
 }

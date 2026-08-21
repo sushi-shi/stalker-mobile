@@ -22,9 +22,9 @@ pub use camera::{
 pub use level::{
     enemy_body_texture_name, enemy_mascot_models, enemy_weapon_slot, enemy_weapon_user_id,
     level_inspection_runtime, level_inspection_sections, level_render_bundle, stage_autumn_camp,
-    weapon_slot_name, world_render_bundle, EnemySkinTier, LevelBundleError, LevelRenderAsset,
-    LevelRenderBundle, AUTUMN_CAMP_LOCATION_ID, AUTUMN_CAMP_SCENE_ID, CHARACTER_BODY_USER_IDS,
-    ENEMY_ARCHETYPE_COUNT, FACTION_BODY_TEXTURES,
+    weapon_slot_name, world_render_bundle, world_render_bundle_for_campaign, EnemySkinTier,
+    LevelBundleError, LevelRenderAsset, LevelRenderBundle, AUTUMN_CAMP_LOCATION_ID,
+    AUTUMN_CAMP_SCENE_ID, CHARACTER_BODY_USER_IDS, ENEMY_ARCHETYPE_COUNT, FACTION_BODY_TEXTURES,
 };
 
 use serde::{Deserialize, Serialize};

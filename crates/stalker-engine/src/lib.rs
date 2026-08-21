@@ -25,11 +25,12 @@ pub use enemy_pose::{
 };
 pub use gameplay::{
     available_map_journal, carried_weight_tenths, has_alternative_map_location,
-    is_map_location_available, nearby_usable_connection_index, AimState, ConnectionState,
-    EncounterState, EndingState, GameplayCameraPose, GameplayPlayerPose, GameplayScenePose,
-    GameplayState, InteractiveState, MuzzleFlash, PlayMode, PlayerCombat, ShopScreen, ShopState,
-    TargetMarker, TransitionState, TravelState, DAMAGE_VIBRATION_MILLIS, DEATH_MODE_MILLIS,
-    ENDING_MODE_MILLIS, ENEMY_MOVEMENT_CYCLE_MILLIS, ENEMY_SPAWN_STANCE, MAX_SECTIONS,
+    is_map_location_available, nearby_usable_connection_index, secret_trader_unlocked, AimState,
+    ConnectionState, EncounterState, EndingState, GameplayCameraPose, GameplayPlayerPose,
+    GameplayScenePose, GameplayState, InteractiveState, MuzzleFlash, PlayMode, PlayerCombat,
+    ShopScreen, ShopState, TargetMarker, TransitionState, TravelState, DAMAGE_VIBRATION_MILLIS,
+    DEATH_MODE_MILLIS, ENDING_MODE_MILLIS, ENEMY_MOVEMENT_CYCLE_MILLIS, ENEMY_SPAWN_STANCE,
+    MAX_SECTIONS,
 };
 pub use level::LevelWorld;
 pub use random::JavaRandom;
@@ -647,7 +648,8 @@ impl GameSession {
         if shop.screen != ShopScreen::Trade {
             return false;
         }
-        shop.counterparty_items = items::ALL_ARTIFACTS.to_vec();
+        let letov_stock = items::merchant_stock(items::MerchantTier::Letov);
+        shop.counterparty_items = letov_stock.to_vec();
         shop.counterparty_count = shop.counterparty_items.len() as i32;
         shop.counterparty_selected = shop
             .counterparty_selected
@@ -658,7 +660,7 @@ impl GameSession {
         shop.player_count = 0;
         for event in events {
             if let GameEvent::MerchantOpened { stock } = event {
-                *stock = items::ALL_ARTIFACTS.to_vec();
+                *stock = letov_stock.to_vec();
             }
         }
         true

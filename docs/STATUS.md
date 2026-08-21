@@ -126,14 +126,14 @@ Last updated: 2026-08-21
   infinitely sellable.
 
 - Unified inventory item placement across carried-item carousels and equipped
-  slots (2026-08-20). Both paths now call one bounds-based centering primitive:
-  carousel items use their complete grid-cell span and row, while equipped
-  items use the paired slot/outline anchors already authored into the panel.
-  Equipped sprites no longer fall back to the old upper-left anchor placement.
-  Odd vertical remainders choose the upper center pixel. Every carried-item
+  slots (2026-08-20). Every carried-item context now calls one carousel widget:
+  icons share the authored player-row Y origin and use their complete
+  grid-cell span, while equipped items use the paired slot/outline anchors
+  authored into the panel. Equipped sprites remain centered in their slots;
+  carousel sprites no longer acquire item-height-dependent Y coordinates.
+  Every carried-item
   selector follows that same complete grid-cell footprint: a three-cell
-  weapon receives a three-by-two-cell outline, while a two-cell jacket
-  receives a two-by-two-cell outline.
+  weapon and quarter-turned jacket receive a three-by-two-cell outline.
   The plain inventory no longer owns a copied item-render loop or a copied
   panel-anchor constructor: inventory, trade, and transfer all create their
   strips through `ItemCarouselChrome::from_panel_parts`. Scrolling now excludes
@@ -158,10 +158,10 @@ Last updated: 2026-08-21
 
 - Aligned every inventory and exchange carousel to the panel artwork's
   eight-pixel grid (2026-08-20). Each sprite now reserves a whole-cell span,
-  is centered inside that span and the strip row on both axes (with odd spare
-  pixels assigned away from the old upper-left bias), and scrolls/outlines by
-  the same derived metric. Mixed-width items therefore cannot progressively
-  drift between grid lines. The equipment strip also retains its horizontal
+  is centered horizontally inside that span, shares one authored row origin,
+  and scrolls/outlines by the same derived metric. Mixed-width and mixed-height
+  items therefore cannot progressively drift between grid lines. The
+  equipment strip also retains its horizontal
   boundary while restoring the recovered full-height drawing behavior; item
   bottoms are no longer clipped and the tail still cannot leak past the right
   edge.
@@ -291,12 +291,13 @@ Last updated: 2026-08-21
   art but is rejected by the original inventory insertion path. SEVA is the real
   item 113 in every recovered item table and an authored pickup in l15 section
   3 in both 3D lineages. As the one accepted availability aid, completing
-  Parent's coffee-maker battery quest turns l1s0's military-skinned merchant
-  into the `Secret` tier, carrying only unlimited green military medkits, SEVA,
-  and SSP-99. The rule derives from Parent's existing
-  save-backed dialogue phase, without adding state or an action to the
-  recovered dialogue graph; every recovered merchant list otherwise stays
-  exact. A
+  Parent's coffee-maker battery quest changes l1s0's novice merchant into a
+  military-skinned `Secret` tier, carrying only unlimited green military
+  medkits, SEVA, and SSP-99. The distinct ending-only `Letov` tier remains the
+  free seven-artifact merchant. The secret rule derives from Parent's existing
+  save-backed dialogue phase and the Letov rule from the resident ending scene;
+  neither adds a campaign flag or dialogue action, and every recovered merchant
+  list otherwise stays exact. A
   non-radiation hostile hit reaches the live
   `applyDamage` path and reuses rifle-fire track 1; 12 M3G builds retain that
   cue and the eight documented silent-tier builds omit it. No town name,

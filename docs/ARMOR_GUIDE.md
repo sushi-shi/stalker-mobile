@@ -14,7 +14,7 @@ keeping an older suit in the inventory does not stack its protection.
 | Chain armor jacket | 400 | Buy it from the same `l1s0` trader (or either later trader). Two authored copies can also be looted in `l9s7`. |
 | Mercenary overalls | 850 | Buy them from the standard trader in `l6s0` or the full trader in `l12s0`. Muzzle's bandit-job progression can also award a copy. |
 | Stalker overalls | 1,200 | Buy them from the full trader in `l12s0`. Earlier merchant tiers do not stock them. |
-| SEVA flak jacket | 3,000 | Pick up the authored suit in `l15s3`. This port also adds the agreed availability aid: after completing Parent's coffee-maker battery quest, the military-skinned `l1s0` trader becomes the secret trader and stocks SEVA permanently. |
+| SEVA flak jacket | 3,000 | Pick up the authored suit in `l15s3`. This port also adds the agreed availability aid: after completing Parent's coffee-maker battery quest, the novice `l1s0` trader changes into the military-skinned secret trader and stocks SEVA permanently. |
 | Ecologist SSP-99 | 4,000 | No recovered merchant, pickup, dialogue reward, or enemy drop awards it. The port's secret trader stocks it alongside SEVA after the coffee quest. |
 
 ## Reliable collection route

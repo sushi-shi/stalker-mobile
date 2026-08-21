@@ -512,13 +512,15 @@ pub fn item_price(raw: i16) -> i32 {
 }
 
 /// One semantic merchant tier. The first three come directly from recovered
-/// trigger codes; `Secret` is the accepted post-coffee l1s0 gameplay aid.
+/// trigger codes; `Secret` is the accepted post-coffee l1s0 gameplay aid and
+/// `Letov` is the ending-only free artifact merchant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MerchantTier {
     Basic,
     Standard,
     Full,
     Secret,
+    Letov,
 }
 
 impl MerchantTier {
@@ -551,6 +553,7 @@ pub const fn merchant_stock(tier: MerchantTier) -> &'static [i16] {
         MerchantTier::Standard => &STANDARD,
         MerchantTier::Full => &FULL,
         MerchantTier::Secret => &SECRET_TRADER,
+        MerchantTier::Letov => &ALL_ARTIFACTS,
     }
 }
 
@@ -730,6 +733,19 @@ mod tests {
                 item_id::ENFIELD_L85S_MAGAZINE,
             ]
         );
+    }
+
+    #[test]
+    fn secret_and_letov_traders_are_distinct_tiers() {
+        assert_eq!(
+            merchant_stock(MerchantTier::Secret),
+            [
+                item_id::MILITARY_FIRST_AID_KIT,
+                item_id::SEVA_FLAK_JACKET,
+                item_id::ECOLOGIST_SSP_99,
+            ]
+        );
+        assert_eq!(merchant_stock(MerchantTier::Letov), ALL_ARTIFACTS);
     }
 
     #[test]
