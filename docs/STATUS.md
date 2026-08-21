@@ -216,9 +216,10 @@ Last updated: 2026-08-21
   Items 105-106 remain unresolved: 105 has no sprite and 106 has device-like
   art but is rejected by the original inventory insertion path. SEVA is the real
   item 113 in every recovered item table and an authored pickup in l15 section
-  3 in both 3D lineages. As the one accepted availability aid, actually leaving
-  l15 records a save-backed campaign flag and adds unlimited SEVA stock only to
-  the l1s0 trader; every recovered merchant list otherwise stays exact. A
+  3 in both 3D lineages. As the one accepted availability aid, completing
+  Parent's coffee-maker battery quest records a save-backed campaign flag and
+  adds unlimited SEVA stock only to the l1s0 trader; every recovered merchant
+  list otherwise stays exact. A
   non-radiation hostile hit reaches the live
   `applyDamage` path and reuses rifle-fire track 1; 12 M3G builds retain that
   cue and the eight documented silent-tier builds omit it. No town name,

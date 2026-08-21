@@ -31,6 +31,7 @@ dialogue parent {
       do unlock_location location-9;
       do close_location find-battery;
       do set_phase parent 3;
+      do set_flag seva-trader-unlocked;
       end;
     }
     node t-quest {
@@ -46,6 +47,7 @@ dialogue parent {
       do unlock_location location-9;
       do set_flag map-available;
       do set_phase parent 3;
+      do set_flag seva-trader-unlocked;
       end;
     }
     node t-refuse {
@@ -67,6 +69,7 @@ dialogue parent {
       do set_flag map-available;
       do close_location find-battery;
       do set_phase parent 3;
+      do set_flag seva-trader-unlocked;
       end;
     }
     node x-leave { end; }
@@ -87,6 +90,7 @@ dialogue parent {
       do unlock_location location-9;
       do set_flag map-available;
       do set_phase parent 3;
+      do set_flag seva-trader-unlocked;
       end;
     }
     node x-pay {
@@ -94,6 +98,7 @@ dialogue parent {
       do unlock_location location-9;
       do set_flag map-available;
       do set_phase parent 3;
+      do set_flag seva-trader-unlocked;
       end;
     }
     node x-leave { end; }

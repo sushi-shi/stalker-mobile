@@ -33,12 +33,11 @@ use crate::{DialogueContext, GameEvent, HostCommand};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use stalker_scene::{Bounds, LevelMap, LevelMapSection};
 
-/// Accepted gameplay aid: after the player leaves the one authored SEVA
-/// pickup location, the first camp trader carries a replacement indefinitely.
-/// This is campaign state rather than level state so save/continue cannot lose
-/// the fallback once it has been earned.
+/// Accepted gameplay aid: after the player completes Parent's coffee-maker
+/// battery quest, the first camp trader carries SEVA indefinitely. This is
+/// campaign state rather than level state so save/continue cannot lose the
+/// fallback once it has been earned.
 pub(crate) const SEVA_TRADER_UNLOCKED_FLAG: &str = "seva-trader-unlocked";
-const SEVA_PICKUP_LOCATION: i32 = 15;
 const SEVA_FALLBACK_TRADER_LOCATION: i32 = 1;
 const SEVA_FALLBACK_TRADER_SECTION: usize = 0;
 /// Accepted gameplay repair: helping Whistler is saved, while the temporary
@@ -3857,11 +3856,6 @@ impl GameplayState {
             self.travel.start_location = self.current_location as i8;
             self.travel.active = true;
             self.map_travel_origin_section = self.current_section as i8;
-            if self.current_location == SEVA_PICKUP_LOCATION
-                && self.selected_location != self.current_location
-            {
-                context.flags.insert(SEVA_TRADER_UNLOCKED_FLAG.to_owned());
-            }
             self.current_location = self.selected_location;
             return;
         }
@@ -4052,9 +4046,6 @@ impl GameplayState {
     /// written on this path.
     pub(crate) fn travel_directly_to(&mut self, context: &mut DialogueContext, location: i32) {
         self.map_travel_origin_section = self.current_section as i8;
-        if self.current_location == SEVA_PICKUP_LOCATION && location != self.current_location {
-            context.flags.insert(SEVA_TRADER_UNLOCKED_FLAG.to_owned());
-        }
         self.current_location = location;
         let name = crate::locations::location_name(location);
         let repeatable = crate::locations::CAMP_LOCATIONS.contains(&location);
@@ -5769,8 +5760,8 @@ mod tests {
         assert!(context.closed_locations.contains(&name));
         assert!(!context.repeatable_locations.contains(&name));
         assert!(
-            context.flags.contains(SEVA_TRADER_UNLOCKED_FLAG),
-            "directly leaving l15 unlocks the same fallback"
+            !context.flags.contains(SEVA_TRADER_UNLOCKED_FLAG),
+            "travel does not substitute for completing Parent's coffee quest"
         );
     }
 
@@ -6456,7 +6447,7 @@ mod tests {
     }
 
     #[test]
-    fn leaving_l15_adds_seva_only_to_the_l1s0_trader() {
+    fn completing_the_coffee_quest_adds_seva_only_to_the_l1s0_trader() {
         let map = map_with_interactive(1);
         let mut context = DialogueContext::default();
         let mut random = JavaRandom::new(1);
@@ -6480,24 +6471,36 @@ mod tests {
                 .unwrap()
                 .counterparty_items
                 .contains(&item_id::SEVA_FLAK_JACKET),
-            "the fallback is not available before leaving its authored location"
+            "the fallback is not available before completing the coffee quest"
         );
 
         state.shop = None;
-        state.mode = PlayMode::WorldMap;
-        state.current_location = SEVA_PICKUP_LOCATION;
-        state.selected_location = SEVA_FALLBACK_TRADER_LOCATION;
-        context.flags.insert("map-available".to_owned());
-        state.handle_map_travel_input(
-            &mut context,
-            &FrameInput {
-                fire: true,
-                ..FrameInput::default()
-            },
-            1_000,
-            &mut effects,
+        context.money = 500;
+        let registry = stalker_content::n70_localization_registry();
+        let source = stalker_content::N70_DIALOGUE_SOURCES
+            .iter()
+            .find_map(|(name, source)| (*name == "parent").then_some(*source))
+            .expect("the recovered Parent dialogue is installed");
+        let graph = std::sync::Arc::new(
+            stalker_content::compile_dialogue(source, Some(&registry))
+                .expect("the recovered Parent dialogue compiles"),
         );
+        let mut dialogue =
+            crate::DialogueMachine::start(std::sync::Arc::clone(&graph), 0, &mut context)
+                .expect("the coffee quest opens");
+        dialogue.choose(0, &mut context).unwrap();
+        dialogue.choose(0, &mut context).unwrap();
+        dialogue.choose(1, &mut context).unwrap();
+        assert!(dialogue.is_finished());
         assert!(context.flags.contains(SEVA_TRADER_UNLOCKED_FLAG));
+
+        let mut battery_context = DialogueContext::default();
+        battery_context.push_inventory_item(item_id::BATTERY);
+        let mut battery_dialogue = crate::DialogueMachine::start(graph, 2, &mut battery_context)
+            .expect("the battery hand-in opens");
+        battery_dialogue.choose(0, &mut battery_context).unwrap();
+        assert!(battery_dialogue.is_finished());
+        assert!(battery_context.flags.contains(SEVA_TRADER_UNLOCKED_FLAG));
 
         state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
         let stock = &state.shop.as_ref().unwrap().counterparty_items;
