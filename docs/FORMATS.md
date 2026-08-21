@@ -240,9 +240,12 @@ silently forcing the shortest quaternion path.
 
 The recovered level path keeps that native Y-up basis. Standalone museum
 previews call `from_z1_presentation`, which maps `(x, y, z)` to the equivalent
-Mascot `(x, -z, y)` Z-up basis and applies the same reviewed useful-facing
-turn as an MBAC exhibit. This is a presentation conversion only; it is never
-composed into M3G level placements.
+Mascot `(x, -z, y) * 100 / 4096` Z-up coordinates and applies the same reviewed
+useful-facing turn as an MBAC exhibit. The exact `100 / 4096` model-unit ratio
+comes from Z1's `0.1` position scale and the equivalent MBAC coordinates' tenfold
+integer precision; it is not the recovered `0.0245` level-placement
+approximation. This is a presentation conversion only; it is never composed
+into M3G level placements.
 
 A corpus-domain regression test locks the only observed Z1 values: render flags
 `0`/`1`, blend values `0`/`65` (`ALPHA_ADD`), alpha thresholds `0`/`50`/`100`,

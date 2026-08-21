@@ -77,7 +77,9 @@ const CASES: &[ReferenceCase] = &[
             "cdf28210d9f21a7f5cf2d5a806faaec58af2a30b39f2933dbecb2b74155edd1b",
             "cceb2d30c8355cca7093488918bb51425f36de5085f6d564dd3a549b1f076ae3",
         ],
-        pixel_fnv1a64: 0x4848_20fc_8e92_c98b,
+        // Canonical Z1/Mascot inspection units change one nearest-sampled
+        // texel through f32 perspective interpolation; coverage is unchanged.
+        pixel_fnv1a64: 0x01d9_59a8_2181_c548,
         foreground_pixels: 11_134,
     },
     ReferenceCase {
@@ -93,7 +95,9 @@ const CASES: &[ReferenceCase] = &[
         model_sha256: "e5298305bf96301e845b64f63f626acced3f3d546e600215f983ddef950f81d4",
         archive: "nokia-6630_en.jar",
         texture_sha256: &["6bba23272b7a8f8033279258e1a1fff351e050360cdb528c1e8e6d76e564c990"],
-        pixel_fnv1a64: 0x1bdc_6e18_a2f5_4b1f,
+        // As above, the coordinate rebase changes one nearest-sampled texel
+        // while retaining the exact 19,847-pixel silhouette.
+        pixel_fnv1a64: 0x99d6_b160_3b6f_5f2b,
         foreground_pixels: 19_847,
     },
 ];

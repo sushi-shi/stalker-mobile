@@ -85,6 +85,12 @@ const syntheticNodes = [...syntheticM3gNodes, ...syntheticG2dNodes]
 // replaces the container in museum navigation instead of adding another stop.
 const syntheticNodeHasParent = syntheticM3gNodes.some((node) => typeof node.userId === "number");
 const versionFamily = resourceVersionKey(resource);
+// Cross-format families changed from axis-only sharing to one canonical
+// Mascot inspection unit. Version the storage identity so an old, 40.96-times
+// larger Z1 camera cannot be restored over the corrected resident scene.
+const cameraVersionFamily = resource.model_version_family
+  ? `${versionFamily}:canonical-model-coordinates-v1`
+  : versionFamily;
 const standaloneMascotWeapon = resource.kind === "model/mascot-mbac"
   && name.toLowerCase().startsWith("weap_");
 // What actually separates two payloads of one model name is the texture atlas
@@ -385,7 +391,7 @@ if (!hasRenderableExhibit) {
           class="rust-viewer"
           data-rust-viewer
           data-resource={resource.sha256}
-          data-version-family={versionFamily}
+          data-version-family={cameraVersionFamily}
           data-blob={assetUrl(viewerSource ?? null, base)}
           data-wasm={`${base}wasm/stalker-web/stalker_web.js?v=${ENGINE_BUILD_STAMP}`}
           data-format={resource.kind === "model/m3g" ? "m3g" : sceneAsset ? "scene" : "z1"}

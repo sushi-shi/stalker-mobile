@@ -175,9 +175,42 @@ test("an M3G character viewer parses the original M3G payload", async ({ page, b
 });
 
 test("cross-format level-object versions are connected and preserve the inspection transform", async ({ page, browserErrors: _browserErrors }) => {
-  const { host } = await openViewer(page, uazK750, "set-0", backend);
+  const footprint = () => page.evaluate(async () => {
+    const viewer = (window as any).__stalkerMuseumViewer;
+    const width = 240;
+    const height = 180;
+    const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(width, height);
+    const histogram = new Map<number, number>();
+    for (let offset = 0; offset < rgba.length; offset += 4) {
+      const color = (rgba[offset] << 16) | (rgba[offset + 1] << 8) | rgba[offset + 2];
+      histogram.set(color, (histogram.get(color) ?? 0) + 1);
+    }
+    const background = [...histogram].sort((left, right) => right[1] - left[1])[0][0];
+    let minimumX = width;
+    let minimumY = height;
+    let maximumX = -1;
+    let maximumY = -1;
+    for (let pixel = 0; pixel < width * height; pixel += 1) {
+      const offset = pixel * 4;
+      const color = (rgba[offset] << 16) | (rgba[offset + 1] << 8) | rgba[offset + 2];
+      if (color === background) continue;
+      const x = pixel % width;
+      const y = Math.floor(pixel / width);
+      minimumX = Math.min(minimumX, x);
+      minimumY = Math.min(minimumY, y);
+      maximumX = Math.max(maximumX, x);
+      maximumY = Math.max(maximumY, y);
+    }
+    return {
+      width: maximumX - minimumX + 1,
+      height: maximumY - minimumY + 1,
+    };
+  });
+
+  const { host } = await openViewer(page, uazZ1, "set-0", backend);
   await setPose(page, { yawOffset: 0.8, pitch: -0.25, distanceScale: 1.2 });
   const before = await cameraState(page);
+  const beforeFootprint = await footprint();
   const selector = host.locator("[data-model-version]");
   await expect(selector.locator("option")).toHaveCount(3);
   await expect(selector.locator(`option[value*="${uazZ1}"]`)).toContainText("Z1 · Nokia/Samsung");
@@ -191,11 +224,29 @@ test("cross-format level-object versions are connected and preserve the inspecti
   await page.waitForURL(new RegExp(`/museum/${uazK500}/`));
   await expect(page.locator("[data-rust-viewer]")).toHaveAttribute("data-viewer-ready", "true", { timeout: 30_000 });
   const after = await cameraState(page);
+  const afterFootprint = await footprint();
   expect(after.mode).toBe(before.mode);
   for (const field of ["yaw", "pitch", "distance"] as const) {
     expect(after[field]).toBeCloseTo(before[field], 5);
   }
   expect(after.target).toEqual(before.target);
+  // These source files use different fixed-point encodings, but the selector
+  // presents them in one coordinate space. With the same camera, neither
+  // model may collapse into the distance by the old 40.96 scale ratio.
+  expect(afterFootprint.width / beforeFootprint.width).toBeGreaterThan(0.75);
+  expect(afterFootprint.width / beforeFootprint.width).toBeLessThan(1.25);
+  expect(afterFootprint.height / beforeFootprint.height).toBeGreaterThan(0.75);
+  expect(afterFootprint.height / beforeFootprint.height).toBeLessThan(1.25);
+
+  const bounds = await page.evaluate(async ([z1, mbac]) => Promise.all([z1, mbac].map(async (sha) =>
+    (await (await fetch(`/generated/derived/${sha}/scene-v1.json`)).json()).bounds,
+  )), [uazZ1, uazK500]);
+  for (const field of ["minimum", "maximum", "center"] as const) {
+    for (let axis = 0; axis < 3; axis += 1) {
+      expect(bounds[0][field][axis]).toBeCloseTo(bounds[1][field][axis], 5);
+    }
+  }
+  expect(bounds[0].radius).toBeCloseTo(bounds[1].radius, 5);
 });
 
 test("oversized CSS canvas is aspect-clamped to the adapter limit", async ({ page, browserErrors: _browserErrors }) => {

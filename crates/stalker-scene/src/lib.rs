@@ -2922,22 +2922,34 @@ pub fn from_z1(data: &[u8]) -> Result<Scene, SceneError> {
     })
 }
 
+/// Number of Mascot model-space units corresponding to one converted Z1 unit.
+///
+/// Z1 positions are signed bytes multiplied by `0.1`. Equivalent MBAC assets
+/// store the same authored coordinate at ten times the integer precision and
+/// divide it by 4,096, so their exact presentation ratio is `100 / 4,096`.
+/// This is deliberately distinct from [`MASCOT_LEVEL_WORLD_TO_MODEL`], the
+/// separately recovered `0.0245` approximation used for level placement.
+pub const Z1_TO_MASCOT_MODEL_SCALE: f32 = 100.0 / 4_096.0;
+
 /// Converts Z1 into the shared standalone inspection basis used by MBAC.
 ///
 /// The M3G runtime consumes Z1 as Y-up `(x, y, z)`, while the equivalent
-/// Mascot payload stores `(x, -z, y)` and is Z-up. Museum previews are easier
-/// to compare when equivalent models share that latter basis. They also share
-/// the reviewed 180-degree turn around the declared up axis, which opens the
-/// useful face toward the default inspection camera. Level assembly must keep
-/// using [`from_z1`], because its placements and cameras are in the recovered
-/// M3G basis.
+/// Mascot payload stores `(x, -z, y) * 100 / 4,096` and is Z-up. Museum
+/// previews are easier to compare when equivalent models share that latter
+/// basis *and unit*, rather than only sharing an axis while differing in size
+/// by 40.96. They also share the reviewed 180-degree turn around the declared
+/// up axis, which opens the useful face toward the default inspection camera.
+/// Level assembly must keep using [`from_z1`], because its placements and
+/// cameras are in the recovered M3G basis.
 pub fn from_z1_presentation(data: &[u8]) -> Result<Scene, SceneError> {
     let mut scene = from_z1(data)?;
     let y_up_to_z_up = glam::Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
     let face_camera = glam::Quat::from_rotation_z(std::f32::consts::PI);
     for primitive in &mut scene.primitives {
         for vertex in &mut primitive.vertices {
-            vertex.position = (y_up_to_z_up * glam::Vec3::from_array(vertex.position)).to_array();
+            vertex.position =
+                (y_up_to_z_up * glam::Vec3::from_array(vertex.position) * Z1_TO_MASCOT_MODEL_SCALE)
+                    .to_array();
             vertex.normal = (y_up_to_z_up * glam::Vec3::from_array(vertex.normal)).to_array();
         }
         let orientation = face_camera * glam::Quat::from_array(primitive.transform.orientation);
@@ -5106,8 +5118,10 @@ mod tests {
         assert_eq!(presentation.up_axis, UpAxis::Z);
         let runtime = scene.primitives[0].vertices[0].position;
         let presented = presentation.primitives[0].vertices[0].position;
-        assert!(glam::Vec3::from_array(presented)
-            .abs_diff_eq(glam::Vec3::new(runtime[0], -runtime[2], runtime[1]), 1e-6));
+        assert!(glam::Vec3::from_array(presented).abs_diff_eq(
+            glam::Vec3::new(runtime[0], -runtime[2], runtime[1]) * Z1_TO_MASCOT_MODEL_SCALE,
+            1e-6
+        ));
         assert!(
             glam::Quat::from_array(presentation.primitives[0].transform.orientation)
                 .abs_diff_eq(glam::Quat::from_rotation_z(std::f32::consts::PI), 1e-6)

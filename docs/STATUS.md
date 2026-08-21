@@ -2279,7 +2279,11 @@ Last updated: 2026-08-20
   model-version dropdown labelled by renderer lineage. Unpaired Mascot-only
   characters and effects remain separate. Texture-set selection remains a
   separate dropdown, and orbit/fly transforms survive switching because camera
-  storage is keyed by the family rather than the individual hash.
+  storage is keyed by the family rather than the individual hash. The paired
+  standalone presentations now share coordinates as well as identity: Z1's
+  `(x, y, z)` becomes Mascot's `(x, -z, y) * 100 / 4096`, matching both the
+  UAZ bounds and its apparent browser size instead of leaving the MBAC version
+  40.96 times smaller under the preserved Z1 camera.
 - Added a museum-wide game-build lens with an explicit complete-dump mode and
   all 46 archives. The selected build filters the museum index, persists in
   links, scopes ordinary exhibit previous/next navigation, and resolves a
