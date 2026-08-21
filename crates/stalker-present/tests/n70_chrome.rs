@@ -119,13 +119,21 @@ fn whistlers_rescue_reply_draws_the_localized_key_hint() {
     let with_hint = render(&with_hint);
     let without_hint = render(&without_hint);
     let line_height = pack.font(0).height() as u32;
+    let changed_first_title_pixels = ((12 + line_height)..(12 + line_height * 2))
+        .flat_map(|y| (10..160).map(move |x| (x, y)))
+        .filter(|&(x, y)| with_hint.pixel(x, y) != without_hint.pixel(x, y))
+        .count();
+    assert!(
+        changed_first_title_pixels > 10,
+        "Whistler's hint continues on the recovered reply's first visual line: {changed_first_title_pixels} changed pixels"
+    );
     let changed_lower_title_pixels = ((12 + line_height * 2)..78)
         .flat_map(|y| (10..160).map(move |x| (x, y)))
         .filter(|&(x, y)| with_hint.pixel(x, y) != without_hint.pixel(x, y))
         .count();
     assert!(
         changed_lower_title_pixels > 50,
-        "Whistler's localized sentence adds visible lines below the recovered reply: {changed_lower_title_pixels} changed pixels"
+        "Whistler's localized continuation wraps through the remaining title band: {changed_lower_title_pixels} changed pixels"
     );
 }
 

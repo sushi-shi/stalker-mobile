@@ -33,7 +33,7 @@ use crate::surface::Surface;
 use crate::text::{
     draw_glyph_run, draw_text, draw_unsigned_integer, draw_wrapped_text, key_slot,
     measure_glyphs_with_cell_spacing, measure_text_with_cell_spacing, text_glyphs_signed,
-    wrap_text,
+    wrap_text, NEWLINE_GLYPH, SPACE_GLYPH,
 };
 use crate::{FAITHFUL_LOGICAL_HEIGHT as HEIGHT_U32, FAITHFUL_LOGICAL_WIDTH as WIDTH_U32};
 
@@ -1328,8 +1328,60 @@ fn wrap_runtime_line(pack: &ChromePack, text: &str, max_width: i32) -> Vec<Vec<i
     })
 }
 
-fn wrap_localized_runtime_line(pack: &ChromePack, text: &str, max_width: i32) -> Vec<Vec<i8>> {
-    wrap_encoded_runtime_line(pack.font(0), text, max_width, |line| pack.encode(line))
+/// Greedy wrapping for a glyph run assembled from recovered and runtime text.
+/// Unlike two separately wrapped blocks, this lets the first runtime-authored
+/// word continue on the recovered sentence's final visual line.
+fn wrap_encoded_glyphs(
+    font: &crate::text::FontFace,
+    glyphs: &[i8],
+    max_width: i32,
+) -> Vec<Vec<i8>> {
+    let mut lines = Vec::new();
+    for source_line in glyphs.split(|glyph| i32::from(*glyph) == NEWLINE_GLYPH) {
+        let mut current = Vec::new();
+        for word in source_line
+            .split(|glyph| i32::from(*glyph) == SPACE_GLYPH)
+            .filter(|word| !word.is_empty())
+        {
+            let mut candidate = current.clone();
+            if !candidate.is_empty() {
+                candidate.push(SPACE_GLYPH as i8);
+            }
+            candidate.extend_from_slice(word);
+            if !current.is_empty() && measure_glyphs_with_cell_spacing(font, &candidate) > max_width
+            {
+                lines.push(std::mem::take(&mut current));
+                current.extend_from_slice(word);
+            } else {
+                current = candidate;
+            }
+        }
+        if !current.is_empty() {
+            lines.push(current);
+        }
+    }
+    lines
+}
+
+fn whistler_rescue_reply_lines(
+    pack: &ChromePack,
+    title_slot: usize,
+    hint: &str,
+    max_width: i32,
+) -> Option<Vec<Vec<i8>>> {
+    let mut glyphs = text_glyphs_signed(&pack.data.text, title_slot);
+    while glyphs
+        .last()
+        .is_some_and(|glyph| matches!(i32::from(*glyph), SPACE_GLYPH | NEWLINE_GLYPH))
+    {
+        glyphs.pop();
+    }
+    let hint = pack.encode(hint).ok()?;
+    if !glyphs.is_empty() && !hint.is_empty() {
+        glyphs.push(SPACE_GLYPH as i8);
+    }
+    glyphs.extend(hint);
+    Some(wrap_encoded_glyphs(pack.font(0), &glyphs, max_width))
 }
 
 /// `drawDialogueScreen()` with `drawDialogueTitle()` and
@@ -1386,19 +1438,27 @@ fn draw_dialogue_screen(
                 150,
             )
         });
-        let ledger_lines = runtime_lines
-            .is_none()
-            .then(|| wrap_text(&pack.data.text, font0, title_slot, 150));
-        let appended_lines =
-            if runtime_lines.is_none() && speaker_code == Some(16) && title_slot == 162 {
-                pack.language().map_or_else(Vec::new, |language| {
-                    wrap_localized_runtime_line(pack, &language.dialogue.whistler_key_hint, 150)
+        let supplemented_lines =
+            (runtime_lines.is_none() && speaker_code == Some(16) && title_slot == 162)
+                .then(|| {
+                    pack.language().and_then(|language| {
+                        whistler_rescue_reply_lines(
+                            pack,
+                            title_slot,
+                            &language.dialogue.whistler_key_hint,
+                            150,
+                        )
+                    })
                 })
-            } else {
-                Vec::new()
-            };
+                .flatten();
+        let ledger_lines = (runtime_lines.is_none() && supplemented_lines.is_none())
+            .then(|| wrap_text(&pack.data.text, font0, title_slot, 150));
         let line_count = runtime_lines.as_ref().map_or_else(
-            || ledger_lines.as_ref().map_or(0, Vec::len) + appended_lines.len(),
+            || {
+                supplemented_lines
+                    .as_ref()
+                    .map_or_else(|| ledger_lines.as_ref().map_or(0, Vec::len), Vec::len)
+            },
             Vec::len,
         );
         let line_height = font0.height();
@@ -1435,6 +1495,17 @@ fn draw_dialogue_screen(
                     0,
                 );
             }
+        } else if let Some(lines) = supplemented_lines {
+            for (index, glyphs) in lines.iter().enumerate() {
+                draw_glyph_run(
+                    surface,
+                    font0,
+                    glyphs,
+                    10,
+                    state.dialogue.title_draw_y + index as i32 * line_height,
+                    0,
+                );
+            }
         } else if let Some(lines) = ledger_lines {
             draw_wrapped_text(
                 surface,
@@ -1448,17 +1519,6 @@ fn draw_dialogue_screen(
                 0,
                 -1,
             );
-            let append_y = state.dialogue.title_draw_y + lines.len() as i32 * line_height;
-            for (index, glyphs) in appended_lines.iter().enumerate() {
-                draw_glyph_run(
-                    surface,
-                    font0,
-                    glyphs,
-                    10,
-                    append_y + index as i32 * line_height,
-                    0,
-                );
-            }
         }
     }
 

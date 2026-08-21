@@ -30,7 +30,7 @@ download_save = "stáhnout uložení"
 use_item = "použít"
 
 [dialogue]
-whistler_key_hint = "-Tu máš klíč. Odemkneš s ním dveře dál."
+whistler_key_hint = "Hlouběji v Zóně mám skrýš. Tady je klíč."
 
 [text]
 source = "recovered"

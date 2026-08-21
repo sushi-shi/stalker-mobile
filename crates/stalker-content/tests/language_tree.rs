@@ -89,6 +89,23 @@ fn the_tree_names_one_default_and_one_baseline() {
 }
 
 #[test]
+fn whistlers_key_hint_continues_his_reply_in_every_language() {
+    for language in authored().set().iter() {
+        let hint = &language.dialogue.whistler_key_hint;
+        assert!(
+            !hint.starts_with('-'),
+            "{} starts a second dialogue line instead of continuing Whistler's reply",
+            language.tag
+        );
+        assert!(
+            !hint.contains('\n'),
+            "{} forces Whistler's continuation onto a new line",
+            language.tag
+        );
+    }
+}
+
+#[test]
 fn every_catalog_covers_the_whole_ledger() {
     let registry = n70_localization_registry();
     for (tag, catalog) in catalogs() {

@@ -36,7 +36,7 @@ download_save = "экспорт сохр."
 use_item = "использовать"
 
 [dialogue]
-whistler_key_hint = "-На, держи ключ. Дверь дальше им откроешь."
+whistler_key_hint = "Глубже в Зоне мой тайник. Вот ключ от него."
 
 [text]
 source = "recovered"

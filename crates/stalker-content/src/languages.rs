@@ -229,7 +229,7 @@ impl InventoryLabels {
 /// Modern dialogue copy that supplements, but never mutates, recovered slots.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DialogueLabels {
-    /// Appended to Whistler's recovered successful-rescue reply.
+    /// Continued inline after Whistler's recovered successful-rescue reply.
     pub whistler_key_hint: String,
 }
 

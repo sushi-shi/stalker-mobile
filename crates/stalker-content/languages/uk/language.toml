@@ -31,7 +31,7 @@ download_save = "експорт збер."
 use_item = "використати"
 
 [dialogue]
-whistler_key_hint = "-На, тримай ключ. Двері далі ним відчиниш."
+whistler_key_hint = "Глибше в Зоні моя схованка. Ось ключ від неї."
 
 [text]
 source = "translated"
