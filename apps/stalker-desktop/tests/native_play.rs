@@ -949,6 +949,24 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
         mismatched, 0,
         "the equipment screen composites byte-identically"
     );
+    let pack = stalker_present::pack::ChromePack::from_content(&content).unwrap();
+    let panel = stalker_present::sprites::composite_id::INVENTORY_PANEL;
+    let strip_left = stalker_present::sprites::composite_part_x(&pack, panel, 14).max(0) as u32;
+    let strip_right = stalker_present::sprites::composite_part_x(&pack, panel, 15).max(0) as u32;
+    let strip_top = stalker_present::sprites::composite_part_y(&pack, panel, 14).max(0) as u32;
+    let pistol_tile = (strip_left..strip_right)
+        .filter(|&x| pixel(&inventory_frame, x, strip_top) == 0x00ee_9d31)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        pistol_tile.len(),
+        16,
+        "the pistol uses the same two-cell selection tile as every item"
+    );
+    assert_eq!(
+        (pistol_tile[0] as i32 - strip_left as i32).rem_euclid(8),
+        0,
+        "the selection tile starts on the authored grid"
+    );
 
     // Walk the strip to the jacket with the recovered right arrow.
     for _ in 0..8 {
@@ -976,6 +994,14 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
         "not equipped yet"
     );
     let before_equip = harness.capture();
+    let jacket_tile = (strip_left..strip_right)
+        .filter(|&x| pixel(&before_equip, x, strip_top) == 0x0010_e0c8)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        jacket_tile.len(),
+        pistol_tile.len(),
+        "item dimensions do not resize the inventory selection tile"
+    );
 
     // Fire is the recovered equip toggle.
     harness.chrome_input(ChromeInput::Fire);
@@ -1069,12 +1095,9 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
     }
     let scrolled_inventory = harness.capture();
     save_png("native-play-inventory-scrolled.png", &scrolled_inventory);
-    let pack = stalker_present::pack::ChromePack::from_content(&content).unwrap();
-    let panel = stalker_present::sprites::composite_id::INVENTORY_PANEL;
-    let strip_left = stalker_present::sprites::composite_part_x(&pack, panel, 14);
-    let strip_top = stalker_present::sprites::composite_part_y(&pack, panel, 14) + 2;
+    let strip_left = strip_left as i32;
     let selector_left = (strip_left.max(0) as u32..WIDTH)
-        .find(|&x| pixel(&scrolled_inventory, x, strip_top.max(0) as u32) == 0x0010_e0c8)
+        .find(|&x| pixel(&scrolled_inventory, x, strip_top) == 0x0010_e0c8)
         .expect("the cyan tail selector is visible");
     assert_eq!(
         (selector_left as i32 - strip_left).rem_euclid(8),

@@ -48,8 +48,9 @@
 //!   non-multiple width push the following item off the artwork's cell lines.
 //!   The right anchor includes one terminal grid line, so scrolling uses only
 //!   the complete eight-pixel cells before it and cannot change grid phase.
-//!   The player's recovered two-pixel top inset is deducted from its viewport
-//!   height so the inclusive MIDP selection outline remains inside that row.
+//!   Every carousel selection is the same two-by-two-cell tile. The player's
+//!   recovered two-pixel top inset applies only to its item sprites; the tile
+//!   outline stays on the authored row shared with the counterparty strip.
 //! - Item-information rows retain localized legacy wording but use Help's
 //!   authored-row spacing and hanging continuation indent. Complete numeric
 //!   tokens use the highlight face; atlas-cell numbers never stand in for
@@ -94,6 +95,11 @@ const PANEL_ANCHOR_COUNT: usize = 14;
 
 /// Horizontal pitch painted into both inventory-panel item strips.
 const INVENTORY_GRID_CELL_WIDTH: i32 = 8;
+
+/// One logical selection tile in the inventory panel's eight-pixel grid.
+/// Item sprites may occupy more cells, but item dimensions never resize the
+/// cursor the user is moving.
+const INVENTORY_SELECTION_TILE_WIDTH: i32 = INVENTORY_GRID_CELL_WIDTH * 2;
 
 /// `itemSpriteId(ItemType)`: item raw id -> composite sprite id. An item
 /// with no match (and `UNRESOLVED_105` explicitly) maps to `SpriteId.MISSING`
@@ -718,6 +724,7 @@ pub struct ItemCarouselChrome {
     bounds_y: i32,
     visible_width: i32,
     visible_height: i32,
+    item_top_inset: i32,
     scroll_offset_x: i32,
     content_width: i32,
     equipment_slot_x: [i32; PANEL_ANCHOR_COUNT],
@@ -761,12 +768,32 @@ fn outline_extent(extent: i32) -> i32 {
 }
 
 impl ItemCarouselChrome {
+    fn item_bounds_y(&self) -> i32 {
+        self.bounds_y + self.item_top_inset
+    }
+
+    fn item_visible_height(&self) -> i32 {
+        (self.visible_height - self.item_top_inset).max(0)
+    }
+
+    /// The complete authored tile row. Selection always uses this clip.
     fn set_viewport_clip(&self, surface: &mut Surface) {
         surface.set_clip(
             self.bounds_x,
             self.bounds_y,
             self.visible_width,
             self.visible_height,
+        );
+    }
+
+    /// The recovered player strip moves item sprites down two pixels. Keep
+    /// that presentation inset without moving or shrinking its tile cursor.
+    fn set_item_viewport_clip(&self, surface: &mut Surface) {
+        surface.set_clip(
+            self.bounds_x,
+            self.item_bounds_y(),
+            self.visible_width,
+            self.item_visible_height(),
         );
     }
 
@@ -790,18 +817,18 @@ impl ItemCarouselChrome {
     fn from_panel_parts(pack: &ChromePack, top_part: i32, bottom_part: i32, top_pad: i32) -> Self {
         let x = composite_part_x(pack, composite_id::INVENTORY_PANEL, top_part);
         let y = composite_part_y(pack, composite_id::INVENTORY_PANEL, top_part);
-        let padded_y = y + top_pad;
         Self {
             bounds_x: x,
-            bounds_y: padded_y,
+            bounds_y: y,
             visible_width: grid_viewport_width(
                 x,
                 composite_part_x(pack, composite_id::INVENTORY_PANEL, bottom_part),
             ),
             visible_height: viewport_extent(
-                padded_y,
+                y,
                 composite_part_y(pack, composite_id::INVENTORY_PANEL, bottom_part),
             ),
+            item_top_inset: top_pad,
             ..Self::default()
         }
     }
@@ -827,20 +854,14 @@ impl ItemCarouselChrome {
             .sum()
     }
 
-    /// One tile-based selector for every carousel context. Item dimensions
-    /// determine only how many complete horizontal cells it occupies; they
-    /// never move or resize the selector inside the authored strip row.
-    fn selection_bounds(
-        &self,
-        pack: &ChromePack,
-        items: &[i16],
-        selected: i32,
-        selected_item: i16,
-    ) -> [i32; 4] {
+    /// One fixed tile selector for every carousel context. Item dimensions
+    /// determine only where the item's grid-aligned span begins; they never
+    /// resize or vertically inset the selector itself.
+    fn selection_bounds(&self, pack: &ChromePack, items: &[i16], selected: i32) -> [i32; 4] {
         [
             (self.bounds_x + Self::item_offset(pack, items, selected)) + self.scroll_offset_x,
             self.bounds_y,
-            outline_extent(item_span_width(pack, selected_item)),
+            outline_extent(INVENTORY_SELECTION_TILE_WIDTH),
             outline_extent(self.visible_height),
         ]
     }
@@ -959,7 +980,7 @@ impl ItemCarouselChrome {
         clip: CarouselClip,
     ) {
         match clip {
-            CarouselClip::Viewport => self.set_viewport_clip(surface),
+            CarouselClip::Viewport => self.set_item_viewport_clip(surface),
             CarouselClip::EquipmentStrip => self.set_equipment_strip_clip(surface),
         }
         if items.is_empty() {
@@ -975,9 +996,9 @@ impl ItemCarouselChrome {
                 pack,
                 raw,
                 cell_x,
-                self.bounds_y,
+                self.item_bounds_y(),
                 item_span_width(pack, raw),
-                self.visible_height,
+                self.item_visible_height(),
             );
             horizontal_offset += item_span_width(pack, raw);
             item_index += 1;
@@ -999,10 +1020,9 @@ impl ItemCarouselChrome {
         pack: &ChromePack,
         items: &[i16],
         selected: i32,
-        selected_item: i16,
     ) {
         surface.set_color(EQUIPPED_OUTLINE_COLOR);
-        let [x, y, width, height] = self.selection_bounds(pack, items, selected, selected_item);
+        let [x, y, width, height] = self.selection_bounds(pack, items, selected);
         self.set_viewport_clip(surface);
         surface.draw_rect(x, y, width, height);
     }
@@ -1065,15 +1085,16 @@ impl EquipmentChrome {
         let mut chrome = Self {
             carousel: ItemCarouselChrome {
                 bounds_x: strip_x,
-                bounds_y: strip_y + 2,
+                bounds_y: strip_y,
                 visible_width: grid_viewport_width(
                     strip_x,
                     composite_part_x(pack, composite_id::INVENTORY_PANEL, 15),
                 ),
                 visible_height: viewport_extent(
-                    strip_y + 2,
+                    strip_y,
                     composite_part_y(pack, composite_id::INVENTORY_PANEL, 15),
                 ),
+                item_top_inset: 2,
                 ..ItemCarouselChrome::default()
             },
             description: DescriptionPanel::default(),
@@ -1406,7 +1427,6 @@ impl EquipmentChrome {
         carried: &[InventoryItem],
     ) {
         let carousel = &self.carousel;
-        let selected_item = self.selected_item(carried);
         let mut outline_color = SELECTION_OUTLINE_COLOR;
         if is_inventory_slot_equipped(gameplay, carried, self.selected_slot()) {
             outline_color = EQUIPPED_OUTLINE_COLOR;
@@ -1436,7 +1456,6 @@ impl EquipmentChrome {
                 .map(|item| item.item_type)
                 .collect::<Vec<_>>(),
             self.selected_index,
-            selected_item,
         );
         carousel.set_equipment_strip_clip(surface);
         surface.draw_rect(x, y, width, height);
@@ -1778,17 +1797,8 @@ impl ExchangeChrome {
             CarouselClip::Viewport,
         );
         if shop.player_panel_active {
-            let item = player_items
-                .get(shop.player_selected.max(0) as usize)
-                .copied()
-                .unwrap_or(-1);
-            self.player.draw_exchange_outline(
-                surface,
-                pack,
-                &player_items,
-                shop.player_selected,
-                item,
-            );
+            self.player
+                .draw_exchange_outline(surface, pack, &player_items, shop.player_selected);
         }
         self.counterparty.render_run(
             surface,
@@ -1798,17 +1808,11 @@ impl ExchangeChrome {
             CarouselClip::Viewport,
         );
         if !shop.player_panel_active {
-            let item = shop
-                .counterparty_items
-                .get(shop.counterparty_selected.max(0) as usize)
-                .copied()
-                .unwrap_or(-1);
             self.counterparty.draw_exchange_outline(
                 surface,
                 pack,
                 &shop.counterparty_items,
                 shop.counterparty_selected,
-                item,
             );
         }
         surface.reset_clip();
@@ -2224,11 +2228,13 @@ mod tests {
     }
 
     #[test]
-    fn tile_outlines_stay_inside_the_padded_player_strip() {
+    fn selection_tiles_use_the_full_authored_row_above_the_item_inset() {
         assert_eq!(viewport_extent(100, 140), 40);
         assert_eq!(viewport_extent(102, 140), 38);
         assert_eq!(grid_viewport_width(17, 162), 144);
         assert_eq!(grid_viewport_width(17, 161), 144);
+        assert_eq!(INVENTORY_SELECTION_TILE_WIDTH, 16);
+        assert_eq!(outline_extent(INVENTORY_SELECTION_TILE_WIDTH), 15);
         assert_eq!(outline_extent(8), 7);
         assert_eq!(outline_extent(1), 0);
 
@@ -2237,8 +2243,11 @@ mod tests {
             bounds_y: 3,
             visible_width: 4,
             visible_height: 5,
+            item_top_inset: 2,
             ..ItemCarouselChrome::default()
         };
+        assert_eq!(carousel.item_bounds_y(), 5);
+        assert_eq!(carousel.item_visible_height(), 3);
         let mut surface = Surface::new(10, 10);
         carousel.set_viewport_clip(&mut surface);
         surface.set_color(0x12_34_56);
@@ -2246,6 +2255,15 @@ mod tests {
         assert_eq!(surface.pixel(2, 3), [0x12, 0x34, 0x56, 0xff]);
         assert_eq!(surface.pixel(5, 7), [0x12, 0x34, 0x56, 0xff]);
         assert_eq!(surface.pixel(6, 7), [0; 4]);
+        assert_eq!(surface.pixel(5, 8), [0; 4]);
+
+        let mut surface = Surface::new(10, 10);
+        carousel.set_item_viewport_clip(&mut surface);
+        surface.set_color(0x12_34_56);
+        surface.fill_rect(0, 0, 10, 10);
+        assert_eq!(surface.pixel(2, 4), [0; 4]);
+        assert_eq!(surface.pixel(2, 5), [0x12, 0x34, 0x56, 0xff]);
+        assert_eq!(surface.pixel(5, 7), [0x12, 0x34, 0x56, 0xff]);
         assert_eq!(surface.pixel(5, 8), [0; 4]);
 
         let mut surface = Surface::new(10, 10);

@@ -1448,21 +1448,45 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   await page.evaluate(() => new Promise<void>((resolve) => {
     requestAnimationFrame(() => resolve());
   }));
-  const selectionBottomPixels = await page.evaluate(async () => {
+  const selectionTilePixels = await page.evaluate(async () => {
     const viewer = (window as unknown as Record<string, any>).__stalkerPlayViewer;
     const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(176, 208);
-    // INVENTORY_PANEL part 15 ends at y=180. MIDP drawRect is inclusive, so
-    // the player-strip tile closes at y=179 rather than being clipped below
-    // the artwork. The selected jacket is unequipped and therefore cyan.
-    let cyan = 0;
-    for (let x = 0; x < 176; x += 1) {
-      const offset = (179 * 176 + x) * 4;
-      const color = (rgba[offset] << 16) | (rgba[offset + 1] << 8) | rgba[offset + 2];
-      if (color === 0x10e0c8) cyan += 1;
-    }
-    return cyan;
+    // INVENTORY_PANEL parts 14/15 author the complete y=164..179 row. The
+    // player's two-pixel item inset must not move or shrink its 16×16 cyan
+    // selection tile away from those grid lines.
+    const cyanAt = (y: number) => Array.from({ length: 176 }, (_, x) => x).filter((x) => {
+      const offset = (y * 176 + x) * 4;
+      return ((rgba[offset] << 16) | (rgba[offset + 1] << 8) | rgba[offset + 2]) === 0x10e0c8;
+    });
+    return { top: cyanAt(164), bottom: cyanAt(179) };
   });
-  expect(selectionBottomPixels, "the selector closes on the final in-grid row").toBeGreaterThan(0);
+  expect(selectionTilePixels.top).toHaveLength(16);
+  expect(selectionTilePixels.bottom).toEqual(selectionTilePixels.top);
+  expect((selectionTilePixels.top[0] - 17) % 8, "the selector starts on the tile grid").toBe(0);
+
+  // The pistol is three minor grid cells wide while the jacket is two. The
+  // cursor itself remains one 16×16 tile for both rather than following the
+  // selected sprite's dimensions.
+  await pressKey(page, "ArrowLeft");
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => resolve());
+  }));
+  const pistolSelectionWidth = await page.evaluate(async () => {
+    const viewer = (window as unknown as Record<string, any>).__stalkerPlayViewer;
+    const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(176, 208);
+    let amber = 0;
+    for (let x = 17; x < 162; x += 1) {
+      const offset = (164 * 176 + x) * 4;
+      const color = (rgba[offset] << 16) | (rgba[offset + 1] << 8) | rgba[offset + 2];
+      if (color === 0xee9d31) amber += 1;
+    }
+    return amber;
+  });
+  expect(pistolSelectionWidth).toBe(16);
+  await pressKey(page, "ArrowRight");
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => resolve());
+  }));
   // The recovered fire toggle equips whatever the early arrow selected. It
   // reaches the jacket only if that arrow was honored: a dropped one leaves
   // the cursor on the pistol, which `deactivateInventoryItem` refuses to
