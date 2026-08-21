@@ -46,8 +46,9 @@ pub struct DialogueContext {
     /// and no second representation that can drift. Counts are a scan, the
     /// carry weight is a sum, and "do I hold one?" is a search.
     pub inventory: Vec<InventoryItem>,
-    /// Monotonic allocator for [`InventoryItem::id`]. Zero is reserved for
-    /// migrating saves written before occurrence identity existed.
+    /// Incremental allocator for [`InventoryItem::id`]. Zero is reserved for
+    /// migrating saves written before occurrence identity existed; after
+    /// `u32::MAX`, allocation wraps and skips every live identity.
     pub next_inventory_item_id: u32,
     /// `GameState.questItemIds`: the separate five-slot quest tail.
     ///
@@ -87,6 +88,17 @@ const QUEST_ITEM_RANGE: std::ops::RangeInclusive<i16> = 127..=129;
 const QUEST_ITEM_SLOTS: usize = 5;
 
 impl DialogueContext {
+    fn first_unused_inventory_item_id(&self, start: u32) -> InventoryItemId {
+        let mut candidate = start.max(1);
+        loop {
+            let id = InventoryItemId(candidate);
+            if !self.inventory.iter().any(|item| item.id == id) {
+                return id;
+            }
+            candidate = candidate.checked_add(1).unwrap_or(1);
+        }
+    }
+
     /// How many copies of one raw item the campaign holds, carried slots and
     /// quest tail together. A scan, because the owner is a list.
     pub fn held_count(&self, raw: i16) -> u32 {
@@ -108,8 +120,8 @@ impl DialogueContext {
             .max()
             .unwrap_or(0)
             .saturating_add(1);
-        let id = InventoryItemId(self.next_inventory_item_id.max(floor).max(1));
-        self.next_inventory_item_id = id.0.saturating_add(1);
+        let id = self.first_unused_inventory_item_id(self.next_inventory_item_id.max(floor));
+        self.next_inventory_item_id = id.0.checked_add(1).unwrap_or(1);
         self.inventory.push(InventoryItem { id, item_type });
         id
     }
@@ -126,14 +138,17 @@ impl DialogueContext {
             .saturating_add(1)
             .max(1);
         let mut migrated = false;
-        for item in &mut self.inventory {
-            if item.id.0 == 0 {
-                item.id = InventoryItemId(next);
-                next = next.saturating_add(1);
+        for slot in 0..self.inventory.len() {
+            if self.inventory[slot].id.0 == 0 {
+                let id = self.first_unused_inventory_item_id(next);
+                self.inventory[slot].id = id;
+                next = id.0.checked_add(1).unwrap_or(1);
                 migrated = true;
             }
         }
-        self.next_inventory_item_id = self.next_inventory_item_id.max(next).max(1);
+        self.next_inventory_item_id = self
+            .first_unused_inventory_item_id(self.next_inventory_item_id.max(next))
+            .0;
         migrated
     }
 
@@ -553,6 +568,22 @@ impl std::error::Error for DialogueRuntimeError {}
 mod tests {
     use super::*;
     use stalker_content::compile_dialogue;
+
+    #[test]
+    fn inventory_ids_remain_unique_when_the_u32_counter_wraps() {
+        let mut context = DialogueContext {
+            inventory: vec![InventoryItem {
+                id: InventoryItemId(u32::MAX),
+                item_type: 120,
+            }],
+            next_inventory_item_id: u32::MAX,
+            ..DialogueContext::default()
+        };
+
+        assert_eq!(context.push_inventory_item(120), InventoryItemId(1));
+        assert_eq!(context.push_inventory_item(120), InventoryItemId(2));
+        assert_eq!(context.next_inventory_item_id, 3);
+    }
 
     #[test]
     fn conditions_resolve_choices_and_actions_mutate_campaign_state() {
