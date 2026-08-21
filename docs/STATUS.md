@@ -4,6 +4,12 @@ Last updated: 2026-08-21
 
 ## Completed
 
+- Moved the canonical Rust AST audit from `syn` 2 to workspace `syn` 3
+  (2026-08-21). Its live 458-body/1,350-declaration audit output remains
+  unchanged. `syn` 2 is no longer project-owned by the audit tool, although it
+  remains transitively required by current Bevy, wasm-bindgen, bytemuck, and
+  platform derive crates, so the resolved package family cannot yet disappear.
+
 - Aligned every project-owned math dependency on workspace `glam` 0.32
   (2026-08-21), matching Bevy 0.19's existing version and removing the complete
   0.30 package family from the resolved graph. Desktop, WASM, scene,

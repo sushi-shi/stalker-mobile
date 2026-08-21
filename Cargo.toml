@@ -25,3 +25,4 @@ resolver = "2"
 
 [workspace.dependencies]
 glam = "0.32"
+syn = { version = "3", features = ["full", "visit"] }
