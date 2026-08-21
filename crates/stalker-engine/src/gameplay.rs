@@ -2009,9 +2009,10 @@ impl GameplayState {
     // the merchant / item-transfer screen machines.
     // ------------------------------------------------------------------
 
-    /// Resolves the open shop's initialized occurrence list into current
-    /// inventory slots. Rendering and transactions both start from this list;
-    /// they never reconstruct sale eligibility from raw item types.
+    /// Under shipped policy, resolves the open shop's initialized occurrence
+    /// list into current inventory slots; rendering and transactions both
+    /// start from that list. Strict oracle policy retains the recovered
+    /// on-demand carousel projection and type-based removal.
     pub fn shop_player_inventory_slots(
         &self,
         screen: ShopScreen,
@@ -2022,6 +2023,9 @@ impl GameplayState {
         };
         if shop.counterparty_items_free {
             return Vec::new();
+        }
+        if !self.slot_accurate_item_selection {
+            return (0..inventory.len()).collect();
         }
         shop.player_item_ids
             .iter()
@@ -2067,7 +2071,26 @@ impl GameplayState {
         }
     }
 
-    /// Sells exactly one occurrence selected from the shop-owned sell list.
+    /// `sellItem(short)`: the recovered primitive credits unconditionally,
+    /// deactivates an equipped item of that type, and removes through the
+    /// original first-match scan. Strict oracle policy reaches this path;
+    /// shipped play uses the initialized occurrence list below.
+    fn sell_item_recovered(
+        &mut self,
+        context: &mut DialogueContext,
+        raw: i16,
+        slot: usize,
+        effects: &mut FrameEffects,
+    ) {
+        self.try_apply_trade_money_delta(context, raw);
+        if self.is_item_type_equipped(&context.inventory, raw) {
+            self.deactivate_inventory_item(context, raw, effects);
+        }
+        self.remove_selected_item(context, raw, slot);
+    }
+
+    /// Shipped policy sells exactly one occurrence selected from the
+    /// shop-owned sell list.
     fn sell_shop_item(
         &mut self,
         context: &mut DialogueContext,
@@ -2319,12 +2342,22 @@ impl GameplayState {
                     // never shrinks, so the close arm and the sell arm
                     // nested behind it are dead code in the original.
                 } else if shop.player_panel_active {
-                    let Some(&selected_id) =
-                        shop.player_item_ids.get(shop.player_selected as usize)
-                    else {
-                        return;
-                    };
-                    self.sell_shop_item(context, selected_id);
+                    if self.slot_accurate_item_selection {
+                        let Some(&selected_id) =
+                            shop.player_item_ids.get(shop.player_selected as usize)
+                        else {
+                            return;
+                        };
+                        self.sell_shop_item(context, selected_id);
+                    } else {
+                        let player_slots =
+                            self.shop_player_inventory_slots(shop.screen, &context.inventory);
+                        let Some(&slot) = player_slots.get(shop.player_selected as usize) else {
+                            return;
+                        };
+                        let raw = context.inventory[slot].item_type;
+                        self.sell_item_recovered(context, raw, slot, effects);
+                    }
                     self.relatch_shop_carousels(context);
                 }
             }
@@ -2367,6 +2400,20 @@ impl GameplayState {
                     // Giving from the player panel: deactivate if equipped,
                     // then discard. The same cursor the sale uses names the
                     // slot that leaves.
+                    if !self.slot_accurate_item_selection {
+                        let player_slots =
+                            self.shop_player_inventory_slots(shop.screen, &context.inventory);
+                        let Some(&slot) = player_slots.get(shop.player_selected as usize) else {
+                            return;
+                        };
+                        let raw = context.inventory[slot].item_type;
+                        if self.is_inventory_slot_equipped(&context.inventory, slot) {
+                            self.deactivate_inventory_item(context, raw, effects);
+                        }
+                        self.remove_selected_item(context, raw, slot);
+                        self.relatch_shop_carousels(context);
+                        return;
+                    }
                     let Some(&selected_id) =
                         shop.player_item_ids.get(shop.player_selected as usize)
                     else {
@@ -6228,23 +6275,16 @@ mod tests {
         );
     }
 
-    /// The initialized sell list always removes the selected occurrence,
-    /// independent of the legacy type-based removal compatibility flag.
+    /// Shipped policy removes the initialized sell-list occurrence; strict
+    /// oracle policy retains the recovered type-based first-match removal.
     #[test]
     fn the_sale_of_a_duplicate_uses_the_shop_occurrence_list() {
-        for slot_accurate in [false, true] {
-            let (mut state, mut context) = two_copies_apart();
-            state.slot_accurate_item_selection = slot_accurate;
-            let selected_id = context.inventory[3].id;
-            let mut effects = FrameEffects::default();
-            state.open_shop(&context, ShopScreen::Trade, Vec::new(), 0, &mut effects);
-            state.sell_shop_item(&mut context, selected_id);
-            assert_eq!(
-                context.inventory,
-                vec![item_id::FORT_12_PISTOL, 101, 120],
-                "sale with slot_accurate_item_selection = {slot_accurate}"
-            );
-        }
+        let (mut state, mut context) = two_copies_apart();
+        let selected_id = context.inventory[3].id;
+        let mut effects = FrameEffects::default();
+        state.open_shop(&context, ShopScreen::Trade, Vec::new(), 0, &mut effects);
+        state.sell_shop_item(&mut context, selected_id);
+        assert_eq!(context.inventory, vec![item_id::FORT_12_PISTOL, 101, 120]);
     }
 
     /// The modernization reaches the two screens and nothing else: a caller
@@ -6261,6 +6301,44 @@ mod tests {
             context.inventory,
             vec![item_id::FORT_12_PISTOL, 120, 101],
             "an ID-only removal still takes the first match"
+        );
+    }
+
+    #[test]
+    fn strict_shop_policy_retains_the_recovered_full_dynamic_carousel() {
+        let (mut state, mut context) = two_copies_apart();
+        state.slot_accurate_item_selection = false;
+        let mut effects = FrameEffects::default();
+        state.open_shop(&context, ShopScreen::Trade, Vec::new(), 0, &mut effects);
+        assert_eq!(
+            state.shop_player_inventory_slots(ShopScreen::Trade, &context.inventory),
+            vec![0, 1, 2, 3],
+            "retail includes equipped rows in the trade carousel"
+        );
+
+        context.push_inventory_item(item_id::FIREBALL);
+        assert_eq!(
+            state.shop_player_inventory_slots(ShopScreen::Trade, &context.inventory),
+            vec![0, 1, 2, 3, 4],
+            "retail reconstructs the live carousel instead of using the modern snapshot"
+        );
+
+        let selected_slot = 3;
+        state.sell_item_recovered(
+            &mut context,
+            item_id::FIELD_FIRST_AID_KIT,
+            selected_slot,
+            &mut effects,
+        );
+        assert_eq!(
+            context.inventory,
+            vec![
+                item_id::FORT_12_PISTOL,
+                item_id::JELLYFISH,
+                item_id::FIELD_FIRST_AID_KIT,
+                item_id::FIREBALL,
+            ],
+            "retail removes the first matching type rather than the selected occurrence"
         );
     }
 
