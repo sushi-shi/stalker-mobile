@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use stalker_content::LevelId;
+use stalker_engine::items::MerchantTier;
 use stalker_engine::{AimKey, GameConfig, GameEvent, GameSession, InputCommand};
 use stalker_game_xlat::inventory as reference_inventory;
 use stalker_game_xlat::screens::ScreenRef;
@@ -1515,7 +1516,7 @@ fn merchant_tiers_two_and_three_match_the_reference() {
         pair.events.iter().any(|event| matches!(
             event,
             GameEvent::MerchantOpened { stock }
-                if stock.as_slice() == stalker_engine::items::merchant_stock(2).unwrap()
+                if stock.as_slice() == stalker_engine::items::merchant_stock(MerchantTier::Standard)
         )),
         "the tier-2 stock is the recovered STANDARD list"
     );
@@ -1575,7 +1576,7 @@ fn merchant_tiers_two_and_three_match_the_reference() {
         pair.events.iter().any(|event| matches!(
             event,
             GameEvent::MerchantOpened { stock }
-                if stock.as_slice() == stalker_engine::items::merchant_stock(3).unwrap()
+                if stock.as_slice() == stalker_engine::items::merchant_stock(MerchantTier::Full)
         )),
         "the tier-3 stock is the recovered FULL list"
     );
