@@ -361,6 +361,9 @@ test("WebGPU opens pers.m3g weapon nodes without a character", async ({ page, br
   expect(state.target).not.toEqual([999, 999, 999]);
   expect(state.pitch).toBeCloseTo(0, 5);
   const capture = await captureViewer(page, "__stalkerMuseumViewer", 160, 200);
+  // Raw weapon nodes use the museum's ordinary near-black clear, not the
+  // composed character's 0x20242a contrast field.
+  expect(capture.backgroundColor).toBe(0x020302);
   expect(capture.foregroundPixels).toBeGreaterThan(0);
 
   const viewerToken = await page.evaluate(() => {

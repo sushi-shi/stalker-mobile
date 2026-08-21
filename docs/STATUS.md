@@ -223,13 +223,15 @@ Last updated: 2026-08-20
   plane and movement scale already in use. A browser regression frames both
   lineages in one live viewer and checks the recovered axis/scale conversion.
 
-- Gave standalone M3G turntables a neutral charcoal contrast field
-  (2026-08-19). The recovered `pers.m3g` faction atlases contain nearly black
-  coat and backpack texels; against the former black clear those correctly
-  rendered rear surfaces appeared absent. The presentation-only field applies
-  to unplaced M3G exhibits, while level backgrounds and all source textures,
-  materials, winding, culling, and lighting remain unchanged. A WebGPU
-  front/rear readback pins both the field and the visible rear silhouette.
+- Gave composed standalone M3G character turntables a neutral charcoal contrast
+  field (2026-08-19, narrowed 2026-08-20). The recovered `pers.m3g` faction
+  atlases contain nearly black coat and backpack texels; against the former
+  black clear those correctly rendered rear surfaces appeared absent. The
+  presentation-only field now applies only while the viewer composes a
+  character. Raw synthetic weapon nodes retain the ordinary near-black museum
+  field, while level backgrounds and all source textures, materials, winding,
+  culling, and lighting remain unchanged. WebGPU readbacks pin the composed
+  front/rear silhouette and the raw-node field separately.
 
 - Simplified public museum navigation to one mode per exhibit (2026-08-19).
   Standalone 3D artifacts are orbit-only; assembled levels are fly-only and
