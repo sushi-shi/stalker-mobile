@@ -11,7 +11,7 @@ sha2 = "0.10"
 slotmap = { version = "1", features = ["serde"] }
 stalker-formats = { path = "../stalker-formats" }
 stalker-scene = { path = "../stalker-scene" }
-toml = "0.8"
+toml.workspace = true
 unic-langid = "0.9"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 

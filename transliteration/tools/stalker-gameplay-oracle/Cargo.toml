@@ -22,5 +22,4 @@ stalker-present = { path = "../../../crates/stalker-present" }
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }
 stalker-scene = { path = "../../../crates/stalker-scene" }
-toml = "0.8"
-
+toml.workspace = true

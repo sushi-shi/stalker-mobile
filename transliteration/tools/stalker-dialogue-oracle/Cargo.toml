@@ -13,4 +13,4 @@ serde = { version = "1", features = ["derive"] }
 stalker-content = { path = "../../../crates/stalker-content" }
 stalker-engine = { path = "../../../crates/stalker-engine" }
 stalker-game-xlat = { path = "../../crates/stalker-game-xlat" }
-toml = "0.8"
+toml.workspace = true

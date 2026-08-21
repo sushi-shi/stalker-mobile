@@ -4,6 +4,13 @@ Last updated: 2026-08-21
 
 ## Completed
 
+- Upgraded all project-owned TOML consumers from workspace `toml` 0.8 to 1.1
+  (2026-08-21). Content definitions, language manifests, dialogue ledgers, and
+  gameplay coverage ledgers round-trip and validate unchanged. The resolved
+  graph no longer contains `toml` 0.8, `toml_edit` 0.22, `toml_datetime` 0.6,
+  `serde_spanned` 0.6, or `winnow` 0.7; it shares the 1.1/1.0 families already
+  present under current derive tooling.
+
 - Moved the canonical Rust AST audit from `syn` 2 to workspace `syn` 3
   (2026-08-21). Its live 458-body/1,350-declaration audit output remains
   unchanged. `syn` 2 is no longer project-owned by the audit tool, although it
