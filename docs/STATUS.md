@@ -4,6 +4,14 @@ Last updated: 2026-08-21
 
 ## Completed
 
+- Removed the obsolete browser-audio deferral queue (2026-08-21). Menu music
+  now reaches the asynchronous preprocessed-Ogg sink directly from the trusted
+  sound-confirm input, so the WebAudio source cannot be lost between a boot
+  menu and the completed game handoff. No MIDI synthesis or sample expansion
+  returned to the UI thread. Browser coverage now distinguishes a decoded
+  buffer from a live menu source node and proves every short track is ready
+  before gameplay, with the long ending track joining after background load.
+
 - Made inventory actions and merchant sales occurrence-safe (2026-08-21).
   Medkits and anti-radiation medicine now show a localized `Use` action;
   magazines and a second occurrence of an already equipped artifact show the
@@ -75,7 +83,9 @@ Last updated: 2026-08-21
   strips through `ItemCarouselChrome::from_panel_parts`. Scrolling now excludes
   the panel's terminal right-edge grid line from its usable width. Long carried
   lists therefore retain the same eight-pixel phase as trade and equipped slots
-  instead of shifting one pixel at the tail.
+  instead of shifting one pixel at the tail. The equipped-slot highlight now
+  also uses the carousel's shared inclusive-rectangle extent rule: its authored
+  24-by-16 slot is no longer painted as a unique 25-by-17 rectangle.
 
 - Audited numeric styling across every item-description row in the Russian,
   Ukrainian, Belarusian, and Polish packs (2026-08-20). Digits inside the
@@ -331,21 +341,29 @@ Last updated: 2026-08-21
   WASM and the manifest load concurrently; only the complete `ChromePack`
   inputs (packed UI, standalone HUD images, languages, and reading tables) are
   prioritized before `PlayBoot` presents an interactive 176x208 menu. All 17
-  levels plus models, textures, sprites, and audio then fetch in the background.
+  levels plus models, textures, sprites, and the long ending track then fetch
+  in the background.
   The full `ModernGame` adopts the exact menu cursor, open child window,
   locale, settings, save slot, hidden-code/audio state, and any narrative
   engine commands, so the handoff neither resets navigation nor loses a skip
-  entered during a slow level request. The exporter now synthesizes both
-  surviving menu compositions and the hidden excerpt once at build time and
-  ships compact Ogg derivatives; a game session randomly chooses the N70 or
-  Sony Ericsson/Samsung composition and WebAudio decodes it asynchronously.
+  entered during a slow level request. The exporter now converts every browser
+  sound to Ogg Opus at build time: both menu MIDIs, all five AMR effects, the
+  hidden excerpt, and the seven-minute ending track. A game session randomly
+  chooses the N70 or Sony Ericsson/Samsung menu composition, while WebAudio
+  decodes the whole browser audio set through one asynchronous path. Original
+  MIDI, AMR, and WAV parsing no longer exists in the WASM playback endpoint.
   The sparse menu renders use constrained 12-kbit Opus; the full-band hidden
   guitar recording uses constrained 20 kbit/s after the original 10-kbit
   derivative audibly damaged its attacks and high end. The source MIDI stays
   authoritative in the preserved archives but no longer duplicates its
-  browser-ready render in the deployable play tree.
+  browser-ready render in the deployable play tree. The short tracks are boot
+  members; the long ending Ogg joins the same decoder after background content
+  arrives, so it cannot delay the first interactive menu.
   This removes the former 1,307,251-sample MIDI synthesis and 727,650-sample
-  excerpt decode from the UI thread. AMR effects remain lazy.
+  excerpt decode from the UI thread. The sound-confirm gesture applies its
+  start immediately; the removed two-frame queue is no longer a second owner
+  that can strand an already decoded track. A live-source browser assertion
+  guards the complete director-to-WebAudio handoff.
   A browser regression holds `l0` unavailable, navigates the Rust menu into
   Settings, then proves that same screen survives the completed handoff.
 
