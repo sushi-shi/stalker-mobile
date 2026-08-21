@@ -262,6 +262,28 @@ pub const fn item_class(raw: i16) -> ItemClass {
     }
 }
 
+/// Modern inventory ordering for one raw item type. Every reviewed class is
+/// ordered by the same `(category, raw type)` rule. The military first-aid
+/// kit is the sole authored quality exception: it precedes the weaker field
+/// kit despite having the larger raw ID.
+pub const fn inventory_type_sort_key(raw: i16) -> (u8, u8, i16) {
+    let category = match item_class(raw) {
+        ItemClass::Pistol | ItemClass::Rifle => 0,
+        ItemClass::Armor => 1,
+        ItemClass::Artifact => 2,
+        ItemClass::FirstAid => 3,
+        ItemClass::AntiRadiation => 4,
+        ItemClass::Magazine => 5,
+        _ => 6,
+    };
+    let quality_exception = match raw {
+        item_id::MILITARY_FIRST_AID_KIT => 0,
+        item_id::FIELD_FIRST_AID_KIT => 1,
+        _ => 0,
+    };
+    (category, quality_exception, raw)
+}
+
 /// Resolves the one equipment-carousel action for a concrete carried slot.
 ///
 /// Artifact capacity and duplicate-type rules are asked through
@@ -643,6 +665,42 @@ mod tests {
         for raw in 140..=148 {
             assert_eq!(item_class(raw), ItemClass::Money);
         }
+    }
+
+    #[test]
+    fn inventory_type_order_is_generic_with_one_medkit_quality_exception() {
+        let mut raw = vec![
+            item_id::HOLLOW,
+            item_id::SEVA_FLAK_JACKET,
+            item_id::FIELD_FIRST_AID_KIT,
+            item_id::ENFIELD_L85S_MAGAZINE,
+            item_id::FORT_12_PISTOL,
+            item_id::ECOLOGIST_SSP_99,
+            item_id::JELLYFISH,
+            item_id::LEATHER_JACKET,
+            item_id::MILITARY_FIRST_AID_KIT,
+            item_id::AKS_74U_MAGAZINE,
+            item_id::AK_47,
+            item_id::STALKER_OVERALLS,
+        ];
+        raw.sort_by_key(|&item| inventory_type_sort_key(item));
+        assert_eq!(
+            raw,
+            vec![
+                item_id::FORT_12_PISTOL,
+                item_id::AK_47,
+                item_id::LEATHER_JACKET,
+                item_id::SEVA_FLAK_JACKET,
+                item_id::STALKER_OVERALLS,
+                item_id::ECOLOGIST_SSP_99,
+                item_id::JELLYFISH,
+                item_id::HOLLOW,
+                item_id::MILITARY_FIRST_AID_KIT,
+                item_id::FIELD_FIRST_AID_KIT,
+                item_id::AKS_74U_MAGAZINE,
+                item_id::ENFIELD_L85S_MAGAZINE,
+            ]
+        );
     }
 
     #[test]

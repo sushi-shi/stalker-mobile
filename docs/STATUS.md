@@ -4,6 +4,12 @@ Last updated: 2026-08-21
 
 ## Completed
 
+- Made the modern inventory sort total across every item type (2026-08-21).
+  Equipped occurrences remain first in loadout order; the remainder now uses
+  one shared category-plus-raw-type key for weapons, all six armors, all seven
+  artifacts, consumables, and all magazine types. The only deliberate subtype
+  exception is the stronger military first-aid kit preceding the field kit.
+
 - Removed the last equipment-only carousel rendering branch (2026-08-21).
   Equipment, corpse search, and merchant strips now use the same item clip,
   grid placement, and selected-tile outline code; equipment-slot artwork is a

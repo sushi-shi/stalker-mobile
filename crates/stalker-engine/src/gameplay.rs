@@ -1614,32 +1614,14 @@ impl GameplayState {
 
     /// Modern equipment-screen sort: equipped occurrences first, followed
     /// by weapons, armor, artifacts, first aid, anti-radiation medicine, and
-    /// ammunition. Unknown and quest-like carried rows remain at the end.
+    /// ammunition. Every category then uses raw item-type order; the shared
+    /// item key carries the one requested quality exception for military
+    /// first aid. Unknown and quest-like carried rows remain at the end.
     pub fn sort_inventory(&self, inventory: &mut Vec<InventoryItem>) {
-        use crate::items::{item_class, ItemClass};
-
         self.keep_equipped_items_first(inventory);
         let equipped_count = self.equipped_inventory_slots(inventory).len();
-        inventory[equipped_count..].sort_by_key(|item| {
-            let category = match item_class(item.item_type) {
-                ItemClass::Pistol | ItemClass::Rifle => 0,
-                ItemClass::Armor => 1,
-                ItemClass::Artifact => 2,
-                ItemClass::FirstAid => 3,
-                ItemClass::AntiRadiation => 4,
-                ItemClass::Magazine => 5,
-                _ => 6,
-            };
-            let priority = match item.item_type {
-                item_id::MILITARY_FIRST_AID_KIT => 0,
-                item_id::FIELD_FIRST_AID_KIT => 1,
-                item_id::AKS_74U_MAGAZINE => 0,
-                item_id::GROZA_OC_14_MAGAZINE => 1,
-                item_id::ENFIELD_L85S_MAGAZINE => 2,
-                _ => 0,
-            };
-            (category, priority)
-        });
+        inventory[equipped_count..]
+            .sort_by_key(|item| crate::items::inventory_type_sort_key(item.item_type));
     }
 
     /// `activateInventoryItem(short)` for a caller that holds only an item
@@ -5949,6 +5931,16 @@ mod tests {
         context.push_inventory_item(item_id::LEATHER_JACKET);
         context.push_inventory_item(item_id::AK_47);
         context.push_inventory_item(item_id::ANTI_RADIATION_COMPLEX);
+        context.push_inventory_item(item_id::ECOLOGIST_SSP_99);
+        context.push_inventory_item(item_id::CHAIN_ARMOR_JACKET);
+        context.push_inventory_item(item_id::STALKER_OVERALLS);
+        context.push_inventory_item(item_id::SEVA_FLAK_JACKET);
+        context.push_inventory_item(item_id::MERCENARY_OVERALLS);
+        context.push_inventory_item(item_id::FLASH);
+        context.push_inventory_item(item_id::CRYSTAL);
+        context.push_inventory_item(item_id::MOONLIGHT);
+        context.push_inventory_item(item_id::FIREBALL);
+        context.push_inventory_item(item_id::JELLYFISH);
         let battery = context.push_inventory_item(item_id::BATTERY);
         let battery_slot = context
             .inventory
@@ -5970,6 +5962,16 @@ mod tests {
                 item_id::BATTERY,
                 item_id::AK_47,
                 item_id::LEATHER_JACKET,
+                item_id::CHAIN_ARMOR_JACKET,
+                item_id::MERCENARY_OVERALLS,
+                item_id::SEVA_FLAK_JACKET,
+                item_id::STALKER_OVERALLS,
+                item_id::ECOLOGIST_SSP_99,
+                item_id::JELLYFISH,
+                item_id::FIREBALL,
+                item_id::CRYSTAL,
+                item_id::FLASH,
+                item_id::MOONLIGHT,
                 item_id::HOLLOW,
                 item_id::MILITARY_FIRST_AID_KIT,
                 item_id::FIELD_FIRST_AID_KIT,
