@@ -512,25 +512,32 @@ clears:
   completes — the artifact is searched off his corpse through the same
   transfer screen as the authored l0 bodies, spent on close like them.
   The 250 money keeps its immediate grant in the refusal itself: money
-  never waits on a body, exactly as the spoils classification rules. His placed character freezes on the shared corpse frame
+  never waits on a body, exactly as the spoils classification rules.
+  His corpse is *frame-driven*: the live frame names the dead speakers
+  (`GameFrame::dead_speakers`, from the campaign facts alone) and the
+  presenter holds his placed character on the shared corpse frame,
+  pulled 2.2 units toward the entry viewpoint so the flat pose clears
+  the wall — the resident scene never rebuilds for a death. His placed character freezes on the shared corpse frame
   (`whistler-dead` scene variant) and a resident scene rebuilds in place.
   The recovered graph keeps its spoken payout and no body trigger; content
   without the definitions row can never stage one. Gates:
   `stalker-engine/tests/whistler_camp.rs` and
   `stalker-present/tests/whistler_death_staging.rs`.
-- Choosing to kill Manikovskiy makes the scientist fight back instead of
-  vanishing behind a flag. The shipped `manikovskiy-shipped` graph adds
-  `start_combat` to the kill branch, and the `[[hostiles]]` definitions
-  row declares what he fights as and what his corpse holds. The archetype
-  is `stalker-enfield`: his seated character is the shared pstalker
-  sitter (object 64), the stalker archetypes bind that same skin
-  standing, the most experienced stalker tier gives him the top stalker
-  hit points, and the render bundle arms the seated body with the same
-  Enfield (replacing the record's authored pistol accessory) so the man
-  holds one gun before and after the aggression. As a seated interactive
-  he keeps every recovered rule — untouchable by bullets like any other
-  placed character; the conversation's kill choice is the one and only
-  way he turns. The engine converts his placed character into a live enemy record
+- Choosing to kill Manikovskiy now *shoots him where he sits* — the same
+  death Whistler's refusal deals, with the shot heard on the choice
+  press. The recovered graph is unchanged (its kill branch already
+  records `chose-to-kill-manikovskiy` and the radio unlock); the engine
+  stages one of the four authored body triggers 31–34 (`[[triggers]]`,
+  one artifact each: Jellyfish, Fireball, Crystal, Moonlight) on his
+  interactive, drawn with the seeded session randomness, so his corpse
+  carries exactly one artifact through the standard transfer search,
+  spent on close. His corpse is frame-driven exactly like Whistler's:
+  the presenter poses his placed character on the shared corpse frame
+  from `GameFrame::dead_speakers`, with no scene rebuild. Content
+  without the definitions rows — the recovered set — keeps the silent
+  resolution and no body. As a seated interactive he keeps every
+  recovered rule; the conversation's kill choice is the one and only way
+  he dies. The engine converts his placed character into a live enemy record
   at his own spot — the ordinary defeat, respawn, and clear machinery own
   him from there — and while the row's recorded flag
   (`chose-to-kill-manikovskiy`) stands, every rebuild of l10 restages

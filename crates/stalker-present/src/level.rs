@@ -42,20 +42,9 @@ pub struct LevelRenderBundle {
     /// becoming a new campaign location.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene_variant: Option<String>,
-    /// How many hostile-speaker conversions the source world carried when
-    /// this bundle was assembled. A resident scene compares it against the
-    /// live snapshot's count to know a conversation just armed an enemy and
-    /// the geometry must rebuild in place. Zero — every recovered build —
-    /// is omitted from the wire.
-    #[serde(default, skip_serializing_if = "hostile_count_is_zero")]
-    pub hostile_conversions: usize,
     pub manifest: LevelPlacementManifest,
     pub assets: Vec<LevelRenderAsset>,
     pub sprite_textures: Vec<String>,
-}
-
-fn hostile_count_is_zero(count: &usize) -> bool {
-    *count == 0
 }
 
 /// One model/override-texture pair to load, with the archive texture name of
@@ -897,188 +886,87 @@ pub fn world_render_bundle_for_campaign(
         profile,
         secret_trader_unlocked(campaign),
     )?;
-    // Refusing Whistler kills him: his placed character holds the shared
-    // corpse frame instead of the wounded idle, and the bundle names the
-    // staging so a resident scene knows to reload when he dies mid-visit.
-    if world.level_id().as_str() == format!("levels/l{}", stalker_engine::WHISTLER_SITE.0)
-        && stalker_engine::whistler_refused_dead(campaign)
-    {
-        stage_whistler_corpse(world, &mut bundle);
-    }
-    // A hostile-speaker conversion put an enemy record at a placed
-    // character's own spot; the character itself must stop drawing or the
-    // scene shows the man twice — seated beside the enemy he became. The
-    // enemy body comes from the map's enemy records like every other
-    // enemy's. The count lets a resident scene notice the conversion.
-    for hostile in world.hostile_slots() {
-        let Some(section) = bundle
-            .manifest
-            .sections
-            .iter_mut()
-            .find(|section| section.index == hostile.section)
-        else {
-            continue;
-        };
-        section
-            .instances
-            .retain(|instance| instance.interactive_index != Some(hostile.interactive_index));
-    }
-    bundle.hostile_conversions = world.hostile_slots().len();
-    stage_hostile_speaker_weapons(world, content, profile, &mut bundle)?;
+    // Speaker deaths — Whistler's refusal, Manikovskiy's kill — are
+    // deliberately not staged here: the live frame carries them
+    // ([`crate::GameFrame::dead_speakers`]) and the presenter poses the
+    // corpses, so a resident scene never rebuilds for a death.
+    let _ = campaign;
     Ok(bundle)
 }
 
-/// Arms every speaker the data can turn hostile with his fighting weapon
-/// while he is still seated: the man holds the same gun before and after
-/// the aggression, so the conversion changes his posture, never his kit.
-/// An authored seated accessory is replaced by the archetype's weapon; a
-/// converted speaker's instance is already gone from the bundle — his
-/// enemy body carries the weapon through the ordinary enemy composition.
-fn stage_hostile_speaker_weapons(
-    world: &LevelWorld,
-    content: &ContentDatabase,
-    profile: LevelRuntimeProfile,
-    bundle: &mut LevelRenderBundle,
-) -> Result<(), LevelBundleError> {
-    let Ok(data) = stalker_engine::data::GameData::from_definitions(content.definitions()) else {
-        return Ok(());
-    };
-    let use_sony_art =
-        profile == LevelRuntimeProfile::M3g && sony_character_port_available(content);
-    for (speaker, hostile) in data.hostile_speakers() {
-        let Some(state) = stalker_content::n70_dialogue_bindings()
+/// One placed speaker whose death the live frame poses: the primitives of
+/// his seated character hold the shared corpse frame and his body shifts
+/// toward the room's entry viewpoint, so the flat pose clears the wall
+/// behind the seat while the engine's aim window — computed from the
+/// unmoved map record — still lands on the body.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpeakerBody {
+    pub entity: String,
+    pub section: usize,
+    /// Section-local index among the section's interactive instances.
+    pub interactive_index: usize,
+    pub corpse_translation: [f32; 3],
+}
+
+/// How far a posed corpse is pulled toward the room's entry viewpoint.
+pub const SPEAKER_CORPSE_PULL: f32 = 2.2;
+
+/// The mortal speakers of one level world — Whistler (l4 s8) and
+/// Manikovskiy (l10 s6) — resolved to their placed instances. The engine's
+/// site constants own the identities; this resolves the render-side facts
+/// once per assembly.
+pub fn speaker_bodies(world: &LevelWorld) -> Vec<SpeakerBody> {
+    let map = world.map();
+    let sites = [
+        (
+            stalker_engine::whistler_entity().as_str(),
+            stalker_engine::WHISTLER_SITE,
+            stalker_engine::whistler_interactive_index(map),
+        ),
+        (
+            stalker_engine::manikovskiy_entity().as_str(),
+            stalker_engine::MANIKOVSKIY_SITE,
+            stalker_engine::manikovskiy_interactive_index(map),
+        ),
+    ];
+    let mut bodies = Vec::new();
+    for (entity, site, index) in sites {
+        if world.level_id().as_str() != format!("levels/l{}", site.0) {
+            continue;
+        }
+        let Some(interactive_index) = index else {
+            continue;
+        };
+        let Some(section) = map.sections.get(site.1) else {
+            continue;
+        };
+        let Some(instance) = section
+            .instances
             .iter()
-            .find(|binding| binding.id == speaker)
-            .and_then(|binding| u8::try_from(binding.speaker_id).ok())
+            .filter(|instance| instance.kind == LevelInstanceKind::Interactive)
+            .nth(interactive_index)
         else {
             continue;
         };
-        let Some(weapon) = enemy_weapon_user_id(i8::from(hostile.archetype)) else {
-            continue;
-        };
-        for (section_index, section) in world.map().sections.iter().enumerate() {
-            let Some(interactive_index) = section
-                .instances
-                .iter()
-                .filter(|instance| instance.kind == LevelInstanceKind::Interactive)
-                .position(|instance| instance.state == Some(state))
-            else {
-                continue;
-            };
-            let Some(manifest_section) = bundle
-                .manifest
-                .sections
-                .iter_mut()
-                .find(|section| section.index == section_index)
-            else {
-                continue;
-            };
-            let Some(instance) = manifest_section
-                .instances
-                .iter_mut()
-                .find(|instance| instance.interactive_index == Some(interactive_index))
-            else {
-                continue;
-            };
-            let Some(body) = instance.character_components.first().cloned() else {
-                continue;
-            };
-            // The authored record may seat him with a different accessory —
-            // the scientist's own pistol — which the fighting weapon
-            // replaces: same gun before and after the aggression.
-            instance.character_components.truncate(1);
-            let mut asset_keys = AssetKeys::new();
-            let component = if use_sony_art {
-                let Some(model) = sony_weapon_model(weapon) else {
-                    continue;
-                };
-                character_component(
-                    model,
-                    None,
-                    Vec::new(),
-                    Vec::new(),
-                    body.animation_time_ms,
-                    &mut asset_keys,
-                )
-            } else {
-                character_component(
-                    &body.model.name,
-                    None,
-                    vec![weapon],
-                    Vec::new(),
-                    body.animation_time_ms,
-                    &mut asset_keys,
-                )
-            };
-            instance.character_components.push(component);
-            for (model, texture) in asset_keys.into_keys() {
-                let staged = bundle
-                    .assets
-                    .iter()
-                    .any(|asset| asset.model == model && asset.texture == texture);
-                if !staged {
-                    bundle.assets.push(render_asset(content, model, texture)?);
-                }
+        let mut translation = instance.position;
+        if let Some(viewpoint) = section.viewpoints.first() {
+            let dx = viewpoint.position[0] - translation[0];
+            let dz = viewpoint.position[2] - translation[2];
+            let length = (dx * dx + dz * dz).sqrt();
+            if length > f32::EPSILON {
+                let pull = SPEAKER_CORPSE_PULL.min(length * 0.7);
+                translation[0] += dx / length * pull;
+                translation[2] += dz / length * pull;
             }
         }
+        bodies.push(SpeakerBody {
+            entity: entity.to_owned(),
+            section: site.1,
+            interactive_index,
+            corpse_translation: translation,
+        });
     }
-    Ok(())
-}
-
-/// The bundle variant name a dead Whistler stages under.
-pub const WHISTLER_DEAD_SCENE_VARIANT: &str = "whistler-dead";
-
-/// How far the staged corpse is pulled toward the room's entry viewpoint.
-/// The corpse frame lies the body flat, and flat from the seated spot
-/// reaches into the wall behind him; the pull is along the sight line from
-/// the viewpoint, so the engine's aim window — whose yaw is computed from
-/// the unmoved map record — still lands on the body.
-pub const WHISTLER_CORPSE_PULL: f32 = 2.2;
-
-/// Freezes Whistler's character components on the shared corpse frame —
-/// `ENEMY_CORPSE_POSE_MS`, the clip frame every defeated body holds — and
-/// pulls the body clear of the wall behind his seated spot.
-fn stage_whistler_corpse(world: &LevelWorld, bundle: &mut LevelRenderBundle) {
-    bundle.scene_variant = Some(WHISTLER_DEAD_SCENE_VARIANT.to_owned());
-    let Some(index) = stalker_engine::whistler_interactive_index(world.map()) else {
-        return;
-    };
-    let viewpoint = world
-        .map()
-        .sections
-        .get(stalker_engine::WHISTLER_SITE.1)
-        .and_then(|section| section.viewpoints.first())
-        .map(|viewpoint| viewpoint.position);
-    let Some(section) = bundle
-        .manifest
-        .sections
-        .iter_mut()
-        .find(|section| section.index == stalker_engine::WHISTLER_SITE.1)
-    else {
-        return;
-    };
-    let Some(instance) = section
-        .instances
-        .iter_mut()
-        .find(|instance| instance.interactive_index == Some(index))
-    else {
-        return;
-    };
-    instance.animation_time_ms = stalker_engine::enemy_pose::ENEMY_CORPSE_POSE_MS;
-    for component in &mut instance.character_components {
-        component.animation_time_ms = stalker_engine::enemy_pose::ENEMY_CORPSE_POSE_MS;
-    }
-    if let (Some(viewpoint), Some(transform)) = (viewpoint, instance.transform.as_mut()) {
-        let translation = &mut transform.translation;
-        let dx = viewpoint[0] - translation[0];
-        let dz = viewpoint[2] - translation[2];
-        let length = (dx * dx + dz * dz).sqrt();
-        if length > f32::EPSILON {
-            let pull = WHISTLER_CORPSE_PULL.min(length * 0.7);
-            translation[0] += dx / length * pull;
-            translation[2] += dz / length * pull;
-        }
-    }
+    bodies
 }
 
 fn world_render_bundle_with_trader_state(
@@ -1267,7 +1155,6 @@ fn world_render_bundle_with_trader_state(
     Ok(LevelRenderBundle {
         level: world.level_id().clone(),
         scene_variant: None,
-        hostile_conversions: 0,
         manifest: LevelPlacementManifest {
             runtime_profile: profile,
             initial_section_index: level.initial_section_index,

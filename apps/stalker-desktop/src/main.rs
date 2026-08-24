@@ -381,6 +381,7 @@ impl HostApp {
             base_phase_offsets_ms,
             &assembled.partitions,
             assembled.scene.primitives.len(),
+            Vec::new(),
         );
         let animation_duration_ms = Some(stalker_engine::ENEMY_MOVEMENT_CYCLE_MILLIS as f32);
         let renderer = LevelSceneRenderer::new(

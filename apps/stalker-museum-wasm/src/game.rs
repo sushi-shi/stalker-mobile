@@ -87,7 +87,6 @@ fn boot_snapshot() -> stalker_engine::GameSnapshot {
         ending_triggered: false,
         level: None,
         gameplay: None,
-        hostile_conversions: 0,
         entities: Vec::new(),
         active_dialogue: None,
     }
@@ -1952,11 +1951,18 @@ impl ModernGame {
             .map(|live| live.as_ref().map_or(0.0, |live| live.phase_offset_ms))
             .collect();
         let primitive_count = assembled.scene.primitives.len();
+        let speaker_bodies = self
+            .session
+            .borrow()
+            .level_world()
+            .map(stalker_present::speaker_bodies)
+            .unwrap_or_default();
         let presenter = GamePresenter::new(
             primitive_roles,
             base_phase_offsets_ms,
             &assembled.partitions,
             primitive_count,
+            speaker_bodies,
         );
         // The scene about to be uploaded *is* this bundle's level, and the
         // chrome's recovered level map (the connection reticle reads it) is

@@ -54,8 +54,6 @@ pub const MODERN_WHISTLER_CAMP_SOURCE: &str = include_str!("../dialogues/modern/
 pub const MODERN_COWARD_SOURCE: &str = include_str!("../dialogues/modern/coward-shipped.dlg");
 pub const MODERN_PARENT_SOURCE: &str = include_str!("../dialogues/modern/parent-shipped.dlg");
 pub const MODERN_WHISTLER_SOURCE: &str = include_str!("../dialogues/modern/whistler-shipped.dlg");
-pub const MODERN_MANIKOVSKIY_SOURCE: &str =
-    include_str!("../dialogues/modern/manikovskiy-shipped.dlg");
 
 /// The camp dismissal's runtime-authored text key. It is deliberately not a
 /// `dialogue-line-<slot>` key: the words come from the language tree's
@@ -123,8 +121,6 @@ pub fn install_n70_dialogues(database: &mut ContentDatabase) -> Result<(), Conte
     debug_assert_eq!(id.as_str(), "parent-shipped");
     let id = database.install_dialogue_source(MODERN_WHISTLER_SOURCE, Some(&registry))?;
     debug_assert_eq!(id.as_str(), "whistler-shipped");
-    let id = database.install_dialogue_source(MODERN_MANIKOVSKIY_SOURCE, Some(&registry))?;
-    debug_assert_eq!(id.as_str(), "manikovskiy-shipped");
     Ok(())
 }
 
@@ -149,8 +145,5 @@ mod tests {
         let graph = crate::compile_dialogue(MODERN_WHISTLER_SOURCE, Some(&registry))
             .expect("the shipped Whistler conversation compiles");
         assert_eq!(graph.id.as_str(), "whistler-shipped");
-        let graph = crate::compile_dialogue(MODERN_MANIKOVSKIY_SOURCE, Some(&registry))
-            .expect("the shipped Manikovskiy conversation compiles");
-        assert_eq!(graph.id.as_str(), "manikovskiy-shipped");
     }
 }

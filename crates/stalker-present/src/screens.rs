@@ -4179,7 +4179,6 @@ mod tests {
             ending_triggered: false,
             level: None,
             gameplay: None,
-            hostile_conversions: 0,
             entities: Vec::new(),
             active_dialogue: None,
         }

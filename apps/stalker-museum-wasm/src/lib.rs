@@ -2788,6 +2788,7 @@ fn assemble_level_builds(
         base_phase_offsets_ms,
         &assembled.partitions,
         assembled.scene.primitives.len(),
+        Vec::new(),
     );
     let mut resident = Vec::with_capacity(builds.len());
     for (slot, (id, manifest)) in builds.iter().enumerate() {

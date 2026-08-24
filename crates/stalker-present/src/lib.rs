@@ -23,10 +23,10 @@ pub use camera::{
 pub use level::{
     enemy_body_texture_name, enemy_mascot_models, enemy_weapon_slot, enemy_weapon_user_id,
     level_inspection_runtime, level_inspection_sections, level_render_bundle,
-    session_render_bundle, stage_autumn_camp, weapon_slot_name, world_render_bundle,
-    world_render_bundle_for_campaign, EnemySkinTier, LevelBundleError, LevelRenderAsset,
-    LevelRenderBundle, AUTUMN_CAMP_LOCATION_ID, AUTUMN_CAMP_SCENE_ID, CHARACTER_BODY_USER_IDS,
-    ENEMY_ARCHETYPE_COUNT, FACTION_BODY_TEXTURES,
+    session_render_bundle, speaker_bodies, stage_autumn_camp, weapon_slot_name,
+    world_render_bundle, world_render_bundle_for_campaign, EnemySkinTier, LevelBundleError,
+    LevelRenderAsset, LevelRenderBundle, SpeakerBody, AUTUMN_CAMP_LOCATION_ID,
+    AUTUMN_CAMP_SCENE_ID, CHARACTER_BODY_USER_IDS, ENEMY_ARCHETYPE_COUNT, FACTION_BODY_TEXTURES,
 };
 
 use serde::{Deserialize, Serialize};
@@ -229,6 +229,12 @@ pub struct GameFrame {
     /// `World.enemyTargetMarkerSprite`: the blood billboard shown after a hit.
     #[serde(default)]
     pub target_marker: stalker_engine::TargetMarker,
+    /// Campaign entities whose placed characters are dead this frame:
+    /// Whistler after the refusal, Manikovskiy after the kill choice. The
+    /// presenter maps each to its placed body and poses the corpse — the
+    /// resident scene never rebuilds for a death.
+    #[serde(default)]
+    pub dead_speakers: Vec<String>,
 }
 
 /// The minimal honest HUD state of the gameplay slice: recovered player
@@ -359,6 +365,27 @@ impl Presentation {
                 }
             })
             .collect();
+        // The two campaign deaths the frame carries: presentation poses the
+        // corpses from these facts alone, with no scene rebuild.
+        let mut dead_speakers = Vec::new();
+        if snapshot
+            .entity_triggers
+            .get(stalker_engine::whistler_entity().as_str())
+            .map(String::as_str)
+            == Some("none")
+            && !snapshot
+                .flags
+                .contains(stalker_engine::WHISTLER_RESCUE_FLAG)
+        {
+            dead_speakers.push(stalker_engine::whistler_entity().as_str().to_owned());
+        }
+        if snapshot
+            .flags
+            .contains(stalker_engine::CHOSE_TO_KILL_MANIKOVSKIY_FLAG)
+        {
+            dead_speakers.push(stalker_engine::manikovskiy_entity().as_str().to_owned());
+        }
+
         Some(GameFrame {
             section_index,
             camera: CameraSnapshot {
@@ -386,6 +413,7 @@ impl Presentation {
             paused: snapshot.paused,
             muzzle_flash: gameplay.enemies.muzzle_flash,
             target_marker: gameplay.enemies.target_marker,
+            dead_speakers,
         })
     }
 
@@ -671,7 +699,6 @@ mod tests {
             ending_triggered: false,
             level: Some(LevelId::new("levels/l0").unwrap()),
             gameplay: Some(slice_gameplay()),
-            hostile_conversions: 0,
             entities: Vec::new(),
             active_dialogue: None,
         }

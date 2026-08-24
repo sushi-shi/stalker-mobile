@@ -1536,7 +1536,7 @@ impl GameplayState {
         context.flags.remove("map-available");
         context.flags.remove("ending-cutscene-active");
         context.flags.remove("gave-first-aid-to-whistler");
-        context.flags.remove("chose-to-kill-manikovskiy");
+        context.flags.remove(CHOSE_TO_KILL_MANIKOVSKIY_FLAG);
         context
             .flags
             .retain(|flag| !flag.starts_with(MISSION_REWARD_PAID_PREFIX));
@@ -3937,54 +3937,6 @@ impl GameplayState {
     /// s0 that is a hard softlock, because Kobold's handover is the only
     /// key to the section's only exit. An abandoned conversation therefore
     /// spends nothing.
-    /// Installs a just-staged hostile-speaker enemy into the live section:
-    /// the defeat table grows to cover the appended record and the whole
-    /// sublevel enemy runtime rebuilds from the mutated map, exactly as a
-    /// section entry would. The guards already down stay down — their
-    /// defeat bits survive — while the fresh record spawns live.
-    pub(crate) fn install_hostile_enemy(
-        &mut self,
-        map: &LevelMap,
-        context: &mut DialogueContext,
-        random: &mut JavaRandom,
-        effects: &mut FrameEffects,
-    ) {
-        let section = self.current_section;
-        if let (Some(defeated), Some(map_section)) =
-            (self.defeated.get_mut(section), map.sections.get(section))
-        {
-            defeated.resize(map_section.enemies.len(), false);
-        }
-        self.load_sublevel_runtime(map, context, random, effects);
-    }
-
-    /// Stages a converted speaker's authored drop on his own corpse: the
-    /// item joins the section's unclaimed rewards, his slot becomes the
-    /// loot body, and the spoils interactive syncs — the same searchable
-    /// corpse flow every cleared room uses. The auto-pickup convenience
-    /// grants directly, exactly as it does for clear rewards.
-    pub(crate) fn stage_hostile_drop(
-        &mut self,
-        map: &LevelMap,
-        slot: usize,
-        item: ItemId,
-        context: &mut DialogueContext,
-        effects: &mut FrameEffects,
-    ) {
-        if self.auto_pickup {
-            self.add_inventory_item(context, item, effects);
-            return;
-        }
-        let section = self.current_section;
-        if let Some(items) = self.clear_reward_items.get_mut(section) {
-            items.push(item);
-        }
-        if let Some(body) = self.loot_body_by_section.get_mut(section) {
-            *body = Some(slot);
-        }
-        self.sync_spoils_interactive(map);
-    }
-
     pub(crate) fn rearm_active_interactive(&mut self, map: &LevelMap) {
         let Some(index) = self.active_dialogue_interactive else {
             return;
@@ -6256,6 +6208,39 @@ pub fn whistler_interactive_index(map: &LevelMap) -> Option<usize> {
         .iter()
         .filter(|instance| instance.kind == stalker_scene::LevelInstanceKind::Interactive)
         .position(|instance| instance.state == Some(16))
+}
+
+/// Manikovskiy's home: the l10 room where the scientist waits with his
+/// guards.
+pub const MANIKOVSKIY_SITE: (i32, usize) = (10, 6);
+
+/// The campaign flag the kill choice records. One owner for the literal
+/// the reset, the restore, and the death staging all read.
+pub const CHOSE_TO_KILL_MANIKOVSKIY_FLAG: &str = "chose-to-kill-manikovskiy";
+
+/// Manikovskiy's campaign entity: the one ID his dialogue actions address.
+pub fn manikovskiy_entity() -> &'static stalker_content::EntityId {
+    static ENTITY: std::sync::OnceLock<stalker_content::EntityId> = std::sync::OnceLock::new();
+    ENTITY
+        .get_or_init(|| stalker_content::EntityId::new("manikovskiy").expect("constant entity ID"))
+}
+
+/// Whether the campaign shot Manikovskiy where he sits: the kill choice's
+/// recorded flag. His seated character then holds the corpse frame and his
+/// interactive carries whichever authored body trigger the death rolled.
+pub fn manikovskiy_killed(context: &DialogueContext) -> bool {
+    context.flags.contains(CHOSE_TO_KILL_MANIKOVSKIY_FLAG)
+}
+
+/// The section-local index of Manikovskiy's placed character among l10 s6's
+/// interactive instances, from his recovered speaker trigger (17).
+pub fn manikovskiy_interactive_index(map: &LevelMap) -> Option<usize> {
+    map.sections
+        .get(MANIKOVSKIY_SITE.1)?
+        .instances
+        .iter()
+        .filter(|instance| instance.kind == stalker_scene::LevelInstanceKind::Interactive)
+        .position(|instance| instance.state == Some(17))
 }
 
 pub fn secret_trader_interactive_index(map: &LevelMap) -> Option<usize> {

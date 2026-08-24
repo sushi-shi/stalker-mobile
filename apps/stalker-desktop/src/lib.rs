@@ -458,7 +458,10 @@ pub struct NativePlay {
 
 /// The shared pose presenter for one assembled level. Boot and a mid-campaign
 /// level arrival build it the same way, so the two cannot drift.
-fn level_presenter(assembled: &AssembledLevelScene<TextureHandle>) -> GamePresenter {
+fn level_presenter(
+    assembled: &AssembledLevelScene<TextureHandle>,
+    speaker_bodies: Vec<stalker_present::SpeakerBody>,
+) -> GamePresenter {
     let base_phase_offsets = assembled
         .live_primitives
         .iter()
@@ -469,6 +472,7 @@ fn level_presenter(assembled: &AssembledLevelScene<TextureHandle>) -> GamePresen
         base_phase_offsets,
         &assembled.partitions,
         assembled.scene.primitives.len(),
+        speaker_bodies,
     )
 }
 
@@ -496,7 +500,11 @@ impl NativePlay {
     ) -> Result<Self, DesktopError> {
         let pack =
             ChromePack::from_content(&content).map_err(|error| DesktopError(error.to_string()))?;
-        let presenter = level_presenter(assembled);
+        let speaker_bodies = session
+            .level_world()
+            .map(stalker_present::speaker_bodies)
+            .unwrap_or_default();
+        let presenter = level_presenter(assembled, speaker_bodies);
         let resident_interactive_bounds = assembled.interactive_character_bounds();
         let snapshot = session.snapshot();
         apply_resident_scene_policy(&mut session, Some(&resident), &snapshot, &mut []);
@@ -586,8 +594,13 @@ impl NativePlay {
     /// [`Self::adopt_level`] because a host builds its GPU renderer by moving
     /// the assembly apart, and the adoption must not be able to land while
     /// that upload is still failing.
-    pub fn presenter_for(assembled: &AssembledLevelScene<TextureHandle>) -> GamePresenter {
-        level_presenter(assembled)
+    pub fn presenter_for(&self, assembled: &AssembledLevelScene<TextureHandle>) -> GamePresenter {
+        let speaker_bodies = self
+            .session
+            .level_world()
+            .map(stalker_present::speaker_bodies)
+            .unwrap_or_default();
+        level_presenter(assembled, speaker_bodies)
     }
 
     /// Adopts the scene the host just re-assembled and uploaded for the level

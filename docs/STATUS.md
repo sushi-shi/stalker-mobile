@@ -13,18 +13,16 @@ Last updated: 2026-08-24
   250 money keeps its immediate grant (money never waits on a body); his
   character holds the shared corpse frame under the `whistler-dead`
   scene variant and resident scenes reload in place.
-  **Manikovskiy:** the kill choice starts combat — the new `[[hostiles]]`
-  definitions row (speaker, archetype, recorded flag, drop pool) turns
-  his placed character into a live `stalker-enfield` enemy record (the
-  same pstalker skin his seated body wears, at the top stalker hit
-  points, holding the same Enfield seated and standing) fought,
-  respawned, and cleared by the ordinary machinery; the conversation's
-  kill choice is the only way he turns. His death drops
-  exactly one of `{120 Jellyfish, 121 Fireball, 122 Crystal, 124
-  Moonlight}` (seeded roll, once per campaign) onto his own corpse via
-  the spoils search. `GameSnapshot`/`LevelRenderBundle` gained
-  skip-if-zero `hostile_conversions` counts for in-place scene rebuilds
-  — recovered wire bytes unchanged. Alongside: an abandoned conversation
+  **Manikovskiy:** the kill choice shoots him where he sits — the same
+  death, with the shot heard on the choice press. The recovered graph is
+  unchanged; the engine stages one of the four authored body triggers
+  31–34 (one artifact each: Jellyfish, Fireball, Crystal, Moonlight) by
+  seeded roll, so his corpse carries exactly one artifact through the
+  standard transfer search. Both corpses are *frame-driven*: the live
+  frame names the dead speakers, the presenter poses the placed
+  characters on the shared corpse frame pulled toward the entry
+  viewpoint, and the resident scene never rebuilds for a death — no
+  scene variants, no staleness counters. Alongside: an abandoned conversation
   re-arms its speaker's interactive (the Kobold l16 softlock shape), and
   the dead shipped 104/105 price rows are gone. Gates:
   `manikovskiy_hostility.rs`, `manikovskiy_staging.rs`,

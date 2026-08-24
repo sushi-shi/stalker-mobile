@@ -278,6 +278,29 @@ transfer = [110, 103]
 code = 30
 transfer = [124]
 
+# Manikovskiy's body. The kill choice shoots him where he sits — the same
+# death Whistler's refusal deals — and his corpse carries exactly one of
+# the four artifacts, drawn with the seeded session randomness at the
+# kill: the engine stages one of these four codes on his interactive when
+# the recovered kill branch completes. 31-34 sit in the same recovered
+# gap as 27-30; no level source places them.
+
+[[triggers]]
+code = 31
+transfer = [120]
+
+[[triggers]]
+code = 32
+transfer = [121]
+
+[[triggers]]
+code = 33
+transfer = [122]
+
+[[triggers]]
+code = 34
+transfer = [124]
+
 # The l9 blocked stash: the recovered requirement demands quest item 127,
 # which that campaign route cannot hold; rescuing Whistler is the reviewed
 # alternative key. The l0 turning-tutorial body stays inert until the l0s1
@@ -317,24 +340,6 @@ graph = "parent-shipped"
 [[dialogue.variants]]
 speaker = "whistler"
 graph = "whistler-shipped"
-
-# Choosing to kill Manikovskiy makes him fight back instead of vanishing
-# behind a flag: the shipped graph starts combat, and this row says what he
-# fights as and what his corpse holds — exactly one of the four artifacts,
-# drawn with the seeded session randomness at his death. His seated
-# character is the shared pstalker sitter (object 64), and the stalker
-# archetypes bind that same skin standing, so the most experienced stalker
-# keeps his look while giving him the top stalker hit points.
-
-[[dialogue.variants]]
-speaker = "manikovskiy"
-graph = "manikovskiy-shipped"
-
-[[hostiles]]
-speaker = "manikovskiy"
-archetype = "stalker-enfield"
-flag = "chose-to-kill-manikovskiy"
-drops = [120, 121, 122, 124]
 
 [[merchant_promotions]]
 location = 1

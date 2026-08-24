@@ -111,7 +111,7 @@ impl Host {
             let (bundle, assembled, _warnings) =
                 assemble_live_level(&self.content, &self.play.session)
                     .expect("the arrived level assembles");
-            let presenter = NativePlay::presenter_for(&assembled);
+            let presenter = self.play.presenter_for(&assembled);
             self.play.adopt_level(
                 ResidentLevel::of_bundle(&bundle),
                 presenter,

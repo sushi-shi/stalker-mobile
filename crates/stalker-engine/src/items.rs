@@ -794,6 +794,18 @@ pub mod trigger_code {
     /// definitions row for it (the recovered set) never stages it. 30
     /// sits in the same recovered gap as 27–29.
     pub const WHISTLER_BODY: TriggerCode = TriggerCode(30);
+    /// **Shipped addition.** Manikovskiy's body: the kill choice shoots
+    /// him where he sits, and the death rolls exactly one of these four
+    /// authored codes onto his interactive — each hands over one artifact
+    /// through the same transfer screen as the other bodies. Content
+    /// without the definitions rows (the recovered set) never stages
+    /// them. 31–34 sit in the same recovered gap as 27–30.
+    pub const MANIKOVSKIY_BODY_CODES: [TriggerCode; 4] = [
+        TriggerCode(31),
+        TriggerCode(32),
+        TriggerCode(33),
+        TriggerCode(34),
+    ];
     pub const SCRIPTED_FIRST: TriggerCode = TriggerCode(50);
     pub const UNLOCK_MAP_AND_PICKUP_131: TriggerCode = TriggerCode(50);
     pub const AWARD_QUEST_ITEMS_140_128: TriggerCode = TriggerCode(51);

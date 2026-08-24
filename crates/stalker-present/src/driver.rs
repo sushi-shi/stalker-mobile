@@ -45,8 +45,6 @@ use crate::{GameFrame, LevelRenderBundle};
 pub struct ResidentLevel {
     level: LevelId,
     scene_variant: Option<String>,
-    /// How many hostile-speaker conversions the uploaded bundle carried.
-    hostile_conversions: usize,
 }
 
 impl ResidentLevel {
@@ -55,7 +53,6 @@ impl ResidentLevel {
         Self {
             level: bundle.level.clone(),
             scene_variant: bundle.scene_variant.clone(),
-            hostile_conversions: bundle.hostile_conversions,
         }
     }
 
@@ -98,33 +95,12 @@ impl ResidentLevel {
         if live != &self.level {
             return Some(live.clone());
         }
-        // A same-level scene fact can change under a resident bundle:
-        // refusing Whistler kills him where he lies, and the geometry the
-        // host uploaded still shows the wounded idle. The bundle names its
-        // staging in `scene_variant`, so comparing against what the live
-        // campaign implies tells the host to rebuild in place. The autumn
-        // camp's variant is host-chosen rather than campaign-derived and is
-        // deliberately not second-guessed here.
-        let whistler_dead = self.level.as_str()
-            == format!("levels/l{}", stalker_engine::WHISTLER_SITE.0)
-            && snapshot
-                .entity_triggers
-                .get(stalker_engine::whistler_entity().as_str())
-                .map(String::as_str)
-                == Some("none")
-            && !snapshot
-                .flags
-                .contains(stalker_engine::WHISTLER_RESCUE_FLAG);
-        let staged_dead =
-            self.scene_variant.as_deref() == Some(crate::level::WHISTLER_DEAD_SCENE_VARIANT);
-        if whistler_dead != staged_dead {
-            return Some(live.clone());
-        }
-        // A hostile-speaker conversion likewise changes the scene under the
-        // host: the man the geometry shows seated is now an enemy record the
-        // uploaded bundle does not carry. The snapshot counts the live
-        // world's conversions; a disagreement means rebuild in place.
-        (snapshot.hostile_conversions != self.hostile_conversions).then(|| live.clone())
+        // Same-level scene facts — Whistler's death, Manikovskiy's — are
+        // carried by the live frame ([`crate::GameFrame::dead_speakers`])
+        // and posed by the presenter, so they never make a resident scene
+        // stale. The autumn camp's variant is host-chosen rather than
+        // campaign-derived and is deliberately not second-guessed here.
+        None
     }
 }
 
@@ -170,6 +146,8 @@ pub struct LivePose {
 pub struct PrimitiveRoles {
     pub enemies: Vec<Option<usize>>,
     pub characters: Vec<bool>,
+    /// The owning interactive-record index of each character primitive.
+    pub interactive_characters: Vec<Option<usize>>,
     pub players: Vec<bool>,
     pub player_weapon_slots: Vec<Option<i8>>,
     pub player_armor_selectors: Vec<Vec<i16>>,
@@ -181,6 +159,7 @@ impl<T> From<&AssembledLevelScene<T>> for PrimitiveRoles {
         Self {
             enemies: assembled.enemy_primitives.clone(),
             characters: assembled.character_primitives.clone(),
+            interactive_characters: assembled.interactive_character_primitives.clone(),
             players: assembled.player_primitives.clone(),
             player_weapon_slots: assembled.player_weapon_slots.clone(),
             player_armor_selectors: assembled.player_armor_selectors.clone(),
@@ -193,6 +172,12 @@ impl<T> From<&AssembledLevelScene<T>> for PrimitiveRoles {
 pub struct GamePresenter {
     enemy_primitives: Vec<Option<usize>>,
     character_primitives: Vec<bool>,
+    interactive_character_primitives: Vec<Option<usize>>,
+    /// The mortal speakers of the resident level, resolved once at
+    /// assembly ([`crate::level::speaker_bodies`]). A frame naming one of
+    /// their entities dead poses that body at the corpse frame and pulls
+    /// it toward the entry viewpoint — no scene rebuild.
+    speaker_bodies: Vec<crate::level::SpeakerBody>,
     player_primitives: Vec<bool>,
     player_weapon_slots: Vec<Option<i8>>,
     player_armor_selectors: Vec<Vec<i16>>,
@@ -213,6 +198,7 @@ impl GamePresenter {
         base_phase_offsets_ms: Vec<f32>,
         partitions: &LevelPartitions,
         primitive_count: usize,
+        speaker_bodies: Vec<crate::level::SpeakerBody>,
     ) -> Self {
         let mut primitive_profiles = vec![None; primitive_count];
         for build in &partitions.builds {
@@ -227,6 +213,8 @@ impl GamePresenter {
         Self {
             enemy_primitives: roles.enemies,
             character_primitives: roles.characters,
+            interactive_character_primitives: roles.interactive_characters,
+            speaker_bodies,
             player_primitives: roles.players,
             player_weapon_slots: roles.player_weapon_slots,
             player_armor_selectors: roles.player_armor_selectors,
@@ -436,6 +424,35 @@ impl GamePresenter {
                     pose.translation = Some(frame.target_marker.position);
                 }
             }
+            if character {
+                // A dead speaker's placed character holds the shared corpse
+                // frame, pulled clear of the wall — driven entirely by the
+                // frame, so the resident scene needs no rebuild.
+                let in_active_slot =
+                    self.primitive_slots.get(index).copied().flatten() == active_slot;
+                if in_active_slot {
+                    if let Some(body) = self
+                        .interactive_character_primitives
+                        .get(index)
+                        .copied()
+                        .flatten()
+                        .and_then(|interactive_index| {
+                            self.speaker_bodies.iter().find(|body| {
+                                body.section == frame.section_index
+                                    && body.interactive_index == interactive_index
+                                    && frame
+                                        .dead_speakers
+                                        .iter()
+                                        .any(|entity| entity == &body.entity)
+                            })
+                        })
+                    {
+                        pose.translation = Some(body.corpse_translation);
+                        pose.phase_offset_ms =
+                            stalker_engine::enemy_pose::ENEMY_CORPSE_POSE_MS - world_time_ms;
+                    }
+                }
+            }
             if let Some(enemy_index) = enemy {
                 let in_active_slot =
                     self.primitive_slots.get(index).copied().flatten() == active_slot;
@@ -535,6 +552,7 @@ mod tests {
             muzzle_flash: stalker_engine::MuzzleFlash::default(),
             target_marker: stalker_engine::TargetMarker::default(),
             paused: false,
+            dead_speakers: Vec::new(),
         }
     }
 
@@ -549,6 +567,7 @@ mod tests {
             PrimitiveRoles {
                 enemies: vec![None, Some(0), Some(0), None],
                 characters: vec![true, false, false, false],
+                interactive_characters: vec![None; 4],
                 players: vec![false; 4],
                 player_weapon_slots: vec![None; 4],
                 player_armor_selectors: Vec::new(),
@@ -557,6 +576,7 @@ mod tests {
             vec![250.0, 300.0, 500.0, 0.0],
             &partitions(),
             4,
+            Vec::new(),
         );
         let poses = presenter.frame_poses(&frame(
             0,
@@ -602,6 +622,7 @@ mod tests {
             PrimitiveRoles {
                 enemies: vec![None; 4],
                 characters: vec![false; 4],
+                interactive_characters: vec![None; 4],
                 players: vec![true; 4],
                 player_weapon_slots: vec![None, Some(2), None, Some(2)],
                 player_armor_selectors: Vec::new(),
@@ -610,6 +631,7 @@ mod tests {
             vec![0.0; 4],
             &partitions(),
             4,
+            Vec::new(),
         );
         let mut walking = frame(0, Vec::new());
         walking.player = Some(crate::PlayerFrame {
@@ -659,6 +681,7 @@ mod tests {
             PrimitiveRoles {
                 enemies: vec![None; 3],
                 characters: vec![false; 3],
+                interactive_characters: vec![None; 3],
                 players: vec![true; 3],
                 player_weapon_slots: vec![None; 3],
                 player_armor_selectors: vec![vec![-1, 110, 113, 114, 115], vec![111], vec![112]],
@@ -667,6 +690,7 @@ mod tests {
             vec![0.0; 3],
             &partitions_single_slot(3),
             3,
+            Vec::new(),
         );
         let mut walking = frame(0, Vec::new());
         walking.player = Some(crate::PlayerFrame {
@@ -703,6 +727,7 @@ mod tests {
             PrimitiveRoles {
                 enemies: vec![None; 4],
                 characters: vec![false; 4],
+                interactive_characters: vec![None; 4],
                 players: vec![false; 4],
                 player_weapon_slots: vec![None; 4],
                 player_armor_selectors: Vec::new(),
@@ -711,6 +736,7 @@ mod tests {
             vec![0.0; 4],
             &partitions(),
             4,
+            Vec::new(),
         );
         let mut hit = frame(0, Vec::new());
         assert!(presenter.archival_primitive_hidden(1));
@@ -743,6 +769,7 @@ mod tests {
             PrimitiveRoles {
                 enemies: vec![None, Some(0), Some(0), None],
                 characters: vec![true, false, false, false],
+                interactive_characters: vec![None; 4],
                 players: vec![false; 4],
                 player_weapon_slots: vec![None; 4],
                 player_armor_selectors: Vec::new(),
@@ -751,6 +778,7 @@ mod tests {
             vec![250.0, 0.0, 0.0, 0.0],
             &partitions(),
             4,
+            Vec::new(),
         );
         let cycle = stalker_engine::ENEMY_MOVEMENT_CYCLE_MILLIS;
         let (window_start, window_end) =
@@ -800,6 +828,7 @@ mod tests {
             PrimitiveRoles {
                 enemies: vec![Some(0)],
                 characters: vec![false],
+                interactive_characters: vec![None; 1],
                 players: vec![false],
                 player_weapon_slots: vec![None],
                 player_armor_selectors: Vec::new(),
@@ -808,6 +837,7 @@ mod tests {
             vec![0.0],
             &partitions(),
             1,
+            Vec::new(),
         );
         let cycle = stalker_engine::ENEMY_MOVEMENT_CYCLE_MILLIS;
         for world_time_ms in [0.0_f32, 125.0, 999.0, 1_999.0, 2_500.0, 5_100.0] {
@@ -844,6 +874,7 @@ mod tests {
             PrimitiveRoles {
                 enemies: vec![Some(0)],
                 characters: vec![false],
+                interactive_characters: vec![None; 1],
                 players: vec![false],
                 player_weapon_slots: vec![None],
                 player_armor_selectors: Vec::new(),
@@ -852,6 +883,7 @@ mod tests {
             vec![0.0],
             &partitions,
             1,
+            Vec::new(),
         );
         let cycle = stalker_engine::ENEMY_MOVEMENT_CYCLE_MILLIS;
         let (_, m3g_window_end) =

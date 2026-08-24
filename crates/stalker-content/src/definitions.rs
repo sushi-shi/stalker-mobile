@@ -248,23 +248,6 @@ pub struct DialogueDefinitions {
     pub variants: Vec<DialogueVariantRow>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HostileSpeakerRow {
-    /// The recovered speaker a conversation's `start_combat` action turns
-    /// into a live enemy. Campaign phases and entity triggers stay owned by
-    /// this recovered ID.
-    pub speaker: String,
-    /// What he fights as, from [`ENEMY_ARCHETYPE_NAMES`].
-    pub archetype: String,
-    /// The campaign flag the conversation records the choice under; a
-    /// rebuilt level re-stages the enemy while it is set.
-    pub flag: String,
-    /// The corpse pool: exactly one of these item types, chosen with the
-    /// seeded session randomness at his death, waits on his body.
-    pub drops: Vec<i16>,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CombatDefinitions {
@@ -296,8 +279,6 @@ pub struct DefinitionSet {
     pub world: WorldDefinitions,
     #[serde(default)]
     pub dialogue: DialogueDefinitions,
-    #[serde(default)]
-    pub hostiles: Vec<HostileSpeakerRow>,
     #[serde(default)]
     pub combat: CombatDefinitions,
 }
@@ -482,39 +463,6 @@ impl DefinitionSet {
                         "a rewarding roster needs a rewards list".to_owned(),
                     ));
                 }
-            }
-        }
-        let mut hostile_speakers = BTreeSet::new();
-        for hostile in &self.hostiles {
-            if hostile.speaker.is_empty() {
-                diagnostics.push(Diagnostic::new(
-                    "definitions.hostile",
-                    "a hostile row names an empty speaker".to_owned(),
-                ));
-            }
-            if !hostile_speakers.insert(hostile.speaker.as_str()) {
-                diagnostics.push(Diagnostic::new(
-                    "definitions.duplicate",
-                    format!("hostile speaker {} is declared twice", hostile.speaker),
-                ));
-            }
-            if !ENEMY_ARCHETYPE_NAMES.contains(&hostile.archetype.as_str()) {
-                diagnostics.push(Diagnostic::new(
-                    "definitions.vocabulary",
-                    format!("{:?} is not a recovered enemy archetype", hostile.archetype),
-                ));
-            }
-            if hostile.drops.is_empty() {
-                diagnostics.push(Diagnostic::new(
-                    "definitions.hostile",
-                    format!("hostile speaker {} has an empty drop pool", hostile.speaker),
-                ));
-            }
-            if hostile.flag.is_empty() {
-                diagnostics.push(Diagnostic::new(
-                    "definitions.hostile",
-                    format!("hostile speaker {} names an empty flag", hostile.speaker),
-                ));
             }
         }
         let mut speakers = BTreeSet::new();

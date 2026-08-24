@@ -440,25 +440,13 @@ fn the_camp_stays_authored_until_both_quests_complete() {
         .dialogue_phases
         .insert(DialogueId::new("parent").unwrap(), 3);
     for context in [DialogueContext::default(), rescued_only, coffee_only] {
-        let world = LevelWorld::build_for_campaign(
-            &content,
-            &l1,
-            &context,
-            &stalker_engine::data::GameData::shipped(),
-        )
-        .unwrap();
+        let world = LevelWorld::build_for_campaign(&content, &l1, &context).unwrap();
         assert_eq!(interactive_codes(&world, 0), authored_codes);
     }
 
     // Both: Whistler joins the fire, appended, with his recovered speaker
     // trigger; every recovered interactive keeps its index.
-    let camp = LevelWorld::build_for_campaign(
-        &content,
-        &l1,
-        &retired_context(),
-        &stalker_engine::data::GameData::shipped(),
-    )
-    .unwrap();
+    let camp = LevelWorld::build_for_campaign(&content, &l1, &retired_context()).unwrap();
     let camp_codes = interactive_codes(&camp, 0);
     assert_eq!(camp_codes.len(), authored_codes.len() + 1);
     assert_eq!(&camp_codes[..authored_codes.len()], &authored_codes[..]);
@@ -467,13 +455,7 @@ fn the_camp_stays_authored_until_both_quests_complete() {
     // His recovered l4 home is never changed.
     let l4 = LevelId::new("levels/l4").unwrap();
     let l4_authored = LevelWorld::build(&content, &l4).unwrap();
-    let l4_campaign = LevelWorld::build_for_campaign(
-        &content,
-        &l4,
-        &retired_context(),
-        &stalker_engine::data::GameData::shipped(),
-    )
-    .unwrap();
+    let l4_campaign = LevelWorld::build_for_campaign(&content, &l4, &retired_context()).unwrap();
     for section in 0..l4_authored.map().sections.len() {
         assert_eq!(
             interactive_codes(&l4_campaign, section),

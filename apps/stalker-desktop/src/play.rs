@@ -346,7 +346,7 @@ impl PlayGpu {
             eprintln!("warning: {warning}");
         }
         let interactive_bounds = assembled.interactive_character_bounds();
-        let presenter = NativePlay::presenter_for(&assembled);
+        let presenter = self.play.presenter_for(&assembled);
         let resident = ResidentLevel::of_bundle(&bundle);
         println!(
             "{}: live game, {} sections, {} resident primitives",
