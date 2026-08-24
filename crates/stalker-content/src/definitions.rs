@@ -170,6 +170,49 @@ pub struct WorldDefinitions {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct EncounterMapRow {
+    /// Repository-owned standalone level number.
+    pub level: i32,
+    /// Campaign map marker of the room the level copies, used to filter the
+    /// pool against a journey's origin.
+    pub map_location: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EncounterRosterRow {
+    /// The ambushed destination location.
+    pub destination: i32,
+    /// The archetype every ambush enemy starts as, from
+    /// [`ENEMY_ARCHETYPE_NAMES`].
+    pub base: String,
+    /// What some of them turn out to be instead, if the band promotes.
+    #[serde(default)]
+    pub promoted: Option<String>,
+    /// Whether clearing the ambush can leave a rolled reward.
+    #[serde(default)]
+    pub rewards: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EncounterDefinitions {
+    /// How often a journey is ambushed, as a percentage.
+    pub chance_percent: i32,
+    /// How often an ambush enemy is the promoted archetype.
+    pub promotion_percent: i32,
+    /// How often a cleared ambush leaves a rolled reward.
+    pub reward_percent: i32,
+    /// What a cleared ambush can leave, as raw item types.
+    pub rewards: Vec<i16>,
+    #[serde(default)]
+    pub maps: Vec<EncounterMapRow>,
+    #[serde(default)]
+    pub rosters: Vec<EncounterRosterRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DialogueVariantRow {
     /// The recovered speaker whose graph this variant replaces. Campaign
     /// phases and entity triggers stay owned by this recovered ID.
@@ -206,6 +249,8 @@ pub struct DefinitionSet {
     pub merchants: Vec<MerchantRow>,
     #[serde(default)]
     pub merchant_promotions: Vec<MerchantPromotionRow>,
+    #[serde(default)]
+    pub encounters: Option<EncounterDefinitions>,
     #[serde(default)]
     pub triggers: Vec<TriggerRow>,
     #[serde(default)]
@@ -336,6 +381,49 @@ impl DefinitionSet {
                     "definitions.connection-unlock",
                     format!("the l{} unlock names an empty flag", unlock.location),
                 ));
+            }
+        }
+        if let Some(encounters) = &self.encounters {
+            for (name, value) in [
+                ("chance", encounters.chance_percent),
+                ("promotion", encounters.promotion_percent),
+                ("reward", encounters.reward_percent),
+            ] {
+                if !(0..=100).contains(&value) {
+                    diagnostics.push(Diagnostic::new(
+                        "definitions.encounters",
+                        format!("{name} percent {value} is outside 0..=100"),
+                    ));
+                }
+            }
+            if encounters.maps.is_empty() || encounters.rosters.is_empty() {
+                diagnostics.push(Diagnostic::new(
+                    "definitions.encounters",
+                    "an encounter table needs maps and rosters".to_owned(),
+                ));
+            }
+            let mut destinations = BTreeSet::new();
+            for roster in &encounters.rosters {
+                if !destinations.insert(roster.destination) {
+                    diagnostics.push(Diagnostic::new(
+                        "definitions.duplicate",
+                        format!("destination {} has two rosters", roster.destination),
+                    ));
+                }
+                for archetype in std::iter::once(&roster.base).chain(roster.promoted.iter()) {
+                    if !ENEMY_ARCHETYPE_NAMES.contains(&archetype.as_str()) {
+                        diagnostics.push(Diagnostic::new(
+                            "definitions.vocabulary",
+                            format!("{archetype:?} is not a recovered enemy archetype"),
+                        ));
+                    }
+                }
+                if roster.rewards && encounters.rewards.is_empty() {
+                    diagnostics.push(Diagnostic::new(
+                        "definitions.encounters",
+                        "a rewarding roster needs a rewards list".to_owned(),
+                    ));
+                }
             }
         }
         let mut speakers = BTreeSet::new();

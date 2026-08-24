@@ -20,7 +20,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::items::{item_id, EnemyArchetype};
+use crate::items::EnemyArchetype;
 use crate::random::JavaRandom;
 
 /// One dedicated encounter map and the campaign location its copied geometry
@@ -35,105 +35,21 @@ pub struct EncounterMap {
     pub map_location: i32,
 }
 
-/// The six standalone one-section maps in the encounter pool.
-///
-/// `l17` = `l0s1`, `l18` = `l3s0`, `l19` = `l8s0`, `l20` = `l10s7`,
-/// `l21` = `l7s9`, and `l22` = `l13s0`.
-pub const ENCOUNTER_MAPS: [EncounterMap; 6] = [
-    EncounterMap {
-        level: 17,
-        map_location: 0,
-    },
-    EncounterMap {
-        level: 18,
-        map_location: 3,
-    },
-    EncounterMap {
-        level: 19,
-        map_location: 8,
-    },
-    EncounterMap {
-        level: 20,
-        map_location: 10,
-    },
-    EncounterMap {
-        level: 21,
-        map_location: 7,
-    },
-    EncounterMap {
-        level: 22,
-        map_location: 13,
-    },
-];
-
-/// How often the road is ambushed, as a percentage.
-pub const ENCOUNTER_CHANCE_PERCENT: i32 = 30;
-
-/// How often an ambush's enemies include the harder faction, as a percentage.
-pub const ENCOUNTER_PROMOTION_PERCENT: i32 = 30;
-
-/// How often a cleared ambush leaves something worth taking, as a percentage.
-/// Deliberately not often: the point of the fight is the fight.
-pub const ENCOUNTER_REWARD_PERCENT: i32 = 35;
-
-/// The most enemies any recovered room places, which is how many archetypes a
-/// rolled roster carries. A room with fewer simply uses fewer of them.
-pub const MAX_ENCOUNTER_ENEMIES: usize = 10;
-
 /// What a location's ambush is stocked with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EncounterRoster {
     /// The archetype every enemy starts as: the most experienced of its band,
     /// because an ambush is not where the campaign's weakest wait.
-    pub base: EnemyArchetype,
+    pub base: crate::items::EnemyArchetype,
     /// What some of them turn out to be instead, and how often.
-    pub promoted: Option<EnemyArchetype>,
+    pub promoted: Option<crate::items::EnemyArchetype>,
     /// Whether clearing it can leave a reward.
     pub rewards: bool,
 }
 
-/// The ambush waiting on the road to one location, if any.
-///
-/// Three locations are worth ambushing, and they escalate: the road to the
-/// stalkers' camp is bandit country, the road to the second camp is held by
-/// mercenaries, and the last road is a military gauntlet with nothing at the
-/// end of it but the far side.
-pub fn roster_for(location: i32) -> Option<EncounterRoster> {
-    match location {
-        1 => Some(EncounterRoster {
-            // Bandits: the AK bandit is the band's most experienced (three
-            // points, where the recovered table pays its spares nothing).
-            base: EnemyArchetype::BanditAk47,
-            promoted: Some(EnemyArchetype::MercenaryEnfield),
-            rewards: true,
-        }),
-        6 => Some(EncounterRoster {
-            // Mercenaries, sometimes stalkers — who are worth more than the
-            // mercenaries they stand with.
-            base: EnemyArchetype::MercenaryEnfield,
-            promoted: Some(EnemyArchetype::StalkerEnfield),
-            rewards: true,
-        }),
-        12 => Some(EncounterRoster {
-            // The gauntlet: the most experienced military the tables hold,
-            // every one of them, and nothing for clearing it.
-            base: EnemyArchetype::MilitaryEnfield,
-            promoted: None,
-            rewards: false,
-        }),
-        _ => None,
-    }
-}
-
-/// What a cleared ambush can leave behind: ammunition, money, or a medkit.
-pub const ENCOUNTER_REWARDS: [crate::items::ItemId; 6] = [
-    item_id::AKS_74U_MAGAZINE,
-    item_id::GROZA_OC_14_MAGAZINE,
-    item_id::ENFIELD_L85S_MAGAZINE,
-    item_id::MONEY_100,
-    item_id::FIELD_FIRST_AID_KIT,
-    item_id::MILITARY_FIRST_AID_KIT,
-];
+/// The most enemies any recovered room places, which is how many archetypes a
+/// rolled roster carries. A room with fewer simply uses fewer of them.
+pub const MAX_ENCOUNTER_ENEMIES: usize = 10;
 
 /// The point at which a planned ambush interrupts one world-map journey.
 /// The live map derives its pixel from this fraction; this route remains the
@@ -207,38 +123,42 @@ pub struct Encounter {
 /// need no such filter — the three ambushed roads end at locations 1, 6,
 /// and 12, and no pool room is copied from any of them.)
 pub fn roll(
+    data: &crate::data::EncounterData,
     origin: i32,
     destination: i32,
     enemy_count: usize,
     random: &mut JavaRandom,
 ) -> Option<Encounter> {
-    let roster = roster_for(destination)?;
-    if random.random_int(100) >= ENCOUNTER_CHANCE_PERCENT {
+    let roster = data.roster_for(destination)?;
+    if random.random_int(100) >= data.chance_percent {
         return None;
     }
-    Some(populate(origin, roster, enemy_count, random))
+    Some(populate(data, origin, roster, enemy_count, random))
 }
 
 fn populate(
+    data: &crate::data::EncounterData,
     origin: i32,
     roster: EncounterRoster,
     enemy_count: usize,
     random: &mut JavaRandom,
 ) -> Encounter {
-    let maps: Vec<EncounterMap> = ENCOUNTER_MAPS
-        .into_iter()
+    let maps: Vec<EncounterMap> = data
+        .maps
+        .iter()
+        .copied()
         .filter(|map| map.map_location != origin)
         .collect();
     let map = maps[(random.random_int(maps.len() as i32).max(0) as usize).min(maps.len() - 1)];
     let archetypes = (0..enemy_count)
         .map(|_| match roster.promoted {
-            Some(promoted) if random.random_int(100) < ENCOUNTER_PROMOTION_PERCENT => promoted,
+            Some(promoted) if random.random_int(100) < data.promotion_percent => promoted,
             _ => roster.base,
         })
         .collect();
-    let reward = (roster.rewards && random.random_int(100) < ENCOUNTER_REWARD_PERCENT).then(|| {
-        ENCOUNTER_REWARDS[(random.random_int(ENCOUNTER_REWARDS.len() as i32).max(0) as usize)
-            .min(ENCOUNTER_REWARDS.len() - 1)]
+    let reward = (roster.rewards && random.random_int(100) < data.reward_percent).then(|| {
+        data.rewards[(random.random_int(data.rewards.len() as i32).max(0) as usize)
+            .min(data.rewards.len() - 1)]
     });
     Encounter {
         map,

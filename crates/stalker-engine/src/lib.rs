@@ -1875,9 +1875,15 @@ impl GameSession {
         if self.map_positions.is_none() {
             return;
         }
+        // The ambush tables are data the recovered set simply lacks, so a
+        // JAR session never rolls one whatever the policy flag says.
+        let Some(encounters) = self.game_data.encounters().cloned() else {
+            return;
+        };
         let Some(mut encounter) = ({
             let mut random = self.world.resource_mut::<RandomState>();
             let rolled = encounter::roll(
+                &encounters,
                 departure.origin_location,
                 departure.destination_location,
                 encounter::MAX_ENCOUNTER_ENEMIES,

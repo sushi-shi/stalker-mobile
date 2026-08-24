@@ -151,6 +151,59 @@ stock = [102, 113, 115]
 tier = "letov"
 stock = [120, 121, 122, 123, 124, 125, 126]
 
+# Random ambushes on the road: a journey to an ambushed destination rolls
+# once at departure, and the standalone one-section maps l17-l22 (each a
+# repository copy of a campaign room) stage the fight. The roads escalate:
+# bandit country on the way to the stalkers' camp, mercenaries before the
+# second camp, and a military gauntlet on the last road, which pays
+# nothing.
+
+[encounters]
+chance_percent = 30
+promotion_percent = 30
+reward_percent = 35
+rewards = [107, 108, 109, 140, 101, 102]
+
+[[encounters.maps]]
+level = 17
+map_location = 0
+
+[[encounters.maps]]
+level = 18
+map_location = 3
+
+[[encounters.maps]]
+level = 19
+map_location = 8
+
+[[encounters.maps]]
+level = 20
+map_location = 10
+
+[[encounters.maps]]
+level = 21
+map_location = 7
+
+[[encounters.maps]]
+level = 22
+map_location = 13
+
+[[encounters.rosters]]
+destination = 1
+base = "bandit-ak47"
+promoted = "mercenary-enfield"
+rewards = true
+
+[[encounters.rosters]]
+destination = 6
+base = "mercenary-enfield"
+promoted = "stalker-enfield"
+rewards = true
+
+[[encounters.rosters]]
+destination = 12
+base = "military-enfield"
+
 # The two source-authored l0 bodies. Each offers its items through the
 # recovered transfer screen — a body that carries two things is exactly
 # what that screen is for. The codes live in the repository level sources;

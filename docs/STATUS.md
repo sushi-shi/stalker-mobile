@@ -22,6 +22,15 @@ Last updated: 2026-08-24
   oracle comparisons are bit-identical; the full battery and all oracles
   gate the migration.
 
+- Moved the ambush tables into the definitions (2026-08-24, migration
+  phase 5). `[encounters]` in the shipped set owns the chance/promotion/
+  reward percentages, the reward list, the six standalone maps, and the
+  three per-destination rosters; `encounter.rs` keeps only the route/plan
+  types (wire shapes untouched) and the seeded `roll` over that data. The
+  recovered set has no `[encounters]` at all, so a JAR session never
+  ambushes whatever the `random_encounters` policy says — pinned in the
+  road test, which now also asserts the recovered set's absence.
+
 - Moved the world content rules into the definitions (2026-08-24,
   migration phase 4). The l0 body triggers' grant lists (`[[triggers]]`
   27/28), the l9 blocked-stash connection repair

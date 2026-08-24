@@ -21,6 +21,28 @@ pub enum PromotionRequirement {
     CoffeeQuestComplete,
 }
 
+/// The authored ambush tables, present only in a data set that declares
+/// them — the recovered game has no encounters at all.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EncounterData {
+    pub chance_percent: i32,
+    pub promotion_percent: i32,
+    pub reward_percent: i32,
+    pub rewards: Vec<ItemId>,
+    pub maps: Vec<crate::encounter::EncounterMap>,
+    rosters: Vec<(i32, crate::encounter::EncounterRoster)>,
+}
+
+impl EncounterData {
+    /// The ambush waiting on the road to one destination, if any.
+    pub fn roster_for(&self, destination: i32) -> Option<crate::encounter::EncounterRoster> {
+        self.rosters
+            .iter()
+            .find(|(location, _)| *location == destination)
+            .map(|(_, roster)| *roster)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ConnectionUnlock {
     location: i32,
@@ -62,6 +84,7 @@ fn merchant_tier(name: &str) -> Option<MerchantTier> {
 /// [`stalker_content::DefinitionSet`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct GameData {
+    encounters: Option<EncounterData>,
     trigger_transfers: BTreeMap<i16, Vec<ItemId>>,
     connection_unlocks: Vec<ConnectionUnlock>,
     interaction_locks: Vec<InteractionLock>,
@@ -193,7 +216,48 @@ impl GameData {
                 until_cleared_section: row.until_cleared_section,
             })
             .collect();
+        let encounters = match &set.encounters {
+            Some(table) => {
+                let archetype = |name: &str| -> Result<EnemyArchetype, EngineError> {
+                    stalker_content::ENEMY_ARCHETYPE_NAMES
+                        .iter()
+                        .position(|candidate| *candidate == name)
+                        .and_then(|index| EnemyArchetype::from_raw(index as i8))
+                        .ok_or_else(|| {
+                            EngineError::Content(format!("{name:?} is not an enemy archetype"))
+                        })
+                };
+                let mut rosters = Vec::new();
+                for row in &table.rosters {
+                    rosters.push((
+                        row.destination,
+                        crate::encounter::EncounterRoster {
+                            base: archetype(&row.base)?,
+                            promoted: row.promoted.as_deref().map(&archetype).transpose()?,
+                            rewards: row.rewards,
+                        },
+                    ));
+                }
+                Some(EncounterData {
+                    chance_percent: table.chance_percent,
+                    promotion_percent: table.promotion_percent,
+                    reward_percent: table.reward_percent,
+                    rewards: table.rewards.iter().map(|&raw| ItemId(raw)).collect(),
+                    maps: table
+                        .maps
+                        .iter()
+                        .map(|row| crate::encounter::EncounterMap {
+                            level: row.level,
+                            map_location: row.map_location,
+                        })
+                        .collect(),
+                    rosters,
+                })
+            }
+            None => None,
+        };
         Ok(Self {
+            encounters,
             trigger_transfers,
             connection_unlocks,
             interaction_locks,
@@ -241,6 +305,12 @@ impl GameData {
                 .expect("the embedded recovered definitions parse; pinned by content tests"),
             )
         }))
+    }
+
+    /// The authored ambush tables, or `None` for a data set — the recovered
+    /// one — that has no encounters at all.
+    pub fn encounters(&self) -> Option<&EncounterData> {
+        self.encounters.as_ref()
     }
 
     /// The items an authored body trigger offers through the transfer

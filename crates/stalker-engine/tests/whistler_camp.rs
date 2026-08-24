@@ -973,14 +973,21 @@ fn the_l5_coward_quest_arms_the_player_and_a_full_clip_refuses_a_reload() {
 /// straight line.
 #[test]
 fn the_road_to_a_camp_can_be_ambushed() {
-    use stalker_engine::encounter::{
-        roll, roster_for, ENCOUNTER_CHANCE_PERCENT, ENCOUNTER_MAPS, MAX_ENCOUNTER_ENEMIES,
-    };
+    use stalker_engine::encounter::{roll, MAX_ENCOUNTER_ENEMIES};
 
+    // The tables are shipped data; the recovered set has none at all.
+    let shipped = stalker_engine::data::GameData::shipped();
+    let table = shipped.encounters().expect("the shipped set ambushes");
+    assert!(
+        stalker_engine::data::GameData::recovered()
+            .encounters()
+            .is_none(),
+        "the recovered game has no ambush data"
+    );
     // The rosters escalate, and only the gauntlet pays nothing.
-    let bandits = roster_for(1).expect("the road to the stalkers' camp");
-    let mercenaries = roster_for(6).expect("the road to the second camp");
-    let gauntlet = roster_for(12).expect("the last road");
+    let bandits = table.roster_for(1).expect("the road to the stalkers' camp");
+    let mercenaries = table.roster_for(6).expect("the road to the second camp");
+    let gauntlet = table.roster_for(12).expect("the last road");
     use stalker_engine::items::EnemyArchetype::*;
     assert_eq!(
         (bandits.base, bandits.promoted),
@@ -993,7 +1000,8 @@ fn the_road_to_a_camp_can_be_ambushed() {
     assert_eq!((gauntlet.base, gauntlet.promoted), (MilitaryEnfield, None));
     assert!(bandits.rewards && mercenaries.rewards && !gauntlet.rewards);
     assert_eq!(
-        ENCOUNTER_MAPS
+        table
+            .maps
             .iter()
             .map(|map| (map.level, map.map_location))
             .collect::<Vec<_>>(),
@@ -1015,7 +1023,7 @@ fn the_road_to_a_camp_can_be_ambushed() {
     // Nowhere else is ambushed.
     for location in 0..stalker_engine::locations::LOCATION_COUNT as i32 {
         if ![1, 6, 12].contains(&location) {
-            assert!(roster_for(location).is_none(), "location {location}");
+            assert!(table.roster_for(location).is_none(), "location {location}");
         }
     }
 
@@ -1030,11 +1038,11 @@ fn the_road_to_a_camp_can_be_ambushed() {
     let mut archetypes = std::collections::BTreeSet::new();
     let journeys = 400;
     for _ in 0..journeys {
-        if let Some(encounter) = roll(0, 1, MAX_ENCOUNTER_ENEMIES, &mut random) {
+        if let Some(encounter) = roll(table, 0, 1, MAX_ENCOUNTER_ENEMIES, &mut random) {
             ambushed += 1;
             maps.insert(encounter.map.level);
             archetypes.extend(encounter.archetypes.iter().copied());
-            assert!(ENCOUNTER_MAPS.contains(&encounter.map));
+            assert!(table.maps.contains(&encounter.map));
             assert_ne!(
                 encounter.map.map_location, 0,
                 "no ambush wears a room copied from the level just left"
@@ -1043,12 +1051,13 @@ fn the_road_to_a_camp_can_be_ambushed() {
     }
     let rate = 100 * ambushed / journeys;
     assert!(
-        (ENCOUNTER_CHANCE_PERCENT - 8..=ENCOUNTER_CHANCE_PERCENT + 8).contains(&rate),
-        "about {ENCOUNTER_CHANCE_PERCENT}% of journeys are ambushed, measured {rate}%",
+        (table.chance_percent - 8..=table.chance_percent + 8).contains(&rate),
+        "about {}% of journeys are ambushed, measured {rate}%",
+        table.chance_percent,
     );
     assert_eq!(
         maps.len(),
-        ENCOUNTER_MAPS.len() - 1,
+        table.maps.len() - 1,
         "every map except the origin's own copy gets used"
     );
     assert_eq!(
@@ -1066,13 +1075,13 @@ fn the_road_to_a_camp_can_be_ambushed() {
     let mut random = stalker_engine::JavaRandom::new(20_260_824);
     let mut maps = std::collections::BTreeSet::new();
     for _ in 0..400 {
-        if let Some(encounter) = roll(1, 6, MAX_ENCOUNTER_ENEMIES, &mut random) {
+        if let Some(encounter) = roll(table, 1, 6, MAX_ENCOUNTER_ENEMIES, &mut random) {
             maps.insert(encounter.map.level);
         }
     }
     assert_eq!(
         maps.len(),
-        ENCOUNTER_MAPS.len(),
+        table.maps.len(),
         "a neutral origin uses the whole pool"
     );
 
@@ -1080,7 +1089,7 @@ fn the_road_to_a_camp_can_be_ambushed() {
     // origin here sources the l20 copy, which therefore never appears.
     let mut random = stalker_engine::JavaRandom::new(7);
     for _ in 0..200 {
-        if let Some(encounter) = roll(10, 12, MAX_ENCOUNTER_ENEMIES, &mut random) {
+        if let Some(encounter) = roll(table, 10, 12, MAX_ENCOUNTER_ENEMIES, &mut random) {
             assert!(encounter
                 .archetypes
                 .iter()
