@@ -1363,7 +1363,7 @@ fn the_road_to_a_camp_can_be_ambushed() {
     let mut archetypes = std::collections::BTreeSet::new();
     let journeys = 400;
     for _ in 0..journeys {
-        if let Some(encounter) = roll(table, 0, 1, MAX_ENCOUNTER_ENEMIES, &mut random) {
+        if let Some(encounter) = roll(table, 0, -1, 1, MAX_ENCOUNTER_ENEMIES, &mut random) {
             ambushed += 1;
             maps.insert(encounter.map.level);
             archetypes.extend(encounter.archetypes.iter().copied());
@@ -1400,7 +1400,7 @@ fn the_road_to_a_camp_can_be_ambushed() {
     let mut random = stalker_engine::JavaRandom::new(20_260_824);
     let mut maps = std::collections::BTreeSet::new();
     for _ in 0..400 {
-        if let Some(encounter) = roll(table, 1, 6, MAX_ENCOUNTER_ENEMIES, &mut random) {
+        if let Some(encounter) = roll(table, 1, -1, 6, MAX_ENCOUNTER_ENEMIES, &mut random) {
             maps.insert(encounter.map.level);
         }
     }
@@ -1414,7 +1414,7 @@ fn the_road_to_a_camp_can_be_ambushed() {
     // origin here sources the l20 copy, which therefore never appears.
     let mut random = stalker_engine::JavaRandom::new(7);
     for _ in 0..200 {
-        if let Some(encounter) = roll(table, 10, 12, MAX_ENCOUNTER_ENEMIES, &mut random) {
+        if let Some(encounter) = roll(table, 10, -1, 12, MAX_ENCOUNTER_ENEMIES, &mut random) {
             assert!(encounter
                 .archetypes
                 .iter()

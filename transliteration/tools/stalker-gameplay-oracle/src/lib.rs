@@ -803,7 +803,7 @@ impl Pair {
             (0..count).map(|slot| (text_ids[slot], ids[slot])).collect();
         let location = self.candidate.gameplay().unwrap().current_location;
         let candidate_rows =
-            stalker_engine::available_map_journal(self.candidate.campaign(), location);
+            stalker_engine::available_map_journal(self.candidate.campaign(), location, false);
         assert_eq!(reference_rows, candidate_rows, "{at}: journal diverged");
     }
 

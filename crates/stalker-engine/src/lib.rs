@@ -1915,6 +1915,7 @@ impl GameSession {
             let rolled = encounter::roll(
                 &encounters,
                 departure.origin_location,
+                departure.previous_location,
                 departure.destination_location,
                 encounter::MAX_ENCOUNTER_ENEMIES,
                 &mut random.0,
@@ -3060,6 +3061,7 @@ mod tests {
             origin_section: 0,
             destination_location: 1,
             start_position: None,
+            previous_location: -1,
         };
         assert!(tutorial_departure_is_safe(Some(&l0), departure));
         let direct_departure = TravelDeparture {

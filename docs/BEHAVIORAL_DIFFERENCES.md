@@ -435,17 +435,23 @@ clears:
   point before one of the six standalone maps above loads, restocked with the
   most experienced of the appropriate band, 30% of them promoted a faction
   higher. The map draw excludes any pool room copied from the journey's
-  origin level — walking out of a location straight into a copy of one of
-  its own rooms reads as two of the same level rather than an ambush. The
-  three ambushed destinations (1, 6, 12) source no pool room, so no
-  destination filter is needed. Clearing it restores the map at the same fractional dot and
+  origin level *or from the previously visited one* — walking out of a
+  location and being ambushed in a copy of a room the player was just in,
+  even one camp hop later, reads as the same level again rather than an
+  ambush; older déjà vu stays possible, back-to-back never is. The
+  previous-location memory is session state, never saved. The three
+  ambushed destinations (1, 6, 12) source no pool room, so no destination
+  filter is needed. Clearing it restores the map at the same fractional dot and
   preselects—but does not automatically resume—the destination. Completion
   recomputes that dot from the encounter's stored origin, destination and
   fraction; it does not reuse the origin or trust a transient animation
   marker. On that reopened map, confirming the origin is a real journey back
   the way the player came rather than the recovered map close — mid-route
   the marker stands at no location, and closing the screen would strand them
-  in the standalone ambush room. Any leg starting from the fractional dot,
+  in the standalone ambush room. That reopened map also drops the
+  recovered current-location courtesy: a spent one-time origin disappears
+  entirely (no table lists it, and a return would reset its state), while
+  a camp origin stays reachable through its repeatable entry. Any leg starting from the fractional dot,
   forward or back, cannot immediately roll another encounter, and a
   zero-length journey (the recovered reload-in-place confirmation) never
   rolls one. Both departures from the mandatory l0 tutorial to l1 are safe:

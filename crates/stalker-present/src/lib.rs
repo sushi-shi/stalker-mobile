@@ -606,6 +606,7 @@ mod tests {
             selected_location: 0,
             map_return_mode: PlayMode::Playing,
             map_travel_origin_section: 0,
+            previous_location: -1,
             map_position_override: None,
             map_continuation_destination: None,
             random_encounter_active: false,

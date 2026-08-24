@@ -625,6 +625,10 @@ pub struct TravelDeparture {
     pub origin_section: usize,
     pub destination_location: i32,
     pub start_position: Option<[i32; 2]>,
+    /// The location visited before the origin, or -1. The ambush map draw
+    /// excludes its pool copy too: leaving a map and being ambushed in an
+    /// exact copy of it — even one camp hop later — is disorienting.
+    pub previous_location: i32,
 }
 
 /// The ending-cutscene clock state (`World.endingCutscene*`). The camera and
@@ -715,6 +719,12 @@ pub struct GameplayState {
     pub map_return_mode: PlayMode,
     /// `World.mapTravelOriginSublevelId`.
     pub map_travel_origin_section: i8,
+    /// The location the campaign stood at before the current one, or -1.
+    /// Session memory for the ambush draw's back-to-back exclusion; never
+    /// part of the save wire, so a restore forgets it and the next journey
+    /// filters by origin alone.
+    #[serde(skip, default = "previous_location_default")]
+    pub previous_location: i32,
     /// Accepted encounter addition: while standing between locations, this
     /// is the exact recovered-map pixel where the ambush interrupted travel.
     #[serde(default)]
@@ -1066,6 +1076,11 @@ fn derived_accuracy_stats_default() -> bool {
     true
 }
 
+/// Boot value of [`GameplayState::previous_location`]: nowhere yet.
+fn previous_location_default() -> i32 {
+    -1
+}
+
 /// The shipped value of [`GameplayState::single_mission_rewards`].
 fn single_mission_rewards_default() -> bool {
     true
@@ -1247,26 +1262,36 @@ fn set_attribute(context: &mut DialogueContext, key: &str, value: i32) {
 ///
 /// The current location is always available, whatever the three tables say:
 /// the trailing `|| currentLocationId == locationId` overrides a closed
-/// entry.
+/// entry. **Except mid-encounter**: the campaign then only *borrows* the
+/// origin's location id while the player stands on the road, and the
+/// courtesy would offer a journey back into a spent one-time map whose
+/// state a reload resets. With the override off, a one-time origin simply
+/// disappears from the encounter map — no table lists it — while a camp
+/// origin stays reachable through its repeatable entry.
 pub fn is_map_location_available(
     context: &DialogueContext,
     current_location: i32,
     location: i32,
+    in_encounter: bool,
 ) -> bool {
     let name = crate::locations::location_name(location);
     (!context.closed_locations.contains(&name)
         && (context.repeatable_locations.contains(&name)
             || context.unlocked_locations.contains(&name)))
-        || current_location == location
+        || (!in_encounter && current_location == location)
 }
 
 /// `hasAlternativeMapLocation()` — is there anywhere else to go? Starts at 1,
 /// so being at location 0 with nothing unlocked answers no and the selection
 /// keys do nothing at all.
-pub fn has_alternative_map_location(context: &DialogueContext, current_location: i32) -> bool {
+pub fn has_alternative_map_location(
+    context: &DialogueContext,
+    current_location: i32,
+    in_encounter: bool,
+) -> bool {
     (1..crate::locations::LOCATION_COUNT as i32).any(|location| {
         location != current_location
-            && is_map_location_available(context, current_location, location)
+            && is_map_location_available(context, current_location, location, in_encounter)
     })
 }
 
@@ -1274,10 +1299,14 @@ pub fn has_alternative_map_location(context: &DialogueContext, current_location:
 /// `(mission text ID, location)` pairs, in scan order. Starts at location 1,
 /// so the crash site never appears, and a location absent from the mission
 /// order is skipped because its text index is -1.
-pub fn available_map_journal(context: &DialogueContext, current_location: i32) -> Vec<(i32, i8)> {
+pub fn available_map_journal(
+    context: &DialogueContext,
+    current_location: i32,
+    in_encounter: bool,
+) -> Vec<(i32, i8)> {
     let mut rows = Vec::new();
     for location in 1..crate::locations::LOCATION_COUNT as i32 {
-        if is_map_location_available(context, current_location, location) {
+        if is_map_location_available(context, current_location, location, in_encounter) {
             let order_index = crate::locations::map_location_text_index(location);
             if order_index != -1 {
                 rows.push((
@@ -1624,6 +1653,7 @@ impl GameplayState {
             selected_location: location,
             map_return_mode: PlayMode::Playing,
             map_travel_origin_section: 0,
+            previous_location: previous_location_default(),
             map_position_override: None,
             map_continuation_destination: None,
             random_encounter_active: false,
@@ -4679,7 +4709,12 @@ impl GameplayState {
         self.mode = PlayMode::WorldMap;
         self.commit_map_travel_selection(context);
         if let Some(destination) = self.map_continuation_destination {
-            if is_map_location_available(context, self.current_location, destination) {
+            if is_map_location_available(
+                context,
+                self.current_location,
+                destination,
+                self.random_encounter_active,
+            ) {
                 self.selected_location = destination;
             }
         }
@@ -4801,7 +4836,12 @@ impl GameplayState {
             // current location falls through here: it is always available,
             // so confirming it starts a zero-length journey whose completion
             // saves and reloads the whole location. Preserved quirk.
-            if !is_map_location_available(context, self.current_location, self.selected_location) {
+            if !is_map_location_available(
+                context,
+                self.current_location,
+                self.selected_location,
+                self.random_encounter_active,
+            ) {
                 return;
             }
             // startMapTravelAnimation: the wall clock, not the frozen
@@ -4817,7 +4857,9 @@ impl GameplayState {
                 origin_section: self.current_section,
                 destination_location: self.selected_location,
                 start_position: self.map_position_override,
+                previous_location: self.previous_location,
             });
+            self.previous_location = self.current_location;
             self.current_location = self.selected_location;
             return;
         }
@@ -4826,7 +4868,11 @@ impl GameplayState {
             // The next available location, wrapping past 16 to 1; the inner
             // arm resets to 0 at 16 so the scan can reach location 0 from
             // the top even though the forward wrap never starts there.
-            if has_alternative_map_location(context, self.current_location) {
+            if has_alternative_map_location(
+                context,
+                self.current_location,
+                self.random_encounter_active,
+            ) {
                 loop {
                     self.selected_location += 1;
                     if self.selected_location > crate::locations::LOCATION_COUNT as i32 - 1 {
@@ -4836,6 +4882,7 @@ impl GameplayState {
                         context,
                         self.current_location,
                         self.selected_location,
+                        self.random_encounter_active,
                     ) {
                         break;
                     } else if self.selected_location == crate::locations::LOCATION_COUNT as i32 - 1
@@ -4851,7 +4898,11 @@ impl GameplayState {
             // player stands at the crash site, and the scan then breaks on
             // reaching 0 whether or not it is available.
             let at_start_location = self.current_location == 0;
-            if has_alternative_map_location(context, self.current_location) {
+            if has_alternative_map_location(
+                context,
+                self.current_location,
+                self.random_encounter_active,
+            ) {
                 loop {
                     self.selected_location -= 1;
                     if self.selected_location < if at_start_location { 0 } else { 1 } {
@@ -4864,6 +4915,7 @@ impl GameplayState {
                         context,
                         self.current_location,
                         self.selected_location,
+                        self.random_encounter_active,
                     ) {
                         break;
                     }
@@ -5040,6 +5092,7 @@ impl GameplayState {
     /// written on this path.
     pub(crate) fn travel_directly_to(&mut self, context: &mut DialogueContext, location: i32) {
         self.map_travel_origin_section = self.current_section as i8;
+        self.previous_location = self.current_location;
         self.current_location = location;
         let name = crate::locations::location_name(location);
         let repeatable = crate::locations::CAMP_LOCATIONS.contains(&location);
@@ -5125,6 +5178,7 @@ impl GameplayState {
             selected_location: saved.current_location,
             map_return_mode: PlayMode::Playing,
             map_travel_origin_section: 0,
+            previous_location: previous_location_default(),
             map_position_override: saved.map_position_override,
             map_continuation_destination: saved.map_continuation_destination,
             random_encounter_active: saved.random_encounter_active,
@@ -7465,13 +7519,13 @@ mod tests {
     fn a_fresh_game_offers_exactly_one_destination_and_an_empty_journal() {
         let (_, context, _) = fresh();
         let available: Vec<i32> = (0..17)
-            .filter(|id| is_map_location_available(&context, 0, *id))
+            .filter(|id| is_map_location_available(&context, 0, *id, false))
             .collect();
         assert_eq!(available, vec![0, 1], "the crash site and the first camp");
-        assert!(has_alternative_map_location(&context, 0));
+        assert!(has_alternative_map_location(&context, 0, false));
         // Location 1 is repeatable but absent from `mapLocationOrder`, so the
         // journal is empty on a fresh game.
-        assert!(available_map_journal(&context, 0).is_empty());
+        assert!(available_map_journal(&context, 0, false).is_empty());
     }
 
     /// A closed location is unavailable — unless you are standing on it.
@@ -7481,8 +7535,35 @@ mod tests {
         let name = crate::locations::location_name(5);
         context.unlocked_locations.insert(name.clone());
         context.closed_locations.insert(name);
-        assert!(!is_map_location_available(&context, 0, 5));
-        assert!(is_map_location_available(&context, 5, 5));
+        assert!(!is_map_location_available(&context, 0, 5, false));
+        assert!(is_map_location_available(&context, 5, 5, false));
+    }
+
+    /// Mid-encounter the current-location courtesy is off: a spent
+    /// one-time origin disappears from the map — no table lists it — while
+    /// a camp origin stays reachable through its repeatable entry. The
+    /// recovered map keeps the courtesy.
+    #[test]
+    fn an_encounter_map_lists_no_spent_origin() {
+        let mut context = DialogueContext::default();
+        context
+            .closed_locations
+            .insert(crate::locations::location_name(3));
+        context
+            .repeatable_locations
+            .insert(crate::locations::location_name(1));
+        assert!(
+            !is_map_location_available(&context, 3, 3, true),
+            "the spent origin is gone from the encounter map"
+        );
+        assert!(
+            is_map_location_available(&context, 3, 1, true),
+            "the camp stays reachable"
+        );
+        assert!(
+            is_map_location_available(&context, 3, 3, false),
+            "the recovered map keeps the current-location courtesy"
+        );
     }
 
     /// Confirming while the marker is moving is ignored; confirming on the
@@ -7550,6 +7631,7 @@ mod tests {
                 origin_section: 0,
                 destination_location: 1,
                 start_position: None,
+                previous_location: -1,
             })
         );
 
@@ -7633,6 +7715,7 @@ mod tests {
                 origin_section: 0,
                 destination_location: 0,
                 start_position: Some([15, 0]),
+                previous_location: 0,
             })
         );
 

@@ -117,14 +117,17 @@ pub struct Encounter {
 /// the ambush is a function of the seed and the journey rather than of when
 /// the frame happened to land.
 ///
-/// The map draw excludes any pool room copied from the origin's own level:
-/// walking out of a location straight into a copy of one of its rooms reads
-/// as two of the same level, not as an ambush on the road. (Destinations
-/// need no such filter — the three ambushed roads end at locations 1, 6,
-/// and 12, and no pool room is copied from any of them.)
+/// The map draw excludes any pool room copied from the origin's own level
+/// *or from the previously visited one*: walking out of a location — even
+/// with one camp hop in between — straight into a copy of a room the
+/// player was just in reads as the same level again, not as an ambush on
+/// the road. Older déjà vu stays possible; back-to-back never is.
+/// (Destinations need no such filter — the three ambushed roads end at
+/// locations 1, 6, and 12, and no pool room is copied from any of them.)
 pub fn roll(
     data: &crate::data::EncounterData,
     origin: i32,
+    previous: i32,
     destination: i32,
     enemy_count: usize,
     random: &mut JavaRandom,
@@ -133,12 +136,20 @@ pub fn roll(
     if random.random_int(100) >= data.chance_percent {
         return None;
     }
-    Some(populate(data, origin, roster, enemy_count, random))
+    Some(populate(
+        data,
+        origin,
+        previous,
+        roster,
+        enemy_count,
+        random,
+    ))
 }
 
 fn populate(
     data: &crate::data::EncounterData,
     origin: i32,
+    previous: i32,
     roster: EncounterRoster,
     enemy_count: usize,
     random: &mut JavaRandom,
@@ -147,7 +158,7 @@ fn populate(
         .maps
         .iter()
         .copied()
-        .filter(|map| map.map_location != origin)
+        .filter(|map| map.map_location != origin && map.map_location != previous)
         .collect();
     let map = maps[(random.random_int(maps.len() as i32).max(0) as usize).min(maps.len() - 1)];
     let archetypes = (0..enemy_count)
@@ -196,6 +207,37 @@ mod tests {
             }
             .map_position(&positions),
             None,
+        );
+    }
+
+    /// The back-to-back exclusion: a journey may never be ambushed in a
+    /// copy of the origin's level or of the previously visited one, while
+    /// older rooms stay in the pool. l18 copies location 3.
+    #[test]
+    fn the_draw_never_deals_a_back_to_back_room() {
+        use super::roll;
+        use crate::JavaRandom;
+        let data = crate::data::GameData::shipped();
+        let encounters = data.encounters().expect("the shipped set has ambushes");
+        let mut fresh_draws = 0;
+        for seed in 0..20_000i64 {
+            let mut random = JavaRandom::new(seed);
+            if let Some(encounter) = roll(encounters, 1, 3, 6, 3, &mut random) {
+                assert_ne!(
+                    encounter.map.level, 18,
+                    "the previous location's copy must be excluded"
+                );
+            }
+            let mut random = JavaRandom::new(seed);
+            if let Some(encounter) = roll(encounters, 1, -1, 6, 3, &mut random) {
+                if encounter.map.level == 18 {
+                    fresh_draws += 1;
+                }
+            }
+        }
+        assert!(
+            fresh_draws > 0,
+            "with no previous location the l3 copy stays in the pool"
         );
     }
 }
