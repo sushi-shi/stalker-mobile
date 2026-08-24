@@ -38,13 +38,12 @@ pub struct ChromePack {
     /// loads once per content database, and the map images are exactly that
     /// kind of asset: read once, drawn many times, never per level.
     pub pda_maps: crate::pda::PdaMaps,
-    /// Weapon `(accuracy percent, damage)` pairs in slot order, captured
-    /// from the content's definitions so the description prose substitutes
-    /// the same numbers combat rolls — one owner, no second table.
-    pub weapon_specs: [(i32, i32); 4],
     /// Item prices captured from the same definitions, so the trade readout
     /// shows exactly what the transaction debits.
     item_prices: std::collections::BTreeMap<i16, i32>,
+    /// The hidden-code easter egg's speaker aliases and verses, if the
+    /// content's definitions declare one. Presentation-only data.
+    easter_egg: Option<EasterEggSpeakers>,
     /// The parsed `d` pack: text table and sprite/composite tables.
     ///
     /// The sprite and composite tables always stay the running build's. Only
@@ -160,10 +159,10 @@ impl ChromePack {
         Ok(Self {
             data,
             // Loaders that never see a content database (bundle fixtures,
-            // the museum's raw-pack path) carry the shipped pairs; a real
+            // the museum's raw-pack path) carry the shipped prices; a real
             // content import overrides them from its own definitions.
-            weapon_specs: weapon_specs_from(&shipped_definitions()),
             item_prices: item_prices_from(&shipped_definitions()),
+            easter_egg: easter_egg_from(&shipped_definitions()),
             baseline_fonts: fonts.clone(),
             baseline_page,
             fonts,
@@ -191,8 +190,8 @@ impl ChromePack {
             &|name| content.asset(name).map(|asset| asset.bytes().to_vec()),
             content.languages().clone(),
         )?;
-        pack.weapon_specs = weapon_specs_from(content.definitions());
         pack.item_prices = item_prices_from(content.definitions());
+        pack.easter_egg = easter_egg_from(content.definitions());
         Ok(pack)
     }
 
@@ -320,9 +319,20 @@ impl ChromePack {
 }
 
 impl ChromePack {
-    /// The shipped pairs, for fixtures that never load a content database.
-    pub fn default_weapon_specs() -> [(i32, i32); 4] {
-        weapon_specs_from(&shipped_definitions())
+    /// The easter egg's alias and verses for one speaker code, active at
+    /// the declared location only.
+    pub fn easter_egg_speaker(
+        &self,
+        current_location: i32,
+        code: i16,
+    ) -> Option<(&str, &[String])> {
+        let (location, speakers) = self.easter_egg.as_ref()?;
+        if *location != current_location {
+            return None;
+        }
+        speakers
+            .get(&code)
+            .map(|(alias, lines)| (alias.as_str(), lines.as_slice()))
     }
 
     /// The buy price the pack's data set gives an item; misses are zero,
@@ -336,21 +346,52 @@ fn item_prices_from(set: &stalker_content::DefinitionSet) -> std::collections::B
     set.items.iter().map(|row| (row.id, row.price)).collect()
 }
 
-/// The one place the definitions' weapon rows become the pack's dense pairs.
-fn weapon_specs_from(set: &stalker_content::DefinitionSet) -> [(i32, i32); 4] {
-    let mut specs = [(0, 0); 4];
-    for row in &set.combat.weapons {
-        if let Some(index) = stalker_content::WEAPON_SLOT_NAMES
-            .iter()
-            .position(|name| *name == row.slot)
-        {
-            specs[index] = (row.accuracy_percent, row.damage);
-        }
-    }
-    specs
+/// The egg's location and its `code -> (alias, verses)` table.
+type EasterEggSpeakers = (i32, std::collections::BTreeMap<i16, (String, Vec<String>)>);
+
+fn easter_egg_from(set: &stalker_content::DefinitionSet) -> Option<EasterEggSpeakers> {
+    set.easter_egg.as_ref().map(|egg| {
+        (
+            egg.location,
+            egg.speakers
+                .iter()
+                .map(|speaker| (speaker.code, (speaker.alias.clone(), speaker.lines.clone())))
+                .collect(),
+        )
+    })
 }
 
 fn shipped_definitions() -> stalker_content::DefinitionSet {
     stalker_content::DefinitionSet::from_toml(stalker_content::SHIPPED_DEFINITIONS_SOURCE)
         .expect("the embedded shipped definitions parse; pinned by content tests")
+}
+
+#[cfg(test)]
+mod easter_egg_tests {
+    use super::*;
+
+    /// The shipped egg replaces the four first-camp speakers; the recovered
+    /// set has no egg at all.
+    #[test]
+    fn the_shipped_easter_egg_covers_the_four_first_camp_speakers() {
+        let shipped = easter_egg_from(&shipped_definitions()).expect("the shipped set has the egg");
+        assert_eq!(shipped.0, 1, "the first camp");
+        let aliases: Vec<(i16, &str)> = shipped
+            .1
+            .iter()
+            .map(|(code, (alias, lines))| {
+                assert!(!lines.is_empty());
+                (*code, alias.as_str())
+            })
+            .collect();
+        assert_eq!(
+            aliases,
+            [(4, "Селиванов"), (5, "Махно"), (6, "Летов"), (7, "Рябинов")]
+        );
+        let recovered = stalker_content::DefinitionSet::from_toml(
+            stalker_content::RECOVERED_DEFINITIONS_SOURCE,
+        )
+        .expect("the recovered definitions parse");
+        assert!(easter_egg_from(&recovered).is_none());
+    }
 }

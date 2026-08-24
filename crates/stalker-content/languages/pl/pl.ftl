@@ -417,16 +417,16 @@ legacy-text-325 =
 legacy-text-326 =
     Pistolet Fort 12. Pistolet policyj. przeznacz. Ma znakomitą celność, dużą pojemność magazynka i wygodną rękojeść. Używany. przez wojska rządowe.{" "}
     Pojemność magazynka: 12.
-    Celność(%): 75.
-    Zadawane obrażenia: 15.
+    Celność(%): 45.
+    Zadawane obrażenia: 1.
     Szybkość przeładowania(sek): 0,4.
     Waga: 1.
 legacy-text-327 =
     AK/AKM zaprojektowano maksym. tanim, niezawodnym i prostym, przy czym nieco ucierpiały wygoda użytk. i celność strzelania. AK-47 - najbardziej rozpowszech. broń w Zonie.{" "}
     Kaliber (mm): 5,45.
     Pojemność magazynka: 30.
-    Celność (%): 55.
-    Zadawane obrażenia: 30.
+    Celność (%): 35.
+    Zadawane obrażenia: 3.
     Szybkość przeładowania (sek): 0,9.
     Waga: 3,6.
 legacy-text-328 =
@@ -434,8 +434,8 @@ legacy-text-328 =
     Karabin szturmowy z wydłużoną lufą i przednim dodatk. chwytem do trzymania. Stworzony dla specnazu MSW pod specjalne naboje 9mm. Karabin w 70 procentach ujednolicony z AKM.{" "}
     Kaliber (mm): 9.
     Pojemność magazynka: 20.
-    Celność (%): 45.
-    Zadawane obrażenia: 40.
+    Celność (%): 60.
+    Zadawane obrażenia: 2.
     Szybkość przeładowania (sek): 0,6.
     Waga: 2,5.
 legacy-text-329 =
@@ -443,8 +443,8 @@ legacy-text-329 =
     Karabin nowej generacji belgijskiej produk. z wbudowanym celownikiem optycznym.
     Kaliber (mm): 5.56.
     Pojemność magazynka: 25.
-    Celność (%): 35.
-    Zadawane obrażenia: 65.
+    Celność (%): 85.
+    Zadawane obrażenia: 2.
     Szybkość przeładowania (sek): 1,2.
     Waga: 5.
 legacy-text-330 =

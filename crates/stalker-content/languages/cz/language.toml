@@ -64,3 +64,19 @@ value = "Nedílná součást stalkerovy výbavy. Používá se hlavně ke spojen
 [font]
 archive = "nokia-n70_cz.jar"
 page = "czech"
+
+[[text.overrides]]
+slot = 326
+value = "Pistole Fort 12. Policejní pistole. Je velmi přesná, má velký zásobník a dobře padne do ruky. Používají ji vládní jednotky.\nKapacita zásobníku: 12.\nPřesnost(%): 45.\nZranění: 1.\nDobíjení (sek.): 0,4.\nVáha: 1."
+
+[[text.overrides]]
+slot = 327
+value = "AK/AKM byly navrženy pro co nejnižší cenu, jednoduchost a spolehlivost, ale utrpěly na tom snadnost použití a přesnost. AK-47 je nejběžnější zbraní Zóny.\nKalibr (mm): 5,45.\nKapacita zásobníku: 30.\nPřesnost (%): 35.\nZranění: 3.\nDobíjení (sek.): 0,9.\nVáha: 3,6."
+
+[[text.overrides]]
+slot = 328
+value = "OC-14 \"Groza\".\nÚtočná puška s prodlouženou hlavní a přední pažbou. Vyvinuta pro MVD Specnaz, kalibr 9mm. Ze 70 procent shodná s  K . \nKalibr (mm): 9.\nKapacita zásobníku: 20.\nPřesnost (%): 60.\nZranění: 2.\nDobíjení (sek.): 0,6.\nVáha: 2,5."
+
+[[text.overrides]]
+slot = 329
+value = "Enfield L85S.\nBelgická puška nové generace se zabudovaným teleskopem.\nKalibr (mm): 5.56.\nKapacita zásobníku: 25.\nPřesnost (%): 85.\nZranění: 2.\nDobíjení (sek.): 1,2.\nVáha: 5."

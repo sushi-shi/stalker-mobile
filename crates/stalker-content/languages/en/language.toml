@@ -70,3 +70,19 @@ value = "An inseparable part of a stalker's gear. Mostly used to keep in touch w
 [font]
 archive = "nokia-6630_en.jar"
 page = "english"
+
+[[text.overrides]]
+slot = 326
+value = "Pistol Fort 12. Police pistol. It has excellent accuracy, big magazine capacity and handy hilt. It is used by government troops. \nMagazine capacity: 12.\nAccuracy(%): 45.\nDamage: 1.\nReload speed(sec): 0,4.\nWeight: 1."
+
+[[text.overrides]]
+slot = 327
+value = "AK/AKM was developed as maxim. cheap, simple and reliable, but easiness of use and accuracy suffered. AK-47 - is the most widespread weapon in the Zone. \nCartridge (mm): 5,45.\nMagazine capacity: 30.\nAccuracy (%): 35.\nDamage: 3.\nReload speed (sec): 0,9.\nWeight: 3,6."
+
+[[text.overrides]]
+slot = 328
+value = "OC-14 \"Groza\".\nAssault rifle with elongated barrel and front hilt. Developed for MVD Specnaz for special 9mm cartridges. 70 percent unitized with AKM. \nCartridge (mm): 9.\nMagazine capacity: 20.\nAccuracy (%): 60.\nDamage: 2.\nReload speed (sec): 0,6.\nWeight: 2,5."
+
+[[text.overrides]]
+slot = 329
+value = "Enfield L85S.\nNew generation belgian rifle with built in telescopic sight.\nCartridge (mm): 5.56.\nMagazine capacity: 25.\nAccuracy (%): 85.\nDamage: 2.\nReload speed (sec): 1,2.\nWeight: 5."

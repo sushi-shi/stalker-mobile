@@ -492,6 +492,99 @@ fn the_definitions_member_selects_the_shipped_game_and_its_absence_the_recovered
     );
 }
 
+/// The description prose and the definitions agree on every number.
+///
+/// The four weapon descriptions and the PDA description carry their
+/// accuracy/damage/price digits as authored text now — no draw-time
+/// substitution remains — so `shipped.toml` stays the single owner only if
+/// this holds: change a balance number there and every language's authored
+/// slot must be re-authored before the bake goes green.
+#[test]
+fn every_language_describes_the_shipped_numbers() {
+    let Some(originals) = originals() else {
+        return;
+    };
+    let built = build_tree(&originals).expect("the tree builds");
+    let content = stalker_content::ContentDatabase::import_members(built.members.clone())
+        .expect("the tree imports");
+    let shipped =
+        stalker_content::DefinitionSet::from_toml(stalker_content::SHIPPED_DEFINITIONS_SOURCE)
+            .expect("the shipped definitions parse");
+    let weapon = |slot_name: &str| {
+        let row = shipped
+            .combat
+            .weapons
+            .iter()
+            .find(|row| row.slot == slot_name)
+            .expect("the slot is authored");
+        (row.accuracy_percent, row.damage)
+    };
+    let pda_price = shipped
+        .items
+        .iter()
+        .find(|row| row.id == 106)
+        .expect("the PDA is authored")
+        .price;
+    // (text slot, paragraph, expected number) — the recovered layout.
+    let mut expectations = vec![(316usize, 1usize, pda_price)];
+    for (text_slot, accuracy_paragraph, slot_name) in [
+        (326usize, 2usize, "pistol"),
+        (327, 3, "ak-47"),
+        (328, 4, "groza-oc-14"),
+        (329, 4, "enfield-l85s"),
+    ] {
+        let (accuracy, damage) = weapon(slot_name);
+        expectations.push((text_slot, accuracy_paragraph, accuracy));
+        expectations.push((text_slot, accuracy_paragraph + 1, damage));
+    }
+    let mut checked = 0;
+    for language in &built.manifest.languages {
+        let page = &content
+            .languages()
+            .get(&language.tag)
+            .expect("the language imports")
+            .font
+            .page;
+        let pack = stalker_formats::data_pack::parse(&built.members[&language.pack]).unwrap();
+        let colon = page.glyph(':').expect("every page draws a colon");
+        for &(slot, paragraph, number) in &expectations {
+            let entry = pack.text.entry(slot).unwrap_or(&[]);
+            let paragraphs: Vec<&[u8]> = entry
+                .split(|&glyph| glyph == stalker_formats::text::NEWLINE_GLYPH)
+                .collect();
+            let run = paragraphs.get(paragraph).unwrap_or_else(|| {
+                panic!("{} slot {slot} has no paragraph {paragraph}", language.tag)
+            });
+            let after = run
+                .iter()
+                .rposition(|&glyph| glyph == colon)
+                .map(|index| &run[index + 1..])
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{} slot {slot} paragraph {paragraph} has no colon",
+                        language.tag
+                    )
+                });
+            let digits = page
+                .encode(&number.to_string())
+                .expect("every page draws digits");
+            let value: Vec<u8> = after
+                .iter()
+                .copied()
+                .skip_while(|&glyph| glyph == stalker_formats::text::SPACE_GLYPH)
+                .take(digits.len())
+                .collect();
+            assert_eq!(
+                value, digits,
+                "{} slot {slot} paragraph {paragraph} states {number}",
+                language.tag
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+}
+
 /// Every authored text override survives into every language's shipped pack.
 ///
 /// The override list in `languages/<tag>/language.toml` is the single owner

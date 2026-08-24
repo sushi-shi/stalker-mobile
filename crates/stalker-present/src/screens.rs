@@ -2915,7 +2915,7 @@ impl PlayChrome {
                     let monologue = snapshot.and_then(|snapshot| {
                         let gameplay = snapshot.gameplay.as_ref()?;
                         let view = snapshot.active_dialogue.as_ref()?;
-                        hud::letov_monologue(gameplay, view, letov_easter_egg)
+                        hud::letov_monologue(pack?, gameplay, view, letov_easter_egg)
                     });
                     if let Some((speaker, lines)) = monologue {
                         return match input {

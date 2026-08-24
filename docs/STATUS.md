@@ -22,6 +22,23 @@ Last updated: 2026-08-24
   oracle comparisons are bit-identical; the full battery and all oracles
   gate the migration.
 
+- Made the description text own its numbers and the easter egg its verses
+  (2026-08-24, migration phase 6, closing the one-data-owner plan's last
+  runtime rewrites). The four weapon descriptions carry their shipped
+  accuracy/damage digits as authored text — `[[text.overrides]]` rows for
+  the carried recovered packs (ru/en/cz, generated from decode, which is
+  glyph-exact under shared cells) and catalog edits for be/pl/uk — and
+  the draw-time substitution (`weapon_description_stat`,
+  `style_weapon_stat_paragraph`, `ChromePack.weapon_specs`) is deleted.
+  The ru catalog was updated in step, which the catalog-re-encode drift
+  gate demanded. New coherence gate
+  (`every_language_describes_the_shipped_numbers`): every language's
+  slots 316/326-329 must state `shipped.toml`'s price/accuracy/damage —
+  proven to fail against a bumped number. The Letov easter egg's four
+  aliases and 23 verse lines moved from `hud.rs` consts into
+  `[easter_egg]` definitions surfaced through
+  `ChromePack::easter_egg_speaker`; the recovered set has no egg.
+
 - Moved the ambush tables into the definitions (2026-08-24, migration
   phase 5). `[encounters]` in the shipped set owns the chance/promotion/
   reward percentages, the reward list, the six standalone maps, and the

@@ -159,84 +159,35 @@ fn speaker_label(
     code: i16,
     letov_easter_egg: bool,
 ) -> Option<SpeakerLabel> {
-    if let Some(glyphs) = letov_camp_alias(gameplay.current_location, code, letov_easter_egg)
-        .and_then(|name| pack.encode_baseline(name).ok())
-    {
-        return Some(SpeakerLabel::Runtime(glyphs));
+    if letov_easter_egg {
+        if let Some(glyphs) = pack
+            .easter_egg_speaker(gameplay.current_location, code)
+            .and_then(|(alias, _)| pack.encode_baseline(alias).ok())
+        {
+            return Some(SpeakerLabel::Runtime(glyphs));
+        }
     }
     speaker_text_id(code).map(SpeakerLabel::Ledger)
 }
 
-fn letov_camp_alias(current_location: i32, code: i16, active: bool) -> Option<&'static str> {
-    if !active || current_location != 1 {
-        return None;
-    }
-    match code {
-        7 => Some("Рябинов"),
-        5 => Some("Махно"),
-        4 => Some("Селиванов"),
-        6 => Some("Летов"),
-        _ => None,
-    }
-}
-
-const MAKHNO_LINES: [&str; 4] = [
-    "Мы вышли за рамки людских представлений",
-    "И даже представить себе не могли",
-    "Что выше всех горестей, бед и мучений",
-    "Мы будем под слоем промёрзшей земли",
-];
-
-const RYABINOV_LINES: [&str; 8] = [
-    "Мы будем пить шампанское",
-    "Мы будем жрать бананы",
-    "Мы будем помидоры",
-    "Мы будем огурцы",
-    "Мы будем разноцветные",
-    "Мы будем все как тапочки",
-    "Мы будущие, будущие",
-    "На долгие года.",
-];
-
-const SELIVANOV_LINES: [&str; 8] = [
-    "Flying home, flying home",
-    "To the land that you once have known",
-    "To the peace that once was true",
-    "For a little girl like you",
-    "Flying home, flying home",
-    "From the world that is made of stone",
-    "Till your heart is light and free",
-    "Like it once was meant to be",
-];
-
-const LETOV_LINES: [&str; 3] = [
-    "Словно целый мир, словно снежный ком",
-    "Словно напрямик, наугад, напролом",
-    "Словно навсегда, словно безвозвратно",
-];
-
 /// The first-camp speakers receive optional monologues after
 /// the hidden menu code. Their dialogue graphs remain mounted but unadvanced;
 /// presentation owns only the current lyric line.
-pub(crate) fn letov_monologue(
+pub(crate) fn letov_monologue<'a>(
+    pack: &'a ChromePack,
     gameplay: &GameplayState,
     view: &DialogueView,
     active: bool,
-) -> Option<(i16, &'static [&'static str])> {
-    if !active || gameplay.current_location != 1 {
+) -> Option<(i16, &'a [String])> {
+    if !active {
         return None;
     }
     let code = view
         .speech
         .last()
         .and_then(|speech| speaker_code(speech.speaker.as_str()))?;
-    match code {
-        7 => Some((code, &RYABINOV_LINES)),
-        5 => Some((code, &MAKHNO_LINES)),
-        4 => Some((code, &SELIVANOV_LINES)),
-        6 => Some((code, &LETOV_LINES)),
-        _ => None,
-    }
+    pack.easter_egg_speaker(gameplay.current_location, code)
+        .map(|(_, lines)| (code, lines))
 }
 
 // ---------------------------------------------------------------------------
@@ -1550,7 +1501,7 @@ fn draw_dialogue_screen(
 
     let is_radio = speaker_id == Some(text_id::RADIO_NAME);
     let font0 = pack.font(0);
-    let monologue = letov_monologue(gameplay, view, frame.letov_easter_egg);
+    let monologue = letov_monologue(pack, gameplay, view, frame.letov_easter_egg);
 
     // drawDialogueTitle: the current node's speech line, wrapped at 150 and
     // auto-scrolled after four seconds when it overflows the 66-pixel band.
@@ -1566,7 +1517,7 @@ fn draw_dialogue_screen(
                 .begin_easter_monologue(speaker, frame.wall_now);
             wrap_runtime_line(
                 pack,
-                lines[state.dialogue.easter_line.min(lines.len() - 1)],
+                &lines[state.dialogue.easter_line.min(lines.len() - 1)],
                 150,
             )
         });
@@ -1740,44 +1691,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn letov_aliases_cover_the_four_first_camp_speakers() {
-        assert_eq!(letov_camp_alias(1, 7, true), Some("Рябинов"));
-        assert_eq!(letov_camp_alias(1, 5, true), Some("Махно"));
-        assert_eq!(letov_camp_alias(1, 4, true), Some("Селиванов"));
-        assert_eq!(letov_camp_alias(1, 6, true), Some("Летов"));
-        assert_eq!(letov_camp_alias(0, 7, true), None, "only the first camp");
-        assert_eq!(letov_camp_alias(1, 7, false), None, "only after letov");
-    }
-
-    #[test]
     fn easter_monologues_advance_one_line_then_dismiss() {
         let mut state = DialogueChromeState::default();
-        for line in 1..MAKHNO_LINES.len() {
-            assert!(!state.advance_easter_monologue(5, MAKHNO_LINES.len(), line as i64));
+        for line in 1..4 {
+            assert!(!state.advance_easter_monologue(5, 4, line as i64));
             assert_eq!(state.easter_line, line);
         }
-        assert!(state.advance_easter_monologue(5, MAKHNO_LINES.len(), 10));
+        assert!(state.advance_easter_monologue(5, 4, 10));
 
         state.begin_easter_monologue(7, 11);
         assert_eq!(state.easter_line, 0, "a different speaker starts over");
-        for line in 1..RYABINOV_LINES.len() {
-            assert!(!state.advance_easter_monologue(7, RYABINOV_LINES.len(), 11 + line as i64));
+        for line in 1..8 {
+            assert!(!state.advance_easter_monologue(7, 8, 11 + line as i64));
         }
-        assert!(state.advance_easter_monologue(7, RYABINOV_LINES.len(), 30));
+        assert!(state.advance_easter_monologue(7, 8, 30));
 
         state.begin_easter_monologue(4, 31);
         assert_eq!(state.easter_line, 0, "Selivanov starts on his first line");
-        for line in 1..SELIVANOV_LINES.len() {
-            assert!(!state.advance_easter_monologue(4, SELIVANOV_LINES.len(), 31 + line as i64));
+        for line in 1..8 {
+            assert!(!state.advance_easter_monologue(4, 8, 31 + line as i64));
         }
-        assert!(state.advance_easter_monologue(4, SELIVANOV_LINES.len(), 50));
+        assert!(state.advance_easter_monologue(4, 8, 50));
 
         state.begin_easter_monologue(6, 51);
         assert_eq!(state.easter_line, 0, "Letov starts on his first line");
-        for line in 1..LETOV_LINES.len() {
-            assert!(!state.advance_easter_monologue(6, LETOV_LINES.len(), 51 + line as i64));
+        for line in 1..3 {
+            assert!(!state.advance_easter_monologue(6, 3, 51 + line as i64));
         }
-        assert!(state.advance_easter_monologue(6, LETOV_LINES.len(), 60));
+        assert!(state.advance_easter_monologue(6, 3, 60));
     }
 
     #[test]

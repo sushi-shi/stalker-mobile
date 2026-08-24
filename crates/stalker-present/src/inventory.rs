@@ -61,7 +61,7 @@
 //!   that classification because some Cyrillic letters share digit cells.
 
 use stalker_engine::items::{
-    item_class, item_weight_tenths, weapon_slot, InventorySlotAction, ItemClass, ItemId,
+    item_class, item_weight_tenths, InventorySlotAction, ItemClass, ItemId,
 };
 use stalker_engine::{items::InventoryItem, GameSnapshot, GameplayState, ShopScreen, ShopState};
 use stalker_formats::text::CodePage;
@@ -586,74 +586,12 @@ fn item_paragraph_has_numbers(text_id: usize, paragraph: usize) -> bool {
     }
 }
 
-/// The recovered descriptions carry obsolete balance numbers. Keep every
-/// locale's prose and labels, but obtain these two live specification values
-/// from the same table combat uses. Paragraph positions are stable records in
-/// all recovered and translated packs.
-fn weapon_description_stat(
-    specs: &[(i32, i32); 4],
-    text_id: usize,
-    paragraph: usize,
-) -> Option<i32> {
-    let (slot, accuracy_paragraph, damage_paragraph) = match text_id {
-        326 => (weapon_slot::PISTOL, 2, 3),
-        327 => (weapon_slot::AK_47, 3, 4),
-        328 => (weapon_slot::GROZA_OC_14, 4, 5),
-        329 => (weapon_slot::ENFIELD_L85S, 4, 5),
-        _ => return None,
-    };
-    let (accuracy, damage) = specs[slot.index()];
-    if paragraph == accuracy_paragraph {
-        Some(accuracy)
-    } else if paragraph == damage_paragraph {
-        Some(damage)
-    } else {
-        None
-    }
-}
-
-fn style_weapon_stat_paragraph(
-    specs: &[(i32, i32); 4],
-    page: Option<&CodePage>,
-    text_id: usize,
-    paragraph: usize,
-    glyphs: &[i8],
-) -> Option<Vec<StyledGlyph>> {
-    let value = weapon_description_stat(specs, text_id, paragraph)?;
-    let page = page?;
-    let colon = page.glyph(':')? as i8;
-    let period = page.glyph('.')? as i8;
-    let delimiter = glyphs.iter().rposition(|&glyph| glyph == colon)?;
-    let mut value_start = delimiter + 1;
-    while glyphs.get(value_start).copied() == Some(SPACE_GLYPH as i8) {
-        value_start += 1;
-    }
-    let suffix_start = glyphs[value_start..]
-        .iter()
-        .rposition(|&glyph| glyph == period)
-        .map_or(glyphs.len(), |index| value_start + index);
-
-    let mut styled = regular_text(&glyphs[..value_start]);
-    styled.extend(generated_value(&unsigned_decimal_glyphs(value)));
-    styled.extend(regular_text(&glyphs[suffix_start..]));
-    Some(styled)
-}
-
 fn style_item_paragraph(
     pack: &ChromePack,
     text_id: usize,
     paragraph: usize,
     glyphs: &[i8],
 ) -> Vec<StyledGlyph> {
-    if let Some(styled) = style_weapon_stat_paragraph(
-        &pack.weapon_specs,
-        pack.language().map(|language| &language.font.page),
-        text_id,
-        paragraph,
-        glyphs,
-    ) {
-        return styled;
-    }
     let highlighted = if item_paragraph_has_numbers(text_id, paragraph) {
         numeric_token_mask(pack.language().map(|language| &language.font.page), glyphs)
     } else {
@@ -2254,10 +2192,6 @@ impl CharacterChrome {
 mod tests {
     use super::*;
 
-    fn shipped_specs() -> [(i32, i32); 4] {
-        ChromePack::default_weapon_specs()
-    }
-
     fn shared_digit_page() -> CodePage {
         CodePage::new(
             vec![
@@ -2375,66 +2309,6 @@ mod tests {
         assert!(item_paragraph_has_numbers(329, 2));
         assert!(!item_paragraph_has_numbers(329, 1));
         assert!(!item_paragraph_has_numbers(314, 0));
-    }
-
-    #[test]
-    fn weapon_descriptions_take_accuracy_and_damage_from_live_balance() {
-        for (text_id, accuracy_paragraph, damage_paragraph, accuracy, damage) in [
-            (326, 2, 3, 45, 1),
-            (327, 3, 4, 35, 3),
-            (328, 4, 5, 60, 2),
-            (329, 4, 5, 85, 2),
-        ] {
-            let specs = shipped_specs();
-            assert_eq!(
-                weapon_description_stat(&specs, text_id, accuracy_paragraph),
-                Some(accuracy)
-            );
-            assert_eq!(
-                weapon_description_stat(&specs, text_id, damage_paragraph),
-                Some(damage)
-            );
-            assert_eq!(weapon_description_stat(&specs, text_id, 0), None);
-        }
-
-        let page = shared_digit_page();
-        let styled = style_weapon_stat_paragraph(
-            &shipped_specs(),
-            Some(&page),
-            326,
-            2,
-            &[14, 10, SPACE_GLYPH as i8, 7, 5, 11],
-        )
-        .expect("Fort accuracy is a live stat row");
-        assert_eq!(
-            styled,
-            vec![
-                StyledGlyph {
-                    glyph: 14,
-                    highlighted: false,
-                },
-                StyledGlyph {
-                    glyph: 10,
-                    highlighted: false,
-                },
-                StyledGlyph {
-                    glyph: SPACE_GLYPH as i8,
-                    highlighted: false,
-                },
-                StyledGlyph {
-                    glyph: 4,
-                    highlighted: true,
-                },
-                StyledGlyph {
-                    glyph: 5,
-                    highlighted: true,
-                },
-                StyledGlyph {
-                    glyph: 11,
-                    highlighted: false,
-                },
-            ]
-        );
     }
 
     #[test]
