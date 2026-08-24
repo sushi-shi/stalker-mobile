@@ -1,97 +1,81 @@
 # S.T.A.L.K.E.R. Mobile
 
-A native Linux port and preservation project for Qplaze's 2007 Java ME game
-`Stalker` 1.1.0. The repository contains a playable Rust transliteration, a
-reviewed Java reconstruction, reusable format and rendering crates, and a
-browser-based resource museum.
+A recovery and preservation project for Qplaze's 2007 Java ME game `Stalker`
+1.1.0. From the surviving phone builds it produces:
+
+- a **playable modern game** — one Rust engine behind a browser (WASM) play
+  page and a native Linux desktop host, with an enhanced edition built on the
+  recovered behavior;
+- a **resource museum and encyclopedia** — every build's levels, models,
+  textures, and text, browsable and rendered by the same Rust scene code;
+- a **reviewed reconstruction** — a buildable, semantically named Java source
+  tree and a strict Rust transliteration that serve as the executable
+  behavioral specification, verified against the original bytecode by
+  oracle tests.
 
 The surviving releases are device, resolution, language, and engine variants
-of the same game. Russian Nokia N70 is the current gameplay fidelity baseline.
+of the same game. Russian Nokia N70 is the gameplay fidelity baseline.
 
-## Install
+## Getting started
 
-The native game supports x86-64 and AArch64 Linux. Install it from a checkout
-using Nix with flake support:
-
-```sh
-nix profile install .#stalker-linux
-```
-
-Run it with your own compatible game JAR:
+This repository is deliberately **resource-free**: the surviving archives and
+the few copied binary assets live in a separate private `stalker-resources`
+repository, and their location is never written here. With a checkout of it:
 
 ```sh
-stalker-linux --jar /path/to/nokia-n70_ru.jar
+nix develop
+just bootstrap ../stalker-resources   # fetch + verify resources, build catalogs
+just site-build                       # museum + encyclopedia + play page
+just website                          # serve it locally
 ```
 
-The game reads the JAR directly; no manual extraction or conversion is needed.
-
-For a one-off run without installing:
+Play the recovered game natively:
 
 ```sh
-nix run .#stalker-linux -- --jar /path/to/nokia-n70_ru.jar
+just game                             # transliteration over the N70 archive
+cargo run -p stalker-desktop -- --content web/_public/play/content --play
 ```
 
-To produce a standalone Nix build result:
+Verification batteries: `just test` (native + Java), `just modern-check`
+(modern engine), `just check` (every gate).
 
-```sh
-nix build .#stalker-linux
-./result/bin/stalker-linux --jar /path/to/nokia-n70_ru.jar
+## Repository
+
+```text
+java/             reviewed, buildable Java reconstruction and its evidence
+transliteration/  strict Rust translation — the executable specification
+crates/           formats, modern engine/content/presentation, scenes, GPU
+apps/             museum WASM viewer, desktop host, and exporters
+web/              encyclopedia, museum, and play frontend
+tools/            preservation and verification tooling
+docs/             architecture, formats, variants, and research notes
 ```
+
+The modern implementation (`stalker-content`, `stalker-engine`,
+`stalker-present`, `stalker-audio`) does not preserve the original Java
+architecture and does not depend on the transliteration at runtime. See
+[docs/REPOSITORY_STRUCTURE.md](docs/REPOSITORY_STRUCTURE.md) for boundaries
+and the resource storage contract, [docs/TRANSLITERATION.md](docs/TRANSLITERATION.md)
+for the verification model, and [docs/STATUS.md](docs/STATUS.md) for current
+progress.
 
 ## Controls
 
-The Qplaze splash advances automatically after roughly three seconds.
-
 | Action | Keys |
 | --- | --- |
-| Move or aim | Arrow keys or WASD |
-| Centre key / fire | Enter or Space |
+| Move or aim | Arrow keys or WASD, mouse |
+| Centre key / fire | Enter, Space, or left mouse button |
 | Left soft key | Q or Backspace |
 | Right soft key | E or Escape |
-| Walk through | F |
+| Walk through / fullscreen (browser) | F |
 | Reload | R |
 | First aid | H |
 | Scope | Z |
 | Phone keypad | Number row |
 
-## Repository
+## License
 
-```text
-transliteration/  strict Rust translation and current native game
-java/             reviewed, buildable Java reconstruction
-crates/           formats, modern engine/content/presentation, scenes, GPU
-apps/             museum viewer and site exporter
-web/              encyclopedia and museum frontend
-tools/            development and preservation tooling
-docs/             architecture, formats, variants, and research notes
-```
-
-The transliteration is an executable behavioral specification. The new
-maintainable implementation lives in `stalker-content`, `stalker-engine`,
-`stalker-present`, and `stalker-audio`; it does not preserve the original
-Java architecture or depend on the transliteration at runtime. Its staged
-implementation contract is [docs/MODERN_ENGINE_PLAN.md](docs/MODERN_ENGINE_PLAN.md).
-
-## Development
-
-Enter the complete environment and use the short top-level workflows:
-
-```sh
-nix develop
-just game /path/to/nokia-n70_ru.jar
-just website
-just modern-check
-just test
-just check
-```
-
-See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the complete command guide,
-[docs/TRANSLITERATION.md](docs/TRANSLITERATION.md) for the verification model,
-and [docs/REPOSITORY_STRUCTURE.md](docs/REPOSITORY_STRUCTURE.md) for
-architectural boundaries. Current progress is tracked in
-[docs/STATUS.md](docs/STATUS.md).
-
-## Legal note
-
-No original game resources are included in this repository or its Nix package.
-Users must provide their own compatible game JAR.
+Everything in this repository — the recovered-by-hand reconstruction, the
+modern engine, the site — is dedicated to the public domain under
+[CC0 1.0](LICENSE). No original game resources are included here or in any
+build output of this repository alone.

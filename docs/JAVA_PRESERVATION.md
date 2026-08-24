@@ -95,7 +95,7 @@ and retains a short-ID overload only at the serialized inventory boundary.
 keeps software-renderer screen ownership and lifecycle/thread policy separate.
 The bytecode catalog makes the result exact: the N70 build has 667 fields and
 402 non-constructor methods, and all 667 fields and all 402 methods now have
-reviewed mappings. `just java-named-coverage` reports the per-class checklist.
+reviewed mappings. `python3 tools/java/report_named_java_coverage.py` reports the per-class checklist.
 Snapshot overlays may use `complete-class` only when the validator can match
 every original field and every non-constructor method to the reviewed symbol
 map; a source-file link alone is not accepted as completeness evidence.
