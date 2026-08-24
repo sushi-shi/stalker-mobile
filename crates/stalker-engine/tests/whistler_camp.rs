@@ -187,15 +187,17 @@ fn the_shipped_parent_job_opens_l7_without_spending_the_players_money() {
         return;
     };
 
-    let accept_job = |fixed_parent_quest: bool| {
-        let mut session = GameSession::new(
-            Arc::clone(&content),
-            GameConfig {
-                fixed_parent_quest,
-                ..GameConfig::default()
-            },
-        )
-        .unwrap();
+    let shipped = match shipped_content() {
+        Some(shipped) => shipped,
+        None => return,
+    };
+    let accept_job = |shipped_packaging: bool| {
+        let content = if shipped_packaging {
+            Arc::clone(&shipped)
+        } else {
+            Arc::clone(&content)
+        };
+        let mut session = GameSession::new(content, GameConfig::default()).unwrap();
         session
             .load_level(&LevelId::new("levels/l6").unwrap())
             .unwrap();
@@ -244,7 +246,7 @@ fn the_shipped_parent_job_opens_l7_without_spending_the_players_money() {
                 .expect("Parent opens")
                 .dialogue
                 .as_str(),
-            if fixed_parent_quest {
+            if shipped_packaging {
                 "parent-shipped"
             } else {
                 "parent"
@@ -818,15 +820,17 @@ fn the_l5_coward_quest_arms_the_player_and_a_full_clip_refuses_a_reload() {
             .iter()
             .any(|item| item.item_type == raw)
     };
+    let shipped_tree = match shipped_content() {
+        Some(shipped) => shipped,
+        None => return,
+    };
     let finish_coward = |shipped: bool| {
-        let mut session = GameSession::new(
-            Arc::clone(&content),
-            GameConfig {
-                modern_weapon_balance: shipped,
-                ..GameConfig::default()
-            },
-        )
-        .unwrap();
+        let content = if shipped {
+            Arc::clone(&shipped_tree)
+        } else {
+            Arc::clone(&content)
+        };
+        let mut session = GameSession::new(content, GameConfig::default()).unwrap();
         session
             .load_level(&LevelId::new("levels/l5").unwrap())
             .unwrap();

@@ -293,10 +293,12 @@ which state the one-roll kill as damage 1 against hit points 1 — in
 `recovered.toml`, and a session runs on whichever set its content carries.
 The play tree bakes the shipped source as its `definitions.toml` member; a
 raw JAR (museum and oracle input) has none and imports the recovered set.
-`modern_weapon_balance` no longer selects any table — it keeps only the
-accuracy-*lifecycle* divergence (the derived, upgrade-respecting stat versus
-the recovered overwrite-per-shot field) and, until the dialogue variants
-migrate, the Coward's shipped graph.
+`modern_weapon_balance` no longer selects any table or graph — it keeps
+only the accuracy-*lifecycle* divergence: the derived, upgrade-respecting
+stat versus the recovered overwrite-per-shot field. The Coward and Parent
+conversation variants are `[[dialogue.variants]]` rows in the shipped
+definitions; the recovered set names none, and `fixed_parent_quest` no
+longer exists.
 
 Three rules are the player's own choice instead, reached through a Gameplay
 subwindow of the settings screen (Settings > Gameplay): the recovered enemy

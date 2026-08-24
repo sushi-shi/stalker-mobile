@@ -151,6 +151,20 @@ stock = [102, 113, 115]
 tier = "letov"
 stock = [120, 121, 122, 123, 124, 125, 126]
 
+# The two authored conversation variants. The recovered graphs stay
+# installed under their own IDs — the JAR plays them — while our packaging
+# opens these instead: the Coward hands over an AK tied to the shipped
+# balance, and Parent's graph repairs the recovered same-press defect where
+# accepting the Battery job fell through into its 500-money shortcut.
+
+[[dialogue.variants]]
+speaker = "coward"
+graph = "coward-shipped"
+
+[[dialogue.variants]]
+speaker = "parent"
+graph = "parent-shipped"
+
 [[merchant_promotions]]
 location = 1
 section = 0

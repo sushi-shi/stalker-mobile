@@ -124,6 +124,23 @@ pub struct EnemyRow {
     pub kill_experience: i32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DialogueVariantRow {
+    /// The recovered speaker whose graph this variant replaces. Campaign
+    /// phases and entity triggers stay owned by this recovered ID.
+    pub speaker: String,
+    /// The authored graph the session opens instead.
+    pub graph: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DialogueDefinitions {
+    #[serde(default)]
+    pub variants: Vec<DialogueVariantRow>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CombatDefinitions {
@@ -145,6 +162,8 @@ pub struct DefinitionSet {
     pub merchants: Vec<MerchantRow>,
     #[serde(default)]
     pub merchant_promotions: Vec<MerchantPromotionRow>,
+    #[serde(default)]
+    pub dialogue: DialogueDefinitions,
     #[serde(default)]
     pub combat: CombatDefinitions,
 }
@@ -245,6 +264,21 @@ impl DefinitionSet {
                 diagnostics.push(Diagnostic::new(
                     "definitions.vocabulary",
                     format!("{:?} is not a promotion requirement", promotion.requires),
+                ));
+            }
+        }
+        let mut speakers = BTreeSet::new();
+        for variant in &self.dialogue.variants {
+            if variant.speaker.is_empty() || variant.graph.is_empty() {
+                diagnostics.push(Diagnostic::new(
+                    "definitions.dialogue-variant",
+                    "a dialogue variant names an empty speaker or graph".to_owned(),
+                ));
+            }
+            if !speakers.insert(variant.speaker.as_str()) {
+                diagnostics.push(Diagnostic::new(
+                    "definitions.duplicate",
+                    format!("speaker {} has two variants", variant.speaker),
                 ));
             }
         }

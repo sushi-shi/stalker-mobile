@@ -549,10 +549,6 @@ pub struct GameConfig {
     pub modern_armor_stats: bool,
     /// See [`GameplayState::item_notifications`].
     pub item_notifications: bool,
-    /// Use the shipped Parent graph in which accepting the Battery job does
-    /// not fall through into its 500-money shortcut. The strict oracle clears
-    /// this to retain the recovered same-press defect.
-    pub fixed_parent_quest: bool,
     /// **Deliberate divergence, on by default.** Ambushes on the road to the
     /// three camps; see [`encounter`]. Cleared, travel is the recovered
     /// straight line.
@@ -575,7 +571,6 @@ impl Default for GameConfig {
             modern_weapon_balance: true,
             modern_armor_stats: true,
             item_notifications: true,
-            fixed_parent_quest: true,
             random_encounters: true,
             aim_assist: true,
             auto_reload: false,
@@ -625,7 +620,6 @@ pub struct GameSession {
     /// installed into every gameplay state like the character rig.
     game_data: std::sync::Arc<data::GameData>,
     item_notifications: bool,
-    fixed_parent_quest: bool,
     random_encounters: bool,
     /// [`GameConfig::preserve_shop_selection`], likewise installed into every
     /// gameplay state as session policy rather than persisted campaign state.
@@ -698,7 +692,6 @@ impl GameSession {
             modern_armor_stats: config.modern_armor_stats,
             game_data,
             item_notifications: config.item_notifications,
-            fixed_parent_quest: config.fixed_parent_quest,
             random_encounters: config.random_encounters,
             preserve_shop_selection: config.preserve_shop_selection,
             counterparty_first_shop: config.counterparty_first_shop,
@@ -1929,16 +1922,15 @@ impl GameSession {
             .as_ref()
             .and_then(|dialogue| dialogue.view(&self.dialogue_context).ok())
         {
-            // A shipped graph may be a content variant of a recovered
-            // speaker. Its actions still address the level entity by the
-            // recovered speaker ID; resolving that owner here preserves the
-            // original clear-trigger tail instead of leaving Coward usable
-            // forever merely because his reward graph has a distinct ID.
-            let entity = match view.dialogue.as_str() {
-                "coward-shipped" => "coward",
-                "parent-shipped" => "parent",
-                recovered => recovered,
-            };
+            // A variant graph is a content variant of a recovered speaker.
+            // Its actions still address the level entity by the recovered
+            // speaker ID; resolving that owner here preserves the original
+            // clear-trigger tail instead of leaving Coward usable forever
+            // merely because his reward graph has a distinct ID.
+            let entity = self
+                .game_data
+                .dialogue_variant_owner(view.dialogue.as_str())
+                .unwrap_or(view.dialogue.as_str());
             let spent = EntityId::new(entity)
                 .ok()
                 .and_then(|entity| self.dialogue_context.entity_triggers.get(&entity))
@@ -2008,15 +2000,14 @@ impl GameSession {
                 .push(GameEvent::DialogueStarted { dialogue: id });
             return Ok(());
         }
-        // The shipped l5 quest owns its AK reward in content. The recovered
-        // Coward graph remains installed under `coward` for the strict
-        // gameplay/dialogue oracles; only production weapon policy selects
-        // the additional graph.
-        let dialogue_id = match binding.id.as_str() {
-            "coward" if self.modern_weapon_balance => "coward-shipped",
-            "parent" if self.fixed_parent_quest => "parent-shipped",
-            recovered => recovered,
-        };
+        // A conversation variant is data: the shipped set names the graphs
+        // it opens instead of the recovered ones, and the recovered set
+        // names none, so the JAR — the oracles' input — plays the recovered
+        // graphs with no flag involved.
+        let dialogue_id = self
+            .game_data
+            .dialogue_variant(binding.id.as_str())
+            .unwrap_or(binding.id.as_str());
         let id = DialogueId::new(dialogue_id)
             .map_err(|error| EngineError::Dialogue(error.to_string()))?;
         // A shipped graph is a behavior variant, not a second character: its

@@ -22,6 +22,20 @@ Last updated: 2026-08-24
   oracle comparisons are bit-identical; the full battery and all oracles
   gate the migration.
 
+- Made conversation variants data and deleted `fixed_parent_quest`
+  (2026-08-24, migration phase 3). `[[dialogue.variants]]` in the shipped
+  set maps `coward` and `parent` to their authored graphs; the recovered
+  set names none, so the JAR — the oracles' input — plays the recovered
+  graphs with no flag. Both the selection and the completion's
+  clear-trigger owner derive from the same table
+  (`GameData::dialogue_variant`/`dialogue_variant_owner`), replacing two
+  hardcoded ID matches; phases stay owned by the recovered speaker.
+  `fixed_parent_quest` is deleted and `modern_weapon_balance` sheds its
+  last data role — it now gates only the accuracy-stat lifecycle. The
+  parent-job and coward-quest session tests select content instead of
+  flags, which is the gate: shipped packaging opens the variants, the
+  archive opens the recovered graphs.
+
 - Moved the economy into the definitions and deleted `pda_map`
   (2026-08-24, migration phase 2). Item prices, PDA admission
   (`carryable`), per-tier merchant stock, and the secret-trader promotion

@@ -178,7 +178,6 @@ pub fn oracle_config() -> GameConfig {
         modern_weapon_balance: false,
         modern_armor_stats: false,
         item_notifications: false,
-        fixed_parent_quest: false,
         random_encounters: false,
         ..GameConfig::default()
     }

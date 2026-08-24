@@ -45,6 +45,7 @@ fn merchant_tier(name: &str) -> Option<MerchantTier> {
 /// [`stalker_content::DefinitionSet`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct GameData {
+    dialogue_variants: BTreeMap<String, String>,
     item_prices: BTreeMap<i16, i32>,
     non_carryable: BTreeSet<i16>,
     merchant_stock: BTreeMap<MerchantTier, Vec<ItemId>>,
@@ -133,7 +134,14 @@ impl GameData {
                 requires,
             });
         }
+        let dialogue_variants: BTreeMap<String, String> = set
+            .dialogue
+            .variants
+            .iter()
+            .map(|row| (row.speaker.clone(), row.graph.clone()))
+            .collect();
         Ok(Self {
+            dialogue_variants,
             item_prices,
             non_carryable,
             merchant_stock,
@@ -177,6 +185,22 @@ impl GameData {
                 .expect("the embedded recovered definitions parse; pinned by content tests"),
             )
         }))
+    }
+
+    /// The authored graph that replaces this recovered speaker's, if the
+    /// data declares one. Phases and entity triggers stay owned by the
+    /// recovered speaker.
+    pub fn dialogue_variant(&self, speaker: &str) -> Option<&str> {
+        self.dialogue_variants.get(speaker).map(String::as_str)
+    }
+
+    /// The recovered speaker a variant graph belongs to: the owner its
+    /// actions address and its completion spends.
+    pub fn dialogue_variant_owner(&self, graph: &str) -> Option<&str> {
+        self.dialogue_variants
+            .iter()
+            .find(|(_, variant)| variant.as_str() == graph)
+            .map(|(speaker, _)| speaker.as_str())
     }
 
     /// The buy price; an item without a row prices at zero, exactly as the
