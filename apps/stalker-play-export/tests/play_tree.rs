@@ -427,6 +427,65 @@ fn the_tree_carries_every_recovered_language_with_reviewed_corrections() {
     assert!(checked > 0, "the tree carries no recovered language");
 }
 
+/// Every authored text override survives into every language's shipped pack.
+///
+/// The override list in `languages/<tag>/language.toml` is the single owner
+/// of authored slot text (the PDA description in blank slot 316 above all).
+/// A pack that ships without its overrides silently reverts to the donor's
+/// slot — for a blank slot, to nothing at all — so this decodes each
+/// authored slot back out of the tree through the language's own shipped
+/// reading table and holds it to the authored value, generated and carried
+/// languages alike.
+#[test]
+fn every_language_ships_its_authored_text_overrides() {
+    let Some(originals) = originals() else {
+        return;
+    };
+    let built = build_tree(&originals).expect("the tree builds");
+    let content = stalker_content::ContentDatabase::import_members(built.members.clone())
+        .expect("the tree imports");
+    let authored = AuthoredLanguages::shipped().unwrap();
+    let mut checked = 0;
+    for language in &built.manifest.languages {
+        let authored_language = authored
+            .set()
+            .get(&language.tag)
+            .unwrap_or_else(|| panic!("{} is authored", language.tag));
+        let shipped = content
+            .languages()
+            .get(&language.tag)
+            .unwrap_or_else(|| panic!("{} imports", language.tag));
+        let pack = stalker_formats::data_pack::parse(&built.members[&language.pack]).unwrap();
+        for correction in &authored_language.text.overrides {
+            let entry = pack.text.entry(correction.slot).unwrap_or(&[]);
+            // Encoding is the canonical direction: atlas cells are shared
+            // (the en face reads `0` and `o` from one cell), so a decode
+            // round trip is not bijective, while the authored value encoded
+            // through the language's own shipped page must equal the glyph
+            // run the pack carries.
+            let expected = shipped
+                .font
+                .page
+                .encode(&correction.value)
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "{} slot {}: the shipped page encodes the authored text ({error:?})",
+                        language.tag, correction.slot
+                    )
+                });
+            assert_eq!(
+                entry,
+                expected.as_slice(),
+                "{} slot {} ships its authored text",
+                language.tag,
+                correction.slot
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "no language authors an override");
+}
+
 /// A translated language rides along as a generated font resource, and every
 /// one of them loads out of the finished tree.
 ///

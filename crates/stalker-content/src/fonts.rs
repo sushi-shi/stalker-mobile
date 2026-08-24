@@ -314,6 +314,16 @@ pub fn language_characters(
     characters.extend(language.saves.iter().flat_map(str::chars));
     characters.extend(language.inventory.iter().flat_map(str::chars));
     characters.extend(language.dialogue.iter().flat_map(str::chars));
+    // Authored slot corrections are text the face must draw too. A blank
+    // slot's override (the PDA description) appears in no catalog message,
+    // so its letters reach the face only through this line.
+    characters.extend(
+        language
+            .text
+            .overrides
+            .iter()
+            .flat_map(|correction| correction.value.chars()),
+    );
     let mut found = false;
     if let Some(archive) = language.text_archive() {
         let pack = donors.pack(archive)?;
@@ -402,6 +412,10 @@ pub fn generate_font_pack(
     let pack = font
         .pack(text)
         .map_err(|error| FontPackError::Font(language.tag.clone(), error))?;
+    // Authored slot corrections apply to a generated pack exactly as they do
+    // to a carried one, encoded through the face just cut — without this the
+    // overrides of a generated language silently revert to the donor slot.
+    let pack = apply_text_overrides(&with_generated_font_page(language, &font), &pack)?;
     let bytes = data_pack::write(&pack);
     Ok(GeneratedFontPack {
         tag: language.tag.clone(),

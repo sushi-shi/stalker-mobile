@@ -145,7 +145,12 @@ fn loaded() -> ChromePack {
 /// tables, so a face whose advances drifted would break lines somewhere else
 /// and the pixel comparison alone would report a wall of differences without
 /// saying why.
-fn assert_slots_render_identically(tag: &str, recovered: &ChromePack, generated: &ChromePack) {
+fn assert_slots_render_identically(
+    tag: &str,
+    recovered: &ChromePack,
+    generated: &ChromePack,
+    overridden: &std::collections::BTreeSet<usize>,
+) {
     assert_eq!(
         recovered.data.text.entry_count(),
         generated.data.text.entry_count(),
@@ -169,6 +174,12 @@ fn assert_slots_render_identically(tag: &str, recovered: &ChromePack, generated:
             "{tag} face {face}: the shared metrics moved"
         );
         for slot in 0..recovered.data.text.entry_count() {
+            // An authored override replaces the recovered slot on purpose;
+            // the play-tree override gate holds those slots to their
+            // authored value, so this identity claim covers the rest.
+            if overridden.contains(&slot) {
+                continue;
+            }
             let old_lines = wrap_text(&recovered.data.text, old, slot, width);
             let new_lines = wrap_text(&generated.data.text, new, slot, width);
             assert_eq!(
@@ -259,7 +270,13 @@ fn the_generated_faces_redraw_every_recovered_slot_identically() {
             generated_pack.data.fonts[0].atlas, recovered_pack.data.fonts[0].atlas,
             "{tag}: the generated pack shipped the recovered atlas, so this gate proves nothing"
         );
-        assert_slots_render_identically(tag, &recovered_pack, &generated_pack);
+        let overridden = language
+            .text
+            .overrides
+            .iter()
+            .map(|correction| correction.slot)
+            .collect();
+        assert_slots_render_identically(tag, &recovered_pack, &generated_pack, &overridden);
         checked += 1;
     }
     assert!(
