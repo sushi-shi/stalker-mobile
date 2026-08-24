@@ -20,3 +20,9 @@ result-*
 .direnv/
 **/__pycache__/
 *.py[cod]
+
+# Copied binary assets live in the stalker-resources repo; fetch-resources
+# materializes them here.
+/crates/stalker-audio/assets/
+/crates/stalker-formats/tests/fixtures/
+/stalker-save-*.json

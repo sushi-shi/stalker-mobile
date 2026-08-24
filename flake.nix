@@ -15,21 +15,6 @@
         "aarch64-linux"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
-      # The 29 surviving builds (46 payload occurrences; 87 files), packed
-      # deterministically by `just originals-pack` and published as the
-      # `originals-v1` release asset of this repository. The content hash
-      # pins the exact evidence set; `builds.toml` remains the per-payload
-      # provenance authority and `tools/originals/verify.py` reconciles the
-      # two after every fetch. Private-repo downloads need a netrc entry
-      # (nix.conf `netrc-file`) carrying a GitHub token.
-      originalsRelease =
-        pkgs:
-        pkgs.fetchurl {
-          # Fill in after the first release is cut:
-          # https://github.com/<owner>/<repo>/releases/download/originals-v1/stalker-originals-v1.tar.gz
-          url = "https://github.com/OWNER/stalker-mobile/releases/download/originals-v1/stalker-originals-v1.tar.gz";
-          hash = "sha256-9prKLcwBqUJ7Qt1Tc58e1CnBn6U4UM+qFJ5/rk8n4co=";
-        };
       runtimeLibraries =
         pkgs: with pkgs; [
           alsa-lib
@@ -102,28 +87,43 @@
             program = "${self.packages.${system}.stalker-linux}/bin/stalker-linux";
             meta.description = "Run Stalker 1.1.0 over the git-supplied N70 archive (see fetch-originals)";
           };
-          fetchOriginals = {
+          # Binary resources live in the sibling private `stalker-resources`
+          # repository (this repo is CC0 and resource-free). The app copies
+          # them into their git-ignored working locations and verifies the
+          # evidence payloads against builds.toml. Point STALKER_RESOURCES at
+          # a checkout, or keep one beside this repository.
+          fetchResources = {
             type = "app";
             program = toString (
-              pkgs.writeShellScript "fetch-originals" ''
+              pkgs.writeShellScript "fetch-resources" ''
                 set -euo pipefail
                 if [ ! -f java/reconstruction/builds.toml ]; then
                   echo "run from the repository root" >&2
                   exit 1
                 fi
-                tarball=${originalsRelease pkgs}
+                resources="''${STALKER_RESOURCES:-../stalker-resources}"
+                if [ ! -d "$resources/originals" ]; then
+                  echo "stalker-resources checkout not found at $resources" >&2
+                  echo "clone it there or set STALKER_RESOURCES" >&2
+                  exit 1
+                fi
                 rm -rf _originals
-                ${pkgs.gnutar}/bin/tar -xzf "$tarball"
-                chmod -R u+w _originals
+                mkdir -p _originals crates/stalker-audio/assets \
+                  crates/stalker-formats/tests/fixtures
+                cp "$resources"/originals/* _originals/
+                cp "$resources"/audio/*.wav crates/stalker-audio/assets/
+                cp "$resources"/fixtures/* crates/stalker-formats/tests/fixtures/
+                chmod -R u+w _originals crates/stalker-audio/assets \
+                  crates/stalker-formats/tests/fixtures
                 ${pkgs.python3}/bin/python3 tools/originals/verify.py
               ''
             );
-            meta.description = "Materialize and verify _originals from the originals-v1 release";
+            meta.description = "Materialize and verify the binary resources from the stalker-resources checkout";
           };
         in
         {
           stalker-linux = game;
-          fetch-originals = fetchOriginals;
+          fetch-resources = fetchResources;
           default = game;
         }
       );
