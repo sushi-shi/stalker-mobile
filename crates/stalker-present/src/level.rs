@@ -905,11 +905,13 @@ pub struct SpeakerBody {
     pub section: usize,
     /// Section-local index among the section's interactive instances.
     pub interactive_index: usize,
+    /// The authored seat. Driven explicitly while he lives, because a scene
+    /// node keeps its last translation: a corpse override that simply
+    /// stopped would leave a restored, breathing speaker at the pulled
+    /// spot.
+    pub seated_translation: [f32; 3],
     pub corpse_translation: [f32; 3],
 }
-
-/// How far a posed corpse is pulled toward the room's entry viewpoint.
-pub const SPEAKER_CORPSE_PULL: f32 = 2.2;
 
 /// The mortal speakers of one level world — Whistler (l4 s8) and
 /// Manikovskiy (l10 s6) — resolved to their placed instances. The engine's
@@ -948,21 +950,14 @@ pub fn speaker_bodies(world: &LevelWorld) -> Vec<SpeakerBody> {
         else {
             continue;
         };
-        let mut translation = instance.position;
-        if let Some(viewpoint) = section.viewpoints.first() {
-            let dx = viewpoint.position[0] - translation[0];
-            let dz = viewpoint.position[2] - translation[2];
-            let length = (dx * dx + dz * dz).sqrt();
-            if length > f32::EPSILON {
-                let pull = SPEAKER_CORPSE_PULL.min(length * 0.7);
-                translation[0] += dx / length * pull;
-                translation[2] += dz / length * pull;
-            }
-        }
+        // The engine owns the corpse spot; reading it here ties the drawn
+        // body to the same position the aim window targets.
+        let translation = stalker_engine::speaker_corpse_position(section, instance.position);
         bodies.push(SpeakerBody {
             entity: entity.to_owned(),
             section: site.1,
             interactive_index,
+            seated_translation: instance.position,
             corpse_translation: translation,
         });
     }

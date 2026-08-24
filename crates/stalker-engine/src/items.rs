@@ -806,6 +806,13 @@ pub mod trigger_code {
         TriggerCode(33),
         TriggerCode(34),
     ];
+    /// Whether a code is a dead speaker's staged body — Whistler's 30 or
+    /// one of Manikovskiy's 31-34. These are staged only by the death
+    /// arms, so a code answering true always sits on a corpse.
+    pub fn is_speaker_body_code(code: TriggerCode) -> bool {
+        code == WHISTLER_BODY || MANIKOVSKIY_BODY_CODES.contains(&code)
+    }
+
     pub const SCRIPTED_FIRST: TriggerCode = TriggerCode(50);
     pub const UNLOCK_MAP_AND_PICKUP_131: TriggerCode = TriggerCode(50);
     pub const AWARD_QUEST_ITEMS_140_128: TriggerCode = TriggerCode(51);

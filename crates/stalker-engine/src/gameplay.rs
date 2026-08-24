@@ -5400,7 +5400,7 @@ impl GameplayState {
     /// current section. Note the negation sense is the *opposite* of the
     /// connection variant: it negates when the camera is at or below the high
     /// target.
-    fn compute_interactive_aim_bounds(&mut self, map: &LevelMap) {
+    pub(crate) fn compute_interactive_aim_bounds(&mut self, map: &LevelMap) {
         let section = &map.sections[self.current_section];
         let camera = self.camera_position;
         let anchor = section.anchor;
@@ -5408,8 +5408,39 @@ impl GameplayState {
         let interactives = section
             .instances
             .iter()
-            .filter(|instance| instance.kind == stalker_scene::LevelInstanceKind::Interactive);
-        for (index, instance) in interactives.enumerate() {
+            .filter(|instance| instance.kind == stalker_scene::LevelInstanceKind::Interactive)
+            .collect::<Vec<_>>();
+        for (index, instance) in interactives.iter().enumerate() {
+            // A dead speaker's body lies at the corpse spot, not the seat:
+            // its window is the spoils shape around the same position the
+            // presenter draws the body at, so the hitbox is the model.
+            let code = self
+                .interactive_trigger_codes
+                .get(self.current_section)
+                .and_then(|codes| codes.get(index))
+                .copied()
+                .unwrap_or(trigger_code::NONE);
+            if trigger_code::is_speaker_body_code(code) {
+                let body = speaker_corpse_position(section, instance.position);
+                let yaw = angle_between_2d_rays(
+                    camera[0], camera[2], body[0], body[2], anchor[0], anchor[2],
+                ) * orientation_sign(
+                    [anchor[0] - camera[0], anchor[2] - camera[2]],
+                    [body[0] - camera[0], body[2] - camera[2]],
+                ) as f32;
+                let (max_pitch, min_pitch) = pitch_window(
+                    camera,
+                    camera[1] - 1.6,
+                    [body[0], body[1] + 0.8, body[2]],
+                    body,
+                    camera[1] <= body[1] + 0.8,
+                );
+                self.interactives.yaw_degrees[index] = yaw;
+                self.interactives.yaw_half_width_degrees[index] = 10.0;
+                self.interactives.min_pitch_degrees[index] = min_pitch - 5.0;
+                self.interactives.max_pitch_degrees[index] = max_pitch + 5.0;
+                continue;
+            }
             let high_target_y = instance.position[1] + 1.5;
             let low_target_y = high_target_y - 1.5;
             let yaw = angle_between_2d_rays(
@@ -6213,6 +6244,32 @@ pub fn whistler_interactive_index(map: &LevelMap) -> Option<usize> {
 /// Manikovskiy's home: the l10 room where the scientist waits with his
 /// guards.
 pub const MANIKOVSKIY_SITE: (i32, usize) = (10, 6);
+
+/// How far a dead speaker's corpse is pulled toward the room's entry
+/// viewpoint, so the flat pose clears the wall behind the seat.
+pub const SPEAKER_CORPSE_PULL: f32 = 2.2;
+
+/// The spot a dead speaker's corpse lies at: the authored seat pulled
+/// toward the section's entry viewpoint. The single owner — the engine's
+/// aim window and the presenter's posed body both read it, so the hitbox
+/// is tied to the model the player sees.
+pub fn speaker_corpse_position(
+    section: &stalker_scene::LevelMapSection,
+    seat: [f32; 3],
+) -> [f32; 3] {
+    let mut translation = seat;
+    if let Some(viewpoint) = section.viewpoints.first() {
+        let dx = viewpoint.position[0] - translation[0];
+        let dz = viewpoint.position[2] - translation[2];
+        let length = (dx * dx + dz * dz).sqrt();
+        if length > f32::EPSILON {
+            let pull = SPEAKER_CORPSE_PULL.min(length * 0.7);
+            translation[0] += dx / length * pull;
+            translation[2] += dz / length * pull;
+        }
+    }
+    translation
+}
 
 /// The campaign flag the kill choice records. One owner for the literal
 /// the reset, the restore, and the death staging all read.

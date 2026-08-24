@@ -109,6 +109,7 @@ fn a_refused_whistler_is_posed_dead_by_the_frame() {
         .expect("a live frame extracts");
     assert!(frame.dead_speakers.is_empty(), "he still breathes");
 
+    let living_save = session.save();
     let mut now = 48;
     open_speaker(&mut session, stalker_engine::WHISTLER_SITE.1, 16, &mut now);
     for index in [0usize, 1, 0] {
@@ -162,7 +163,7 @@ fn a_refused_whistler_is_posed_dead_by_the_frame() {
     };
     let moved = distance(authored) - distance(body.corpse_translation);
     assert!(
-        (moved - stalker_present::level::SPEAKER_CORPSE_PULL).abs() < 0.05,
+        (moved - stalker_engine::SPEAKER_CORPSE_PULL).abs() < 0.05,
         "the corpse moved {moved} toward the viewpoint"
     );
 
@@ -197,6 +198,25 @@ fn a_refused_whistler_is_posed_dead_by_the_frame() {
         pose.phase_offset_ms,
         stalker_engine::enemy_pose::ENEMY_CORPSE_POSE_MS - frame.animation_time_milliseconds,
         "the body holds the corpse frame"
+    );
+
+    // Restoring a pre-death save must stand him back up at the seat: a
+    // scene node keeps its last translation, so the living pose drives the
+    // authored position explicitly rather than merely stopping the corpse
+    // override.
+    session.restore(living_save).unwrap();
+    let frame = stalker_present::Presentation::extract_game_frame(&session.snapshot())
+        .expect("a live frame extracts");
+    assert!(frame.dead_speakers.is_empty(), "the restore revived him");
+    let poses = presenter.frame_poses(&frame);
+    let pose = poses
+        .iter()
+        .find(|pose| pose.primitive_index == 0)
+        .expect("his primitive is posed");
+    assert_eq!(
+        pose.translation,
+        Some(body.seated_translation),
+        "the living body is driven back to the authored seat"
     );
 }
 

@@ -301,6 +301,17 @@ fn refusing_whistler_marks_him_dead() {
         stalker_engine::items::trigger_code::WHISTLER_BODY,
         "his corpse takes the authored body trigger"
     );
+    // The aim window followed the model: the staged body re-targets to the
+    // corpse spot with the generous spoils shape, on the same frame.
+    assert_eq!(
+        session
+            .gameplay()
+            .unwrap()
+            .interactives
+            .yaw_half_width_degrees[whistler],
+        10.0,
+        "the search window is the corpse shape at the corpse spot"
+    );
 
     // The corpse *presentation* — the scene variant, the corpse frame, and
     // the resident-scene reload — is asserted in

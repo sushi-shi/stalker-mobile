@@ -29,13 +29,14 @@ pub use gameplay::{
     available_map_journal, carried_weight_tenths, has_alternative_map_location,
     is_map_location_available, manikovskiy_entity, manikovskiy_interactive_index,
     manikovskiy_killed, nearby_usable_connection_index, secret_trader_interactive_index,
-    secret_trader_unlocked, whistler_entity, whistler_interactive_index, whistler_refused_dead,
-    whistler_retired_to_camp, AimState, ConnectionState, EncounterState, EndingState,
-    GameplayCameraPose, GameplayPlayerPose, GameplayScenePose, GameplayState, InteractiveState,
-    MuzzleFlash, PlayMode, PlayerCombat, ShopScreen, ShopState, TargetMarker, TransitionState,
-    TravelState, CHOSE_TO_KILL_MANIKOVSKIY_FLAG, DAMAGE_VIBRATION_MILLIS, DEATH_MODE_MILLIS,
-    ENDING_MODE_MILLIS, ENEMY_MOVEMENT_CYCLE_MILLIS, ENEMY_SPAWN_STANCE, MANIKOVSKIY_SITE,
-    MAX_SECTIONS, SECRET_TRADER_SITE, WHISTLER_CAMP_SITE, WHISTLER_RESCUE_FLAG, WHISTLER_SITE,
+    secret_trader_unlocked, speaker_corpse_position, whistler_entity, whistler_interactive_index,
+    whistler_refused_dead, whistler_retired_to_camp, AimState, ConnectionState, EncounterState,
+    EndingState, GameplayCameraPose, GameplayPlayerPose, GameplayScenePose, GameplayState,
+    InteractiveState, MuzzleFlash, PlayMode, PlayerCombat, ShopScreen, ShopState, TargetMarker,
+    TransitionState, TravelState, CHOSE_TO_KILL_MANIKOVSKIY_FLAG, DAMAGE_VIBRATION_MILLIS,
+    DEATH_MODE_MILLIS, ENDING_MODE_MILLIS, ENEMY_MOVEMENT_CYCLE_MILLIS, ENEMY_SPAWN_STANCE,
+    MANIKOVSKIY_SITE, MAX_SECTIONS, SECRET_TRADER_SITE, SPEAKER_CORPSE_PULL, WHISTLER_CAMP_SITE,
+    WHISTLER_RESCUE_FLAG, WHISTLER_SITE,
 };
 pub use level::LevelWorld;
 pub use random::JavaRandom;
@@ -1993,6 +1994,16 @@ impl GameSession {
                         {
                             *code = items::trigger_code::WHISTLER_BODY;
                         }
+                        // A staged body moved the target: the corpse lies
+                        // pulled toward the viewpoint, and the aim window
+                        // must follow the model the player now sees.
+                        let staged_body = items::trigger_code::is_speaker_body_code(*code);
+                        if staged_body {
+                            if let Some(level) = self.level.as_ref() {
+                                let map = Arc::clone(level.map());
+                                gameplay.compute_interactive_aim_bounds(&map);
+                            }
+                        }
                     }
                 }
             }
@@ -2024,6 +2035,12 @@ impl GameSession {
                             .and_then(|codes| codes.get_mut(index.max(0) as usize))
                         {
                             *code = pool[choice.min(pool.len() - 1)];
+                        }
+                        // The staged body re-targets the aim window to the
+                        // corpse the presenter now draws.
+                        if let Some(level) = self.level.as_ref() {
+                            let map = Arc::clone(level.map());
+                            gameplay.compute_interactive_aim_bounds(&map);
                         }
                         self.world.resource_mut::<PendingEvents>().host.push(
                             HostCommand::PlayAudio {

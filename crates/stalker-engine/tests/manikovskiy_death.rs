@@ -139,6 +139,15 @@ fn the_kill_choice_shoots_him_and_stages_his_body() {
         .find(|(body, _)| stalker_engine::items::TriggerCode(*body) == body_code)
         .copied()
         .unwrap();
+    assert_eq!(
+        session
+            .gameplay()
+            .unwrap()
+            .interactives
+            .yaw_half_width_degrees[manikovskiy],
+        10.0,
+        "the search window is the corpse shape at the corpse spot"
+    );
 
     // Search him like every other body: the transfer offers that one
     // artifact, taking it lands it, and closing spends the trigger.

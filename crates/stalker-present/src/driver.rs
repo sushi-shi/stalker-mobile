@@ -425,9 +425,13 @@ impl GamePresenter {
                 }
             }
             if character {
-                // A dead speaker's placed character holds the shared corpse
-                // frame, pulled clear of the wall — driven entirely by the
-                // frame, so the resident scene needs no rebuild.
+                // A mortal speaker's translation is driven explicitly in
+                // both states — the corpse spot when the frame names him
+                // dead, the authored seat while he lives — because a scene
+                // node keeps its last translation: an override that simply
+                // stopped would leave a restored, breathing speaker lying
+                // at the pulled spot. The corpse also holds the shared
+                // corpse frame; no scene rebuild in either direction.
                 let in_active_slot =
                     self.primitive_slots.get(index).copied().flatten() == active_slot;
                 if in_active_slot {
@@ -440,16 +444,20 @@ impl GamePresenter {
                             self.speaker_bodies.iter().find(|body| {
                                 body.section == frame.section_index
                                     && body.interactive_index == interactive_index
-                                    && frame
-                                        .dead_speakers
-                                        .iter()
-                                        .any(|entity| entity == &body.entity)
                             })
                         })
                     {
-                        pose.translation = Some(body.corpse_translation);
-                        pose.phase_offset_ms =
-                            stalker_engine::enemy_pose::ENEMY_CORPSE_POSE_MS - world_time_ms;
+                        let dead = frame
+                            .dead_speakers
+                            .iter()
+                            .any(|entity| entity == &body.entity);
+                        if dead {
+                            pose.translation = Some(body.corpse_translation);
+                            pose.phase_offset_ms =
+                                stalker_engine::enemy_pose::ENEMY_CORPSE_POSE_MS - world_time_ms;
+                        } else {
+                            pose.translation = Some(body.seated_translation);
+                        }
                     }
                 }
             }
