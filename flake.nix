@@ -15,6 +15,21 @@
         "aarch64-linux"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
+      # The 29 surviving builds (46 payload occurrences; 87 files), packed
+      # deterministically by `just originals-pack` and published as the
+      # `originals-v1` release asset of this repository. The content hash
+      # pins the exact evidence set; `builds.toml` remains the per-payload
+      # provenance authority and `tools/originals/verify.py` reconciles the
+      # two after every fetch. Private-repo downloads need a netrc entry
+      # (nix.conf `netrc-file`) carrying a GitHub token.
+      originalsRelease =
+        pkgs:
+        pkgs.fetchurl {
+          # Fill in after the first release is cut:
+          # https://github.com/<owner>/<repo>/releases/download/originals-v1/stalker-originals-v1.tar.gz
+          url = "https://github.com/OWNER/stalker-mobile/releases/download/originals-v1/stalker-originals-v1.tar.gz";
+          hash = "sha256-9prKLcwBqUJ7Qt1Tc58e1CnBn6U4UM+qFJ5/rk8n4co=";
+        };
       runtimeLibraries =
         pkgs: with pkgs; [
           alsa-lib
@@ -81,14 +96,34 @@
       apps = forAllSystems (
         system:
         let
+          pkgs = import nixpkgs { inherit system; };
           game = {
             type = "app";
             program = "${self.packages.${system}.stalker-linux}/bin/stalker-linux";
-            meta.description = "Run Stalker 1.1.0 using a user-supplied N70 JAR";
+            meta.description = "Run Stalker 1.1.0 over the git-supplied N70 archive (see fetch-originals)";
+          };
+          fetchOriginals = {
+            type = "app";
+            program = toString (
+              pkgs.writeShellScript "fetch-originals" ''
+                set -euo pipefail
+                if [ ! -f java/reconstruction/builds.toml ]; then
+                  echo "run from the repository root" >&2
+                  exit 1
+                fi
+                tarball=${originalsRelease pkgs}
+                rm -rf _originals
+                ${pkgs.gnutar}/bin/tar -xzf "$tarball"
+                chmod -R u+w _originals
+                ${pkgs.python3}/bin/python3 tools/originals/verify.py
+              ''
+            );
+            meta.description = "Materialize and verify _originals from the originals-v1 release";
           };
         in
         {
           stalker-linux = game;
+          fetch-originals = fetchOriginals;
           default = game;
         }
       );

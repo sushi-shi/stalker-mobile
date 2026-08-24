@@ -67,6 +67,34 @@ commands stable while the layout is reviewed.
   `rendering`. Archived tools have no active callers and never participate in
   normal test discovery.
 
+## Resource storage contract
+
+Game resources live in exactly three layers:
+
+1. **Authored sources, in git** — the level TOMLs, language trees, dialogue
+   graphs, and definitions under `crates/stalker-content`, plus the audio
+   assets under `crates/stalker-audio/assets`. Two small deliberate
+   exceptions to the no-binaries rule are tracked here: the four shipped
+   WAV assets and the single recovered Z1 parser fixture
+   (`crates/stalker-formats/tests/fixtures/`). Nothing else recovered or
+   derived belongs in git.
+2. **Evidence, git-supplied via release** — `_originals` (46 payload
+   occurrences across 41 jars, 5 zip wrappers, and 41 jad companions) is
+   packed deterministically by `just originals-pack` and published as the
+   `originals-v1` release asset of this repository.
+   `nix run .#fetch-originals` materializes it back into `_originals` and
+   `tools/originals/verify.py` (also `just originals-verify`) reconciles
+   every payload against `builds.toml`'s sha256 table, which remains the
+   provenance authority. The directory itself stays git-ignored and must be
+   a real directory, never a symlink. The bake needs it: the play exporter
+   reads the per-language baseline archives and the Sony K750 archive for
+   the ported character models, so a clone without the release cannot build
+   the site.
+3. **Derived, regenerable** — `_reference` (catalogs, the resources
+   database, decompiles) and the web outputs (`web/_public`, `web/_dist`)
+   are rebuilt from layers 1 and 2 through the tools and are never backed
+   up or committed.
+
 ## Deliberately deferred until review
 
 This reorganization does not create or select names for a modern game-domain

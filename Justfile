@@ -348,6 +348,19 @@ site-data-play:
 site-build:
     cd web && pnpm build:full
 
+# Verify the evidence directory against builds.toml's payload hashes.
+originals-verify:
+    python3 tools/originals/verify.py
+
+# Pack the evidence directory as the deterministic release asset. Upload the
+# result to the `originals-v1` GitHub release; `nix run .#fetch-originals`
+# brings it back down and verifies it.
+originals-pack:
+    tar --sort=name --owner=0 --group=0 --numeric-owner \
+        --mtime='2007-01-01 00:00:00Z' -cf - -C . _originals \
+        | gzip -n > _temp/stalker-originals-v1.tar.gz
+    sha256sum _temp/stalker-originals-v1.tar.gz
+
 # Rebuild the full museum and compare real WASM browser pixels/UI with goldens.
 site-browser-test: site-build
     cd web && node tests/browser/firefox-goldens.mjs
@@ -377,8 +390,9 @@ site-build-safe:
     cd web && pnpm build:safe
 
 # Package the native desktop app: a runnable bundle with the release
-# binary and usage notes. The original archive stays user-supplied at
-# runtime (--jar), so the bundle ships no game content.
+# binary and usage notes. The bundle itself ships no game content; the
+# archive is git-supplied — fetched from the repository's originals
+# release (`nix run .#fetch-originals`) and passed with --jar.
 package-desktop:
     cargo build --release -p stalker-desktop
     rm -rf target/package/stalker-desktop
