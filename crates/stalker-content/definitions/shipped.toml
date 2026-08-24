@@ -14,6 +14,150 @@
 
 format = 1
 
+# Prices: the recovered table with the shipped rebalance — the AK's 1500
+# was dead stock beside a free early rifle, and the PDA is priced so a
+# player who missed the opening-room body can buy the map back. Selling
+# credits half. IDs without a row price at zero.
+
+[[items]]
+id = 101
+price = 100
+
+[[items]]
+id = 102
+price = 250
+
+[[items]]
+id = 103
+price = 250
+
+[[items]]
+id = 104
+price = 50
+
+[[items]]
+id = 105
+price = 350
+
+# The PDA: carryable, priced, and stocked by the first two merchants.
+[[items]]
+id = 106
+price = 200
+
+[[items]]
+id = 107
+price = 60
+
+[[items]]
+id = 108
+price = 50
+
+[[items]]
+id = 109
+price = 140
+
+[[items]]
+id = 110
+price = 200
+
+[[items]]
+id = 111
+price = 400
+
+[[items]]
+id = 112
+price = 850
+
+[[items]]
+id = 113
+price = 3000
+
+[[items]]
+id = 114
+price = 1200
+
+[[items]]
+id = 115
+price = 4000
+
+[[items]]
+id = 116
+price = 0
+
+[[items]]
+id = 117
+price = 1000
+
+[[items]]
+id = 118
+price = 1000
+
+[[items]]
+id = 119
+price = 2000
+
+[[items]]
+id = 120
+price = 400
+
+[[items]]
+id = 121
+price = 500
+
+[[items]]
+id = 122
+price = 750
+
+[[items]]
+id = 123
+price = 450
+
+[[items]]
+id = 124
+price = 600
+
+[[items]]
+id = 125
+price = 800
+
+[[items]]
+id = 126
+price = 500
+
+# The recovered tiers with the PDA leading the first two — it is the one
+# item that is a tool rather than a supply, the same reason it leads the
+# player's own inventory. The engine drops a stock row whose type the
+# player already owns as permanent kit, so a bought PDA leaves the trader
+# for good. `secret` is the post-coffee l1s0 gameplay aid; `letov` is the
+# hidden camp's free artifact stock.
+
+[[merchants]]
+tier = "basic"
+stock = [106, 101, 103, 107, 117, 110, 111]
+
+[[merchants]]
+tier = "standard"
+stock = [106, 101, 102, 103, 107, 117, 110, 111, 112, 118, 108]
+
+[[merchants]]
+tier = "full"
+stock = [101, 102, 103, 107, 117, 110, 111, 112, 114, 118, 108, 119, 109]
+
+[[merchants]]
+tier = "secret"
+stock = [102, 113, 115]
+
+[[merchants]]
+tier = "letov"
+stock = [120, 121, 122, 123, 124, 125, 126]
+
+[[merchant_promotions]]
+location = 1
+section = 0
+from = "basic"
+to = "secret"
+requires = "coffee-quest-complete"
+
 [[combat.weapons]]
 slot = "pistol"
 accuracy_percent = 45

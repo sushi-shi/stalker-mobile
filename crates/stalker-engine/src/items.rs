@@ -600,6 +600,16 @@ pub fn permanent_kit_occurrence(inventory: &[InventoryItem], slot: usize) -> boo
         || (item.item_type == PDA && protected_pda(inventory) == Some(item.id))
 }
 
+/// Whether the player already owns an occurrence of this type that the
+/// permanent-kit rule protects. A merchant drops such a stock row: the
+/// protected occurrence can never leave the inventory, so the offer would
+/// be dead stock forever.
+pub fn permanent_kit_type_owned(inventory: &[InventoryItem], item_type: ItemId) -> bool {
+    inventory.iter().enumerate().any(|(slot, item)| {
+        item.item_type == item_type && permanent_kit_occurrence(inventory, slot)
+    })
+}
+
 /// The shipped PDA.
 ///
 /// Recovered as [`item_id::UNRESOLVED_106`]: an item row with a device icon
@@ -612,63 +622,10 @@ pub const PDA: ItemId = item_id::UNRESOLVED_106;
 /// The shipped buy price, which differs from the recovered table in two
 /// places.
 ///
-/// The AK-47 costs 1,000 rather than 1,500 so the first traders sell a rifle a
-/// starting player can afford — with the shipped weapon balance an AK is a
-/// choice (heavy damage, poor accuracy) rather than a straight upgrade, and it
-/// is no use as a choice nobody can reach. The PDA costs 200, where the
-/// recovered table priced it at nothing because it could not be traded at all.
-pub fn balanced_item_price(raw: ItemId, modern_weapon_balance: bool) -> i32 {
-    if !modern_weapon_balance {
-        return item_price(raw);
-    }
-    match raw {
-        item_id::AK_47 => 1_000,
-        PDA => 200,
-        _ => item_price(raw),
-    }
-}
-
-/// `GameState.itemPrice(short)`: the buy price. Selling credits half of it
-/// (`TradeRules.SELL_PERCENT`). IDs without a row — money records, quest
-/// items, the map unlock — price at zero, exactly as the original's lookup
-/// misses do.
-pub fn item_price(raw: ItemId) -> i32 {
-    let ItemId(raw) = raw;
-    match raw {
-        101 => 100,
-        102 => 250,
-        103 => 250,
-        104 => 50,
-        105 => 350,
-        107 => 60,
-        108 => 50,
-        109 => 140,
-        // Armor prices come from the recovered `ArmorStats` records.
-        110 => 200,
-        111 => 400,
-        112 => 850,
-        113 => 3000,
-        114 => 1200,
-        115 => 4000,
-        116 => 0,
-        117 => 1500,
-        118 => 1000,
-        119 => 2000,
-        120 => 400,
-        121 => 500,
-        122 => 750,
-        123 => 450,
-        124 => 600,
-        125 => 800,
-        126 => 500,
-        _ => 0,
-    }
-}
-
 /// One semantic merchant tier. The first three come directly from recovered
 /// trigger codes; `Secret` is the accepted post-coffee l1s0 gameplay aid and
 /// `Letov` is the ending-only free artifact merchant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MerchantTier {
     Basic,
     Standard,
@@ -687,107 +644,6 @@ impl MerchantTier {
         }
     }
 }
-
-/// Merchant stock is rebuilt on every dispatch and never shrinks. The secret
-/// trader deliberately carries only the green military medkit and the two
-/// rare suits; it does not inherit ordinary merchant equipment.
-///
-/// `offer_pda` selects the shipped lists, which are the recovered ones with
-/// the PDA leading the first two. The caller decides the flag: the PDA-map
-/// feature must be on and the player must not already carry a PDA — once one
-/// is owned it is permanent kit, so the trader row would be dead stock. It is
-/// a whole list rather than a row added afterwards so there is one place to
-/// read what a merchant sells.
-pub const fn merchant_stock(tier: MerchantTier, offer_pda: bool) -> &'static [ItemId] {
-    const BASIC: [ItemId; 6] = [
-        ItemId(101),
-        ItemId(103),
-        ItemId(107),
-        ItemId(117),
-        ItemId(110),
-        ItemId(111),
-    ];
-    const STANDARD: [ItemId; 10] = [
-        ItemId(101),
-        ItemId(102),
-        ItemId(103),
-        ItemId(107),
-        ItemId(117),
-        ItemId(110),
-        ItemId(111),
-        ItemId(112),
-        ItemId(118),
-        ItemId(108),
-    ];
-    // The same two lists opening on the shipped map item. The first two
-    // merchants sell the PDA so a player who walked past the body in the
-    // opening room is not locked out of the map for the campaign, and it
-    // leads their stock for the same reason it leads the player's own
-    // inventory: it is the one item that is a tool rather than a supply.
-    const BASIC_WITH_PDA: [ItemId; 7] = [
-        PDA,
-        ItemId(101),
-        ItemId(103),
-        ItemId(107),
-        ItemId(117),
-        ItemId(110),
-        ItemId(111),
-    ];
-    const STANDARD_WITH_PDA: [ItemId; 11] = [
-        PDA,
-        ItemId(101),
-        ItemId(102),
-        ItemId(103),
-        ItemId(107),
-        ItemId(117),
-        ItemId(110),
-        ItemId(111),
-        ItemId(112),
-        ItemId(118),
-        ItemId(108),
-    ];
-    const FULL: [ItemId; 13] = [
-        ItemId(101),
-        ItemId(102),
-        ItemId(103),
-        ItemId(107),
-        ItemId(117),
-        ItemId(110),
-        ItemId(111),
-        ItemId(112),
-        ItemId(114),
-        ItemId(118),
-        ItemId(108),
-        ItemId(119),
-        ItemId(109),
-    ];
-    const SECRET_TRADER: [ItemId; 3] = [
-        item_id::MILITARY_FIRST_AID_KIT,
-        item_id::SEVA_FLAK_JACKET,
-        item_id::ECOLOGIST_SSP_99,
-    ];
-    match tier {
-        MerchantTier::Basic if offer_pda => &BASIC_WITH_PDA,
-        MerchantTier::Standard if offer_pda => &STANDARD_WITH_PDA,
-        MerchantTier::Basic => &BASIC,
-        MerchantTier::Standard => &STANDARD,
-        MerchantTier::Full => &FULL,
-        MerchantTier::Secret => &SECRET_TRADER,
-        MerchantTier::Letov => &ALL_ARTIFACTS,
-    }
-}
-
-/// Every equippable artifact in the recovered item table, in item-ID order.
-/// The hidden Letov camp trader uses this presentation-only stock list.
-pub const ALL_ARTIFACTS: [ItemId; 7] = [
-    ItemId(120),
-    ItemId(121),
-    ItemId(122),
-    ItemId(123),
-    ItemId(124),
-    ItemId(125),
-    ItemId(126),
-];
 
 /// The shipped combat values for one player weapon.
 ///
@@ -1038,15 +894,23 @@ mod tests {
 
     #[test]
     fn secret_and_letov_traders_are_distinct_tiers() {
+        let data = crate::data::GameData::shipped();
         assert_eq!(
-            merchant_stock(MerchantTier::Secret, true),
+            data.merchant_stock(MerchantTier::Secret),
             [
                 item_id::MILITARY_FIRST_AID_KIT,
                 item_id::SEVA_FLAK_JACKET,
                 item_id::ECOLOGIST_SSP_99,
             ]
         );
-        assert_eq!(merchant_stock(MerchantTier::Letov, true), ALL_ARTIFACTS);
+        assert_eq!(
+            data.merchant_stock(MerchantTier::Letov),
+            (120..=126).map(ItemId).collect::<Vec<_>>()
+        );
+        // The recovered set has neither shipped tier.
+        let recovered = crate::data::GameData::recovered();
+        assert!(recovered.merchant_stock(MerchantTier::Secret).is_empty());
+        assert!(recovered.merchant_stock(MerchantTier::Letov).is_empty());
     }
 
     #[test]

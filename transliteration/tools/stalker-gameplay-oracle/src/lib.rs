@@ -177,7 +177,6 @@ pub fn oracle_config() -> GameConfig {
         // whatever faction it is.
         modern_weapon_balance: false,
         modern_armor_stats: false,
-        pda_map: false,
         item_notifications: false,
         fixed_parent_quest: false,
         random_encounters: false,

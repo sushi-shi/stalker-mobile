@@ -49,6 +49,55 @@ pub const ENEMY_ARCHETYPE_NAMES: [&str; 13] = [
     "military-enfield",
 ];
 
+/// The merchant tiers definition rows may stock. The first three are the
+/// recovered trigger tiers; `secret` and `letov` exist only in shipped data.
+pub const MERCHANT_TIER_NAMES: [&str; 5] = ["basic", "standard", "full", "secret", "letov"];
+
+/// The closed set of predicates a merchant promotion may require. Each name
+/// maps to one engine-side campaign question.
+pub const PROMOTION_REQUIREMENT_NAMES: [&str; 1] = ["coffee-quest-complete"];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemRow {
+    /// The recovered raw item type.
+    pub id: i16,
+    /// The buy price; selling credits half. An item without a row prices at
+    /// zero, exactly as the recovered lookup misses do.
+    #[serde(default)]
+    pub price: i32,
+    /// Whether the inventory admits the item at all. The recovered game
+    /// refuses item 106 outright; the shipped game carries it as the PDA.
+    #[serde(default = "default_true")]
+    pub carryable: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MerchantRow {
+    /// One of [`MERCHANT_TIER_NAMES`].
+    pub tier: String,
+    /// The stock list, in presentation order, as raw item types.
+    pub stock: Vec<i16>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MerchantPromotionRow {
+    /// The campaign location and section whose merchant promotes.
+    pub location: i32,
+    pub section: usize,
+    /// Tier names from [`MERCHANT_TIER_NAMES`].
+    pub from: String,
+    pub to: String,
+    /// One of [`PROMOTION_REQUIREMENT_NAMES`].
+    pub requires: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WeaponRow {
@@ -90,6 +139,12 @@ pub struct CombatDefinitions {
 pub struct DefinitionSet {
     /// Schema version; this build reads exactly version 1.
     pub format: u32,
+    #[serde(default)]
+    pub items: Vec<ItemRow>,
+    #[serde(default)]
+    pub merchants: Vec<MerchantRow>,
+    #[serde(default)]
+    pub merchant_promotions: Vec<MerchantPromotionRow>,
     #[serde(default)]
     pub combat: CombatDefinitions,
 }
@@ -139,6 +194,57 @@ impl DefinitionSet {
                 diagnostics.push(Diagnostic::new(
                     "definitions.damage",
                     format!("weapon {} damage {} is below 1", weapon.slot, weapon.damage),
+                ));
+            }
+        }
+        let mut item_ids = BTreeSet::new();
+        for item in &self.items {
+            if !item_ids.insert(item.id) {
+                diagnostics.push(Diagnostic::new(
+                    "definitions.duplicate",
+                    format!("item {} is declared twice", item.id),
+                ));
+            }
+            if item.price < 0 {
+                diagnostics.push(Diagnostic::new(
+                    "definitions.price",
+                    format!("item {} price {} is negative", item.id, item.price),
+                ));
+            }
+        }
+        let mut tiers = BTreeSet::new();
+        for merchant in &self.merchants {
+            if !MERCHANT_TIER_NAMES.contains(&merchant.tier.as_str()) {
+                diagnostics.push(Diagnostic::new(
+                    "definitions.vocabulary",
+                    format!("{:?} is not a merchant tier", merchant.tier),
+                ));
+            } else if !tiers.insert(merchant.tier.as_str()) {
+                diagnostics.push(Diagnostic::new(
+                    "definitions.duplicate",
+                    format!("merchant tier {} is declared twice", merchant.tier),
+                ));
+            }
+            if merchant.stock.is_empty() {
+                diagnostics.push(Diagnostic::new(
+                    "definitions.merchant-stock",
+                    format!("merchant tier {} has an empty stock list", merchant.tier),
+                ));
+            }
+        }
+        for promotion in &self.merchant_promotions {
+            for tier in [&promotion.from, &promotion.to] {
+                if !tiers.contains(tier.as_str()) {
+                    diagnostics.push(Diagnostic::new(
+                        "definitions.promotion",
+                        format!("promotion references unstocked tier {tier}"),
+                    ));
+                }
+            }
+            if !PROMOTION_REQUIREMENT_NAMES.contains(&promotion.requires.as_str()) {
+                diagnostics.push(Diagnostic::new(
+                    "definitions.vocabulary",
+                    format!("{:?} is not a promotion requirement", promotion.requires),
                 ));
             }
         }

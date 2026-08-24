@@ -6,6 +6,132 @@
 
 format = 1
 
+# `GameState.itemPrice(short)`: the buy price; selling credits half
+# (`TradeRules.SELL_PERCENT`). IDs without a row — money records, quest
+# items, the map unlock — price at zero, exactly as the original's lookup
+# misses do. Item 106 exists in the recovered tables with an icon and a
+# weight but no price and no admission: `addInventoryItem` refuses the ID
+# outright, which `carryable = false` states as data.
+
+[[items]]
+id = 101
+price = 100
+
+[[items]]
+id = 102
+price = 250
+
+[[items]]
+id = 103
+price = 250
+
+[[items]]
+id = 104
+price = 50
+
+[[items]]
+id = 105
+price = 350
+
+[[items]]
+id = 106
+carryable = false
+
+[[items]]
+id = 107
+price = 60
+
+[[items]]
+id = 108
+price = 50
+
+[[items]]
+id = 109
+price = 140
+
+# Armor prices come from the recovered `ArmorStats` records.
+[[items]]
+id = 110
+price = 200
+
+[[items]]
+id = 111
+price = 400
+
+[[items]]
+id = 112
+price = 850
+
+[[items]]
+id = 113
+price = 3000
+
+[[items]]
+id = 114
+price = 1200
+
+[[items]]
+id = 115
+price = 4000
+
+[[items]]
+id = 116
+price = 0
+
+[[items]]
+id = 117
+price = 1500
+
+[[items]]
+id = 118
+price = 1000
+
+[[items]]
+id = 119
+price = 2000
+
+[[items]]
+id = 120
+price = 400
+
+[[items]]
+id = 121
+price = 500
+
+[[items]]
+id = 122
+price = 750
+
+[[items]]
+id = 123
+price = 450
+
+[[items]]
+id = 124
+price = 600
+
+[[items]]
+id = 125
+price = 800
+
+[[items]]
+id = 126
+price = 500
+
+# The three recovered merchant tiers (`merchantStock` by trigger code).
+
+[[merchants]]
+tier = "basic"
+stock = [101, 103, 107, 117, 110, 111]
+
+[[merchants]]
+tier = "standard"
+stock = [101, 102, 103, 107, 117, 110, 111, 112, 118, 108]
+
+[[merchants]]
+tier = "full"
+stock = [101, 102, 103, 107, 117, 110, 111, 112, 114, 118, 108, 119, 109]
+
 # `GameState.fireWeapon` accuracy constants per weapon slot. The recovered
 # game had no per-shot damage and no enemy health — one landed roll killed
 # anything — which these rows state as damage 1 against hit_points 1, the

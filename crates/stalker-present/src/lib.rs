@@ -592,7 +592,6 @@ mod tests {
             recoil_enabled: true,
             modern_weapon_balance: true,
             modern_armor_stats: true,
-            pda_map: true,
             item_notifications: true,
             weapon_recoil_active: false,
             weapon_recoil_started_at_millis: 0,

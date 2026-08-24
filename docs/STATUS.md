@@ -22,6 +22,23 @@ Last updated: 2026-08-24
   oracle comparisons are bit-identical; the full battery and all oracles
   gate the migration.
 
+- Moved the economy into the definitions and deleted `pda_map`
+  (2026-08-24, migration phase 2). Item prices, PDA admission
+  (`carryable`), per-tier merchant stock, and the secret-trader promotion
+  are authored rows in both definition sets; the engine keeps only the
+  campaign question a promotion names (`coffee-quest-complete` →
+  `secret_trader_unlocked`) and one generic rule — a stock row whose type
+  the player owns as permanent kit is dropped at open
+  (`items::permanent_kit_type_owned`), which is what retires a bought
+  PDA's trader row. Deleted: `item_price`, `balanced_item_price`,
+  `merchant_stock` and its five const lists, `ALL_ARTIFACTS`, and the
+  whole `pda_map` flag (config, session, state, oracle). The trade
+  readout prices from `ChromePack.item_price`, captured from the same
+  definitions the session debits. Tests asserting shipped data over
+  archive bytes now compose our own packaging
+  (`jar_members` + the shipped member); the JAR alone is the recovered
+  game, pinned by `the_content_decides_whether_the_pda_exists`.
+
 - Made authored definitions the one owner of combat data (2026-08-24,
   migration phase 1 of the approved plan; phase 0 shipped the
   generated-locale text-override fix beside it). Two repository TOMLs —

@@ -42,6 +42,9 @@ pub struct ChromePack {
     /// from the content's definitions so the description prose substitutes
     /// the same numbers combat rolls — one owner, no second table.
     pub weapon_specs: [(i32, i32); 4],
+    /// Item prices captured from the same definitions, so the trade readout
+    /// shows exactly what the transaction debits.
+    item_prices: std::collections::BTreeMap<i16, i32>,
     /// The parsed `d` pack: text table and sprite/composite tables.
     ///
     /// The sprite and composite tables always stay the running build's. Only
@@ -160,6 +163,7 @@ impl ChromePack {
             // the museum's raw-pack path) carry the shipped pairs; a real
             // content import overrides them from its own definitions.
             weapon_specs: weapon_specs_from(&shipped_definitions()),
+            item_prices: item_prices_from(&shipped_definitions()),
             baseline_fonts: fonts.clone(),
             baseline_page,
             fonts,
@@ -188,6 +192,7 @@ impl ChromePack {
             content.languages().clone(),
         )?;
         pack.weapon_specs = weapon_specs_from(content.definitions());
+        pack.item_prices = item_prices_from(content.definitions());
         Ok(pack)
     }
 
@@ -319,6 +324,16 @@ impl ChromePack {
     pub fn default_weapon_specs() -> [(i32, i32); 4] {
         weapon_specs_from(&shipped_definitions())
     }
+
+    /// The buy price the pack's data set gives an item; misses are zero,
+    /// exactly as the engine's own lookup behaves.
+    pub fn item_price(&self, raw: stalker_engine::items::ItemId) -> i32 {
+        self.item_prices.get(&raw.0).copied().unwrap_or(0)
+    }
+}
+
+fn item_prices_from(set: &stalker_content::DefinitionSet) -> std::collections::BTreeMap<i16, i32> {
+    set.items.iter().map(|row| (row.id, row.price)).collect()
 }
 
 /// The one place the definitions' weapon rows become the pack's dense pairs.

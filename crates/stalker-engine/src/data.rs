@@ -8,15 +8,47 @@
 //! rig: a serde-skip field, re-installed at every construction and restore,
 //! never part of the save wire.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
-use crate::items::{EnemyArchetype, WeaponSlot};
+use crate::items::{EnemyArchetype, ItemId, MerchantTier, WeaponSlot};
 use crate::EngineError;
+
+/// One campaign question a merchant promotion may require. The closed
+/// vocabulary mirrors `stalker_content::PROMOTION_REQUIREMENT_NAMES`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromotionRequirement {
+    CoffeeQuestComplete,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MerchantPromotion {
+    location: i32,
+    section: usize,
+    from: MerchantTier,
+    to: MerchantTier,
+    requires: PromotionRequirement,
+}
+
+fn merchant_tier(name: &str) -> Option<MerchantTier> {
+    Some(match name {
+        "basic" => MerchantTier::Basic,
+        "standard" => MerchantTier::Standard,
+        "full" => MerchantTier::Full,
+        "secret" => MerchantTier::Secret,
+        "letov" => MerchantTier::Letov,
+        _ => return None,
+    })
+}
 
 /// Dense authored data, converted and validated from one
 /// [`stalker_content::DefinitionSet`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct GameData {
+    item_prices: BTreeMap<i16, i32>,
+    non_carryable: BTreeSet<i16>,
+    merchant_stock: BTreeMap<MerchantTier, Vec<ItemId>>,
+    merchant_promotions: Vec<MerchantPromotion>,
     weapon_accuracy: [i32; 4],
     weapon_damage: [i32; 4],
     weapon_recoil: [Vec<(f32, f32)>; 4],
@@ -64,7 +96,48 @@ impl GameData {
                 set.combat.enemies.len()
             )));
         }
+        let mut item_prices = BTreeMap::new();
+        let mut non_carryable = BTreeSet::new();
+        for row in &set.items {
+            item_prices.insert(row.id, row.price);
+            if !row.carryable {
+                non_carryable.insert(row.id);
+            }
+        }
+        let mut merchant_stock = BTreeMap::new();
+        for row in &set.merchants {
+            let tier = merchant_tier(&row.tier).ok_or_else(|| {
+                EngineError::Content(format!("{:?} is not a merchant tier", row.tier))
+            })?;
+            merchant_stock.insert(tier, row.stock.iter().map(|&raw| ItemId(raw)).collect());
+        }
+        let mut merchant_promotions = Vec::new();
+        for row in &set.merchant_promotions {
+            let requires = match row.requires.as_str() {
+                "coffee-quest-complete" => PromotionRequirement::CoffeeQuestComplete,
+                other => {
+                    return Err(EngineError::Content(format!(
+                        "{other:?} is not a promotion requirement"
+                    )))
+                }
+            };
+            merchant_promotions.push(MerchantPromotion {
+                location: row.location,
+                section: row.section,
+                from: merchant_tier(&row.from).ok_or_else(|| {
+                    EngineError::Content(format!("{:?} is not a merchant tier", row.from))
+                })?,
+                to: merchant_tier(&row.to).ok_or_else(|| {
+                    EngineError::Content(format!("{:?} is not a merchant tier", row.to))
+                })?,
+                requires,
+            });
+        }
         Ok(Self {
+            item_prices,
+            non_carryable,
+            merchant_stock,
+            merchant_promotions,
             weapon_accuracy,
             weapon_damage,
             weapon_recoil,
@@ -104,6 +177,44 @@ impl GameData {
                 .expect("the embedded recovered definitions parse; pinned by content tests"),
             )
         }))
+    }
+
+    /// The buy price; an item without a row prices at zero, exactly as the
+    /// recovered lookup misses do.
+    pub fn item_price(&self, raw: ItemId) -> i32 {
+        self.item_prices.get(&raw.0).copied().unwrap_or(0)
+    }
+
+    /// Whether the inventory admits the item at all.
+    pub fn carryable(&self, raw: ItemId) -> bool {
+        !self.non_carryable.contains(&raw.0)
+    }
+
+    /// One tier's authored stock, or nothing when the data set carries no
+    /// such merchant (the recovered set has no secret or Letov tier).
+    pub fn merchant_stock(&self, tier: MerchantTier) -> &[ItemId] {
+        self.merchant_stock
+            .get(&tier)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// The promotion this location's merchant undergoes, if the data
+    /// declares one for its current tier.
+    pub fn merchant_promotion(
+        &self,
+        location: i32,
+        section: usize,
+        tier: MerchantTier,
+    ) -> Option<(MerchantTier, PromotionRequirement)> {
+        self.merchant_promotions
+            .iter()
+            .find(|promotion| {
+                promotion.location == location
+                    && promotion.section == section
+                    && promotion.from == tier
+            })
+            .map(|promotion| (promotion.to, promotion.requires))
     }
 
     pub fn weapon_accuracy(&self, slot: WeaponSlot) -> i32 {

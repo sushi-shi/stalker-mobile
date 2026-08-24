@@ -409,7 +409,10 @@ picture can actually show plus half a window of overscroll. Its description
 is authored into text slot 316 — blank in every surviving build — in the
 recovered layout: prose, then the price row, then the weight row.
 
-`GameConfig::pda_map` clears the feature; the gameplay oracle clears it.
+The feature is content, not a flag: the shipped definitions price the PDA,
+admit it, and stock it, while the recovered set refuses item 106 outright —
+so a session over the raw JAR (the oracle's input) simply has no PDA, and
+`pda_map` no longer exists.
 
 ### Notifications, ambushes, and repaired quest choices
 

@@ -1329,6 +1329,21 @@ fn native_play_honors_a_carousel_key_that_beats_the_first_equipment_paint() {
     );
 }
 
+/// The archive's members with the shipped definitions member on top: our own
+/// packaging, for tests that assert the shipped game. A plain JAR import is
+/// the recovered game.
+fn import_shipped_content(jar_bytes: &[u8]) -> Arc<stalker_content::ContentDatabase> {
+    let mut members =
+        stalker_content::ContentDatabase::jar_members(jar_bytes).expect("archive unpacks");
+    members.insert(
+        stalker_content::DEFINITIONS_MEMBER.to_owned(),
+        stalker_content::SHIPPED_DEFINITIONS_SOURCE
+            .as_bytes()
+            .to_vec(),
+    );
+    Arc::new(stalker_content::ContentDatabase::import_members(members).expect("the members import"))
+}
+
 /// The trade half of the exchange chrome, on the recovered merchant.
 ///
 /// `levels/l1` section 0 interactive 3 carries merchant tier 1, so the camp
@@ -1343,7 +1358,9 @@ fn native_play_merchant_opens_the_recovered_trade_screen() {
     if !jar_path().exists() {
         return; // original archives are intentionally not distributed
     }
-    let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
+    // This flow asserts the shipped stock and prices, so it plays our own
+    // packaging rather than the archive.
+    let content = import_shipped_content(&std::fs::read(jar_path()).unwrap());
     let mut harness = Harness::open(&content, "levels/l1");
     harness.step(Vec::new());
     harness.chrome_input(ChromeInput::SoftRight);
@@ -1412,7 +1429,8 @@ fn native_play_merchant_opens_the_recovered_trade_screen() {
     assert_eq!(shop.screen, stalker_engine::ShopScreen::Trade);
     assert_eq!(
         shop.counterparty_items,
-        stalker_engine::items::merchant_stock(stalker_engine::items::MerchantTier::Basic, true),
+        stalker_engine::data::GameData::shipped()
+            .merchant_stock(stalker_engine::items::MerchantTier::Basic),
         "the shipped tier-1 stock list"
     );
     assert_eq!(harness.play.screen_name(), "exchange");
@@ -1486,11 +1504,11 @@ fn native_play_merchant_opens_the_recovered_trade_screen() {
 
     // Buy the magazine: whichever slot of the shipped list holds it, at 60
     // against the recovered 100.
-    let magazine_slot =
-        stalker_engine::items::merchant_stock(stalker_engine::items::MerchantTier::Basic, true)
-            .iter()
-            .position(|item| *item == stalker_engine::items::item_id::AKS_74U_MAGAZINE)
-            .expect("the tier-1 merchant stocks the magazine");
+    let magazine_slot = stalker_engine::data::GameData::shipped()
+        .merchant_stock(stalker_engine::items::MerchantTier::Basic)
+        .iter()
+        .position(|item| *item == stalker_engine::items::item_id::AKS_74U_MAGAZINE)
+        .expect("the tier-1 merchant stocks the magazine");
     for _ in 0..magazine_slot {
         harness.chrome_input(ChromeInput::Right);
     }

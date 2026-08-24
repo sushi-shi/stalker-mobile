@@ -29,9 +29,42 @@ fn shipped_content() -> Option<Arc<ContentDatabase>> {
     let mut members = ContentDatabase::jar_members(&jar).ok()?;
     members.insert(
         stalker_content::DEFINITIONS_MEMBER.to_owned(),
-        stalker_content::SHIPPED_DEFINITIONS_SOURCE.as_bytes().to_vec(),
+        stalker_content::SHIPPED_DEFINITIONS_SOURCE
+            .as_bytes()
+            .to_vec(),
     );
     Some(Arc::new(ContentDatabase::import_members(members).ok()?))
+}
+
+/// Admission is data, and the content decides it: the same engine under the
+/// same default config refuses item 106 from the archive — the recovered
+/// game never let anyone hold it — and carries it as the PDA from our own
+/// packaging. No flag is involved on either side.
+#[test]
+fn the_content_decides_whether_the_pda_exists() {
+    let (Some(recovered), Some(shipped)) = (content(), shipped_content()) else {
+        return; // original archives are intentionally not distributed
+    };
+    for (content, carried) in [(recovered, false), (shipped, true)] {
+        let mut session =
+            GameSession::new(content, GameConfig::default()).expect("the session builds");
+        session
+            .load_level(&LevelId::new("levels/l0").unwrap())
+            .unwrap();
+        session
+            .advance(16, vec![stalker_engine::InputCommand::DismissNarrative])
+            .unwrap();
+        session.give_item(stalker_engine::items::PDA).unwrap();
+        assert_eq!(
+            session
+                .snapshot()
+                .inventory
+                .iter()
+                .any(|item| item.item_type == stalker_engine::items::PDA),
+            carried,
+            "the content, not a flag, admits the PDA"
+        );
+    }
 }
 
 fn retired_context() -> DialogueContext {
@@ -1063,17 +1096,18 @@ fn the_road_to_a_camp_can_be_ambushed() {
 /// compiled level source; `stalker-play-export`'s source tests cover it.
 #[test]
 fn the_pda_and_the_starting_rifle_are_priced_to_be_reachable() {
-    use stalker_engine::items::{
-        balanced_item_price, item_id, item_price, merchant_stock, MerchantTier, PDA,
-    };
+    use stalker_engine::items::{item_id, MerchantTier, PDA};
 
-    // The recovered table is untouched; the shipped one differs in two rows.
-    assert_eq!(item_price(item_id::AK_47), 1_500);
-    assert_eq!(item_price(PDA), 0);
-    assert_eq!(balanced_item_price(item_id::AK_47, true), 1_000);
-    assert_eq!(balanced_item_price(PDA, true), 200);
-    assert_eq!(balanced_item_price(item_id::AK_47, false), 1_500);
-    assert_eq!(balanced_item_price(PDA, false), 0);
+    let shipped = stalker_engine::data::GameData::shipped();
+    let recovered = stalker_engine::data::GameData::recovered();
+    // The recovered set is untouched; the shipped one differs in two rows
+    // and in admitting the PDA at all.
+    assert_eq!(recovered.item_price(item_id::AK_47), 1_500);
+    assert_eq!(recovered.item_price(PDA), 0);
+    assert!(!recovered.carryable(PDA));
+    assert_eq!(shipped.item_price(item_id::AK_47), 1_000);
+    assert_eq!(shipped.item_price(PDA), 200);
+    assert!(shipped.carryable(PDA));
     for other in [
         item_id::GROZA_OC_14,
         item_id::ENFIELD_L85S,
@@ -1082,22 +1116,27 @@ fn the_pda_and_the_starting_rifle_are_priced_to_be_reachable() {
         item_id::LEATHER_JACKET,
         item_id::ANTI_RADIATION_COMPLEX,
     ] {
-        assert_eq!(balanced_item_price(other, true), item_price(other));
+        assert_eq!(shipped.item_price(other), recovered.item_price(other));
     }
 
     // The first two tiers lead with it; the rest of each list is recovered.
     for tier in [MerchantTier::Basic, MerchantTier::Standard] {
-        let stocked = merchant_stock(tier, true);
-        let recovered = merchant_stock(tier, false);
+        let stocked = shipped.merchant_stock(tier);
+        let recovered_stock = recovered.merchant_stock(tier);
         assert_eq!(
             stocked.first().copied(),
             Some(PDA),
             "{tier:?} leads with it"
         );
-        assert_eq!(&stocked[1..], recovered, "{tier:?} otherwise unchanged");
+        assert_eq!(
+            &stocked[1..],
+            recovered_stock,
+            "{tier:?} otherwise unchanged"
+        );
     }
-    // Every later merchant is exactly the recovered list.
-    for tier in [MerchantTier::Full, MerchantTier::Secret] {
-        assert_eq!(merchant_stock(tier, true), merchant_stock(tier, false));
-    }
+    // The full merchant is exactly the recovered list.
+    assert_eq!(
+        shipped.merchant_stock(MerchantTier::Full),
+        recovered.merchant_stock(MerchantTier::Full)
+    );
 }

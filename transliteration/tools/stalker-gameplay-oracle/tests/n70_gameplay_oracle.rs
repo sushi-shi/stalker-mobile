@@ -1537,7 +1537,9 @@ fn merchant_tiers_two_and_three_match_the_reference() {
         pair.events.iter().any(|event| matches!(
             event,
             GameEvent::MerchantOpened { stock }
-                if stock.as_slice() == stalker_engine::items::merchant_stock(MerchantTier::Standard, false)
+                if stock.as_slice()
+                    == stalker_engine::data::GameData::recovered()
+                        .merchant_stock(MerchantTier::Standard)
         )),
         "the tier-2 stock is the recovered STANDARD list"
     );
@@ -1597,7 +1599,9 @@ fn merchant_tiers_two_and_three_match_the_reference() {
         pair.events.iter().any(|event| matches!(
             event,
             GameEvent::MerchantOpened { stock }
-                if stock.as_slice() == stalker_engine::items::merchant_stock(MerchantTier::Full, false)
+                if stock.as_slice()
+                    == stalker_engine::data::GameData::recovered()
+                        .merchant_stock(MerchantTier::Full)
         )),
         "the tier-3 stock is the recovered FULL list"
     );

@@ -547,8 +547,6 @@ pub struct GameConfig {
     /// this seeds. The strict oracle clears it to restore the recovered
     /// armor-swap stat stacking.
     pub modern_armor_stats: bool,
-    /// See [`GameplayState::pda_map`], the deliberate divergence this drives.
-    pub pda_map: bool,
     /// See [`GameplayState::item_notifications`].
     pub item_notifications: bool,
     /// Use the shipped Parent graph in which accepting the Battery job does
@@ -576,7 +574,6 @@ impl Default for GameConfig {
             recoil_enabled: true,
             modern_weapon_balance: true,
             modern_armor_stats: true,
-            pda_map: true,
             item_notifications: true,
             fixed_parent_quest: true,
             random_encounters: true,
@@ -627,7 +624,6 @@ pub struct GameSession {
     /// The content's authored data set, converted once at session build and
     /// installed into every gameplay state like the character rig.
     game_data: std::sync::Arc<data::GameData>,
-    pda_map: bool,
     item_notifications: bool,
     fixed_parent_quest: bool,
     random_encounters: bool,
@@ -701,7 +697,6 @@ impl GameSession {
             modern_weapon_balance: config.modern_weapon_balance,
             modern_armor_stats: config.modern_armor_stats,
             game_data,
-            pda_map: config.pda_map,
             item_notifications: config.item_notifications,
             fixed_parent_quest: config.fixed_parent_quest,
             random_encounters: config.random_encounters,
@@ -803,7 +798,7 @@ impl GameSession {
         if shop.screen != ShopScreen::Trade {
             return false;
         }
-        let letov_stock = items::merchant_stock(items::MerchantTier::Letov, self.pda_map);
+        let letov_stock = self.game_data.merchant_stock(items::MerchantTier::Letov);
         shop.counterparty_items = letov_stock.to_vec();
         shop.counterparty_count = shop.counterparty_items.len() as i32;
         shop.counterparty_selected = shop
@@ -2373,7 +2368,6 @@ impl GameSession {
         let modern_weapon_balance = self.modern_weapon_balance;
         let modern_armor_stats = self.modern_armor_stats;
         let game_data = std::sync::Arc::clone(&self.game_data);
-        let pda_map = self.pda_map;
         let item_notifications = self.item_notifications;
         let aim_assist = self.aim_assist;
         if let Some(gameplay) = self.gameplay.as_mut() {
@@ -2389,7 +2383,6 @@ impl GameSession {
             gameplay.modern_weapon_balance = modern_weapon_balance;
             gameplay.modern_armor_stats = modern_armor_stats;
             gameplay.data = game_data;
-            gameplay.pda_map = pda_map;
             gameplay.item_notifications = item_notifications;
             gameplay.aim_assist = aim_assist;
         }

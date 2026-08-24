@@ -888,15 +888,6 @@ pub struct GameplayState {
     /// place. The recovered game announces money alone.
     #[serde(skip, default = "item_notifications_default")]
     pub item_notifications: bool,
-    /// **Deliberate divergence, on by default.** The PDA: item 106 can be
-    /// carried, is priced, and is stocked by the first two merchants.
-    ///
-    /// The recovered `addInventoryItem` refuses that ID outright, so the item
-    /// row, its device icon and its weight describe something the game never
-    /// let anyone hold. Clear this to restore the refusal; the gameplay oracle
-    /// drives it cleared.
-    #[serde(skip, default = "pda_map_default")]
-    pub pda_map: bool,
     /// Whether the recovered 300 ms enemy snap may steer free aim. This is
     /// host-configured policy rather than campaign state, so saves never
     /// carry it.
@@ -1085,11 +1076,6 @@ fn modern_armor_stats_default() -> bool {
 
 /// The shipped value of [`GameplayState::item_notifications`].
 fn item_notifications_default() -> bool {
-    true
-}
-
-/// The shipped value of [`GameplayState::pda_map`].
-fn pda_map_default() -> bool {
     true
 }
 
@@ -1632,7 +1618,6 @@ impl GameplayState {
             recoil_enabled: recoil_enabled_default(),
             modern_weapon_balance: modern_weapon_balance_default(),
             modern_armor_stats: modern_armor_stats_default(),
-            pda_map: pda_map_default(),
             item_notifications: item_notifications_default(),
             preserve_shop_selection: preserve_shop_selection_default(),
             counterparty_first_shop: counterparty_first_shop_default(),
@@ -1701,7 +1686,8 @@ impl GameplayState {
         reserved_weight_tenths: i32,
         effects: &mut FrameEffects,
     ) -> bool {
-        if raw == ItemId(0) || (raw == crate::items::PDA && !self.pda_map) {
+        // Admission is data: the recovered set refuses item 106 outright.
+        if raw == ItemId(0) || !self.data.carryable(raw) {
             return false;
         }
         if raw == item_id::RADIO {
@@ -2438,10 +2424,7 @@ impl GameplayState {
     fn try_apply_trade_money_delta(&mut self, context: &mut DialogueContext, signed: i16) -> bool {
         let previous = context.money;
         let margin_percent: i32 = if signed > 0 { 50 } else { -100 };
-        let price = crate::items::balanced_item_price(
-            ItemId(signed.unsigned_abs() as i16),
-            self.modern_weapon_balance,
-        );
+        let price = self.data.item_price(ItemId(signed.unsigned_abs() as i16));
         context.money = context.money.wrapping_add(price * margin_percent / 100);
         if margin_percent >= 0 || context.money >= 0 {
             return true;
@@ -3990,23 +3973,31 @@ impl GameplayState {
         };
         if trigger == trigger_code::NONE || trigger <= trigger_code::SPEAKER_RANGE_LAST {
             if let Some(mut tier) = MerchantTier::from_trigger(trigger) {
-                if tier == MerchantTier::Basic
-                    && self.current_location == SECRET_TRADER_LOCATION
-                    && self.current_section == SECRET_TRADER_SECTION
-                    && secret_trader_unlocked(context)
+                // A promotion is data; only the campaign question it names
+                // stays code.
+                if let Some((promoted, requirement)) =
+                    self.data
+                        .merchant_promotion(self.current_location, self.current_section, tier)
                 {
-                    tier = MerchantTier::Secret;
+                    let satisfied = match requirement {
+                        crate::data::PromotionRequirement::CoffeeQuestComplete => {
+                            secret_trader_unlocked(context)
+                        }
+                    };
+                    if satisfied {
+                        tier = promoted;
+                    }
                 }
-                // Merchants carry the PDA only until the player owns one:
-                // the first acquired PDA is permanent kit, so once bought it
-                // can never leave the inventory and the trader row would be
-                // dead stock forever.
-                let offer_pda = self.pda_map
-                    && !context
-                        .inventory
-                        .iter()
-                        .any(|item| item.item_type == crate::items::PDA);
-                let stock = crate::items::merchant_stock(tier, offer_pda).to_vec();
+                // A stock row whose type the player already owns as
+                // permanent kit would be dead stock — the first PDA can
+                // never leave the inventory — so it leaves the list.
+                let stock: Vec<ItemId> = self
+                    .data
+                    .merchant_stock(tier)
+                    .iter()
+                    .copied()
+                    .filter(|&row| !crate::items::permanent_kit_type_owned(&context.inventory, row))
+                    .collect();
                 self.open_shop(context, ShopScreen::Trade, stock, entity_index, effects);
                 return;
             }
@@ -5105,7 +5096,6 @@ impl GameplayState {
             recoil_enabled: saved.recoil_enabled,
             modern_weapon_balance: saved.modern_weapon_balance,
             modern_armor_stats: saved.modern_armor_stats,
-            pda_map: saved.pda_map,
             item_notifications: saved.item_notifications,
             preserve_shop_selection: saved.preserve_shop_selection,
             counterparty_first_shop: saved.counterparty_first_shop,
@@ -8028,7 +8018,7 @@ mod tests {
         state.buy_item(&mut context, item_id::AK_47, &mut effects);
         assert_eq!(
             context.money,
-            2000 - crate::items::balanced_item_price(item_id::AK_47, state.modern_weapon_balance),
+            2000 - state.data.item_price(item_id::AK_47),
             "the full price is gone",
         );
         assert!(
@@ -8494,7 +8484,7 @@ mod tests {
         state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
         assert_eq!(
             state.shop.as_ref().unwrap().counterparty_items,
-            crate::items::merchant_stock(MerchantTier::Secret, true),
+            crate::data::GameData::shipped().merchant_stock(MerchantTier::Secret),
             "l1s0 replaces ordinary equipment with the focused secret stock"
         );
 
@@ -8572,14 +8562,15 @@ mod tests {
             false,
             &mut effects,
         );
+        let all_artifacts: Vec<ItemId> = (120..=126).map(ItemId).collect();
         let shop = state.shop.as_mut().expect("merchant opened");
-        shop.counterparty_items = crate::items::ALL_ARTIFACTS.to_vec();
-        shop.counterparty_count = crate::items::ALL_ARTIFACTS.len() as i32;
+        shop.counterparty_items = all_artifacts.clone();
+        shop.counterparty_count = all_artifacts.len() as i32;
         shop.counterparty_selected = 0;
         shop.player_panel_active = false;
         shop.counterparty_items_free = true;
 
-        for artifact in crate::items::ALL_ARTIFACTS {
+        for artifact in all_artifacts.iter().copied() {
             state.shop.as_mut().unwrap().counterparty_selected = i32::from(artifact.0 - 120);
             state.handle_shop_input(
                 &mut context,
@@ -8591,7 +8582,7 @@ mod tests {
             );
         }
         assert_eq!(context.money, 0);
-        for artifact in crate::items::ALL_ARTIFACTS {
+        for artifact in all_artifacts.iter().copied() {
             assert!(
                 has_item(&context, artifact),
                 "artifact {artifact:?} was free"
@@ -8599,7 +8590,7 @@ mod tests {
         }
         assert_eq!(
             state.shop.as_ref().unwrap().counterparty_items,
-            crate::items::ALL_ARTIFACTS,
+            all_artifacts,
             "the free stock remains unlimited"
         );
         let carried_before = context.inventory.len();
