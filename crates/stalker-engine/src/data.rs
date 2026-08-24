@@ -80,11 +80,22 @@ fn merchant_tier(name: &str) -> Option<MerchantTier> {
     })
 }
 
+/// One speaker a conversation's `start_combat` action turns into a live
+/// enemy, with the corpse pool his death draws one item from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostileSpeaker {
+    pub archetype: EnemyArchetype,
+    /// The campaign flag the conversation records the choice under.
+    pub flag: String,
+    pub drops: Vec<ItemId>,
+}
+
 /// Dense authored data, converted and validated from one
 /// [`stalker_content::DefinitionSet`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct GameData {
     encounters: Option<EncounterData>,
+    hostile_speakers: BTreeMap<String, HostileSpeaker>,
     trigger_transfers: BTreeMap<i16, Vec<ItemId>>,
     connection_unlocks: Vec<ConnectionUnlock>,
     interaction_locks: Vec<InteractionLock>,
@@ -256,8 +267,27 @@ impl GameData {
             }
             None => None,
         };
+        let mut hostile_speakers = BTreeMap::new();
+        for row in &set.hostiles {
+            let archetype = stalker_content::ENEMY_ARCHETYPE_NAMES
+                .iter()
+                .position(|candidate| *candidate == row.archetype)
+                .and_then(|index| EnemyArchetype::from_raw(index as i8))
+                .ok_or_else(|| {
+                    EngineError::Content(format!("{:?} is not an enemy archetype", row.archetype))
+                })?;
+            hostile_speakers.insert(
+                row.speaker.clone(),
+                HostileSpeaker {
+                    archetype,
+                    flag: row.flag.clone(),
+                    drops: row.drops.iter().map(|&raw| ItemId(raw)).collect(),
+                },
+            );
+        }
         Ok(Self {
             encounters,
+            hostile_speakers,
             trigger_transfers,
             connection_unlocks,
             interaction_locks,
@@ -311,6 +341,21 @@ impl GameData {
     /// one — that has no encounters at all.
     pub fn encounters(&self) -> Option<&EncounterData> {
         self.encounters.as_ref()
+    }
+
+    /// The enemy a speaker's `start_combat` conversation turns him into, if
+    /// the data declares one. The recovered set declares none, so JAR
+    /// content never converts a speaker.
+    pub fn hostile_speaker(&self, speaker: &str) -> Option<&HostileSpeaker> {
+        self.hostile_speakers.get(speaker)
+    }
+
+    /// Every declared hostile-speaker conversion, for the level build that
+    /// re-stages already-chosen conversions from campaign flags.
+    pub fn hostile_speakers(&self) -> impl Iterator<Item = (&str, &HostileSpeaker)> {
+        self.hostile_speakers
+            .iter()
+            .map(|(speaker, hostile)| (speaker.as_str(), hostile))
     }
 
     /// The items an authored body trigger offers through the transfer

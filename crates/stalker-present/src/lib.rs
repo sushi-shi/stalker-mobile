@@ -592,6 +592,7 @@ mod tests {
             recoil_enabled: true,
             derived_accuracy_stats: true,
             modern_armor_stats: true,
+            single_mission_rewards: true,
             item_notifications: true,
             weapon_recoil_active: false,
             weapon_recoil_started_at_millis: 0,
@@ -670,6 +671,7 @@ mod tests {
             ending_triggered: false,
             level: Some(LevelId::new("levels/l0").unwrap()),
             gameplay: Some(slice_gameplay()),
+            hostile_conversions: 0,
             entities: Vec::new(),
             active_dialogue: None,
         }

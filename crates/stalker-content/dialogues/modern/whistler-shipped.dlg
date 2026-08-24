@@ -1,0 +1,46 @@
+# The shipped Whistler conversation. Identical to the recovered graph in
+# both give branches; the refusal no longer hands the artifact over in
+# speech — refusing him means he dies where he lies, and the Moonlight
+# waits on his body instead, searched through the same transfer screen as
+# every other corpse (the engine stages trigger 30 on his interactive once
+# the refusal lands). The 250 money keeps its immediate grant: money never
+# waits on a body, exactly as the spoils classification rules. The
+# recovered graph remains installed under `whistler` for the oracles.
+dialogue whistler-shipped {
+  phase 0 {
+    node n0-p0 {
+      say whistler dialogue-line-158;
+      choice dialogue-line-159 -> n1-p1;
+    }
+    node n1-p1 {
+      say whistler dialogue-line-160;
+      choice dialogue-line-161 -> t-give-field when has_item field-first-aid-kit;
+      choice dialogue-line-161 -> t-give-military when not has_item field-first-aid-kit and has_item military-first-aid-kit;
+      choice dialogue-line-161 -> n1-p1 when not has_item field-first-aid-kit and not has_item military-first-aid-kit;
+      choice dialogue-line-163 -> t-refuse;
+    }
+    node t-give-field {
+      do set_flag gave-first-aid-to-whistler;
+      do take_item field-first-aid-kit;
+      do set_entity_trigger whistler none;
+      do set_flag map-available;
+      say whistler dialogue-line-162;
+      end;
+    }
+    node t-give-military {
+      do set_flag gave-first-aid-to-whistler;
+      do take_item military-first-aid-kit;
+      do set_entity_trigger whistler none;
+      do set_flag map-available;
+      say whistler dialogue-line-162;
+      end;
+    }
+    node t-refuse {
+      do reward_money 250;
+      do set_entity_trigger whistler none;
+      do set_flag map-available;
+      say whistler dialogue-line-164;
+      end;
+    }
+  }
+}

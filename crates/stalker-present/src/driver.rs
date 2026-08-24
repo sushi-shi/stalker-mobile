@@ -45,6 +45,8 @@ use crate::{GameFrame, LevelRenderBundle};
 pub struct ResidentLevel {
     level: LevelId,
     scene_variant: Option<String>,
+    /// How many hostile-speaker conversions the uploaded bundle carried.
+    hostile_conversions: usize,
 }
 
 impl ResidentLevel {
@@ -53,6 +55,7 @@ impl ResidentLevel {
         Self {
             level: bundle.level.clone(),
             scene_variant: bundle.scene_variant.clone(),
+            hostile_conversions: bundle.hostile_conversions,
         }
     }
 
@@ -92,7 +95,36 @@ impl ResidentLevel {
     /// come back to.
     pub fn stale_against(&self, snapshot: &GameSnapshot) -> Option<LevelId> {
         let live = snapshot.level.as_ref()?;
-        (live != &self.level).then(|| live.clone())
+        if live != &self.level {
+            return Some(live.clone());
+        }
+        // A same-level scene fact can change under a resident bundle:
+        // refusing Whistler kills him where he lies, and the geometry the
+        // host uploaded still shows the wounded idle. The bundle names its
+        // staging in `scene_variant`, so comparing against what the live
+        // campaign implies tells the host to rebuild in place. The autumn
+        // camp's variant is host-chosen rather than campaign-derived and is
+        // deliberately not second-guessed here.
+        let whistler_dead = self.level.as_str()
+            == format!("levels/l{}", stalker_engine::WHISTLER_SITE.0)
+            && snapshot
+                .entity_triggers
+                .get(stalker_engine::whistler_entity().as_str())
+                .map(String::as_str)
+                == Some("none")
+            && !snapshot
+                .flags
+                .contains(stalker_engine::WHISTLER_RESCUE_FLAG);
+        let staged_dead =
+            self.scene_variant.as_deref() == Some(crate::level::WHISTLER_DEAD_SCENE_VARIANT);
+        if whistler_dead != staged_dead {
+            return Some(live.clone());
+        }
+        // A hostile-speaker conversion likewise changes the scene under the
+        // host: the man the geometry shows seated is now an enemy record the
+        // uploaded bundle does not carry. The snapshot counts the live
+        // world's conversions; a disagreement means rebuild in place.
+        (snapshot.hostile_conversions != self.hostile_conversions).then(|| live.clone())
     }
 }
 

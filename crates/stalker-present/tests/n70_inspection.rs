@@ -137,8 +137,13 @@ fn l1s0_seats_whistler_only_in_the_retired_campaign_world() {
         .insert(DialogueId::new("parent").unwrap(), 3);
 
     let authored = stalker_engine::LevelWorld::build(&content, &level).unwrap();
-    let staged =
-        stalker_engine::LevelWorld::build_for_campaign(&content, &level, &campaign).unwrap();
+    let staged = stalker_engine::LevelWorld::build_for_campaign(
+        &content,
+        &level,
+        &campaign,
+        &stalker_engine::data::GameData::shipped(),
+    )
+    .unwrap();
     let authored_bundle =
         world_render_bundle_for_campaign(&authored, &content, LevelRuntimeProfile::M3g, &campaign)
             .unwrap();

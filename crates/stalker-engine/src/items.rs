@@ -785,6 +785,15 @@ pub mod trigger_code {
     /// interactive path as the two authored bodies above. 29 sits in the
     /// same recovered gap as 27 and 28.
     pub const SEARCH_SECTION_SPOILS: TriggerCode = TriggerCode(29);
+    /// **Shipped addition.** Whistler's body. The shipped refusal stages
+    /// this code on his interactive instead of granting the artifact in
+    /// speech; the definitions row hands over the Moonlight through the
+    /// same transfer screen as the authored bodies at 27 and 28, while the
+    /// 250 money keeps its immediate dialogue grant — money never waits on
+    /// a body. No level source places it, and content without a
+    /// definitions row for it (the recovered set) never stages it. 30
+    /// sits in the same recovered gap as 27–29.
+    pub const WHISTLER_BODY: TriggerCode = TriggerCode(30);
     pub const SCRIPTED_FIRST: TriggerCode = TriggerCode(50);
     pub const UNLOCK_MAP_AND_PICKUP_131: TriggerCode = TriggerCode(50);
     pub const AWARD_QUEST_ITEMS_140_128: TriggerCode = TriggerCode(51);

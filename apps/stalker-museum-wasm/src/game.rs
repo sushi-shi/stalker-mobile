@@ -87,6 +87,7 @@ fn boot_snapshot() -> stalker_engine::GameSnapshot {
         ending_triggered: false,
         level: None,
         gameplay: None,
+        hostile_conversions: 0,
         entities: Vec::new(),
         active_dialogue: None,
     }

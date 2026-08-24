@@ -17,7 +17,10 @@ format = 1
 # Prices: the recovered table with the shipped rebalance — the AK's 1500
 # was dead stock beside a free early rifle, and the PDA is priced so a
 # player who missed the opening-room body can buy the map back. Selling
-# credits half. IDs without a row price at zero.
+# credits half. IDs without a row price at zero. The recovered rows for
+# the inert flashlight 104 and unresolved 105 are deliberately absent:
+# nothing in the shipped campaign can hold them, so a price would be a
+# dead fact.
 
 [[items]]
 id = 101
@@ -30,14 +33,6 @@ price = 250
 [[items]]
 id = 103
 price = 250
-
-[[items]]
-id = 104
-price = 50
-
-[[items]]
-id = 105
-price = 350
 
 # The PDA: carryable, priced, and stocked by the first two merchants.
 [[items]]
@@ -271,6 +266,18 @@ transfer = [101, 106]
 code = 28
 transfer = [110, 103]
 
+# Whistler's body. When the player refuses him first aid he dies where he
+# lies; the Moonlight artifact the recovered graph handed over in speech
+# waits on his corpse instead, searched through the same transfer screen
+# as every other body. The 250 money stays an immediate dialogue grant —
+# money never waits on a body, exactly as the spoils classification rules.
+# The engine stages this code on his interactive once the shipped refusal
+# lands; no level source places it.
+
+[[triggers]]
+code = 30
+transfer = [124]
+
 # The l9 blocked stash: the recovered requirement demands quest item 127,
 # which that campaign route cannot hold; rescuing Whistler is the reviewed
 # alternative key. The l0 turning-tutorial body stays inert until the l0s1
@@ -302,6 +309,32 @@ graph = "coward-shipped"
 [[dialogue.variants]]
 speaker = "parent"
 graph = "parent-shipped"
+
+# Whistler's shipped graph drops the refusal's spoken payout; the reward
+# moves onto his body (trigger 30 above) so refusing him plays out as a
+# death, not a transaction.
+
+[[dialogue.variants]]
+speaker = "whistler"
+graph = "whistler-shipped"
+
+# Choosing to kill Manikovskiy makes him fight back instead of vanishing
+# behind a flag: the shipped graph starts combat, and this row says what he
+# fights as and what his corpse holds — exactly one of the four artifacts,
+# drawn with the seeded session randomness at his death. His seated
+# character is the shared pstalker sitter (object 64), and the stalker
+# archetypes bind that same skin standing, so the most experienced stalker
+# keeps his look while giving him the top stalker hit points.
+
+[[dialogue.variants]]
+speaker = "manikovskiy"
+graph = "manikovskiy-shipped"
+
+[[hostiles]]
+speaker = "manikovskiy"
+archetype = "stalker-enfield"
+flag = "chose-to-kill-manikovskiy"
+drops = [120, 121, 122, 124]
 
 [[merchant_promotions]]
 location = 1

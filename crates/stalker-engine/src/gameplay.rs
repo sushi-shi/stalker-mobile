@@ -40,7 +40,7 @@ const SECRET_TRADER_SECTION: usize = 0;
 /// l9 graph nevertheless gates its only route to the Hollow/Flash stash on a
 /// key the location cannot award. Let the persistent rescue outcome satisfy
 /// that one edge without changing item 127 or any other keyed connection.
-const WHISTLER_RESCUE_FLAG: &str = "gave-first-aid-to-whistler";
+pub const WHISTLER_RESCUE_FLAG: &str = "gave-first-aid-to-whistler";
 const SUBLEVEL_CAMERA_TURN_MILLIS: i32 = 500;
 const WORLD_ANIMATION_PHASE_MASK: i32 = 1000;
 const CAMERA_BOB_HALF_CYCLE_MILLIS: i32 = 500;
@@ -873,6 +873,13 @@ pub struct GameplayState {
     /// this to restore that stacking; the gameplay oracle drives it cleared.
     #[serde(skip, default = "modern_armor_stats_default")]
     pub modern_armor_stats: bool,
+    /// **Accepted port addition.** Pay each location's mission reward once
+    /// per campaign, recorded under [`mission_reward_paid_flag`]. The
+    /// recovered `commitMapTravelSelection` pays on every map open while
+    /// the map is available — a farmable quirk the strict oracle keeps by
+    /// clearing this.
+    #[serde(skip, default = "single_mission_rewards_default")]
+    pub single_mission_rewards: bool,
     /// **Deliberate divergence, on by default.** Every pickup announces
     /// itself on the HUD, not only money, and arriving somewhere names the
     /// place. The recovered game announces money alone.
@@ -1058,6 +1065,24 @@ fn preserve_shop_selection_default() -> bool {
 fn derived_accuracy_stats_default() -> bool {
     true
 }
+
+/// The shipped value of [`GameplayState::single_mission_rewards`].
+fn single_mission_rewards_default() -> bool {
+    true
+}
+
+/// The campaign flag one location's mission reward is recorded under once
+/// the shipped once-per-quest policy pays it.
+fn mission_reward_paid_flag(location: i32) -> String {
+    format!(
+        "{MISSION_REWARD_PAID_PREFIX}{}",
+        crate::locations::location_name(location)
+    )
+}
+
+/// Prefix of the per-location paid-mission-reward flags; a fresh campaign
+/// starts with none paid.
+const MISSION_REWARD_PAID_PREFIX: &str = "mission-reward-paid-";
 
 /// The shipped value of [`GameplayState::modern_armor_stats`].
 fn modern_armor_stats_default() -> bool {
@@ -1512,6 +1537,9 @@ impl GameplayState {
         context.flags.remove("ending-cutscene-active");
         context.flags.remove("gave-first-aid-to-whistler");
         context.flags.remove("chose-to-kill-manikovskiy");
+        context
+            .flags
+            .retain(|flag| !flag.starts_with(MISSION_REWARD_PAID_PREFIX));
         context.ending_triggered = false;
         context.pending_travel_location = None;
         // World.resetForNewGame's three location tables: everything locked
@@ -1613,6 +1641,7 @@ impl GameplayState {
             recoil_enabled: recoil_enabled_default(),
             derived_accuracy_stats: derived_accuracy_stats_default(),
             modern_armor_stats: modern_armor_stats_default(),
+            single_mission_rewards: single_mission_rewards_default(),
             item_notifications: item_notifications_default(),
             preserve_shop_selection: preserve_shop_selection_default(),
             counterparty_first_shop: counterparty_first_shop_default(),
@@ -3896,6 +3925,94 @@ impl GameplayState {
     /// tutorial. `cleared_by_location[0][1]` only becomes true after l0s1's
     /// two authored enemies have both been defeated, and persists when the
     /// player walks back into l0s0.
+    /// Restores the authored trigger code of the interactive an abandoned
+    /// conversation was opened on.
+    ///
+    /// The recovered spend rule clears a placed body as soon as its
+    /// speaker's stored entity trigger reads `none` — including a stale
+    /// `none` written by the same speaker's farewell in an earlier level
+    /// (Kobold's l15 goodbye reaches into his l16 placement). Completing
+    /// the conversation makes that harmless, but dismissing it mid-graph
+    /// would leave the interactive dead with its business undone: at l16
+    /// s0 that is a hard softlock, because Kobold's handover is the only
+    /// key to the section's only exit. An abandoned conversation therefore
+    /// spends nothing.
+    /// Installs a just-staged hostile-speaker enemy into the live section:
+    /// the defeat table grows to cover the appended record and the whole
+    /// sublevel enemy runtime rebuilds from the mutated map, exactly as a
+    /// section entry would. The guards already down stay down — their
+    /// defeat bits survive — while the fresh record spawns live.
+    pub(crate) fn install_hostile_enemy(
+        &mut self,
+        map: &LevelMap,
+        context: &mut DialogueContext,
+        random: &mut JavaRandom,
+        effects: &mut FrameEffects,
+    ) {
+        let section = self.current_section;
+        if let (Some(defeated), Some(map_section)) =
+            (self.defeated.get_mut(section), map.sections.get(section))
+        {
+            defeated.resize(map_section.enemies.len(), false);
+        }
+        self.load_sublevel_runtime(map, context, random, effects);
+    }
+
+    /// Stages a converted speaker's authored drop on his own corpse: the
+    /// item joins the section's unclaimed rewards, his slot becomes the
+    /// loot body, and the spoils interactive syncs — the same searchable
+    /// corpse flow every cleared room uses. The auto-pickup convenience
+    /// grants directly, exactly as it does for clear rewards.
+    pub(crate) fn stage_hostile_drop(
+        &mut self,
+        map: &LevelMap,
+        slot: usize,
+        item: ItemId,
+        context: &mut DialogueContext,
+        effects: &mut FrameEffects,
+    ) {
+        if self.auto_pickup {
+            self.add_inventory_item(context, item, effects);
+            return;
+        }
+        let section = self.current_section;
+        if let Some(items) = self.clear_reward_items.get_mut(section) {
+            items.push(item);
+        }
+        if let Some(body) = self.loot_body_by_section.get_mut(section) {
+            *body = Some(slot);
+        }
+        self.sync_spoils_interactive(map);
+    }
+
+    pub(crate) fn rearm_active_interactive(&mut self, map: &LevelMap) {
+        let Some(index) = self.active_dialogue_interactive else {
+            return;
+        };
+        let index = index.max(0) as usize;
+        let section = self.current_section;
+        let Some(authored) = map
+            .sections
+            .get(section)
+            .into_iter()
+            .flat_map(|section| &section.instances)
+            .filter(|instance| instance.kind == stalker_scene::LevelInstanceKind::Interactive)
+            .nth(index)
+            .map(|instance| TriggerCode(i16::from(instance.state.unwrap_or(0))))
+        else {
+            return;
+        };
+        if let Some(code) = self
+            .interactive_trigger_codes
+            .get_mut(section)
+            .and_then(|codes| codes.get_mut(index))
+        {
+            if *code == trigger_code::NONE && authored != trigger_code::NONE {
+                *code = authored;
+            }
+        }
+    }
+
     fn turning_tutorial_body_locked(&self, trigger: TriggerCode) -> bool {
         let Some(until_cleared) =
             self.data
@@ -4689,8 +4806,15 @@ impl GameplayState {
             experience = 375;
         }
         if experience != 0 {
-            let total = attribute(context, "experience").wrapping_add(experience);
-            set_attribute(context, "experience", total);
+            // The recovered commit pays this location's mission reward on
+            // every map open while the map is available — the farmable
+            // quirk the strict oracle keeps. The shipped policy records
+            // the payment and pays each quest exactly once.
+            let paid = mission_reward_paid_flag(current);
+            if !self.single_mission_rewards || context.flags.insert(paid) {
+                let total = attribute(context, "experience").wrapping_add(experience);
+                set_attribute(context, "experience", total);
+            }
         }
     }
 
@@ -5078,6 +5202,7 @@ impl GameplayState {
             recoil_enabled: saved.recoil_enabled,
             derived_accuracy_stats: saved.derived_accuracy_stats,
             modern_armor_stats: saved.modern_armor_stats,
+            single_mission_rewards: saved.single_mission_rewards,
             item_notifications: saved.item_notifications,
             preserve_shop_selection: saved.preserve_shop_selection,
             counterparty_first_shop: saved.counterparty_first_shop,
@@ -6097,6 +6222,42 @@ pub const WHISTLER_CAMP_SITE: (i32, usize) = (SECRET_TRADER_LOCATION, SECRET_TRA
 /// placement graph publishes as `kind_index` — so presentation reskins
 /// exactly the entity gameplay promotes, from this one owner, instead of
 /// mirroring a hardcoded index.
+/// Whether Whistler was refused and died where he lay: his speaker trigger
+/// is spent while the rescue flag never rose. Both give branches raise the
+/// flag before spending the trigger, so this combination can only mean the
+/// refusal — the shipped l4 stages his corpse and the l9 stash stays locked
+/// for that save, which is the refusal's real price.
+pub fn whistler_refused_dead(context: &DialogueContext) -> bool {
+    context
+        .entity_triggers
+        .get(whistler_entity())
+        .map(String::as_str)
+        == Some("none")
+        && !context.flags.contains(WHISTLER_RESCUE_FLAG)
+}
+
+/// Whistler's campaign entity: the one ID his dialogue actions address.
+/// Every comparison against him goes through this owner instead of a
+/// repeated string literal.
+pub fn whistler_entity() -> &'static stalker_content::EntityId {
+    static ENTITY: std::sync::OnceLock<stalker_content::EntityId> = std::sync::OnceLock::new();
+    ENTITY.get_or_init(|| stalker_content::EntityId::new("whistler").expect("constant entity ID"))
+}
+
+/// Whistler's home: the l4 room where the wounded stalker waits.
+pub const WHISTLER_SITE: (i32, usize) = (4, 8);
+
+/// The section-local index of Whistler's placed character among l4 s8's
+/// interactives, resolved from the map exactly like the secret trader's.
+pub fn whistler_interactive_index(map: &LevelMap) -> Option<usize> {
+    map.sections
+        .get(WHISTLER_SITE.1)?
+        .instances
+        .iter()
+        .filter(|instance| instance.kind == stalker_scene::LevelInstanceKind::Interactive)
+        .position(|instance| instance.state == Some(16))
+}
+
 pub fn secret_trader_interactive_index(map: &LevelMap) -> Option<usize> {
     map.sections
         .get(SECRET_TRADER_SITE.1)?
@@ -7477,6 +7638,54 @@ mod tests {
         assert!(!context.closed_locations.contains(&camp));
     }
 
+    /// The recovered commit pays a location's mission reward on every map
+    /// open while the map is available — a farmable quirk. The shipped
+    /// policy records the payment per quest and pays exactly once; the
+    /// oracle clears the policy and keeps the recovered behavior.
+    #[test]
+    fn mission_rewards_pay_once_per_quest_under_the_shipped_policy() {
+        let (mut state, mut context, _) = fresh();
+        context.flags.insert("map-available".to_owned());
+        state.current_location = 3;
+
+        assert!(state.single_mission_rewards, "the shipped default");
+        state.commit_map_travel_selection(&mut context);
+        assert_eq!(attribute(&context, "experience"), 20);
+        state.commit_map_travel_selection(&mut context);
+        state.commit_map_travel_selection(&mut context);
+        assert_eq!(
+            attribute(&context, "experience"),
+            20,
+            "the same quest never pays twice"
+        );
+        assert!(
+            context
+                .flags
+                .contains("mission-reward-paid-kill-bandits-forest-road"),
+            "the payment is recorded under the quest's own flag, got {:?}",
+            context.flags
+        );
+        // Another location's quest still pays its own reward once.
+        state.current_location = 10;
+        state.commit_map_travel_selection(&mut context);
+        assert_eq!(attribute(&context, "experience"), 270);
+        state.commit_map_travel_selection(&mut context);
+        assert_eq!(attribute(&context, "experience"), 270);
+
+        // The strict recovered policy keeps the farm.
+        let (mut state, mut context, _) = fresh();
+        context.flags.insert("map-available".to_owned());
+        state.single_mission_rewards = false;
+        state.current_location = 3;
+        state.commit_map_travel_selection(&mut context);
+        state.commit_map_travel_selection(&mut context);
+        assert_eq!(
+            attribute(&context, "experience"),
+            40,
+            "the recovered commit pays on every map open"
+        );
+    }
+
     /// The forward scan wraps past 16 to 1 and can only reach location 0
     /// through the inner reset at 16; the backward scan's floor depends on
     /// standing at the crash site.
@@ -7874,6 +8083,40 @@ mod tests {
                 "{archetype:?} must be worth something under the shipped table"
             );
         }
+    }
+
+    /// The abandoned-conversation re-arm: a body cleared by the recovered
+    /// stale-spend rule gets its authored code back, while a body whose
+    /// authored state is empty stays empty.
+    #[test]
+    fn rearming_restores_the_authored_code_after_an_abandoned_conversation() {
+        let map = map_with_interactive(19);
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            crate::CharacterRig::default(),
+            16,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        state.active_dialogue_interactive = Some(0);
+        state.interactive_trigger_codes[0][0] = trigger_code::NONE;
+        state.rearm_active_interactive(&map);
+        assert_eq!(
+            state.interactive_trigger_codes[0][0],
+            TriggerCode(19),
+            "the authored speaker code returns"
+        );
+
+        // A spent code with no authored value stays spent.
+        let empty = map_with_interactive(0);
+        state.interactive_trigger_codes[0][0] = trigger_code::NONE;
+        state.rearm_active_interactive(&empty);
+        assert_eq!(state.interactive_trigger_codes[0][0], trigger_code::NONE);
     }
 
     /// Deactivating a rifle re-equips the pistol instead of leaving the

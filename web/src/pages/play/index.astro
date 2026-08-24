@@ -707,6 +707,21 @@ const base = import.meta.env.BASE_URL;
   const decodeArchiveImage = (name: string): Promise<ImageBitmap> =>
     createImageBitmap(new Blob([game.asset_bytes(name)], { type: "image/png" }));
 
+  // Session-lifetime decode cache. Archive image bytes never change within
+  // a session, and a same-level restage (a conversation just changed the
+  // scene in place) re-requests the very images already decoded — hitting
+  // this cache makes that swap near-instant instead of seconds of
+  // re-decoding behind a frozen frame.
+  const imageCache = new Map<string, Promise<ImageBitmap>>();
+  const cachedImage = (name: string) => {
+    let image = imageCache.get(name);
+    if (!image) {
+      image = decodeArchiveImage(name);
+      imageCache.set(name, image);
+    }
+    return image;
+  };
+
   const fetchMembers = async (
     entries: Manifest["members"],
     root: URL,
@@ -738,33 +753,15 @@ const base = import.meta.env.BASE_URL;
   /// campaign arrives in another level: the engine picks the level, this
   /// only carries its assets across the browser boundary.
   const attachViewer = async () => {
-    if (viewer) {
-      viewer.stop();
-      viewer = null;
-      const previous = canvas;
-      const retainedPointerLock = document.pointerLockElement === previous;
-      const replacement = canvas.cloneNode(false) as HTMLCanvasElement;
-      previous.before(replacement);
-      canvas = replacement;
-      attachCanvasInput();
-      if (retainedPointerLock) {
-        await replacement.requestPointerLock();
-      }
-      previous.remove();
-    }
+    // Decode the arriving level's assets while the previous scene keeps
+    // drawing its last frame: the engine has stopped applying frames, so
+    // the old geometry stands frozen but visible. Tearing the viewer down
+    // before this work left the canvas black for the whole decode — the
+    // teardown and swap now happen only once everything is ready.
     const bundle = JSON.parse(game.render_bundle_json()) as {
       level: string;
       assets: Array<{ model: string; texture: string | null; format: string; animation?: string | null; material_textures: Array<string | null> }>;
       sprite_textures: string[];
-    };
-    const imageCache = new Map<string, Promise<ImageBitmap>>();
-    const cachedImage = (name: string) => {
-      let image = imageCache.get(name);
-      if (!image) {
-        image = decodeArchiveImage(name);
-        imageCache.set(name, image);
-      }
-      return image;
     };
     const modelNames: string[] = [];
     const textureNames: string[] = [];
@@ -785,6 +782,20 @@ const base = import.meta.env.BASE_URL;
       );
     }
     const spriteImages = await Promise.all(bundle.sprite_textures.map(cachedImage));
+    if (viewer) {
+      viewer.stop();
+      viewer = null;
+      const previous = canvas;
+      const retainedPointerLock = document.pointerLockElement === previous;
+      const replacement = canvas.cloneNode(false) as HTMLCanvasElement;
+      previous.before(replacement);
+      canvas = replacement;
+      attachCanvasInput();
+      if (retainedPointerLock) {
+        await replacement.requestPointerLock();
+      }
+      previous.remove();
+    }
     viewer = await game.start_player(
       canvas,
       modelNames,

@@ -28,14 +28,15 @@ pub use enemy_pose::{
 pub use gameplay::{
     available_map_journal, carried_weight_tenths, has_alternative_map_location,
     is_map_location_available, nearby_usable_connection_index, secret_trader_interactive_index,
-    secret_trader_unlocked, whistler_retired_to_camp, AimState, ConnectionState, EncounterState,
-    EndingState, GameplayCameraPose, GameplayPlayerPose, GameplayScenePose, GameplayState,
-    InteractiveState, MuzzleFlash, PlayMode, PlayerCombat, ShopScreen, ShopState, TargetMarker,
-    TransitionState, TravelState, DAMAGE_VIBRATION_MILLIS, DEATH_MODE_MILLIS, ENDING_MODE_MILLIS,
+    secret_trader_unlocked, whistler_entity, whistler_interactive_index, whistler_refused_dead,
+    whistler_retired_to_camp, AimState, ConnectionState, EncounterState, EndingState,
+    GameplayCameraPose, GameplayPlayerPose, GameplayScenePose, GameplayState, InteractiveState,
+    MuzzleFlash, PlayMode, PlayerCombat, ShopScreen, ShopState, TargetMarker, TransitionState,
+    TravelState, DAMAGE_VIBRATION_MILLIS, DEATH_MODE_MILLIS, ENDING_MODE_MILLIS,
     ENEMY_MOVEMENT_CYCLE_MILLIS, ENEMY_SPAWN_STANCE, MAX_SECTIONS, SECRET_TRADER_SITE,
-    WHISTLER_CAMP_SITE,
+    WHISTLER_CAMP_SITE, WHISTLER_RESCUE_FLAG, WHISTLER_SITE,
 };
-pub use level::LevelWorld;
+pub use level::{HostileSlot, LevelWorld};
 pub use random::JavaRandom;
 pub use rig::{
     CharacterRig, CHARACTER_MODEL_ASSET, MUZZLE_FLASH_LIGHT_USER_ID, TARGET_ANCHOR_USER_IDS,
@@ -550,6 +551,11 @@ pub struct GameConfig {
     /// this seeds. The strict oracle clears it to restore the recovered
     /// armor-swap stat stacking.
     pub modern_armor_stats: bool,
+    /// See [`GameplayState::single_mission_rewards`], the deliberate
+    /// divergence this seeds: each location's mission reward pays once per
+    /// campaign. The strict oracle clears it to retain the recovered
+    /// every-map-open payment.
+    pub single_mission_rewards: bool,
     /// See [`GameplayState::item_notifications`].
     pub item_notifications: bool,
     /// **Deliberate divergence, on by default.** Ambushes on the road to the
@@ -573,6 +579,7 @@ impl Default for GameConfig {
             recoil_enabled: true,
             derived_accuracy_stats: true,
             modern_armor_stats: true,
+            single_mission_rewards: true,
             item_notifications: true,
             random_encounters: true,
             aim_assist: true,
@@ -619,6 +626,7 @@ pub struct GameSession {
     recoil_enabled: bool,
     derived_accuracy_stats: bool,
     modern_armor_stats: bool,
+    single_mission_rewards: bool,
     /// The content's authored data set, converted once at session build and
     /// installed into every gameplay state like the character rig.
     game_data: std::sync::Arc<data::GameData>,
@@ -638,6 +646,13 @@ pub struct GameSession {
     continuous_key_aim: bool,
     /// [`GameConfig::aim_assist`], retained across level loads and restores.
     aim_assist: bool,
+}
+
+/// The campaign flag a hostile speaker's one-time corpse drop is claimed
+/// under, derived from the definitions speaker so the rows stay the single
+/// authority.
+fn hostile_drop_claim_flag(speaker: &str) -> String {
+    format!("{speaker}-drop-claimed")
 }
 
 /// Neither exit from the mandatory opening tutorial may insert another fight.
@@ -693,6 +708,7 @@ impl GameSession {
             recoil_enabled: config.recoil_enabled,
             derived_accuracy_stats: config.derived_accuracy_stats,
             modern_armor_stats: config.modern_armor_stats,
+            single_mission_rewards: config.single_mission_rewards,
             game_data,
             item_notifications: config.item_notifications,
             random_encounters: config.random_encounters,
@@ -979,8 +995,12 @@ impl GameSession {
         // using the campaign construction here is what makes the conditional
         // Whistler-at-his-fire addition agree across a new game, restore and
         // later travel. Static additions already live in compiled level source.
-        let level =
-            LevelWorld::build_for_campaign(&self.content, level_id, &self.dialogue_context)?;
+        let level = LevelWorld::build_for_campaign(
+            &self.content,
+            level_id,
+            &self.dialogue_context,
+            &self.game_data,
+        )?;
         let initial_phases: BTreeMap<String, i32> = stalker_content::n70_dialogue_bindings()
             .iter()
             .map(|binding| (binding.id.clone(), binding.initial_phase))
@@ -1001,6 +1021,18 @@ impl GameSession {
         self.level = Some(level);
         self.gameplay = Some(gameplay);
         self.install_session_policy();
+        // The hostile-speaker claim flags are campaign state derived from
+        // the data rows; a fresh campaign starts with none claimed. They
+        // cannot live in `resetForNewGame`'s literal list because the rows
+        // — and so the flags — are authored data.
+        let claim_flags: Vec<String> = self
+            .game_data
+            .hostile_speakers()
+            .map(|(speaker, _)| hostile_drop_claim_flag(speaker))
+            .collect();
+        for flag in claim_flags {
+            self.dialogue_context.flags.remove(&flag);
+        }
         self.sync_dialogue_context();
         self.respawn_level_entities()?;
         let mut pending = self.world.resource_mut::<PendingEvents>();
@@ -1273,7 +1305,8 @@ impl GameSession {
 
         // Built after the campaign half exists: the construction stages the
         // accepted campaign additions from the restored record's own state.
-        let level = LevelWorld::build_for_campaign(&self.content, &level_id, &context)?;
+        let level =
+            LevelWorld::build_for_campaign(&self.content, &level_id, &context, &self.game_data)?;
         let gameplay =
             GameplayState::continue_saved_game(level.map(), self.rig.clone(), &mut context, &saved);
         self.dialogue = None;
@@ -1595,10 +1628,23 @@ impl GameSession {
         // Dialogue-mode input is a session concern: the dialogue machine and
         // its campaign context live here.
         if dismiss_dialogue && !paused {
+            let unfinished = self
+                .dialogue
+                .as_ref()
+                .is_some_and(|dialogue| !dialogue.is_finished());
             self.dialogue = None;
             if let Some(gameplay) = self.gameplay.as_mut() {
                 if gameplay.mode == PlayMode::Dialogue {
                     gameplay.mode = PlayMode::Playing;
+                }
+                // An abandoned conversation spends nothing: the recovered
+                // stale-spend rule may have cleared the body at open, and
+                // walking away with its business undone must not strand the
+                // campaign. See `rearm_active_interactive`.
+                if unfinished {
+                    if let Some(level) = self.level.as_ref() {
+                        gameplay.rearm_active_interactive(level.map());
+                    }
                 }
             }
         } else if let Some(index) = input.dialogue_choice {
@@ -1683,6 +1729,56 @@ impl GameSession {
             }
         }
         self.sync_dialogue_context();
+
+        // A converted speaker's death stages his authored drop: exactly one
+        // item from the data pool, drawn with the seeded session randomness,
+        // waiting on his own corpse through the ordinary spoils search. The
+        // derived claim flag caps the drop at once per campaign even if a
+        // reloaded room respawns him.
+        let hostile_kills: Vec<(usize, String)> = effects
+            .game
+            .iter()
+            .filter_map(|event| match event {
+                GameEvent::EnemyDefeated { enemy } => {
+                    let section = self.gameplay.as_ref()?.current_section;
+                    self.level
+                        .as_ref()?
+                        .hostile_slot_speaker(section, *enemy)
+                        .map(|speaker| (*enemy, speaker.to_owned()))
+                }
+                _ => None,
+            })
+            .collect();
+        for (slot, speaker) in hostile_kills {
+            let Some(hostile) = self.game_data.hostile_speaker(&speaker).cloned() else {
+                continue;
+            };
+            let claim_flag = hostile_drop_claim_flag(&speaker);
+            if self.dialogue_context.flags.contains(&claim_flag) {
+                continue;
+            }
+            let choice = {
+                let mut random = self.world.resource_mut::<RandomState>();
+                random.0.random_int(hostile.drops.len() as i32).max(0) as usize
+            };
+            let Some(item) = hostile
+                .drops
+                .get(choice.min(hostile.drops.len() - 1))
+                .copied()
+            else {
+                continue;
+            };
+            self.dialogue_context.flags.insert(claim_flag);
+            if let Some(gameplay) = self.gameplay.as_mut() {
+                gameplay.stage_hostile_drop(
+                    &map,
+                    slot,
+                    item,
+                    &mut self.dialogue_context,
+                    &mut effects,
+                );
+            }
+        }
 
         if effects.unpause {
             self.world.resource_mut::<CampaignState>().paused = false;
@@ -1796,8 +1892,12 @@ impl GameSession {
                 location,
             ),
         };
-        let mut level =
-            LevelWorld::build_for_campaign(&self.content, &level_id, &self.dialogue_context)?;
+        let mut level = LevelWorld::build_for_campaign(
+            &self.content,
+            &level_id,
+            &self.dialogue_context,
+            &self.game_data,
+        )?;
         if let Some(encounter) = &ambush {
             level = level.with_encounter(&encounter.archetypes);
         }
@@ -1936,13 +2036,15 @@ impl GameSession {
             // speaker ID; resolving that owner here preserves the original
             // clear-trigger tail instead of leaving Coward usable forever
             // merely because his reward graph has a distinct ID.
-            let entity = self
-                .game_data
-                .dialogue_variant_owner(view.dialogue.as_str())
-                .unwrap_or(view.dialogue.as_str());
-            let spent = EntityId::new(entity)
-                .ok()
-                .and_then(|entity| self.dialogue_context.entity_triggers.get(&entity))
+            let entity = EntityId::new(
+                self.game_data
+                    .dialogue_variant_owner(view.dialogue.as_str())
+                    .unwrap_or(view.dialogue.as_str()),
+            )
+            .ok();
+            let spent = entity
+                .as_ref()
+                .and_then(|entity| self.dialogue_context.entity_triggers.get(entity))
                 .is_some_and(|trigger| trigger == "none");
             if spent {
                 if let Some(index) = gameplay.active_dialogue_interactive {
@@ -1951,6 +2053,70 @@ impl GameSession {
                         gameplay.interactive_trigger_codes[section].get_mut(index.max(0) as usize)
                     {
                         *code = items::trigger_code::NONE;
+                        // The shipped refusal kills Whistler: his corpse
+                        // takes the authored body trigger so the payout is
+                        // searched off him, not spoken. Content without a
+                        // definitions row for the body (the recovered set)
+                        // keeps the plain spent clear.
+                        if entity.as_ref() == Some(gameplay::whistler_entity())
+                            && whistler_refused_dead(&self.dialogue_context)
+                            && self
+                                .game_data
+                                .trigger_transfer(items::trigger_code::WHISTLER_BODY)
+                                .is_some()
+                        {
+                            *code = items::trigger_code::WHISTLER_BODY;
+                        }
+                    }
+                }
+            }
+            // A `start_combat` conversation turns its speaker into a live
+            // enemy on the spot, when the data declares the conversion: the
+            // map gains his enemy record at the character's own spot, the
+            // sublevel runtime rebuilds from it, and the flag the
+            // conversation recorded lets every later rebuild of this level
+            // restage him.
+            if self.dialogue_context.combat_started {
+                self.dialogue_context.combat_started = false;
+                let hostile = entity
+                    .as_ref()
+                    .and_then(|entity| self.game_data.hostile_speaker(entity.as_str()))
+                    .cloned();
+                if let (Some(hostile), Some(entity), Some(index)) = (
+                    hostile,
+                    entity.as_ref(),
+                    gameplay.active_dialogue_interactive,
+                ) {
+                    let section = gameplay.current_section;
+                    let staged = self.level.as_mut().and_then(|level| {
+                        level.stage_hostile_speaker(
+                            section,
+                            index.max(0) as usize,
+                            i8::from(hostile.archetype),
+                            entity.as_str(),
+                        )
+                    });
+                    if staged.is_some() {
+                        let map = Arc::clone(
+                            self.level
+                                .as_ref()
+                                .expect("the hostile staging just used the level")
+                                .map(),
+                        );
+                        let mut effects = FrameEffects::default();
+                        {
+                            let mut random = self.world.resource_mut::<RandomState>();
+                            gameplay.install_hostile_enemy(
+                                &map,
+                                &mut self.dialogue_context,
+                                &mut random.0,
+                                &mut effects,
+                            );
+                        }
+                        self.world
+                            .resource_mut::<PendingEvents>()
+                            .game
+                            .extend(effects.game);
                     }
                 }
             }
@@ -2086,6 +2252,11 @@ impl GameSession {
             ending_triggered: campaign.ending_triggered,
             level: self.level.as_ref().map(|level| level.level_id().clone()),
             gameplay: self.gameplay.clone(),
+            hostile_conversions: self
+                .level
+                .as_ref()
+                .map(|level| level.hostile_slots().len())
+                .unwrap_or(0),
             entities,
             active_dialogue,
         }
@@ -2154,8 +2325,12 @@ impl GameSession {
             ..DialogueContext::default()
         };
         if let Some(level_id) = snapshot.level.clone() {
-            let level =
-                LevelWorld::build_for_campaign(&self.content, &level_id, &self.dialogue_context)?;
+            let level = LevelWorld::build_for_campaign(
+                &self.content,
+                &level_id,
+                &self.dialogue_context,
+                &self.game_data,
+            )?;
             self.gameplay = snapshot.gameplay.clone();
             if let Some(gameplay) = self.gameplay.as_mut() {
                 gameplay.migrate_restored();
@@ -2367,6 +2542,7 @@ impl GameSession {
         let recoil_enabled = self.recoil_enabled;
         let derived_accuracy_stats = self.derived_accuracy_stats;
         let modern_armor_stats = self.modern_armor_stats;
+        let single_mission_rewards = self.single_mission_rewards;
         let game_data = std::sync::Arc::clone(&self.game_data);
         let item_notifications = self.item_notifications;
         let aim_assist = self.aim_assist;
@@ -2382,6 +2558,7 @@ impl GameSession {
             gameplay.recoil_enabled = recoil_enabled;
             gameplay.derived_accuracy_stats = derived_accuracy_stats;
             gameplay.modern_armor_stats = modern_armor_stats;
+            gameplay.single_mission_rewards = single_mission_rewards;
             gameplay.data = game_data;
             gameplay.item_notifications = item_notifications;
             gameplay.aim_assist = aim_assist;
@@ -2458,8 +2635,19 @@ pub struct GameSnapshot {
     /// is active.
     pub level: Option<LevelId>,
     pub gameplay: Option<GameplayState>,
+    /// **Accepted port addition.** How many hostile-speaker conversions the
+    /// loaded level world carries; a resident scene compares its own staged
+    /// count to know it must rebuild in place. Zero — every recovered
+    /// campaign — is omitted from the wire entirely, so recovered saves and
+    /// oracle snapshots are byte-identical to before the field existed.
+    #[serde(default, skip_serializing_if = "usize_is_zero")]
+    pub hostile_conversions: usize,
     pub entities: Vec<EntitySnapshot>,
     pub active_dialogue: Option<DialogueView>,
+}
+
+fn usize_is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3009,6 +3197,7 @@ mod tests {
                 ending_triggered: false,
                 level: None,
                 gameplay: None,
+                hostile_conversions: 0,
                 entities: Vec::new(),
                 active_dialogue: None,
             },

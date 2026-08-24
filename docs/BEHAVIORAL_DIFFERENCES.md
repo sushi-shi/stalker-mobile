@@ -418,7 +418,8 @@ so a session over the raw JAR (the oracle's input) simply has no PDA, and
 
 ### Notifications, ambushes, and repaired quest choices
 
-Five smaller shipped divergences, each a `GameConfig` flag the oracle clears:
+The smaller shipped divergences, most of them `GameConfig` flags the oracle
+clears:
 
 - `item_notifications` adds picked-up items and character-level increases to
   the money notification system. Money, items, and levels share one
@@ -497,6 +498,45 @@ Five smaller shipped divergences, each a `GameConfig` flag the oracle clears:
   definitions owner supplies both exchange rendering and the actual debit.
 - `modern_reload_flow` refuses a reload on a full magazine, which the
   recovered `reloadWeapon` would spend a magazine item to perform.
+- `single_mission_rewards` pays each location's mission reward exactly once
+  per campaign, recorded under a `mission-reward-paid-<quest>` flag. The
+  recovered `commitMapTravelSelection` pays the reward on **every** map
+  open while the map is available — standing at a mission location and
+  opening the map repeatedly farmed its experience without bound. The
+  strict oracle clears the flag and keeps the recovered farm.
+- Refusing Whistler first aid now plays out as the death the campaign
+  implies instead of a transaction: the shipped `whistler-shipped` graph
+  (a `[[dialogue.variants]]` row) drops the refusal's spoken `give_item
+  moonlight`, and the engine stages authored body trigger 30
+  (`[[triggers]]`, transfer `[124]`) on his interactive when the refusal
+  completes — the artifact is searched off his corpse through the same
+  transfer screen as the authored l0 bodies, spent on close like them.
+  The 250 money keeps its immediate grant in the refusal itself: money
+  never waits on a body, exactly as the spoils classification rules. His placed character freezes on the shared corpse frame
+  (`whistler-dead` scene variant) and a resident scene rebuilds in place.
+  The recovered graph keeps its spoken payout and no body trigger; content
+  without the definitions row can never stage one. Gates:
+  `stalker-engine/tests/whistler_camp.rs` and
+  `stalker-present/tests/whistler_death_staging.rs`.
+- Choosing to kill Manikovskiy makes the scientist fight back instead of
+  vanishing behind a flag. The shipped `manikovskiy-shipped` graph adds
+  `start_combat` to the kill branch, and the `[[hostiles]]` definitions
+  row declares what he fights as and what his corpse holds. The archetype
+  is `stalker-enfield`: his seated character is the shared pstalker
+  sitter (object 64), the stalker archetypes bind that same skin
+  standing, and the most experienced stalker tier gives him the top
+  stalker hit points. The engine converts his placed character into a live enemy record
+  at his own spot — the ordinary defeat, respawn, and clear machinery own
+  him from there — and while the row's recorded flag
+  (`chose-to-kill-manikovskiy`) stands, every rebuild of l10 restages
+  him, including across the save wire. His death drops exactly one
+  artifact from the authored pool `{120, 121, 122, 124}`, drawn with the
+  seeded session randomness, waiting on his own corpse through the
+  ordinary spoils search and claimed at most once per campaign. The
+  recovered kill choice stays a silent flag write with three unchanged
+  guards; the raw archive declares no `[[hostiles]]` row. Gates:
+  `stalker-engine/tests/manikovskiy_hostility.rs` and
+  `stalker-present/tests/manikovskiy_staging.rs`.
 
 ## Input and lifecycle
 

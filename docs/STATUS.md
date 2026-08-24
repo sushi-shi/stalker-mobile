@@ -4,6 +4,32 @@ Last updated: 2026-08-24
 
 ## Completed
 
+- Gave the campaign's two hard choices real consequences (2026-08-24),
+  both as authored data over the one-owner model. **Whistler:** refusing
+  him first aid kills him — the shipped `whistler-shipped` variant drops
+  the spoken artifact, authored body trigger 30 (`transfer = [124]`) is
+  staged on his interactive at the refusal, and the Moonlight is
+  searched off his corpse through the standard transfer flow while the
+  250 money keeps its immediate grant (money never waits on a body); his
+  character holds the shared corpse frame under the `whistler-dead`
+  scene variant and resident scenes reload in place.
+  **Manikovskiy:** the kill choice starts combat — the new `[[hostiles]]`
+  definitions row (speaker, archetype, recorded flag, drop pool) turns
+  his placed character into a live `stalker-enfield` enemy record (the
+  same pstalker skin his seated body wears, at the top stalker hit
+  points) fought, respawned, and cleared by the ordinary machinery; his
+  death drops
+  exactly one of `{120 Jellyfish, 121 Fireball, 122 Crystal, 124
+  Moonlight}` (seeded roll, once per campaign) onto his own corpse via
+  the spoils search. `GameSnapshot`/`LevelRenderBundle` gained
+  skip-if-zero `hostile_conversions` counts for in-place scene rebuilds
+  — recovered wire bytes unchanged. Alongside: an abandoned conversation
+  re-arms its speaker's interactive (the Kobold l16 softlock shape), and
+  the dead shipped 104/105 price rows are gone. Gates:
+  `manikovskiy_hostility.rs`, `manikovskiy_staging.rs`,
+  `whistler_camp.rs`, `whistler_death_staging.rs`, each proven able to
+  fail.
+
 - Typed the loose integer constants (2026-08-24), in four phases with no
   behavior or wire change. Open sets became transparent newtypes whose named
   constants keep their recovered spellings: `ItemId(i16)` (the item type,

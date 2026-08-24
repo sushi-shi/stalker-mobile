@@ -67,6 +67,320 @@ fn the_content_decides_whether_the_pda_exists() {
     }
 }
 
+/// Dismissing a conversation mid-graph spends nothing: the speaker answers
+/// again on the next press. The recovered stale-spend rule can clear a
+/// placed body the moment its dialogue opens (Kobold's l15 farewell reaches
+/// into his l16 placement), so without the re-arm an abandoned conversation
+/// would leave l16 s0 with no exit key — a hard softlock.
+#[test]
+fn an_abandoned_conversation_leaves_the_speaker_usable() {
+    let Some(content) = shipped_content() else {
+        return; // original archives are intentionally not distributed
+    };
+    let mut session = GameSession::new(content, GameConfig::default()).unwrap();
+    session
+        .load_level(&LevelId::new("levels/l1").unwrap())
+        .unwrap();
+    session
+        .advance(16, vec![stalker_engine::InputCommand::DismissNarrative])
+        .unwrap();
+    session.advance(32, Vec::new()).unwrap();
+
+    // Aim at Wonk (speaker 4), open him with FIRE, abandon mid-graph, and
+    // expect his placed trigger to stand.
+    let wonk = {
+        let gameplay = session.gameplay().unwrap();
+        gameplay.interactive_trigger_codes[0]
+            .iter()
+            .position(|code| *code == stalker_engine::items::TriggerCode(4))
+            .expect("l1s0 places Wonk")
+    };
+    let mut now = 32;
+    for _ in 0..300 {
+        let gameplay = session.gameplay().unwrap();
+        if gameplay.mode == stalker_engine::PlayMode::Dialogue {
+            break;
+        }
+        let command = if gameplay
+            .interactives
+            .inside_aim
+            .get(wonk)
+            .copied()
+            .unwrap_or(false)
+        {
+            stalker_engine::InputCommand::Fire
+        } else {
+            stalker_engine::InputCommand::Aim {
+                yaw_delta: gameplay.interactives.yaw_degrees[wonk] - gameplay.aim.yaw_degrees,
+                pitch_delta: (gameplay.interactives.min_pitch_degrees[wonk]
+                    + gameplay.interactives.max_pitch_degrees[wonk])
+                    / 2.0
+                    - gameplay.aim.pitch_degrees,
+            }
+        };
+        now += 16;
+        session.advance(now, vec![command]).unwrap();
+    }
+    assert_eq!(
+        session.gameplay().unwrap().mode,
+        stalker_engine::PlayMode::Dialogue,
+        "the conversation opened"
+    );
+    now += 16;
+    session
+        .advance(now, vec![stalker_engine::InputCommand::DismissDialogue])
+        .unwrap();
+    let gameplay = session.gameplay().unwrap();
+    assert_eq!(
+        gameplay.interactive_trigger_codes[0][wonk],
+        stalker_engine::items::TriggerCode(4),
+        "an abandoned conversation spends nothing"
+    );
+    assert_eq!(gameplay.mode, stalker_engine::PlayMode::Playing);
+
+    // The stale-spend shape: a save whose Wonk entity trigger already reads
+    // `none` (the way Kobold's l15 farewell precedes his l16 placement).
+    // Opening him clears the placed body immediately by the recovered rule;
+    // abandoning the conversation must hand the authored code back, or the
+    // body would be dead with its business undone.
+    let mut save = session.save();
+    save.snapshot
+        .entity_triggers
+        .insert("wonk".to_owned(), "none".to_owned());
+    session.restore(save).unwrap();
+    let mut now = 10_000;
+    for _ in 0..300 {
+        let gameplay = session.gameplay().unwrap();
+        if gameplay.mode == stalker_engine::PlayMode::Dialogue {
+            break;
+        }
+        let command = if gameplay
+            .interactives
+            .inside_aim
+            .get(wonk)
+            .copied()
+            .unwrap_or(false)
+        {
+            stalker_engine::InputCommand::Fire
+        } else {
+            stalker_engine::InputCommand::Aim {
+                yaw_delta: gameplay.interactives.yaw_degrees[wonk] - gameplay.aim.yaw_degrees,
+                pitch_delta: (gameplay.interactives.min_pitch_degrees[wonk]
+                    + gameplay.interactives.max_pitch_degrees[wonk])
+                    / 2.0
+                    - gameplay.aim.pitch_degrees,
+            }
+        };
+        now += 16;
+        session.advance(now, vec![command]).unwrap();
+    }
+    assert_eq!(
+        session.gameplay().unwrap().mode,
+        stalker_engine::PlayMode::Dialogue
+    );
+    // One choice press mid-graph: the recovered stale-spend rule clears the
+    // placed body on the consume that follows it.
+    now += 16;
+    session
+        .advance(
+            now,
+            vec![stalker_engine::InputCommand::DialogueChoice { index: 0 }],
+        )
+        .unwrap();
+    let gameplay = session.gameplay().unwrap();
+    assert_eq!(gameplay.mode, stalker_engine::PlayMode::Dialogue);
+    assert_eq!(
+        gameplay.interactive_trigger_codes[0][wonk],
+        stalker_engine::items::trigger_code::NONE,
+        "the recovered stale-spend rule cleared the body mid-conversation"
+    );
+    now += 16;
+    session
+        .advance(now, vec![stalker_engine::InputCommand::DismissDialogue])
+        .unwrap();
+    assert_eq!(
+        session.gameplay().unwrap().interactive_trigger_codes[0][wonk],
+        stalker_engine::items::TriggerCode(4),
+        "abandoning after a stale spend re-arms the authored code"
+    );
+}
+
+/// Refusing Whistler kills him: the campaign predicate flips, and the
+/// refusal path never raises the rescue flag while both give branches do.
+#[test]
+fn refusing_whistler_marks_him_dead() {
+    let Some(content) = shipped_content() else {
+        return; // original archives are intentionally not distributed
+    };
+    let mut session = GameSession::new(content, GameConfig::default()).unwrap();
+    session
+        .load_level(&LevelId::new("levels/l4").unwrap())
+        .unwrap();
+    session
+        .advance(16, vec![stalker_engine::InputCommand::DismissNarrative])
+        .unwrap();
+    session
+        .enter_section_for_diagnostic(stalker_engine::WHISTLER_SITE.1, 0)
+        .unwrap();
+    session.advance(32, Vec::new()).unwrap();
+    assert!(!stalker_engine::whistler_refused_dead(session.campaign()));
+
+    let whistler = {
+        let gameplay = session.gameplay().unwrap();
+        gameplay.interactive_trigger_codes[stalker_engine::WHISTLER_SITE.1]
+            .iter()
+            .position(|code| *code == stalker_engine::items::TriggerCode(16))
+            .expect("l4s8 places Whistler")
+    };
+    let mut now = 48;
+    for _ in 0..300 {
+        let gameplay = session.gameplay().unwrap();
+        if gameplay.mode == stalker_engine::PlayMode::Dialogue {
+            break;
+        }
+        let command = if gameplay
+            .interactives
+            .inside_aim
+            .get(whistler)
+            .copied()
+            .unwrap_or(false)
+        {
+            stalker_engine::InputCommand::Fire
+        } else {
+            stalker_engine::InputCommand::Aim {
+                yaw_delta: gameplay.interactives.yaw_degrees[whistler] - gameplay.aim.yaw_degrees,
+                pitch_delta: (gameplay.interactives.min_pitch_degrees[whistler]
+                    + gameplay.interactives.max_pitch_degrees[whistler])
+                    / 2.0
+                    - gameplay.aim.pitch_degrees,
+            }
+        };
+        now += 16;
+        session.advance(now, vec![command]).unwrap();
+    }
+    assert_eq!(
+        session.gameplay().unwrap().mode,
+        stalker_engine::PlayMode::Dialogue
+    );
+
+    // Carrying no medkit, the give rows are hidden: the visible list is the
+    // pleading self-loop then the refusal. n0 -> n1, refuse, closing line.
+    let money_before = session.campaign().money;
+    for index in [0usize, 1, 0] {
+        now += 16;
+        session
+            .advance(
+                now,
+                vec![stalker_engine::InputCommand::DialogueChoice { index }],
+            )
+            .unwrap();
+    }
+    assert!(
+        stalker_engine::whistler_refused_dead(session.campaign()),
+        "the refusal leaves Whistler dead"
+    );
+    // Money never waits on a body: the 250 lands at the refusal itself.
+    // The artifact is what the shipped graph no longer speaks; his corpse
+    // takes the authored body trigger instead.
+    assert_eq!(
+        session.campaign().money,
+        money_before + 250,
+        "the money grant stays immediate"
+    );
+    assert!(
+        !session
+            .campaign()
+            .inventory
+            .iter()
+            .any(|item| item.item_type == stalker_engine::items::item_id::MOONLIGHT),
+        "the shipped refusal grants no artifact in dialogue"
+    );
+    assert_eq!(
+        session.gameplay().unwrap().interactive_trigger_codes[stalker_engine::WHISTLER_SITE.1]
+            [whistler],
+        stalker_engine::items::trigger_code::WHISTLER_BODY,
+        "his corpse takes the authored body trigger"
+    );
+
+    // The corpse *presentation* — the scene variant, the corpse frame, and
+    // the resident-scene reload — is asserted in
+    // `stalker-present/tests/whistler_death_staging.rs`; the engine crate
+    // cannot depend on the presenter.
+
+    // Searching him is the same corpse flow as every other body: the
+    // transfer screen offers only the Moonlight, and closing spends the
+    // trigger.
+    let money_at_search = session.campaign().money;
+    for _ in 0..300 {
+        let gameplay = session.gameplay().unwrap();
+        if gameplay.shop.is_some() {
+            break;
+        }
+        let command = if gameplay
+            .interactives
+            .inside_aim
+            .get(whistler)
+            .copied()
+            .unwrap_or(false)
+        {
+            stalker_engine::InputCommand::Fire
+        } else {
+            stalker_engine::InputCommand::Aim {
+                yaw_delta: gameplay.interactives.yaw_degrees[whistler] - gameplay.aim.yaw_degrees,
+                pitch_delta: (gameplay.interactives.min_pitch_degrees[whistler]
+                    + gameplay.interactives.max_pitch_degrees[whistler])
+                    / 2.0
+                    - gameplay.aim.pitch_degrees,
+            }
+        };
+        now += 16;
+        session.advance(now, vec![command]).unwrap();
+    }
+    {
+        let shop = session
+            .gameplay()
+            .unwrap()
+            .shop
+            .as_ref()
+            .expect("using the body opens its search screen");
+        assert_eq!(shop.screen, stalker_engine::ShopScreen::Transfer);
+        assert_eq!(
+            shop.counterparty_items,
+            vec![stalker_engine::items::item_id::MOONLIGHT],
+            "the body offers only the artifact the refusal no longer speaks"
+        );
+    }
+    now += 16;
+    session
+        .advance(now, vec![stalker_engine::InputCommand::ShopConfirm])
+        .unwrap();
+    now += 16;
+    session.advance(now, Vec::new()).unwrap();
+    assert_eq!(
+        session.campaign().money,
+        money_at_search,
+        "the search moves no money"
+    );
+    assert!(
+        session
+            .campaign()
+            .inventory
+            .iter()
+            .any(|item| item.item_type == stalker_engine::items::item_id::MOONLIGHT),
+        "the Moonlight is looted off the body"
+    );
+    now += 16;
+    session
+        .advance(now, vec![stalker_engine::InputCommand::ShopClose])
+        .unwrap();
+    assert_eq!(
+        session.gameplay().unwrap().interactive_trigger_codes[stalker_engine::WHISTLER_SITE.1]
+            [whistler],
+        stalker_engine::items::trigger_code::NONE,
+        "one search spends the body, like every other corpse"
+    );
+}
+
 fn retired_context() -> DialogueContext {
     let mut context = DialogueContext::default();
     context
@@ -126,13 +440,25 @@ fn the_camp_stays_authored_until_both_quests_complete() {
         .dialogue_phases
         .insert(DialogueId::new("parent").unwrap(), 3);
     for context in [DialogueContext::default(), rescued_only, coffee_only] {
-        let world = LevelWorld::build_for_campaign(&content, &l1, &context).unwrap();
+        let world = LevelWorld::build_for_campaign(
+            &content,
+            &l1,
+            &context,
+            &stalker_engine::data::GameData::shipped(),
+        )
+        .unwrap();
         assert_eq!(interactive_codes(&world, 0), authored_codes);
     }
 
     // Both: Whistler joins the fire, appended, with his recovered speaker
     // trigger; every recovered interactive keeps its index.
-    let camp = LevelWorld::build_for_campaign(&content, &l1, &retired_context()).unwrap();
+    let camp = LevelWorld::build_for_campaign(
+        &content,
+        &l1,
+        &retired_context(),
+        &stalker_engine::data::GameData::shipped(),
+    )
+    .unwrap();
     let camp_codes = interactive_codes(&camp, 0);
     assert_eq!(camp_codes.len(), authored_codes.len() + 1);
     assert_eq!(&camp_codes[..authored_codes.len()], &authored_codes[..]);
@@ -141,7 +467,13 @@ fn the_camp_stays_authored_until_both_quests_complete() {
     // His recovered l4 home is never changed.
     let l4 = LevelId::new("levels/l4").unwrap();
     let l4_authored = LevelWorld::build(&content, &l4).unwrap();
-    let l4_campaign = LevelWorld::build_for_campaign(&content, &l4, &retired_context()).unwrap();
+    let l4_campaign = LevelWorld::build_for_campaign(
+        &content,
+        &l4,
+        &retired_context(),
+        &stalker_engine::data::GameData::shipped(),
+    )
+    .unwrap();
     for section in 0..l4_authored.map().sections.len() {
         assert_eq!(
             interactive_codes(&l4_campaign, section),
@@ -1147,9 +1479,21 @@ fn the_pda_and_the_starting_rifle_are_priced_to_be_reachable() {
             "{tier:?} otherwise unchanged"
         );
     }
-    // The full merchant is exactly the recovered list.
+    // The full merchant is exactly the recovered list. The Jellyfish keeps
+    // its single missable l2 body by design: some things the Zone only
+    // offers once.
     assert_eq!(
         shipped.merchant_stock(MerchantTier::Full),
         recovered.merchant_stock(MerchantTier::Full)
     );
+    // The inert flashlight and the unresolved 105 have no shipped price:
+    // nothing in the campaign can hold them, so a price would be dead data.
+    // The recovered rows keep their evidence values.
+    for (raw, recovered_price) in [(104, 50), (105, 350)] {
+        assert_eq!(shipped.item_price(stalker_engine::items::ItemId(raw)), 0);
+        assert_eq!(
+            recovered.item_price(stalker_engine::items::ItemId(raw)),
+            recovered_price
+        );
+    }
 }

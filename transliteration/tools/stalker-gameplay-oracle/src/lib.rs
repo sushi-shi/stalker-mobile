@@ -177,6 +177,8 @@ pub fn oracle_config() -> GameConfig {
         // whatever faction it is.
         derived_accuracy_stats: false,
         modern_armor_stats: false,
+        // The recovered commit pays mission rewards on every map open.
+        single_mission_rewards: false,
         item_notifications: false,
         random_encounters: false,
         ..GameConfig::default()

@@ -30,6 +30,22 @@ fn whistler_camp_instance() -> LevelInstance {
     }
 }
 
+/// One converted speaker: the section and enemy slot a `start_combat`
+/// conversation (or a rebuilt level restaging its recorded choice) turned a
+/// placed character into, plus the definitions speaker that owns the drop
+/// pool. Never serialized — the level build rederives it from campaign
+/// flags, and a live conversion records it directly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostileSlot {
+    pub section: usize,
+    pub slot: usize,
+    /// The section-local index of the converted character among the
+    /// section's interactive instances; the presenter hides that character
+    /// so only the enemy body draws.
+    pub interactive_index: usize,
+    pub speaker: String,
+}
+
 /// One constructed level: the typed room graph plus the derived section and
 /// viewpoint camera seeds every runtime mode shares.
 #[derive(Debug, Clone)]
@@ -38,6 +54,7 @@ pub struct LevelWorld {
     map: Arc<LevelMap>,
     initial_section_index: usize,
     sections: Vec<InspectionSection>,
+    hostile_slots: Vec<HostileSlot>,
 }
 
 // The trigger codes and archetypes the modern game adds to l0 and l2 live in
@@ -116,7 +133,75 @@ impl LevelWorld {
             map,
             initial_section_index,
             sections,
+            hostile_slots: Vec::new(),
         })
+    }
+
+    /// Turns one placed interactive character into a live enemy: the map
+    /// clone gains an enemy record at the character's spot (patterned on the
+    /// section's own recovered enemies) and the character's trigger byte is
+    /// zeroed so the corpse-to-be answers no press. Returns the enemy slot
+    /// the record landed in, or `None` when the section or instance is
+    /// absent.
+    pub fn stage_hostile_speaker(
+        &mut self,
+        section_index: usize,
+        interactive_index: usize,
+        archetype: i8,
+        speaker: &str,
+    ) -> Option<usize> {
+        if self
+            .hostile_slots
+            .iter()
+            .any(|slot| slot.section == section_index && slot.speaker == speaker)
+        {
+            return None;
+        }
+        let mut map = (*self.map).clone();
+        let section = map.sections.get_mut(section_index)?;
+        let (position, yaw) = {
+            let instance = section
+                .instances
+                .iter_mut()
+                .filter(|instance| instance.kind == LevelInstanceKind::Interactive)
+                .nth(interactive_index)?;
+            instance.state = Some(0);
+            (instance.position, instance.rotation_degrees[1])
+        };
+        let template = section.enemies.first();
+        section.enemies.push(stalker_scene::LevelEnemy {
+            position,
+            alternate_positions: [position, position],
+            yaw_degrees: yaw,
+            viewpoint_index: template.and_then(|enemy| enemy.viewpoint_index),
+            direction_flags: template
+                .map(|enemy| enemy.direction_flags)
+                .unwrap_or([0, 0, 0, 1, 1]),
+            archetype,
+        });
+        let slot = section.enemies.len() - 1;
+        self.map = Arc::new(map);
+        self.hostile_slots.push(HostileSlot {
+            section: section_index,
+            slot,
+            interactive_index,
+            speaker: speaker.to_owned(),
+        });
+        Some(slot)
+    }
+
+    /// Every staged hostile-speaker conversion this world carries.
+    pub fn hostile_slots(&self) -> &[HostileSlot] {
+        &self.hostile_slots
+    }
+
+    /// The definitions speaker whose converted enemy occupies this section
+    /// slot, if any.
+    pub fn hostile_slot_speaker(&self, section: usize, slot: usize) -> Option<&str> {
+        self.hostile_slots
+            .iter()
+            .find(|hostile| hostile.section == section && hostile.slot == slot)
+            .map(|hostile| hostile.speaker.as_str())
     }
 
     /// The campaign variant of [`Self::build`]: the shared construction plus
@@ -132,6 +217,7 @@ impl LevelWorld {
         content: &ContentDatabase,
         level_id: &LevelId,
         context: &DialogueContext,
+        data: &crate::data::GameData,
     ) -> Result<Self, EngineError> {
         let mut world = Self::build(content, level_id)?;
         let (location, section_index) = crate::gameplay::WHISTLER_CAMP_SITE;
@@ -143,6 +229,40 @@ impl LevelWorld {
                 section.instances.push(whistler_camp_instance());
                 world.map = Arc::new(map);
             }
+        }
+        // A hostile-speaker choice outlives its conversation: while the
+        // recorded flag stands, every rebuild of the speaker's level turns
+        // his placed character back into the enemy the data declares, and
+        // the ordinary defeat machinery decides whether he is alive.
+        for (speaker, hostile) in data.hostile_speakers() {
+            if !context.flags.contains(&hostile.flag) {
+                continue;
+            }
+            let Some(state) = stalker_content::n70_dialogue_bindings()
+                .iter()
+                .find(|binding| binding.id == speaker)
+                .and_then(|binding| u8::try_from(binding.speaker_id).ok())
+            else {
+                continue;
+            };
+            let Some((section_index, interactive_index)) = world
+                .map
+                .sections
+                .iter()
+                .enumerate()
+                .find_map(|(section_index, section)| {
+                    section
+                        .instances
+                        .iter()
+                        .filter(|instance| instance.kind == LevelInstanceKind::Interactive)
+                        .position(|instance| instance.state == Some(state))
+                        .map(|interactive_index| (section_index, interactive_index))
+                })
+            else {
+                continue;
+            };
+            let archetype = i8::from(hostile.archetype);
+            world.stage_hostile_speaker(section_index, interactive_index, archetype, speaker);
         }
         Ok(world)
     }
