@@ -853,16 +853,16 @@ pub struct GameplayState {
     /// settings screen only lets a player who dislikes it turn it off.
     #[serde(skip, default = "recoil_enabled_default")]
     pub recoil_enabled: bool,
-    /// **Deliberate divergence, on by default.** The shipped weapon balance:
-    /// per-weapon accuracy ([`crate::items::rebalanced_weapon_accuracy`]) and
-    /// damage ([`crate::items::weapon_damage`]) against archetype hit points
-    /// ([`crate::items::enemy_hit_points`]).
-    ///
-    /// The recovered game had none of it: every weapon differed only in its
-    /// accuracy roll, and one landed shot killed anything. Clear this to
-    /// restore that; the gameplay oracle drives it cleared.
-    #[serde(skip, default = "modern_weapon_balance_default")]
-    pub modern_weapon_balance: bool,
+    /// **Deliberate divergence, on by default.** The accuracy-stat
+    /// lifecycle: the effective accuracy derives from the equipped weapon's
+    /// data-table base through purchased upgrades and artifact deltas, so
+    /// levelling accuracy is real. The recovered `fireWeapon` overwrote the
+    /// stat with the weapon's constant on every shot, making the panel's
+    /// upgrades display-only; clearing this restores that lifecycle — the
+    /// gameplay oracle drives it cleared. The tables themselves are the
+    /// content's definitions, never selected by this flag.
+    #[serde(skip, default = "derived_accuracy_stats_default")]
+    pub derived_accuracy_stats: bool,
     /// **Deliberate divergence, on by default.** Swapping armor replaces its
     /// protection: activating one armor over another removes the replaced
     /// suit's stats before the new suit's apply.
@@ -1054,8 +1054,8 @@ fn preserve_shop_selection_default() -> bool {
     true
 }
 
-/// The shipped value of [`GameplayState::modern_weapon_balance`].
-fn modern_weapon_balance_default() -> bool {
+/// The shipped value of [`GameplayState::derived_accuracy_stats`].
+fn derived_accuracy_stats_default() -> bool {
     true
 }
 
@@ -1611,7 +1611,7 @@ impl GameplayState {
             auto_reload: false,
             auto_pickup: false,
             recoil_enabled: recoil_enabled_default(),
-            modern_weapon_balance: modern_weapon_balance_default(),
+            derived_accuracy_stats: derived_accuracy_stats_default(),
             modern_armor_stats: modern_armor_stats_default(),
             item_notifications: item_notifications_default(),
             preserve_shop_selection: preserve_shop_selection_default(),
@@ -2241,7 +2241,7 @@ impl GameplayState {
             item_id::FLASH => {
                 self.player.maximum_health =
                     wrap_short(self.player.maximum_health + 50 * direction);
-                if self.modern_weapon_balance {
+                if self.derived_accuracy_stats {
                     self.player.artifact_accuracy_delta -= 10 * direction;
                 } else {
                     self.player.weapon_accuracy_percent =
@@ -2249,7 +2249,7 @@ impl GameplayState {
                 }
             }
             item_id::MOONLIGHT => {
-                if self.modern_weapon_balance {
+                if self.derived_accuracy_stats {
                     self.player.artifact_accuracy_delta += 6 * direction;
                 } else {
                     self.player.weapon_accuracy_percent =
@@ -2289,7 +2289,7 @@ impl GameplayState {
             return;
         }
         match attribute_index {
-            0 if !self.modern_weapon_balance => {
+            0 if !self.derived_accuracy_stats => {
                 self.player.weapon_accuracy_percent = wrap_byte(
                     self.player.weapon_accuracy_percent
                         + self.player.weapon_accuracy_percent * 10 / 100,
@@ -2325,7 +2325,7 @@ impl GameplayState {
     /// from what the next shot rolls. The recovered policy shows the
     /// recovered stat field with its recovered lifecycle.
     pub fn displayed_weapon_accuracy(&self) -> i32 {
-        if self.modern_weapon_balance {
+        if self.derived_accuracy_stats {
             return self.effective_weapon_accuracy(self.player.current_weapon_slot);
         }
         self.player.weapon_accuracy_percent
@@ -3008,7 +3008,7 @@ impl GameplayState {
         // (see [`Self::displayed_weapon_accuracy`]), so levelling accuracy
         // is real; the assignment below keeps the recovered stat lifecycle
         // (the field holds what the last shot rolled) in both modes.
-        let accuracy = if self.modern_weapon_balance {
+        let accuracy = if self.derived_accuracy_stats {
             self.effective_weapon_accuracy(slot)
         } else {
             self.data.weapon_accuracy(slot)
@@ -5076,7 +5076,7 @@ impl GameplayState {
             auto_reload: saved.auto_reload,
             auto_pickup: saved.auto_pickup,
             recoil_enabled: saved.recoil_enabled,
-            modern_weapon_balance: saved.modern_weapon_balance,
+            derived_accuracy_stats: saved.derived_accuracy_stats,
             modern_armor_stats: saved.modern_armor_stats,
             item_notifications: saved.item_notifications,
             preserve_shop_selection: saved.preserve_shop_selection,
@@ -8979,7 +8979,7 @@ mod tests {
     #[test]
     fn attribute_upgrades_follow_the_recovered_arithmetic() {
         let (mut state, mut context, _) = fresh();
-        state.modern_weapon_balance = false;
+        state.derived_accuracy_stats = false;
         context.attributes.insert("player-level".into(), 2);
         state.upgrade_attribute(&context, 0);
         assert_eq!(state.player.weapon_accuracy_percent, 55);

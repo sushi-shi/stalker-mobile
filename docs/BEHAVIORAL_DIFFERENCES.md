@@ -293,12 +293,12 @@ which state the one-roll kill as damage 1 against hit points 1 — in
 `recovered.toml`, and a session runs on whichever set its content carries.
 The play tree bakes the shipped source as its `definitions.toml` member; a
 raw JAR (museum and oracle input) has none and imports the recovered set.
-`modern_weapon_balance` no longer selects any table or graph — it keeps
-only the accuracy-*lifecycle* divergence: the derived, upgrade-respecting
-stat versus the recovered overwrite-per-shot field. The Coward and Parent
-conversation variants are `[[dialogue.variants]]` rows in the shipped
-definitions; the recovered set names none, and `fixed_parent_quest` no
-longer exists.
+No flag selects a table or a graph. The one surviving policy here is
+`derived_accuracy_stats` (formerly `modern_weapon_balance`): the derived,
+upgrade-respecting accuracy stat versus the recovered overwrite-per-shot
+field. The Coward and Parent conversation variants are
+`[[dialogue.variants]]` rows in the shipped definitions; the recovered set
+names none, and `pda_map` and `fixed_parent_quest` no longer exist.
 
 Three rules are the player's own choice instead, reached through a Gameplay
 subwindow of the settings screen (Settings > Gameplay): the recovered enemy
@@ -474,33 +474,29 @@ Five smaller shipped divergences, each a `GameConfig` flag the oracle clears:
   Clearing the flag restores the recovered stacking exactly; the gameplay
   oracle drives it cleared, and the campaign oracle's armor activation is the
   recovered case that pinned it.
-- `modern_weapon_balance` also makes the character panel's accuracy point
-  real. The recovered `fireWeapon` overwrites the player's accuracy stat
-  with the weapon's constant on every shot, so the panel's compounding
-  +10%-of-itself upgrade and the Flash/Moonlight adjustments never survived
-  to a roll — the stat was display-only. Under the shipped balance the roll
-  and the panel both derive from the equipped weapon's table base, grown by
-  the same +10%-of-itself integer step once per purchased upgrade, plus the
+- `derived_accuracy_stats` (formerly `modern_weapon_balance`'s one surviving
+  role) makes the character panel's accuracy point real. The recovered
+  `fireWeapon` overwrites the player's accuracy stat with the weapon's
+  constant on every shot, so the panel's compounding +10%-of-itself upgrade
+  and the Flash/Moonlight adjustments never survived to a roll — the stat
+  was display-only. Under the shipped lifecycle the roll and the panel both
+  derive from the equipped weapon's data-table base, grown by the same
+  +10%-of-itself integer step once per purchased upgrade, plus the
   artifacts' flat −10/+6 (tracked in `artifact_accuracy_delta`), capped at
-  100. The panel re-derives on upgrade, weapon switch, artifact change, and
-  policy install, so it always names the number the next shot rolls.
-  Clearing the flag restores the recovered stat lifecycle exactly, overwrite
-  and all.
-- `modern_weapon_balance` also has the Coward hand over an AK-47 when his
-  l5 quest ends, so a player who talks to everybody is armed for the balance
-  the same flag installs. The reward lives in a shipped `coward-shipped`
-  dialogue graph which retains the recovered unlock/map/trigger completion;
-  the recovered `coward` graph remains unchanged for the oracles. The same
-  policy sets the rifle's buy price to 1,000 (the recovered table says 1,500),
-  while the PDA's shipped price is 200. One `balanced_item_price` owner
-  supplies both exchange rendering and the actual debit.
+  100 — always naming the number the next shot rolls. Clearing the flag
+  restores the recovered stat lifecycle exactly, overwrite and all. The
+  accuracy *values* themselves are the content's definitions, never this
+  flag's.
+- The Coward hands over an AK-47 when his l5 quest ends, and Parent's
+  Battery job no longer falls through into its 500-money shortcut — both
+  are `[[dialogue.variants]]` rows in the shipped definitions
+  (`coward-shipped`, `parent-shipped`), each retaining its recovered
+  unlock/map/trigger completion. The recovered graphs remain installed
+  unchanged and are what the raw archive — the oracles' content — plays.
+  The AK's 1,000 price and the PDA's 200 are shipped `[[items]]` rows; one
+  definitions owner supplies both exchange rendering and the actual debit.
 - `modern_reload_flow` refuses a reload on a full magazine, which the
   recovered `reloadWeapon` would spend a magazine item to perform.
-- `fixed_parent_quest` selects the shipped `parent-shipped` graph. Asking
-  where the Battery is always opens l7, retains the player's money and leaves
-  Parent at phase 1; the explicit coffee-machine answer remains the 500-cost
-  shortcut to l9. The recovered `parent` graph remains unchanged for the
-  dialogue and gameplay oracles, including its same-press fallthrough.
 
 ## Input and lifecycle
 

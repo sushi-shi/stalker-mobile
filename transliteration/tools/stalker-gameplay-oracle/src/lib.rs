@@ -175,7 +175,7 @@ pub fn oracle_config() -> GameConfig {
         recoil_enabled: false,
         // The recovered kill: one landed accuracy roll defeats any enemy,
         // whatever faction it is.
-        modern_weapon_balance: false,
+        derived_accuracy_stats: false,
         modern_armor_stats: false,
         item_notifications: false,
         random_encounters: false,

@@ -539,10 +539,13 @@ pub struct GameConfig {
     /// See [`GameplayState::recoil_enabled`]: the recovered camera kick,
     /// on by default because it is what the original does.
     pub recoil_enabled: bool,
-    /// See [`GameplayState::modern_weapon_balance`], the deliberate
-    /// divergence this seeds. The strict oracle clears it to restore the
-    /// recovered one-shot kill.
-    pub modern_weapon_balance: bool,
+    /// See [`GameplayState::derived_accuracy_stats`], the deliberate
+    /// divergence this seeds: the accuracy stat derives from the equipped
+    /// weapon through upgrades and artifacts instead of being overwritten
+    /// per shot. The strict oracle clears it to restore the recovered stat
+    /// lifecycle. Data — tables, prices, graphs — is never selected by a
+    /// flag; the content's definitions own it.
+    pub derived_accuracy_stats: bool,
     /// See [`GameplayState::modern_armor_stats`], the deliberate divergence
     /// this seeds. The strict oracle clears it to restore the recovered
     /// armor-swap stat stacking.
@@ -568,7 +571,7 @@ impl Default for GameConfig {
             continuous_key_aim: true,
             modern_reload_flow: true,
             recoil_enabled: true,
-            modern_weapon_balance: true,
+            derived_accuracy_stats: true,
             modern_armor_stats: true,
             item_notifications: true,
             random_encounters: true,
@@ -614,7 +617,7 @@ pub struct GameSession {
     auto_reload: bool,
     auto_pickup: bool,
     recoil_enabled: bool,
-    modern_weapon_balance: bool,
+    derived_accuracy_stats: bool,
     modern_armor_stats: bool,
     /// The content's authored data set, converted once at session build and
     /// installed into every gameplay state like the character rig.
@@ -688,7 +691,7 @@ impl GameSession {
             auto_reload: config.auto_reload,
             auto_pickup: config.auto_pickup,
             recoil_enabled: config.recoil_enabled,
-            modern_weapon_balance: config.modern_weapon_balance,
+            derived_accuracy_stats: config.derived_accuracy_stats,
             modern_armor_stats: config.modern_armor_stats,
             game_data,
             item_notifications: config.item_notifications,
@@ -2362,7 +2365,7 @@ impl GameSession {
         let auto_reload = self.auto_reload;
         let auto_pickup = self.auto_pickup;
         let recoil_enabled = self.recoil_enabled;
-        let modern_weapon_balance = self.modern_weapon_balance;
+        let derived_accuracy_stats = self.derived_accuracy_stats;
         let modern_armor_stats = self.modern_armor_stats;
         let game_data = std::sync::Arc::clone(&self.game_data);
         let item_notifications = self.item_notifications;
@@ -2377,7 +2380,7 @@ impl GameSession {
             gameplay.auto_reload = auto_reload;
             gameplay.auto_pickup = auto_pickup;
             gameplay.recoil_enabled = recoil_enabled;
-            gameplay.modern_weapon_balance = modern_weapon_balance;
+            gameplay.derived_accuracy_stats = derived_accuracy_stats;
             gameplay.modern_armor_stats = modern_armor_stats;
             gameplay.data = game_data;
             gameplay.item_notifications = item_notifications;

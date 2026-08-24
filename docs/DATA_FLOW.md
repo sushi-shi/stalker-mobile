@@ -48,7 +48,10 @@ flowchart LR
 - `stalker-formats` owns bounded decoding and encoding of original formats. It
   retains raw wire discriminants; consumers use named semantic constants.
 - `stalker-content` owns imported archive identity, repository level sources,
-  their exact compiler, languages, dialogue, and immutable content lookup.
+  their exact compiler, languages, dialogue, the authored game-data
+  definitions (`definitions/{recovered,shipped}.toml` — a tree's
+  `definitions.toml` member decides which game a session runs; no flag
+  selects data), and immutable content lookup.
 - `stalker-engine` owns campaign and gameplay truth. ECS entities exposed in a
   snapshot are derived views of the faithful gameplay state, not a second
   gameplay owner.

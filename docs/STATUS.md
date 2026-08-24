@@ -22,6 +22,21 @@ Last updated: 2026-08-24
   oracle comparisons are bit-identical; the full battery and all oracles
   gate the migration.
 
+- Closed the one-data-owner migration (2026-08-24, phase 7).
+  `modern_weapon_balance` is renamed `derived_accuracy_stats` — its one
+  surviving meaning, the accuracy-stat lifecycle — and the living contract
+  in `BEHAVIORAL_DIFFERENCES.md` now states the rule outright: **no flag
+  selects a table or a graph; the content's definitions own the data.** A
+  session's game is decided by what it loads — the baked tree
+  (`definitions.toml` = `shipped.toml`) or the raw archive (the embedded
+  `recovered.toml`) — and `GameConfig` holds only behavior policy. The
+  seven phases: generated-locale override fix, combat balance, economy/
+  merchants/PDA (deleted `pda_map`), dialogue variants (deleted
+  `fixed_parent_quest`), world rules, encounters, description text and the
+  easter egg. Forty-six runtime data-modification sites inventoried at the
+  start; the survivors are behavior rules and campaign-state conditionals,
+  each named in its phase entry below.
+
 - Made the description text own its numbers and the easter egg its verses
   (2026-08-24, migration phase 6, closing the one-data-owner plan's last
   runtime rewrites). The four weapon descriptions carry their shipped
