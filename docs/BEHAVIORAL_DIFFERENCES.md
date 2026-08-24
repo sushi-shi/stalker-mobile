@@ -444,6 +444,17 @@ Five smaller shipped divergences, each a `GameConfig` flag the oracle clears:
   medkit to that same body, while the road to `l12` has no additional rolled
   reward. Every connectionless encounter map, including l21s0, restores the
   map after its last enemy.
+- `modern_armor_stats` makes an armor swap replace its protection: activating
+  one suit over another takes the replaced suit's stats off before the new
+  suit's apply, and a re-activation of the worn suit applies nothing. The
+  recovered activation only ever adds — `assignEquippedItemSlot` overwrites
+  the armor slot and `applyItemStatEffects(+1)` runs with no removal — so
+  wearing chain armor (15) and then a leather jacket (10) left a permanent 25
+  bullet defense with only the jacket equipped, stackable without bound by
+  swapping suits. Deactivation was always symmetric and stays untouched.
+  Clearing the flag restores the recovered stacking exactly; the gameplay
+  oracle drives it cleared, and the campaign oracle's armor activation is the
+  recovered case that pinned it.
 - `modern_weapon_balance` also makes the character panel's accuracy point
   real. The recovered `fireWeapon` overwrites the player's accuracy stat
   with the weapon's constant on every shot, so the panel's compounding

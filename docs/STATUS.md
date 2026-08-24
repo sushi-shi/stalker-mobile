@@ -22,6 +22,18 @@ Last updated: 2026-08-24
   oracle comparisons are bit-identical; the full battery and all oracles
   gate the migration.
 
+- Closed the campaign-oracle armor red (2026-08-24). The divergence was the
+  recovered armor-swap lifecycle: activation only ever adds stats (the slot
+  assignment overwrites, nothing removes the replaced suit's protection), so
+  chain-then-leather left bullet defense 25 with only the jacket worn — the
+  exact trace both routes failed on. The shipped replace-on-swap rule is now
+  the `modern_armor_stats` policy flag (on by default; the oracle clears it
+  to drive the recovered stacking). Pinned both ways by
+  `an_armor_swap_replaces_stats_only_under_the_shipped_policy`. Note the two
+  campaign routes are `#[ignore]`-gated for speed — `cargo test -p
+  stalker-gameplay-oracle --test n70_campaign_oracle -- --ignored` is the
+  invocation that actually runs them.
+
 - Made the post-ambush map two-directional (2026-08-24). The reopened map
   still preselects the interrupted destination; confirming the origin now
   starts a real journey back from the fractional dot instead of the

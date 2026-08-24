@@ -873,6 +873,16 @@ pub struct GameplayState {
     /// restore that; the gameplay oracle drives it cleared.
     #[serde(skip, default = "modern_weapon_balance_default")]
     pub modern_weapon_balance: bool,
+    /// **Deliberate divergence, on by default.** Swapping armor replaces its
+    /// protection: activating one armor over another removes the replaced
+    /// suit's stats before the new suit's apply.
+    ///
+    /// The recovered activation only adds — `assignEquippedItemSlot`
+    /// overwrites the armor slot and `applyItemStatEffects(+1)` runs with no
+    /// removal — so a swap stacked both suits' defense permanently. Clear
+    /// this to restore that stacking; the gameplay oracle drives it cleared.
+    #[serde(skip, default = "modern_armor_stats_default")]
+    pub modern_armor_stats: bool,
     /// **Deliberate divergence, on by default.** Every pickup announces
     /// itself on the HUD, not only money, and arriving somewhere names the
     /// place. The recovered game announces money alone.
@@ -1059,6 +1069,11 @@ fn preserve_shop_selection_default() -> bool {
 
 /// The shipped value of [`GameplayState::modern_weapon_balance`].
 fn modern_weapon_balance_default() -> bool {
+    true
+}
+
+/// The shipped value of [`GameplayState::modern_armor_stats`].
+fn modern_armor_stats_default() -> bool {
     true
 }
 
@@ -1609,6 +1624,7 @@ impl GameplayState {
             auto_pickup: false,
             recoil_enabled: recoil_enabled_default(),
             modern_weapon_balance: modern_weapon_balance_default(),
+            modern_armor_stats: modern_armor_stats_default(),
             pda_map: pda_map_default(),
             item_notifications: item_notifications_default(),
             preserve_shop_selection: preserve_shop_selection_default(),
@@ -2006,13 +2022,19 @@ impl GameplayState {
         {
             return;
         }
-        if let crate::items::EquipItemResult::Equipped {
-            replaced: Some(replaced),
-        } = equip_result
-        {
-            if let Some(replaced) = context.inventory.iter().find(|item| item.id == replaced) {
-                if crate::items::item_class(replaced.item_type) == crate::items::ItemClass::Armor {
-                    self.apply_item_stat_effects(replaced.item_type, -1);
+        // Shipped rule: a swap takes the replaced suit's protection off
+        // first. The recovered activation never does — see the armor arm.
+        if self.modern_armor_stats {
+            if let crate::items::EquipItemResult::Equipped {
+                replaced: Some(replaced),
+            } = equip_result
+            {
+                if let Some(replaced) = context.inventory.iter().find(|item| item.id == replaced) {
+                    if crate::items::item_class(replaced.item_type)
+                        == crate::items::ItemClass::Armor
+                    {
+                        self.apply_item_stat_effects(replaced.item_type, -1);
+                    }
                 }
             }
         }
@@ -2044,7 +2066,13 @@ impl GameplayState {
                 }
             }
             raw if crate::items::item_class(raw) == crate::items::ItemClass::Armor => {
-                if matches!(equip_result, crate::items::EquipItemResult::Equipped { .. }) {
+                // The recovered arm applies the new suit's stats
+                // unconditionally on top of whatever was already worn; the
+                // shipped rule applies them only when the slot assignment
+                // actually happened.
+                if !self.modern_armor_stats
+                    || matches!(equip_result, crate::items::EquipItemResult::Equipped { .. })
+                {
                     self.apply_item_stat_effects(raw, 1)
                 }
             }
@@ -5051,6 +5079,7 @@ impl GameplayState {
             auto_pickup: saved.auto_pickup,
             recoil_enabled: saved.recoil_enabled,
             modern_weapon_balance: saved.modern_weapon_balance,
+            modern_armor_stats: saved.modern_armor_stats,
             pda_map: saved.pda_map,
             item_notifications: saved.item_notifications,
             preserve_shop_selection: saved.preserve_shop_selection,
@@ -7765,6 +7794,42 @@ mod tests {
             stats_before_fifth,
             "the refused fifth artifact cannot leave an invisible stat effect"
         );
+    }
+
+    /// The armor-swap policy pair. Shipped: activating one suit over another
+    /// replaces its protection, so wearing chain (15) and then leather (10)
+    /// leaves exactly leather's defense. Recovered (`modern_armor_stats`
+    /// cleared): `assignEquippedItemSlot` overwrites the slot and
+    /// `applyItemStatEffects(+1)` runs with no removal, so the same swap
+    /// stacks both suits — the campaign oracle's bullet_defense 25 with only
+    /// the leather jacket worn.
+    #[test]
+    fn an_armor_swap_replaces_stats_only_under_the_shipped_policy() {
+        for (modern, expected) in [(true, 10), (false, 25)] {
+            let (mut state, mut context, _) = fresh();
+            let mut effects = FrameEffects::default();
+            state.modern_armor_stats = modern;
+            state.add_inventory_item(&mut context, item_id::CHAIN_ARMOR_JACKET, &mut effects);
+            state.add_inventory_item(&mut context, item_id::LEATHER_JACKET, &mut effects);
+            state.activate_inventory_item(&mut context, item_id::CHAIN_ARMOR_JACKET, &mut effects);
+            assert_eq!(state.player.bullet_defense_percent, 15);
+            state.activate_inventory_item(&mut context, item_id::LEATHER_JACKET, &mut effects);
+            assert_eq!(
+                state.player.bullet_defense_percent, expected,
+                "modern_armor_stats = {modern}"
+            );
+            let jacket = context
+                .inventory
+                .iter()
+                .find(|held| **held == item_id::LEATHER_JACKET)
+                .expect("the jacket is carried")
+                .id;
+            assert_eq!(
+                state.player.equipped_item_instance_ids_by_slot[2],
+                Some(jacket),
+                "both policies leave the leather jacket worn"
+            );
+        }
     }
 
     /// Deactivating a rifle re-equips the pistol instead of leaving the

@@ -542,6 +542,10 @@ pub struct GameConfig {
     /// divergence this seeds. The strict oracle clears it to restore the
     /// recovered one-shot kill.
     pub modern_weapon_balance: bool,
+    /// See [`GameplayState::modern_armor_stats`], the deliberate divergence
+    /// this seeds. The strict oracle clears it to restore the recovered
+    /// armor-swap stat stacking.
+    pub modern_armor_stats: bool,
     /// See [`GameplayState::pda_map`], the deliberate divergence this drives.
     pub pda_map: bool,
     /// See [`GameplayState::item_notifications`].
@@ -570,6 +574,7 @@ impl Default for GameConfig {
             modern_reload_flow: true,
             recoil_enabled: true,
             modern_weapon_balance: true,
+            modern_armor_stats: true,
             pda_map: true,
             item_notifications: true,
             fixed_parent_quest: true,
@@ -617,6 +622,7 @@ pub struct GameSession {
     auto_pickup: bool,
     recoil_enabled: bool,
     modern_weapon_balance: bool,
+    modern_armor_stats: bool,
     pda_map: bool,
     item_notifications: bool,
     fixed_parent_quest: bool,
@@ -687,6 +693,7 @@ impl GameSession {
             auto_pickup: config.auto_pickup,
             recoil_enabled: config.recoil_enabled,
             modern_weapon_balance: config.modern_weapon_balance,
+            modern_armor_stats: config.modern_armor_stats,
             pda_map: config.pda_map,
             item_notifications: config.item_notifications,
             fixed_parent_quest: config.fixed_parent_quest,
@@ -2357,6 +2364,7 @@ impl GameSession {
         let auto_pickup = self.auto_pickup;
         let recoil_enabled = self.recoil_enabled;
         let modern_weapon_balance = self.modern_weapon_balance;
+        let modern_armor_stats = self.modern_armor_stats;
         let pda_map = self.pda_map;
         let item_notifications = self.item_notifications;
         let aim_assist = self.aim_assist;
@@ -2371,6 +2379,7 @@ impl GameSession {
             gameplay.auto_pickup = auto_pickup;
             gameplay.recoil_enabled = recoil_enabled;
             gameplay.modern_weapon_balance = modern_weapon_balance;
+            gameplay.modern_armor_stats = modern_armor_stats;
             gameplay.pda_map = pda_map;
             gameplay.item_notifications = item_notifications;
             gameplay.aim_assist = aim_assist;
