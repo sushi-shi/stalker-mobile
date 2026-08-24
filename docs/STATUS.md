@@ -17,8 +17,9 @@ Last updated: 2026-08-24
   definitions row (speaker, archetype, recorded flag, drop pool) turns
   his placed character into a live `stalker-enfield` enemy record (the
   same pstalker skin his seated body wears, at the top stalker hit
-  points) fought, respawned, and cleared by the ordinary machinery; his
-  death drops
+  points, holding the same Enfield seated and standing) fought,
+  respawned, and cleared by the ordinary machinery; the conversation's
+  kill choice is the only way he turns. His death drops
   exactly one of `{120 Jellyfish, 121 Fireball, 122 Crystal, 124
   Moonlight}` (seeded roll, once per campaign) onto his own corpse via
   the spoils search. `GameSnapshot`/`LevelRenderBundle` gained

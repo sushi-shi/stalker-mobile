@@ -934,6 +934,144 @@ impl App {
         })
     }
 
+    /// Replaces a live play viewer's uploaded scene in place: same canvas,
+    /// same surface, same device, same running render loop — only the
+    /// scene-lifetime state (geometry buffers, materials, partitions,
+    /// section lights, and the game driver) rebuilds. The next presented
+    /// frame is the new scene; there is never a second canvas, an
+    /// unconfigured surface, or a dark gap.
+    #[allow(clippy::too_many_arguments)] // mirrors the construction seam.
+    fn replace_play_scene(
+        &mut self,
+        scene: stalker_scene::Scene,
+        texture_images: &js_sys::Array,
+        mut live_primitives: Vec<Option<LivePrimitive>>,
+        placed_sky_primitives: Vec<bool>,
+        level_partitions: Option<LevelPartitions>,
+        game: GameDriver,
+    ) -> Result<(), JsValue> {
+        if self.game.is_none() {
+            return Err(JsValue::from_str(
+                "only a live play viewer reloads its scene in place",
+            ));
+        }
+        if live_primitives.is_empty() {
+            live_primitives.resize(scene.primitives.len(), None);
+        } else if live_primitives.len() != scene.primitives.len() {
+            return Err(JsValue::from_str(
+                "live primitive map does not match the assembled scene",
+            ));
+        }
+        if !placed_sky_primitives.is_empty()
+            && placed_sky_primitives.len() != scene.primitives.len()
+        {
+            return Err(JsValue::from_str(
+                "sky primitive map does not match the assembled scene",
+            ));
+        }
+        let primitive_is_sky = if placed_sky_primitives.is_empty() {
+            scene
+                .primitives
+                .iter()
+                .map(|primitive| scene.materials[primitive.material_index].is_sky())
+                .collect()
+        } else {
+            placed_sky_primitives
+        };
+        let transforms = scene
+            .primitives
+            .iter()
+            .map(|primitive| primitive.transform.clone())
+            .collect::<Vec<_>>();
+        let camera_aligned = scene
+            .primitives
+            .iter()
+            .map(|primitive| primitive.sprite.is_some_and(|sprite| sprite.camera_aligned))
+            .collect::<Vec<_>>();
+        let stalker_gpu::SceneGeometry {
+            vertices,
+            indices,
+            draws,
+            vertex_ranges,
+        } = stalker_gpu::SceneGeometry::new(&scene);
+        let vertex_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("museum vertices"),
+                contents: bytemuck::cast_slice(&vertices),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            });
+        let models = transforms
+            .iter()
+            .zip(&camera_aligned)
+            .map(|(transform, aligned)| gpu_model(transform, 0.0, &self.camera, *aligned))
+            .collect::<Vec<_>>();
+        let model_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("museum model transforms"),
+                contents: bytemuck::cast_slice(&models),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            });
+        let index_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("museum indices"),
+                contents: bytemuck::cast_slice(&indices),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+        let section_cameras = SectionLightCameras::new(
+            &self.device,
+            &self.pipelines.layouts,
+            &scene,
+            level_partitions.as_ref(),
+            "museum",
+        );
+        let primitive_partition_slots = level_partitions
+            .as_ref()
+            .map(|partitions| partitions.primitive_slots(scene.primitives.len()))
+            .unwrap_or_else(|| vec![None; scene.primitives.len()]);
+        let materials = material_bind_groups(
+            &self.device,
+            &self.queue,
+            &self.pipelines.layouts,
+            &scene,
+            texture_images,
+        );
+        self.material_texture_bytes = materials.texture_bytes;
+        self.distinct_material_textures = materials.distinct_textures;
+        self.material_bind_groups = materials.bind_groups;
+        self.material_blending_modes = scene
+            .materials
+            .iter()
+            .map(|material| material.blending_mode)
+            .collect();
+        self.material_cull_back_faces = scene
+            .materials
+            .iter()
+            .map(|material| material.cull_back_faces.unwrap_or(scene.cull_back_faces))
+            .collect();
+        self.transparency = stalker_gpu::TransparencyOrder::new(&scene, &draws);
+        self.vertex_buffer = vertex_buffer;
+        self.model_buffer = model_buffer;
+        self.index_buffer = index_buffer;
+        self.transforms = transforms;
+        self.camera_aligned = camera_aligned;
+        self.vertex_ranges = vertex_ranges;
+        self.live_primitives = live_primitives;
+        self.draws = draws;
+        self.section_cameras = section_cameras;
+        self.primitive_partition_slots = primitive_partition_slots;
+        self.primitive_is_sky = primitive_is_sky;
+        self.bounds = scene.bounds;
+        self.animation_duration_ms = scene.animation_duration_ms;
+        self.animation_playing = scene.animation_duration_ms.is_some();
+        self.scene = scene;
+        self.level_partitions = level_partitions;
+        self.game = Some(game);
+        Ok(())
+    }
+
     /// The selected build's slot in `LevelPartitions::builds`. Standalone
     /// scenes and the live game both answer `0`, which is the only build they
     /// ever have.
@@ -1474,6 +1612,29 @@ impl App {
 #[wasm_bindgen]
 pub struct Viewer {
     app: Rc<RefCell<App>>,
+}
+
+impl Viewer {
+    /// Crate-internal bridge for [`crate::game::ModernGame::reload_player`]:
+    /// swaps the play scene on the running viewer.
+    pub(crate) fn replace_play_scene_internal(
+        &self,
+        scene: stalker_scene::Scene,
+        texture_images: &js_sys::Array,
+        live_primitives: Vec<Option<LivePrimitive>>,
+        placed_sky_primitives: Vec<bool>,
+        level_partitions: Option<LevelPartitions>,
+        game: GameDriver,
+    ) -> Result<(), JsValue> {
+        self.app.borrow_mut().replace_play_scene(
+            scene,
+            texture_images,
+            live_primitives,
+            placed_sky_primitives,
+            level_partitions,
+            game,
+        )
+    }
 }
 
 struct RenderCaptureGuard {

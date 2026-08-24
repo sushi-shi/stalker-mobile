@@ -1747,6 +1747,102 @@ impl ModernGame {
         sprite_texture_names: js_sys::Array,
         sprite_texture_images: js_sys::Array,
     ) -> Result<Viewer, JsValue> {
+        let (scene, texture_array, live_primitives, sky_primitives, partitions, driver) = self
+            .assemble_player(
+                model_names,
+                texture_names,
+                model_formats,
+                model_data,
+                animation_data,
+                texture_images,
+                material_texture_images,
+                sprite_texture_names,
+                sprite_texture_images,
+            )?;
+        let viewer = start_scene_viewer(
+            canvas,
+            scene,
+            texture_array,
+            live_primitives,
+            sky_primitives,
+            Some(partitions),
+            None,
+            Some(driver),
+            None,
+        )
+        .await?;
+        // Live play follows JSR-184's default back-face culling. The museum's
+        // inspection viewer remains explicitly two-sided.
+        viewer.set_show_back_faces(false);
+        Ok(viewer)
+    }
+
+    /// Reloads the running play viewer's scene in place — same canvas, same
+    /// device, same render loop. The page calls this when the campaign has
+    /// changed the resident scene (another level, or an in-place restage):
+    /// there is never a second canvas or an unpainted frame.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reload_player(
+        &self,
+        viewer: &Viewer,
+        model_names: js_sys::Array,
+        texture_names: js_sys::Array,
+        model_formats: js_sys::Array,
+        model_data: js_sys::Array,
+        animation_data: js_sys::Array,
+        texture_images: js_sys::Array,
+        material_texture_images: js_sys::Array,
+        sprite_texture_names: js_sys::Array,
+        sprite_texture_images: js_sys::Array,
+    ) -> Result<(), JsValue> {
+        let (scene, texture_array, live_primitives, sky_primitives, partitions, driver) = self
+            .assemble_player(
+                model_names,
+                texture_names,
+                model_formats,
+                model_data,
+                animation_data,
+                texture_images,
+                material_texture_images,
+                sprite_texture_names,
+                sprite_texture_images,
+            )?;
+        viewer.replace_play_scene_internal(
+            scene,
+            &texture_array,
+            live_primitives,
+            sky_primitives,
+            Some(partitions),
+            driver,
+        )
+    }
+
+    /// The shared assembly both entry points run: archive assets to a
+    /// composed scene, presenter, residency bookkeeping, and the game
+    /// driver that will advance the session each frame.
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn assemble_player(
+        &self,
+        model_names: js_sys::Array,
+        texture_names: js_sys::Array,
+        model_formats: js_sys::Array,
+        model_data: js_sys::Array,
+        animation_data: js_sys::Array,
+        texture_images: js_sys::Array,
+        material_texture_images: js_sys::Array,
+        sprite_texture_names: js_sys::Array,
+        sprite_texture_images: js_sys::Array,
+    ) -> Result<
+        (
+            stalker_scene::Scene,
+            js_sys::Array,
+            Vec<Option<crate::LivePrimitive>>,
+            Vec<bool>,
+            crate::LevelPartitions,
+            GameDriver,
+        ),
+        JsValue,
+    > {
         let bundle: stalker_present::LevelRenderBundle =
             serde_json::from_str(&self.render_bundle_json()?)
                 .map_err(|error| JsValue::from_str(&error.to_string()))?;
@@ -1909,21 +2005,13 @@ impl ModernGame {
             audio: Rc::clone(&self.audio),
             discard_save: Rc::clone(&self.discard_save),
         };
-        let viewer = start_scene_viewer(
-            canvas,
+        Ok((
             assembled.scene,
             texture_array,
             assembled.live_primitives,
             assembled.sky_primitives,
-            Some(assembled.partitions),
-            None,
-            Some(driver),
-            None,
-        )
-        .await?;
-        // Live play follows JSR-184's default back-face culling. The museum's
-        // inspection viewer remains explicitly two-sided.
-        viewer.set_show_back_faces(false);
-        Ok(viewer)
+            assembled.partitions,
+            driver,
+        ))
     }
 }

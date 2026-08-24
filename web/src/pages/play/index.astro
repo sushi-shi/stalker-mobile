@@ -783,31 +783,35 @@ const base = import.meta.env.BASE_URL;
     }
     const spriteImages = await Promise.all(bundle.sprite_textures.map(cachedImage));
     if (viewer) {
-      viewer.stop();
-      viewer = null;
-      const previous = canvas;
-      const retainedPointerLock = document.pointerLockElement === previous;
-      const replacement = canvas.cloneNode(false) as HTMLCanvasElement;
-      previous.before(replacement);
-      canvas = replacement;
-      attachCanvasInput();
-      if (retainedPointerLock) {
-        await replacement.requestPointerLock();
-      }
-      previous.remove();
+      // One canvas, one viewer: the running render loop swaps its scene in
+      // place between two presented frames. No second canvas, no layout
+      // shift, no unpainted frame, and pointer lock never drops.
+      game.reload_player(
+        viewer,
+        modelNames,
+        textureNames,
+        formats,
+        modelData,
+        animationData,
+        textureImages,
+        materialImages,
+        bundle.sprite_textures,
+        spriteImages,
+      );
+    } else {
+      viewer = await game.start_player(
+        canvas,
+        modelNames,
+        textureNames,
+        formats,
+        modelData,
+        animationData,
+        textureImages,
+        materialImages,
+        bundle.sprite_textures,
+        spriteImages,
+      );
     }
-    viewer = await game.start_player(
-      canvas,
-      modelNames,
-      textureNames,
-      formats,
-      modelData,
-      animationData,
-      textureImages,
-      materialImages,
-      bundle.sprite_textures,
-      spriteImages,
-    );
     rendererOutput.textContent = viewer.renderer_backend();
     canvas.dataset.renderReady = "true";
     canvas.dataset.residentLevel = game.resident_level();

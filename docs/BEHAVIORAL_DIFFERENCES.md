@@ -524,8 +524,13 @@ clears:
   row declares what he fights as and what his corpse holds. The archetype
   is `stalker-enfield`: his seated character is the shared pstalker
   sitter (object 64), the stalker archetypes bind that same skin
-  standing, and the most experienced stalker tier gives him the top
-  stalker hit points. The engine converts his placed character into a live enemy record
+  standing, the most experienced stalker tier gives him the top stalker
+  hit points, and the render bundle arms the seated body with the same
+  Enfield (replacing the record's authored pistol accessory) so the man
+  holds one gun before and after the aggression. As a seated interactive
+  he keeps every recovered rule — untouchable by bullets like any other
+  placed character; the conversation's kill choice is the one and only
+  way he turns. The engine converts his placed character into a live enemy record
   at his own spot — the ordinary defeat, respawn, and clear machinery own
   him from there — and while the row's recorded flag
   (`chose-to-kill-manikovskiy`) stands, every rebuild of l10 restages
