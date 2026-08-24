@@ -590,6 +590,7 @@ mod tests {
             auto_pickup: false,
             recoil_enabled: true,
             modern_weapon_balance: true,
+            modern_armor_stats: true,
             pda_map: true,
             item_notifications: true,
             weapon_recoil_active: false,
