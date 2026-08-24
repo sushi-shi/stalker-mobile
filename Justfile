@@ -6,6 +6,7 @@ default:
 
 # Rebuild build fingerprints and lineage classifications.
 classify:
+    mkdir -p _reference
     python3 tools/corpus/classify.py > _reference/builds.tsv
 
 # Rebuild the deduplicated resource database and flat index.
