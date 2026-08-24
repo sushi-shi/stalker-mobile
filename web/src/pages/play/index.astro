@@ -18,22 +18,49 @@ const base = import.meta.env.BASE_URL;
     </section>
 
     <section class="play-stage" hidden data-play-stage>
-      <div class="play-frame">
-        <canvas data-play-canvas width="176" height="208" aria-label="Live game view"></canvas>
-        <canvas data-play-boot-canvas width="176" height="208" aria-hidden="true"></canvas>
-        <div class="play-hud" data-play-hud aria-hidden="true"></div>
+      <div class="play-main">
+        <div class="play-frame">
+          <canvas data-play-canvas width="176" height="208" aria-label="Live game view"></canvas>
+          <canvas data-play-boot-canvas width="176" height="208" aria-hidden="true"></canvas>
+          <div class="play-hud" data-play-hud aria-hidden="true"></div>
+        </div>
+        <div class="play-side">
+          <dl class="metadata">
+            <dt>renderer</dt><dd data-play-renderer></dd>
+            <dt>location</dt><dd data-play-location></dd>
+            <dt>events</dt><dd data-play-events></dd>
+            <dt>audio</dt><dd data-play-audio></dd>
+          </dl>
+          <!-- A wasm panic aborts the frame and wedges the game; showing the
+               first message here is what makes it reportable. -->
+          <pre class="play-panic" data-play-panic hidden></pre>
+        </div>
       </div>
-      <div class="play-side">
-        <dl class="metadata">
-          <dt>renderer</dt><dd data-play-renderer></dd>
-          <dt>location</dt><dd data-play-location></dd>
-          <dt>events</dt><dd data-play-events></dd>
-          <dt>audio</dt><dd data-play-audio></dd>
-        </dl>
-        <!-- A wasm panic aborts the frame and wedges the game; showing the
-             first message here is what makes it reportable. -->
-        <pre class="play-panic" data-play-panic hidden></pre>
-      </div>
+      <section class="play-changelog" aria-labelledby="play-changelog-title">
+        <h3 id="play-changelog-title">Enhanced edition change log</h3>
+        <h4>Gameplay</h4>
+        <ul>
+          <li>Mouse support.</li>
+          <li>Weapon rebalance to account for mouse support.</li>
+          <li>Random ambushes on the road.</li>
+          <li>Loot is searched from fallen bodies.</li>
+          <li>The PDA shows a map of the level.</li>
+        </ul>
+        <h4>Bugfixes</h4>
+        <ul>
+          <li>SSP-99 and SEVA can now be found in game.</li>
+          <li>Multiple unreachable locations can now be reached.</li>
+        </ul>
+        <h4>Trivia</h4>
+        <ul>
+          <li>Two start-up soundtracks from different game releases.</li>
+          <li>Higher-detail character models from the Sony Ericsson release.</li>
+          <li>Anomaly and radiation sounds from SoC.</li>
+          <li>Ability to upload and download a save file.</li>
+          <li>Added Ukrainian, Belarusian and Polish locale.</li>
+          <li>Fullscreen mode (press F).</li>
+        </ul>
+      </section>
     </section>
   </div>
 </Layout>
@@ -54,7 +81,17 @@ const base = import.meta.env.BASE_URL;
     clip: rect(0 0 0 0);
     white-space: nowrap;
   }
+  /* The game with its status readouts below on the left, the change log on
+     the right; narrow windows wrap the change log underneath. Fullscreen
+     shows only .play-frame, so nothing here needs hiding. */
   .play-stage {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 1.5rem;
+    align-items: flex-start;
+  }
+  .play-main {
     display: flex;
     flex-direction: column;
     gap: 1.5rem;
@@ -110,6 +147,33 @@ const base = import.meta.env.BASE_URL;
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
+  }
+  .play-changelog {
+    min-width: 16rem;
+    max-width: 20rem;
+  }
+  .play-changelog h3 {
+    margin: 0 0 0.35rem;
+    padding-bottom: 0.2rem;
+    border-bottom: 1px solid var(--line-soft);
+    font-size: 1.05rem;
+  }
+  .play-changelog h4 {
+    margin: 0.6rem 0 0.15rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .play-changelog ul {
+    margin: 0;
+    padding-left: 1.1rem;
+    font-size: 0.8rem;
+    line-height: 1.45;
+  }
+  .play-changelog li {
+    margin: 0;
   }
   .play-panic {
     margin: 0;
