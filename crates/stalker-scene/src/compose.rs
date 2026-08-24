@@ -939,8 +939,17 @@ pub fn assemble_level_section<T: Clone>(
         if !light.is_animated() {
             continue;
         }
+        // **Deliberate divergence.** The recovered clock is
+        // `simulationTimeMillis & 1000` — a bitwise AND, not a modulo — so
+        // the clip time climbs with jitter, barely grazes the 900..1000
+        // segment, and folds the 1000 reading back to 0 through the loop's
+        // wrap: every animated light stutters and skips the last step of its
+        // sweep (the l4s5 rotating light made it visible). The shipped scene
+        // drives the light on the linear world clock and lets the channel's
+        // own LOOP repeat mode wrap it, which plays the full cycle; the
+        // strict transliteration keeps the recovered mask untouched.
         light.animation_clock = if Some(index) == animated_light {
-            crate::LightAnimationClock::MaskedWorldMillis
+            crate::LightAnimationClock::World
         } else {
             crate::LightAnimationClock::Held
         };
@@ -1942,13 +1951,23 @@ mod tests {
             .map(|light| (light.user_id, light.animation_clock))
             .collect::<Vec<_>>();
         assert_eq!(clocks.len(), 5);
-        let animated = clocks
+        // A light without channels samples its static state under any
+        // clock, so the live/held distinction only means something on the
+        // animated placements: exactly the *last* one runs.
+        let animated = assembled
+            .scene
+            .lights
             .iter()
-            .filter(|(_, clock)| *clock == crate::LightAnimationClock::MaskedWorldMillis)
+            .filter(|light| {
+                light.is_animated() && light.animation_clock == crate::LightAnimationClock::World
+            })
+            .map(|light| light.user_id)
             .collect::<Vec<_>>();
-        assert_eq!(animated.len(), 1, "exactly one animated light: {clocks:?}");
-        // The *last* animated placement, not the first.
-        assert_eq!(animated[0].0, 3);
+        assert_eq!(
+            animated,
+            [3],
+            "exactly the last animated placement runs: {clocks:?}"
+        );
         // The other animated placement is held; the two unanimated ones and
         // the header ambient have no clip to clock at all.
         assert_eq!(
@@ -1960,8 +1979,37 @@ mod tests {
             [2]
         );
 
+        // The shipped clock sweeps a LOOP channel's whole cycle in order.
+        // The recovered `simulationTimeMillis & 1000` mask visited the ten
+        // 100 ms keyframe segments as 0,1,0,1,2,1,2,3,…,9,8,9,0,9 per
+        // period, never reached clip 992..1000, and folded the 1000 reading
+        // to 0 — the l4s5 rotating light visibly skipped its last step and
+        // flashed its start pose. This walk fails against that clock.
+        let animated_light = assembled
+            .scene
+            .lights
+            .iter()
+            .find(|light| light.user_id == 3)
+            .unwrap();
+        let mut segments = Vec::new();
+        for t in 0..1000 {
+            let clip = animated_light
+                .animation_clock
+                .clip_time_ms(t as f32)
+                .expect("the animated light has a clock");
+            let segment = clip as i32 / 100;
+            if segments.last() != Some(&segment) {
+                segments.push(segment);
+            }
+        }
+        assert_eq!(
+            segments,
+            (0..10).collect::<Vec<_>>(),
+            "one ordered pass across every keyframe segment per period"
+        );
+
         // A held light really ignores its channel: the animated one moves
-        // between two masked times, the held one does not move at all.
+        // between two world times, the held one does not move at all.
         let held = assembled
             .scene
             .lights

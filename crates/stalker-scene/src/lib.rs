@@ -112,10 +112,6 @@ pub enum LightAnimationClock {
     /// Sampled directly at the world clock.
     #[default]
     World,
-    /// `simulationTimeMillis & 1000` -- a bitwise AND, not a modulo, so the
-    /// clip time visits only the bit patterns `1000` masks in and never sweeps
-    /// `0..1000` linearly.
-    MaskedWorldMillis,
     /// Never sampled: the runtime animates one light per section and leaves the
     /// rest at their shipped properties.
     Held,
@@ -127,7 +123,6 @@ impl LightAnimationClock {
     pub fn clip_time_ms(self, world_time_ms: f32) -> Option<f32> {
         match self {
             Self::World => Some(world_time_ms),
-            Self::MaskedWorldMillis => Some((world_time_ms as i32 & 1_000) as f32),
             Self::Held => None,
         }
     }
@@ -4360,14 +4355,6 @@ mod tests {
     /// only sampled early times would pass either way.
     #[test]
     fn the_animated_light_clock_masks_rather_than_wraps() {
-        let masked = LightAnimationClock::MaskedWorldMillis;
-        assert_eq!(masked.clip_time_ms(0.0), Some(0.0));
-        assert_eq!(masked.clip_time_ms(999.0), Some(992.0));
-        assert_ne!(masked.clip_time_ms(999.0), Some(999.0 % 1_000.0));
-        assert_eq!(masked.clip_time_ms(1_500.0), Some(456.0));
-        assert_ne!(masked.clip_time_ms(1_500.0), Some(500.0));
-        assert_eq!(masked.clip_time_ms(1_024.0), Some(0.0));
-
         assert_eq!(
             LightAnimationClock::World.clip_time_ms(1_500.0),
             Some(1500.0)

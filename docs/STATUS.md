@@ -22,6 +22,19 @@ Last updated: 2026-08-24
   oracle comparisons are bit-identical; the full battery and all oracles
   gate the migration.
 
+- Let the animated light complete its sweep (2026-08-24). A playtest caught
+  the l4s5 rotating light skipping the last step of its revolution; the
+  cause is the recovered clock, `simulationTimeMillis & 1000` — a bitwise
+  AND, not a modulo — whose clip climbs with jitter (segment order
+  0,1,0,1,2,1,2,3,…,9,8,9,0,9 per period), never reaches clip 992..1000,
+  and folds the 1000 reading to 0 mid-cycle, flashing the start pose. This
+  hits every animated light on every level. The shipped scene now drives
+  the one animated placement on the linear world clock and lets the
+  channel's LOOP repeat mode wrap it; the last-animated-placement-only rule
+  is unchanged, and the strict transliteration keeps the recovered mask.
+  The compose gate now walks one period and asserts one ordered pass across
+  all ten keyframe segments — proven to fail against the masked clock.
+
 - Closed the campaign-oracle armor red (2026-08-24). The divergence was the
   recovered armor-swap lifecycle: activation only ever adds stats (the slot
   assignment overwrites, nothing removes the replaced suit's protection), so
