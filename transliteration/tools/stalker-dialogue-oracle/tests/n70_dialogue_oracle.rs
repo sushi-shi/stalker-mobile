@@ -528,7 +528,7 @@ fn candidate_begin(content: &Arc<ContentDatabase>, scenario: &Scenario) -> GameS
         .enumerate()
         .map(|(index, item_type)| stalker_engine::items::InventoryItem {
             id: stalker_engine::items::InventoryItemId(index as u32 + 1),
-            item_type,
+            item_type: stalker_engine::items::ItemId(item_type),
         })
         .collect();
     let snapshot = GameSnapshot {
@@ -540,7 +540,10 @@ fn candidate_begin(content: &Arc<ContentDatabase>, scenario: &Scenario) -> GameS
         dialogue_phases: BTreeMap::from([(scenario.dialogue.to_string(), scenario.phase)]),
         inventory,
         next_inventory_item_id: 1 + scenario.seed.items.len() as u32 + 1,
-        quest_items,
+        quest_items: quest_items
+            .into_iter()
+            .map(stalker_engine::items::ItemId)
+            .collect(),
         money: scenario.seed.money,
         attributes: BTreeMap::from([("player-level".to_string(), 1)]),
         entity_triggers: BTreeMap::new(),
@@ -548,6 +551,7 @@ fn candidate_begin(content: &Arc<ContentDatabase>, scenario: &Scenario) -> GameS
         closed_locations: BTreeSet::new(),
         repeatable_locations: BTreeSet::new(),
         pending_travel_location: None,
+        pending_encounter: None,
         ending_triggered: false,
         level: None,
         gameplay: None,
@@ -676,10 +680,10 @@ fn assert_states_match(
     // scan, exactly as it is on the reference side.
     let mut candidate_items = BTreeMap::<i16, u32>::new();
     for item in &snapshot.inventory {
-        *candidate_items.entry(item.item_type).or_insert(0) += 1;
+        *candidate_items.entry(item.item_type.0).or_insert(0) += 1;
     }
     for raw in &snapshot.quest_items {
-        *candidate_items.entry(*raw).or_insert(0) += 1;
+        *candidate_items.entry(raw.0).or_insert(0) += 1;
     }
     for (raw, name) in ITEMS {
         assert_eq!(

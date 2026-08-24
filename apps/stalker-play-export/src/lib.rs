@@ -39,7 +39,7 @@
 //! it. The faces contain recovered pixels, which is exactly why they are
 //! built rather than committed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -76,7 +76,8 @@ pub const SONY_CHARACTER_MEMBERS: [&str; 11] = [
 /// deployable tree; the browser receives only Ogg Opus derivatives.
 pub use stalker_audio::browser::{
     is_preprocessed_audio_member, DEATH_MUSIC_AUDIO_MEMBER, EASTER_EGG_AUDIO_MEMBER,
-    EFFECT_AUDIO_MEMBERS, MENU_AUDIO_MEMBERS,
+    EFFECT_AUDIO_MEMBERS, GEIGER_CLICK_AUDIO_MEMBER, HAZARD_AUDIO_MEMBERS, MENU_AUDIO_MEMBERS,
+    ZONE_BUZZ_AUDIO_MEMBER,
 };
 
 // The synthesized score has bright, sustained harmonics. Twelve-kilobit Opus
@@ -85,6 +86,7 @@ pub use stalker_audio::browser::{
 // the preprocessed loop perceptually intact.
 const MENU_AUDIO_BITRATE: &str = "48k";
 const EFFECT_AUDIO_BITRATE: &str = "16k";
+const HAZARD_AUDIO_BITRATE: &str = "24k";
 // The hidden track is a full-band guitar recording, not the sparse synthesized
 // menu score. Ten-kilobit Opus audibly smeared its attacks and high end.
 const EASTER_EGG_AUDIO_BITRATE: &str = "20k";
@@ -92,10 +94,12 @@ const EASTER_EGG_AUDIO_BITRATE: &str = "20k";
 /// Every member class the engine reads to run the game.
 ///
 /// `d` is the bootstrap data pack (fonts, text, sprite and composite tables),
-/// `g2d` the packed HUD image stream, `objects` the level object registry,
-/// `l<n>` the seventeen levels, and the rest the models, textures and audio
-/// the levels and chrome name. Anything else in the archive is not loaded by
-/// any code path in `stalker-content`, `stalker-scene` or `stalker-present`.
+/// `g2d` is the packed HUD image stream, `objects` the level object registry,
+/// and the rest the models, textures and audio the levels and chrome name.
+/// The `l<n>` match identifies archive evidence only long enough to replace it
+/// with the compiled repository sources. Anything else in the archive is not
+/// loaded by any production path in `stalker-content`, `stalker-scene` or
+/// `stalker-present`.
 const RUNTIME_MEMBERS: &[MemberRule] = &[
     MemberRule::Exact("d"),
     MemberRule::Exact("g2d"),
@@ -112,7 +116,7 @@ const RUNTIME_MEMBERS: &[MemberRule] = &[
 enum MemberRule {
     Exact(&'static str),
     Suffix(&'static str),
-    /// `l0` .. `l99`: the recovered level resources.
+    /// `l0` .. `l99`: recovered level evidence, replaced by source compilation.
     LevelIndex,
 }
 
@@ -478,6 +482,28 @@ fn add_browser_audio(
             )?,
         );
     }
+    for (target, decoded) in [
+        (
+            ZONE_BUZZ_AUDIO_MEMBER,
+            stalker_audio::hazard::zone_buzz_samples(),
+        ),
+        (
+            GEIGER_CLICK_AUDIO_MEMBER,
+            stalker_audio::hazard::geiger_click_samples(),
+        ),
+    ] {
+        let (samples, sample_rate) = decoded.map_err(|error| format!("{target}: {error}"))?;
+        members.insert(
+            target.to_owned(),
+            encode_pcm_audio(
+                samples,
+                sample_rate,
+                format!("hazard-v1-{HAZARD_AUDIO_BITRATE}:{target}"),
+                target,
+                HAZARD_AUDIO_BITRATE,
+            )?,
+        );
+    }
     let (clip, sample_rate) = stalker_audio::easter_egg::clip_samples()
         .map_err(|error| format!("menu easter-egg WAV: {error}"))?;
     members.insert(
@@ -534,12 +560,38 @@ pub fn build_tree(originals: &Path) -> Result<PlayTree> {
     build_tree_from(originals, &authored)
 }
 
+/// The deployable tree with some members replaced.
+///
+/// The overrides join the member set before the import check and before the
+/// fingerprint, so a replaced member is proven to load exactly as a recovered
+/// one is, and a save taken against the result carries a fingerprint that
+/// matches it. Used by the playtest fixtures, which ship their generated map
+/// in a content tree of their own rather than in the deployable game.
+pub fn build_tree_with_overrides(
+    originals: &Path,
+    overrides: &BTreeMap<String, Vec<u8>>,
+) -> Result<PlayTree> {
+    let pages = CodePages::recovered()?;
+    let authored = AuthoredLanguages::read(&stalker_content::authored_languages_dir(), &pages)?;
+    build_tree_from_with_overrides(originals, &authored, overrides)
+}
+
 /// Builds the play tree from a named authored language tree.
 ///
 /// The tree is a parameter rather than a constant so a gate can hand it a
 /// directory with a language added or removed and watch the offer follow,
 /// which is the whole claim this design makes.
 pub fn build_tree_from(originals: &Path, authored: &AuthoredLanguages) -> Result<PlayTree> {
+    build_tree_from_with_overrides(originals, authored, &BTreeMap::new())
+}
+
+/// [`build_tree_from`] with some members replaced; see
+/// [`build_tree_with_overrides`].
+pub fn build_tree_from_with_overrides(
+    originals: &Path,
+    authored: &AuthoredLanguages,
+    overrides: &BTreeMap<String, Vec<u8>>,
+) -> Result<PlayTree> {
     let languages = authored.set();
     let baseline = baseline_archive(languages)?.to_owned();
     let source = read_archive(originals, &baseline)?;
@@ -551,6 +603,14 @@ pub fn build_tree_from(originals: &Path, authored: &AuthoredLanguages) -> Result
     if members.is_empty() {
         return Err(format!("{baseline} holds no runtime members").into());
     }
+    // The modern game's levels are repository-owned source. Recovered level
+    // blobs remain evidence for the museum and oracles, but they are not an
+    // input to the playable tree and no exporter pass mutates them into the
+    // game we mean to ship.
+    members.extend(
+        stalker_content::compile_shipped_levels()
+            .map_err(|error| format!("repository level sources: {error}"))?,
+    );
     let sony = read_archive(originals, SONY_CHARACTER_ARCHIVE)?;
     add_sony_character_port(&sony, &mut members)?;
     add_browser_audio(&baseline, &source, &sony, &mut members)?;
@@ -649,6 +709,23 @@ pub fn build_tree_from(originals: &Path, authored: &AuthoredLanguages) -> Result
             shipped_language.manifest_member(),
             stalker_content::shipped_manifest(&shipped_language).into_bytes(),
         );
+    }
+
+    for (name, data) in overrides {
+        if !members.contains_key(name) {
+            return Err(format!("the tree has no member {name} to replace").into());
+        }
+        members.insert(name.clone(), data.clone());
+    }
+
+    // The PDA maps are rendered from the members assembled above, so they are
+    // built after any override — a replaced level maps itself — and before the
+    // import check and the fingerprint, which is what ties a save to the maps
+    // its content shipped with.
+    {
+        let assembled = ContentDatabase::import_members(members.clone())
+            .map_err(|error| format!("the tree does not import before its maps: {error}"))?;
+        members.extend(pda_map_members(&assembled)?);
     }
 
     // Prove the tree runs the game before writing it: the same import the
@@ -765,7 +842,283 @@ pub fn write_tree(tree: &PlayTree, output: &Path) -> Result<()> {
     json.push('\n');
     std::fs::create_dir_all(output)?;
     std::fs::write(output.join(MANIFEST_FILE), json)?;
+    // Beside the manifest rather than inside `content/`: the site's tab
+    // picture is presentation, and a file in the member directory would be a
+    // member the engine never asks for and the fingerprint never covered.
+    if let Some(icon) = tree.members.get(ICON_MEMBER) {
+        std::fs::write(output.join(FAVICON_FILE), square_icon(icon)?)?;
+    }
     Ok(())
+}
+
+/// The levels the PDA map covers.
+///
+/// The underground mazes are the reason it exists — `l4`, `l5`, `l7`, `l9`,
+/// `l10`, `l14` and `l15`, where one corridor looks like the next. Every other
+/// location is mapped too, not because it is needed to navigate but because a
+/// device that shows nothing is indistinguishable from a broken one: a player
+/// who opens the PDA above ground should see where they are and decide the map
+/// is not useful *here*, rather than wonder whether it works at all.
+pub const PDA_MAP_LEVELS: [&str; 17] = [
+    "l0", "l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "l9", "l10", "l11", "l12", "l13", "l14",
+    "l15", "l16",
+];
+
+/// The size the PDA map is rendered at.
+///
+/// Three windows across and over three down — the opening inside the content
+/// frame is 156x161 — so a maze has detail worth panning across rather than a
+/// postage stamp of the whole level. The runtime still scales nothing: it
+/// shows one window of these pixels and moves the window.
+pub const PDA_MAP_WIDTH: u32 = 500;
+pub const PDA_MAP_HEIGHT: u32 = 480;
+
+/// How far the map camera stands, in bounding-sphere radii.
+///
+/// Far enough that the level's own bounding sphere fits the frame: the
+/// snapshot camera is a 50-degree vertical perspective, so a sphere of radius
+/// r is contained from `r / sin(25°)` = 2.37 radii out. The first map was
+/// framed at 1.5 to fill a single screen, which cut the edges off every level
+/// — acceptable when the map could not move, and pointless now that it pans.
+/// The picture grew with the distance so a room keeps the same detail.
+pub const PDA_MAP_DISTANCE_IN_RADII: f32 = 2.4;
+
+/// How far above the level the map camera looks down from, in radians. The
+/// museum's overview sits at 0.35 — a shallow three-quarter view that reads
+/// well for one object and stacks rooms on top of each other for a whole
+/// maze. Steeper keeps the recognisable angle while letting corridors show
+/// their shape.
+pub const PDA_MAP_PITCH_RADIANS: f32 = 0.55;
+
+/// The member carrying each mapped level's camera, so the player dot can be
+/// put on the picture at runtime.
+pub const PDA_MAP_MANIFEST: &str = "pda-maps.json";
+
+/// Whether a member is one of the generated PDA map assets.
+///
+/// They are the one thing in the tree the recovered archives did not supply:
+/// two images per mapped level plus the camera that made them, rendered here
+/// from the members that *are* recovered. Named apart from every archive
+/// member so nothing can mistake them for shipped game data.
+pub fn is_pda_map_member(name: &str) -> bool {
+    name == PDA_MAP_MANIFEST
+        || PDA_MAP_LEVELS.iter().any(|level| {
+            name == format!("pda-map-{level}.png") || name == format!("pda-rooms-{level}.png")
+        })
+}
+
+/// One rendered level map: the picture, the room each pixel belongs to, and
+/// the camera both were made with.
+#[derive(serde::Serialize)]
+struct PdaMap {
+    width: u32,
+    height: u32,
+    /// Column-major, as [`stalker_render::Snapshot::project`] consumes it.
+    view_projection: [f32; 16],
+}
+
+/// Renders the PDA map of every underground level.
+///
+/// Angled exactly like the museum's overview rather than top-down: it is the
+/// picture a player recognises the place from. Each level ships as two images
+/// from one render — the colour picture, and a room-index map the runtime
+/// masks it with so only rooms the player has stood in are drawn — plus the
+/// camera that made them.
+fn pda_map_members(content: &ContentDatabase) -> Result<BTreeMap<String, Vec<u8>>> {
+    use stalker_scene::compose::{assemble_level_scene, LevelModelAsset};
+    use std::rc::Rc;
+
+    let mut members = BTreeMap::new();
+    let mut manifest: BTreeMap<String, PdaMap> = BTreeMap::new();
+    for name in PDA_MAP_LEVELS {
+        let level_id = stalker_content::LevelId::new(format!("levels/{name}"))
+            .map_err(|error| format!("{name}: {error}"))?;
+        let world = stalker_engine::LevelWorld::build(content, &level_id)
+            .map_err(|error| format!("{name}: {error}"))?;
+        let bundle = stalker_present::level::world_render_bundle_for_campaign(
+            &world,
+            content,
+            stalker_scene::LevelRuntimeProfile::M3g,
+            &stalker_engine::DialogueContext::default(),
+        )
+        .map_err(|error| format!("{name}: {error}"))?;
+
+        let member_texture = |texture: &str| -> Option<stalker_render::Texture> {
+            content
+                .asset(texture)
+                .and_then(|asset| stalker_render::Texture::decode_catalog(asset.bytes()).ok())
+        };
+        let mut assets: HashMap<(String, String), LevelModelAsset<stalker_render::Texture>> =
+            HashMap::new();
+        for asset in &bundle.assets {
+            let key = (
+                asset.model.clone(),
+                asset.texture.clone().unwrap_or_default(),
+            );
+            if assets.contains_key(&key) {
+                continue;
+            }
+            let Some(bytes) = content.asset(&asset.model).map(|member| member.bytes()) else {
+                continue;
+            };
+            let scene = match asset.format.as_str() {
+                "z1" => stalker_scene::from_z1(bytes),
+                "m3g" => stalker_scene::from_m3g(bytes),
+                // The M3G profile places no Mascot character, and a map has no
+                // use for one: it is the rooms that are worth drawing.
+                _ => continue,
+            };
+            let Ok(scene) = scene else { continue };
+            assets.insert(
+                key,
+                LevelModelAsset {
+                    scene: Rc::new(scene),
+                    texture_override_image: asset.texture.as_deref().and_then(member_texture),
+                    material_texture_images: asset
+                        .material_textures
+                        .iter()
+                        .map(|texture| texture.as_deref().and_then(member_texture))
+                        .collect(),
+                },
+            );
+        }
+        let sprite_textures: HashMap<String, stalker_render::Texture> = bundle
+            .sprite_textures
+            .iter()
+            .filter_map(|texture| Some((texture.clone(), member_texture(texture)?)))
+            .collect();
+
+        let mut assembled = assemble_level_scene(&bundle.manifest, &assets, &sprite_textures)
+            .map_err(|error| format!("{name}: {error}"))?;
+        // Sky boxes enclose their own room, so in a whole-level view every one
+        // of them would wrap its neighbours and the map would be a stack of
+        // crates. Emptied rather than removed: the partition slots the render
+        // gates on are positional.
+        for (primitive, is_sky) in assembled
+            .scene
+            .primitives
+            .iter_mut()
+            .zip(&assembled.sky_primitives)
+        {
+            if *is_sky {
+                primitive.vertices.clear();
+                primitive.indices.clear();
+            }
+        }
+        assembled.scene.bounds = stalker_scene::primitive_bounds(
+            &assembled.scene.primitives,
+            assembled.scene.skeleton.as_ref(),
+        )
+        .map_err(|error| format!("{name}: {error}"))?;
+
+        let mut options = stalker_render::SnapshotOptions::museum_preview();
+        options.width = PDA_MAP_WIDTH;
+        options.height = PDA_MAP_HEIGHT;
+        // The whole level, edge to edge: see [`PDA_MAP_DISTANCE_IN_RADII`].
+        // The bounds this is measured against are the rooms' own — the sky
+        // boxes were emptied above before they were recomputed.
+        options.distance_in_radii = PDA_MAP_DISTANCE_IN_RADII;
+        options.pitch_radians = PDA_MAP_PITCH_RADIANS;
+        let snapshot = stalker_render::render_level(
+            &assembled.scene,
+            &assembled.texture_images,
+            options,
+            Some(stalker_render::LevelFrame {
+                partitions: &assembled.partitions,
+                sky_primitives: &assembled.sky_primitives,
+                sky_visible: false,
+                force_outside_inspection_light: true,
+                build_slot: 0,
+            }),
+        )
+        .map_err(|error| format!("{name}: {error}"))?;
+
+        members.insert(
+            format!("pda-map-{name}.png"),
+            snapshot
+                .png_bytes()
+                .map_err(|error| format!("{name}: {error}"))?,
+        );
+        members.insert(
+            format!("pda-rooms-{name}.png"),
+            room_index_png(&snapshot).map_err(|error| format!("{name}: {error}"))?,
+        );
+        manifest.insert(
+            name.to_owned(),
+            PdaMap {
+                width: snapshot.width,
+                height: snapshot.height,
+                view_projection: snapshot.view_projection,
+            },
+        );
+    }
+    let mut json = serde_json::to_vec_pretty(&manifest)?;
+    json.push(b'\n');
+    members.insert(PDA_MAP_MANIFEST.to_owned(), json);
+    Ok(members)
+}
+
+/// The room each pixel belongs to, as a grey level: an eight-bit image because
+/// no recovered location has more than fifteen rooms, with 255 for the pixels
+/// no room owns.
+fn room_index_png(snapshot: &stalker_render::Snapshot) -> Result<Vec<u8>> {
+    let indices: Vec<u8> = snapshot
+        .section_ids
+        .iter()
+        .map(|slot| u8::try_from(*slot).unwrap_or(u8::MAX))
+        .collect();
+    let mut output = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut output, snapshot.width, snapshot.height);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header()?.write_image_data(&indices)?;
+    }
+    Ok(output)
+}
+
+/// The recovered MIDlet icon, the one `MIDlet-1` names.
+pub const ICON_MEMBER: &str = "icon.png";
+/// The squared copy of it, written beside the manifest.
+pub const FAVICON_FILE: &str = "favicon.png";
+
+/// The MIDlet icon padded to a square.
+///
+/// It is 36x28 — the shape a 2007 handset menu wanted — and a browser draws a
+/// favicon in a square box, so shipping it as it stands stretches the game's
+/// own icon. Padding rather than resampling keeps every recovered pixel
+/// exactly where it is; transparent margin is the only thing added.
+fn square_icon(icon: &[u8]) -> Result<Vec<u8>> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(icon));
+    decoder.set_transformations(png::Transformations::EXPAND);
+    let mut reader = decoder.read_info()?;
+    let mut source = vec![0; reader.output_buffer_size().ok_or("icon is too large")?];
+    let frame = reader.next_frame(&mut source)?;
+    let (width, height) = (frame.width, frame.height);
+    let channels = match reader.output_color_type() {
+        (png::ColorType::Rgba, png::BitDepth::Eight) => 4,
+        (png::ColorType::Rgb, png::BitDepth::Eight) => 3,
+        (color, depth) => return Err(format!("icon is {color:?}/{depth:?}").into()),
+    };
+    let side = width.max(height);
+    let (left, top) = ((side - width) / 2, (side - height) / 2);
+    let mut square = vec![0u8; (side * side * 4) as usize];
+    for y in 0..height {
+        for x in 0..width {
+            let from = ((y * width + x) * channels) as usize;
+            let into = (((y + top) * side + x + left) * 4) as usize;
+            square[into..into + 3].copy_from_slice(&source[from..from + 3]);
+            square[into + 3] = if channels == 4 { source[from + 3] } else { 255 };
+        }
+    }
+    let mut output = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut output, side, side);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header()?.write_image_data(&square)?;
+    }
+    Ok(output)
 }
 
 #[cfg(test)]
@@ -827,6 +1180,8 @@ mod tests {
             "ported/audio/menu-sony-ericsson.ogg",
             "ported/audio/menu-easter-egg.ogg",
             "ported/audio/rifle-fire.ogg",
+            "ported/audio/zone-buzz.ogg",
+            "ported/audio/geiger-click.ogg",
         ] {
             assert!(
                 is_boot_member(name),

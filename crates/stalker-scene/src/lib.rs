@@ -588,6 +588,29 @@ pub struct Bounds {
     pub radius: f32,
 }
 
+/// Where a world position lands on an image rendered with `view_projection`,
+/// in that image's pixels.
+///
+/// `None` when the point is behind the camera, which for an overview framing
+/// means it is not on the picture at all. The matrix is column-major, as a
+/// renderer hands it back with the image it made.
+pub fn project_to_image(
+    view_projection: &[f32; 16],
+    width: u32,
+    height: u32,
+    world: [f32; 3],
+) -> Option<(f32, f32)> {
+    let matrix = glam::Mat4::from_cols_array(view_projection);
+    let clip = matrix * glam::Vec4::new(world[0], world[1], world[2], 1.0);
+    if clip.w <= 0.0 {
+        return None;
+    }
+    Some((
+        (clip.x / clip.w + 1.0) * 0.5 * width as f32,
+        (1.0 - clip.y / clip.w) * 0.5 * height as f32,
+    ))
+}
+
 /// Semantic, renderer-independent view of an `l0`-`l16` room graph.
 ///
 /// Coordinates follow the M3G runtime convention: stored fixed-point X/Y are

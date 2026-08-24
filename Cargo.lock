@@ -3143,6 +3143,7 @@ dependencies = [
  "stalker-engine",
  "stalker-formats",
  "stalker-present",
+ "stalker-render",
  "stalker-scene",
  "zip",
 ]

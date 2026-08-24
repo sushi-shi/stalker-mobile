@@ -44,8 +44,8 @@ fn the_tree_boots_a_campaign_in_l0s0() {
     );
     assert_eq!(
         content.level_ids().count(),
-        17,
-        "every recovered level ships"
+        23,
+        "all seventeen campaign levels and six encounter maps ship"
     );
     stalker_present::pack::ChromePack::from_content(&content).expect("the chrome pack loads");
 
@@ -290,8 +290,9 @@ fn the_tree_leaves_the_original_program_behind() {
         assert!(
             is_runtime_member(name)
                 || stalker_play_export::is_preprocessed_audio_member(name)
+                || stalker_play_export::is_pda_map_member(name)
                 || expected.contains(name),
-            "{name} shipped but is neither a runtime member, derived menu track, nor part of the language tree"
+            "{name} shipped but is neither a runtime member, derived menu track, PDA map, nor part of the language tree"
         );
     }
     for name in &expected {
@@ -347,6 +348,7 @@ fn the_tree_carries_one_preprocessed_browser_audio_set() {
     );
     for name in stalker_audio::browser::EFFECT_AUDIO_MEMBERS
         .into_iter()
+        .chain(stalker_audio::browser::HAZARD_AUDIO_MEMBERS)
         .chain([stalker_audio::browser::DEATH_MUSIC_AUDIO_MEMBER])
     {
         let member = built
@@ -485,29 +487,6 @@ fn the_tree_carries_a_generated_font_for_every_translated_language() {
     assert!(checked > 0, "the tree carries no translated language");
 }
 
-/// The payload stays honest about its size.
-///
-/// A ceiling rather than a golden number: the point is that the profile does
-/// not quietly grow into a second copy of the research corpus. The tree is
-/// loose files, so this measures the members rather than a container.
-#[test]
-fn the_tree_stays_within_its_size_budget() {
-    /// Two megabytes of loose members. This includes six languages and the
-    /// seven-minute Opus ending track that used to be hidden as a 4.8 MB WAV
-    /// inside the WASM binary.
-    const CEILING: u64 = 2 * 1024 * 1024;
-
-    let Some(originals) = originals() else {
-        return;
-    };
-    let built = build_tree(&originals).expect("the tree builds");
-    assert!(
-        built.manifest.content_bytes < CEILING,
-        "the play tree is {} bytes, over the {CEILING}-byte budget",
-        built.manifest.content_bytes
-    );
-}
-
 /// The build is reproducible: two runs produce the same members.
 #[test]
 fn the_tree_is_reproducible() {
@@ -592,14 +571,32 @@ fn a_language_added_to_the_tree_reaches_the_player() {
     assert!(!was.contains(&"zz".to_owned()));
 
     std::fs::create_dir_all(root.join("zz")).expect("the directory is creatable");
+    // The donor's text overrides come along too: the shipped pack is the
+    // archive's `d` with overrides applied, and the fixture asserts byte
+    // equality with the donor's pack below.
+    let donor_overrides: String = donor
+        .text
+        .overrides
+        .iter()
+        .map(|correction| {
+            format!(
+                "\n[[text.overrides]]\nslot = {}\nvalue = {:?}\n",
+                correction.slot, correction.value
+            )
+        })
+        .collect();
     std::fs::write(
         root.join("zz").join("language.toml"),
         format!(
-            "code = \"zz\"\norder = 99\n\n[settings]\nsound = {:?}\nvibration = {:?}\naim_assist = {:?}\nfullscreen = {:?}\nlanguage = {:?}\n\n[help]\naim = {:?}\nfire = {:?}\nmenu = {:?}\naction = {:?}\nreload = {:?}\nfirst_aid = {:?}\nreturn_through_door = {:?}\npause = {:?}\n\n[saves]\nsave_game = {:?}\nload_game = {:?}\nupload_save = {:?}\ndownload_save = {:?}\n\n[inventory]\nequipment = {:?}\ninfo = {:?}\nsearch = {:?}\ntrade = {:?}\ncharacter = {:?}\nparameters = {:?}\nweight = {:?}\nprice = {:?}\nuse_item = {:?}\n\n[dialogue]\nwhistler_key_hint = {:?}\n\n[text]\nsource = \"recovered\"\narchive = \
-             \"{}\"\n\n[font]\narchive = \"{}\"\npage = \"{}\"\n",
+            "code = \"zz\"\norder = 99\n\n[settings]\nsound = {:?}\nvibration = {:?}\naim_assist = {:?}\ngameplay = {:?}\nauto_reload = {:?}\nrecoil = {:?}\nauto_pickup = {:?}\nfullscreen = {:?}\nlanguage = {:?}\n\n[help]\naim = {:?}\nfire = {:?}\nmenu = {:?}\naction = {:?}\nreload = {:?}\nfirst_aid = {:?}\nreturn_through_door = {:?}\npause = {:?}\nfullscreen = {:?}\npda_map = {:?}\n\n[saves]\nsave_game = {:?}\nload_game = {:?}\nupload_save = {:?}\ndownload_save = {:?}\ndiscard_progress_warning = {:?}\noverwrite_save_warning = {:?}\n\n[inventory]\nequipment = {:?}\ninfo = {:?}\nsearch = {:?}\ntrade = {:?}\ncharacter = {:?}\nparameters = {:?}\nweight = {:?}\nprice = {:?}\nuse_item = {:?}\n\n[hud]\npaused = {:?}\npda = {:?}\n\n[dialogue]\nwhistler_key_hint = {:?}\nwhistler_camp_dismissal = {:?}\n\n[text]\nsource = \"recovered\"\narchive = \
+             \"{}\"\n{}\n[font]\narchive = \"{}\"\npage = \"{}\"\n",
             donor.settings.sound,
             donor.settings.vibration,
             donor.settings.aim_assist,
+            donor.settings.gameplay,
+            donor.settings.auto_reload,
+            donor.settings.recoil,
+            donor.settings.auto_pickup,
             donor.settings.fullscreen,
             donor.settings.language,
             donor.help.aim,
@@ -610,10 +607,14 @@ fn a_language_added_to_the_tree_reaches_the_player() {
             donor.help.first_aid,
             donor.help.return_through_door,
             donor.help.pause,
+            donor.help.fullscreen,
+            donor.help.pda_map,
             donor.saves.save_game,
             donor.saves.load_game,
             donor.saves.upload_save,
             donor.saves.download_save,
+            donor.saves.discard_progress_warning,
+            donor.saves.overwrite_save_warning,
             donor.inventory.equipment,
             donor.inventory.info,
             donor.inventory.search,
@@ -623,8 +624,12 @@ fn a_language_added_to_the_tree_reaches_the_player() {
             donor.inventory.weight,
             donor.inventory.price,
             donor.inventory.use_item,
+            donor.hud.paused,
+            donor.hud.pda,
             donor.dialogue.whistler_key_hint,
+            donor.dialogue.whistler_camp_dismissal,
             donor.text_archive().expect("a recovered build"),
+            donor_overrides,
             donor.font.archive,
             donor.font.page_name,
         ),

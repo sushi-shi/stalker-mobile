@@ -1,0 +1,2416 @@
+format = "stalker-level-source-v1"
+version = 1
+initial_section_1_based = 1
+initial_viewpoint_1_based = 1
+
+[[sections]]
+anchor_hundredths = [
+    10,
+    0,
+    1000,
+]
+heading_hundredths = 0
+tag = 0
+ambient_color_raw = 0
+ambient_intensity_hundredths = 0
+background_color_raw = 0
+indices = [
+    140,
+    107,
+    101,
+]
+
+[[sections.viewpoints]]
+position_hundredths = [
+    0,
+    160,
+    200,
+]
+destination_section_1_based = 0
+destination_viewpoint_1_based = 0
+yaw_limits_degrees = [
+    52,
+    41,
+]
+transition_kind = 0
+
+[[sections.viewpoints]]
+position_hundredths = [
+    300,
+    160,
+    1820,
+]
+destination_section_1_based = 2
+destination_viewpoint_1_based = 1
+yaw_limits_degrees = [
+    12,
+    79,
+]
+transition_kind = 0
+
+[[sections.transition_paths]]
+endpoint_codes = [
+    1,
+    2,
+]
+position_xz_hundredths = [
+    110,
+    1510,
+]
+duration_codes = [
+    13,
+    3,
+]
+
+[[sections.scenery]]
+position_hundredths = [
+    0,
+    0,
+    1440,
+]
+yaw_hundredths = 0
+object_index = 95
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    0,
+    0,
+    40,
+]
+yaw_hundredths = 0
+object_index = 94
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    0,
+    0,
+    740,
+]
+yaw_hundredths = 0
+object_index = 94
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    0,
+    229,
+    720,
+]
+yaw_hundredths = 0
+object_index = 18
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    0,
+    350,
+    720,
+]
+yaw_hundredths = 0
+object_index = 9
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    0,
+    350,
+    1420,
+]
+yaw_hundredths = 0
+object_index = 9
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    400,
+    0,
+    1839,
+]
+yaw_hundredths = 0
+object_index = 97
+scale_hundredths = 100
+
+[[sections.lights]]
+position_hundredths = [
+    0,
+    229,
+    720,
+]
+yaw_hundredths = 0
+object_index = 51
+
+[[sections.lights]]
+position_hundredths = [
+    400,
+    229,
+    1820,
+]
+yaw_hundredths = 0
+object_index = 51
+
+[[sections.oriented_props]]
+position_hundredths = [
+    -100,
+    0,
+    1450,
+]
+rotation_hundredths = [
+    0,
+    -500,
+    0,
+]
+object_index = 76
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    -100,
+    100,
+    1460,
+]
+rotation_hundredths = [
+    0,
+    1000,
+    0,
+]
+object_index = 76
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    170,
+    0,
+    770,
+]
+rotation_hundredths = [
+    0,
+    0,
+    0,
+]
+object_index = 88
+scale_hundredths = 100
+
+[[sections.interactives]]
+position_hundredths = [
+    -120,
+    0,
+    840,
+]
+raw_controls_hundredths = [
+    0,
+    0,
+]
+yaw_hundredths = -500
+object_index = 76
+trigger = 53
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    -130,
+    940,
+]
+alternate_positions_xz_hundredths = [
+    [
+    -210,
+    940,
+],
+    [
+    -30,
+    940,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = 0
+viewpoint_1_based = 1
+direction_flags = [
+    0,
+    0,
+    1,
+    1,
+    1,
+]
+archetype = 7
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    -90,
+    1570,
+]
+alternate_positions_xz_hundredths = [
+    [
+    -180,
+    1570,
+],
+    [
+    0,
+    1570,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = 0
+viewpoint_1_based = 1
+direction_flags = [
+    0,
+    0,
+    0,
+    1,
+    1,
+]
+archetype = 7
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    250,
+    1720,
+]
+alternate_positions_xz_hundredths = [
+    [
+    160,
+    1730,
+],
+    [
+    330,
+    1700,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = -1000
+viewpoint_1_based = 1
+direction_flags = [
+    1,
+    1,
+    0,
+    0,
+    0,
+]
+archetype = 7
+
+[[sections]]
+anchor_hundredths = [
+    1630,
+    0,
+    1839,
+]
+heading_hundredths = 0
+tag = 0
+ambient_color_raw = 0
+ambient_intensity_hundredths = 0
+background_color_raw = 0
+indices = [
+    101,
+    107,
+    107,
+]
+
+[[sections.viewpoints]]
+position_hundredths = [
+    830,
+    160,
+    1839,
+]
+destination_section_1_based = 1
+destination_viewpoint_1_based = 2
+yaw_limits_degrees = [
+    55,
+    52,
+]
+transition_kind = 0
+
+[[sections.viewpoints]]
+position_hundredths = [
+    1639,
+    160,
+    1480,
+]
+destination_section_1_based = 8
+destination_viewpoint_1_based = 1
+yaw_limits_degrees = [
+    62,
+    71,
+]
+transition_kind = 0
+
+[[sections.viewpoints]]
+position_hundredths = [
+    1639,
+    160,
+    2200,
+]
+destination_section_1_based = 3
+destination_viewpoint_1_based = 1
+yaw_limits_degrees = [
+    67,
+    57,
+]
+transition_kind = 0
+
+[[sections.transition_paths]]
+endpoint_codes = [
+    1,
+    2,
+]
+position_xz_hundredths = [
+    1475,
+    1750,
+]
+duration_codes = [
+    6,
+    3,
+]
+
+[[sections.transition_paths]]
+endpoint_codes = [
+    1,
+    3,
+]
+position_xz_hundredths = [
+    1605,
+    1880,
+]
+duration_codes = [
+    7,
+    3,
+]
+
+[[sections.transition_paths]]
+endpoint_codes = [
+    2,
+    3,
+]
+position_xz_hundredths = [
+    1620,
+    1930,
+]
+duration_codes = [
+    4,
+    2,
+]
+
+[[sections.scenery]]
+position_hundredths = [
+    1400,
+    0,
+    1839,
+]
+yaw_hundredths = -9000
+object_index = 96
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    700,
+    0,
+    1839,
+]
+yaw_hundredths = -9000
+object_index = 94
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    1639,
+    0,
+    1440,
+]
+yaw_hundredths = -9000
+object_index = 97
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    1639,
+    0,
+    2240,
+]
+yaw_hundredths = 9000
+object_index = 97
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    700,
+    0,
+    1839,
+]
+yaw_hundredths = -18000
+object_index = 97
+scale_hundredths = 100
+
+[[sections.lights]]
+position_hundredths = [
+    1639,
+    229,
+    2200,
+]
+yaw_hundredths = 0
+object_index = 51
+
+[[sections.lights]]
+position_hundredths = [
+    1639,
+    229,
+    1480,
+]
+yaw_hundredths = 0
+object_index = 51
+
+[[sections.oriented_props]]
+position_hundredths = [
+    1639,
+    229,
+    1440,
+]
+rotation_hundredths = [
+    9000,
+    0,
+    0,
+]
+object_index = 16
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    1639,
+    229,
+    2240,
+]
+rotation_hundredths = [
+    9000,
+    -18000,
+    0,
+]
+object_index = 16
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    1200,
+    0,
+    1980,
+]
+rotation_hundredths = [
+    0,
+    0,
+    0,
+]
+object_index = 78
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    1130,
+    40,
+    1989,
+]
+rotation_hundredths = [
+    1500,
+    0,
+    9000,
+]
+object_index = 78
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    1760,
+    0,
+    1680,
+]
+rotation_hundredths = [
+    0,
+    0,
+    0,
+]
+object_index = 78
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    1500,
+    0,
+    2000,
+]
+rotation_hundredths = [
+    0,
+    0,
+    0,
+]
+object_index = 88
+scale_hundredths = 100
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    1550,
+    1610,
+]
+alternate_positions_xz_hundredths = [
+    [
+    1570,
+    1689,
+],
+    [
+    1520,
+    1520,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = -10500
+viewpoint_1_based = 1
+direction_flags = [
+    1,
+    1,
+    0,
+    0,
+    0,
+]
+archetype = 7
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    1280,
+    2000,
+]
+alternate_positions_xz_hundredths = [
+    [
+    1250,
+    2080,
+],
+    [
+    1300,
+    1910,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = -7500
+viewpoint_1_based = 1
+direction_flags = [
+    0,
+    0,
+    1,
+    1,
+    1,
+]
+archetype = 7
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    1620,
+    2070,
+]
+alternate_positions_xz_hundredths = [
+    [
+    1590,
+    2150,
+],
+    [
+    1639,
+    1980,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = -7500
+viewpoint_1_based = 1
+direction_flags = [
+    0,
+    0,
+    0,
+    1,
+    1,
+]
+archetype = 7
+
+[[sections]]
+anchor_hundredths = [
+    1630,
+    0,
+    3400,
+]
+heading_hundredths = 0
+tag = 0
+ambient_color_raw = 16732160
+ambient_intensity_hundredths = 200
+background_color_raw = 0
+indices = [
+    107,
+    147,
+]
+
+[[sections.viewpoints]]
+position_hundredths = [
+    1639,
+    160,
+    2800,
+]
+destination_section_1_based = 2
+destination_viewpoint_1_based = 3
+yaw_limits_degrees = [
+    58,
+    54,
+]
+transition_kind = 0
+
+[[sections.viewpoints]]
+position_hundredths = [
+    1639,
+    160,
+    4000,
+]
+destination_section_1_based = 4
+destination_viewpoint_1_based = 1
+yaw_limits_degrees = [
+    77,
+    62,
+]
+transition_kind = 0
+
+[[sections.transition_paths]]
+endpoint_codes = [
+    1,
+    2,
+]
+position_xz_hundredths = [
+    1630,
+    3400,
+]
+duration_codes = [
+    6,
+    6,
+]
+
+[[sections.scenery]]
+position_hundredths = [
+    1639,
+    0,
+    2700,
+]
+yaw_hundredths = 0
+object_index = 94
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    1639,
+    0,
+    3400,
+]
+yaw_hundredths = 0
+object_index = 94
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    1639,
+    0,
+    2700,
+]
+yaw_hundredths = -9000
+object_index = 97
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    1639,
+    0,
+    4100,
+]
+yaw_hundredths = 9000
+object_index = 97
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    1639,
+    190,
+    3379,
+]
+yaw_hundredths = 0
+object_index = 28
+scale_hundredths = 100
+
+[[sections.lights]]
+position_hundredths = [
+    1639,
+    190,
+    3379,
+]
+yaw_hundredths = 0
+object_index = 56
+
+[[sections.oriented_props]]
+position_hundredths = [
+    1500,
+    0,
+    3700,
+]
+rotation_hundredths = [
+    0,
+    0,
+    0,
+]
+object_index = 77
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    1770,
+    0,
+    3279,
+]
+rotation_hundredths = [
+    0,
+    0,
+    0,
+]
+object_index = 78
+scale_hundredths = 100
+
+[[sections.interactives]]
+position_hundredths = [
+    1780,
+    0,
+    3600,
+]
+raw_controls_hundredths = [
+    0,
+    0,
+]
+yaw_hundredths = -8500
+object_index = 85
+trigger = 102
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    1789,
+    3370,
+]
+alternate_positions_xz_hundredths = [
+    [
+    1700,
+    3370,
+],
+    [
+    1870,
+    3360,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = -500
+viewpoint_1_based = 1
+direction_flags = [
+    1,
+    1,
+    1,
+    0,
+    0,
+]
+archetype = 4
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    1490,
+    3800,
+]
+alternate_positions_xz_hundredths = [
+    [
+    1400,
+    3790,
+],
+    [
+    1570,
+    3800,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = 500
+viewpoint_1_based = 1
+direction_flags = [
+    0,
+    0,
+    1,
+    1,
+    1,
+]
+archetype = 4
+
+[[sections]]
+anchor_hundredths = [
+    1600,
+    0,
+    5200,
+]
+heading_hundredths = 0
+tag = 0
+ambient_color_raw = 0
+ambient_intensity_hundredths = 0
+background_color_raw = 0
+
+[[sections.viewpoints]]
+position_hundredths = [
+    1639,
+    160,
+    4600,
+]
+destination_section_1_based = 3
+destination_viewpoint_1_based = 2
+yaw_limits_degrees = [
+    64,
+    65,
+]
+transition_kind = 0
+
+[[sections.viewpoints]]
+position_hundredths = [
+    1300,
+    160,
+    5580,
+]
+destination_section_1_based = 5
+destination_viewpoint_1_based = 1
+yaw_limits_degrees = [
+    67,
+    29,
+]
+transition_kind = 0
+
+[[sections.transition_paths]]
+endpoint_codes = [
+    1,
+    2,
+]
+position_xz_hundredths = [
+    1530,
+    5440,
+]
+duration_codes = [
+    8,
+    2,
+]
+
+[[sections.scenery]]
+position_hundredths = [
+    1240,
+    0,
+    5600,
+]
+yaw_hundredths = -9000
+object_index = 95
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    1639,
+    0,
+    4500,
+]
+yaw_hundredths = 0
+object_index = 94
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    1639,
+    0,
+    4500,
+]
+yaw_hundredths = -9000
+object_index = 97
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    1700,
+    0,
+    5500,
+]
+yaw_hundredths = 0
+object_index = 98
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    1800,
+    0,
+    5100,
+]
+yaw_hundredths = -10000
+object_index = 98
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    1650,
+    350,
+    5180,
+]
+yaw_hundredths = 0
+object_index = 9
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    1240,
+    0,
+    5600,
+]
+yaw_hundredths = -18000
+object_index = 97
+scale_hundredths = 100
+
+[[sections.lights]]
+position_hundredths = [
+    1700,
+    100,
+    5300,
+]
+yaw_hundredths = 0
+object_index = 59
+
+[[sections.interactives]]
+position_hundredths = [
+    1500,
+    0,
+    4930,
+]
+raw_controls_hundredths = [
+    0,
+    0,
+]
+yaw_hundredths = 9500
+object_index = 85
+trigger = 107
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    1380,
+    5390,
+]
+alternate_positions_xz_hundredths = [
+    [
+    1290,
+    5360,
+],
+    [
+    1460,
+    5410,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = 1500
+viewpoint_1_based = 1
+direction_flags = [
+    0,
+    0,
+    0,
+    1,
+    1,
+]
+archetype = 7
+
+[sections.link]
+target_section_1_based = 2
+raw_kind = 50
+
+[[sections]]
+anchor_hundredths = [
+    320,
+    0,
+    5580,
+]
+heading_hundredths = 0
+tag = 0
+ambient_color_raw = 0
+ambient_intensity_hundredths = 0
+background_color_raw = 0
+indices = [
+    107,
+    107,
+]
+
+[[sections.viewpoints]]
+position_hundredths = [
+    940,
+    160,
+    5600,
+]
+destination_section_1_based = 4
+destination_viewpoint_1_based = 2
+yaw_limits_degrees = [
+    58,
+    59,
+]
+transition_kind = 0
+
+[[sections.viewpoints]]
+position_hundredths = [
+    100,
+    160,
+    5260,
+]
+destination_section_1_based = 9
+destination_viewpoint_1_based = 1
+yaw_limits_degrees = [
+    92,
+    39,
+]
+transition_kind = 1
+transition_index = 127
+
+[[sections.viewpoints]]
+position_hundredths = [
+    100,
+    160,
+    5950,
+]
+destination_section_1_based = 6
+destination_viewpoint_1_based = 1
+yaw_limits_degrees = [
+    29,
+    88,
+]
+transition_kind = 0
+
+[[sections.transition_paths]]
+endpoint_codes = [
+    1,
+    2,
+]
+position_xz_hundredths = [
+    260,
+    5510,
+]
+duration_codes = [
+    6,
+    2,
+]
+
+[[sections.transition_paths]]
+endpoint_codes = [
+    1,
+    3,
+]
+position_xz_hundredths = [
+    160,
+    5605,
+]
+duration_codes = [
+    7,
+    3,
+]
+
+[[sections.transition_paths]]
+endpoint_codes = [
+    2,
+    3,
+]
+position_xz_hundredths = [
+    80,
+    5600,
+]
+duration_codes = [
+    3,
+    3,
+]
+
+[[sections.scenery]]
+position_hundredths = [
+    340,
+    0,
+    5600,
+]
+yaw_hundredths = 9000
+object_index = 96
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    1040,
+    0,
+    5600,
+]
+yaw_hundredths = 9000
+object_index = 94
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    100,
+    0,
+    5200,
+]
+yaw_hundredths = -9000
+object_index = 97
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    100,
+    0,
+    6000,
+]
+yaw_hundredths = 9000
+object_index = 97
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    300,
+    0,
+    5800,
+]
+yaw_hundredths = 0
+object_index = 98
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    1040,
+    0,
+    5600,
+]
+yaw_hundredths = 0
+object_index = 97
+scale_hundredths = 100
+
+[[sections.lights]]
+position_hundredths = [
+    200,
+    100,
+    5700,
+]
+yaw_hundredths = 0
+object_index = 59
+
+[[sections.oriented_props]]
+position_hundredths = [
+    -70,
+    0,
+    5980,
+]
+rotation_hundredths = [
+    0,
+    8000,
+    0,
+]
+object_index = 88
+scale_hundredths = 100
+
+[[sections.interactives]]
+position_hundredths = [
+    640,
+    0,
+    5730,
+]
+raw_controls_hundredths = [
+    0,
+    0,
+]
+yaw_hundredths = -500
+object_index = 76
+trigger = 103
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    210,
+    5380,
+]
+alternate_positions_xz_hundredths = [
+    [
+    220,
+    5290,
+],
+    [
+    190,
+    5460,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = 10000
+viewpoint_1_based = 1
+direction_flags = [
+    0,
+    0,
+    0,
+    1,
+    1,
+]
+archetype = 7
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    540,
+    5740,
+]
+alternate_positions_xz_hundredths = [
+    [
+    520,
+    5650,
+],
+    [
+    550,
+    5820,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = 8000
+viewpoint_1_based = 1
+direction_flags = [
+    1,
+    1,
+    1,
+    0,
+    0,
+]
+archetype = 7
+
+[sections.link]
+target_section_1_based = 2
+raw_kind = 50
+
+[[sections]]
+anchor_hundredths = [
+    130,
+    0,
+    7100,
+]
+heading_hundredths = 0
+tag = 0
+ambient_color_raw = 0
+ambient_intensity_hundredths = 0
+background_color_raw = 0
+indices = [
+    108,
+    107,
+    102,
+]
+
+[[sections.viewpoints]]
+position_hundredths = [
+    100,
+    160,
+    6500,
+]
+destination_section_1_based = 5
+destination_viewpoint_1_based = 3
+yaw_limits_degrees = [
+    68,
+    59,
+]
+transition_kind = 0
+
+[[sections.viewpoints]]
+position_hundredths = [
+    440,
+    160,
+    7500,
+]
+destination_section_1_based = 7
+destination_viewpoint_1_based = 1
+yaw_limits_degrees = [
+    26,
+    97,
+]
+transition_kind = 0
+
+[[sections.transition_paths]]
+endpoint_codes = [
+    1,
+    2,
+]
+position_xz_hundredths = [
+    250,
+    7240,
+]
+duration_codes = [
+    7,
+    3,
+]
+
+[[sections.scenery]]
+position_hundredths = [
+    100,
+    0,
+    7100,
+]
+yaw_hundredths = 0
+object_index = 95
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    100,
+    0,
+    6400,
+]
+yaw_hundredths = 0
+object_index = 94
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    100,
+    0,
+    6400,
+]
+yaw_hundredths = -9000
+object_index = 97
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    -100,
+    0,
+    6800,
+]
+yaw_hundredths = 0
+object_index = 98
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    100,
+    350,
+    7080,
+]
+yaw_hundredths = 0
+object_index = 9
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    500,
+    0,
+    7500,
+]
+yaw_hundredths = 0
+object_index = 97
+scale_hundredths = 100
+
+[[sections.lights]]
+position_hundredths = [
+    50,
+    100,
+    6890,
+]
+yaw_hundredths = 0
+object_index = 59
+
+[[sections.oriented_props]]
+position_hundredths = [
+    -20,
+    0,
+    7009,
+]
+rotation_hundredths = [
+    0,
+    -7000,
+    0,
+]
+object_index = 78
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    -40,
+    0,
+    6930,
+]
+rotation_hundredths = [
+    0,
+    0,
+    0,
+]
+object_index = 78
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    -30,
+    110,
+    6970,
+]
+rotation_hundredths = [
+    0,
+    5000,
+    0,
+]
+object_index = 78
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    180,
+    0,
+    7509,
+]
+rotation_hundredths = [
+    0,
+    -7000,
+    0,
+]
+object_index = 78
+scale_hundredths = 100
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    -30,
+    7109,
+]
+alternate_positions_xz_hundredths = [
+    [
+    -110,
+    7100,
+],
+    [
+    50,
+    7109,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = 500
+viewpoint_1_based = 1
+direction_flags = [
+    0,
+    0,
+    0,
+    1,
+    1,
+]
+archetype = 4
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    380,
+    7350,
+]
+alternate_positions_xz_hundredths = [
+    [
+    290,
+    7370,
+],
+    [
+    459,
+    7320,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = -1500
+viewpoint_1_based = 1
+direction_flags = [
+    1,
+    1,
+    0,
+    0,
+    0,
+]
+archetype = 5
+
+[sections.link]
+target_section_1_based = 3
+raw_kind = 50
+
+[[sections]]
+anchor_hundredths = [
+    1700,
+    0,
+    7500,
+]
+heading_hundredths = 0
+tag = 0
+ambient_color_raw = 0
+ambient_intensity_hundredths = 0
+background_color_raw = 0
+indices = [
+    107,
+    107,
+    101,
+]
+
+[[sections.viewpoints]]
+position_hundredths = [
+    1100,
+    160,
+    7500,
+]
+destination_section_1_based = 6
+destination_viewpoint_1_based = 2
+yaw_limits_degrees = [
+    50,
+    54,
+]
+transition_kind = 0
+
+[[sections.viewpoints]]
+position_hundredths = [
+    2300,
+    160,
+    7500,
+]
+destination_section_1_based = 10
+destination_viewpoint_1_based = 1
+yaw_limits_degrees = [
+    80,
+    80,
+]
+transition_kind = 0
+
+[[sections.transition_paths]]
+endpoint_codes = [
+    1,
+    2,
+]
+position_xz_hundredths = [
+    1700,
+    7509,
+]
+duration_codes = [
+    6,
+    6,
+]
+
+[[sections.scenery]]
+position_hundredths = [
+    1000,
+    0,
+    7500,
+]
+yaw_hundredths = -9000
+object_index = 94
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    1700,
+    0,
+    7500,
+]
+yaw_hundredths = -9000
+object_index = 94
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    1000,
+    0,
+    7500,
+]
+yaw_hundredths = -18000
+object_index = 97
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    2400,
+    0,
+    7500,
+]
+yaw_hundredths = 0
+object_index = 97
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    1400,
+    0,
+    7300,
+]
+yaw_hundredths = 0
+object_index = 98
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    1680,
+    190,
+    7500,
+]
+yaw_hundredths = 0
+object_index = 28
+scale_hundredths = 100
+
+[[sections.lights]]
+position_hundredths = [
+    1680,
+    190,
+    7500,
+]
+yaw_hundredths = 0
+object_index = 56
+
+[[sections.lights]]
+position_hundredths = [
+    1450,
+    100,
+    7390,
+]
+yaw_hundredths = 0
+object_index = 59
+
+[[sections.oriented_props]]
+position_hundredths = [
+    1620,
+    0,
+    7359,
+]
+rotation_hundredths = [
+    0,
+    0,
+    0,
+]
+object_index = 77
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    1540,
+    40,
+    7440,
+]
+rotation_hundredths = [
+    3000,
+    0,
+    9000,
+]
+object_index = 77
+scale_hundredths = 100
+
+[[sections.interactives]]
+position_hundredths = [
+    1889,
+    0,
+    7630,
+]
+raw_controls_hundredths = [
+    0,
+    0,
+]
+yaw_hundredths = 500
+object_index = 76
+trigger = 122
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    1980,
+    7630,
+]
+alternate_positions_xz_hundredths = [
+    [
+    1960,
+    7709,
+],
+    [
+    1989,
+    7540,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = -8000
+viewpoint_1_based = 1
+direction_flags = [
+    0,
+    0,
+    1,
+    1,
+    1,
+]
+archetype = 7
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    1739,
+    7359,
+]
+alternate_positions_xz_hundredths = [
+    [
+    1750,
+    7440,
+],
+    [
+    1720,
+    7270,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = -10000
+viewpoint_1_based = 1
+direction_flags = [
+    0,
+    1,
+    1,
+    0,
+    0,
+]
+archetype = 7
+
+[sections.link]
+target_section_1_based = 3
+raw_kind = 50
+
+[[sections]]
+anchor_hundredths = [
+    1760,
+    0,
+    690,
+]
+heading_hundredths = 0
+tag = 1
+ambient_color_raw = 0
+ambient_intensity_hundredths = 0
+background_color_raw = 0
+indices = [
+    102,
+    107,
+    107,
+    147,
+    140,
+]
+
+[[sections.viewpoints]]
+position_hundredths = [
+    1700,
+    160,
+    1000,
+]
+destination_section_1_based = 2
+destination_viewpoint_1_based = 2
+yaw_limits_degrees = [
+    102,
+    90,
+]
+transition_kind = 0
+
+[[sections.scenery]]
+position_hundredths = [
+    1700,
+    0,
+    700,
+]
+yaw_hundredths = 0
+object_index = 1
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    2100,
+    330,
+    700,
+]
+yaw_hundredths = 0
+object_index = 17
+scale_hundredths = 100
+
+[[sections.lights]]
+position_hundredths = [
+    2100,
+    270,
+    700,
+]
+yaw_hundredths = 0
+object_index = 60
+
+[[sections.oriented_props]]
+position_hundredths = [
+    1500,
+    0,
+    600,
+]
+rotation_hundredths = [
+    0,
+    18000,
+    0,
+]
+object_index = 85
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    1370,
+    0,
+    560,
+]
+rotation_hundredths = [
+    0,
+    9500,
+    0,
+]
+object_index = 85
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    1410,
+    60,
+    610,
+]
+rotation_hundredths = [
+    0,
+    18000,
+    0,
+]
+object_index = 85
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    1590,
+    60,
+    610,
+]
+rotation_hundredths = [
+    0,
+    -17000,
+    0,
+]
+object_index = 85
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    1570,
+    120,
+    610,
+]
+rotation_hundredths = [
+    0,
+    -17500,
+    0,
+]
+object_index = 85
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    2440,
+    0,
+    950,
+]
+rotation_hundredths = [
+    0,
+    -10500,
+    0,
+]
+object_index = 85
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    2120,
+    0,
+    520,
+]
+rotation_hundredths = [
+    0,
+    0,
+    0,
+]
+object_index = 76
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    2230,
+    0,
+    530,
+]
+rotation_hundredths = [
+    0,
+    1000,
+    0,
+]
+object_index = 76
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    2010,
+    0,
+    470,
+]
+rotation_hundredths = [
+    0,
+    500,
+    0,
+]
+object_index = 76
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    2039,
+    100,
+    480,
+]
+rotation_hundredths = [
+    0,
+    -3000,
+    0,
+]
+object_index = 76
+scale_hundredths = 100
+
+[[sections.interactives]]
+position_hundredths = [
+    1670,
+    0,
+    600,
+]
+raw_controls_hundredths = [
+    0,
+    0,
+]
+yaw_hundredths = 17500
+object_index = 85
+trigger = 111
+
+[[sections.interactives]]
+position_hundredths = [
+    2450,
+    0,
+    780,
+]
+raw_controls_hundredths = [
+    0,
+    0,
+]
+yaw_hundredths = -8500
+object_index = 85
+trigger = 111
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    1630,
+    500,
+]
+alternate_positions_xz_hundredths = [
+    [
+    1710,
+    500,
+],
+    [
+    1540,
+    500,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = -18000
+viewpoint_1_based = 1
+direction_flags = [
+    0,
+    1,
+    0,
+    0,
+    0,
+]
+archetype = 4
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    1270,
+    520,
+]
+alternate_positions_xz_hundredths = [
+    [
+    1330,
+    459,
+],
+    [
+    1200,
+    570,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = 14000
+viewpoint_1_based = 1
+direction_flags = [
+    0,
+    0,
+    0,
+    1,
+    1,
+]
+archetype = 7
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    2039,
+    380,
+]
+alternate_positions_xz_hundredths = [
+    [
+    2120,
+    409,
+],
+    [
+    1950,
+    340,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = -16000
+viewpoint_1_based = 1
+direction_flags = [
+    0,
+    0,
+    0,
+    1,
+    1,
+]
+archetype = 7
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    2340,
+    480,
+]
+alternate_positions_xz_hundredths = [
+    [
+    2390,
+    540,
+],
+    [
+    2280,
+    409,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = -13000
+viewpoint_1_based = 1
+direction_flags = [
+    1,
+    1,
+    1,
+    1,
+    0,
+]
+archetype = 7
+
+[[sections]]
+anchor_hundredths = [
+    90,
+    0,
+    4100,
+]
+heading_hundredths = 0
+tag = 0
+ambient_color_raw = 0
+ambient_intensity_hundredths = 0
+background_color_raw = 0
+
+[[sections.viewpoints]]
+position_hundredths = [
+    100,
+    160,
+    4800,
+]
+destination_section_1_based = 5
+destination_viewpoint_1_based = 2
+yaw_limits_degrees = [
+    88,
+    87,
+]
+transition_kind = 0
+
+[[sections.scenery]]
+position_hundredths = [
+    100,
+    0,
+    4100,
+]
+yaw_hundredths = -9000
+object_index = 1
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    -100,
+    380,
+    3700,
+]
+yaw_hundredths = -2500
+object_index = 9
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    300,
+    380,
+    3700,
+]
+yaw_hundredths = 0
+object_index = 9
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    300,
+    380,
+    4500,
+]
+yaw_hundredths = 2500
+object_index = 9
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    -100,
+    380,
+    4500,
+]
+yaw_hundredths = -4500
+object_index = 9
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    -100,
+    250,
+    3700,
+]
+yaw_hundredths = 0
+object_index = 18
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    500,
+    0,
+    4500,
+]
+yaw_hundredths = 2500
+object_index = 98
+scale_hundredths = 200
+
+[[sections.lights]]
+position_hundredths = [
+    -100,
+    210,
+    3700,
+]
+yaw_hundredths = 0
+object_index = 53
+
+[[sections.lights]]
+position_hundredths = [
+    300,
+    100,
+    4500,
+]
+yaw_hundredths = 0
+object_index = 59
+
+[[sections.oriented_props]]
+position_hundredths = [
+    -240,
+    130,
+    4300,
+]
+rotation_hundredths = [
+    0,
+    0,
+    0,
+]
+object_index = 87
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    -240,
+    130,
+    4100,
+]
+rotation_hundredths = [
+    0,
+    0,
+    0,
+]
+object_index = 87
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    -240,
+    130,
+    3900,
+]
+rotation_hundredths = [
+    0,
+    0,
+    0,
+]
+object_index = 87
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    409,
+    0,
+    3429,
+]
+rotation_hundredths = [
+    0,
+    0,
+    0,
+]
+object_index = 78
+scale_hundredths = 100
+
+[[sections.interactives]]
+position_hundredths = [
+    440,
+    0,
+    3520,
+]
+raw_controls_hundredths = [
+    0,
+    0,
+]
+yaw_hundredths = -8000
+object_index = 78
+trigger = 126
+
+[[sections.interactives]]
+position_hundredths = [
+    440,
+    0,
+    4090,
+]
+raw_controls_hundredths = [
+    0,
+    0,
+]
+yaw_hundredths = 7500
+object_index = 78
+trigger = 123
+
+[sections.link]
+target_section_1_based = 2
+raw_kind = 50
+
+[[sections]]
+anchor_hundredths = [
+    3400,
+    0,
+    7500,
+]
+heading_hundredths = 0
+tag = 0
+ambient_color_raw = 0
+ambient_intensity_hundredths = 0
+background_color_raw = 0
+
+[[sections.viewpoints]]
+position_hundredths = [
+    3060,
+    160,
+    7500,
+]
+destination_section_1_based = 7
+destination_viewpoint_1_based = 2
+yaw_limits_degrees = [
+    80,
+    80,
+]
+transition_kind = 0
+
+[[sections.scenery]]
+position_hundredths = [
+    3000,
+    0,
+    7500,
+]
+yaw_hundredths = -9000
+object_index = 94
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    3700,
+    0,
+    7500,
+]
+yaw_hundredths = 0
+object_index = 97
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    3000,
+    0,
+    7500,
+]
+yaw_hundredths = -18000
+object_index = 97
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    3400,
+    350,
+    7500,
+]
+yaw_hundredths = 8000
+object_index = 9
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    3400,
+    229,
+    7500,
+]
+yaw_hundredths = 0
+object_index = 18
+scale_hundredths = 100
+
+[[sections.lights]]
+position_hundredths = [
+    3400,
+    229,
+    7500,
+]
+yaw_hundredths = 0
+object_index = 51
+
+[[sections.oriented_props]]
+position_hundredths = [
+    3440,
+    60,
+    7640,
+]
+rotation_hundredths = [
+    -9000,
+    -9000,
+    0,
+]
+object_index = 87
+scale_hundredths = 100
+
+[[sections.interactives]]
+position_hundredths = [
+    3379,
+    0,
+    7370,
+]
+raw_controls_hundredths = [
+    0,
+    0,
+]
+yaw_hundredths = -17500
+object_index = 85
+trigger = 54
+
+[[sections.interactives]]
+position_hundredths = [
+    3290,
+    0,
+    7590,
+]
+raw_controls_hundredths = [
+    0,
+    0,
+]
+yaw_hundredths = -1000
+object_index = 62
+trigger = 18
+

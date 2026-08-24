@@ -107,6 +107,15 @@ test("the combined model and texture selector keeps same-model textures resident
     });
   });
   const token = await page.evaluate(() => (window as any).__stalkerTexturePageToken);
+  // The museum intentionally warms five exhibits in each direction during
+  // idle time. Finish that unrelated work before observing the stricter
+  // residency contract below; otherwise its late fetches are wrongly
+  // attributed to the texture selector.
+  await page.evaluate(async () => {
+    const warm = (window as unknown as Record<string, Promise<unknown>>)
+      .__stalkerMuseumAdjacentWarm;
+    await warm;
+  });
   const lateAssetRequests: string[] = [];
   page.on("request", (request) => {
     if (/\/(generated|wasm)\//.test(request.url())) lateAssetRequests.push(request.url());
@@ -149,7 +158,7 @@ test("N70 fire and glow exhibits preserve recovered presentation boundaries", as
     expect(scene.primitives).toHaveLength(2);
     expect(scene.primitives.every((primitive: { sprite?: { camera_aligned: boolean } }) =>
       primitive.sprite?.camera_aligned === false)).toBe(true);
-    const { host } = await openViewer(page, sha, "set-0", backend);
+    const { host } = await openViewer(page, sha, "set-0", backend, "effect");
     await expect(host).toHaveAttribute("data-format", "scene");
     await expect(page.locator("details.sprite-source-sheet")).toHaveCount(0);
     expect(await page.evaluate(() => (window as any).__stalkerMuseumViewer.renderer_backend())).toBe(backend);

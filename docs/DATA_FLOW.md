@@ -7,6 +7,10 @@ crate dependencies.
 ```mermaid
 flowchart LR
     Originals[Surviving JAR builds] --> Formats[stalker-formats]
+    LevelSources[Repo-owned level TOML] --> LevelCompiler[stalker-content level compiler]
+    LevelCompiler --> PlayExport[stalker-play-export]
+    Originals --> PlayExport
+    PlayExport --> Content
     Originals --> Corpus[corpus tools]
     Corpus --> Database[resources.sqlite3]
 
@@ -43,8 +47,8 @@ flowchart LR
 
 - `stalker-formats` owns bounded decoding and encoding of original formats. It
   retains raw wire discriminants; consumers use named semantic constants.
-- `stalker-content` owns imported archive identity, languages, dialogue, and
-  immutable content lookup.
+- `stalker-content` owns imported archive identity, repository level sources,
+  their exact compiler, languages, dialogue, and immutable content lookup.
 - `stalker-engine` owns campaign and gameplay truth. ECS entities exposed in a
   snapshot are derived views of the faithful gameplay state, not a second
   gameplay owner.

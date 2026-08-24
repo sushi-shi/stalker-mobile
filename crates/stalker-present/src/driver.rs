@@ -140,6 +140,7 @@ pub struct PrimitiveRoles {
     pub characters: Vec<bool>,
     pub players: Vec<bool>,
     pub player_weapon_slots: Vec<Option<i8>>,
+    pub player_armor_selectors: Vec<Vec<i16>>,
     pub target_markers: Vec<bool>,
 }
 
@@ -150,6 +151,7 @@ impl<T> From<&AssembledLevelScene<T>> for PrimitiveRoles {
             characters: assembled.character_primitives.clone(),
             players: assembled.player_primitives.clone(),
             player_weapon_slots: assembled.player_weapon_slots.clone(),
+            player_armor_selectors: assembled.player_armor_selectors.clone(),
             target_markers: assembled.target_marker_primitives.clone(),
         }
     }
@@ -161,6 +163,7 @@ pub struct GamePresenter {
     character_primitives: Vec<bool>,
     player_primitives: Vec<bool>,
     player_weapon_slots: Vec<Option<i8>>,
+    player_armor_selectors: Vec<Vec<i16>>,
     target_marker_primitives: Vec<bool>,
     base_phase_offsets_ms: Vec<f32>,
     primitive_slots: Vec<Option<usize>>,
@@ -194,6 +197,7 @@ impl GamePresenter {
             character_primitives: roles.characters,
             player_primitives: roles.players,
             player_weapon_slots: roles.player_weapon_slots,
+            player_armor_selectors: roles.player_armor_selectors,
             target_marker_primitives: roles.target_markers,
             base_phase_offsets_ms,
             primitive_slots: partitions.primitive_slots(primitive_count),
@@ -372,7 +376,19 @@ impl GamePresenter {
                         .get(index)
                         .copied()
                         .flatten()
-                        .is_some_and(|weapon_slot| weapon_slot != player.weapon_slot)
+                        .is_some_and(|weapon_slot| weapon_slot != i8::from(player.weapon_slot))
+                    {
+                        pose.hidden = true;
+                    }
+                    // An armor-tagged body variant shows only for the suits
+                    // it wears; untagged player primitives (weapons, the
+                    // attachment, single-variant bodies) show for them all.
+                    if self
+                        .player_armor_selectors
+                        .get(index)
+                        .is_some_and(|selectors| {
+                            !selectors.is_empty() && !selectors.contains(&player.armor_item.0)
+                        })
                     {
                         pose.hidden = true;
                     }
@@ -420,6 +436,27 @@ mod tests {
     use stalker_engine::PlayMode;
     use stalker_scene::compose::LevelSectionPartition;
     use stalker_scene::Bounds;
+
+    /// One section spanning `count` primitives: the armor-variant bodies all
+    /// live in the active room.
+    fn partitions_single_slot(count: usize) -> LevelPartitions {
+        let bounds = Bounds {
+            minimum: [0.0; 3],
+            maximum: [1.0; 3],
+            center: [0.5; 3],
+            radius: 1.0,
+        };
+        LevelPartitions::single_build(
+            "set-0",
+            vec![LevelSectionPartition {
+                index: 0,
+                primitive_range: 0..count,
+                light_range: 0..0,
+                bounds,
+                background_color: 0,
+            }],
+        )
+    }
 
     fn partitions() -> LevelPartitions {
         let bounds = Bounds {
@@ -482,6 +519,7 @@ mod tests {
                 characters: vec![true, false, false, false],
                 players: vec![false; 4],
                 player_weapon_slots: vec![None; 4],
+                player_armor_selectors: Vec::new(),
                 target_markers: vec![false; 4],
             },
             vec![250.0, 300.0, 500.0, 0.0],
@@ -534,6 +572,7 @@ mod tests {
                 characters: vec![false; 4],
                 players: vec![true; 4],
                 player_weapon_slots: vec![None, Some(2), None, Some(2)],
+                player_armor_selectors: Vec::new(),
                 target_markers: vec![false; 4],
             },
             vec![0.0; 4],
@@ -545,7 +584,8 @@ mod tests {
             position: [2.5, 0.0, 6.5],
             yaw_degrees: 145.0,
             pose_time_ms: 2_400.0,
-            weapon_slot: 0,
+            weapon_slot: stalker_engine::items::weapon_slot::PISTOL,
+            armor_item: stalker_engine::items::ItemId(-1),
         });
         let poses = presenter.frame_poses(&walking);
         assert_eq!(poses.len(), 4);
@@ -559,7 +599,8 @@ mod tests {
             "the next room stays hidden"
         );
 
-        walking.player.as_mut().unwrap().weapon_slot = 2;
+        walking.player.as_mut().unwrap().weapon_slot =
+            stalker_engine::items::weapon_slot::GROZA_OC_14;
         let armed = presenter.frame_poses(&walking);
         assert!(!armed[0].hidden, "the player body remains visible");
         assert!(!armed[1].hidden, "Groza selects the resident Groza mesh");
@@ -575,6 +616,55 @@ mod tests {
             .all(|pose| pose.hidden));
     }
 
+    /// The equipped suit selects the body variant: chain armour walks as the
+    /// bandit body, mercenary overalls as the killer body, and everything
+    /// else — including the unarmored start — as the stalker suit. There is
+    /// no untagged default body: the stalker variant simply carries every
+    /// remaining armor id.
+    #[test]
+    fn the_equipped_armor_selects_the_walk_body() {
+        let presenter = GamePresenter::new(
+            PrimitiveRoles {
+                enemies: vec![None; 3],
+                characters: vec![false; 3],
+                players: vec![true; 3],
+                player_weapon_slots: vec![None; 3],
+                player_armor_selectors: vec![vec![-1, 110, 113, 114, 115], vec![111], vec![112]],
+                target_markers: vec![false; 3],
+            },
+            vec![0.0; 3],
+            &partitions_single_slot(3),
+            3,
+        );
+        let mut walking = frame(0, Vec::new());
+        walking.player = Some(crate::PlayerFrame {
+            position: [2.5, 0.0, 6.5],
+            yaw_degrees: 145.0,
+            pose_time_ms: 2_400.0,
+            weapon_slot: stalker_engine::items::weapon_slot::PISTOL,
+            armor_item: stalker_engine::items::ItemId(-1),
+        });
+        let unarmored = presenter.frame_poses(&walking);
+        assert!(!unarmored[0].hidden, "the stalker suit is the bare walk");
+        assert!(unarmored[1].hidden && unarmored[2].hidden);
+
+        walking.player.as_mut().unwrap().armor_item = stalker_engine::items::ItemId(111);
+        let chained = presenter.frame_poses(&walking);
+        assert!(chained[0].hidden);
+        assert!(!chained[1].hidden, "chain armour walks as the bandit body");
+        assert!(chained[2].hidden);
+
+        walking.player.as_mut().unwrap().armor_item = stalker_engine::items::ItemId(112);
+        let merc = presenter.frame_poses(&walking);
+        assert!(merc[0].hidden && merc[1].hidden);
+        assert!(!merc[2].hidden, "the overalls walk as the killer body");
+
+        walking.player.as_mut().unwrap().armor_item = stalker_engine::items::ItemId(113);
+        let seva = presenter.frame_poses(&walking);
+        assert!(!seva[0].hidden, "SEVA keeps the stalker suit");
+        assert!(seva[1].hidden && seva[2].hidden);
+    }
+
     #[test]
     fn the_blood_marker_uses_only_the_active_sections_resident_sprite() {
         let presenter = GamePresenter::new(
@@ -583,6 +673,7 @@ mod tests {
                 characters: vec![false; 4],
                 players: vec![false; 4],
                 player_weapon_slots: vec![None; 4],
+                player_armor_selectors: Vec::new(),
                 target_markers: vec![false, true, false, true],
             },
             vec![0.0; 4],
@@ -622,6 +713,7 @@ mod tests {
                 characters: vec![true, false, false, false],
                 players: vec![false; 4],
                 player_weapon_slots: vec![None; 4],
+                player_armor_selectors: Vec::new(),
                 target_markers: vec![false; 4],
             },
             vec![250.0, 0.0, 0.0, 0.0],
@@ -678,6 +770,7 @@ mod tests {
                 characters: vec![false],
                 players: vec![false],
                 player_weapon_slots: vec![None],
+                player_armor_selectors: Vec::new(),
                 target_markers: vec![false],
             },
             vec![0.0],
@@ -721,6 +814,7 @@ mod tests {
                 characters: vec![false],
                 players: vec![false],
                 player_weapon_slots: vec![None],
+                player_armor_selectors: Vec::new(),
                 target_markers: vec![false],
             },
             vec![0.0],

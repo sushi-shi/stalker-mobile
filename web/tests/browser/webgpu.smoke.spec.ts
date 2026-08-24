@@ -3,6 +3,10 @@ import {
   expect,
   openViewer,
   openLevel,
+  openPlay,
+  chromeScreen,
+  pressKey,
+  enterPlaying,
   setPose,
   levelCameraState,
   numericAttribute,
@@ -13,7 +17,9 @@ import type { Page } from "@playwright/test";
 
 const woodReel = "1175ae798b6fe8de2c96bce1e2f348ff20491d9930f6c140bebf0c9dc00be854";
 const woodTable = "26fc4d5e072553ca432a8a98e6edefd715888018e8283f8bbbb965aad65a6007";
-const woodTableLow = "b1dd5fce16c659bac46645151ebe87da62b82ded7b7184023390e973c46845e3";
+// The museum shelves one level object per family, so both wood-table payloads
+// share a card and the step out of it lands on the next object's card.
+const woodTableCard = "30808eb0275d54f0d3b383153862a9ab6a9f72b163719fb509604308b88498c7";
 const twoRoomLevel = "b0ad2a3f56dc9c62d8491716822784e10b1f80181473b3b7e3a5100915fdf7b3";
 const connectedGrassLevel = "2160ff74ae96131015618e0a340d5b2b11279189a0bd99fefd98c561ccabdae0";
 const skyDepthLevel = "b0f75e64cb76ba2287781bf90be8cfb524b31f79b784df8d83a6c3d8101a437e";
@@ -23,14 +29,14 @@ test("museum next reuses its WebGPU device", async ({
   page,
   browserErrors: _browserErrors,
 }) => {
-  await openViewer(page, woodTable, "set-0", "webgpu");
+  await openViewer(page, woodReel, "set-0", "webgpu");
   const itemName = page.locator("[data-viewer-item-name]");
-  await expect(itemName).toHaveText("WoodTable1_00.mbac");
+  await expect(itemName).toHaveText("WoodReel1_00.mbac");
   const itemNameBox = await itemName.boundingBox();
   const orbitBox = await page.locator('[data-camera="orbit"]').boundingBox();
   expect(itemNameBox?.y).toBeLessThan(orbitBox?.y ?? 0);
   const next = page.locator("[data-museum-next]");
-  await expect(next).toHaveAttribute("href", new RegExp(`/museum/${woodTableLow}/`));
+  await expect(next).toHaveAttribute("href", new RegExp(`/museum/${woodTableCard}/`));
   const nextHref = await next.getAttribute("href");
   if (!nextHref) throw new Error("next exhibit has no URL");
   await expect(page.locator("html")).toHaveClass(/museum/);
@@ -61,7 +67,7 @@ test("museum next reuses its WebGPU device", async ({
     return viewer.renderer_device_id();
   });
   await next.click();
-  await expect(page).toHaveURL(new RegExp(`/museum/${woodTableLow}/`));
+  await expect(page).toHaveURL(new RegExp(`/museum/${woodTableCard}/`));
   await expect(page.locator("[data-rust-viewer]")).toHaveAttribute("data-viewer-ready", "true", {
     timeout: 30_000,
   });
@@ -74,7 +80,7 @@ test("museum next reuses its WebGPU device", async ({
   });
   expect(after.sameWindow).toBe(true);
   expect(after.device).toBe(before);
-  await expect(page.locator("[data-viewer-item-name]")).toHaveText("WoodTable1_00.mbac");
+  await expect(page.locator("[data-viewer-item-name]")).toHaveText("WoodTable1_00.z1");
 });
 
 test("M3G connected grass plots have no raster seam", async ({
@@ -215,20 +221,22 @@ test("WebGPU keeps standalone MBAC weapons static", async ({ page, browserErrors
   expect(await page.evaluate(() =>
     (window as unknown as Record<string, any>).__stalkerMuseumViewer.animation_duration_ms())).toBe(0);
   await expect(host.locator("[data-animation-controls]")).toBeHidden();
-  const framing = await page.evaluate(async (sha) => {
-    const response = await fetch(`/generated/derived/${sha}/scene-v1.json`);
-    const scene = await response.json();
+  const framing = await page.evaluate(async () => {
     const viewer = (window as unknown as Record<string, any>).__stalkerMuseumViewer;
+    const bounds = JSON.parse(viewer.framing_bounds_json());
     return {
-      boundsMinimum: scene.bounds.minimum as number[],
-      boundsMaximum: scene.bounds.maximum as number[],
+      boundsMinimum: bounds.minimum as number[],
+      boundsMaximum: bounds.maximum as number[],
       cameraTarget: JSON.parse(viewer.camera_state_json()).target as number[],
       cameraPitch: JSON.parse(viewer.camera_state_json()).pitch as number,
     };
-  }, mascotAk);
+  });
   expect(framing.cameraTarget).toHaveLength(3);
-  // The scene bounds cover the full authored animation sweep. A standalone
-  // weapon is frozen at frame zero and the viewer deliberately orbits that
+  // The bounds come from the viewer rather than the exported SceneV1: a
+  // standalone Mascot weapon is ported into the M3G weapon node's basis so
+  // the two can be compared at the same angle, and the exported file is still
+  // in its own. Those bounds cover the full authored animation sweep, while
+  // the weapon is frozen at frame zero, so the viewer deliberately orbits the
   // posed weapon instead of the invisible sweep centre.
   for (let axis = 0; axis < 3; axis += 1) {
     expect(framing.cameraTarget[axis]).toBeGreaterThanOrEqual(framing.boundsMinimum[axis]);
@@ -241,7 +249,9 @@ test("WebGPU keeps standalone MBAC weapons static", async ({ page, browserErrors
 
 test("WebGPU renders the M3G fire and glare effects", async ({ page, browserErrors: _browserErrors }) => {
   for (const [sha, duration] of [[m3gFire, 1_000], [m3gGlare, 0], [m3gRedGlare, 0]] as const) {
-    await openViewer(page, sha, "set-0", "webgpu");
+    // The effect is the m3g-node card of a texture that is also its own image
+    // card, so it opens by node rather than at the exhibit's bare address.
+    await openViewer(page, sha, "set-0", "webgpu", "effect");
     expect(await page.evaluate(() =>
       (window as unknown as Record<string, any>).__stalkerMuseumViewer.animation_duration_ms()))
       .toBe(duration);
@@ -561,8 +571,12 @@ test("WebGPU character exhibit keeps its enemy across a model/material choice", 
   await page.selectOption("[data-character-stance]", "3");
 
   const selector = host.locator("[data-model-variant]");
-  await expect(selector.locator("option")).toHaveCount(3);
-  const otherOption = selector.locator("option:not(:checked)").first();
+  // The DOM carries the weapon-node comparison options too; the character
+  // parent scopes them out at runtime (applyModelVariantScope), leaving the
+  // three ordinary texture choices selectable.
+  await expect(selector.locator("option:not([hidden])")).toHaveCount(3);
+  await expect(selector.locator("option[hidden]")).toHaveCount(12);
+  const otherOption = selector.locator("option:not([hidden]):not(:checked)").first();
   const other = await otherOption.getAttribute("value");
   const otherMaterialSet = await otherOption.getAttribute("data-material-set");
   if (!other || !otherMaterialSet) throw new Error("the exhibit offers no second model/material choice");
@@ -786,10 +800,13 @@ test("WebGPU keeps both sides of the composed M3G enemy visible", async ({ page,
   savePng(testInfo.outputPath("character-front.png"), front.png);
   savePng(testInfo.outputPath("character-back.png"), back.png);
   console.log("composed enemy front/back evidence", { front: front.contrast, back: back.contrast });
-  expect(front.contrast.background).toEqual([32, 36, 42]);
-  expect(back.contrast.background).toEqual([32, 36, 42]);
+  // The composed character sits on the ordinary near-black museum clear, the
+  // same one every other exhibit uses; it had its own lighter field until the
+  // inconsistency became more distracting than the contrast was worth.
+  expect(front.contrast.background).toEqual([2, 3, 2]);
+  expect(back.contrast.background).toEqual([2, 3, 2]);
   // Both views draw the body, and enough of each side differs visibly from
-  // the neutral field that the black backpack cannot merge into the clear.
+  // the clear that the black backpack cannot merge into it.
   expect(front.foreground).toBeGreaterThan(200);
   expect(back.foreground).toBeGreaterThan(200);
   expect(front.contrast.count).toBeGreaterThan(500);
@@ -934,33 +951,12 @@ const pressFire = async (page: Page) => {
   await page.keyboard.press("Space");
 };
 
-const pressKey = async (page: Page, code: string) => {
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
-  await page.keyboard.press(code);
-};
-
-// The recovered chrome flow's active screen (main_menu/narrative/playing/list).
-const chromeScreen = (page: Page) =>
-  page.evaluate(() => (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.chrome_screen());
-
-// Drives the recovered boot flow into gameplay: the first-boot ENABLE_SOUND
-// confirmation ("yes" on the right soft key) when it is up, fire on the
-// default "New game" row, then the right-soft-key narrative skip.
-const enterPlaying = async (page: Page) => {
-  if ((await chromeScreen(page)) === "sound_confirm") {
-    await pressKey(page, "KeyE");
-  }
-  await expect.poll(() => chromeScreen(page)).toBe("main_menu");
-  await pressKey(page, "Enter");
-  await expect.poll(() => chromeScreen(page)).toBe("narrative");
-  await pressKey(page, "KeyE");
-  await expect.poll(() => chromeScreen(page)).toBe("playing");
-  // Let the render loop draw the first gameplay frame (the chrome overlay
-  // texture updates inside the frame loop).
-  await page.evaluate(() => new Promise<void>((resolve) => {
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-  }));
-};
+// The recovered player carousel shifts the INVENTORY_PANEL part-14 Y origin
+// by two while retaining the full 16-pixel height: item clip and selector
+// therefore share the y=166..181 row, and every selector-pixel probe below
+// reads this row.
+const SELECTOR_ROW_TOP_Y = 166;
+const SELECTOR_ROW_BOTTOM_Y = 181;
 
 // Exact-coordinate pixels from the composited 176x208 frame (scene pass plus
 // the recovered chrome overlay), as 0xRRGGBB.
@@ -1052,6 +1048,8 @@ test("the Rust menu stays interactive while l0 loads in the background", async (
         "pistol-fire",
         "footstep",
       ].every((track) => audio.sink.buffered.includes(track)),
+      hazardsReady: /^ready:/.test(audio.sink.zone_buzz)
+        && /^ready:/.test(audio.sink.geiger_click),
       menuSource: audio.sink.menu_source_active,
       menuStarts: audio.director.started["menu-music"] ?? 0,
     };
@@ -1059,6 +1057,7 @@ test("the Rust menu stays interactive while l0 loads in the background", async (
     context: "running",
     menuBuffered: true,
     effectsBuffered: true,
+    hazardsReady: true,
     menuSource: true,
     menuStarts: 1,
   });
@@ -1117,10 +1116,7 @@ test("main and in-game menus share fullscreen and save-transfer settings", async
       (window as unknown as Record<string, string>).__stalkerDownloadName = this.download;
     };
   });
-  await page.goto("/play/?test=1", { waitUntil: "networkidle" });
-  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", {
-    timeout: 120_000,
-  });
+  await openPlay(page);
 
   if ((await chromeScreen(page)) === "sound_confirm") await pressKey(page, "KeyE");
   await expect.poll(() => chromeScreen(page)).toBe("main_menu");
@@ -1133,14 +1129,19 @@ test("main and in-game menus share fullscreen and save-transfer settings", async
     (window as unknown as Record<string, string>).__stalkerFullscreenTarget
   )).toBe("play-frame");
 
-  // Pass Sound and Language to reach Aim Assist, which starts disabled. The
-  // same flow persists its third settings bit when Settings closes.
+  // Pass Sound and Language to reach Gameplay, whose subwindow leads with
+  // Aim Assist. It starts disabled; the same flow persists its third settings
+  // bit when Settings itself closes, not when the subwindow does.
   await pressKey(page, "ArrowDown");
   await pressKey(page, "ArrowDown");
   await pressKey(page, "ArrowDown");
   await pressKey(page, "Enter");
+  await pressKey(page, "Enter");
+  // The subwindow's back key returns to the settings list at the Gameplay row.
+  await pressKey(page, "Escape");
+  await expect.poll(() => chromeScreen(page)).toBe("settings");
 
-  // Upload Save directly follows Aim Assist.
+  // Upload Save directly follows Gameplay.
   await page.evaluate(() => {
     document.querySelector("[data-play-load]")?.addEventListener("click", (event) => {
       event.preventDefault();
@@ -1192,8 +1193,7 @@ test("uploading a save installs the startup Load Game row without loading it", a
   const jar = path.resolve("../_originals/nokia-n70_ru.jar");
   test.skip(!existsSync(jar), "original archives are intentionally not distributed");
 
-  await page.goto("/play/?test=1", { waitUntil: "networkidle" });
-  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
+  await openPlay(page);
   await expect.poll(() => chromeScreen(page)).toBe("sound_confirm");
   await pressKey(page, "KeyE");
   await expect.poll(() => chromeScreen(page)).toBe("main_menu");
@@ -1230,8 +1230,7 @@ test("saving then returning to the main menu exposes the same slot", async ({ pa
   const jar = path.resolve("../_originals/nokia-n70_ru.jar");
   test.skip(!existsSync(jar), "original archives are intentionally not distributed");
 
-  await page.goto("/play/?test=1", { waitUntil: "networkidle" });
-  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
+  await openPlay(page);
   await expect.poll(() => chromeScreen(page)).toBe("sound_confirm");
   await pressKey(page, "KeyE");
   await expect.poll(() => chromeScreen(page)).toBe("main_menu");
@@ -1290,8 +1289,7 @@ test("typing letov on the main menu schedules the hidden track", async ({ page, 
   const jar = path.resolve("../_originals/nokia-n70_ru.jar");
   test.skip(!existsSync(jar), "original archives are intentionally not distributed");
 
-  await page.goto("/play/?test=1", { waitUntil: "networkidle" });
-  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
+  await openPlay(page);
   if ((await chromeScreen(page)) === "sound_confirm") await pressKey(page, "KeyE");
   await expect.poll(() => chromeScreen(page)).toBe("main_menu");
 
@@ -1311,8 +1309,7 @@ test("sound confirmation starts preprocessed menu music without blocking menu pa
   test.skip(!existsSync(jar), "original archives are intentionally not distributed");
 
   await page.addInitScript(() => localStorage.removeItem("stalker-play-settings"));
-  await page.goto("/play/?test=1", { waitUntil: "networkidle" });
-  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
+  await openPlay(page);
   await expect.poll(() => chromeScreen(page)).toBe("sound_confirm");
   await page.evaluate(() => {
     let keyStarted = 0;
@@ -1544,18 +1541,15 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   await page.evaluate(() => new Promise<void>((resolve) => {
     requestAnimationFrame(() => resolve());
   }));
-  const selectionTilePixels = await page.evaluate(async () => {
+  const selectionTilePixels = await page.evaluate(async (row) => {
     const viewer = (window as unknown as Record<string, any>).__stalkerPlayViewer;
     const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(176, 208);
-    // The recovered player carousel shifts the part-14 Y origin by two while
-    // retaining the full 16-pixel height: item clip and selector therefore
-    // share the complete y=166..181 row.
     const cyanAt = (y: number) => Array.from({ length: 176 }, (_, x) => x).filter((x) => {
       const offset = (y * 176 + x) * 4;
       return ((rgba[offset] << 16) | (rgba[offset + 1] << 8) | rgba[offset + 2]) === 0x10e0c8;
     });
-    return { top: cyanAt(166), bottom: cyanAt(181) };
-  });
+    return { top: cyanAt(row.top), bottom: cyanAt(row.bottom) };
+  }, { top: SELECTOR_ROW_TOP_Y, bottom: SELECTOR_ROW_BOTTOM_Y });
   expect(selectionTilePixels.top).toHaveLength(24);
   expect(selectionTilePixels.bottom).toEqual(selectionTilePixels.top);
   expect((selectionTilePixels.top[0] - 17) % 8, "the selector starts on the tile grid").toBe(0);
@@ -1567,17 +1561,17 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   await page.evaluate(() => new Promise<void>((resolve) => {
     requestAnimationFrame(() => resolve());
   }));
-  const pistolSelectionWidth = await page.evaluate(async () => {
+  const pistolSelectionWidth = await page.evaluate(async (rowY) => {
     const viewer = (window as unknown as Record<string, any>).__stalkerPlayViewer;
     const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(176, 208);
     let amber = 0;
     for (let x = 17; x < 162; x += 1) {
-      const offset = (166 * 176 + x) * 4;
+      const offset = (rowY * 176 + x) * 4;
       const color = (rgba[offset] << 16) | (rgba[offset + 1] << 8) | rgba[offset + 2];
       if (color === 0xee9d31) amber += 1;
     }
     return amber;
-  });
+  }, SELECTOR_ROW_TOP_Y);
   expect(pistolSelectionWidth).toBe(24);
   await pressKey(page, "ArrowRight");
   await page.evaluate(() => new Promise<void>((resolve) => {
@@ -1607,17 +1601,16 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   for (let item = 0; item < 12; item += 1) await pressKey(page, "ArrowRight");
   const scrolledInventory = await captureViewer(page, "__stalkerPlayViewer", 176, 208);
   savePng(testInfo.outputPath("play-inventory-scrolled.png"), scrolledInventory.png);
-  const scrolledSelectorLeft = await page.evaluate(async () => {
+  const scrolledSelectorLeft = await page.evaluate(async (rowY) => {
     const viewer = (window as unknown as Record<string, any>).__stalkerPlayViewer;
     const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(176, 208);
     for (let x = 17; x < 162; x += 1) {
-      // INVENTORY_PANEL part 14 plus its recovered two-pixel inset.
-      const offset = (166 * 176 + x) * 4;
+      const offset = (rowY * 176 + x) * 4;
       const color = (rgba[offset] << 16) | (rgba[offset + 1] << 8) | rgba[offset + 2];
       if (color === 0x10e0c8) return x;
     }
     return -1;
-  });
+  }, SELECTOR_ROW_TOP_Y);
   expect(scrolledSelectorLeft, "the scrolled selector stays visible").toBeGreaterThanOrEqual(17);
   expect((scrolledSelectorLeft - 17) % 8, "the scrolled selector stays on the tile grid").toBe(0);
 
@@ -1740,6 +1733,9 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
     "pistol-fire",
     "footstep",
   ]));
+  expect(audio.sink.zone_buzz).toMatch(/^ready: \d{5,} at 48000 Hz$/);
+  expect(audio.sink.geiger_click).toMatch(/^ready: \d+ at 48000 Hz$/);
+  expect(audio.sink.hazard_source_active, "l0s1 is not radioactive").toBe(false);
   expect(["running", "suspended"], "the context resumed or awaits a gesture").toContain(audio.sink.context);
   await expect(page.locator("[data-play-audio]")).toContainText("ctx");
   expect(

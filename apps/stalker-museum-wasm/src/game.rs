@@ -21,10 +21,11 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::HtmlCanvasElement;
 
-use stalker_audio::director::{AudioDirectorEvent, ScreenKind};
+use stalker_audio::director::{AudioDirectorEvent, HazardAudio, ScreenKind};
 use stalker_content::{ContentDatabase, ContentFingerprint, LanguageSet, LevelId};
 use stalker_engine::{
-    GameConfig, GameEvent, GameSession, HostCommand, InputCommand, InspectionCamera, SaveGame,
+    AudibleHazard, GameConfig, GameEvent, GameSession, HostCommand, InputCommand, InspectionCamera,
+    SaveGame,
 };
 use stalker_formats::data_pack::DataPack;
 use stalker_present::driver::{apply_resident_scene_policy, GamePresenter, PrimitiveRoles};
@@ -32,10 +33,17 @@ use stalker_present::hud::HudState;
 use stalker_present::pack::ChromePack;
 use stalker_present::screens::{ChromeAction, ChromeInput, PlayChrome};
 use stalker_present::surface::Surface;
-use stalker_present::{world_render_bundle_for_campaign, GameFrame, Presentation};
+use stalker_present::{GameFrame, Presentation};
 use stalker_scene::compose::LevelModelAsset;
 
 use crate::{array_string, start_scene_viewer, Viewer};
+
+fn hazard_audio(hazard: Option<AudibleHazard>) -> Option<HazardAudio> {
+    hazard.map(|hazard| match hazard {
+        AudibleHazard::Anomaly => HazardAudio::Anomaly,
+        AudibleHazard::Radiation { class } => HazardAudio::Radiation { class },
+    })
+}
 
 fn member_map(members: &js_sys::Map) -> Result<BTreeMap<String, Vec<u8>>, JsValue> {
     let mut files = BTreeMap::new();
@@ -57,22 +65,6 @@ fn member_map(members: &js_sys::Map) -> Result<BTreeMap<String, Vec<u8>>, JsValu
     Ok(files)
 }
 
-fn chrome_screen_name(flow: &PlayChrome) -> &'static str {
-    match &flow.screen {
-        stalker_present::screens::ChromeScreen::MainMenu(_) => "main_menu",
-        stalker_present::screens::ChromeScreen::Narrative(_) => "narrative",
-        stalker_present::screens::ChromeScreen::Playing => "playing",
-        stalker_present::screens::ChromeScreen::List(_) => "list",
-        stalker_present::screens::ChromeScreen::SoundConfirm => "sound_confirm",
-        stalker_present::screens::ChromeScreen::Confirmation(_) => "confirmation",
-        stalker_present::screens::ChromeScreen::Settings(_) => "settings",
-        stalker_present::screens::ChromeScreen::Information(_) => "information",
-        stalker_present::screens::ChromeScreen::Inventory(_) => "inventory",
-        stalker_present::screens::ChromeScreen::Character => "character",
-        stalker_present::screens::ChromeScreen::Exchange(_) => "exchange",
-    }
-}
-
 fn boot_snapshot() -> stalker_engine::GameSnapshot {
     stalker_engine::GameSnapshot {
         content_fingerprint: ContentFingerprint([0; 32]),
@@ -91,6 +83,7 @@ fn boot_snapshot() -> stalker_engine::GameSnapshot {
         closed_locations: BTreeSet::new(),
         repeatable_locations: BTreeSet::new(),
         pending_travel_location: None,
+        pending_encounter: None,
         ending_triggered: false,
         level: None,
         gameplay: None,
@@ -106,11 +99,12 @@ fn chrome_input(code: &str) -> Option<ChromeInput> {
         "ArrowUp" | "KeyW" | "Digit2" => ChromeInput::Up,
         "ArrowDown" | "Digit8" => ChromeInput::Down,
         "KeyS" => ChromeInput::Sort,
+        "KeyZ" => ChromeInput::OpenPda,
         "WheelUp" => ChromeInput::ScrollPrevious,
         "WheelDown" => ChromeInput::ScrollNext,
         "Space" | "Enter" | "NumpadEnter" | "Digit5" => ChromeInput::Fire,
         "Escape" | "KeyQ" | "F1" => ChromeInput::SoftLeft,
-        "KeyE" | "KeyM" | "F2" => ChromeInput::SoftRight,
+        "KeyE" | "F2" => ChromeInput::SoftRight,
         _ => return None,
     })
 }
@@ -398,7 +392,16 @@ impl crate::App {
         let audio_event = {
             let screen = chrome.screen_kind();
             let visible = game.residency.borrow().autumn_camp_visible(&snapshot);
+            let hazard = matches!(
+                screen,
+                ScreenKind::Narrative | ScreenKind::Playing | ScreenKind::List
+            )
+            .then(|| hazard_audio(game.session.borrow().audible_hazard()))
+            .flatten();
             let mut audio = game.audio.borrow_mut();
+            audio
+                .director
+                .observe_hazard(hazard, wall_now.max(0) as u64, &mut audio_ops);
             audio
                 .director
                 .observe_context(screen, visible, wall_now.max(0) as u64, &mut audio_ops)
@@ -590,8 +593,23 @@ impl PlayBoot {
         })
     }
 
-    pub fn configure_settings(&mut self, sound: bool, vibration: bool, aim_assist: bool) {
-        self.chrome.flow.set_settings(sound, vibration, aim_assist);
+    pub fn configure_settings(
+        &mut self,
+        sound: bool,
+        vibration: bool,
+        aim_assist: bool,
+        auto_reload: bool,
+        recoil: bool,
+        auto_pickup: bool,
+    ) {
+        self.chrome.flow.set_settings(
+            sound,
+            vibration,
+            aim_assist,
+            auto_reload,
+            recoil,
+            auto_pickup,
+        );
         let mut ops = Vec::new();
         self.audio
             .director
@@ -648,11 +666,13 @@ impl PlayBoot {
                 }
                 ChromeAction::UploadSave => page_action = "upload_save".to_owned(),
                 ChromeAction::DownloadSave => page_action = "download_save".to_owned(),
-                ChromeAction::OpenUrl { url } => page_action = format!("open_url:{url}"),
                 ChromeAction::ApplySettings {
                     sound,
                     vibration,
                     aim_assist: _,
+                    auto_reload: _,
+                    recoil: _,
+                    auto_pickup: _,
                 } => self
                     .audio
                     .director
@@ -661,16 +681,22 @@ impl PlayBoot {
                     sound,
                     vibration,
                     aim_assist,
+                    auto_reload,
+                    recoil,
+                    auto_pickup,
                     locale,
                 } => {
                     self.audio
                         .director
                         .apply_settings(sound, vibration, &mut ops);
                     page_action = format!(
-                        r#"persist_settings:{}{}{}{locale}"#,
+                        r#"persist_settings:{}{}{}{}{}{}{locale}"#,
                         i8::from(sound),
                         i8::from(vibration),
-                        i8::from(aim_assist)
+                        i8::from(aim_assist),
+                        i8::from(auto_reload),
+                        i8::from(recoil),
+                        i8::from(auto_pickup)
                     );
                 }
                 ChromeAction::SelectLocale { tag } => {
@@ -683,7 +709,6 @@ impl PlayBoot {
                 | ChromeAction::DeactivateItem { .. }
                 | ChromeAction::SortInventory
                 | ChromeAction::UpgradeAttribute { .. } => {}
-                ChromeAction::Exit => page_action = "exit".to_owned(),
             }
         }
         let screen = self.chrome.screen_kind();
@@ -709,7 +734,7 @@ impl PlayBoot {
     }
 
     pub fn chrome_screen(&self) -> String {
-        chrome_screen_name(&self.chrome.flow).to_owned()
+        self.chrome.flow.screen.name().to_owned()
     }
 
     pub fn locale(&self) -> String {
@@ -745,7 +770,7 @@ impl PlayBoot {
 
     pub fn host_hidden(&mut self) {
         let mut ops = Vec::new();
-        self.audio.director.stop(&mut ops);
+        self.audio.director.stop_all(&mut ops);
         self.audio.apply(&ops);
     }
 
@@ -802,6 +827,12 @@ fn build_modern_game(
     let mut pending_engine = Vec::new();
     let (chrome, audio) = if let Some(mut boot) = boot {
         boot.chrome.level_map = level_map;
+        // The boot pack was built from the members the first paint needs, and
+        // the PDA maps are deliberately not among them: they are half a
+        // megabyte of pictures nobody looks at until they open the device.
+        // They arrive with the rest of the content, so they join the pack
+        // here rather than holding up the menu.
+        boot.chrome.pack.pda_maps = stalker_present::pda::PdaMaps::from_content(&content);
         boot.audio.add_background_content(&content);
         pending_engine = boot.pending_engine;
         (
@@ -859,7 +890,54 @@ fn build_modern_game(
     }
     let aim_assist = game.chrome.borrow().flow.aim_assist_enabled();
     game.session.borrow_mut().set_aim_assist(aim_assist);
+    let auto_reload = game.chrome.borrow().flow.auto_reload_enabled();
+    game.session.borrow_mut().set_auto_reload(auto_reload);
+    let recoil = game.chrome.borrow().flow.recoil_enabled();
+    game.session.borrow_mut().set_recoil_enabled(recoil);
+    let auto_pickup = game.chrome.borrow().flow.auto_pickup_enabled();
+    game.session.borrow_mut().set_auto_pickup(auto_pickup);
     Ok(game)
+}
+
+/// Shows a panic on the page instead of only in the console.
+///
+/// A wasm panic is an abort: the frame never unwinds, so any `RefCell` the
+/// aborted call was holding stays borrowed and every later call panics too —
+/// the game simply stops responding. The first message is the one worth
+/// reporting, so it goes on screen where a player can copy it, and later
+/// messages never overwrite it.
+///
+/// One hook for every entry point. Installing a second one from a viewer
+/// start would replace this one, which is exactly how the play page came to
+/// report its panics only to the console.
+pub(crate) fn install_panic_hook() {
+    use std::sync::Once;
+    static INSTALLED: Once = Once::new();
+    INSTALLED.call_once(|| {
+        std::panic::set_hook(Box::new(|panic| {
+            console_error_panic_hook::hook(panic);
+            let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+                return;
+            };
+            let message = format!("{panic}");
+            if let Ok(Some(panel)) = document.query_selector("[data-play-panic]") {
+                if panel.text_content().unwrap_or_default().is_empty() {
+                    panel.set_text_content(Some(&message));
+                    if let Some(element) = panel.dyn_ref::<web_sys::HtmlElement>() {
+                        element.set_hidden(false);
+                    }
+                }
+                return;
+            }
+            // The museum's viewers have no panel; their loading node is the
+            // one place a visitor is already looking.
+            if let Ok(Some(loading)) =
+                document.query_selector("[data-viewer-loading], [data-level-loading]")
+            {
+                loading.set_text_content(Some(&format!("viewer panic: {message}")));
+            }
+        }));
+    });
 }
 
 #[wasm_bindgen]
@@ -874,6 +952,7 @@ impl ModernGame {
     /// engine comes to know which languages exist.
     #[wasm_bindgen(constructor)]
     pub fn new(members: js_sys::Map) -> Result<ModernGame, JsValue> {
+        install_panic_hook();
         build_modern_game(member_map(&members)?, None)
     }
 
@@ -1004,12 +1083,27 @@ impl ModernGame {
     /// (the ENABLE_SOUND confirmation when sound is on, exactly as the
     /// original asks on every such boot) and the audio director's recovered
     /// gates. Call right after construction, before the first frame.
-    pub fn configure_settings(&self, sound: bool, vibration: bool, aim_assist: bool) {
-        self.chrome
-            .borrow_mut()
-            .flow
-            .set_settings(sound, vibration, aim_assist);
+    pub fn configure_settings(
+        &self,
+        sound: bool,
+        vibration: bool,
+        aim_assist: bool,
+        auto_reload: bool,
+        recoil: bool,
+        auto_pickup: bool,
+    ) {
+        self.chrome.borrow_mut().flow.set_settings(
+            sound,
+            vibration,
+            aim_assist,
+            auto_reload,
+            recoil,
+            auto_pickup,
+        );
         self.session.borrow_mut().set_aim_assist(aim_assist);
+        self.session.borrow_mut().set_auto_reload(auto_reload);
+        self.session.borrow_mut().set_recoil_enabled(recoil);
+        self.session.borrow_mut().set_auto_pickup(auto_pickup);
         let mut audio = self.audio.borrow_mut();
         let mut ops = Vec::new();
         audio.director.apply_settings(sound, vibration, &mut ops);
@@ -1056,11 +1150,12 @@ impl ModernGame {
             "ArrowUp" | "KeyW" | "Digit2" => ChromeInput::Up,
             "ArrowDown" | "Digit8" => ChromeInput::Down,
             "KeyS" => ChromeInput::Sort,
+            "KeyZ" => ChromeInput::OpenPda,
             "WheelUp" => ChromeInput::ScrollPrevious,
             "WheelDown" => ChromeInput::ScrollNext,
             "Space" | "Enter" | "NumpadEnter" | "Digit5" => ChromeInput::Fire,
             "Escape" | "KeyQ" | "F1" => ChromeInput::SoftLeft,
-            "KeyE" | "KeyM" | "F2" => ChromeInput::SoftRight,
+            "KeyE" | "F2" => ChromeInput::SoftRight,
             _ => return Ok(r#"{"handled":false,"action":"none"}"#.to_owned()),
         };
         // Main-menu chrome never reads the live world. Building its complete
@@ -1117,7 +1212,7 @@ impl ModernGame {
         );
         let mut page_action = "none".to_owned();
         let mut reset = false;
-        let mut settings_change: Option<(bool, bool, bool, bool)> = None;
+        let mut settings_change: Option<(bool, bool, bool, bool, bool, bool, bool)> = None;
         for action in actions {
             match action {
                 ChromeAction::Engine(command) => self.pending.borrow_mut().push(command),
@@ -1132,26 +1227,50 @@ impl ModernGame {
                 }
                 ChromeAction::UploadSave => page_action = "upload_save".to_owned(),
                 ChromeAction::DownloadSave => page_action = "download_save".to_owned(),
-                ChromeAction::OpenUrl { url } => page_action = format!("open_url:{url}"),
                 ChromeAction::ApplySettings {
                     sound,
                     vibration,
                     aim_assist,
+                    auto_reload,
+                    recoil,
+                    auto_pickup,
                 } => {
-                    settings_change = Some((sound, vibration, aim_assist, false));
+                    settings_change = Some((
+                        sound,
+                        vibration,
+                        aim_assist,
+                        auto_reload,
+                        recoil,
+                        auto_pickup,
+                        false,
+                    ));
                 }
                 ChromeAction::PersistSettings {
                     sound,
                     vibration,
                     aim_assist,
+                    auto_reload,
+                    recoil,
+                    auto_pickup,
                     locale,
                 } => {
-                    settings_change = Some((sound, vibration, aim_assist, true));
+                    settings_change = Some((
+                        sound,
+                        vibration,
+                        aim_assist,
+                        auto_reload,
+                        recoil,
+                        auto_pickup,
+                        true,
+                    ));
                     page_action = format!(
-                        r#"persist_settings:{}{}{}{locale}"#,
+                        r#"persist_settings:{}{}{}{}{}{}{locale}"#,
                         i8::from(sound),
                         i8::from(vibration),
-                        i8::from(aim_assist)
+                        i8::from(aim_assist),
+                        i8::from(auto_reload),
+                        i8::from(recoil),
+                        i8::from(auto_pickup)
                     );
                 }
                 // The language row: reload the text table and font faces of
@@ -1203,7 +1322,6 @@ impl ModernGame {
                         )));
                     }
                 }
-                ChromeAction::Exit => page_action = "exit".to_owned(),
             }
         }
         // `MainMenuScreen.activate` starts the menu track inside the key
@@ -1217,6 +1335,17 @@ impl ModernGame {
             let mut audio = self.audio.borrow_mut();
             let mut ops = Vec::new();
             let visible = self.residency.borrow().autumn_camp_visible(&snapshot);
+            let hazard = matches!(
+                screen,
+                ScreenKind::Narrative | ScreenKind::Playing | ScreenKind::List
+            )
+            .then(|| hazard_audio(self.session.borrow().audible_hazard()))
+            .flatten();
+            audio.director.observe_hazard(
+                hazard,
+                self.chrome.borrow().wall_now_ms.max(0) as u64,
+                &mut ops,
+            );
             let audio_event = audio.director.observe_context(
                 screen,
                 visible,
@@ -1230,7 +1359,9 @@ impl ModernGame {
                 self.chrome.borrow_mut().flow.show_death_music_game_over();
             }
         }
-        if let Some((sound, vibration, aim_assist, _persist)) = settings_change {
+        if let Some((sound, vibration, aim_assist, auto_reload, recoil, auto_pickup, _persist)) =
+            settings_change
+        {
             // The recovered live application: the gates flip immediately and
             // disabling sound stops the channel.
             let mut audio = self.audio.borrow_mut();
@@ -1239,6 +1370,9 @@ impl ModernGame {
             audio.apply(&ops);
             drop(audio);
             self.session.borrow_mut().set_aim_assist(aim_assist);
+            self.session.borrow_mut().set_auto_reload(auto_reload);
+            self.session.borrow_mut().set_recoil_enabled(recoil);
+            self.session.borrow_mut().set_auto_pickup(auto_pickup);
         }
         if reset {
             // Reset the campaign in place through the recovered new-game
@@ -1255,6 +1389,9 @@ impl ModernGame {
             .load_level(&self.level)
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
         fresh.set_aim_assist(self.chrome.borrow().flow.aim_assist_enabled());
+        fresh.set_auto_reload(self.chrome.borrow().flow.auto_reload_enabled());
+        fresh.set_recoil_enabled(self.chrome.borrow().flow.recoil_enabled());
+        fresh.set_auto_pickup(self.chrome.borrow().flow.auto_pickup_enabled());
         let resident_matches = self
             .residency
             .borrow()
@@ -1282,7 +1419,7 @@ impl ModernGame {
 
     /// The active chrome screen name, for tests and page state.
     pub fn chrome_screen(&self) -> String {
-        chrome_screen_name(&self.chrome.borrow().flow).to_owned()
+        self.chrome.borrow().flow.screen.name().to_owned()
     }
 
     pub fn set_fullscreen(&self, fullscreen: bool) {
@@ -1295,7 +1432,7 @@ impl ModernGame {
     pub fn give_item(&self, raw_item_id: i16) -> Result<(), JsValue> {
         self.session
             .borrow_mut()
-            .give_item(raw_item_id)
+            .give_item(stalker_engine::items::ItemId(raw_item_id))
             .map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
@@ -1315,28 +1452,10 @@ impl ModernGame {
     /// adapts to.
     pub fn render_bundle_json(&self) -> Result<String, JsValue> {
         let session = self.session.borrow();
-        let world = session
-            .level_world()
-            .ok_or_else(|| JsValue::from_str("no level is loaded"))?;
-        let mut bundle = world_render_bundle_for_campaign(
-            world,
-            session.content(),
-            stalker_scene::LevelRuntimeProfile::M3g,
-            session.campaign(),
-        )
-        .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        if self.audio.borrow().director.letov_easter_egg_active()
-            || self.residency.borrow().is_autumn_camp()
-        {
-            if let Some(gameplay) = session.gameplay() {
-                stalker_present::stage_autumn_camp(
-                    &mut bundle,
-                    &gameplay.interactive_trigger_codes,
-                    session.content(),
-                )
-                .map_err(|error| JsValue::from_str(&error.to_string()))?;
-            }
-        }
+        let letov = self.audio.borrow().director.letov_easter_egg_active()
+            || self.residency.borrow().is_autumn_camp();
+        let bundle = stalker_present::session_render_bundle(&session, letov)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
         serde_json::to_string(&bundle).map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
@@ -1375,7 +1494,7 @@ impl ModernGame {
     pub fn host_hidden(&self) {
         let mut audio = self.audio.borrow_mut();
         let mut ops = Vec::new();
-        audio.director.stop(&mut ops);
+        audio.director.stop_all(&mut ops);
         audio.apply(&ops);
     }
 
@@ -1398,7 +1517,7 @@ impl ModernGame {
         let audio = self.audio.borrow();
         let state = PlayPumpState {
             hud: Presentation::extract_game_hud(&snapshot),
-            screen: chrome_screen_name(&self.chrome.borrow().flow).to_owned(),
+            screen: self.chrome.borrow().flow.screen.name().to_owned(),
             pending_level_reload: self
                 .residency
                 .borrow()

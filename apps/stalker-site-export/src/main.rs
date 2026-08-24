@@ -1203,7 +1203,7 @@ fn weapon_animation_assets(
     let directory = output.join("derived").join(sha256);
     fs::create_dir_all(&directory)?;
     let mut assets = Vec::with_capacity(4);
-    for slot in 0_i8..4 {
+    for slot in stalker_engine::items::WeaponSlot::ALL {
         let mut encoded = Vec::new();
         {
             let mut encoder = image::codecs::gif::GifEncoder::new(&mut encoded);
@@ -1232,7 +1232,10 @@ fn weapon_animation_assets(
                     weapon_readout_height,
                     stalker_present::hud::WeaponExhibitFrame {
                         current_slot: slot,
-                        previous_slot: (slot + 3) % 4,
+                        previous_slot: stalker_engine::items::WeaponSlot::from_raw(
+                            (i8::from(slot) + 3) % 4,
+                        )
+                        .expect("the modulus stays in range"),
                         simulation_time_ms,
                         reload_started_at_ms,
                         switch_started_at_ms: None,
@@ -1262,9 +1265,9 @@ fn weapon_animation_assets(
                 encoder.encode_frame(frame)?;
             }
         }
-        let name = format!("weapon-{slot}.gif");
+        let name = format!("weapon-{}.gif", i8::from(slot));
         fs::write(directory.join(&name), &encoded)?;
-        let weapon_name = stalker_present::weapon_slot_name(slot).unwrap_or("weapon");
+        let weapon_name = stalker_present::weapon_slot_name(slot);
         assets.push(DerivedAsset {
             id: format!("{sha256}:{name}"),
             label: format!("{weapon_name} · fire and reload"),
@@ -2791,7 +2794,8 @@ fn character_skin_sets(
                         .expect("recovered enemy variant");
                     let weapon_slot = stalker_present::enemy_weapon_slot(archetype)
                         .expect("recovered enemy variant");
-                    let weapon_name = stalker_present::weapon_slot_name(weapon_slot)
+                    let weapon_name = stalker_engine::items::WeaponSlot::from_raw(weapon_slot)
+                        .map(stalker_present::weapon_slot_name)
                         .expect("recovered weapon slot")
                         .to_owned();
                     let textures = scene
@@ -3625,6 +3629,9 @@ impl BuildBoundLevelPlacementManifest {
                 texture_override_user_ids: value.texture_override_user_ids.clone(),
                 animation_time_ms: value.animation_time_ms,
                 player_weapon_slot: None,
+                // Archival site exhibits carry no live campaign, so no
+                // equipped suit selects a walk body here.
+                player_armor_items: Vec::new(),
                 initially_visible: value.initially_visible,
             }
         }
@@ -3982,7 +3989,8 @@ fn character_snapshot_assets(
                     ..stalker_render::SnapshotOptions::museum_preview()
                 },
             )?;
-            let weapon_name = stalker_present::weapon_slot_name((user_id - 21) as i8)
+            let weapon_name = stalker_engine::items::WeaponSlot::from_raw((user_id - 21) as i8)
+                .map(stalker_present::weapon_slot_name)
                 .ok_or_else(|| format!("pers.m3g node {user_id} has no recovered weapon name"))?;
             assets.push(derivative(
                 output,

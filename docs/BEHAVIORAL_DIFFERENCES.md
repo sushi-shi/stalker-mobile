@@ -147,6 +147,331 @@ equipped slot. An equipped item therefore cannot be sold out from under its
 slot, while an additional unequipped copy of the same item remains sellable.
 Item-transfer screens retain the complete recovered inventory view.
 
+They also behave as real corpse/stash containers under the shipped
+`safe_transfer_pickups` policy. If the carry-weight gate refuses an item, it
+stays in the loot list. Giving an item from the player panel moves it into the
+container instead of destroying it, allowing the player to make room without
+leaving the screen. The strict gameplay oracle clears the policy and retains
+retail's unconditional removal on both sides.
+
+Shipped audio overlays one-shot effects (`AudioDirector::overlapping_effects`,
+on by default). The recovered `AudioManager` owns a single channel whose every
+start interrupts the active track, so a footstep silences the shot before it
+and a reload silences the footstep. With the divergence set, each effect plays
+as an independent voice — the way the SoC Geiger click always has — while the
+menu channel keeps the recovered stop-then-start edge and every explicit stop
+silences the voices together with the channel. Each track owns at most one
+voice: a retrigger rewinds it, so the walk cycle restarts the recovered way
+instead of layering phasing copies of itself, and concurrent voices are
+bounded by the five effect tracks. Relatedly, the transition walk's footstep
+pulse (`legMillis % 800 < 100`) is edge-latched per window: the recovered
+per-frame refire inside the window was an artefact of the ~10 fps paint
+clock, and a modern frame rate would fire it several times per step. The
+strict oracle's recovered cadence puts one frame in each window, so the
+latch is invisible to it. Clearing the flag restores the recovered
+interruption exactly; the menu-audio oracle route never plays a gameplay
+effect, and a pinned director test keeps the recovered policy compiling.
+
+Shipped play has exactly one loot path (`corpse_clear_rewards`, on by
+default): winning a room grants no ordinary item by itself, whatever the
+player's carry weight. Clear rewards that are records rather than things —
+quest keys, money denominations, the map unlock, the radio flag — are
+granted at the clear with their ordinary notifications, so no money row can
+ever masquerade as searchable "loot". The remaining real items stay in the
+per-section `clear_reward_items` table — the one owner of unclaimed loot —
+and one fallen enemy, chosen by the campaign's seeded generator, becomes the
+searchable body that opens them. The body is not a parallel mechanism: it is
+one more interactive row (`SEARCH_SECTION_SPOILS`, in the same authored code
+gap as the two shipped l0 bodies), so the select cursor,
+`findNearbyDialogueTrigger`, FIRE dispatch, and the l0s0-style transfer
+screen are literally the same logic. Closing the screen returns anything
+left to the table on the same corpse and the row persists; an emptied body
+retires its row. Leaving the location abandons unclaimed spoils, and a later
+revisit re-arms the room exactly as the recovered reload always did. The
+strict gameplay oracle clears the policy to retain the recovered
+`awardLevelCompletionItems` grant at the kill. A standalone ambush stages
+its spoils on the corpse under either policy, because the encounter is
+itself an addition with no recovered award to return to; its separately
+rolled road reward joins the same table through the same classification.
+
+The first PDA the player acquires is shipped permanent kit beside the
+recovered pistol: one `items::permanent_kit_occurrence` predicate backs the
+sale guard, the gift guard, the slot removal, and the trade sell list, and
+it protects exactly the first-acquired occurrence — spare PDAs trade like
+ordinary goods. Merchants stock the PDA only while the player carries none:
+the l0s0-body safety net remains for whoever missed it, but the moment one
+is owned it is the protected occurrence, which no sale or gift can remove,
+so the trader row would be dead stock and disappears for good. Its
+equipment-screen soft key reads "use" rather than "take" — the PDA is a
+tool whose action opens the map, classified beside the medkits in
+`items::inventory_slot_action`. The shipped main menu also drops the recovered "Play more
+games" and "Exit" rows — a web page has nowhere to exit to and the 2007
+portal is gone — and the shipped PC key map keeps one key per action
+(E soft key, T first aid, X return through the door, Z PDA map, F/F11
+fullscreen), retaining the recovered digit and F1/F2 aliases unlisted.
+
+An `auto_pickup` user setting (gameplay settings subwindow, off by default)
+grants the remaining ordinary items directly at the clear as well, each
+announced by its item notification; the search body then never appears. The
+host persists it beside sound, vibration, aim assist, auto reload, and
+recoil in the same profile record.
+
+The shipped pistol must be reloaded once its clip empties. The recovered
+`fireWeapon` refilled it to twelve in the same frame it reached zero, so the
+pistol never reloaded and its recovered reload animation was unreachable;
+its ammunition remains infinite, so that reload consumes no magazine item and
+always succeeds. Like the inventory policies above this is a `GameConfig`
+flag (`modern_reload_flow`) the gameplay oracle clears, so the reference
+comparison keeps the recovered same-frame refill.
+
+The same flag also lets a weapon change cancel a running reload.
+`selectWeaponSlot` drops the request outright while one is in flight, which
+leaves the equipment screen and the player's hands disagreeing: the screen has
+already emptied the slot, and its frozen clock means the reload cannot expire
+while the player is in there, so an unequipped weapon stays in hand
+indefinitely. Nothing is lost by cancelling instead — the recovered
+`reloadWeapon` spends the magazine and refills the clip when it *starts*, so
+only the animation remains to interrupt. Gate:
+`stalker-engine/tests/whistler_camp.rs`, which drives both the shipped switch
+and the recovered refusal.
+
+Combat itself is retuned around that recoil. The recovered hit test is a
+generous box — ten degrees of yaw either side of the enemy and its pitch
+window padded by five — which on a 176x208 canvas is about a third of the
+screen wide, so a visibly-off cursor still counted as pointed at the target.
+With recoil on, the shipped game narrows that to the reticle: two degrees of
+yaw and the body's own unpadded pitch extent. Turning recoil off restores the
+recovered box along with the recovered kick, so the forgiving original is one
+setting away.
+
+Weapons and enemies are balanced against each other where the recovered game
+balanced neither. It had no enemy health at all — one successful accuracy roll
+called `recordEnemyDefeat` and killed anything — and its four weapons differed
+only in how often they hit, so the later one you carried was strictly better
+with nothing given up. The shipped game instead gives every enemy weapon
+subgroup its own hit points and makes each player weapon trade accuracy for
+damage.
+
+| Weapon | Accuracy | Damage | Magazine |
+| --- | ---: | ---: | ---: |
+| Fort-12 pistol | 45 | 1 | 12 |
+| AK-47 | 35 | 3 | 30 |
+| Groza OC-14 | 60 | 2 | 20 |
+| Enfield L85S | 85 | 2 | 25 |
+
+| ID | Faction | Weapon subgroup | HP |
+| ---: | --- | --- | ---: |
+| 0 | Bandit | special slot-0 attack; AK model | 1 |
+| 1 | Bandit | AK | 2 |
+| 2 | Bandit | Groza | 2 |
+| 3 | Bandit | L85 | 3 |
+| 4 | Killer/mercenary | AK | 3 |
+| 5 | Killer/mercenary | Groza | 4 |
+| 6 | Killer/mercenary | L85 | 4 |
+| 7 | Stalker | AK | 2 |
+| 8 | Stalker | Groza | 3 |
+| 9 | Stalker | L85 | 3 |
+| 10 | Military | AK | 4 |
+| 11 | Military | Groza | 5 |
+| 12 | Military | L85 | 6 |
+
+The pistol remains the infinite-ammo fallback; the AK-47 hits hardest and
+misses roughly two shots in three; the L85 almost never misses. Recoil follows
+the same split — the AK kicks hardest by a wide margin. The damage enemies deal
+back is untouched. The four localized inventory descriptions retain their
+authored prose and labels, but presentation replaces their obsolete accuracy
+and damage numerals from the same live weapon table used here.
+
+The blood billboard is drawn on every landed shot rather than only on a kill.
+The recovered game showed it in `recordEnemyDefeat` alone, which was complete
+then because a landed shot *was* a kill; with hit points, a survivor that
+never bleeds reads as a miss.
+
+All of this is one `GameConfig` flag (`modern_weapon_balance`) the gameplay
+oracle clears, restoring the recovered accuracy table and the one-roll kill.
+
+Three rules are the player's own choice instead, reached through a Gameplay
+subwindow of the settings screen (Settings > Gameplay): the recovered enemy
+aim snap and auto reload — pulling the trigger on an empty magazine works the
+action instead of doing nothing — both **off by default**, and the recovered
+weapon recoil, **on by default** because it is what the original does.
+
+The recoil itself keeps the recovered `(6 * elapsed) / 200` rise over 100 ms
+but replaces its single shape with one pattern per weapon, and settles the
+kick *into* the aim rather than rolling it back: the gun stays where the shot
+put it and the player pulls it down. The pistol taps almost vertically, the
+AK-47 climbs hardest and walks left before swinging right, the Groza is
+tighter and leans one way, and the L85 rises slowest and straightest. Each
+pattern is deterministic and cyclic, so a burst always climbs the same way
+and can be learned; a shot fired while the last is still rising settles that
+one first, so fast fire recoils no less than slow fire. Two recovered details
+are deliberately dropped — the original skipped the rotation
+below ten measured frames a second, a concession to 2007 handsets. That gate
+depended on `PlatformUtil.framesPerSecond`, a per-paint sample no modern
+frame loop reproduces meaningfully (the browser measured 1 while really
+running at 60), so the port drops it and lets the setting be the only
+suppressor. A rifle still needs a spare magazine, so an empty trigger pull stays
+inert exactly when a reload would be, and the refill lands as the reload
+starts, matching the recovered rifle reload. The subwindow also keeps either
+settings list inside the recovered content window without a scrolling
+viewport. Hosts persist both flags in the settings record beside sound,
+vibration and the language; shorter older records read the missing flags as
+off.
+
+The paused world also draws a localized title in the recovered amber
+highlight face, centered. The recovered build froze the world and drew
+nothing, which is indistinguishable from a hung game; content with no
+language tree keeps the recovered silence.
+
+The scripted third-person walk wears the equipped suit's faction body: the
+chain armour jacket is bandit gear and the mercenary overalls are the
+killers', while every other suit and the unarmored walk keep the stalker
+body. Presentation only — no gameplay stat, aim window, or save field
+changes — and single-skin builds keep their one recovered body.
+
+Accepted campaign addition: once Whistler was rescued (the first-aid quest —
+never after his death or a refusal, which leave `gave-first-aid-to-whistler`
+unset) and Parent's coffee-maker battery quest is complete (the same phase
+that promotes the secret trader), the campaign level construction appends one
+interactive to `l1s0`: Whistler seated at the campfire with his recovered
+body object and speaker trigger. His trigger opens the modern one-line
+`whistler-camp` dialogue ("Go away, stalker.", localized through the language
+tree), never the recovered l4 rescue graph. The instance is appended, so
+every recovered interactive keeps its index; the museum's inspection
+construction never adds it. Gates: `stalker-engine/tests/whistler_camp.rs`
+and the `n70_chrome` dismissal render test.
+
+Every static modern-game level is repository-owned source under
+`crates/stalker-content/levels/`. The play exporter compiles those TOML records
+and copies the resulting `l0`-`l22` members; it never transforms an archive
+level. The archives, strict transliteration, gameplay oracle and museum keep
+reading the untouched originals. The campaign edits exist in the original
+format's own terms:
+
+- **l2s2's mercenary.** The authored room is three bandits, and by that point
+  in the campaign a bandit dies to one shot of anything, so it closes the
+  level on nothing. The rightmost of the three — the shooter behind the
+  fence, enemy index 2 — ships as archetype 6, which carries three hit
+  points, the heaviest recovered attack row, and the mercenary skin. The
+  archetype is the only edit; weapon, skin, kill experience and hit points
+  all derive from it because the map stays the single owner.
+- **The opening room's PDA.** The body that recovers the field first aid kit
+  ships with trigger 27, which offers the kit *and* the PDA through the
+  recovered transfer screen, so nothing recovered is traded away. 27 and 28
+  sit in the gap the recovered codes leave between the quest award at 26 and
+  the scripted run from 50.
+- **The cordon turning-tutorial body.** One body is appended to `l0s0` behind
+  the two rocks at `[5.18, 0.0, -2.76]`. The corpse is reversed so the rocks
+  hide it except for one hand. The recovered l0s0-to-l0s1 path and camera are
+  unchanged.
+  Trigger 28 remains inert until l0s1's two bandits are dead, after which it
+  offers the leather jacket and one anti-radiation complex through the
+  recovered transfer screen. The record is appended, so every imported
+  interactive keeps its index. `l0s1` itself is unchanged and keeps the
+  recovered combat lock: kill both bandits, then return for the body or leave.
+
+Six additional sources are standalone encounter maps: `l17` copies l0s1,
+`l18` copies l3s0, `l19` copies l8s0, `l20` copies l10s7, `l21` copies l7s9,
+and `l22` copies l13s0. Each contains one section and has no connection back
+into its source level.
+
+Gates: `stalker-content`'s source compiler tests and
+`stalker-play-export/tests/level_sources.rs`, which pair every compiled room
+with the N70 member imported once to create it and prove the fifteen untouched
+levels remain byte-identical.
+
+### The PDA and its map
+
+The recovered game has no map of a location at all: the world map screen
+travels between locations, and inside one there is nothing but the room you
+are in. Item 106 exists in the recovered tables with an icon, a weight (0.3)
+and no description, no price, and no use — the original never put it in
+anybody's hands. The shipped game makes it the PDA: 200 in the first two
+merchants' stock (at the head of it, where the player's own inventory sort
+also puts it), on the opening room's medkit body, and openable from the
+equipment screen or directly with `Z` while it is carried.
+
+What it opens is a map of the level, gated on the item and on the level
+having one. The picture is rendered once at export time from a single angled
+camera — the museum's framing, closer — together with a per-pixel room index,
+so the screen only composites: a room the player has stood in is drawn, a
+room whose door they have reached glows faintly, and everything else is
+black. WASD pans it, `q` recentres, and the pan is clamped to what the
+picture can actually show plus half a window of overscroll. Its description
+is authored into text slot 316 — blank in every surviving build — in the
+recovered layout: prose, then the price row, then the weight row.
+
+`GameConfig::pda_map` clears the feature; the gameplay oracle clears it.
+
+### Notifications, ambushes, and repaired quest choices
+
+Five smaller shipped divergences, each a `GameConfig` flag the oracle clears:
+
+- `item_notifications` adds picked-up items and character-level increases to
+  the money notification system. Money, items, and levels share one
+  right-side FIFO and a short empty beat between entries, so several rewards
+  remain visible and consecutive copies do not look like one held icon.
+  Level loads do not announce a location name; in particular, standalone
+  encounter rooms never borrow the name of the campaign room whose geometry
+  they copied. Purchases and items taken through an open exchange screen remain
+  quiet because that screen shows the transfer itself.
+- `random_encounters` ambushes the road to the three camps. Travelling to a
+  camp rolls once at departure (30%) and, on success, chooses a fraction along
+  the line from its start marker to its destination. The marker reaches that
+  point before one of the six standalone maps above loads, restocked with the
+  most experienced of the appropriate band, 30% of them promoted a faction
+  higher. The map draw excludes any pool room copied from the journey's
+  origin level — walking out of a location straight into a copy of one of
+  its own rooms reads as two of the same level rather than an ambush. The
+  three ambushed destinations (1, 6, 12) source no pool room, so no
+  destination filter is needed. Clearing it restores the map at the same fractional dot and
+  preselects—but does not automatically resume—the destination. Completion
+  recomputes that dot from the encounter's stored origin, destination and
+  fraction; it does not reuse the origin or trust a transient animation
+  marker. On that reopened map, confirming the origin is a real journey back
+  the way the player came rather than the recovered map close — mid-route
+  the marker stands at no location, and closing the screen would strand them
+  in the standalone ambush room. Any leg starting from the fractional dot,
+  forward or back, cannot immediately roll another encounter, and a
+  zero-length journey (the recovered reload-in-place confirmation) never
+  rolls one. Both departures from the mandatory l0 tutorial to l1 are safe:
+  neither l0s1-to-l1 nor the l0s0 return route rolls an encounter.
+  Encounter combat does not inherit the route origin room's campaign clear
+  bit. Once the final enemy finishes falling, its rendered corpse becomes a
+  searchable body holding every item from the copied room's deterministic
+  clear-reward array; none is granted directly and no screen opens by itself.
+  The roads to `l1` and `l6` add their 35%-chance magazine, money pickup or
+  medkit to that same body, while the road to `l12` has no additional rolled
+  reward. Every connectionless encounter map, including l21s0, restores the
+  map after its last enemy.
+- `modern_weapon_balance` also makes the character panel's accuracy point
+  real. The recovered `fireWeapon` overwrites the player's accuracy stat
+  with the weapon's constant on every shot, so the panel's compounding
+  +10%-of-itself upgrade and the Flash/Moonlight adjustments never survived
+  to a roll — the stat was display-only. Under the shipped balance the roll
+  and the panel both derive from the equipped weapon's table base, grown by
+  the same +10%-of-itself integer step once per purchased upgrade, plus the
+  artifacts' flat −10/+6 (tracked in `artifact_accuracy_delta`), capped at
+  100. The panel re-derives on upgrade, weapon switch, artifact change, and
+  policy install, so it always names the number the next shot rolls.
+  Clearing the flag restores the recovered stat lifecycle exactly, overwrite
+  and all.
+- `modern_weapon_balance` also has the Coward hand over an AK-47 when his
+  l5 quest ends, so a player who talks to everybody is armed for the balance
+  the same flag installs. The reward lives in a shipped `coward-shipped`
+  dialogue graph which retains the recovered unlock/map/trigger completion;
+  the recovered `coward` graph remains unchanged for the oracles. The same
+  policy sets the rifle's buy price to 1,000 (the recovered table says 1,500),
+  while the PDA's shipped price is 200. One `balanced_item_price` owner
+  supplies both exchange rendering and the actual debit.
+- `modern_reload_flow` refuses a reload on a full magazine, which the
+  recovered `reloadWeapon` would spend a magazine item to perform.
+- `fixed_parent_quest` selects the shipped `parent-shipped` graph. Asking
+  where the Battery is always opens l7, retains the player's money and leaves
+  Parent at phase 1; the explicit coffee-machine answer remains the 500-cost
+  shortcut to l9. The recovered `parent` graph remains unchanged for the
+  dialogue and gameplay oracles, including its same-press fallthrough.
+
 ## Input and lifecycle
 
 ### N70 versus other M3G devices

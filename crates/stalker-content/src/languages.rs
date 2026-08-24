@@ -133,6 +133,8 @@ pub struct Language {
     pub saves: SaveLabels,
     /// Localized action labels added to the recovered inventory chrome.
     pub inventory: InventoryLabels,
+    /// Localized in-world HUD copy added by the modern port.
+    pub hud: HudLabels,
     /// Localized dialogue copy added by the modern port without occupying or
     /// rewriting one of the recovered 395 legacy text slots.
     pub dialogue: DialogueLabels,
@@ -170,6 +172,15 @@ pub struct SettingsLabels {
     pub sound: String,
     pub vibration: String,
     pub aim_assist: String,
+    /// The row that opens the gameplay subwindow.
+    pub gameplay: String,
+    /// Pulling the trigger on an empty magazine reloads it.
+    pub auto_reload: String,
+    /// The recovered camera kick after a shot.
+    pub recoil: String,
+    /// A cleared room's items enter the inventory instead of waiting on the
+    /// searchable body.
+    pub auto_pickup: String,
     pub fullscreen: String,
     pub language: String,
 }
@@ -180,6 +191,10 @@ impl SettingsLabels {
             &self.sound,
             &self.vibration,
             &self.aim_assist,
+            &self.gameplay,
+            &self.auto_reload,
+            &self.recoil,
+            &self.auto_pickup,
             &self.fullscreen,
             &self.language,
         ]
@@ -203,6 +218,10 @@ pub struct HelpLabels {
     pub first_aid: String,
     pub return_through_door: String,
     pub pause: String,
+    /// The host fullscreen toggle (`F` / `F11` on PC).
+    pub fullscreen: String,
+    /// Opening the PDA's map (`Z` on PC), once the PDA is carried.
+    pub pda_map: String,
 }
 
 /// The symmetrical actions for the game's one save slot.
@@ -249,16 +268,39 @@ impl InventoryLabels {
     }
 }
 
+/// Modern in-world HUD copy the recovered 395-slot table has no entry for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HudLabels {
+    /// The title drawn across the frozen world while the game is paused.
+    /// The recovered build showed nothing at all; a paused screen that looks
+    /// identical to a hung one is the defect this closes.
+    pub paused: String,
+    /// The title of the PDA map screen. The device is a modern addition, so
+    /// it has no recovered text slot to draw from.
+    pub pda: String,
+}
+
+impl HudLabels {
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        [&self.paused, &self.pda].into_iter().map(String::as_str)
+    }
+}
+
 /// Modern dialogue copy that supplements, but never mutates, recovered slots.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DialogueLabels {
     /// Continued inline after Whistler's recovered successful-rescue reply.
     pub whistler_key_hint: String,
+    /// The rescued Whistler's one-line camp dismissal at the l1s0 fire, the
+    /// whole of the modern `whistler-camp` dialogue.
+    pub whistler_camp_dismissal: String,
 }
 
 impl DialogueLabels {
     pub fn iter(&self) -> impl Iterator<Item = &str> {
-        [&self.whistler_key_hint].into_iter().map(String::as_str)
+        [&self.whistler_key_hint, &self.whistler_camp_dismissal]
+            .into_iter()
+            .map(String::as_str)
     }
 }
 
@@ -288,6 +330,8 @@ impl HelpLabels {
             &self.first_aid,
             &self.return_through_door,
             &self.pause,
+            &self.fullscreen,
+            &self.pda_map,
         ]
         .into_iter()
         .map(String::as_str)
@@ -356,6 +400,7 @@ struct LanguageFile {
     help: HelpLabels,
     saves: SaveLabels,
     inventory: InventoryLabels,
+    hud: HudLabels,
     dialogue: DialogueLabels,
     text: LanguageText,
     font: FontFile,
@@ -455,6 +500,7 @@ pub fn parse_language(
         help: file.help,
         saves: file.saves,
         inventory: file.inventory,
+        hud: file.hud,
         dialogue: file.dialogue,
         code: file.code,
         order: file.order,
@@ -484,6 +530,7 @@ pub fn shipped_manifest(language: &Language) -> String {
         help: language.help.clone(),
         saves: language.saves.clone(),
         inventory: language.inventory.clone(),
+        hud: language.hud.clone(),
         dialogue: language.dialogue.clone(),
         text: LanguageText {
             catalog: None,
@@ -977,6 +1024,10 @@ pack = "d"
 sound = "sounds xx"
 vibration = "vibra xx"
 aim_assist = "aim assist xx"
+gameplay = "gameplay xx"
+auto_reload = "auto reload xx"
+recoil = "recoil xx"
+auto_pickup = "auto pickup xx"
 fullscreen = "fullscreen xx"
 language = "language xx"
 
@@ -989,6 +1040,8 @@ reload = "reload xx"
 first_aid = "first aid xx"
 return_through_door = "return xx"
 pause = "pause xx"
+fullscreen = "fullscreen xx"
+pda_map = "pda map xx"
 
 [saves]
 save_game = "save game xx"
@@ -1009,8 +1062,13 @@ weight = "weight xx"
 price = "price xx"
 use_item = "use xx"
 
+[hud]
+paused = "pause xx"
+pda = "pda xx"
+
 [dialogue]
 whistler_key_hint = "thanks xx"
+whistler_camp_dismissal = "leave xx"
 
 [text]
 source = "recovered"
@@ -1030,6 +1088,10 @@ default = true
 sound = "sounds yy"
 vibration = "vibra yy"
 aim_assist = "aim assist yy"
+gameplay = "gameplay yy"
+auto_reload = "auto reload yy"
+recoil = "recoil yy"
+auto_pickup = "auto pickup yy"
 fullscreen = "fullscreen yy"
 language = "language yy"
 
@@ -1042,6 +1104,8 @@ reload = "reload yy"
 first_aid = "first aid yy"
 return_through_door = "return yy"
 pause = "pause yy"
+fullscreen = "fullscreen yy"
+pda_map = "pda map yy"
 
 [saves]
 save_game = "save game yy"
@@ -1062,8 +1126,13 @@ weight = "weight yy"
 price = "price yy"
 use_item = "use yy"
 
+[hud]
+paused = "pause yy"
+pda = "pda yy"
+
 [dialogue]
 whistler_key_hint = "thanks yy"
+whistler_camp_dismissal = "leave yy"
 
 [text]
 source = "translated"

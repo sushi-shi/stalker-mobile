@@ -77,7 +77,7 @@ fn whistlers_rescue_reply_draws_the_localized_key_hint() {
         .cloned()
         .unwrap();
     let mut context = DialogueContext::default();
-    context.push_inventory_item(101);
+    context.push_inventory_item(stalker_engine::items::ItemId(101));
     let mut conversation = DialogueMachine::start(graph, 0, &mut context).unwrap();
     conversation.choose(0, &mut context).unwrap();
     conversation.choose(0, &mut context).unwrap();
@@ -285,7 +285,7 @@ fn real_jar_hud_chrome_draws_the_recovered_pixels() {
             .unwrap()
             .player
             .current_weapon_slot,
-        0,
+        stalker_engine::items::weapon_slot::PISTOL,
         "presentation does not rewrite equipped slots"
     );
 
@@ -660,6 +660,9 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
             sound: false,
             vibration: true,
             aim_assist: false,
+            auto_reload: false,
+            recoil: true,
+            auto_pickup: false,
         }]
     );
     let mut toggled_frame = surface();
@@ -684,6 +687,9 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
             sound: true,
             vibration: true,
             aim_assist: false,
+            auto_reload: false,
+            recoil: true,
+            auto_pickup: false,
             locale: chosen_locale
         }]
     );
@@ -927,5 +933,149 @@ fn real_jar_world_map_draws_a_repeatable_camp() {
         differing_near_camp > 0,
         "the repeatable camp draws no marker: the frame with it repeatable is \
          identical to the frame without, around its recovered position"
+    );
+}
+
+/// The retired Whistler's camp dismissal is runtime-authored: with a
+/// language tree it draws through the active face; a raw research archive
+/// has no words for it and paints no title line, exactly like the key-hint
+/// supplement above. The speaker name still comes from the recovered slot
+/// either way.
+#[test]
+fn the_camp_dismissal_draws_the_localized_line() {
+    let Some(jar) = jar_bytes() else {
+        return;
+    };
+    let content = Arc::new(ContentDatabase::import_jar(&jar).unwrap());
+    let languages = AuthoredLanguages::shipped().unwrap();
+    let localized_pack = ChromePack::load(
+        &|name| content.asset(name).map(|asset| asset.bytes().to_vec()),
+        languages.set().clone(),
+    )
+    .unwrap();
+    let raw_pack = ChromePack::from_content(&content).unwrap();
+
+    let mut session = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
+    session
+        .load_level(&LevelId::new("levels/l1").unwrap())
+        .unwrap();
+    session
+        .advance(16, [InputCommand::DismissNarrative])
+        .unwrap();
+    session
+        .start_dialogue(&DialogueId::new("whistler-camp").unwrap(), 0)
+        .unwrap();
+    let mut snapshot = session.snapshot();
+    snapshot.gameplay.as_mut().unwrap().mode = PlayMode::Dialogue;
+
+    let render = |pack: &ChromePack| {
+        let mut output = surface();
+        render_hud(
+            &mut output,
+            pack,
+            &ChromeFrame {
+                snapshot: &snapshot,
+                level_map: None,
+                wall_now: 0,
+                letov_easter_egg: false,
+            },
+            &mut HudState::default(),
+        );
+        output
+    };
+    let localized = render(&localized_pack);
+    let raw = render(&raw_pack);
+    // The dialogue panel furniture inks both renders identically; the
+    // difference inside the title band is exactly the localized glyph run
+    // the raw archive cannot word.
+    let line_height = localized_pack.font(0).height() as u32;
+    let changed_title_pixels = ((12 + line_height)..78)
+        .flat_map(|y| (10..160).map(move |x| (x, y)))
+        .filter(|&(x, y)| localized.pixel(x, y) != raw.pixel(x, y))
+        .count();
+    assert!(
+        changed_title_pixels > 10,
+        "the localized dismissal must ink the title band: {changed_title_pixels} changed pixels"
+    );
+}
+
+/// The paused world draws its localized title in the recovered amber
+/// highlight face, centered. Without a language tree the recovered silence
+/// is kept.
+#[test]
+fn the_paused_world_draws_a_localized_amber_title() {
+    let Some(jar) = jar_bytes() else {
+        return;
+    };
+    let content = Arc::new(ContentDatabase::import_jar(&jar).unwrap());
+    let languages = AuthoredLanguages::shipped().unwrap();
+    let localized = ChromePack::load(
+        &|name| content.asset(name).map(|asset| asset.bytes().to_vec()),
+        languages.set().clone(),
+    )
+    .unwrap();
+    let raw = ChromePack::from_content(&content).unwrap();
+
+    let mut session = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
+    session
+        .load_level(&LevelId::new("levels/l0").unwrap())
+        .unwrap();
+    session
+        .advance(16, [InputCommand::DismissNarrative])
+        .unwrap();
+    let running = session.snapshot();
+    let mut paused = running.clone();
+    paused.paused = true;
+
+    let render = |pack: &ChromePack, snapshot: &stalker_engine::GameSnapshot| {
+        let mut output = surface();
+        render_hud(
+            &mut output,
+            pack,
+            &ChromeFrame {
+                snapshot,
+                level_map: None,
+                wall_now: 0,
+                letov_easter_egg: false,
+            },
+            &mut HudState::default(),
+        );
+        output
+    };
+
+    // The title is the only difference between a running and a paused frame,
+    // and every pixel it adds is the recovered highlight amber.
+    let before = render(&localized, &running);
+    let after = render(&localized, &paused);
+    let amber = [0xee, 0x9d, 0x31, 0xff];
+    let mut added = 0;
+    let mut columns = Vec::new();
+    for y in 0..FAITHFUL_LOGICAL_HEIGHT {
+        for x in 0..FAITHFUL_LOGICAL_WIDTH {
+            if before.pixel(x, y) == after.pixel(x, y) {
+                continue;
+            }
+            assert_eq!(after.pixel(x, y), amber, "the title paints the amber face");
+            added += 1;
+            columns.push(x);
+        }
+    }
+    assert!(
+        added > 10,
+        "the paused title inks the screen: {added} pixels"
+    );
+    let left = *columns.iter().min().unwrap();
+    let right = *columns.iter().max().unwrap();
+    let center = (left + right) / 2;
+    assert!(
+        center.abs_diff(FAITHFUL_LOGICAL_WIDTH / 2) <= 3,
+        "the title is centered: spans {left}..={right}"
+    );
+
+    // A raw research archive has no word for it and keeps drawing nothing.
+    assert_eq!(
+        render(&raw, &running).rgba(),
+        render(&raw, &paused).rgba(),
+        "content without a language tree keeps the recovered silence"
     );
 }

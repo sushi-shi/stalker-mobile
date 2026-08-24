@@ -5,6 +5,7 @@
 //! escapes this crate.
 
 mod dialogue;
+pub mod encounter;
 pub mod enemy_pose;
 mod gameplay;
 pub mod items;
@@ -25,12 +26,13 @@ pub use enemy_pose::{
 };
 pub use gameplay::{
     available_map_journal, carried_weight_tenths, has_alternative_map_location,
-    is_map_location_available, nearby_usable_connection_index, secret_trader_unlocked, AimState,
-    ConnectionState, EncounterState, EndingState, GameplayCameraPose, GameplayPlayerPose,
-    GameplayScenePose, GameplayState, InteractiveState, MuzzleFlash, PlayMode, PlayerCombat,
-    ShopScreen, ShopState, TargetMarker, TransitionState, TravelState, DAMAGE_VIBRATION_MILLIS,
-    DEATH_MODE_MILLIS, ENDING_MODE_MILLIS, ENEMY_MOVEMENT_CYCLE_MILLIS, ENEMY_SPAWN_STANCE,
-    MAX_SECTIONS,
+    is_map_location_available, nearby_usable_connection_index, secret_trader_interactive_index,
+    secret_trader_unlocked, whistler_retired_to_camp, AimState, ConnectionState, EncounterState,
+    EndingState, GameplayCameraPose, GameplayPlayerPose, GameplayScenePose, GameplayState,
+    InteractiveState, MuzzleFlash, PlayMode, PlayerCombat, ShopScreen, ShopState, TargetMarker,
+    TransitionState, TravelState, DAMAGE_VIBRATION_MILLIS, DEATH_MODE_MILLIS, ENDING_MODE_MILLIS,
+    ENEMY_MOVEMENT_CYCLE_MILLIS, ENEMY_SPAWN_STANCE, MAX_SECTIONS, SECRET_TRADER_SITE,
+    WHISTLER_CAMP_SITE,
 };
 pub use level::LevelWorld;
 pub use random::JavaRandom;
@@ -38,7 +40,7 @@ pub use rig::{
     CharacterRig, CHARACTER_MODEL_ASSET, MUZZLE_FLASH_LIGHT_USER_ID, TARGET_ANCHOR_USER_IDS,
 };
 
-use gameplay::{FrameEffects, FrameInput};
+use gameplay::{FrameEffects, FrameInput, TravelDeparture};
 
 use bevy_ecs::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -56,6 +58,18 @@ use std::{
 #[serde(rename_all = "snake_case")]
 pub enum BehaviorProfile {
     FaithfulN70,
+}
+
+/// The authored environmental hazard presented by the current room.
+///
+/// The recovered damage routine collapses both hazards into one damage class,
+/// but the level scene still distinguishes an anomaly by placing the
+/// `GreenAcid1` object. A damaging room without that object is radiation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum AudibleHazard {
+    Anomaly,
+    Radiation { class: i32 },
 }
 
 /// The four recovered directional aim keys (`InputState`'s NAV_LEFT/RIGHT/
@@ -205,11 +219,11 @@ pub enum GameEvent {
     /// A merchant trigger (codes 1..=3) opened the trade screen with this
     /// stock list.
     MerchantOpened {
-        stock: Vec<i16>,
+        stock: Vec<items::ItemId>,
     },
     /// An interactive opened the item-transfer screen offering these items.
     TransferOpened {
-        items: Vec<i16>,
+        items: Vec<items::ItemId>,
     },
     /// The merchant or transfer screen closed back into play.
     ShopClosed,
@@ -224,6 +238,20 @@ pub enum GameEvent {
     /// state — the original counts paint frames against the measured FPS.
     MoneyNotification {
         amount: i32,
+    },
+    /// **Accepted port addition.** An item landed in the inventory.
+    ///
+    /// The recovered game announces money and nothing else, so a rifle picked
+    /// off a body arrives with no more feedback than the body closing. This is
+    /// the same announcement for the same event.
+    ItemNotification {
+        item: items::ItemId,
+    },
+    /// **Accepted port addition.** Experience crossed a character-level
+    /// threshold. Presentation queues this with item announcements so neither
+    /// can overwrite the other on a kill that also grants loot.
+    LevelNotification {
+        level: i32,
     },
 }
 
@@ -477,13 +505,55 @@ pub struct GameConfig {
     /// Open exchange screens on counterparty stock. The strict oracle clears
     /// this to retain the recovered player-first focus.
     pub counterparty_first_shop: bool,
+    /// Keep loot in corpse/stash transfer screens when a pickup is refused,
+    /// and move player-side gifts into that container. The strict oracle
+    /// clears this to retain the recovered destructive transfer behavior.
+    pub safe_transfer_pickups: bool,
+    /// See [`GameplayState::corpse_clear_rewards`], the deliberate divergence
+    /// this seeds: a cleared room's rewards wait on the enemy killed last
+    /// instead of entering the inventory. The strict oracle clears it to
+    /// retain the recovered automatic award.
+    pub corpse_clear_rewards: bool,
     /// Integrate held direction keys on every host frame using rates derived
     /// from the recovered 2/8/10-degree-per-100-ms steps. The strict oracle
     /// clears this to retain the original discrete paint-frame behavior.
     pub continuous_key_aim: bool,
+    /// See [`GameplayState::modern_reload_flow`], the deliberate
+    /// divergence this seeds: an emptied pistol clip must be worked before
+    /// the pistol fires again. The strict oracle clears it to recover the
+    /// same-frame refill.
+    pub modern_reload_flow: bool,
     /// Whether the recovered 300 ms enemy target snap is active. Faithful
     /// engine construction keeps it; modern hosts seed the user setting off.
     pub aim_assist: bool,
+    /// See [`GameplayState::auto_reload`], the user setting this seeds:
+    /// pulling the trigger on an empty magazine works the action. Off by
+    /// default, like the setting the player toggles.
+    pub auto_reload: bool,
+    /// See [`GameplayState::auto_pickup`], the user setting this seeds: a
+    /// cleared room's remaining items enter the inventory directly, each
+    /// announced by its notification, instead of waiting on the searchable
+    /// body. Off by default.
+    pub auto_pickup: bool,
+    /// See [`GameplayState::recoil_enabled`]: the recovered camera kick,
+    /// on by default because it is what the original does.
+    pub recoil_enabled: bool,
+    /// See [`GameplayState::modern_weapon_balance`], the deliberate
+    /// divergence this seeds. The strict oracle clears it to restore the
+    /// recovered one-shot kill.
+    pub modern_weapon_balance: bool,
+    /// See [`GameplayState::pda_map`], the deliberate divergence this drives.
+    pub pda_map: bool,
+    /// See [`GameplayState::item_notifications`].
+    pub item_notifications: bool,
+    /// Use the shipped Parent graph in which accepting the Battery job does
+    /// not fall through into its 500-money shortcut. The strict oracle clears
+    /// this to retain the recovered same-press defect.
+    pub fixed_parent_quest: bool,
+    /// **Deliberate divergence, on by default.** Ambushes on the road to the
+    /// three camps; see [`encounter`]. Cleared, travel is the recovered
+    /// straight line.
+    pub random_encounters: bool,
 }
 
 impl Default for GameConfig {
@@ -494,14 +564,28 @@ impl Default for GameConfig {
             slot_accurate_item_selection: true,
             preserve_shop_selection: true,
             counterparty_first_shop: true,
+            safe_transfer_pickups: true,
+            corpse_clear_rewards: true,
             continuous_key_aim: true,
+            modern_reload_flow: true,
+            recoil_enabled: true,
+            modern_weapon_balance: true,
+            pda_map: true,
+            item_notifications: true,
+            fixed_parent_quest: true,
+            random_encounters: true,
             aim_assist: true,
+            auto_reload: false,
+            auto_pickup: false,
         }
     }
 }
 
 pub struct GameSession {
     content: Arc<ContentDatabase>,
+    /// The one planned or active ambush: its standalone map, route fraction,
+    /// roster and reward. See [`encounter`].
+    pending_encounter: Option<encounter::Encounter>,
     profile: BehaviorProfile,
     world: World,
     dialogue: Option<DialogueMachine>,
@@ -528,16 +612,37 @@ pub struct GameSession {
     /// the rig is: it is policy, not campaign state, so a record must not be
     /// able to carry it.
     slot_accurate_item_selection: bool,
+    modern_reload_flow: bool,
+    auto_reload: bool,
+    auto_pickup: bool,
+    recoil_enabled: bool,
+    modern_weapon_balance: bool,
+    pda_map: bool,
+    item_notifications: bool,
+    fixed_parent_quest: bool,
+    random_encounters: bool,
     /// [`GameConfig::preserve_shop_selection`], likewise installed into every
     /// gameplay state as session policy rather than persisted campaign state.
     preserve_shop_selection: bool,
     /// [`GameConfig::counterparty_first_shop`], retained as session policy.
     counterparty_first_shop: bool,
+    /// [`GameConfig::safe_transfer_pickups`], retained as session policy.
+    safe_transfer_pickups: bool,
+    /// [`GameConfig::corpse_clear_rewards`], retained as session policy.
+    corpse_clear_rewards: bool,
     /// [`GameConfig::continuous_key_aim`], retained as session policy rather
     /// than save data just like the other deliberate modernizations.
     continuous_key_aim: bool,
     /// [`GameConfig::aim_assist`], retained across level loads and restores.
     aim_assist: bool,
+}
+
+/// Neither exit from the mandatory opening tutorial may insert another fight.
+fn tutorial_departure_is_safe(source_level: Option<&LevelId>, departure: TravelDeparture) -> bool {
+    source_level.is_some_and(|level| level.as_str() == "levels/l0")
+        && departure.origin_location == 0
+        && matches!(departure.origin_section, 0 | 1)
+        && departure.destination_location == 1
 }
 
 impl GameSession {
@@ -566,6 +671,7 @@ impl GameSession {
         let rig = CharacterRig::from_content(&content).unwrap_or_default();
         Ok(Self {
             content,
+            pending_encounter: None,
             profile: config.profile,
             world,
             dialogue: None,
@@ -576,8 +682,19 @@ impl GameSession {
             key_aim: KeyAimState::default(),
             rig,
             slot_accurate_item_selection: config.slot_accurate_item_selection,
+            modern_reload_flow: config.modern_reload_flow,
+            auto_reload: config.auto_reload,
+            auto_pickup: config.auto_pickup,
+            recoil_enabled: config.recoil_enabled,
+            modern_weapon_balance: config.modern_weapon_balance,
+            pda_map: config.pda_map,
+            item_notifications: config.item_notifications,
+            fixed_parent_quest: config.fixed_parent_quest,
+            random_encounters: config.random_encounters,
             preserve_shop_selection: config.preserve_shop_selection,
             counterparty_first_shop: config.counterparty_first_shop,
+            safe_transfer_pickups: config.safe_transfer_pickups,
+            corpse_clear_rewards: config.corpse_clear_rewards,
             continuous_key_aim: config.continuous_key_aim,
             aim_assist: config.aim_assist,
         })
@@ -587,6 +704,30 @@ impl GameSession {
     /// acquisition: firing and the hostile crosshair still use the recovered
     /// aim window, but manual mouse/key deltas are never locked out when the
     /// assist is off.
+    /// The player's auto-reload setting, applied live like aim assist.
+    pub fn set_auto_reload(&mut self, enabled: bool) {
+        self.auto_reload = enabled;
+        if let Some(gameplay) = self.gameplay.as_mut() {
+            gameplay.auto_reload = enabled;
+        }
+    }
+
+    /// The player's auto-pickup setting, applied live like auto-reload.
+    pub fn set_auto_pickup(&mut self, enabled: bool) {
+        self.auto_pickup = enabled;
+        if let Some(gameplay) = self.gameplay.as_mut() {
+            gameplay.auto_pickup = enabled;
+        }
+    }
+
+    /// The player's recoil setting, applied live.
+    pub fn set_recoil_enabled(&mut self, enabled: bool) {
+        self.recoil_enabled = enabled;
+        if let Some(gameplay) = self.gameplay.as_mut() {
+            gameplay.recoil_enabled = enabled;
+        }
+    }
+
     pub fn set_aim_assist(&mut self, enabled: bool) {
         self.aim_assist = enabled;
         if let Some(gameplay) = self.gameplay.as_mut() {
@@ -648,7 +789,7 @@ impl GameSession {
         if shop.screen != ShopScreen::Trade {
             return false;
         }
-        let letov_stock = items::merchant_stock(items::MerchantTier::Letov);
+        let letov_stock = items::merchant_stock(items::MerchantTier::Letov, self.pda_map);
         shop.counterparty_items = letov_stock.to_vec();
         shop.counterparty_count = shop.counterparty_items.len() as i32;
         shop.counterparty_selected = shop
@@ -720,6 +861,15 @@ impl GameSession {
         );
         self.drain_dialogue_item_operations();
         self.sync_dialogue_context();
+        // A session with a conversation mounted is in dialogue mode, which is
+        // what the recovered `beginDialogue` does and what the choice input
+        // path checks before it advances one. Reaching this entry point
+        // without the mode left a mounted dialogue that no key could answer.
+        if let Some(gameplay) = self.gameplay.as_mut() {
+            if gameplay.mode == PlayMode::Playing {
+                gameplay.mode = PlayMode::Dialogue;
+            }
+        }
         Ok(())
     }
 
@@ -819,7 +969,13 @@ impl GameSession {
     /// Loads a level for play through the one shared construction and starts
     /// a fresh N70 campaign in it (`resetForNewGame` + `loadLocation`).
     pub fn load_level(&mut self, level_id: &LevelId) -> Result<(), EngineError> {
-        let level = LevelWorld::build(&self.content, level_id)?;
+        // Through the campaign construction, like every other way a session
+        // reaches a level: this is how a new game starts in both hosts, and
+        // using the campaign construction here is what makes the conditional
+        // Whistler-at-his-fire addition agree across a new game, restore and
+        // later travel. Static additions already live in compiled level source.
+        let level =
+            LevelWorld::build_for_campaign(&self.content, level_id, &self.dialogue_context)?;
         let initial_phases: BTreeMap<String, i32> = stalker_content::n70_dialogue_bindings()
             .iter()
             .map(|binding| (binding.id.clone(), binding.initial_phase))
@@ -851,6 +1007,40 @@ impl GameSession {
     /// The loaded shared level construction, if any.
     pub fn level_world(&self) -> Option<&LevelWorld> {
         self.level.as_ref()
+    }
+
+    /// Environmental hazard audible in the currently presented room.
+    /// Loading, map, ending and death screens deliberately report silence;
+    /// dialogue and a walk within the room keep its environment sounding.
+    pub fn audible_hazard(&self) -> Option<AudibleHazard> {
+        let (level, gameplay) = self.level.as_ref().zip(self.gameplay.as_ref())?;
+        if !matches!(
+            gameplay.mode,
+            gameplay::PlayMode::Playing
+                | gameplay::PlayMode::Dialogue
+                | gameplay::PlayMode::SublevelConnection
+                | gameplay::PlayMode::FinalizeSublevelConnection
+        ) {
+            return None;
+        }
+        let section = level.map().sections.get(gameplay.current_section)?;
+        let anomaly = level
+            .map()
+            .object_registry
+            .as_ref()
+            .is_some_and(|registry| {
+                section.instances.iter().any(|instance| {
+                    instance
+                        .object_index
+                        .and_then(|index| registry.definitions.get(usize::from(index)))
+                        .is_some_and(|definition| definition.model.starts_with("GreenAcid1_00."))
+                })
+            });
+        if anomaly {
+            return Some(AudibleHazard::Anomaly);
+        }
+        let class = gameplay.radiation_class(level.map());
+        (class >= 0).then_some(AudibleHazard::Radiation { class })
     }
 
     /// Replaces the recovered upright placement boxes for rendered type-4
@@ -894,7 +1084,7 @@ impl GameSession {
     }
 
     /// Grants an item through the recovered `addInventoryItem` rules.
-    pub fn give_item(&mut self, raw_item_id: i16) -> Result<(), EngineError> {
+    pub fn give_item(&mut self, raw_item_id: items::ItemId) -> Result<(), EngineError> {
         let gameplay = self
             .gameplay
             .as_mut()
@@ -963,7 +1153,7 @@ impl GameSession {
 
     /// Uses or equips an item through the recovered `activateInventoryItem`
     /// rules.
-    pub fn use_item(&mut self, raw_item_id: i16) -> Result<(), EngineError> {
+    pub fn use_item(&mut self, raw_item_id: items::ItemId) -> Result<(), EngineError> {
         let gameplay = self
             .gameplay
             .as_mut()
@@ -978,7 +1168,7 @@ impl GameSession {
     }
 
     /// Discards an item through the recovered `removeInventoryItem` rules.
-    pub fn remove_item(&mut self, raw_item_id: i16) -> Result<(), EngineError> {
+    pub fn remove_item(&mut self, raw_item_id: items::ItemId) -> Result<(), EngineError> {
         let gameplay = self
             .gameplay
             .as_mut()
@@ -991,7 +1181,7 @@ impl GameSession {
     /// Unequips an item through the recovered `deactivateInventoryItem`
     /// rules: the pistol refuses, armors and artifacts reverse their stats,
     /// and a rifle hands back to the pistol.
-    pub fn deactivate_item(&mut self, raw_item_id: i16) -> Result<(), EngineError> {
+    pub fn deactivate_item(&mut self, raw_item_id: items::ItemId) -> Result<(), EngineError> {
         let gameplay = self
             .gameplay
             .as_mut()
@@ -1041,7 +1231,6 @@ impl GameSession {
         let location = saved.current_location;
         let level_id = locations::level_of_location(location)
             .map_err(|error| EngineError::Save(error.to_string()))?;
-        let level = LevelWorld::build(&self.content, &level_id)?;
 
         // The record's campaign half, onto boot statics: dialogue phases,
         // the two story booleans, money, experience and level, and the three
@@ -1077,6 +1266,9 @@ impl GameSession {
         let legacy_item_types = context.migrate_inventory_item_ids();
         saved.migrate_inventory_references(&mut context.inventory, legacy_item_types);
 
+        // Built after the campaign half exists: the construction stages the
+        // accepted campaign additions from the restored record's own state.
+        let level = LevelWorld::build_for_campaign(&self.content, &level_id, &context)?;
         let gameplay =
             GameplayState::continue_saved_game(level.map(), self.rig.clone(), &mut context, &saved);
         self.dialogue = None;
@@ -1477,6 +1669,14 @@ impl GameSession {
                 &mut effects,
             );
         }
+        if let Some(departure) = effects.travel_started.take() {
+            self.plan_encounter(departure);
+        }
+        if effects.encounter_reached {
+            if let Some(encounter) = self.pending_encounter.as_mut() {
+                encounter.active = true;
+            }
+        }
         self.sync_dialogue_context();
 
         if effects.unpause {
@@ -1489,6 +1689,56 @@ impl GameSession {
         }
         if let Some(speaker) = effects.begin_dialogue_speaker.take() {
             self.begin_speaker_dialogue(speaker)?;
+        }
+        // An ambush ends when the last of it is down: all copied section
+        // rewards plus the separately rolled reward become one corpse-loot
+        // transfer. The journey they set out on does not resume by itself —
+        // the road took them somewhere, and where to go next is the map's
+        // question again, which is theirs to answer.
+        if self.encounter_cleared() {
+            let encounter = self
+                .pending_encounter
+                .take()
+                .expect("encounter_cleared is gated on a pending encounter");
+            let route_position = encounter.route.and_then(|route| {
+                self.map_positions
+                    .as_ref()
+                    .and_then(|positions| route.map_position(positions))
+            });
+            if let Some(gameplay) = self.gameplay.as_mut() {
+                gameplay.random_encounter_active = false;
+                if let Some(route) = encounter.route {
+                    gameplay.current_location = route.origin_location;
+                    gameplay.map_continuation_destination = Some(route.destination_location);
+                    if let Some(position) = route_position {
+                        gameplay.map_position_override = Some(position);
+                    }
+                }
+            }
+            // Standalone encounter maps deliberately have no connection. The
+            // map is their exit, restored only after the final enemy so it
+            // cannot be used to abandon the fight.
+            self.dialogue_context
+                .flags
+                .insert("map-available".to_owned());
+            // The copied room's ordinary rewards already wait in the section
+            // table with a corpse marked to hold them; only the separately
+            // rolled road reward still has to join them, through the same
+            // classification the kill used (money is granted outright, an
+            // item joins the body).
+            if let Some(reward) = encounter.reward {
+                if let Some(gameplay) = self.gameplay.as_mut() {
+                    if let Some(level) = self.level.as_ref() {
+                        gameplay.stage_clear_reward(
+                            level.map(),
+                            &mut self.dialogue_context,
+                            reward,
+                            &mut effects,
+                        );
+                    }
+                }
+            }
+            self.sync_dialogue_context();
         }
         let section_changed = effects
             .game
@@ -1515,9 +1765,37 @@ impl GameSession {
         location: i32,
         effects: &mut FrameEffects,
     ) -> Result<(), EngineError> {
-        let level_id = locations::level_of_location(location)
-            .map_err(|error| EngineError::Save(error.to_string()))?;
-        let level = LevelWorld::build(&self.content, &level_id)?;
+        // Encounter selection happened when the player confirmed the route;
+        // loading only consumes a plan whose marker has now reached its
+        // stored fraction.
+        let ambush = self
+            .pending_encounter
+            .as_ref()
+            .filter(|encounter| encounter.active)
+            .cloned();
+        let (level_id, location) = match &ambush {
+            Some(encounter) => {
+                let route_location = encounter
+                    .route
+                    .map(|route| route.origin_location)
+                    .unwrap_or(encounter.map.map_location);
+                (
+                    locations::level_of_location(encounter.map.level)
+                        .map_err(|error| EngineError::Save(error.to_string()))?,
+                    route_location,
+                )
+            }
+            None => (
+                locations::level_of_location(location)
+                    .map_err(|error| EngineError::Save(error.to_string()))?,
+                location,
+            ),
+        };
+        let mut level =
+            LevelWorld::build_for_campaign(&self.content, &level_id, &self.dialogue_context)?;
+        if let Some(encounter) = &ambush {
+            level = level.with_encounter(&encounter.archetypes);
+        }
         {
             let gameplay = self
                 .gameplay
@@ -1531,11 +1809,99 @@ impl GameSession {
                 &mut random.0,
                 effects,
             );
+            gameplay.random_encounter_active = ambush.is_some();
         }
         self.level = Some(level);
         self.sync_dialogue_context();
+        if ambush.is_some() {
+            // Arriving in the ambush means arriving in its room, not at the
+            // section the load would otherwise have opened. The plan remains
+            // the one owner of its route and reward until the room is clear.
+            self.enter_section_for_diagnostic(0, 0)?;
+        }
         effects.game.push(GameEvent::LocationLoaded { location });
         Ok(())
+    }
+
+    /// Whether the ambush the player is standing in is over.
+    fn encounter_cleared(&self) -> bool {
+        if !self
+            .pending_encounter
+            .as_ref()
+            .is_some_and(|encounter| encounter.active)
+        {
+            return false;
+        }
+        let Some(gameplay) = self.gameplay.as_ref() else {
+            return false;
+        };
+        gameplay.current_section == 0
+            && gameplay.enemies.dying == -1
+            && gameplay
+                .defeated
+                .first()
+                .is_some_and(|defeated| !defeated.is_empty() && defeated.iter().all(|down| *down))
+    }
+
+    /// Rolls once when a route begins, then pins the encounter to a fraction
+    /// of that exact line. A continuation from an encounter position is safe:
+    /// its non-location start point is itself the cooldown, and is cleared
+    /// only on reaching a real destination.
+    fn plan_encounter(&mut self, departure: TravelDeparture) {
+        let source_level = self.level.as_ref().map(LevelWorld::level_id);
+        // An inactive plan only belongs to the journey which created it. If
+        // an older save or an interrupted host frame carries one into a new
+        // confirmation, it has no marker fraction on this new journey and
+        // would otherwise suppress every later encounter.
+        if self
+            .pending_encounter
+            .as_ref()
+            .is_some_and(|encounter| !encounter.active)
+        {
+            self.pending_encounter = None;
+        }
+        // A zero-length journey — the recovered reload-in-place confirmation
+        // — has no road for an ambush to stand on.
+        if !self.random_encounters
+            || self.pending_encounter.is_some()
+            || departure.start_position.is_some()
+            || departure.destination_location == departure.origin_location
+            || tutorial_departure_is_safe(source_level, departure)
+        {
+            return;
+        }
+        if self.map_positions.is_none() {
+            return;
+        }
+        let Some(mut encounter) = ({
+            let mut random = self.world.resource_mut::<RandomState>();
+            let rolled = encounter::roll(
+                departure.origin_location,
+                departure.destination_location,
+                encounter::MAX_ENCOUNTER_ENEMIES,
+                &mut random.0,
+            );
+            rolled.map(|encounter| (encounter, random.0.random_int(999) as u16 + 1))
+        })
+        .map(|(mut encounter, fraction)| {
+            encounter.route = Some(encounter::EncounterRoute {
+                origin_location: departure.origin_location,
+                destination_location: departure.destination_location,
+                fraction_per_mille: fraction,
+            });
+            encounter
+        }) else {
+            return;
+        };
+        let fraction = encounter
+            .route
+            .expect("a planned encounter owns its route")
+            .fraction_per_mille;
+        if let Some(gameplay) = self.gameplay.as_mut() {
+            gameplay.travel.encounter_fraction_per_mille = Some(fraction);
+        }
+        encounter.active = false;
+        self.pending_encounter = Some(encounter);
     }
 
     /// Applies the campaign consequences a dialogue press deferred to the
@@ -1554,7 +1920,17 @@ impl GameSession {
             .as_ref()
             .and_then(|dialogue| dialogue.view(&self.dialogue_context).ok())
         {
-            let spent = EntityId::new(view.dialogue.as_str())
+            // A shipped graph may be a content variant of a recovered
+            // speaker. Its actions still address the level entity by the
+            // recovered speaker ID; resolving that owner here preserves the
+            // original clear-trigger tail instead of leaving Coward usable
+            // forever merely because his reward graph has a distinct ID.
+            let entity = match view.dialogue.as_str() {
+                "coward-shipped" => "coward",
+                "parent-shipped" => "parent",
+                recovered => recovered,
+            };
+            let spent = EntityId::new(entity)
                 .ok()
                 .and_then(|entity| self.dialogue_context.entity_triggers.get(&entity))
                 .is_some_and(|trigger| trigger == "none");
@@ -1564,7 +1940,7 @@ impl GameSession {
                     if let Some(code) =
                         gameplay.interactive_trigger_codes[section].get_mut(index.max(0) as usize)
                     {
-                        *code = 0;
+                        *code = items::trigger_code::NONE;
                     }
                 }
             }
@@ -1600,12 +1976,49 @@ impl GameSession {
         else {
             return Ok(());
         };
-        let id = DialogueId::new(binding.id.clone())
+        // Accepted port addition: at the campfire the staged trigger carries
+        // Whistler's recovered speaker code, but the retired Whistler opens
+        // his one-line dismissal, never the recovered l4 rescue graph. The
+        // recovered l4 entity cannot reach this arm — its trigger is cleared
+        // by the rescue that sets the very flag this condition needs.
+        let retired_at_camp = binding.id == "whistler"
+            && self.gameplay.as_ref().is_some_and(|gameplay| {
+                gameplay.current_location == gameplay::WHISTLER_CAMP_SITE.0
+            })
+            && gameplay::whistler_retired_to_camp(&self.dialogue_context);
+        if retired_at_camp {
+            let id = DialogueId::new("whistler-camp")
+                .map_err(|error| EngineError::Dialogue(error.to_string()))?;
+            self.start_dialogue(&id, 0)?;
+            if let Some(gameplay) = self.gameplay.as_mut() {
+                gameplay.mode = PlayMode::Dialogue;
+            }
+            self.world
+                .resource_mut::<PendingEvents>()
+                .game
+                .push(GameEvent::DialogueStarted { dialogue: id });
+            return Ok(());
+        }
+        // The shipped l5 quest owns its AK reward in content. The recovered
+        // Coward graph remains installed under `coward` for the strict
+        // gameplay/dialogue oracles; only production weapon policy selects
+        // the additional graph.
+        let dialogue_id = match binding.id.as_str() {
+            "coward" if self.modern_weapon_balance => "coward-shipped",
+            "parent" if self.fixed_parent_quest => "parent-shipped",
+            recovered => recovered,
+        };
+        let id = DialogueId::new(dialogue_id)
+            .map_err(|error| EngineError::Dialogue(error.to_string()))?;
+        // A shipped graph is a behavior variant, not a second character: its
+        // phases remain owned by the recovered speaker ID in campaign saves
+        // and in mission-completion writes.
+        let phase_owner = DialogueId::new(binding.id.as_str())
             .map_err(|error| EngineError::Dialogue(error.to_string()))?;
         let phase = self
             .dialogue_context
             .dialogue_phases
-            .get(&id)
+            .get(&phase_owner)
             .copied()
             .unwrap_or(binding.initial_phase);
         if phase < 0 {
@@ -1660,6 +2073,7 @@ impl GameSession {
             closed_locations: campaign.closed_locations,
             repeatable_locations: campaign.repeatable_locations,
             pending_travel_location: campaign.pending_travel_location,
+            pending_encounter: self.pending_encounter.clone(),
             ending_triggered: campaign.ending_triggered,
             level: self.level.as_ref().map(|level| level.level_id().clone()),
             gameplay: self.gameplay.clone(),
@@ -1695,18 +2109,9 @@ impl GameSession {
             .insert_resource(RandomState(JavaRandom::from_state(snapshot.random_state)));
         self.level = None;
         self.gameplay = None;
-        if let Some(level_id) = snapshot.level.clone() {
-            self.level = Some(LevelWorld::build(&self.content, &level_id)?);
-            self.gameplay = snapshot.gameplay.clone();
-            if let Some(gameplay) = self.gameplay.as_mut() {
-                gameplay.migrate_restored();
-                // The rig is content, not campaign state: re-read it from the
-                // archive this session actually holds rather than trusting
-                // whatever the record was written against.
-                gameplay.rig = self.rig.clone();
-            }
-            self.install_session_policy();
-        }
+        // The campaign half is assembled before the level so the shared
+        // construction can stage the accepted campaign additions from the
+        // restored state.
         self.dialogue_context = DialogueContext {
             flags: snapshot.flags.clone(),
             inventory: snapshot.inventory.clone(),
@@ -1739,6 +2144,23 @@ impl GameSession {
             ending_triggered: snapshot.ending_triggered,
             ..DialogueContext::default()
         };
+        if let Some(level_id) = snapshot.level.clone() {
+            let level =
+                LevelWorld::build_for_campaign(&self.content, &level_id, &self.dialogue_context)?;
+            self.gameplay = snapshot.gameplay.clone();
+            if let Some(gameplay) = self.gameplay.as_mut() {
+                gameplay.migrate_restored();
+                // A save written before a staged interactive existed carries
+                // the shorter recovered trigger table; join the staged tail.
+                gameplay.reconcile_interactive_codes(level.map());
+                // The rig is content, not campaign state: re-read it from the
+                // archive this session actually holds rather than trusting
+                // whatever the record was written against.
+                gameplay.rig = self.rig.clone();
+            }
+            self.level = Some(level);
+            self.install_session_policy();
+        }
         let legacy_item_types = self.dialogue_context.migrate_inventory_item_ids();
         if let Some(gameplay) = self.gameplay.as_mut() {
             gameplay.migrate_inventory_references(
@@ -1759,6 +2181,7 @@ impl GameSession {
             pending_travel_location: snapshot.pending_travel_location,
             ending_triggered: snapshot.ending_triggered,
         });
+        self.pending_encounter = snapshot.pending_encounter;
         self.dialogue = active_dialogue
             .map(|state| {
                 let graph = self
@@ -1927,11 +2350,29 @@ impl GameSession {
         let slot_accurate = self.slot_accurate_item_selection;
         let preserve_shop_selection = self.preserve_shop_selection;
         let counterparty_first_shop = self.counterparty_first_shop;
+        let safe_transfer_pickups = self.safe_transfer_pickups;
+        let corpse_clear_rewards = self.corpse_clear_rewards;
+        let modern_reload_flow = self.modern_reload_flow;
+        let auto_reload = self.auto_reload;
+        let auto_pickup = self.auto_pickup;
+        let recoil_enabled = self.recoil_enabled;
+        let modern_weapon_balance = self.modern_weapon_balance;
+        let pda_map = self.pda_map;
+        let item_notifications = self.item_notifications;
         let aim_assist = self.aim_assist;
         if let Some(gameplay) = self.gameplay.as_mut() {
             gameplay.slot_accurate_item_selection = slot_accurate;
             gameplay.preserve_shop_selection = preserve_shop_selection;
             gameplay.counterparty_first_shop = counterparty_first_shop;
+            gameplay.safe_transfer_pickups = safe_transfer_pickups;
+            gameplay.corpse_clear_rewards = corpse_clear_rewards;
+            gameplay.modern_reload_flow = modern_reload_flow;
+            gameplay.auto_reload = auto_reload;
+            gameplay.auto_pickup = auto_pickup;
+            gameplay.recoil_enabled = recoil_enabled;
+            gameplay.modern_weapon_balance = modern_weapon_balance;
+            gameplay.pda_map = pda_map;
+            gameplay.item_notifications = item_notifications;
             gameplay.aim_assist = aim_assist;
         }
     }
@@ -1987,7 +2428,7 @@ pub struct GameSnapshot {
     pub next_inventory_item_id: u32,
     /// The five-slot quest tail (`GameState.questItemIds`).
     #[serde(default)]
-    pub quest_items: Vec<i16>,
+    pub quest_items: Vec<items::ItemId>,
     /// Signed 32-bit modern balance. The JSON save keeps values above the
     /// retail Java `short` ceiling without narrowing.
     pub money: i32,
@@ -1997,6 +2438,10 @@ pub struct GameSnapshot {
     pub closed_locations: BTreeSet<String>,
     pub repeatable_locations: BTreeSet<String>,
     pub pending_travel_location: Option<String>,
+    /// **Accepted port addition.** The ambush the player is standing in:
+    /// standalone map, roster, and reward. `None` on the open road.
+    #[serde(default)]
+    pub pending_encounter: Option<encounter::Encounter>,
     pub ending_triggered: bool,
     /// The loaded level and its faithful gameplay state, when a level world
     /// is active.
@@ -2494,6 +2939,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn both_l0_tutorial_departures_are_encounter_free() {
+        let l0 = LevelId::new("levels/l0").unwrap();
+        let l2 = LevelId::new("levels/l2").unwrap();
+        let departure = TravelDeparture {
+            origin_location: 0,
+            origin_section: 0,
+            destination_location: 1,
+            start_position: None,
+        };
+        assert!(tutorial_departure_is_safe(Some(&l0), departure));
+        let direct_departure = TravelDeparture {
+            origin_section: 1,
+            ..departure
+        };
+        assert!(tutorial_departure_is_safe(Some(&l0), direct_departure));
+        assert!(!tutorial_departure_is_safe(
+            Some(&l0),
+            TravelDeparture {
+                origin_location: 2,
+                ..departure
+            }
+        ));
+        assert!(!tutorial_departure_is_safe(Some(&l2), departure));
+        assert!(!tutorial_departure_is_safe(
+            Some(&l0),
+            TravelDeparture {
+                destination_location: 6,
+                ..departure
+            }
+        ));
+    }
+
+    #[test]
     fn save_has_no_schema_version_field() {
         let save = SaveGame {
             snapshot: GameSnapshot {
@@ -2513,6 +2991,7 @@ mod tests {
                 closed_locations: BTreeSet::new(),
                 repeatable_locations: BTreeSet::new(),
                 pending_travel_location: None,
+                pending_encounter: None,
                 ending_triggered: false,
                 level: None,
                 gameplay: None,

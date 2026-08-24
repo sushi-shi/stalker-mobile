@@ -10,6 +10,10 @@ export const test = base.extend<{ browserErrors: string[] }>({
     });
     page.on("pageerror", (error) => errors.push(`page: ${error.message}`));
     page.on("requestfailed", (request) => {
+      // ERR_ABORTED is a cancellation, not a failure: museum selections
+      // navigate, and navigating away aborts the idle warm's in-flight
+      // fetches. Real network failures report their own error codes.
+      if (request.failure()?.errorText === "net::ERR_ABORTED") return;
       errors.push(`request: ${request.method()} ${request.url()} (${request.failure()?.errorText})`);
     });
     await use(errors);
@@ -32,8 +36,12 @@ export async function openViewer(
   sha256: string,
   textureSet = "set-0",
   expectedBackend = "webgl2",
+  // An exhibit whose renderer is one card among several — the reconstructed
+  // effect behind a plain texture — opens on that card by name.
+  node?: string,
 ) {
-  await page.goto(`/museum/${sha256}/?textures=${textureSet}&test=1`, { waitUntil: "networkidle" });
+  const address = `?textures=${textureSet}${node ? `&node=${node}` : ""}&test=1`;
+  await page.goto(`/museum/${sha256}/${address}`, { waitUntil: "networkidle" });
   const host = page.locator("[data-rust-viewer]");
   await expect
     .poll(async () => {
@@ -107,6 +115,48 @@ export async function levelCameraState(page: Page) {
     return JSON.parse(viewer.camera_state_json());
   });
 }
+
+/// The deployed play page, ready to draw. The generous allowance is the
+/// software adapter's first pipeline compile, not network time.
+export async function openPlay(page: Page) {
+  await page.goto("/play/?test=1", { waitUntil: "networkidle" });
+  const canvas = page.locator("[data-play-canvas]");
+  await expect(canvas).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
+  return canvas;
+}
+
+/// The recovered chrome flow's active screen, by its shared
+/// `ChromeScreen::name()` (main_menu/narrative/playing/list/...).
+export const chromeScreen = (page: Page) =>
+  page.evaluate(() =>
+    (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.chrome_screen());
+
+/// A real keypress through the page's recovered key mapping. Focus is
+/// blurred first so the key cannot re-activate the last clicked button.
+export const pressKey = async (page: Page, code: string) => {
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
+  await page.keyboard.press(code);
+};
+
+/// Drives the recovered boot flow into gameplay: the first-boot ENABLE_SOUND
+/// confirmation ("yes" on the right soft key) when it is up, fire on the
+/// default "New game" row, then the right-soft-key narrative skip. Every
+/// step is screen-polled: fixed sleeps have already shipped one flake.
+export const enterPlaying = async (page: Page) => {
+  if ((await chromeScreen(page)) === "sound_confirm") {
+    await pressKey(page, "KeyE");
+  }
+  await expect.poll(() => chromeScreen(page)).toBe("main_menu");
+  await pressKey(page, "Enter");
+  await expect.poll(() => chromeScreen(page)).toBe("narrative");
+  await pressKey(page, "KeyE");
+  await expect.poll(() => chromeScreen(page)).toBe("playing");
+  // Let the render loop draw the first gameplay frame (the chrome overlay
+  // texture updates inside the frame loop).
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  }));
+};
 
 /// A numeric DOM attribute, with absence kept distinguishable from zero.
 ///

@@ -18,6 +18,8 @@
 //! byte wrap included. `World.thirdPersonTransitionActive` is engine state
 //! and hides the weapon/reticle layer exactly as `Hud.render` gates it.
 
+use std::collections::VecDeque;
+
 use stalker_engine::locations::{location_name, MAP_LOCATION_ORDER};
 use stalker_engine::{
     nearby_usable_connection_index, DialogueView, GameEvent, GameSnapshot, GameplayState, PlayMode,
@@ -33,7 +35,7 @@ use crate::surface::Surface;
 use crate::text::{
     draw_glyph_run, draw_text, draw_unsigned_integer, draw_wrapped_text, key_slot,
     measure_glyphs_with_cell_spacing, measure_text_with_cell_spacing, text_glyphs_signed,
-    wrap_text, NEWLINE_GLYPH, SPACE_GLYPH,
+    unsigned_decimal_glyphs, wrap_text, NEWLINE_GLYPH, SPACE_GLYPH,
 };
 use crate::{FAITHFUL_LOGICAL_HEIGHT as HEIGHT_U32, FAITHFUL_LOGICAL_WIDTH as WIDTH_U32};
 
@@ -44,6 +46,7 @@ const HEIGHT: i32 = HEIGHT_U32 as i32;
 pub mod text_id {
     pub const LEFT_SOFT_MENU: usize = 1;
     pub const MAP: usize = 38;
+    pub const PLAYER_LEVEL: usize = 39;
     pub const LOADING: usize = 41;
     pub const MONEY_SYMBOL: usize = 66;
     pub const TO_BE: usize = 368;
@@ -247,7 +250,8 @@ pub fn nearby_dialogue_trigger(gameplay: &GameplayState) -> Option<usize> {
         .interactive_trigger_codes
         .get(gameplay.current_section)?;
     codes.iter().enumerate().find_map(|(index, code)| {
-        (gameplay.interactives.inside_aim.get(index).copied() == Some(true) && *code != 0)
+        (gameplay.interactives.inside_aim.get(index).copied() == Some(true)
+            && *code != stalker_engine::items::trigger_code::NONE)
             .then_some(index)
     })
 }
@@ -435,6 +439,13 @@ impl DialogueChromeState {
 }
 
 /// The `Hud` statics the engine treats as presentation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HudNotification {
+    Money(i32),
+    Item(stalker_engine::items::ItemId),
+    PlayerLevel(i32),
+}
+
 #[derive(Debug, Clone)]
 pub struct HudState {
     pub damage_overlay_active: bool,
@@ -442,14 +453,15 @@ pub struct HudState {
     recoil_active: bool,
     recoil_started_at: i32,
     muzzle_flash_pending: bool,
-    /// `Hud.moneyNotificationActive` / `GameState.moneyNotificationAmount`.
-    money_notification_active: bool,
-    money_notification_amount: i32,
-    /// `Hud.moneyNotificationFrame` — a Java byte, so it wraps at 127. On a
-    /// host whose measured FPS exceeds 127 the recovered `frame > fps` test
-    /// can therefore never pass, exactly as the original arithmetic would
-    /// behave at that rate; the notification then holds until the next one.
-    money_notification_frame: i8,
+    /// Money, pickup, and level announcements share one side slot and FIFO.
+    /// One kill can grant several items and cross a level threshold in the
+    /// same frame, and none may overwrite another.
+    notification: Option<HudNotification>,
+    notification_queue: VecDeque<HudNotification>,
+    notification_frame: i8,
+    /// A short empty beat makes two consecutive copies of the same item read
+    /// as two announcements instead of one sprite held for twice as long.
+    notification_gap_frames: i32,
     /// `PlatformUtil.framesPerSecond`, measured by `recordFrame()`'s
     /// recovered arithmetic on the wall clock (boot value 30).
     frames_per_second: i32,
@@ -466,9 +478,10 @@ impl Default for HudState {
             recoil_active: false,
             recoil_started_at: 0,
             muzzle_flash_pending: false,
-            money_notification_active: false,
-            money_notification_amount: 0,
-            money_notification_frame: 0,
+            notification: None,
+            notification_queue: VecDeque::new(),
+            notification_frame: 0,
+            notification_gap_frames: 0,
             frames_per_second: 30,
             frames_since_sample: 0,
             fps_sample_start_wall: 0,
@@ -478,10 +491,51 @@ impl Default for HudState {
 }
 
 impl HudState {
+    fn enqueue_notification(&mut self, notification: HudNotification) {
+        if self.notification.is_none()
+            && self.notification_queue.is_empty()
+            && self.notification_gap_frames == 0
+        {
+            self.notification = Some(notification);
+            self.notification_frame = 0;
+        } else {
+            self.notification_queue.push_back(notification);
+        }
+    }
+
+    fn tick_queued_notification(&mut self) -> Option<HudNotification> {
+        if self.notification.is_none() {
+            if self.notification_gap_frames > 0 {
+                self.notification_gap_frames -= 1;
+                return None;
+            }
+            self.notification = self.notification_queue.pop_front();
+            self.notification_frame = 0;
+        }
+        let current = self.notification?;
+        self.notification_frame = self.notification_frame.wrapping_add(1);
+        if i32::from(self.notification_frame) <= self.frames_per_second {
+            return Some(current);
+        }
+        self.notification_frame = 0;
+        self.notification = None;
+        if !self.notification_queue.is_empty() {
+            self.notification_gap_frames = (self.frames_per_second / 5).max(1);
+        }
+        None
+    }
+
     /// `PlatformUtil.recordFrame()`'s recovered arithmetic: count paints
     /// within the sample window; past 1000 ms publish
     /// `max(1, frames * elapsed / 1000)` — the elapsed scaling included —
     /// and restart the sample.
+    /// The measured paint rate, for the engine rules that branch on it
+    /// (`updateWeaponRecoilCamera`). Presentation measures; the engine
+    /// decides.
+    pub fn frames_per_second(&self) -> i32 {
+        self.frames_per_second
+    }
+
     fn record_frame(&mut self, wall_now: i64) {
         let elapsed = wall_now - self.fps_sample_start_wall;
         if elapsed <= 1_000 {
@@ -494,22 +548,16 @@ impl HudState {
         self.fps_sample_start_wall = wall_now;
     }
 
-    /// `drawMoneyNotification()`'s expiry head: increment the recovered byte
-    /// counter and expire past the measured FPS. Returns whether the amount
-    /// still draws this paint.
-    fn tick_money_notification(&mut self) -> bool {
-        self.money_notification_frame = self.money_notification_frame.wrapping_add(1);
-        if i32::from(self.money_notification_frame) > self.frames_per_second {
-            self.money_notification_frame = 0;
-            self.money_notification_active = false;
-            return false;
-        }
-        true
-    }
-
     /// Folds one frame's engine events and snapshot into the recovered
     /// presentation latches. Call once per advanced frame, before rendering.
     pub fn observe(&mut self, events: &[GameEvent], snapshot: &GameSnapshot, wall_now: i64) {
+        // `PlatformUtil.recordFrame()`: the recovered sample is per presented
+        // frame. It lives here rather than in `render_hud` because a host may
+        // cache the chrome overlay and repaint it only when it changes —
+        // counting those repaints measured about one frame per second, which
+        // silently disabled every rule that branches on the rate (the weapon
+        // recoil below ten frames, the money notification's lifetime).
+        self.record_frame(wall_now);
         let Some(gameplay) = snapshot.gameplay.as_ref() else {
             return;
         };
@@ -530,11 +578,18 @@ impl HudState {
                     self.damage_overlay_until = sim + 500;
                 }
                 // `startMoneyNotification()`: the engine reports the exact
-                // recovered call, amount included.
+                // recovered call, amount included. Shipped presentation puts
+                // it through the same FIFO as every other gain.
                 GameEvent::MoneyNotification { amount } => {
-                    self.money_notification_amount = *amount;
-                    self.money_notification_frame = 0;
-                    self.money_notification_active = true;
+                    self.enqueue_notification(HudNotification::Money(*amount));
+                }
+                // The shipped announcements, on the recovered one's terms: the
+                // same lifetime, the same corner of the screen.
+                GameEvent::ItemNotification { item } => {
+                    self.enqueue_notification(HudNotification::Item(*item));
+                }
+                GameEvent::LevelNotification { level } => {
+                    self.enqueue_notification(HudNotification::PlayerLevel(*level));
                 }
                 _ => {}
             }
@@ -585,9 +640,7 @@ pub fn render_hud(
     let Some(gameplay) = frame.snapshot.gameplay.as_ref() else {
         return;
     };
-    // `PlatformUtil.recordFrame()`: every world paint samples the FPS the
-    // money notification's paint-frame lifetime is measured against.
-    state.record_frame(frame.wall_now);
+
     match gameplay.mode {
         PlayMode::LoadLocation | PlayMode::FinalizeSublevelConnection | PlayMode::LoadRequested => {
             draw_loading_screen(surface, pack);
@@ -636,11 +689,36 @@ pub fn render_hud(
             if gameplay.player.anti_radiation_active {
                 draw_radiation_bar(surface, pack, gameplay);
             }
-            if state.money_notification_active {
-                draw_money_notification(surface, pack, state);
+            draw_queued_notification(surface, pack, state);
+            if frame.snapshot.paused {
+                draw_paused_title(surface, pack);
             }
         }
     }
+}
+
+/// Accepted port addition: the recovered build froze the world on the pause
+/// key and drew nothing, which is indistinguishable from a hung game. The
+/// title uses the recovered highlight face (font 0, the archive's amber
+/// `0xEE9D31` cells) rather than an invented colour, and the language tree
+/// words it. Content with no language tree keeps the recovered silence.
+fn draw_paused_title(surface: &mut Surface, pack: &ChromePack) {
+    let Some(language) = pack.language() else {
+        return;
+    };
+    let Ok(glyphs) = pack.encode(&language.hud.paused) else {
+        return;
+    };
+    let font = pack.font(0);
+    surface.reset_clip();
+    draw_glyph_run(
+        surface,
+        font,
+        &glyphs,
+        WIDTH / 2,
+        (HEIGHT - font.height()) / 2,
+        1,
+    );
 }
 
 /// `drawWeaponAndMuzzleFlash(byte)`.
@@ -681,8 +759,8 @@ fn draw_weapon_and_muzzle_flash(
 /// `Hud.drawWeaponAndMuzzleFlash`'s coordinate or timing rules into the site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WeaponExhibitFrame {
-    pub current_slot: i8,
-    pub previous_slot: i8,
+    pub current_slot: stalker_engine::items::WeaponSlot,
+    pub previous_slot: stalker_engine::items::WeaponSlot,
     pub simulation_time_ms: i32,
     pub reload_started_at_ms: Option<i32>,
     pub switch_started_at_ms: Option<i32>,
@@ -709,7 +787,7 @@ fn draw_weapon_layer(
     base: i32,
     frame: WeaponExhibitFrame,
 ) {
-    let slot = frame.current_slot.max(0) as usize;
+    let slot = frame.current_slot.index();
     let Some(sprite) = weapons.get(slot) else {
         return;
     };
@@ -717,10 +795,10 @@ fn draw_weapon_layer(
     let mut y = base - sprite.height as i32;
     if frame.muzzle_flash_visible {
         let (dx, dy) = match frame.current_slot {
-            1 => (25, 10), // AK-47
-            2 => (10, 25), // Groza OC-14
-            3 => (10, 20), // Enfield L85S
-            _ => (0, 0),
+            stalker_engine::items::weapon_slot::AK_47 => (25, 10),
+            stalker_engine::items::weapon_slot::GROZA_OC_14 => (10, 25),
+            stalker_engine::items::weapon_slot::ENFIELD_L85S => (10, 20),
+            stalker_engine::items::weapon_slot::PISTOL => (0, 0),
         };
         surface.draw_image(
             muzzle_flash,
@@ -745,7 +823,7 @@ fn draw_weapon_layer(
         let duration = 1_000;
         if elapsed <= duration {
             if elapsed <= duration / 2 {
-                let previous_slot = frame.previous_slot.max(0) as usize;
+                let previous_slot = frame.previous_slot.index();
                 if let Some(previous) = weapons.get(previous_slot) {
                     surface.draw_image(
                         previous,
@@ -788,8 +866,8 @@ fn draw_aim_reticle(
         .get(gameplay.current_section)
         .and_then(|codes| codes.get(trigger))
         .copied()
-        .unwrap_or(0);
-    let Some(label) = speaker_label(pack, gameplay, code, letov_easter_egg) else {
+        .unwrap_or(stalker_engine::items::trigger_code::NONE);
+    let Some(label) = speaker_label(pack, gameplay, code.0, letov_easter_egg) else {
         return;
     };
     let font = pack.font(0);
@@ -931,7 +1009,7 @@ fn draw_bottom_hud(
     let ammo = gameplay
         .player
         .weapon_ammo_by_slot
-        .get(gameplay.player.current_weapon_slot.max(0) as usize)
+        .get(gameplay.player.current_weapon_slot.index())
         .copied()
         .unwrap_or(0);
     let ammo_x = (readout_x + 24)
@@ -952,12 +1030,21 @@ fn draw_bottom_hud(
         text_y,
         0,
     );
+    // The second number is what a reload can actually deliver: the carried
+    // spare magazine's recovered capacity, or 0 on the weapon's last
+    // magazine — an accepted port aid over the recovered static capacity.
+    // The capacities come from the engine's own magazine rule rather than a
+    // second table here. The pistol never reloads and keeps its recovered 12.
     let magazine = match gameplay.player.current_weapon_slot {
-        0 => 12,
-        1 => 30,
-        2 => 20,
-        3 => 25,
-        _ => 0,
+        stalker_engine::items::weapon_slot::PISTOL => 12,
+        slot => frame
+            .snapshot
+            .inventory
+            .iter()
+            .filter_map(|item| stalker_engine::items::magazine_rule(item.item_type))
+            .find(|(magazine_slot, _, _)| *magazine_slot == slot.index())
+            .map(|(_, _, rounds)| rounds)
+            .unwrap_or(0),
     };
     draw_unsigned_integer(
         surface,
@@ -1059,29 +1146,63 @@ fn draw_radiation_bar(surface: &mut Surface, pack: &ChromePack, gameplay: &Gamep
     }
 }
 
-/// `drawMoneyNotification()`: the lifetime is counted in paint frames
-/// against the measured FPS, exactly as the original increments its byte
-/// counter on every draw and expires past `PlatformUtil.framesPerSecond`.
-fn draw_money_notification(surface: &mut Surface, pack: &ChromePack, state: &mut HudState) {
-    if !state.tick_money_notification() {
+/// One right-side FIFO for money, items, and character levels. It retains the
+/// recovered money lifetime and money layout; the two shipped event types use
+/// that same slot rather than competing overlays.
+fn draw_queued_notification(surface: &mut Surface, pack: &ChromePack, state: &mut HudState) {
+    let Some(notification) = state.tick_queued_notification() else {
         return;
+    };
+    match notification {
+        HudNotification::Money(amount) => {
+            // The original's `< 100` branch is dead: `< 1000` overrides it.
+            let digits = if amount >= 1_000 { 4 } else { 3 };
+            let x = WIDTH - (6 * digits);
+            let y = HEIGHT / 2;
+            let font = pack.font(0);
+            draw_unsigned_integer(surface, font, amount, x, y, 0);
+            draw_text(
+                surface,
+                &pack.data.text,
+                font,
+                text_id::MONEY_SYMBOL,
+                WIDTH - 6,
+                y,
+                0,
+            );
+        }
+        HudNotification::Item(item) => {
+            let sprite = crate::inventory::item_sprite_id(item);
+            if sprite.0 < 0 {
+                return;
+            }
+            let width = crate::inventory::item_width(pack, item);
+            crate::sprites::draw_composite(
+                surface,
+                pack,
+                sprite,
+                WIDTH - width.max(0) - 2,
+                HEIGHT / 2,
+            );
+        }
+        HudNotification::PlayerLevel(level) => {
+            let mut glyphs = text_glyphs_signed(&pack.data.text, text_id::PLAYER_LEVEL);
+            glyphs.extend(unsigned_decimal_glyphs(level));
+            let font = pack.font(0);
+            let right = WIDTH - 2;
+            let y = HEIGHT / 2;
+            draw_glyph_run(surface, font, &glyphs, right, y, 2);
+            // The packed font has no stable cross-language `+` glyph slot.
+            // Draw the sign as the same one-pixel HUD stroke immediately to
+            // the left of the localized level label.
+            let label_width = crate::text::measure_glyphs(font, &glyphs);
+            let plus_x = right - label_width - 5;
+            let plus_y = y + font.height() / 2;
+            surface.set_color(0xEE9D31);
+            surface.fill_rect(plus_x, plus_y, 3, 1);
+            surface.fill_rect(plus_x + 1, plus_y - 1, 1, 3);
+        }
     }
-    let amount = state.money_notification_amount;
-    // The original's `< 100` branch is dead: `< 1000` overrides it.
-    let digits = if amount >= 1_000 { 4 } else { 3 };
-    let x = WIDTH - (6 * digits);
-    let y = HEIGHT / 2;
-    let font = pack.font(0);
-    draw_unsigned_integer(surface, font, amount, x, y, 0);
-    draw_text(
-        surface,
-        &pack.data.text,
-        font,
-        text_id::MONEY_SYMBOL,
-        WIDTH - 6,
-        y,
-        0,
-    );
 }
 
 /// `drawLoadingScreen()`.
@@ -1204,8 +1325,13 @@ fn draw_world_map(
     let (selected_x, selected_y) = map_location_position(pack, gameplay.selected_location);
     if gameplay.travel.active {
         let elapsed = (frame.wall_now - gameplay.travel.started_at_millis) as i32;
-        let (start_x, start_y) =
-            map_location_position(pack, i32::from(gameplay.travel.start_location));
+        let (start_x, start_y) = gameplay
+            .travel
+            .start_position
+            .map(|position| (position[0], position[1]))
+            .unwrap_or_else(|| {
+                map_location_position(pack, i32::from(gameplay.travel.start_location))
+            });
         let dx = selected_x - start_x;
         let dy = selected_y - start_y;
         let duration = (1_000 * ((dx * dx + dy * dy) as f64).sqrt() as i32) / 30;
@@ -1222,6 +1348,11 @@ fn draw_world_map(
                 0,
             );
         }
+    } else if let Some([x, y]) = gameplay.map_position_override {
+        // A cleared encounter leaves the player between locations. Keep the
+        // travel dot on the rolled route point until they confirm the next
+        // leg instead of snapping it to the room which donated the scenery.
+        draw_sprite(surface, pack, sprite_id::MAP_TRAVEL_MARKER, x, y, 0);
     }
     surface.draw_line(selected_x, 0, selected_x, HEIGHT);
     surface.draw_line(0, selected_y, WIDTH, selected_y);
@@ -1423,11 +1554,12 @@ fn draw_dialogue_screen(
 
     // drawDialogueTitle: the current node's speech line, wrapped at 150 and
     // auto-scrolled after four seconds when it overflows the 66-pixel band.
-    if let Some(title_slot) = view
-        .speech
-        .last()
-        .and_then(|speech| key_slot(speech.text.as_str()))
-    {
+    let title_key = view.speech.last().map(|speech| speech.text.as_str());
+    let title_slot = title_key.and_then(key_slot);
+    // The one runtime-authored speech line: the retired Whistler's camp
+    // dismissal, worded by the language tree rather than a recovered slot.
+    let camp_dismissal = title_key == Some(stalker_content::WHISTLER_CAMP_DISMISSAL_KEY);
+    if title_slot.is_some() || camp_dismissal {
         let runtime_lines = monologue.map(|(speaker, lines)| {
             state
                 .dialogue
@@ -1438,21 +1570,22 @@ fn draw_dialogue_screen(
                 150,
             )
         });
-        let supplemented_lines =
-            (runtime_lines.is_none() && speaker_code == Some(16) && title_slot == 162)
-                .then(|| {
-                    pack.language().and_then(|language| {
-                        whistler_rescue_reply_lines(
-                            pack,
-                            title_slot,
-                            &language.dialogue.whistler_key_hint,
-                            150,
-                        )
-                    })
-                })
-                .flatten();
+        let supplemented_lines = if runtime_lines.is_some() {
+            None
+        } else if camp_dismissal {
+            pack.language().map(|language| {
+                wrap_runtime_line(pack, &language.dialogue.whistler_camp_dismissal, 150)
+            })
+        } else if speaker_code == Some(16) && title_slot == Some(162) {
+            pack.language().and_then(|language| {
+                whistler_rescue_reply_lines(pack, 162, &language.dialogue.whistler_key_hint, 150)
+            })
+        } else {
+            None
+        };
         let ledger_lines = (runtime_lines.is_none() && supplemented_lines.is_none())
-            .then(|| wrap_text(&pack.data.text, font0, title_slot, 150));
+            .then(|| title_slot.map(|slot| wrap_text(&pack.data.text, font0, slot, 150)))
+            .flatten();
         let line_count = runtime_lines.as_ref().map_or_else(
             || {
                 supplemented_lines
@@ -1506,12 +1639,12 @@ fn draw_dialogue_screen(
                     0,
                 );
             }
-        } else if let Some(lines) = ledger_lines {
+        } else if let (Some(slot), Some(lines)) = (title_slot, ledger_lines) {
             draw_wrapped_text(
                 surface,
                 &pack.data.text,
                 font0,
-                title_slot,
+                slot,
                 10,
                 state.dialogue.title_draw_y,
                 0,
@@ -1704,40 +1837,70 @@ mod tests {
         assert_eq!(sparse.options_scroll_offset, 2);
     }
 
-    /// The money notification lives for `framesPerSecond` paints and one
-    /// more (`frame > fps` expires), and the recovered byte counter wraps at
-    /// 127 — past a measured 127 FPS the expiry test can never pass, exactly
-    /// as the original arithmetic behaves at that rate.
+    /// Every gain now uses the recovered money lifetime. The byte counter
+    /// still wraps at 127, preserving the original high-FPS edge case.
     #[test]
-    fn the_money_notification_expires_in_recovered_paint_frames() {
+    fn the_gain_fifo_uses_the_recovered_money_clock() {
         let mut state = HudState {
-            money_notification_active: true,
-            money_notification_amount: 250,
             frames_per_second: 30,
             ..HudState::default()
         };
+        state.enqueue_notification(HudNotification::Money(250));
         for _ in 0..30 {
-            assert!(state.tick_money_notification());
+            assert_eq!(
+                state.tick_queued_notification(),
+                Some(HudNotification::Money(250))
+            );
         }
-        assert!(
-            !state.tick_money_notification(),
-            "frame 31 > fps 30 expires"
-        );
-        assert!(!state.money_notification_active);
-        assert_eq!(state.money_notification_frame, 0);
+        assert_eq!(state.tick_queued_notification(), None);
+        assert_eq!(state.notification, None);
+        assert_eq!(state.notification_frame, 0);
 
         let mut fast = HudState {
-            money_notification_active: true,
-            money_notification_amount: 250,
             frames_per_second: 200,
             ..HudState::default()
         };
+        fast.enqueue_notification(HudNotification::Money(250));
         for _ in 0..1_000 {
-            fast.tick_money_notification();
+            fast.tick_queued_notification();
         }
-        assert!(
-            fast.money_notification_active,
+        assert_eq!(
+            fast.notification,
+            Some(HudNotification::Money(250)),
             "the byte counter wraps below 200, so the expiry never fires"
+        );
+    }
+
+    #[test]
+    fn money_items_and_levels_wait_for_each_other_with_a_visible_gap() {
+        let mut state = HudState {
+            frames_per_second: 1,
+            ..HudState::default()
+        };
+        state.enqueue_notification(HudNotification::Money(100));
+        state.enqueue_notification(HudNotification::Item(stalker_engine::items::ItemId(102)));
+        state.enqueue_notification(HudNotification::Item(stalker_engine::items::ItemId(102)));
+        state.enqueue_notification(HudNotification::PlayerLevel(2));
+
+        assert_eq!(
+            state.tick_queued_notification(),
+            Some(HudNotification::Money(100))
+        );
+        assert_eq!(state.tick_queued_notification(), None);
+        assert_eq!(state.tick_queued_notification(), None, "the visible gap");
+        assert_eq!(
+            state.tick_queued_notification(),
+            Some(HudNotification::Item(stalker_engine::items::ItemId(102)))
+        );
+        assert_eq!(state.tick_queued_notification(), None);
+        assert_eq!(
+            state.tick_queued_notification(),
+            None,
+            "identical items separate"
+        );
+        assert_eq!(
+            state.tick_queued_notification(),
+            Some(HudNotification::Item(stalker_engine::items::ItemId(102)))
         );
     }
 

@@ -14,9 +14,14 @@ fn content() -> Option<Arc<ContentDatabase>> {
 }
 
 /// The hard convergence criterion: play and inspection consume one level
-/// construction. `GameSession::load_level` and `InspectionSession::open_level`
-/// must observe byte-identical section and viewpoint camera seeds because
-/// both run the same `LevelWorld::build`.
+/// construction. They observe byte-identical section and viewpoint camera
+/// seeds because both run the same `LevelWorld::build`.
+///
+/// Both modes read exactly the level records in the supplied content. This
+/// test deliberately supplies the N70 archive, so it covers recovered rooms;
+/// the play-export source gates cover the modern compiled rooms separately.
+/// Conditional Whistler-at-his-fire state is absent from every fresh campaign
+/// world. A level that differs here is a divergence nobody decided.
 #[test]
 fn play_and_inspection_share_one_level_construction() {
     let Some(content) = content() else {
@@ -75,7 +80,10 @@ fn l0_new_game_baseline_and_deterministic_frames() {
     assert_eq!(gameplay.player.current_health, 100);
     assert_eq!(gameplay.player.maximum_health, 100);
     assert_eq!(gameplay.player.weapon_ammo_by_slot, [12, 0, 0, 0]);
-    assert_eq!(gameplay.player.current_weapon_slot, 0);
+    assert_eq!(
+        gameplay.player.current_weapon_slot,
+        stalker_engine::items::weapon_slot::PISTOL
+    );
     assert!(gameplay.player.switch_animation_active);
     assert_eq!(snapshot.money, 0);
     assert_eq!(

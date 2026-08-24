@@ -1,106 +1,12 @@
 ---
 import Layout from "../../layouts/Layout.astro";
 import ResourceCard from "../../components/ResourceCard.astro";
-import { isExhibit, kindLabel, loadCatalog, museumG2dNodes, museumM3gNodes, resourceArchives, resourceVersionKey } from "../../lib/catalog";
-import type { DerivedAsset, ResourceRecord } from "../../lib/types";
-
-interface ExhibitEntry {
-  resource: ResourceRecord;
-  variants: ResourceRecord[];
-  derivative?: DerivedAsset;
-  node?: { userId: number | string; label: string; eyebrow?: string; kind?: string };
-}
+import { BASELINE_BUILD, loadCatalog, museumShelves } from "../../lib/catalog";
 
 const catalog = loadCatalog();
-const exhibits = catalog.resources.filter(isExhibit);
-const BASELINE_BUILD = "nokia-n70.jar";
-const resourcesByKind = new Map<string, ResourceRecord[]>();
-for (const exhibit of exhibits) {
-  // Z1 and Mascot MBAC files paired by the recovered level records are one
-  // logical object family. Keep unpaired Mascot-only characters, effects and
-  // props in their source-format group.
-  const shelfKind = exhibit.model_version_family ? "model/level-object" : exhibit.kind;
-  resourcesByKind.set(shelfKind, [...(resourcesByKind.get(shelfKind) ?? []), exhibit]);
-}
-// Most museum items remain byte-distinct payloads: grouping arbitrary files by
-// name would hide localized resources such as the Czech N70 `d` pack. Built
-// maps are different: the M3G and Mascot payloads with one `lN` name are the
-// same semantic room graph expressed for two recovered renderer lineages, and
-// their exhibit already exposes those payloads as versions of one family.
-// PNGs get one narrower exception: two encodings of the same named decoded
-// pixels are one visual exhibit. Their source records and per-build targets
-// remain separate variants behind that card.
-const resourceGroups = [...resourcesByKind].map(([kind, resources]) => {
-  let entries: ExhibitEntry[];
-  if (kind === "custom/level") {
-    entries = [...Map.groupBy(resources, (resource) => resourceVersionKey(resource)).values()].map((variants) => ({
-      resource: variants.find((variant) => resourceArchives(variant).includes(BASELINE_BUILD)) ?? variants[0],
-      variants,
-    }));
-  } else if (kind === "model/level-object") {
-    entries = [...Map.groupBy(resources, (resource) => resourceVersionKey(resource)).values()].map((variants) => ({
-      resource: variants.find((variant) => resourceArchives(variant).includes(BASELINE_BUILD)) ?? variants[0],
-      variants,
-    }));
-  } else if (kind === "custom/g2d") {
-    entries = resources.flatMap<ExhibitEntry>((resource) => {
-      const nodes = museumG2dNodes(resource);
-      return nodes.length
-        ? nodes.map(({ derivative, userId, label }) => ({
-          resource,
-          variants: [resource],
-          derivative,
-          node: {
-            userId,
-            label,
-            kind: "custom/g2d",
-            eyebrow: `g2d node · ${derivative?.width ?? "?"}×${derivative?.height ?? "?"}`,
-          },
-        }))
-        : [{ resource, variants: [resource] }];
-    });
-  } else if (kind === "image/png") {
-    entries = [...Map.groupBy(resources, (resource) =>
-      `${resourceVersionKey(resource)}:${resource.pixel_sha256 ?? resource.sha256}`).values()]
-      .map((variants) => ({
-        resource: variants.find((variant) => resourceArchives(variant).includes(BASELINE_BUILD)) ?? variants[0],
-        variants,
-      }));
-  } else {
-    entries = resources.map((resource) => ({ resource, variants: [resource] }));
-  }
-  return {
-    kind,
-    label: kind === "custom/level"
-      ? "Built maps"
-      : kind === "model/level-object"
-        ? "Level object models"
-        : kindLabel(kind),
-    entries,
-  };
-});
-const m3gNodeEntries = exhibits.flatMap<ExhibitEntry>((resource) =>
-  museumM3gNodes(resource).map(({ derivative, ...node }) => ({
-    resource,
-    variants: [resource],
-    derivative,
-    node,
-  })));
-const weaponNodeEntries = m3gNodeEntries.filter((entry) => typeof entry.node?.userId === "number");
-const m3gEffectEntries = [...Map.groupBy(
-  m3gNodeEntries.filter((entry) => entry.node?.userId === "effect"),
-  (entry) => resourceVersionKey(entry.resource),
-).values()].map((entries) => {
-  const preferred = entries.find((entry) => resourceArchives(entry.resource).includes(BASELINE_BUILD));
-  const entry = preferred ?? entries[0];
-  return { ...entry, variants: entries.map((candidate) => candidate.resource) };
-});
-const exhibitGroups = [
-  ...resourceGroups,
-  ...(weaponNodeEntries.length || m3gEffectEntries.length
-    ? [{ kind: "model/m3g-node", label: "m3g nodes", entries: [...weaponNodeEntries, ...m3gEffectEntries] }]
-    : []),
-];
+// The museum's one ordering, shared with the exhibit pages' Previous/Next
+// walk so the grid and the walk can never disagree about what follows what.
+const exhibitGroups = museumShelves(catalog);
 // The museum opens on the quality baseline rather than on the union of all 46
 // builds: the corpus-wide listing shows one game as 46 overlapping inventories,
 // which is a research view, not an entrance. `?build=all` is the explicit way

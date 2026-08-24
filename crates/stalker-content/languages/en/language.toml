@@ -9,6 +9,10 @@ default = true
 sound = "sounds"
 vibration = "vibra"
 aim_assist = "aim assist"
+gameplay = "gameplay"
+auto_reload = "auto reload"
+recoil = "recoil"
+auto_pickup = "auto pickup"
 fullscreen = "fullscreen"
 language = "language"
 
@@ -21,12 +25,14 @@ reload = "reload weapon"
 first_aid = "use first aid"
 return_through_door = "return through door"
 pause = "pause"
+fullscreen = "fullscreen"
+pda_map = "PDA map"
 
 [saves]
-save_game = "Save Game"
-load_game = "Load Game"
-upload_save = "Upload Save"
-download_save = "Download Save"
+save_game = "save game"
+load_game = "load game"
+upload_save = "upload save"
+download_save = "download save"
 discard_progress_warning = "Unsaved progress will be lost. Continue?"
 overwrite_save_warning = "The previous save will be overwritten. Continue?"
 
@@ -41,8 +47,13 @@ weight = "weight"
 price = "price"
 use_item = "use"
 
+[hud]
+paused = "Pause"
+pda = "PDA"
+
 [dialogue]
 whistler_key_hint = "I've got a stash deeper in the Zone. Here's the key."
+whistler_camp_dismissal = "Go away, stalker."
 
 [text]
 source = "recovered"
@@ -51,6 +62,10 @@ archive = "nokia-6630_en.jar"
 [[text.overrides]]
 slot = 22
 value = "Load save"
+
+[[text.overrides]]
+slot = 316
+value = "An inseparable part of a stalker's gear. Mostly used to keep in touch with other stalkers, or as a map.\nPrice: 200.\nWeight: 0.3."
 
 [font]
 archive = "nokia-6630_en.jar"

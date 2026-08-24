@@ -17,9 +17,10 @@
 //! stop yet, so the director stops the channel on the edge that leaves the
 //! menu — the same audible result for every recovered flow.
 //!
-//! [`AudioDirector::continuous_menu_music`] is this crate's one **deliberate
-//! divergence** from that recovered policy, and it is a modernization rather
-//! than a recovery: see the field's own note.
+//! [`AudioDirector::continuous_menu_music`] and
+//! [`AudioDirector::overlapping_effects`] are this crate's two **deliberate
+//! divergences** from that recovered policy, and both are modernizations
+//! rather than recoveries: see each field's own note.
 
 use std::collections::BTreeMap;
 
@@ -74,6 +75,21 @@ pub enum SinkOp {
     StartDeathMusic { gain: f32, fade_in_seconds: u32 },
     /// Stop and rewind only the optional first-death background loop.
     StopDeathMusic,
+    /// Start the quiet SoC anomaly bed on its own looping environment channel.
+    StartZoneBuzz { gain: f32 },
+    /// Stop the environment loop and any Geiger click still sounding.
+    StopHazardAudio,
+    /// Overlay one SoC Geiger click without interrupting weapons or ambience.
+    StartGeigerClick { gain: f32 },
+    /// Overlay one short recovered effect as its own voice, without
+    /// interrupting the channel or any *other* track's voice. One voice per
+    /// track: a new start of the same track rewinds its live voice instead
+    /// of stacking a copy over it, which keeps the recovered per-trigger
+    /// retrigger (the walk cycle especially) while different events still
+    /// sound together. Emitted instead of the stop/start pair under
+    /// [`AudioDirector::overlapping_effects`]; a [`SinkOp::StopActive`]
+    /// still silences every effect voice along with the channel.
+    StartEffect { track: TrackId, gain: f32 },
     /// Vibrate for the given duration.
     Vibrate { millis: u32 },
 }
@@ -84,6 +100,16 @@ pub enum SinkOp {
 pub enum AudioDirectorEvent {
     /// The complete first-camp excerpt reached its final sample.
     DeathMusicFinished,
+}
+
+/// The one environmental sound selected by the authored room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum HazardAudio {
+    /// An anomaly has a continuous SoC `buzz_idle` hiss and no detector click.
+    Anomaly,
+    /// Radiation drives only the Geiger counter, at a class-based cadence.
+    Radiation { class: i32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -157,9 +183,14 @@ pub struct CountingSink {
     pub vibrations: u32,
     pub vibration_millis: u64,
     pub last_started: Option<TrackId>,
+    /// Starts delivered as overlay voices rather than channel replacements.
+    pub effect_overlays: u32,
     pub menu_easter_eggs: u32,
     pub death_music_starts: u32,
     pub death_music_stops: u32,
+    pub zone_buzz_starts: u32,
+    pub hazard_stops: u32,
+    pub geiger_clicks: u32,
 }
 
 impl AudioSink for CountingSink {
@@ -173,6 +204,14 @@ impl AudioSink for CountingSink {
             SinkOp::StartMenuEasterEgg { .. } => self.menu_easter_eggs += 1,
             SinkOp::StartDeathMusic { .. } => self.death_music_starts += 1,
             SinkOp::StopDeathMusic => self.death_music_stops += 1,
+            SinkOp::StartZoneBuzz { .. } => self.zone_buzz_starts += 1,
+            SinkOp::StopHazardAudio => self.hazard_stops += 1,
+            SinkOp::StartGeigerClick { .. } => self.geiger_clicks += 1,
+            SinkOp::StartEffect { track, .. } => {
+                *self.starts.entry(*track).or_default() += 1;
+                self.last_started = Some(*track);
+                self.effect_overlays += 1;
+            }
             SinkOp::Vibrate { millis } => {
                 self.vibrations += 1;
                 self.vibration_millis += u64::from(*millis);
@@ -203,6 +242,10 @@ pub struct AudioStats {
     pub letov_easter_egg: bool,
     /// Whether the optional first-death background channel is sounding.
     pub death_music: bool,
+    /// Current authored room hazard driving its one corresponding sound.
+    pub hazard: Option<HazardAudio>,
+    /// Number of Geiger clicks requested in this session.
+    pub geiger_clicks: u32,
 }
 
 /// The shared playback policy state.
@@ -226,6 +269,16 @@ pub struct AudioDirector {
     /// no presentation meaning. Clear this to restore the recovered behavior
     /// exactly.
     pub continuous_menu_music: bool,
+    /// **Deliberate divergence, on by default.** The recovered single channel
+    /// makes every effect cut off whatever is still sounding: a footstep
+    /// silences the shot before it, a reload silences the footstep. With this
+    /// set, one-shot effects are delivered as independent overlay voices —
+    /// the way the Geiger click always is — so concurrent events are all
+    /// heard. The menu channel keeps the recovered stop-then-start policy,
+    /// and every explicit stop still silences the overlay voices together
+    /// with the channel. Clear this to restore the recovered interruption
+    /// exactly.
+    pub overlapping_effects: bool,
     active: Option<TrackId>,
     screen: Option<ScreenKind>,
     started: BTreeMap<String, u32>,
@@ -238,6 +291,9 @@ pub struct AudioDirector {
     menu_code_position: usize,
     letov_easter_egg: bool,
     death_music: DeathMusicState,
+    hazard: Option<HazardAudio>,
+    last_geiger_click_millis: Option<u64>,
+    geiger_clicks: u32,
 }
 
 impl Default for AudioDirector {
@@ -246,6 +302,7 @@ impl Default for AudioDirector {
             sound_enabled: true,
             vibration_enabled: true,
             continuous_menu_music: true,
+            overlapping_effects: true,
             active: None,
             screen: None,
             started: BTreeMap::new(),
@@ -258,6 +315,9 @@ impl Default for AudioDirector {
             menu_code_position: 0,
             letov_easter_egg: false,
             death_music: DeathMusicState::Inactive,
+            hazard: None,
+            last_geiger_click_millis: None,
+            geiger_clicks: 0,
         }
     }
 }
@@ -281,13 +341,22 @@ impl AudioDirector {
             *self.unknown_assets.entry(asset.to_owned()).or_default() += 1;
             return;
         };
-        ops.push(SinkOp::StopActive);
-        ops.push(SinkOp::Start {
-            track,
-            gain: volume.clamp(0.0, 1.0),
-            repeat,
-        });
-        self.active = Some(track);
+        if self.overlapping_effects && !repeat && track != TrackId::MenuMusic {
+            // The shipped overlay: the effect neither claims nor interrupts
+            // the channel, so `active` keeps naming the channel's holder.
+            ops.push(SinkOp::StartEffect {
+                track,
+                gain: volume.clamp(0.0, 1.0),
+            });
+        } else {
+            ops.push(SinkOp::StopActive);
+            ops.push(SinkOp::Start {
+                track,
+                gain: volume.clamp(0.0, 1.0),
+                repeat,
+            });
+            self.active = Some(track);
+        }
         *self
             .started
             .entry(track.engine_asset().to_owned())
@@ -309,6 +378,61 @@ impl AudioDirector {
         if matches!(self.death_music, DeathMusicState::Playing { .. }) {
             ops.push(SinkOp::StopDeathMusic);
             self.death_music = DeathMusicState::Inactive;
+        }
+        if self.hazard.take().is_some() {
+            ops.push(SinkOp::StopHazardAudio);
+        }
+        self.last_geiger_click_millis = None;
+    }
+
+    /// Drives the modern SoC environmental layer from the authored room type.
+    /// Anomalies hiss; radiation clicks, with class 0 slower than stronger
+    /// classes. The layer has its own sink channels, so the recovered
+    /// weapon/reload channel cannot cut it off.
+    pub fn observe_hazard(
+        &mut self,
+        hazard: Option<HazardAudio>,
+        now_millis: u64,
+        ops: &mut Vec<SinkOp>,
+    ) {
+        let audible =
+            self.sound_enabled
+                .then_some(hazard)
+                .flatten()
+                .and_then(|hazard| match hazard {
+                    HazardAudio::Radiation { class } if class < 0 => None,
+                    hazard => Some(hazard),
+                });
+        if audible != self.hazard {
+            if self.hazard.is_some() {
+                ops.push(SinkOp::StopHazardAudio);
+            }
+            self.hazard = audible;
+            self.last_geiger_click_millis = None;
+            match audible {
+                Some(HazardAudio::Anomaly) => {
+                    ops.push(SinkOp::StartZoneBuzz { gain: 0.07 });
+                }
+                Some(HazardAudio::Radiation { .. }) => {
+                    ops.push(SinkOp::StartGeigerClick { gain: 0.65 });
+                    self.last_geiger_click_millis = Some(now_millis);
+                    self.geiger_clicks += 1;
+                }
+                None => {}
+            }
+            return;
+        }
+        let Some(HazardAudio::Radiation { class }) = audible else {
+            return;
+        };
+        let interval = if class > 0 { 500 } else { 1_000 };
+        if self
+            .last_geiger_click_millis
+            .is_none_or(|last| now_millis.saturating_sub(last) >= interval)
+        {
+            ops.push(SinkOp::StartGeigerClick { gain: 0.65 });
+            self.last_geiger_click_millis = Some(now_millis);
+            self.geiger_clicks += 1;
         }
     }
 
@@ -501,6 +625,8 @@ impl AudioDirector {
             suppressed_vibrations: self.suppressed_vibrations,
             letov_easter_egg: self.letov_easter_egg,
             death_music: matches!(self.death_music, DeathMusicState::Playing { .. }),
+            hazard: self.hazard,
+            geiger_clicks: self.geiger_clicks,
         }
     }
 }
@@ -522,7 +648,10 @@ mod tests {
             ("footstep", TrackId::Footstep),
             ("menu-music", TrackId::MenuMusic),
         ] {
-            let mut director = AudioDirector::default();
+            let mut director = AudioDirector {
+                overlapping_effects: false,
+                ..Default::default()
+            };
             let mut ops = Vec::new();
             director.play(asset, 1.0, &mut ops);
             assert_eq!(
@@ -541,9 +670,13 @@ mod tests {
         }
     }
 
+    /// The recovered channel policy, retained behind the cleared divergence.
     #[test]
     fn every_start_interrupts_the_active_track_first() {
-        let mut director = AudioDirector::default();
+        let mut director = AudioDirector {
+            overlapping_effects: false,
+            ..Default::default()
+        };
         let mut sink = CountingSink::default();
         let mut ops = Vec::new();
         director.play("pistol-fire", 0.8, &mut ops);
@@ -556,6 +689,58 @@ mod tests {
         assert_eq!(sink.starts.get(&TrackId::Footstep), Some(&1));
         assert_eq!(sink.last_started, Some(TrackId::Footstep));
         assert_eq!(director.active(), Some(TrackId::Footstep));
+    }
+
+    /// The shipped policy: concurrent one-shots are all heard, none claims
+    /// the channel, and the menu edge keeps the recovered stop-then-start.
+    #[test]
+    fn shipped_effects_overlay_instead_of_cancelling_each_other() {
+        let mut director = AudioDirector::default();
+        let mut sink = CountingSink::default();
+        let mut ops = Vec::new();
+        director.play("pistol-fire", 0.8, &mut ops);
+        director.play("footstep", 0.5, &mut ops);
+        director.play("rifle-fire", 0.8, &mut ops);
+        assert_eq!(
+            ops,
+            vec![
+                SinkOp::StartEffect {
+                    track: TrackId::PistolFire,
+                    gain: 0.8
+                },
+                SinkOp::StartEffect {
+                    track: TrackId::Footstep,
+                    gain: 0.5
+                },
+                SinkOp::StartEffect {
+                    track: TrackId::RifleFire,
+                    gain: 0.8
+                },
+            ],
+            "no effect stops another"
+        );
+        for op in &ops {
+            sink.apply(op);
+        }
+        assert_eq!(sink.stops, 0);
+        assert_eq!(sink.effect_overlays, 3);
+        assert_eq!(director.active(), None, "no overlay claims the channel");
+        assert_eq!(director.stats().started.get("pistol-fire"), Some(&1));
+
+        // The menu track still takes the channel the recovered way.
+        ops.clear();
+        director.observe_screen(ScreenKind::MainMenu, &mut ops);
+        assert!(matches!(
+            ops.as_slice(),
+            [
+                SinkOp::StopActive,
+                SinkOp::Start {
+                    track: TrackId::MenuMusic,
+                    ..
+                }
+            ]
+        ));
+        assert_eq!(director.active(), Some(TrackId::MenuMusic));
     }
 
     #[test]
@@ -781,7 +966,14 @@ mod tests {
         director.observe_context(ScreenKind::List, true, 200, &mut ops);
         assert!(ops.is_empty(), "a camp menu must not restart the loop");
         director.play("pistol-fire", 0.8, &mut ops);
-        assert_eq!(ops.len(), 2, "effects use only the recovered channel");
+        assert_eq!(
+            ops,
+            [SinkOp::StartEffect {
+                track: TrackId::PistolFire,
+                gain: 0.8
+            }],
+            "a shipped effect overlays; it never touches the camp loop"
+        );
         assert!(director.stats().death_music);
 
         ops.clear();
@@ -905,6 +1097,65 @@ mod tests {
             "the completed hidden campaign must not leak into a new game"
         );
         assert!(!director.stats().death_music);
+    }
+
+    #[test]
+    fn anomaly_hisses_while_radiation_only_clicks_at_its_class_cadence() {
+        let mut director = AudioDirector::default();
+        let mut ops = Vec::new();
+
+        director.observe_hazard(Some(HazardAudio::Anomaly), 100, &mut ops);
+        assert_eq!(ops, [SinkOp::StartZoneBuzz { gain: 0.07 }]);
+        ops.clear();
+        director.observe_hazard(Some(HazardAudio::Anomaly), 1_100, &mut ops);
+        assert!(ops.is_empty(), "an anomaly never starts detector clicks");
+
+        ops.clear();
+        director.observe_hazard(Some(HazardAudio::Radiation { class: 0 }), 1_200, &mut ops);
+        assert_eq!(
+            ops,
+            [
+                SinkOp::StopHazardAudio,
+                SinkOp::StartGeigerClick { gain: 0.65 },
+            ]
+        );
+        ops.clear();
+        director.observe_hazard(Some(HazardAudio::Radiation { class: 0 }), 2_199, &mut ops);
+        assert!(ops.is_empty());
+        director.observe_hazard(Some(HazardAudio::Radiation { class: 0 }), 2_200, &mut ops);
+        assert_eq!(ops, [SinkOp::StartGeigerClick { gain: 0.65 }]);
+
+        ops.clear();
+        director.observe_hazard(Some(HazardAudio::Radiation { class: 1 }), 2_300, &mut ops);
+        assert_eq!(
+            ops,
+            [
+                SinkOp::StopHazardAudio,
+                SinkOp::StartGeigerClick { gain: 0.65 },
+            ]
+        );
+        ops.clear();
+        director.observe_hazard(Some(HazardAudio::Radiation { class: 1 }), 2_799, &mut ops);
+        assert!(ops.is_empty());
+        director.observe_hazard(Some(HazardAudio::Radiation { class: 1 }), 2_800, &mut ops);
+        assert_eq!(ops, [SinkOp::StartGeigerClick { gain: 0.65 }]);
+
+        ops.clear();
+        director.observe_hazard(None, 2_900, &mut ops);
+        assert_eq!(ops, [SinkOp::StopHazardAudio]);
+        assert_eq!(director.stats().geiger_clicks, 4);
+        assert_eq!(director.stats().hazard, None);
+    }
+
+    #[test]
+    fn disabling_sound_stops_the_hazard_layer_too() {
+        let mut director = AudioDirector::default();
+        let mut ops = Vec::new();
+        director.observe_hazard(Some(HazardAudio::Radiation { class: 1 }), 0, &mut ops);
+        ops.clear();
+        director.apply_settings(false, true, &mut ops);
+        assert_eq!(ops, [SinkOp::StopActive, SinkOp::StopHazardAudio]);
+        assert_eq!(director.stats().hazard, None);
     }
 
     /// The recovered settings application: turning sound off stops the

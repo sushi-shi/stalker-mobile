@@ -10,6 +10,7 @@ mod fonts;
 mod id;
 mod import;
 mod languages;
+mod levels;
 mod localization;
 mod n70;
 
@@ -36,6 +37,13 @@ pub use languages::{
     LanguageError, LanguageFont, LanguageSet, LanguageText, SaveLabels, SettingsLabels,
     TextOverride, TextSource, LANGUAGES_DIR, LANGUAGE_MANIFEST, LANGUAGE_PACK, PAGES_DIR,
 };
+pub use levels::{
+    compile_level_source, compile_level_sources, compile_shipped_levels, parse_level_source,
+    serialize_level_source, write_level_source, LevelSource, LevelSourceEnemy, LevelSourceError,
+    LevelSourceInteractive, LevelSourceLight, LevelSourceLink, LevelSourceOrientedProp,
+    LevelSourceScenery, LevelSourceSection, LevelSourceTransitionPath, LevelSourceViewpoint,
+    LEVEL_SOURCE_FORMAT, SHIPPED_LEVEL_SOURCES,
+};
 pub use localization::{
     legacy_slot, n70_legacy_text_map, pseudo_localize, CatalogState, LegacyTextClass,
     LegacyTextEntry, LegacyTextMap, LocaleCatalog, LocalizationError, LocalizationRegistry,
@@ -43,7 +51,8 @@ pub use localization::{
 };
 pub use n70::{
     install_n70_dialogues, n70_dialogue_bindings, n70_localization_registry, N70DialogueBinding,
-    N70_DIALOGUE_LEDGER, N70_DIALOGUE_SOURCES,
+    MODERN_COWARD_SOURCE, MODERN_PARENT_SOURCE, MODERN_WHISTLER_CAMP_SOURCE, N70_DIALOGUE_LEDGER,
+    N70_DIALOGUE_SOURCES, WHISTLER_CAMP_DISMISSAL_KEY,
 };
 
 use serde::{Deserialize, Serialize};

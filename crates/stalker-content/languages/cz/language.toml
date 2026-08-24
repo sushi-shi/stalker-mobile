@@ -7,6 +7,10 @@ order = 60
 sound = "zvuk"
 vibration = "vibrace"
 aim_assist = "auto míření"
+gameplay = "hratelnost"
+auto_reload = "auto nabití"
+recoil = "zpětný ráz"
+auto_pickup = "auto sběr"
 fullscreen = "celá obraz."
 language = "jazyk"
 
@@ -19,6 +23,8 @@ reload = "přebít zbraň"
 first_aid = "použít lékárničku"
 return_through_door = "vrátit se dveřmi"
 pause = "pauza"
+fullscreen = "celá obrazovka"
+pda_map = "mapa PDA"
 
 [saves]
 save_game = "uložit hru"
@@ -39,12 +45,21 @@ weight = "váha"
 price = "cena"
 use_item = "použít"
 
+[hud]
+paused = "Pauza"
+pda = "PDA"
+
 [dialogue]
 whistler_key_hint = "Hlouběji v Zóně mám skrýš. Tady je klíč."
+whistler_camp_dismissal = "Jdi svou cestou, stalkere."
 
 [text]
 source = "recovered"
 archive = "nokia-n70_cz.jar"
+
+[[text.overrides]]
+slot = 316
+value = "Nedílná součást stalkerovy výbavy. Používá se hlavně ke spojení s ostatními stalkery nebo jako mapa.\nCena: 200.\nHmotnost: 0,3."
 
 [font]
 archive = "nokia-n70_cz.jar"

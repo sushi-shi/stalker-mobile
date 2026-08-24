@@ -118,8 +118,8 @@ receive the same presentation order.
 
 The verified full build contains 46 builds, 616 resources, 4,303 occurrences,
 and 1,268 static pages. Of the unique resources, 599 have rendered or playable
-output, `Lights.m3g` has typed SceneV1 data but a partial meshless exhibit, and 16 remain
-metadata-only. All 63 Z1 meshes, 164 MBAC models, `ForestDecors.m3g`, and
+output, `Lights.m3g` has typed SceneV1 data but no geometry and so is catalogued
+without an exhibit, and 16 remain metadata-only. All 63 Z1 meshes, 164 MBAC models, `ForestDecors.m3g`, and
 animated `pers.m3g` render interactively. The exporter records 127 Z1 texture
 sets, 164 Mascot sets, and three sets for each geometry M3G so shared models use
 the correct device-specific textures. It also records 136 level object-resource

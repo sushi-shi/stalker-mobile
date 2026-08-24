@@ -44,12 +44,6 @@ use stalker_scene::compose::{
 /// which makes the rear of a model look as if it was culled. Raw palette nodes
 /// such as the synthetic weapon exhibits are not characters and retain the
 /// normal black standalone clear.
-const CHARACTER_INSPECTION_BACKGROUND: wgpu::Color = wgpu::Color {
-    r: 32.0 / 255.0,
-    g: 36.0 / 255.0,
-    b: 42.0 / 255.0,
-    a: 1.0,
-};
 
 /// The browser's WebGPU device is a museum-session resource, not an exhibit
 /// resource. Astro swaps exhibit DOM in place, so retaining this handle avoids
@@ -1258,9 +1252,10 @@ impl App {
     }
 
     fn background_color(&self) -> wgpu::Color {
-        if self.game.is_none() && self.level_lens.is_none() && self.character.is_some() {
-            return CHARACTER_INSPECTION_BACKGROUND;
-        }
+        // The composed character used to get a lighter backdrop of its own,
+        // which made it the one exhibit in the museum that did not sit on
+        // the same near-black as everything else. One ground for every
+        // exhibit is worth more than the small contrast that bought.
         scoped_background_color(
             self.render_scope,
             self.active_partition()
@@ -2026,6 +2021,18 @@ impl Viewer {
         Ok(rgba)
     }
 
+    /// The bounds this exhibit is actually framed against, in the basis the
+    /// viewer holds it in.
+    ///
+    /// A caller cannot derive these from the exported SceneV1 alone: a
+    /// standalone Mascot weapon is ported into the M3G weapon node's basis
+    /// before framing, and a level scene frames the selected build's
+    /// partition rather than the whole file.
+    pub fn framing_bounds_json(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.app.borrow().framing_bounds())
+            .map_err(|error| JsValue::from_str(&error.to_string()))
+    }
+
     /// Serializes only the user's inspection transform so a texture/build
     /// variant can be reloaded without snapping the model back to its default.
     pub fn camera_state_json(&self) -> Result<String, JsValue> {
@@ -2741,6 +2748,50 @@ pub async fn start_character_viewer(
     .await
 }
 
+/// The same SceneV1 entry point, converted into the M3G basis first.
+///
+/// A standalone Mascot weapon is Z-up and carries `from_mascot`'s
+/// 180-degree presentation half-turn, while the M3G weapon node it is
+/// compared against is Y-up with neither. Two bases mean a yaw or pitch
+/// turns the two exhibits about different axes, so the comparison drifts
+/// apart the moment a visitor rotates it. This is the same conversion the
+/// level path already applies to these very meshes when the ported Sony
+/// characters stand in for `pers.m3g`.
+#[wasm_bindgen]
+pub async fn start_ported_scene_viewer_json(
+    canvas: HtmlCanvasElement,
+    data: Vec<u8>,
+    texture_images: js_sys::Array,
+) -> Result<Viewer, JsValue> {
+    let scene: stalker_scene::Scene = serde_json::from_slice(&data)
+        .map_err(|error| JsValue::from_str(&format!("invalid SceneV1 JSON: {error}")))?;
+    let mut scene = stalker_scene::port_mascot_character_to_m3g(scene)
+        .map_err(|error| JsValue::from_str(&format!("Mascot basis conversion failed: {error}")))?;
+    // A recovered Mascot weapon file carries no lights of its own, where the
+    // M3G container it is compared against carries one. Converting the basis
+    // also turns the geometry relative to whatever fill lights it, so without
+    // an explicit light of its own the ported exhibit reads dimmer than the
+    // M3G node beside it — the same neutral fill the character exhibit gets
+    // puts the two back on equal footing.
+    if scene.lights.is_empty() {
+        scene
+            .lights
+            .push(stalker_scene::outside_level_inspection_light());
+    }
+    start_scene_viewer(
+        canvas,
+        scene,
+        texture_images,
+        Vec::new(),
+        Vec::new(),
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+}
+
 #[wasm_bindgen]
 pub async fn start_scene_viewer_json(
     canvas: HtmlCanvasElement,
@@ -2918,20 +2969,7 @@ async fn start_scene_viewer(
     game: Option<GameDriver>,
     character_archetype: Option<i8>,
 ) -> Result<Viewer, JsValue> {
-    std::panic::set_hook(Box::new(|panic| {
-        console_error_panic_hook::hook(panic);
-        if let Some(loading) = web_sys::window()
-            .and_then(|window| window.document())
-            .and_then(|document| {
-                document
-                    .query_selector("[data-viewer-loading], [data-level-loading]")
-                    .ok()
-                    .flatten()
-            })
-        {
-            loading.set_text_content(Some(&format!("viewer panic: {panic}")));
-        }
-    }));
+    crate::game::install_panic_hook();
     let app = Rc::new(RefCell::new(
         App::new(
             canvas,

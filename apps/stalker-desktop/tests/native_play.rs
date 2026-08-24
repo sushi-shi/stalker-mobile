@@ -360,7 +360,7 @@ fn opening_searchable_body_uses_its_posed_model_as_the_target() {
     let section = gameplay.current_section;
     let body_index = gameplay.interactive_trigger_codes[section]
         .iter()
-        .position(|code| *code == 101)
+        .position(|code| *code == stalker_engine::items::TriggerCode(101))
         .expect("the opening searchable body");
     let recovered_target = (
         gameplay.interactives.yaw_degrees[body_index],
@@ -495,7 +495,10 @@ fn native_play_mode_drives_the_recovered_slice_with_pixels() {
     let audio = harness.play.audio.stats();
     assert!(audio.started.get("weapon-switch").copied().unwrap_or(0) >= 1);
     assert_eq!(audio.started.get("pistol-fire"), Some(&1));
-    assert_eq!(audio.active.as_deref(), Some("pistol-fire"));
+    assert_eq!(
+        audio.active, None,
+        "a shipped effect overlays; it never claims the channel"
+    );
     assert!(audio.unknown_assets.is_empty());
     assert!(audio.suppressed_plays == 0 && audio.suppressed_vibrations == 0);
     let hud_after = harness.capture();
@@ -570,7 +573,7 @@ fn native_play_mode_drives_the_recovered_slice_with_pixels() {
         harness.gameplay().interactive_trigger_codes[harness.gameplay().current_section].clone();
     let speaker_index = codes
         .iter()
-        .position(|&code| code == 4)
+        .position(|&code| code == stalker_engine::items::TriggerCode(4))
         .expect("the camp section carries the Wonk speaker");
     for _ in 0..300 {
         let gameplay = harness.gameplay();
@@ -688,7 +691,7 @@ fn native_play_loot_pickup_opens_and_closes_the_recovered_transfer_screen() {
         harness.gameplay().interactive_trigger_codes[harness.gameplay().current_section].clone();
     let pickup = codes
         .iter()
-        .position(|&code| code == 101)
+        .position(|&code| code == stalker_engine::items::TriggerCode(101))
         .expect("l0's opening section carries the field first-aid-kit pickup");
     let carried_before = harness
         .play
@@ -741,7 +744,10 @@ fn native_play_loot_pickup_opens_and_closes_the_recovered_transfer_screen() {
         .shop
         .clone()
         .expect("the pickup opened the recovered transfer screen");
-    assert_eq!(shop.counterparty_items, vec![101]);
+    assert_eq!(
+        shop.counterparty_items,
+        vec![stalker_engine::items::ItemId(101)]
+    );
     assert!(
         !shop.player_panel_active,
         "the unified exchange sequence opens on the counterparty item"
@@ -911,12 +917,24 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
 
     // Something equippable and something consumable, through the recovered
     // grant path.
-    harness.play.session.give_item(110).expect("leather jacket");
-    harness.play.session.give_item(101).expect("first-aid kit");
+    harness
+        .play
+        .session
+        .give_item(stalker_engine::items::ItemId(110))
+        .expect("leather jacket");
+    harness
+        .play
+        .session
+        .give_item(stalker_engine::items::ItemId(101))
+        .expect("first-aid kit");
     harness.step(Vec::new());
     assert_eq!(
         harness.play.session.campaign().inventory,
-        vec![116, 110, 101],
+        vec![
+            stalker_engine::items::ItemId(116),
+            stalker_engine::items::ItemId(110),
+            stalker_engine::items::ItemId(101)
+        ],
         "the pistol, then the two grants, in recovered slot order"
     );
 
@@ -930,7 +948,7 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
     harness.chrome_input(ChromeInput::Fire);
     assert_eq!(harness.play.screen_name(), "inventory");
     let inventory_frame = harness.capture();
-    let selected = |harness: &Harness| -> i16 {
+    let selected = |harness: &Harness| -> stalker_engine::items::ItemId {
         let stalker_present::screens::ChromeScreen::Inventory(equipment) =
             &harness.play.flow.screen
         else {
@@ -971,19 +989,23 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
 
     // Walk the strip to the jacket with the recovered right arrow.
     for _ in 0..8 {
-        if selected(&harness) == 110 {
+        if selected(&harness) == stalker_engine::items::ItemId(110) {
             break;
         }
         harness.chrome_input(ChromeInput::Right);
     }
-    assert_eq!(selected(&harness), 110, "the carousel reached the jacket");
+    assert_eq!(
+        selected(&harness),
+        stalker_engine::items::ItemId(110),
+        "the carousel reached the jacket"
+    );
     let jacket_id = harness
         .play
         .session
         .campaign()
         .inventory
         .iter()
-        .find(|item| item.item_type == 110)
+        .find(|item| item.item_type == stalker_engine::items::ItemId(110))
         .expect("jacket is carried")
         .id;
     assert!(
@@ -1067,14 +1089,14 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
         &harness.play.session.campaign().inventory,
     );
     for _ in 0..8 {
-        if selected(&harness) == 101 {
+        if selected(&harness) == stalker_engine::items::ItemId(101) {
             break;
         }
         harness.chrome_input(ChromeInput::Right);
     }
     assert_eq!(
         selected(&harness),
-        101,
+        stalker_engine::items::ItemId(101),
         "the carousel reached the first aid"
     );
     harness.chrome_input(ChromeInput::Fire);
@@ -1084,7 +1106,10 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
     );
     assert_eq!(
         harness.play.session.campaign().inventory,
-        vec![116, 110],
+        vec![
+            stalker_engine::items::ItemId(116),
+            stalker_engine::items::ItemId(110)
+        ],
         "the recovered activate consumed the kit"
     );
     assert_eq!(
@@ -1148,8 +1173,10 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
 
     // The left soft key spends a point on the selected attribute. A fresh
     // campaign is level 1 with nothing spent, so exactly one is available
-    // and accuracy takes the recovered ten-percent step.
-    let accuracy_before = harness.gameplay().player.weapon_accuracy_percent;
+    // and the shipped balance derives the same ten-percent step from the
+    // equipped weapon's base — the point is real, not a display the next
+    // shot overwrites.
+    let accuracy_before = harness.gameplay().displayed_weapon_accuracy();
     assert_eq!(
         harness.gameplay().player.attribute_upgrade_counts,
         [0, 0, 0]
@@ -1162,9 +1189,9 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
         "the upgrade landed on the selected attribute"
     );
     assert_eq!(
-        harness.gameplay().player.weapon_accuracy_percent,
+        harness.gameplay().displayed_weapon_accuracy(),
         accuracy_before + accuracy_before * 10 / 100,
-        "accuracy took the recovered ten-percent step"
+        "the accuracy point derives the ten-percent step from the weapon"
     );
     let upgraded_frame = harness.capture();
     save_png("native-play-character-upgraded.png", &upgraded_frame);
@@ -1249,10 +1276,14 @@ fn native_play_honors_a_carousel_key_that_beats_the_first_equipment_paint() {
     harness.chrome_input(ChromeInput::Fire);
     harness.chrome_input(ChromeInput::SoftRight);
     assert_eq!(harness.play.screen_name(), "playing");
-    harness.play.session.give_item(110).expect("leather jacket");
+    harness
+        .play
+        .session
+        .give_item(stalker_engine::items::ItemId(110))
+        .expect("leather jacket");
     harness.step(Vec::new());
 
-    let selected = |harness: &Harness| -> i16 {
+    let selected = |harness: &Harness| -> stalker_engine::items::ItemId {
         let stalker_present::screens::ChromeScreen::Inventory(equipment) =
             &harness.play.flow.screen
         else {
@@ -1272,13 +1303,13 @@ fn native_play_honors_a_carousel_key_that_beats_the_first_equipment_paint() {
     assert_eq!(harness.play.screen_name(), "inventory");
     assert_eq!(
         selected(&harness),
-        116,
+        stalker_engine::items::ItemId(116),
         "the strip opens on slot 0, the unremovable pistol"
     );
     harness.chrome_input_without_frame(ChromeInput::Right);
     assert_eq!(
         selected(&harness),
-        110,
+        stalker_engine::items::ItemId(110),
         "the arrow that beat the first equipment paint still moved the strip"
     );
     harness.step(queued);
@@ -1321,7 +1352,11 @@ fn native_play_merchant_opens_the_recovered_trade_screen() {
     assert_eq!(harness.play.screen_name(), "playing");
 
     // A money record self-activates into the balance on pickup.
-    harness.play.session.give_item(140).expect("money record");
+    harness
+        .play
+        .session
+        .give_item(stalker_engine::items::ItemId(140))
+        .expect("money record");
     // The equipped pistol is correctly withheld from the sell strip. Carry a
     // separate item so this regression exercises the player's selector too,
     // rather than asking the engine to focus an empty panel.
@@ -1338,7 +1373,7 @@ fn native_play_merchant_opens_the_recovered_trade_screen() {
         harness.gameplay().interactive_trigger_codes[harness.gameplay().current_section].clone();
     let merchant = codes
         .iter()
-        .position(|&code| code == 1)
+        .position(|&code| code == stalker_engine::items::TriggerCode(1))
         .expect("the camp carries the tier-1 merchant");
     for _ in 0..300 {
         if harness.gameplay().shop.is_some() {
@@ -1377,8 +1412,8 @@ fn native_play_merchant_opens_the_recovered_trade_screen() {
     assert_eq!(shop.screen, stalker_engine::ShopScreen::Trade);
     assert_eq!(
         shop.counterparty_items,
-        vec![101, 103, 107, 117, 110, 111],
-        "the recovered tier-1 stock list"
+        stalker_engine::items::merchant_stock(stalker_engine::items::MerchantTier::Basic, true),
+        "the shipped tier-1 stock list"
     );
     assert_eq!(harness.play.screen_name(), "exchange");
     let trade = harness.capture();
@@ -1449,8 +1484,14 @@ fn native_play_merchant_opens_the_recovered_trade_screen() {
             .player_panel_active
     );
 
-    // Buy the magazine: stock index 2, price 60 against the recovered 100.
-    for _ in 0..2 {
+    // Buy the magazine: whichever slot of the shipped list holds it, at 60
+    // against the recovered 100.
+    let magazine_slot =
+        stalker_engine::items::merchant_stock(stalker_engine::items::MerchantTier::Basic, true)
+            .iter()
+            .position(|item| *item == stalker_engine::items::item_id::AKS_74U_MAGAZINE)
+            .expect("the tier-1 merchant stocks the magazine");
+    for _ in 0..magazine_slot {
         harness.chrome_input(ChromeInput::Right);
     }
     assert_eq!(
@@ -1460,7 +1501,7 @@ fn native_play_merchant_opens_the_recovered_trade_screen() {
             .as_ref()
             .expect("still open")
             .counterparty_selected,
-        2,
+        magazine_slot as i32,
         "the right arrow walked the merchant strip"
     );
     let selected_stock = harness.capture();
@@ -1493,7 +1534,7 @@ fn native_play_merchant_opens_the_recovered_trade_screen() {
             .as_ref()
             .expect("still open")
             .counterparty_selected,
-        2,
+        magazine_slot as i32,
         "the shipped cursor stays on the bought stock item"
     );
     let bought = harness.capture();

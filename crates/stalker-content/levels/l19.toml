@@ -1,0 +1,297 @@
+format = "stalker-level-source-v1"
+version = 1
+initial_section_1_based = 1
+initial_viewpoint_1_based = 1
+
+# Standalone random-encounter map copied from repository source l8s0.
+[[sections]]
+anchor_hundredths = [
+    200,
+    0,
+    0,
+]
+heading_hundredths = 0
+tag = 0
+ambient_color_raw = 8355711
+ambient_intensity_hundredths = 100
+background_color_raw = 789516
+indices = [
+    100,
+    102,
+    148,
+    110,
+]
+
+[[sections.viewpoints]]
+position_hundredths = [
+    400,
+    160,
+    -1200,
+]
+destination_section_1_based = 0
+destination_viewpoint_1_based = 0
+yaw_limits_degrees = [
+    80,
+    80,
+]
+transition_kind = 0
+
+[[sections.scenery]]
+position_hundredths = [
+    503,
+    0,
+    -966,
+]
+yaw_hundredths = 0
+object_index = 30
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    0,
+    0,
+    0,
+]
+yaw_hundredths = 0
+object_index = 31
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    2000,
+    1000,
+    -1000,
+]
+yaw_hundredths = 0
+object_index = 32
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    0,
+    1000,
+    0,
+]
+yaw_hundredths = 0
+object_index = 21
+scale_hundredths = 1000
+
+[[sections.scenery]]
+position_hundredths = [
+    1000,
+    400,
+    -100,
+]
+yaw_hundredths = 0
+object_index = 12
+scale_hundredths = 800
+
+[[sections.scenery]]
+position_hundredths = [
+    610,
+    409,
+    600,
+]
+yaw_hundredths = 0
+object_index = 13
+scale_hundredths = 800
+
+[[sections.scenery]]
+position_hundredths = [
+    -300,
+    300,
+    -700,
+]
+yaw_hundredths = 0
+object_index = 22
+scale_hundredths = 600
+
+[[sections.scenery]]
+position_hundredths = [
+    -200,
+    600,
+    600,
+]
+yaw_hundredths = 0
+object_index = 12
+scale_hundredths = 1200
+
+[[sections.scenery]]
+position_hundredths = [
+    1400,
+    600,
+    -1000,
+]
+yaw_hundredths = 0
+object_index = 12
+scale_hundredths = 1200
+
+[[sections.scenery]]
+position_hundredths = [
+    -1000,
+    400,
+    200,
+]
+yaw_hundredths = 0
+object_index = 12
+scale_hundredths = 800
+
+[[sections.lights]]
+position_hundredths = [
+    -4000,
+    5000,
+    -2000,
+]
+yaw_hundredths = 0
+object_index = 57
+
+[[sections.oriented_props]]
+position_hundredths = [
+    800,
+    0,
+    -500,
+]
+rotation_hundredths = [
+    0,
+    -12000,
+    0,
+]
+object_index = 90
+scale_hundredths = 200
+
+[[sections.oriented_props]]
+position_hundredths = [
+    500,
+    0,
+    100,
+]
+rotation_hundredths = [
+    0,
+    -2000,
+    0,
+]
+object_index = 81
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    0,
+    0,
+    -400,
+]
+rotation_hundredths = [
+    0,
+    -12500,
+    0,
+]
+object_index = 81
+scale_hundredths = 100
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    700,
+    180,
+]
+alternate_positions_xz_hundredths = [
+    [
+    610,
+    190,
+],
+    [
+    780,
+    160,
+],
+]
+elevation_hundredths = 10
+yaw_hundredths = -1000
+viewpoint_1_based = 1
+direction_flags = [
+    0,
+    0,
+    0,
+    1,
+    1,
+]
+archetype = 1
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    330,
+    280,
+]
+alternate_positions_xz_hundredths = [
+    [
+    240,
+    270,
+],
+    [
+    409,
+    280,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = 500
+viewpoint_1_based = 1
+direction_flags = [
+    1,
+    1,
+    1,
+    0,
+    0,
+]
+archetype = 1
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    -210,
+    -420,
+]
+alternate_positions_xz_hundredths = [
+    [
+    -270,
+    -470,
+],
+    [
+    -140,
+    -360,
+],
+]
+elevation_hundredths = 0
+yaw_hundredths = 4000
+viewpoint_1_based = 1
+direction_flags = [
+    1,
+    1,
+    0,
+    0,
+    0,
+]
+archetype = 1
+
+[[sections.enemies]]
+position_xz_hundredths = [
+    860,
+    -390,
+]
+alternate_positions_xz_hundredths = [
+    [
+    780,
+    -340,
+],
+    [
+    930,
+    -430,
+],
+]
+elevation_hundredths = 20
+yaw_hundredths = -3000
+viewpoint_1_based = 1
+direction_flags = [
+    1,
+    1,
+    0,
+    1,
+    1,
+]
+archetype = 1
+

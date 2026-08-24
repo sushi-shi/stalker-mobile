@@ -2,12 +2,62 @@
 import { ENGINE_BUILD_STAMP } from "../../lib/buildStamp";
 import Layout from "../../layouts/Layout.astro";
 import TextureViewer from "../../components/TextureViewer.astro";
-import { assetUrl, displayName, isExhibit, loadCatalog, museumG2dNodes, museumM3gNodes, museumMascotWeaponNode, resourceArchives, resourceVersionKey } from "../../lib/catalog";
+import { assetUrl, displayName, isExhibit, loadCatalog, museumG2dNodes, museumM3gNodes, museumMascotWeaponNode, museumShelves, museumWalk, resourceArchives, resourceVersionKey } from "../../lib/catalog";
+import type { MuseumStop } from "../../lib/catalog";
 import type { ResourceRecord } from "../../lib/types";
 
 export function getStaticPaths() {
   const catalog = loadCatalog();
   const exhibits = catalog.resources.filter(isExhibit);
+  // Previous/Next walks the museum's shelves — the same ordering the index
+  // grid renders — rather than a second sequence of its own. One card is one
+  // stop, so a synthetic node (a weapon mesh, a G2D panel, a reconstructed
+  // effect) is visited exactly where the index lists it.
+  const walk = museumWalk(museumShelves(catalog));
+  const address = (stop: MuseumStop, archive?: string) => ({
+    sha256: archive ? stop.byArchive[archive]! : stop.sha256,
+    node: stop.node,
+  });
+  const neighborInBuild = (index: number, direction: -1 | 1, archive: string) => {
+    for (let distance = 1; distance <= walk.length; distance += 1) {
+      const candidate = walk[(index + direction * distance + walk.length) % walk.length];
+      if (candidate.byArchive[archive] !== undefined) return address(candidate, archive);
+    }
+    throw new Error(`museum build ${archive} has no exhibits`);
+  };
+  interface WalkStop {
+    node: string | null;
+    previous: { sha256: string; node: string | null };
+    next: { sha256: string; node: string | null };
+    byArchive: Record<string, { previous: { sha256: string; node: string | null }; next: { sha256: string; node: string | null } }>;
+  }
+  const stopsByPayload = new Map<string, WalkStop[]>();
+  walk.forEach((stop, index) => {
+    const byArchive: WalkStop["byArchive"] = {};
+    for (const build of catalog.builds) {
+      const archive = build.archive;
+      // A direct link may name an exhibit this phone did not ship. It is a
+      // transient stop outside the filtered shelf, not permission to discard
+      // the visitor's lens: Previous/Next rejoin the closest entries on that
+      // phone's walk in the same global index order.
+      byArchive[archive] = {
+        previous: neighborInBuild(index, -1, archive),
+        next: neighborInBuild(index, 1, archive),
+      };
+    }
+    const entry: WalkStop = {
+      node: stop.node,
+      previous: address(walk.at(index - 1)!),
+      next: address(walk[(index + 1) % walk.length]!),
+      byArchive,
+    };
+    // Every payload behind one card hosts that card's stop: a visitor who
+    // followed a build lens or a variant selector to a byte-distinct member
+    // steps onward through the same sequence.
+    for (const payload of new Set([stop.sha256, ...Object.values(stop.byArchive)])) {
+      stopsByPayload.set(payload, [...(stopsByPayload.get(payload) ?? []), entry]);
+    }
+  });
   const mascotWeaponResources = exhibits.filter((exhibit) => museumMascotWeaponNode(exhibit) !== null);
   const m3gWeaponContainer = exhibits.find((exhibit) =>
     exhibit.kind === "model/m3g"
@@ -17,16 +67,13 @@ export function getStaticPaths() {
     const family = resourceVersionKey(exhibit);
     versionsByFamily.set(family, [...(versionsByFamily.get(family) ?? []), exhibit]);
   }
-  const exhibitsByBuild = new Map(catalog.builds.map((build) => [build.archive, exhibits.filter((exhibit) =>
-    exhibit.occurrences.some((occurrence) => occurrence.archive === build.archive),
-  )]));
   // Every recovered level, in map order (`l0`..`l16` unpadded, so a plain text
   // sort would read l1, l10, .., l2). Two byte-distinct payloads survive per
   // level, so each entry also records which archive ships which payload.
   const levels = exhibits.filter((exhibit) => exhibit.kind === "custom/level");
   const levelNames = [...new Set(levels.map(displayName))]
     .sort((left, right) => Number(left.slice(1)) - Number(right.slice(1)));
-  return exhibits.map((resource, index) => ({
+  return exhibits.map((resource) => ({
     params: { sha: resource.sha256 },
     props: {
       resource,
@@ -55,38 +102,32 @@ export function getStaticPaths() {
       m3gWeaponContainer: resource.sha256 === m3gWeaponContainer?.sha256 || museumMascotWeaponNode(resource) !== null
         ? m3gWeaponContainer
         : null,
-      buildNavigation: catalog.builds.flatMap((build) => {
-        const buildExhibits = exhibitsByBuild.get(build.archive) ?? [];
-        if (!buildExhibits.length) return [];
-        // A combined build can contain multiple byte-distinct members of one
-        // family (for example the Czech and Russian N70 `d`, i10.png, and AMR
-        // payloads). Prefer this exact payload whenever the selected build
-        // contains it. Choosing the family's first member instead makes the
-        // next edge of every later member point back to the page it is already
-        // on, so Next appears inert.
-        const target = buildExhibits.find((candidate) => candidate.sha256 === resource.sha256)
-          ?? buildExhibits.find((candidate) => resourceVersionKey(candidate) === resourceVersionKey(resource))
-          ?? buildExhibits[0];
-        const targetIndex = buildExhibits.findIndex((candidate) => candidate.sha256 === target.sha256);
-        return [{
-          archive: build.archive,
-          target: target.sha256,
-          previous: (buildExhibits.at(targetIndex - 1) ?? buildExhibits.at(-1))!.sha256,
-          next: (buildExhibits.at(targetIndex + 1) ?? buildExhibits[0]).sha256,
-        }];
-      }),
-      previous: exhibits.at(index - 1) ?? exhibits.at(-1),
-      next: exhibits.at(index + 1) ?? exhibits[0],
+      buildArchives: catalog.builds.map((build) => build.archive),
+      walkStops: stopsByPayload.get(resource.sha256) ?? [],
     },
   }));
 }
-interface BuildNavigation { archive: string; target: string; previous: string; next: string }
+interface WalkAddress { sha256: string; node: string | null }
+interface WalkStop {
+  node: string | null;
+  previous: WalkAddress;
+  next: WalkAddress;
+  byArchive: Record<string, { previous: WalkAddress; next: WalkAddress }>;
+}
 interface LevelNavigation { name: string; sha: string; cameraIdentity: string; byArchive: Record<string, string> }
-interface Props { resource: ResourceRecord; resourceVersions: ResourceRecord[]; weaponMeshResources: ResourceRecord[]; m3gWeaponContainer: ResourceRecord | null; buildNavigation: BuildNavigation[]; levelNavigation: LevelNavigation[]; previous: ResourceRecord; next: ResourceRecord }
-const { resource, resourceVersions, weaponMeshResources, m3gWeaponContainer, buildNavigation, levelNavigation, previous, next } = Astro.props as Props;
+interface Props { resource: ResourceRecord; resourceVersions: ResourceRecord[]; weaponMeshResources: ResourceRecord[]; m3gWeaponContainer: ResourceRecord | null; buildArchives: string[]; levelNavigation: LevelNavigation[]; walkStops: WalkStop[] }
+const { resource, resourceVersions, weaponMeshResources, m3gWeaponContainer, buildArchives, levelNavigation, walkStops } = Astro.props as Props;
 const base = import.meta.env.BASE_URL;
 const name = displayName(resource);
-const buildOrder = new Map(buildNavigation.map((entry, index) => [entry.archive, index]));
+if (!walkStops.length) {
+  throw new Error(`museum exhibit ${resource.sha256} is on no shelf, so Previous/Next cannot reach it`);
+}
+// The stop a plain exhibit URL opens on: the whole-resource card when the
+// museum lists one, otherwise the exhibit's first node card.
+const defaultStop = walkStops.find((stop) => stop.node === null) ?? walkStops[0];
+const walkHref = (address: WalkAddress) =>
+  `${base}museum/${address.sha256}/${address.node === null ? "" : `?node=${encodeURIComponent(address.node)}`}`;
+const buildOrder = new Map(buildArchives.map((archive, index) => [archive, index]));
 const firstBuildRank = (archives: string[]) => Math.min(
   ...archives.map((archive) => buildOrder.get(archive) ?? Number.MAX_SAFE_INTEGER),
 );
@@ -102,7 +143,6 @@ const syntheticNodes = [...syntheticM3gNodes, ...syntheticG2dNodes]
 // `pers.m3g` is a real composed exhibit followed by its weapon children.
 // Effect PNGs and G2D packs are containers only: their synthetic presentation
 // replaces the container in museum navigation instead of adding another stop.
-const syntheticNodeHasParent = syntheticM3gNodes.some((node) => typeof node.userId === "number");
 const versionFamily = resourceVersionKey(resource);
 // Cross-format families changed from axis-only sharing to one canonical
 // Mascot inspection unit. Version the storage identity so an old, 40.96-times
@@ -262,10 +302,13 @@ const modelVariantOptions = resource.character_skin_sets.length > 0
   : standaloneMascotWeapon
     ? weaponModelVariantOptions
     : ordinaryModelVariantOptions;
-// Original PNG resources are already browser-ready and deliberately have no
-// redundant derived preview. Their own blob is the exhibit image.
+// An image exhibit shows the recovered bitmap, never a render of it. The three
+// effect textures also carry a derived scene snapshot, and that picture belongs
+// to their *other* card — the reconstructed presentation on the m3g-node shelf,
+// which draws it live. Everything else has no browser-ready blob of its own and
+// shows the derived preview.
 const preview = assetUrl(
-  resource.preview_url ?? (resource.kind.startsWith("image/") ? resource.blob_url : null),
+  resource.kind.startsWith("image/") ? resource.blob_url : resource.preview_url ?? null,
   base,
 );
 const playableAudioKinds = new Set(["audio/ogg", "audio/mpeg", "audio/wav"]);
@@ -290,6 +333,16 @@ const sceneAsset = (standaloneMascotWeapon
   ? sceneAssets.find((asset) => asset.url.endsWith("/inspection-scene-v1.json"))
   : null) ?? sceneAssets.find((asset) => asset.url.endsWith("/scene-v1.json")) ?? sceneAssets[0];
 const interactiveScene = resource.kind === "custom/z1" || Boolean(sceneAsset);
+// An effect texture is two exhibits of one payload, and the museum lists both:
+// `sfire1.png` on the image shelf, and the reconstructed `Fire1` presentation
+// on the m3g-node shelf. The page therefore carries both and the requested
+// node decides which one opens — the texture by default, the crossed sprites
+// under `?node=effect`.
+const effectNodeGate = syntheticM3gNodes.some((node) => node.userId === "effect")
+  && resource.kind.startsWith("image/")
+  && Boolean(sceneAsset)
+  ? "effect"
+  : null;
 // M3G is parsed by its native loader in the browser. SceneV1 is the transport
 // for Mascot and reconstructed sprite presentations only; passing the M3G
 // page's derived SceneV1 JSON to `start_m3g_viewer` fails at its file signature.
@@ -355,38 +408,25 @@ const characterStances = (characterSkinSets[0]?.stances ?? []).map((entry) => ({
 // arrangement the game never had, which is why the exhibit selects one entry.
 const modelNodes = resource.model_nodes ?? [];
 const meshNodes = modelNodes.filter((node) => node.kind === "mesh");
-const lightNodes = modelNodes.filter((node) => node.kind === "light");
 const characterWeaponNodes = characterExhibit
   ? meshNodes.filter((node) => node.drawn && node.role === "enemy weapon")
   : [];
-// `Lights.m3g` carries no geometry at all, so its exhibit is the light table
-// rather than an empty canvas.
-const lightPalette = modelNodes.length > 0 && meshNodes.length === 0;
+// One prerendered cover per weapon node. The page-level `snapshot` shows the
+// whole composed character, which is the wrong picture for a weapon child, so
+// the exhibit exporter renders each weapon on its own and the viewer swaps
+// the cover to match the requested node. Without a cover the canvas is simply
+// blank until Rust presents, which reads as the exhibit flickering to black
+// on the way in.
+const characterWeaponSnapshots = Object.fromEntries(characterWeaponNodes.flatMap((node) => {
+  const asset = resource.derivatives.find((derivative) =>
+    derivative.id.endsWith(`:snapshot-weapon-${node.user_id}.png`));
+  return asset ? [[String(node.user_id), assetUrl(asset.url, base)!]] : [];
+}));
 // The composed character exhibit owns its own selection; a raw node selector
 // would fight it. Every other M3G container gets one.
 const selectableNodes = characterExhibit ? characterWeaponNodes : meshNodes.filter((node) => node.drawn);
 const placedNodes = modelNodes.filter((node) => node.usage.instance_count > 0);
 const defaultNode = (placedNodes.find((node) => node.kind === "mesh" && node.drawn) ?? selectableNodes[0])?.user_id;
-const usageLabel = (node: (typeof modelNodes)[number]) => {
-  // The rig is not addressed per node by the registry: one type-4 `CHARACTER`
-  // definition names the whole file and `CharacterModelFactory` decides which
-  // nodes an enemy group duplicates. Reading its registry usage would report
-  // every node as unplaced, which is false.
-  if (characterExhibit) {
-    if (!node.drawn) return "duplicated with rendering disabled and read only for its world transform";
-    if (node.role === "enemy weapon") return "attached by attachEnemyWeaponModel; a group carries exactly one of the three";
-    if (node.role === "third-person player attachment") return "appended to the third-person player group only, keeping its own appearance";
-    return "duplicated into every enemy group and re-skinned with the build's faction texture";
-  }
-  if (node.usage.instance_count > 0) {
-    const levels = node.usage.levels.map((level) => level.level).join(", ");
-    return `placed ${node.usage.instance_count}× across ${node.usage.section_count} section${node.usage.section_count === 1 ? "" : "s"} in ${levels}`;
-  }
-  if (node.usage.object_type === null) {
-    return "no registry definition in any surviving build names it";
-  }
-  return "declared by the registry, never placed by a level record";
-};
 const nodeLabel = (node: (typeof modelNodes)[number]) => {
   const role = node.role ? `${node.role} · ` : "";
   const shape = node.kind === "light"
@@ -395,8 +435,6 @@ const nodeLabel = (node: (typeof modelNodes)[number]) => {
   const used = node.usage.instance_count > 0 ? `${node.usage.instance_count}×` : "unused";
   return `${node.user_id} · ${role}${shape} · ${used}`;
 };
-const rgbCss = (color: [number, number, number]) =>
-  `rgb(${color.map((channel) => Math.round(channel * 255)).join(" ")})`;
 // `Viewer::set_playback_speed` is an inspection aid, not a timing change: it
 // scales how much exhibit time one second of wall clock buys and nothing
 // else, so `1` is the recovered rate and every reported pose time stays in
@@ -411,7 +449,6 @@ const playbackSpeeds = [
 const hasRenderableExhibit = Boolean(
   (resource.kind.startsWith("image/") && preview && !sceneAsset)
   || (level && placementSets.length)
-  || lightPalette
   || (resource.kind.startsWith("audio/") && audio.length)
   || interactiveScene
   || g2dNodes.length
@@ -424,6 +461,11 @@ if (!hasRenderableExhibit) {
 <Layout title={`${name} · Museum`} immersive>
   <div class="museum-shell">
     <section class="museum-stage">
+      {effectNodeGate && preview && (
+        <div class="museum-node-gate" data-node-gate-alternate={effectNodeGate}>
+          <TextureViewer src={preview} alt={`Texture ${name}`} naturalWidth={resource.width} naturalHeight={resource.height} spriteAnimation={resource.sprite_animation} playbackSpeeds={playbackSpeeds} />
+        </div>
+      )}
       {resource.kind.startsWith("image/") && preview && !sceneAsset ? (
         <TextureViewer src={preview} alt={`Texture ${name}`} naturalWidth={resource.width} naturalHeight={resource.height} spriteAnimation={resource.sprite_animation} playbackSpeeds={playbackSpeeds} />
       ) : level && placementSets.length ? (
@@ -472,49 +514,6 @@ if (!hasRenderableExhibit) {
               </div>
             </div>
           </div>
-      ) : lightPalette ? (
-        <div class="light-palette">
-          <div class="light-palette-inner">
-            <p class="light-palette-lede">
-              {lightNodes.length} JSR-184 lights and no geometry. A level record of type
-              <code>M3G_LIGHT</code> loads this file, duplicates the one light its registry
-              <code>flags</code> byte addresses, and discards the rest — so the game never
-              had these {lightNodes.length} in one place.
-            </p>
-            <p class="light-palette-lede">
-              The two surviving <code>objects</code> registries are parallel catalogs of one
-              game, and they differ on how a glow is made. Where the Mascot registry places
-              <code>Fire1_00</code> and <code>LampGlare1_00</code> as meshes, the M3G registry
-              puts a scaled sprite in the same numbered slot — <code>sfire1.png</code> at entry
-              10, <code>sglare1.png</code> at 18 — and places a real light from this file
-              beside it. No build ships both registries, so the two mechanisms never coexist.
-              The acid pool is the exception that keeps the claim honest: both lineages ship
-              <code>GreenAcid1_00</code> as a mesh, and M3G adds light 9 on top of it.
-              <em>In rooms with</em> below counts sections that place both, which is evidence
-              of a pairing rather than a recovered per-object binding.
-            </p>
-            <ul class="light-grid">
-              {lightNodes.map((node) => (
-                <li class:list={["light-card", node.usage.instance_count === 0 && "is-unused"]}>
-                  <span class="light-swatch" style={`background:${rgbCss(node.light!.color)}`} aria-hidden="true"></span>
-                  <div>
-                    <strong>light {node.user_id} · {node.light!.mode_name}</strong>
-                    <dl>
-                      <dt>colour</dt><dd><code>{node.light!.color.map((channel) => channel.toFixed(2)).join(", ")}</code></dd>
-                      <dt>intensity</dt><dd>{node.light!.intensity}</dd>
-                      <dt>attenuation</dt><dd><code>{node.light!.attenuation.join(", ")}</code> · constant, linear, quadratic</dd>
-                      {node.light!.mode === 131 && <><dt>cone</dt><dd>{node.light!.spot_angle_degrees}° · exponent {node.light!.spot_exponent}</dd></>}
-                      {node.light!.animated_properties.length > 0 && <><dt>animated</dt><dd>{node.light!.animated_properties.join(", ")}</dd></>}
-                      <dt>used</dt><dd>{usageLabel(node)}</dd>
-                      {node.usage.companions.length > 0 && <><dt>in rooms with</dt>
-                      <dd>{node.usage.companions.map((companion) => `${companion.name} [${companion.registry_index}] ${companion.sections_shared}/${companion.sections_total}`).join(", ")}</dd></>}
-                    </dl>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
       ) : resource.kind.startsWith("audio/") && audio.length ? (
         <div class="audio-exhibit"><div class="audio-exhibit-inner"><div class="audio-disc" aria-hidden="true"></div><audio controls preload="metadata">{audio.map((asset) => <source src={assetUrl(asset.url, base)!} type={asset.kind} />)}</audio></div></div>
       ) : interactiveScene ? (
@@ -528,11 +527,14 @@ if (!hasRenderableExhibit) {
           data-wasm={`${base}wasm/stalker-web/stalker_web.js?v=${ENGINE_BUILD_STAMP}`}
           data-format={resource.kind === "model/m3g" ? "m3g" : sceneAsset ? "scene" : "z1"}
           data-inspection-default="true"
+          data-node-gate={effectNodeGate ?? undefined}
+          hidden={effectNodeGate ? true : undefined}
           data-static-weapon={standaloneMascotWeapon ? "true" : undefined}
           data-weapon-comparison-node={standaloneMascotWeaponNode ?? undefined}
           data-texture-sets={JSON.stringify(textureSets)}
           data-character-skins={characterExhibit ? JSON.stringify(characterSkinSets) : undefined}
           data-character-weapon-nodes={characterExhibit ? JSON.stringify(characterWeaponNodes.map((node) => node.user_id)) : undefined}
+          data-character-weapon-snapshots={characterExhibit ? JSON.stringify(characterWeaponSnapshots) : undefined}
         >
           {snapshot && <img class="viewer-fallback" src={assetUrl(snapshot.url, base)!} alt={`Native reference snapshot for ${name}`} />}
           <canvas aria-label={`3D viewer for ${name}`}></canvas>
@@ -643,15 +645,14 @@ if (!hasRenderableExhibit) {
       class="museum-bottom-nav"
       aria-label="Museum exhibit navigation"
       data-museum-navigation
-      data-build-navigation={JSON.stringify(buildNavigation)}
+      data-walk-stops={JSON.stringify(walkStops)}
       data-resource={resource.sha256}
       data-resource-name={name}
       data-synthetic-nodes={JSON.stringify(syntheticNodes)}
-      data-synthetic-node-parent={syntheticNodeHasParent ? "true" : "false"}
     >
-      <a href={`${base}museum/${previous.sha256}/`} data-museum-previous data-astro-prefetch="load" rel="prev">← previous</a>
+      <a href={walkHref(defaultStop.previous)} data-museum-previous data-astro-prefetch="load" rel="prev">← previous</a>
       <span class="museum-bottom-filter" data-museum-filter aria-label="Current museum filter">all builds</span>
-      <a href={`${base}museum/${next.sha256}/`} data-museum-next data-astro-prefetch="load" rel="next">next →</a>
+      <a href={walkHref(defaultStop.next)} data-museum-next data-astro-prefetch="load" rel="next">next →</a>
     </nav>
   </div>
 </Layout>
@@ -835,58 +836,61 @@ if (!hasRenderableExhibit) {
     }
     Object.values(value).forEach((entry) => collectTextureUrls(entry, output));
   };
-  // Static exhibit HTML contains corpus-wide links. Reproduce the page's
-  // build-lens and synthetic-node navigation against a fetched copy so a
-  // background walk follows exactly the same sequence the visitor sees.
-  const museumPageNeighbors = (documentCopy, source) => {
-    const pageUrl = new URL(source, window.location.href);
-    const navigation = documentCopy.querySelector("[data-museum-navigation]");
-    if (!navigation) return null;
-    const linkHref = (selector) => {
-      const href = navigation.querySelector(selector)?.getAttribute("href");
-      return href ? new URL(href, pageUrl).href : null;
-    };
-    let previous = linkHref("[data-museum-previous]");
-    let next = linkHref("[data-museum-next]");
-    const parameter = pageUrl.searchParams.get("build") || "";
-    const requestedBuild = parameter === "all" ? "" : parameter;
-    const buildNavigation = JSON.parse(navigation.dataset.buildNavigation || "[]");
-    const selectedNavigation = buildNavigation.find((entry) => entry.archive === requestedBuild);
-    if (selectedNavigation) {
-      const root = new URL(documentCopy.documentElement.dataset.base || "/", pageUrl);
-      const buildHref = (sha256) => {
-        const url = new URL(`museum/${sha256}/`, root);
-        url.searchParams.set("build", requestedBuild);
-        return url.href;
-      };
-      previous = buildHref(selectedNavigation.previous);
-      next = buildHref(selectedNavigation.next);
-    }
-    const syntheticNodes = JSON.parse(navigation.dataset.syntheticNodes || "[]");
-    if (!syntheticNodes.length) return { previous, next };
-    const syntheticNodeHasParent = navigation.dataset.syntheticNodeParent === "true";
+  // One rule for where Previous and Next lead, read by the live page and by
+  // the neighbour pages parsed for background warming, so the walk a visitor
+  // takes and the walk the warm cache predicts cannot drift apart.
+  //
+  // Every stop the museum lists is a stop here: the exhibit itself, a weapon
+  // mesh under `pers.m3g`, a panel inside a G2D pack, a reconstructed sprite
+  // effect. The page carries only the stops it hosts and where each one
+  // leads, because the sequence itself is the museum index's.
+  const museumStopLinks = (navigation, pageUrl) => {
+    const stops = JSON.parse(navigation.dataset.walkStops || "[]");
+    if (!stops.length) return null;
     const requestedNode = pageUrl.searchParams.get("node");
-    const requestedIndex = syntheticNodes.findIndex((node) => String(node.userId) === requestedNode);
-    const selectedIndex = requestedIndex < 0 && !syntheticNodeHasParent
-      ? 0
-      : requestedIndex;
-    const nodeHref = (node) => {
-      const url = new URL(pageUrl);
-      if (node === null) url.searchParams.delete("node");
-      else url.searchParams.set("node", String(node));
+    // An unlisted node, or none where the museum lists no whole-resource card
+    // (a G2D pack is nothing but its panels), opens this exhibit's first stop.
+    const stop = stops.find((candidate) => candidate.node === requestedNode)
+      ?? stops.find((candidate) => candidate.node === null)
+      ?? stops[0];
+    const parameter = pageUrl.searchParams.get("build") || "";
+    const lens = parameter === "all" ? "" : parameter;
+    // Every valid build projects even a direct-link-only exhibit back into
+    // that build's walk. Only an unknown lens can fall back to the corpus.
+    const edges = stop.byArchive[lens] ?? stop;
+    const root = new URL(document.documentElement.dataset.base || "/", pageUrl.origin);
+    const href = (address) => {
+      // Stepping inside one exhibit keeps everything the visitor chose there —
+      // the texture set, the archetype, the viewing speed. Crossing to another
+      // exhibit carries only the lens, because the rest names nothing there.
+      const samePage = address.sha256 === navigation.dataset.resource;
+      const url = samePage ? new URL(pageUrl) : new URL(`museum/${address.sha256}/`, root);
+      if (address.node === null) url.searchParams.delete("node");
+      else url.searchParams.set("node", address.node);
+      if (lens) url.searchParams.set("build", lens);
       return url.href;
     };
-    if (selectedIndex < 0) {
-      next = nodeHref(syntheticNodes[0].userId);
-    } else {
-      previous = selectedIndex === 0
-        ? (syntheticNodeHasParent ? nodeHref(null) : previous)
-        : nodeHref(syntheticNodes[selectedIndex - 1].userId);
-      next = selectedIndex === syntheticNodes.length - 1
-        ? next
-        : nodeHref(syntheticNodes[selectedIndex + 1].userId);
-    }
-    return { previous, next };
+    return {
+      stop,
+      lens,
+      listed: Boolean(stop.byArchive[lens]),
+      // A container's bare URL is the only address this page rewrites. A node
+      // the museum does not list as a card belongs to the plain-M3G node
+      // selector, which owns that parameter and its own default.
+      canonicalNode: requestedNode === null && stop.node !== null ? stop.node : null,
+      previous: href(edges.previous),
+      next: href(edges.next),
+    };
+  };
+
+  // Static exhibit HTML contains corpus-wide links. Resolve a fetched copy
+  // against the URL it was fetched for, so a background walk follows exactly
+  // the same sequence the visitor sees.
+  const museumPageNeighbors = (documentCopy, source) => {
+    const navigation = documentCopy.querySelector("[data-museum-navigation]");
+    if (!navigation) return null;
+    const links = museumStopLinks(navigation, new URL(source, window.location.href));
+    return links && { previous: links.previous, next: links.next };
   };
   const warmPage = (source) => {
     const url = new URL(source, window.location.href).href;
@@ -1006,91 +1010,42 @@ if (!hasRenderableExhibit) {
   const museumNavigation = document.querySelector("[data-museum-navigation]");
   if (museumNavigation) {
     const buildSessionKey = "stalker-museum-build";
-    const buildNavigation = JSON.parse(museumNavigation.dataset.buildNavigation || "[]");
     const resourceName = museumNavigation.dataset.resourceName;
     const syntheticNodes = JSON.parse(museumNavigation.dataset.syntheticNodes || "[]");
-    const syntheticNodeHasParent = museumNavigation.dataset.syntheticNodeParent === "true";
     const previousLink = museumNavigation.querySelector("[data-museum-previous]");
     const nextLink = museumNavigation.querySelector("[data-museum-next]");
-    const defaultPreviousHref = previousLink.href;
-    const defaultNextHref = nextLink.href;
-    let basePreviousHref = defaultPreviousHref;
-    let baseNextHref = defaultNextHref;
-    const nodeHref = (node) => {
-      const url = new URL(window.location.href);
-      if (node === null) url.searchParams.delete("node");
-      else url.searchParams.set("node", String(node));
-      return url.href;
-    };
-    const applySyntheticNodeNavigation = () => {
-      const requestedNode = new URL(window.location.href).searchParams.get("node");
-      const requestedIndex = syntheticNodes.findIndex((node) => String(node.userId) === requestedNode);
-      // A G2D file is only a container for its panels, so its plain URL means
-      // the first node. M3G resources also have a real parent exhibit and keep
-      // the absent-node spelling for that parent.
-      const selectedIndex = requestedIndex < 0 && !syntheticNodeHasParent && syntheticNodes.length
-        ? 0
-        : requestedIndex;
-      const selectedNode = syntheticNodes[selectedIndex];
-      if (requestedIndex < 0 && selectedNode && !syntheticNodeHasParent) {
-        // Container-only resources have one canonical exhibit identity. This
-        // turns a build's raw sfire/sglare/sredglare step into Fire/Glare once,
-        // rather than inserting both the texture container and its effect.
-        history.replaceState(null, "", nodeHref(selectedNode.userId));
-      }
-      const visibleName = selectedNode?.label || resourceName;
-      const itemName = document.querySelector("[data-viewer-item-name]");
-      if (itemName && visibleName) itemName.textContent = visibleName;
-      if (visibleName) document.title = `${visibleName} · Museum`;
-      if (!syntheticNodes.length) {
-        previousLink.href = basePreviousHref;
-        nextLink.href = baseNextHref;
-        return;
-      }
-      if (selectedIndex < 0) {
-        previousLink.href = basePreviousHref;
-        nextLink.href = nodeHref(syntheticNodes[0].userId);
-        return;
-      }
-      previousLink.href = selectedIndex === 0
-        ? (syntheticNodeHasParent ? nodeHref(null) : basePreviousHref)
-        : nodeHref(syntheticNodes[selectedIndex - 1].userId);
-      nextLink.href = selectedIndex === syntheticNodes.length - 1
-        ? baseNextHref
-        : nodeHref(syntheticNodes[selectedIndex + 1].userId);
-    };
-    // Preserve an existing build lens in the bottom previous/next menu even
-    // though the removed information plaque no longer owns a build selector.
-    const applyBuildLens = () => {
-      const parameter = new URL(window.location.href).searchParams.get("build") || "";
-      const requestedBuild = parameter === "all" ? "" : parameter;
+    const applyNavigation = () => {
+      const pageUrl = new URL(window.location.href);
+      const parameter = pageUrl.searchParams.get("build") || "";
       if (parameter) {
         try {
-          sessionStorage.setItem(buildSessionKey, requestedBuild || "all");
+          sessionStorage.setItem(buildSessionKey, parameter === "all" ? "all" : parameter);
         } catch {
           // The URL remains the durable lens when storage is unavailable.
         }
       }
-      const selectedNavigation = buildNavigation.find((entry) => entry.archive === requestedBuild);
-      const filter = museumNavigation.querySelector("[data-museum-filter]");
-      if (filter) filter.textContent = selectedNavigation?.archive || "all builds";
-      basePreviousHref = defaultPreviousHref;
-      baseNextHref = defaultNextHref;
-      if (selectedNavigation) {
-        const buildHref = (sha256) => {
-          const url = new URL(`museum/${sha256}/`, new URL(document.documentElement.dataset.base || "/", window.location.origin));
-          url.searchParams.set("build", requestedBuild);
-          return url.href;
-        };
-        basePreviousHref = buildHref(selectedNavigation.previous);
-        baseNextHref = buildHref(selectedNavigation.next);
+      const links = museumStopLinks(museumNavigation, pageUrl);
+      if (!links) return;
+      // Spell a container's opening card into the address bar, so every later
+      // step, deep link and reload sees the address the index links to.
+      if (links.canonicalNode !== null) {
+        pageUrl.searchParams.set("node", links.canonicalNode);
+        history.replaceState(null, "", pageUrl.href);
       }
-      applySyntheticNodeNavigation();
+      const selectedNode = syntheticNodes.find((node) => String(node.userId) === links.stop.node);
+      const visibleName = selectedNode?.label || resourceName;
+      const itemName = document.querySelector("[data-viewer-item-name]");
+      if (itemName && visibleName) itemName.textContent = visibleName;
+      if (visibleName) document.title = `${visibleName} · Museum`;
+      const filter = museumNavigation.querySelector("[data-museum-filter]");
+      if (filter) filter.textContent = (links.listed && links.lens) || "all builds";
+      previousLink.href = links.previous;
+      nextLink.href = links.next;
     };
-    applyBuildLens();
-    window.addEventListener("popstate", applyBuildLens, globalListener);
-    document.addEventListener("stalker-museum-lens-applied", applyBuildLens, globalListener);
-    document.addEventListener("stalker-museum-node-navigation", applySyntheticNodeNavigation, globalListener);
+    applyNavigation();
+    window.addEventListener("popstate", applyNavigation, globalListener);
+    document.addEventListener("stalker-museum-lens-applied", applyNavigation, globalListener);
+    document.addEventListener("stalker-museum-node-navigation", applyNavigation, globalListener);
     for (const link of [previousLink, nextLink]) {
       link.addEventListener("click", (event) => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -1678,9 +1633,17 @@ if (!hasRenderableExhibit) {
           const set = resolveSet(window.location.href);
           if (set) showBuild(set.id);
           document.dispatchEvent(new CustomEvent("stalker-museum-lens-applied"));
-          const requested = Number(new URL(window.location.href).searchParams.get("section"));
-          if (Number.isInteger(requested) && requested !== viewer.level_section()) {
-            switchSection(requested);
+          // The same resolution the page load applies: an entry without
+          // `?section=` means the manifest's initial section, never the
+          // `Number(null) === 0` coercion to room 0.
+          const sectionValue = new URL(window.location.href).searchParams.get("section");
+          const entryManifest = buildManifest(viewer.level_build());
+          const requested = sectionValue === null ? Number.NaN : Number(sectionValue);
+          const entrySection = entryManifest.sections.some((section) => section.index === requested)
+            ? requested
+            : entryManifest.initial_section_index ?? entryManifest.sections[0]?.index;
+          if (entrySection !== undefined && entrySection !== viewer.level_section()) {
+            switchSection(entrySection);
           }
         }, globalListener);
         sceneStage.dataset.viewerReady = "true";
@@ -1774,7 +1737,19 @@ if (!hasRenderableExhibit) {
   }
 
   const viewerHost = document.querySelector("[data-rust-viewer]");
-  if (viewerHost) {
+  // A node-gated exhibit ships both presentations; only the requested one is
+  // shown, and the renderer never starts for a visitor looking at the texture.
+  const nodeGate = viewerHost?.dataset.nodeGate;
+  const nodeGateAlternate = document.querySelector("[data-node-gate-alternate]");
+  if (viewerHost && nodeGate) {
+    if (new URL(window.location.href).searchParams.get("node") === nodeGate) {
+      viewerHost.hidden = false;
+      nodeGateAlternate?.remove();
+    } else {
+      viewerHost.remove();
+    }
+  }
+  if (viewerHost?.isConnected) {
     const loading = viewerHost.querySelector("[data-viewer-loading]");
     const canvas = viewerHost.querySelector("canvas");
     const fetchAsset = async (url, label) => {
@@ -1804,12 +1779,28 @@ if (!hasRenderableExhibit) {
           : characterWeaponOnly
             ? Number(new URL(window.location.href).searchParams.get("node"))
             : null;
-        if (characterWeaponOnly) viewerHost.querySelector(".viewer-fallback")?.remove();
+        if (characterWeaponOnly) {
+          // Keep the canvas covered while the weapon's own viewer starts, but
+          // cover it with *this weapon* rather than the composed character
+          // the page was rendered for.
+          const cover = viewerHost.querySelector(".viewer-fallback");
+          const weaponSnapshots = JSON.parse(viewerHost.dataset.characterWeaponSnapshots || "{}");
+          const weaponSnapshot = weaponSnapshots[String(requestedNode)];
+          if (cover && weaponSnapshot) {
+            cover.src = weaponSnapshot;
+            const label = document.querySelector("[data-viewer-item-name]")?.textContent?.trim();
+            cover.alt = `Native reference snapshot for ${label || "this weapon"}`;
+          } else cover?.remove();
+        }
         viewerHost.querySelectorAll("[data-character-control]").forEach((control) => {
           control.hidden = characterWeaponOnly;
         });
-        const selectedSet = textureSets.find((set) => set.archives.includes(requestedBuild))
-          || textureSets.find((set) => set.id === requestedSet)
+        // An explicit `textures=` choice outranks the museum-wide build
+        // lens: the lens is a filter the visitor browses under, not a
+        // material override, and it survives in the URL untouched while
+        // they compare variants the lens build never shipped.
+        const selectedSet = textureSets.find((set) => set.id === requestedSet)
+          || textureSets.find((set) => set.archives.includes(requestedBuild))
           || textureSets[0];
         const variantSelector = viewerHost.querySelector("[data-model-variant]");
         const optionHasMaterialSet = (option, materialSet) =>
@@ -1864,10 +1855,13 @@ if (!hasRenderableExhibit) {
               return right.archetypes.length - left.archetypes.length || rightOverlap - leftOverlap;
             })[0];
         };
-        // Without a build lens the museum is showing the complete dump, so it
-        // offers the fullest tier rather than whichever payload sorts first.
-        let characterSet = characterSkinSets.find((set) => set.archives.includes(requestedBuild))
-          || (requestedSet ? characterSetForTexture(selectedSet) : null)
+        // The same priority as the material set above: an explicit texture
+        // choice outranks the museum-wide lens, so the composed enemy's
+        // skin tier always matches the materials on screen. Without a build
+        // lens the museum is showing the complete dump, so it offers the
+        // fullest tier rather than whichever payload sorts first.
+        let characterSet = (requestedSet ? characterSetForTexture(selectedSet) : null)
+          || characterSkinSets.find((set) => set.archives.includes(requestedBuild))
           || [...characterSkinSets].sort((left, right) => right.archetypes.length - left.archetypes.length)[0];
         const factionSelector = viewerHost.querySelector("[data-character-faction]");
         const weaponSelector = viewerHost.querySelector("[data-character-weapon]");
@@ -1921,9 +1915,15 @@ if (!hasRenderableExhibit) {
           : await (viewerHost.dataset.format === "m3g"
             ? module.start_m3g_viewer
             : viewerHost.dataset.format === "scene"
-              ? module.start_scene_viewer_json
+              // A standalone Mascot weapon is compared against the M3G
+              // weapon node, so it opens in that node's basis rather than
+              // its own Z-up, half-turned presentation one.
+              ? (viewerHost.dataset.staticWeapon === "true"
+                ? module.start_ported_scene_viewer_json
+                : module.start_scene_viewer_json)
               : module.start_z1_viewer)(canvas, modelBytes, textureImages);
         window.__stalkerActiveMuseumViewer = viewer;
+        let weaponProfileFraming = null;
         if (characterWeaponOnly) {
           viewer.set_node_selection([Number(requestedNode)]);
           viewer.set_animation_playing(false);
@@ -1931,6 +1931,13 @@ if (!hasRenderableExhibit) {
           viewer.frame_weapon_profile();
         } else if (viewerHost.dataset.staticWeapon === "true") {
           viewer.frame_weapon_profile();
+        }
+        if (characterWeaponOnly || viewerHost.dataset.staticWeapon === "true") {
+          // The broadside baseline this mesh opened on. The M3G node and the
+          // Mascot mesh sit in different model spaces, so camera angles only
+          // compare across the M3G/Mascot switch as offsets from each mesh's
+          // own profile framing.
+          weaponProfileFraming = JSON.parse(viewer.camera_state_json());
         }
         for (const [id, images] of residentMaterialSets) {
           viewer.preload_material_set(id, images);
@@ -2048,15 +2055,34 @@ if (!hasRenderableExhibit) {
         // A weapon-only node has a different orbit centre from the composed
         // `pers.m3g` character. Never restore the parent exhibit's camera over
         // the node-specific reset or orbiting will circle empty space.
-        const cameraIdentity = characterWeaponOnly
-          ? `${viewerHost.dataset.resource}:node-${requestedNode}:profile-v3`
-          : viewerHost.dataset.staticWeapon === "true"
-            ? `${viewerHost.dataset.versionFamily || viewerHost.dataset.resource}:profile-v3`
-            : viewerHost.dataset.versionFamily || viewerHost.dataset.resource;
+        //
+        // Within one weapon family the M3G node and its Mascot counterparts
+        // all open in the same canonical profile framing, so they share one
+        // camera identity keyed by the comparison node: the visitor's
+        // rotation follows the M3G/Mascot switch instead of resetting, which
+        // is the whole point of the comparison.
+        const weaponComparisonNode = characterWeaponOnly
+          ? requestedNode
+          : viewerHost.dataset.weaponComparisonNode;
+        const cameraIdentity = characterWeaponOnly || viewerHost.dataset.staticWeapon === "true"
+          ? `weapon-node-${weaponComparisonNode}:profile-v3`
+          : viewerHost.dataset.versionFamily || viewerHost.dataset.resource;
         const cameraStateKey = `stalker-museum-camera:${cameraIdentity}`;
         try {
           const cameraState = window.sessionStorage.getItem(cameraStateKey);
-          if (cameraState) {
+          if (cameraState && weaponProfileFraming) {
+            // Only the visitor's rotation crosses the M3G/Mascot switch, as
+            // an offset from each mesh's own broadside: the two formats keep
+            // different model orientations and coordinate scales, so raw
+            // angles land off-profile and a raw position can leave the mesh
+            // outside the frustum entirely (a black viewer).
+            const saved = JSON.parse(cameraState);
+            const framed = JSON.parse(viewer.camera_state_json());
+            framed.yaw = weaponProfileFraming.yaw + (saved.yawDelta ?? 0);
+            framed.pitch = weaponProfileFraming.pitch + (saved.pitchDelta ?? 0);
+            viewer.set_camera_state_json(JSON.stringify(framed));
+            window.sessionStorage.removeItem(cameraStateKey);
+          } else if (cameraState) {
             viewer.set_camera_state_json(cameraState);
             window.sessionStorage.removeItem(cameraStateKey);
           }
@@ -2078,7 +2104,15 @@ if (!hasRenderableExhibit) {
         }));
         const saveCameraState = () => {
           try {
-            window.sessionStorage.setItem(cameraStateKey, viewer.camera_state_json());
+            if (weaponProfileFraming) {
+              const current = JSON.parse(viewer.camera_state_json());
+              window.sessionStorage.setItem(cameraStateKey, JSON.stringify({
+                yawDelta: current.yaw - weaponProfileFraming.yaw,
+                pitchDelta: current.pitch - weaponProfileFraming.pitch,
+              }));
+            } else {
+              window.sessionStorage.setItem(cameraStateKey, viewer.camera_state_json());
+            }
           } catch {
             // Storage can be disabled; fall back to a normal variant reload.
           }
@@ -2090,8 +2124,10 @@ if (!hasRenderableExhibit) {
             viewer.set_material_set(`texture:${textureSetId}`);
           }
           const url = new URL(window.location.href);
+          // The build lens stays untouched: `textures=` outranks it on
+          // reload, so recording the choice is enough and the visitor's
+          // museum-wide filter survives the switch.
           url.searchParams.set("textures", textureSetId);
-          url.searchParams.delete("build");
           history.replaceState(null, "", url);
           viewerHost.dataset.activeTextureSet = textureSetId;
           viewerHost.dispatchEvent(new CustomEvent("stalker-texture-set-change", {
@@ -2116,7 +2152,10 @@ if (!hasRenderableExhibit) {
             return;
           }
           navigateToVersion(event.currentTarget.value, (parameters) => {
-            parameters.delete("build");
+            // The museum-wide build lens is the visitor's filter, not a
+            // property of the exhibit: it rides along untouched, and the
+            // explicit `textures=` choice below outranks it on the target
+            // page.
             if (targetTextureSet) parameters.set("textures", targetTextureSet);
             else parameters.delete("textures");
             if (targetWeaponNode && option?.dataset.m3gWeapon === "true") {
@@ -2196,7 +2235,13 @@ if (!hasRenderableExhibit) {
   window.addEventListener("keydown", (event) => {
     const relation = event.key === "ArrowLeft" ? "prev" : event.key === "ArrowRight" ? "next" : null;
     const destination = relation ? document.querySelector(`a[rel="${relation}"]`)?.href : null;
-    if (destination && !(event.target instanceof HTMLInputElement)) navigateMuseum(destination);
+    // Arrow keys also operate form controls (every <select> on this page
+    // steps its value with them), so a focused control keeps its keys.
+    const editing =
+      event.target instanceof Element &&
+      (event.target.closest("input, select, textarea") !== null ||
+        (event.target instanceof HTMLElement && event.target.isContentEditable));
+    if (destination && !editing) navigateMuseum(destination);
   }, globalListener);
   document.addEventListener("stalker-museum-lens-applied", scheduleAdjacentWarm, globalListener);
   document.addEventListener("stalker-museum-node-navigation", scheduleAdjacentWarm, globalListener);

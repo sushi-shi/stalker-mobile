@@ -68,11 +68,12 @@ const CONTENT_HEIGHT: i32 = 125;
 const SCROLLBAR_TRACK_HEIGHT: i32 = 148;
 
 /// `UiLayout.mainMenuTextIdsWithoutLoad` / `WithLoad`.
-const MAIN_MENU_WITHOUT_LOAD: [usize; 7] = [20, 21, 23, 24, 25, 26, 27];
-const MAIN_MENU_WITH_LOAD: [usize; 8] = [20, 21, 22, 23, 24, 25, 26, 27];
-
-/// Modern destination for the recovered `OPEN_SITE_THEN_EXIT` menu row.
-pub const MORE_GAMES_URL: &str = "https://www.stalker2.com/";
+// The recovered rows 26 ("Play more games", `OPEN_SITE_THEN_EXIT`) and 27
+// ("Exit") are deliberately absent from the shipped menu: a web page has
+// nowhere to exit to, the desktop window has its own close button, and the
+// 2007 portal the site row pointed at is gone.
+const MAIN_MENU_WITHOUT_LOAD: [usize; 5] = [20, 21, 23, 24, 25];
+const MAIN_MENU_WITH_LOAD: [usize; 6] = [20, 21, 22, 23, 24, 25];
 
 /// The in-game list is one semantic table: recovered rows keep their text
 /// slots, while the two modern single-slot save rows read localized labels
@@ -151,10 +152,6 @@ pub enum MenuEntryAction {
     Help,
     /// "About": the recovered InformationScreen, context 2 (credits).
     About,
-    /// "Play more games": ask the host to open the modern destination.
-    OpenWebsite,
-    /// "Exit".
-    Exit,
     /// Recovered rows with no reachable destination, such as the unreachable
     /// "Continue" row.
     Unsupported,
@@ -259,8 +256,6 @@ impl MainMenuChrome {
             23 => MenuEntryAction::Settings,
             24 => MenuEntryAction::Help,
             25 => MenuEntryAction::About,
-            26 => MenuEntryAction::OpenWebsite,
-            27 => MenuEntryAction::Exit,
             _ => MenuEntryAction::Unsupported,
         }
     }
@@ -828,6 +823,7 @@ impl ListChrome {
 pub struct SettingsChrome {
     pub selected: usize,
     entered_at: i64,
+    context: SettingsContext,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -838,8 +834,21 @@ enum SettingsRowKind {
     },
     Fullscreen,
     Language,
+    /// Opens the gameplay subwindow. The rules a player tunes live there
+    /// rather than beside the device options, which also keeps either list
+    /// inside the recovered content window without a scrolling viewport.
+    Gameplay,
     UploadSave,
     DownloadSave,
+}
+
+/// Which settings list a [`SettingsChrome`] is showing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsContext {
+    /// The device and content options the recovered screen owns.
+    Device,
+    /// The modern gameplay rules, reached through the Gameplay row.
+    Gameplay,
 }
 
 /// The settings rows' single order and behavior definition.
@@ -854,12 +863,29 @@ const SETTINGS_ROWS: [SettingsRowKind; 6] = [
         recovered_label_slot: Some(42),
     },
     SettingsRowKind::Language,
+    SettingsRowKind::Gameplay,
+    SettingsRowKind::UploadSave,
+    SettingsRowKind::DownloadSave,
+];
+
+/// The gameplay subwindow's rows: the modern rules a player tunes.
+const GAMEPLAY_SETTINGS_ROWS: [SettingsRowKind; 4] = [
     SettingsRowKind::Toggle {
         setting: 2,
         recovered_label_slot: None,
     },
-    SettingsRowKind::UploadSave,
-    SettingsRowKind::DownloadSave,
+    SettingsRowKind::Toggle {
+        setting: 3,
+        recovered_label_slot: None,
+    },
+    SettingsRowKind::Toggle {
+        setting: 4,
+        recovered_label_slot: None,
+    },
+    SettingsRowKind::Toggle {
+        setting: 5,
+        recovered_label_slot: None,
+    },
 ];
 
 /// Where the language row sits when there is one.
@@ -874,7 +900,19 @@ fn visible_settings_rows(
     language_row: bool,
     save_transfer: bool,
 ) -> impl Iterator<Item = SettingsRowKind> {
-    SETTINGS_ROWS.iter().copied().filter(move |row| {
+    visible_settings_rows_in(SettingsContext::Device, language_row, save_transfer)
+}
+
+fn visible_settings_rows_in(
+    context: SettingsContext,
+    language_row: bool,
+    save_transfer: bool,
+) -> impl Iterator<Item = SettingsRowKind> {
+    let rows: &'static [SettingsRowKind] = match context {
+        SettingsContext::Device => &SETTINGS_ROWS,
+        SettingsContext::Gameplay => &GAMEPLAY_SETTINGS_ROWS,
+    };
+    rows.iter().copied().filter(move |row| {
         (language_row || *row != SettingsRowKind::Language)
             && (save_transfer
                 || !matches!(
@@ -893,7 +931,21 @@ impl SettingsChrome {
         Self {
             selected: 0,
             entered_at: wall_now,
+            context: SettingsContext::Device,
         }
+    }
+
+    /// The gameplay subwindow, opened from the Gameplay row.
+    pub fn open_gameplay(wall_now: i64) -> Self {
+        Self {
+            selected: 0,
+            entered_at: wall_now,
+            context: SettingsContext::Gameplay,
+        }
+    }
+
+    pub fn context(&self) -> SettingsContext {
+        self.context
     }
 
     /// `FramedScreen.render` (settings kind) + the visible rows, the recovered
@@ -904,7 +956,7 @@ impl SettingsChrome {
         &self,
         surface: &mut Surface,
         pack: &ChromePack,
-        values: [i8; 3],
+        values: [i8; 6],
         fullscreen: bool,
         language_row: bool,
         save_transfer: bool,
@@ -921,16 +973,35 @@ impl SettingsChrome {
         let tertiary = composite_part_bounds(pack, composite_id::DIALOG_FRAME, 3, 0);
         let secondary = composite_part_bounds(pack, composite_id::DIALOG_FRAME, 4, 0);
         let font0 = pack.font(0);
-        // Title SETTINGS_23, left soft BACK_6, right soft SELECT_10.
-        draw_text(
-            surface,
-            &pack.data.text,
-            font0,
-            23,
-            primary[0] + primary[2] / 2,
-            primary[1] + primary[3] / 2,
-            9,
-        );
+        // Title SETTINGS_23, left soft BACK_6, right soft SELECT_10. The
+        // gameplay subwindow names itself instead, in the active language;
+        // without a tree it keeps the recovered settings title.
+        let gameplay_title = (self.context == SettingsContext::Gameplay)
+            .then(|| {
+                pack.language()
+                    .and_then(|language| pack.encode(&language.settings.gameplay).ok())
+            })
+            .flatten();
+        if let Some(title) = gameplay_title {
+            draw_glyph_run(
+                surface,
+                font0,
+                &title,
+                primary[0] + primary[2] / 2,
+                primary[1] + primary[3] / 2,
+                9,
+            );
+        } else {
+            draw_text(
+                surface,
+                &pack.data.text,
+                font0,
+                23,
+                primary[0] + primary[2] / 2,
+                primary[1] + primary[3] / 2,
+                9,
+            );
+        }
         draw_text(
             surface,
             &pack.data.text,
@@ -951,7 +1022,8 @@ impl SettingsChrome {
         );
         let list_text_x = composite_part_x(pack, composite_id::LIST_FRAME, 0);
         surface.set_clip(CONTENT_X, CONTENT_Y, CONTENT_WIDTH, CONTENT_HEIGHT);
-        let rows = visible_settings_rows(language_row, save_transfer).collect::<Vec<_>>();
+        let rows =
+            visible_settings_rows_in(self.context, language_row, save_transfer).collect::<Vec<_>>();
         for (index, &row) in rows.iter().enumerate() {
             let row_y = settings_row_y(index);
             let language = pack.language();
@@ -959,11 +1031,23 @@ impl SettingsChrome {
                 SettingsRowKind::Toggle { setting: 0, .. } => language.settings.sound.as_str(),
                 SettingsRowKind::Toggle { setting: 1, .. } => language.settings.vibration.as_str(),
                 SettingsRowKind::Toggle { setting: 2, .. } => language.settings.aim_assist.as_str(),
+                SettingsRowKind::Toggle { setting: 3, .. } => {
+                    language.settings.auto_reload.as_str()
+                }
+                SettingsRowKind::Toggle { setting: 4, .. } => language.settings.recoil.as_str(),
+                SettingsRowKind::Toggle { setting: 5, .. } => {
+                    language.settings.auto_pickup.as_str()
+                }
+                SettingsRowKind::Gameplay => language.settings.gameplay.as_str(),
                 SettingsRowKind::Fullscreen => language.settings.fullscreen.as_str(),
                 SettingsRowKind::Language => language.settings.language.as_str(),
                 SettingsRowKind::UploadSave => language.saves.upload_save.as_str(),
                 SettingsRowKind::DownloadSave => language.saves.download_save.as_str(),
-                SettingsRowKind::Toggle { .. } => unreachable!("settings table owns its indices"),
+                // A toggle whose label is not wired draws unlabelled rather
+                // than aborting: on wasm a panic is an abort, and an aborted
+                // frame leaves this host's `RefCell` borrows held, so one
+                // missing arm would brick the running game.
+                SettingsRowKind::Toggle { .. } => "",
             });
             if let Some(label) = label {
                 if let Ok(glyphs) = pack.encode(label) {
@@ -1036,7 +1120,9 @@ impl SettingsChrome {
                         );
                     }
                 }
-                SettingsRowKind::UploadSave | SettingsRowKind::DownloadSave => {}
+                SettingsRowKind::Gameplay
+                | SettingsRowKind::UploadSave
+                | SettingsRowKind::DownloadSave => {}
             }
         }
         // `renderSelectionCursor`: sprite frames 131..=137 on a 100 ms clock.
@@ -1089,6 +1175,8 @@ enum HelpAction {
     FirstAid,
     ReturnThroughDoor,
     Pause,
+    Fullscreen,
+    PdaMap,
 }
 
 impl HelpAction {
@@ -1102,6 +1190,8 @@ impl HelpAction {
             Self::FirstAid => &labels.first_aid,
             Self::ReturnThroughDoor => &labels.return_through_door,
             Self::Pause => &labels.pause,
+            Self::Fullscreen => &labels.fullscreen,
+            Self::PdaMap => &labels.pda_map,
         }
     }
 }
@@ -1109,15 +1199,17 @@ impl HelpAction {
 /// The primary PC bindings shown by Help. Compatibility aliases such as the
 /// old number keys and F1/F2 remain accepted by the hosts but do not belong in
 /// the concise desktop instructions.
-const HELP_BINDINGS: [(&str, HelpAction); 8] = [
+const HELP_BINDINGS: [(&str, HelpAction); 10] = [
     ("wasd / arrows", HelpAction::Aim),
     ("space / enter", HelpAction::Fire),
     ("q / esc", HelpAction::Menu),
-    ("e / m", HelpAction::Action),
+    ("e", HelpAction::Action),
+    ("z", HelpAction::PdaMap),
     ("r", HelpAction::Reload),
-    ("h", HelpAction::FirstAid),
-    ("b", HelpAction::ReturnThroughDoor),
+    ("t", HelpAction::FirstAid),
+    ("x", HelpAction::ReturnThroughDoor),
     ("p", HelpAction::Pause),
+    ("f / f11", HelpAction::Fullscreen),
 ];
 
 const HELP_TEXT_X: i32 = CONTENT_X + 5;
@@ -1521,6 +1613,10 @@ pub enum ChromeScreen {
     /// cursor persists on [`PlayChrome`], exactly as Java keeps the screen
     /// instance alive across activations.
     Character,
+    /// **Accepted port addition.** The PDA map, opened by using the PDA in the
+    /// equipment screen. It draws the rooms of this level the player has stood
+    /// in and where they are standing now; see [`crate::pda`].
+    PdaMap(PdaMapChrome),
     /// The recovered item-transfer / trade screens. Unlike every other
     /// chrome screen these are not entered by a key: the world opens them
     /// from `dispatchWorldEntityInteraction`, so the flow follows the
@@ -1551,11 +1647,205 @@ impl ChromeScreen {
             // like the list menu they open from. The exchange screens are
             // opened from the world and are silent too; the director only
             // acts on main-menu edges, so they share the kind.
-            ChromeScreen::Inventory(_) | ChromeScreen::Character | ChromeScreen::Exchange(_) => {
-                ScreenKind::List
-            }
+            ChromeScreen::Inventory(_)
+            | ChromeScreen::Character
+            | ChromeScreen::PdaMap(_)
+            | ChromeScreen::Exchange(_) => ScreenKind::List,
         }
     }
+
+    /// One stable name per chrome screen, shared by both hosts (window
+    /// titles, state reporting) and the coverage gate. The names are a
+    /// host-visible contract: the browser tests select on them.
+    pub fn name(&self) -> &'static str {
+        match self {
+            ChromeScreen::MainMenu(_) => "main_menu",
+            ChromeScreen::Narrative(_) => "narrative",
+            ChromeScreen::Playing => "playing",
+            ChromeScreen::List(_) => "list",
+            ChromeScreen::SoundConfirm => "sound_confirm",
+            ChromeScreen::Confirmation(_) => "confirmation",
+            ChromeScreen::Settings(_) => "settings",
+            ChromeScreen::Information(_) => "information",
+            ChromeScreen::Inventory(_) => "inventory",
+            ChromeScreen::Character => "character",
+            ChromeScreen::PdaMap(_) => "pda_map",
+            ChromeScreen::Exchange(_) => "exchange",
+        }
+    }
+}
+
+/// Where the PDA map's own screen starts: immediately under the title band,
+/// so the frame's inner top rail — the line the list menu hangs its rows
+/// from — is behind the device's screen rather than crossing above it.
+const PDA_MAP_TOP: i32 = 19;
+
+/// The window the map is read through, inside the content frame's opening,
+/// ending on the frame's own bottom rail.
+const PDA_MAP_WINDOW_WIDTH: u32 = 156;
+const PDA_MAP_WINDOW_HEIGHT: u32 = 161;
+
+/// How far one key press walks the window across the map, in map pixels.
+const PDA_PAN_STEP: i32 = 24;
+
+/// The PDA screen's own state: where the window sits relative to the player.
+///
+/// Zero is centred on the player, which is where the device opens and where
+/// `q` puts it back. Everything else about the screen is read from the
+/// campaign, so this is all it has to remember.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PdaMapChrome {
+    offset: (i32, i32),
+}
+
+impl PdaMapChrome {
+    /// Pans by a step, clamped to what the map can actually show.
+    ///
+    /// The clamp belongs here rather than in the draw: an offset the picture
+    /// cannot honour would otherwise keep accumulating while the screen stood
+    /// still, and the player would have to pan all the way back before
+    /// anything moved again.
+    fn pan(
+        &mut self,
+        x: i32,
+        y: i32,
+        pack: Option<&ChromePack>,
+        snapshot: Option<&stalker_engine::GameSnapshot>,
+    ) {
+        let wanted = (self.offset.0 + x, self.offset.1 + y);
+        self.offset = match pda_map_view(pack, snapshot) {
+            Some((map, centred, window)) => {
+                let origin = map.clamp_origin((centred.0 + wanted.0, centred.1 + wanted.1), window);
+                (origin.0 - centred.0, origin.1 - centred.1)
+            }
+            // Nothing to pan over: keeping the step is harmless and keeps the
+            // screen's state honest about what was pressed.
+            None => wanted,
+        };
+    }
+
+    fn recenter(&mut self) {
+        self.offset = (0, 0);
+    }
+}
+
+/// The PDA window before any pan: the running level's map, the origin that
+/// centres it on the player, and the window size in pixels.
+type PdaMapView<'a> = (&'a crate::pda::PdaMap, (i32, i32), (u32, u32));
+
+/// The PDA window before any pan: the running level's map, the origin that
+/// centres it on the player, and the window size.
+///
+/// One owner for the framing, so the pan clamp and the draw cannot disagree
+/// about where the map is.
+fn pda_map_view<'a>(
+    pack: Option<&'a ChromePack>,
+    snapshot: Option<&stalker_engine::GameSnapshot>,
+) -> Option<PdaMapView<'a>> {
+    let (pack, snapshot) = (pack?, snapshot?);
+    let level = snapshot.level.as_ref()?;
+    let gameplay = snapshot.gameplay.as_ref()?;
+    let map = pack.pda_maps.level(level)?;
+    let window = (PDA_MAP_WINDOW_WIDTH, PDA_MAP_WINDOW_HEIGHT);
+    let centre = map.locate(gameplay.camera_position).unwrap_or((
+        map.picture.width as f32 / 2.0,
+        map.picture.height as f32 / 2.0,
+    ));
+    let centred = (
+        centre.0 as i32 - window.0 as i32 / 2,
+        centre.1 as i32 - window.1 as i32 / 2,
+    );
+    Some((map, centred, window))
+}
+
+/// Draws the PDA map screen: this level's picture with the rooms the player
+/// has stood in, and the mark where they stand.
+///
+/// A level the export does not cover — every open-air location — draws the
+/// empty field, which is also what a player who has walked nowhere sees. The
+/// equipment screen refuses to open this for an unmapped level, so in play the
+/// blank is only ever the second case.
+fn render_pda_map(
+    surface: &mut Surface,
+    pack: Option<&ChromePack>,
+    snapshot: Option<&stalker_engine::GameSnapshot>,
+    chrome: PdaMapChrome,
+) {
+    surface.reset_clip();
+    surface.set_color(0);
+    surface.fill_rect(0, 0, WIDTH, HEIGHT);
+    let (Some(pack), Some(snapshot)) = (pack, snapshot) else {
+        return;
+    };
+    // The recovered content frame every other full screen wears, and its
+    // title band — but no soft-key prompts: the device has nothing to confirm
+    // and nothing to choose, so the only key is the one that closes it.
+    draw_composite(surface, pack, composite_id::CONTENT_FRAME, 0, 0);
+    let title_band = composite_part_bounds(pack, composite_id::DIALOG_FRAME, 2, 9);
+    let right_prompt = composite_part_bounds(pack, composite_id::DIALOG_FRAME, 3, 0);
+    if let Some(title) = pack
+        .language()
+        .and_then(|language| pack.encode(&language.hud.pda).ok())
+    {
+        draw_glyph_run(
+            surface,
+            pack.font(0),
+            &title,
+            title_band[0] + title_band[2] / 2,
+            title_band[1] + title_band[3] / 2,
+            9,
+        );
+    }
+    // The right soft key, the only one this screen answers: the recovered
+    // BACK_6 slot, the same word the journal puts there.
+    draw_text(
+        surface,
+        &pack.data.text,
+        pack.font(0),
+        6,
+        right_prompt[0] + right_prompt[2] / 2,
+        right_prompt[1] + right_prompt[3] / 2,
+        5,
+    );
+    let Some(gameplay) = snapshot.gameplay.as_ref() else {
+        return;
+    };
+    let Some((map, centred, window)) = pda_map_view(Some(pack), Some(snapshot)) else {
+        return;
+    };
+    let location = gameplay.current_location.max(0) as usize;
+    let empty: Vec<bool> = Vec::new();
+    let visited = gameplay.visited_by_location.get(location).unwrap_or(&empty);
+    let sensed = gameplay.sensed_by_location.get(location).unwrap_or(&empty);
+    let rooms: Vec<crate::pda::RoomKnowledge> = (0..visited.len().max(sensed.len()))
+        .map(|room| {
+            if visited.get(room).copied().unwrap_or(false) {
+                crate::pda::RoomKnowledge::Walked
+            } else if sensed.get(room).copied().unwrap_or(false) {
+                crate::pda::RoomKnowledge::Sensed
+            } else {
+                crate::pda::RoomKnowledge::Unknown
+            }
+        })
+        .collect();
+    // The window opens centred on the player and pans from there.
+    let origin = (centred.0 + chrome.offset.0, centred.1 + chrome.offset.1);
+    // Inside the frame's opening, which the map is rendered to fit: the frame
+    // itself stays visible on every side, and the map reads as the device's
+    // own screen rather than as a picture pasted over the chrome.
+    let x = (WIDTH - window.0 as i32) / 2;
+    crate::pda::draw_map(
+        surface,
+        map,
+        x,
+        PDA_MAP_TOP,
+        crate::pda::PdaFrame {
+            rooms: &rooms,
+            camera: gameplay.camera_position,
+            origin,
+            window,
+        },
+    );
 }
 
 /// A raw chrome input, host-mapped from keys (arrows/WASD, Enter/5, soft
@@ -1571,6 +1861,8 @@ pub enum ChromeInput {
     /// Physical S on the equipment screen; normalized to Down everywhere
     /// else so existing keypad/menu navigation remains unchanged.
     Sort,
+    /// Physical Z: open the carried PDA directly from live play.
+    OpenPda,
     Fire,
     SoftLeft,
     SoftRight,
@@ -1594,14 +1886,15 @@ pub enum ChromeAction {
     UploadSave,
     /// Ask a capable host to download the current save slot.
     DownloadSave,
-    /// Open an external URL through the host platform.
-    OpenUrl { url: &'static str },
     /// Apply the recovered settings live: the audio director's
     /// sound/vibration gates, with the channel stopped when sound turns off.
     ApplySettings {
         sound: bool,
         vibration: bool,
         aim_assist: bool,
+        auto_reload: bool,
+        recoil: bool,
+        auto_pickup: bool,
     },
     /// Persist the recovered settings record (the settings screen's Back
     /// key and the boot confirm's DISABLE_SOUND arm both save), applying
@@ -1612,6 +1905,9 @@ pub enum ChromeAction {
         sound: bool,
         vibration: bool,
         aim_assist: bool,
+        auto_reload: bool,
+        recoil: bool,
+        auto_pickup: bool,
         locale: String,
     },
     /// Erase the host's stored save.
@@ -1640,8 +1936,6 @@ pub enum ChromeAction {
     SortInventory,
     /// The character screen's left soft key (`upgradeAttribute`).
     UpgradeAttribute { attribute_index: usize },
-    /// Leave to the host (close the page section / exit the process).
-    Exit,
 }
 
 /// Turns the dialogue screen's right-soft/FIRE confirmation into the one
@@ -1708,9 +2002,11 @@ pub struct PlayChrome {
     /// children carry no copied cursor, and closing one restores the exact
     /// screen instance that opened it.
     window_stack: WindowStack<ChromeScreen>,
-    /// The flow-owned settings: `[sound, vibration, aim assist]`, 0/1, seeded
-    /// from the host's persisted record via [`Self::set_settings`].
-    pub settings: [i8; 3],
+    /// The flow-owned settings: `[sound, vibration, aim assist, auto
+    /// reload, recoil, auto pickup]`, 0/1, seeded from the host's persisted
+    /// record via [`Self::set_settings`]. Recoil is the recovered
+    /// behaviour, so it is the one gameplay row that defaults on.
+    pub settings: [i8; 6],
     /// Host presentation state displayed by the shared settings widget.
     fullscreen: bool,
     /// Whether this host can import/export save files. Browser play enables
@@ -1766,7 +2062,7 @@ impl PlayChrome {
         let mut flow = Self {
             screen: ChromeScreen::SoundConfirm,
             window_stack: WindowStack::default(),
-            settings: [1, 1, 0],
+            settings: [1, 1, 0, 0, 1, 0],
             fullscreen: false,
             save_transfer: false,
             locale: String::new(),
@@ -1938,14 +2234,44 @@ impl PlayChrome {
 
     /// Seeds the persisted settings record. Call right after construction,
     /// before the first input or paint: it re-decides the boot screen.
-    pub fn set_settings(&mut self, sound: bool, vibration: bool, aim_assist: bool) {
-        self.settings = [i8::from(sound), i8::from(vibration), i8::from(aim_assist)];
+    pub fn set_settings(
+        &mut self,
+        sound: bool,
+        vibration: bool,
+        aim_assist: bool,
+        auto_reload: bool,
+        recoil: bool,
+        auto_pickup: bool,
+    ) {
+        self.settings = [
+            i8::from(sound),
+            i8::from(vibration),
+            i8::from(aim_assist),
+            i8::from(auto_reload),
+            i8::from(recoil),
+            i8::from(auto_pickup),
+        ];
         if matches!(
             self.screen,
             ChromeScreen::SoundConfirm | ChromeScreen::MainMenu(_)
         ) {
             self.decide_boot_screen();
         }
+    }
+
+    /// The player's auto-reload setting.
+    pub fn auto_reload_enabled(&self) -> bool {
+        self.settings[3] == 1
+    }
+
+    /// The player's auto-pickup setting.
+    pub fn auto_pickup_enabled(&self) -> bool {
+        self.settings[5] == 1
+    }
+
+    /// The player's recoil setting. Recovered behaviour, so it starts on.
+    pub fn recoil_enabled(&self) -> bool {
+        self.settings[4] == 1
     }
 
     pub fn aim_assist_enabled(&self) -> bool {
@@ -2194,12 +2520,6 @@ impl PlayChrome {
                         )));
                         Vec::new()
                     }
-                    MenuEntryAction::OpenWebsite => {
-                        vec![ChromeAction::OpenUrl {
-                            url: MORE_GAMES_URL,
-                        }]
-                    }
-                    MenuEntryAction::Exit => vec![ChromeAction::Exit],
                     MenuEntryAction::Unsupported => Vec::new(),
                 },
                 _ => Vec::new(),
@@ -2244,6 +2564,10 @@ impl PlayChrome {
                     EquipmentOutcome::DeactivateItem { slot } => {
                         vec![ChromeAction::DeactivateItem { slot }]
                     }
+                    EquipmentOutcome::OpenPdaMap => {
+                        self.open_window(ChromeScreen::PdaMap(PdaMapChrome::default()));
+                        Vec::new()
+                    }
                     EquipmentOutcome::SortItems => vec![ChromeAction::SortInventory],
                 }
             }
@@ -2278,6 +2602,36 @@ impl PlayChrome {
                 };
                 vec![ChromeAction::Engine(command)]
             }
+            ChromeScreen::PdaMap(map) => {
+                // WASD walks the window across the map, `q` puts it back on
+                // the player, and the right soft key closes the device. There
+                // is nothing to select, so nothing answers Fire.
+                match input {
+                    ChromeInput::Left => map.pan(-PDA_PAN_STEP, 0, pack, snapshot),
+                    ChromeInput::Right => map.pan(PDA_PAN_STEP, 0, pack, snapshot),
+                    ChromeInput::Up => map.pan(0, -PDA_PAN_STEP, pack, snapshot),
+                    ChromeInput::Down => map.pan(0, PDA_PAN_STEP, pack, snapshot),
+                    ChromeInput::SoftLeft => map.recenter(),
+                    _ => {}
+                }
+                if matches!(input, ChromeInput::SoftRight) {
+                    match (pack, snapshot) {
+                        (Some(pack), Some(snapshot)) => {
+                            self.close_window(ChromeScreen::Inventory(EquipmentChrome::open(
+                                pack,
+                                &snapshot.inventory,
+                                wall_now,
+                            )));
+                        }
+                        // Without a pack there is no equipment screen to draw;
+                        // the pause menu is the honest place to land.
+                        _ => {
+                            self.close_window(ChromeScreen::List(ListChrome::pause_menu(wall_now)))
+                        }
+                    }
+                }
+                Vec::new()
+            }
             ChromeScreen::Character => match self.character.key_pressed(input) {
                 CharacterOutcome::None => Vec::new(),
                 CharacterOutcome::BackToPauseMenu => {
@@ -2306,6 +2660,9 @@ impl PlayChrome {
                         sound: false,
                         vibration: self.settings[1] == 1,
                         aim_assist: self.settings[2] == 1,
+                        auto_reload: self.settings[3] == 1,
+                        recoil: self.settings[4] == 1,
+                        auto_pickup: self.settings[5] == 1,
                         locale: self.locale.clone(),
                     }]
                 }
@@ -2316,7 +2673,11 @@ impl PlayChrome {
                     self.close_window(ChromeScreen::List(ListChrome::pause_menu(wall_now)));
                     Vec::new()
                 }
-                ChromeInput::SoftRight | ChromeInput::Fire => match confirm.action {
+                // Soft keys only, as the recovered SoundConfirm listens: the
+                // menu entry that opened this dialog activates on FIRE, so
+                // accepting FIRE here would let one double-tap confirm a
+                // destructive action after a single repaint.
+                ChromeInput::SoftRight => match confirm.action {
                     ConfirmationAction::MainMenu => {
                         self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new()));
                         Vec::new()
@@ -2356,9 +2717,21 @@ impl PlayChrome {
                 // language row cycles instead of toggling, and the host
                 // reloads the text table and font faces under it.
                 ChromeInput::Fire | ChromeInput::SoftRight => {
-                    let row = visible_settings_rows(self.languages.len() > 1, self.save_transfer)
-                        .nth(settings.selected);
+                    let context = settings.context();
+                    let wall_now_entered = wall_now;
+                    let row = visible_settings_rows_in(
+                        context,
+                        self.languages.len() > 1,
+                        self.save_transfer,
+                    )
+                    .nth(settings.selected);
                     match row {
+                        Some(SettingsRowKind::Gameplay) => {
+                            self.open_window(ChromeScreen::Settings(
+                                SettingsChrome::open_gameplay(wall_now_entered),
+                            ));
+                            Vec::new()
+                        }
                         Some(SettingsRowKind::Language) if self.languages.len() > 1 => {
                             let Some(next) = self.next_locale().map(str::to_owned) else {
                                 return Vec::new();
@@ -2373,6 +2746,9 @@ impl PlayChrome {
                                 sound: self.settings[0] == 1,
                                 vibration: self.settings[1] == 1,
                                 aim_assist: self.settings[2] == 1,
+                                auto_reload: self.settings[3] == 1,
+                                recoil: self.settings[4] == 1,
+                                auto_pickup: self.settings[5] == 1,
                             }]
                         }
                         Some(SettingsRowKind::Fullscreen) => {
@@ -2393,11 +2769,25 @@ impl PlayChrome {
                 // return to the main menu; pause-menu settings return to the
                 // exact pause-list cursor that opened them.
                 ChromeInput::SoftLeft => {
+                    // The gameplay subwindow is a child of the settings
+                    // list: its back key returns there through the same
+                    // window stack, and only leaving settings itself
+                    // persists the record.
                     self.close_window(ChromeScreen::MainMenu(MainMenuChrome::new()));
+                    if matches!(
+                        self.screen,
+                        ChromeScreen::Settings(ref parent)
+                            if parent.context() == SettingsContext::Device
+                    ) {
+                        return Vec::new();
+                    }
                     vec![ChromeAction::PersistSettings {
                         sound: self.settings[0] == 1,
                         vibration: self.settings[1] == 1,
                         aim_assist: self.settings[2] == 1,
+                        auto_reload: self.settings[3] == 1,
+                        recoil: self.settings[4] == 1,
+                        auto_pickup: self.settings[5] == 1,
                         locale: self.locale.clone(),
                     }]
                 }
@@ -2429,12 +2819,22 @@ impl PlayChrome {
                         Vec::new()
                     }
                     ChromeInput::Fire | ChromeInput::SoftRight => {
+                        // The added confirmations are authored words, and a
+                        // raw archive carries no reading table to draw them:
+                        // those builds keep the original direct actions
+                        // rather than opening a dialog with a blank question.
+                        // Only a pack that provably cannot word the dialog
+                        // skips it; a pack-less flow (headless tests) keeps
+                        // the guard.
+                        let can_confirm = pack.is_none_or(|pack| pack.language().is_some());
                         match list.confirm(snapshot, save_available, !letov_easter_egg) {
                             ListEntryAction::Resume => {
                                 self.show_screen(ChromeScreen::Playing);
                                 vec![ChromeAction::Engine(InputCommand::Pause { paused: false })]
                             }
-                            ListEntryAction::ToMainMenu if !list.saved_this_visit => {
+                            ListEntryAction::ToMainMenu
+                                if can_confirm && !list.saved_this_visit =>
+                            {
                                 self.open_window(ChromeScreen::Confirmation(ConfirmationChrome {
                                     action: ConfirmationAction::MainMenu,
                                 }));
@@ -2444,7 +2844,7 @@ impl PlayChrome {
                                 self.show_screen(ChromeScreen::MainMenu(MainMenuChrome::new()));
                                 Vec::new()
                             }
-                            ListEntryAction::SaveGame if save_available => {
+                            ListEntryAction::SaveGame if can_confirm && save_available => {
                                 self.open_window(ChromeScreen::Confirmation(ConfirmationChrome {
                                     action: ConfirmationAction::OverwriteSave,
                                 }));
@@ -2454,7 +2854,7 @@ impl PlayChrome {
                                 list.saved_this_visit = true;
                                 vec![ChromeAction::PersistSave]
                             }
-                            ListEntryAction::LoadGame if !list.saved_this_visit => {
+                            ListEntryAction::LoadGame if can_confirm && !list.saved_this_visit => {
                                 self.open_window(ChromeScreen::Confirmation(ConfirmationChrome {
                                     action: ConfirmationAction::LoadGame,
                                 }));
@@ -2564,6 +2964,17 @@ impl PlayChrome {
                     _ => Vec::new(),
                 },
                 _ => match input {
+                    ChromeInput::OpenPda
+                        if snapshot.is_some_and(|snapshot| {
+                            snapshot
+                                .inventory
+                                .iter()
+                                .any(|item| item.item_type == stalker_engine::items::PDA)
+                        }) =>
+                    {
+                        self.open_window(ChromeScreen::PdaMap(PdaMapChrome::default()));
+                        Vec::new()
+                    }
                     // The recovered left soft key: pause and open the menu.
                     ChromeInput::SoftLeft => {
                         self.show_screen(ChromeScreen::List(ListChrome::pause_menu(wall_now)));
@@ -2741,6 +3152,10 @@ impl PlayChrome {
                 }
                 true
             }
+            ChromeScreen::PdaMap(map) => {
+                render_pda_map(surface, Some(pack), snapshot, *map);
+                true
+            }
             ChromeScreen::Character => {
                 match snapshot {
                     Some(snapshot) => self.character.render(surface, pack, snapshot),
@@ -2883,7 +3298,7 @@ mod tests {
         let mut menu = MainMenuChrome::new();
         assert_eq!(menu.selected_index(false), 1);
         // Wrap from the last row back to the first *selectable* row.
-        menu.select_index(6, false);
+        menu.select_index(4, false);
         menu.animation = -1;
         menu.move_next(false);
         assert_eq!(menu.selected_index(false), 1);
@@ -2891,10 +3306,10 @@ mod tests {
         menu.move_previous(false);
         assert_eq!(
             menu.selected_index(false),
-            6,
-            "previous from New game wraps to Exit"
+            4,
+            "previous from New game wraps to About, the shipped last row"
         );
-        assert_eq!(menu.selected_action(false), MenuEntryAction::Exit);
+        assert_eq!(menu.selected_action(false), MenuEntryAction::About);
         let mut with_load = MainMenuChrome::new();
         with_load.move_next(true);
         assert_eq!(with_load.selected_action(true), MenuEntryAction::LoadSave);
@@ -2941,32 +3356,6 @@ mod tests {
             22,
             "Load Game was inserted after New Game"
         );
-    }
-
-    #[test]
-    fn play_more_games_asks_the_host_to_open_the_modern_site() {
-        for (with_load, selected) in [(false, 5), (true, 6)] {
-            let mut flow = PlayChrome::new();
-            flow.show_main_menu();
-            let ChromeScreen::MainMenu(menu) = &mut flow.screen else {
-                panic!("show_main_menu did not open the main menu");
-            };
-            menu.select_index(selected, with_load);
-            let mut dialogue = crate::hud::DialogueChromeState::default();
-            assert_eq!(
-                flow.handle_input_with_save(
-                    ChromeInput::Fire,
-                    with_load,
-                    None,
-                    None,
-                    &mut dialogue,
-                    0,
-                ),
-                vec![ChromeAction::OpenUrl {
-                    url: MORE_GAMES_URL
-                }]
-            );
-        }
     }
 
     #[test]
@@ -3049,20 +3438,23 @@ mod tests {
                 sound: false,
                 vibration: true,
                 aim_assist: false,
+                auto_reload: false,
+                recoil: true,
+                auto_pickup: false,
                 locale: String::new()
             }]
         );
         assert!(matches!(flow.screen, ChromeScreen::MainMenu(_)));
-        assert_eq!(flow.settings, [0, 1, 0]);
+        assert_eq!(flow.settings, [0, 1, 0, 0, 1, 0]);
 
         let mut silent = PlayChrome::new();
-        silent.set_settings(false, true, false);
+        silent.set_settings(false, true, false, false, true, false);
         assert!(
             matches!(&silent.screen, ChromeScreen::MainMenu(_)),
             "a persisted sound-off record boots straight to the menu"
         );
         let mut asking = PlayChrome::new();
-        asking.set_settings(true, false, false);
+        asking.set_settings(true, false, false, false, true, false);
         assert!(
             matches!(asking.screen, ChromeScreen::SoundConfirm),
             "a persisted sound-on record re-asks, as the original does"
@@ -3075,7 +3467,7 @@ mod tests {
     fn the_settings_screen_reuses_sound_and_fullscreen_without_exposing_vibra() {
         let mut flow = PlayChrome::new();
         let mut dialogue = crate::hud::DialogueChromeState::default();
-        flow.set_settings(true, false, false);
+        flow.set_settings(true, false, false, false, true, false);
         // Yes on the confirm; navigate New game -> Settings (text 23).
         flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
         flow.handle_input(ChromeInput::Right, None, None, &mut dialogue, 0);
@@ -3105,9 +3497,36 @@ mod tests {
                 sound: false,
                 vibration: false,
                 aim_assist: false,
+                auto_reload: false,
+                recoil: true,
+                auto_pickup: false,
             }]
         );
-        // With no language selector, Aim Assist follows Sound and starts off.
+        // With no language selector, the Gameplay row follows Sound. It opens
+        // a subwindow rather than toggling anything, and the two gameplay
+        // rules live inside it: aim assist first, then auto reload.
+        flow.handle_input(ChromeInput::Down, None, None, &mut dialogue, 0);
+        assert!(flow
+            .handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0)
+            .is_empty());
+        assert!(matches!(
+            flow.screen,
+            ChromeScreen::Settings(ref settings)
+                if settings.context() == SettingsContext::Gameplay
+        ));
+        let actions = flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
+        assert_eq!(
+            actions,
+            vec![ChromeAction::ApplySettings {
+                sound: false,
+                vibration: false,
+                aim_assist: true,
+                auto_reload: false,
+                recoil: true,
+                auto_pickup: false,
+            }]
+        );
+        // Auto reload sits beside it and starts off.
         flow.handle_input(ChromeInput::Down, None, None, &mut dialogue, 0);
         let actions = flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
         assert_eq!(
@@ -3116,8 +3535,21 @@ mod tests {
                 sound: false,
                 vibration: false,
                 aim_assist: true,
+                auto_reload: true,
+                recoil: true,
+                auto_pickup: false,
             }]
         );
+        // The back key returns to the settings list without persisting, and
+        // the cursor is on the Gameplay row that opened the subwindow.
+        assert!(flow
+            .handle_input(ChromeInput::SoftLeft, None, None, &mut dialogue, 0)
+            .is_empty());
+        assert!(matches!(
+            flow.screen,
+            ChromeScreen::Settings(ref settings)
+                if settings.context() == SettingsContext::Device
+        ));
         // The next DOWN wraps to Fullscreen. Pass it to Sound and restore the
         // sound bit; Vibra remains hidden and unchanged.
         flow.handle_input(ChromeInput::Down, None, None, &mut dialogue, 0);
@@ -3129,6 +3561,9 @@ mod tests {
                 sound: true,
                 vibration: false,
                 aim_assist: true,
+                auto_reload: true,
+                recoil: true,
+                auto_pickup: false,
             }]
         );
         // Back persists the record and returns to the menu.
@@ -3139,6 +3574,9 @@ mod tests {
                 sound: true,
                 vibration: false,
                 aim_assist: true,
+                auto_reload: true,
+                recoil: true,
+                auto_pickup: false,
                 locale: String::new()
             }]
         );
@@ -3150,7 +3588,7 @@ mod tests {
             MenuEntryAction::Settings,
             "leaving settings returns to the menu row that opened it"
         );
-        assert_eq!(flow.settings, [1, 0, 1]);
+        assert_eq!(flow.settings, [1, 0, 1, 1, 1, 0]);
     }
 
     #[test]
@@ -3162,7 +3600,7 @@ mod tests {
         );
 
         let mut flow = PlayChrome::new();
-        flow.set_settings(false, true, false);
+        flow.set_settings(false, true, false, false, true, false);
         flow.set_save_transfer(true);
         flow.show_main_menu();
         let ChromeScreen::MainMenu(menu) = &mut flow.screen else {
@@ -3737,11 +4175,55 @@ mod tests {
             closed_locations: Default::default(),
             repeatable_locations: Default::default(),
             pending_travel_location: None,
+            pending_encounter: None,
             ending_triggered: false,
             level: None,
             gameplay: None,
             entities: Vec::new(),
             active_dialogue: None,
         }
+    }
+
+    #[test]
+    fn the_pda_shortcut_requires_the_carried_device_and_returns_to_play() {
+        let mut flow = PlayChrome::new();
+        flow.screen = ChromeScreen::Playing;
+        let mut dialogue = crate::hud::DialogueChromeState::default();
+        let mut snapshot = empty_snapshot();
+
+        assert!(flow
+            .handle_input(
+                ChromeInput::OpenPda,
+                Some(&snapshot),
+                None,
+                &mut dialogue,
+                0,
+            )
+            .is_empty());
+        assert!(matches!(flow.screen, ChromeScreen::Playing));
+
+        snapshot
+            .inventory
+            .push(stalker_engine::items::InventoryItem {
+                id: stalker_engine::items::InventoryItemId(1),
+                item_type: stalker_engine::items::PDA,
+            });
+        flow.handle_input(
+            ChromeInput::OpenPda,
+            Some(&snapshot),
+            None,
+            &mut dialogue,
+            0,
+        );
+        assert!(matches!(flow.screen, ChromeScreen::PdaMap(_)));
+
+        flow.handle_input(
+            ChromeInput::SoftRight,
+            Some(&snapshot),
+            None,
+            &mut dialogue,
+            0,
+        );
+        assert!(matches!(flow.screen, ChromeScreen::Playing));
     }
 }

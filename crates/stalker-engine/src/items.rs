@@ -17,15 +17,24 @@ use serde::{Deserialize, Deserializer, Serialize};
 #[serde(transparent)]
 pub struct InventoryItemId(pub u32);
 
+/// The recovered `short` item type, wrapped so an item can never be passed
+/// where a trigger code or a slot index belongs. The set is deliberately
+/// open: recovered content may carry IDs this build has no name for, and
+/// they must survive round trips unchanged, so this is a transparent wire
+/// newtype with named constants rather than a closed enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ItemId(pub i16);
+
 /// One entry in the campaign's canonical ordered inventory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct InventoryItem {
     pub id: InventoryItemId,
-    pub item_type: i16,
+    pub item_type: ItemId,
 }
 
-impl PartialEq<i16> for InventoryItem {
-    fn eq(&self, other: &i16) -> bool {
+impl PartialEq<ItemId> for InventoryItem {
+    fn eq(&self, other: &ItemId) -> bool {
         self.item_type == *other
     }
 }
@@ -35,11 +44,11 @@ impl PartialEq<i16> for InventoryItem {
 enum InventoryItemWire {
     Current {
         id: InventoryItemId,
-        item_type: i16,
+        item_type: ItemId,
     },
     /// Saves written before per-occurrence identity stored only the recovered
     /// raw item type. ID zero is a migration marker and is never allocated.
-    Legacy(i16),
+    Legacy(ItemId),
 }
 
 impl<'de> Deserialize<'de> for InventoryItem {
@@ -59,51 +68,109 @@ impl<'de> Deserialize<'de> for InventoryItem {
 
 /// Raw N70 item IDs (`ItemId.java`).
 pub mod item_id {
-    pub const MAP_UNLOCK: i16 = 100;
-    pub const FIELD_FIRST_AID_KIT: i16 = 101;
-    pub const MILITARY_FIRST_AID_KIT: i16 = 102;
-    pub const ANTI_RADIATION_COMPLEX: i16 = 103;
+    use super::ItemId;
+
+    pub const MAP_UNLOCK: ItemId = ItemId(100);
+    pub const FIELD_FIRST_AID_KIT: ItemId = ItemId(101);
+    pub const MILITARY_FIRST_AID_KIT: ItemId = ItemId(102);
+    pub const ANTI_RADIATION_COMPLEX: ItemId = ItemId(103);
     /// Flashlight inventory art; inert in every recovered activation path.
-    pub const FLASHLIGHT: i16 = 104;
-    pub const UNRESOLVED_105: i16 = 105;
-    pub const UNRESOLVED_106: i16 = 106;
-    pub const AKS_74U_MAGAZINE: i16 = 107;
-    pub const GROZA_OC_14_MAGAZINE: i16 = 108;
-    pub const ENFIELD_L85S_MAGAZINE: i16 = 109;
-    pub const LEATHER_JACKET: i16 = 110;
-    pub const CHAIN_ARMOR_JACKET: i16 = 111;
-    pub const MERCENARY_OVERALLS: i16 = 112;
-    pub const SEVA_FLAK_JACKET: i16 = 113;
-    pub const STALKER_OVERALLS: i16 = 114;
-    pub const ECOLOGIST_SSP_99: i16 = 115;
-    pub const FORT_12_PISTOL: i16 = 116;
-    pub const AK_47: i16 = 117;
-    pub const GROZA_OC_14: i16 = 118;
-    pub const ENFIELD_L85S: i16 = 119;
-    pub const JELLYFISH: i16 = 120;
-    pub const FIREBALL: i16 = 121;
-    pub const CRYSTAL: i16 = 122;
-    pub const FLASH: i16 = 123;
-    pub const MOONLIGHT: i16 = 124;
-    pub const BATTERY: i16 = 125;
-    pub const HOLLOW: i16 = 126;
-    pub const QUEST_ITEM_127: i16 = 127;
-    pub const QUEST_ITEM_128: i16 = 128;
-    pub const QUEST_ITEM_129: i16 = 129;
-    pub const ARTIFACT_FIRST: i16 = 120;
-    pub const ARTIFACT_LAST: i16 = 130;
-    pub const QUEST_ITEM_131: i16 = 131;
-    pub const MONEY_100: i16 = 140;
-    pub const MONEY_75: i16 = 148;
-    pub const RADIO: i16 = 200;
+    pub const FLASHLIGHT: ItemId = ItemId(104);
+    pub const UNRESOLVED_105: ItemId = ItemId(105);
+    pub const UNRESOLVED_106: ItemId = ItemId(106);
+    pub const AKS_74U_MAGAZINE: ItemId = ItemId(107);
+    pub const GROZA_OC_14_MAGAZINE: ItemId = ItemId(108);
+    pub const ENFIELD_L85S_MAGAZINE: ItemId = ItemId(109);
+    pub const LEATHER_JACKET: ItemId = ItemId(110);
+    pub const CHAIN_ARMOR_JACKET: ItemId = ItemId(111);
+    pub const MERCENARY_OVERALLS: ItemId = ItemId(112);
+    pub const SEVA_FLAK_JACKET: ItemId = ItemId(113);
+    pub const STALKER_OVERALLS: ItemId = ItemId(114);
+    pub const ECOLOGIST_SSP_99: ItemId = ItemId(115);
+    pub const FORT_12_PISTOL: ItemId = ItemId(116);
+    pub const AK_47: ItemId = ItemId(117);
+    pub const GROZA_OC_14: ItemId = ItemId(118);
+    pub const ENFIELD_L85S: ItemId = ItemId(119);
+    pub const JELLYFISH: ItemId = ItemId(120);
+    pub const FIREBALL: ItemId = ItemId(121);
+    pub const CRYSTAL: ItemId = ItemId(122);
+    pub const FLASH: ItemId = ItemId(123);
+    pub const MOONLIGHT: ItemId = ItemId(124);
+    pub const BATTERY: ItemId = ItemId(125);
+    pub const HOLLOW: ItemId = ItemId(126);
+    pub const QUEST_ITEM_127: ItemId = ItemId(127);
+    pub const QUEST_ITEM_128: ItemId = ItemId(128);
+    pub const QUEST_ITEM_129: ItemId = ItemId(129);
+    pub const ARTIFACT_FIRST: ItemId = ItemId(120);
+    pub const ARTIFACT_LAST: ItemId = ItemId(130);
+    pub const QUEST_ITEM_131: ItemId = ItemId(131);
+    pub const MONEY_100: ItemId = ItemId(140);
+    pub const MONEY_75: ItemId = ItemId(148);
+    pub const RADIO: ItemId = ItemId(200);
 }
 
-/// Weapon slots (`WeaponSlot.java`): pistol 0, AK 1, Groza 2, L85 3.
+/// One player weapon (`WeaponSlot.java`): pistol 0, AK 1, Groza 2, L85 3.
+///
+/// A genuinely closed set the code matches exhaustively, so it is a real
+/// enum; the recovered `i8` remains its wire shape (saves, snapshots, the
+/// oracle trace), and a save carrying any other value is rejected as
+/// malformed rather than coerced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(into = "i8", try_from = "i8")]
+pub enum WeaponSlot {
+    Pistol,
+    Ak47,
+    GrozaOc14,
+    EnfieldL85s,
+}
+
+impl WeaponSlot {
+    pub const ALL: [WeaponSlot; 4] = [
+        WeaponSlot::Pistol,
+        WeaponSlot::Ak47,
+        WeaponSlot::GrozaOc14,
+        WeaponSlot::EnfieldL85s,
+    ];
+
+    /// The recovered slot number, as an array index.
+    pub fn index(self) -> usize {
+        match self {
+            WeaponSlot::Pistol => 0,
+            WeaponSlot::Ak47 => 1,
+            WeaponSlot::GrozaOc14 => 2,
+            WeaponSlot::EnfieldL85s => 3,
+        }
+    }
+
+    /// The recovered slot number a wire value names, if any.
+    pub fn from_raw(raw: i8) -> Option<Self> {
+        Self::ALL.get(usize::try_from(raw).ok()?).copied()
+    }
+}
+
+impl From<WeaponSlot> for i8 {
+    fn from(slot: WeaponSlot) -> i8 {
+        slot.index() as i8
+    }
+}
+
+impl TryFrom<i8> for WeaponSlot {
+    type Error = String;
+
+    fn try_from(raw: i8) -> Result<Self, Self::Error> {
+        Self::from_raw(raw).ok_or_else(|| format!("{raw} is not a recovered weapon slot"))
+    }
+}
+
+/// The recovered slot numbers by name, so call sites read as the reviewed
+/// Java (`weapon_slot::PISTOL`) while carrying the typed enum.
 pub mod weapon_slot {
-    pub const PISTOL: i8 = 0;
-    pub const AK_47: i8 = 1;
-    pub const GROZA_OC_14: i8 = 2;
-    pub const ENFIELD_L85S: i8 = 3;
+    use super::WeaponSlot;
+
+    pub const PISTOL: WeaponSlot = WeaponSlot::Pistol;
+    pub const AK_47: WeaponSlot = WeaponSlot::Ak47;
+    pub const GROZA_OC_14: WeaponSlot = WeaponSlot::GrozaOc14;
+    pub const ENFIELD_L85S: WeaponSlot = WeaponSlot::EnfieldL85s;
     pub const COUNT: usize = 4;
 }
 
@@ -244,7 +311,7 @@ pub enum ItemClass {
     Other,
 }
 
-pub const fn item_class(raw: i16) -> ItemClass {
+pub fn item_class(raw: ItemId) -> ItemClass {
     match raw {
         item_id::MAP_UNLOCK => ItemClass::MapUnlock,
         item_id::FIELD_FIRST_AID_KIT | item_id::MILITARY_FIRST_AID_KIT => ItemClass::FirstAid,
@@ -252,11 +319,13 @@ pub const fn item_class(raw: i16) -> ItemClass {
         item_id::AKS_74U_MAGAZINE
         | item_id::GROZA_OC_14_MAGAZINE
         | item_id::ENFIELD_L85S_MAGAZINE => ItemClass::Magazine,
-        item_id::LEATHER_JACKET..=item_id::ECOLOGIST_SSP_99 => ItemClass::Armor,
+        raw if raw >= item_id::LEATHER_JACKET && raw <= item_id::ECOLOGIST_SSP_99 => {
+            ItemClass::Armor
+        }
         item_id::FORT_12_PISTOL => ItemClass::Pistol,
-        item_id::AK_47..=item_id::ENFIELD_L85S => ItemClass::Rifle,
-        item_id::JELLYFISH..=item_id::HOLLOW => ItemClass::Artifact,
-        item_id::MONEY_100..=item_id::MONEY_75 => ItemClass::Money,
+        raw if raw >= item_id::AK_47 && raw <= item_id::ENFIELD_L85S => ItemClass::Rifle,
+        raw if raw >= item_id::JELLYFISH && raw <= item_id::HOLLOW => ItemClass::Artifact,
+        raw if raw >= item_id::MONEY_100 && raw <= item_id::MONEY_75 => ItemClass::Money,
         item_id::RADIO => ItemClass::Radio,
         _ => ItemClass::Other,
     }
@@ -266,15 +335,21 @@ pub const fn item_class(raw: i16) -> ItemClass {
 /// ordered by the same `(category, raw type)` rule. The military first-aid
 /// kit is the sole authored quality exception: it precedes the weaker field
 /// kit despite having the larger raw ID.
-pub const fn inventory_type_sort_key(raw: i16) -> (u8, u8, i16) {
+pub fn inventory_type_sort_key(raw: ItemId) -> (u8, u8, ItemId) {
+    // The PDA sorts ahead of everything unequipped: it is the item a player
+    // reaches for by reflex when lost, and it can never be equipped, so it
+    // would otherwise sink to the tail with the odds and ends.
+    if raw == PDA {
+        return (0, 0, ItemId(0));
+    }
     let category = match item_class(raw) {
-        ItemClass::Pistol | ItemClass::Rifle => 0,
-        ItemClass::Armor => 1,
-        ItemClass::Artifact => 2,
-        ItemClass::FirstAid => 3,
-        ItemClass::AntiRadiation => 4,
-        ItemClass::Magazine => 5,
-        _ => 6,
+        ItemClass::Pistol | ItemClass::Rifle => 1,
+        ItemClass::Armor => 2,
+        ItemClass::Artifact => 3,
+        ItemClass::FirstAid => 4,
+        ItemClass::AntiRadiation => 5,
+        ItemClass::Magazine => 6,
+        _ => 7,
     };
     let quality_exception = match raw {
         item_id::MILITARY_FIRST_AID_KIT => 0,
@@ -300,6 +375,11 @@ pub fn inventory_slot_action(
     if equipped.contains(&Some(item.id)) {
         return InventorySlotAction::Deactivate;
     }
+    // The PDA is a tool, not equipment: its action opens the PDA map, so the
+    // soft key reads "use" like the medkits, never "take".
+    if item.item_type == PDA {
+        return InventorySlotAction::Use;
+    }
     match item_class(item.item_type) {
         ItemClass::FirstAid | ItemClass::AntiRadiation => InventorySlotAction::Use,
         ItemClass::Magazine => InventorySlotAction::Disabled,
@@ -323,7 +403,8 @@ pub fn inventory_slot_action(
 /// Unresolved and unnamed rows use `item-<id>` so no raw item can silently
 /// vanish from a count comparison. The blank-text item 104 is named from its
 /// dedicated flashlight inventory composite.
-pub fn item_name(raw: i16) -> String {
+pub fn item_name(raw: ItemId) -> String {
+    let ItemId(raw) = raw;
     let name = match raw {
         100 => "map-unlock",
         101 => "field-first-aid-kit",
@@ -361,11 +442,11 @@ pub fn item_name(raw: i16) -> String {
 }
 
 /// The inverse of [`item_name`], for save/dialogue interop.
-pub fn item_raw_id(name: &str) -> Option<i16> {
+pub fn item_raw_id(name: &str) -> Option<ItemId> {
     if let Some(digits) = name.strip_prefix("item-") {
-        return digits.parse().ok();
+        return digits.parse().ok().map(ItemId);
     }
-    Some(match name {
+    Some(ItemId(match name {
         "map-unlock" => 100,
         "field-first-aid-kit" => 101,
         "military-first-aid-kit" => 102,
@@ -397,12 +478,13 @@ pub fn item_raw_id(name: &str) -> Option<i16> {
         "quest-item-131" => 131,
         "radio" => 200,
         _ => return None,
-    })
+    }))
 }
 
 /// `GameState.itemWeightTenths` for the typed 101..=126 range; other IDs
 /// weigh nothing, exactly as the original's table lookup misses do.
-pub fn item_weight_tenths(raw: i16) -> i32 {
+pub fn item_weight_tenths(raw: ItemId) -> i32 {
+    let ItemId(raw) = raw;
     match raw {
         101 => 5,
         102 => 10,
@@ -430,7 +512,8 @@ pub fn item_weight_tenths(raw: i16) -> i32 {
 }
 
 /// Money granted when a money pickup (140..=148) self-activates.
-pub fn money_pickup_value(raw: i16) -> Option<i32> {
+pub fn money_pickup_value(raw: ItemId) -> Option<i32> {
+    let ItemId(raw) = raw;
     Some(match raw {
         140 => 100,
         141 => 250,
@@ -447,7 +530,8 @@ pub fn money_pickup_value(raw: i16) -> Option<i32> {
 
 /// Magazine item to the weapon slot it feeds and the rifle that must be
 /// owned, with the refilled round count (`activateInventoryItem`).
-pub fn magazine_rule(raw: i16) -> Option<(usize, i16, i32)> {
+pub fn magazine_rule(raw: ItemId) -> Option<(usize, ItemId, i32)> {
+    let ItemId(raw) = raw;
     Some(match raw {
         107 => (1, item_id::AK_47, 30),
         108 => (2, item_id::GROZA_OC_14, 20),
@@ -456,8 +540,23 @@ pub fn magazine_rule(raw: i16) -> Option<(usize, i16, i32)> {
     })
 }
 
+/// The magazine that loads one weapon slot, as `(item, rounds)`.
+///
+/// The same recovered rows [`magazine_rule`] carries, asked the other way
+/// round: by the slot rather than by the item.
+pub fn magazine_rule_for_slot(slot: WeaponSlot) -> Option<(ItemId, i32)> {
+    [ItemId(107), ItemId(108), ItemId(109)]
+        .into_iter()
+        .find_map(|raw| {
+            magazine_rule(raw).and_then(|(magazine_slot, _, rounds)| {
+                (magazine_slot == slot.index()).then_some((raw, rounds))
+            })
+        })
+}
+
 /// The rifle's implicit magazine (`addInventoryItem`).
-pub fn rifle_magazine(raw: i16) -> Option<i16> {
+pub fn rifle_magazine(raw: ItemId) -> Option<ItemId> {
+    let ItemId(raw) = raw;
     Some(match raw {
         117 => item_id::AKS_74U_MAGAZINE,
         118 => item_id::GROZA_OC_14_MAGAZINE,
@@ -467,7 +566,8 @@ pub fn rifle_magazine(raw: i16) -> Option<i16> {
 }
 
 /// First-aid healing (`activateInventoryItem`): field 25, military 75.
-pub fn first_aid_heal(raw: i16) -> Option<i32> {
+pub fn first_aid_heal(raw: ItemId) -> Option<i32> {
+    let ItemId(raw) = raw;
     Some(match raw {
         101 => 25,
         102 => 75,
@@ -475,11 +575,65 @@ pub fn first_aid_heal(raw: i16) -> Option<i32> {
     })
 }
 
+/// The one PDA occurrence the player permanently keeps: the first acquired,
+/// which allocation order makes the lowest occurrence ID. Later duplicates
+/// — a bought spare beside the body's — are ordinary tradable goods.
+pub fn protected_pda(inventory: &[InventoryItem]) -> Option<InventoryItemId> {
+    inventory
+        .iter()
+        .filter(|item| item.item_type == PDA)
+        .map(|item| item.id)
+        .min()
+}
+
+/// Whether one carried slot holds shipped permanent kit the player can never
+/// sell, give, or drop: any pistol (the recovered protection), and the first
+/// PDA the player acquired. One predicate, so the sale guard, the gift
+/// guard, the slot removal, and the trade sell list all agree on what never
+/// leaves the player's hands — a new permanent rule is one row here, not
+/// four scattered checks.
+pub fn permanent_kit_occurrence(inventory: &[InventoryItem], slot: usize) -> bool {
+    let Some(item) = inventory.get(slot) else {
+        return false;
+    };
+    item.item_type == item_id::FORT_12_PISTOL
+        || (item.item_type == PDA && protected_pda(inventory) == Some(item.id))
+}
+
+/// The shipped PDA.
+///
+/// Recovered as [`item_id::UNRESOLVED_106`]: an item row with a device icon
+/// (sprite 57), a weight, no price at all, and a pickup that
+/// `addInventoryItem` refuses outright — art and data for something the game
+/// never let anyone hold. The shipped game gives it the map role. What it was
+/// *meant* to be remains unknown, so the recovered name stays.
+pub const PDA: ItemId = item_id::UNRESOLVED_106;
+
+/// The shipped buy price, which differs from the recovered table in two
+/// places.
+///
+/// The AK-47 costs 1,000 rather than 1,500 so the first traders sell a rifle a
+/// starting player can afford — with the shipped weapon balance an AK is a
+/// choice (heavy damage, poor accuracy) rather than a straight upgrade, and it
+/// is no use as a choice nobody can reach. The PDA costs 200, where the
+/// recovered table priced it at nothing because it could not be traded at all.
+pub fn balanced_item_price(raw: ItemId, modern_weapon_balance: bool) -> i32 {
+    if !modern_weapon_balance {
+        return item_price(raw);
+    }
+    match raw {
+        item_id::AK_47 => 1_000,
+        PDA => 200,
+        _ => item_price(raw),
+    }
+}
+
 /// `GameState.itemPrice(short)`: the buy price. Selling credits half of it
 /// (`TradeRules.SELL_PERCENT`). IDs without a row — money records, quest
 /// items, the map unlock — price at zero, exactly as the original's lookup
 /// misses do.
-pub fn item_price(raw: i16) -> i32 {
+pub fn item_price(raw: ItemId) -> i32 {
+    let ItemId(raw) = raw;
     match raw {
         101 => 100,
         102 => 250,
@@ -524,7 +678,7 @@ pub enum MerchantTier {
 }
 
 impl MerchantTier {
-    pub const fn from_trigger(trigger: i16) -> Option<Self> {
+    pub fn from_trigger(trigger: TriggerCode) -> Option<Self> {
         match trigger {
             trigger_code::BASIC_TRADER => Some(Self::Basic),
             trigger_code::STANDARD_TRADER => Some(Self::Standard),
@@ -537,18 +691,84 @@ impl MerchantTier {
 /// Merchant stock is rebuilt on every dispatch and never shrinks. The secret
 /// trader deliberately carries only the green military medkit and the two
 /// rare suits; it does not inherit ordinary merchant equipment.
-pub const fn merchant_stock(tier: MerchantTier) -> &'static [i16] {
-    const BASIC: [i16; 6] = [101, 103, 107, 117, 110, 111];
-    const STANDARD: [i16; 10] = [101, 102, 103, 107, 117, 110, 111, 112, 118, 108];
-    const FULL: [i16; 13] = [
-        101, 102, 103, 107, 117, 110, 111, 112, 114, 118, 108, 119, 109,
+///
+/// `offer_pda` selects the shipped lists, which are the recovered ones with
+/// the PDA leading the first two. The caller decides the flag: the PDA-map
+/// feature must be on and the player must not already carry a PDA — once one
+/// is owned it is permanent kit, so the trader row would be dead stock. It is
+/// a whole list rather than a row added afterwards so there is one place to
+/// read what a merchant sells.
+pub const fn merchant_stock(tier: MerchantTier, offer_pda: bool) -> &'static [ItemId] {
+    const BASIC: [ItemId; 6] = [
+        ItemId(101),
+        ItemId(103),
+        ItemId(107),
+        ItemId(117),
+        ItemId(110),
+        ItemId(111),
     ];
-    const SECRET_TRADER: [i16; 3] = [
+    const STANDARD: [ItemId; 10] = [
+        ItemId(101),
+        ItemId(102),
+        ItemId(103),
+        ItemId(107),
+        ItemId(117),
+        ItemId(110),
+        ItemId(111),
+        ItemId(112),
+        ItemId(118),
+        ItemId(108),
+    ];
+    // The same two lists opening on the shipped map item. The first two
+    // merchants sell the PDA so a player who walked past the body in the
+    // opening room is not locked out of the map for the campaign, and it
+    // leads their stock for the same reason it leads the player's own
+    // inventory: it is the one item that is a tool rather than a supply.
+    const BASIC_WITH_PDA: [ItemId; 7] = [
+        PDA,
+        ItemId(101),
+        ItemId(103),
+        ItemId(107),
+        ItemId(117),
+        ItemId(110),
+        ItemId(111),
+    ];
+    const STANDARD_WITH_PDA: [ItemId; 11] = [
+        PDA,
+        ItemId(101),
+        ItemId(102),
+        ItemId(103),
+        ItemId(107),
+        ItemId(117),
+        ItemId(110),
+        ItemId(111),
+        ItemId(112),
+        ItemId(118),
+        ItemId(108),
+    ];
+    const FULL: [ItemId; 13] = [
+        ItemId(101),
+        ItemId(102),
+        ItemId(103),
+        ItemId(107),
+        ItemId(117),
+        ItemId(110),
+        ItemId(111),
+        ItemId(112),
+        ItemId(114),
+        ItemId(118),
+        ItemId(108),
+        ItemId(119),
+        ItemId(109),
+    ];
+    const SECRET_TRADER: [ItemId; 3] = [
         item_id::MILITARY_FIRST_AID_KIT,
         item_id::SEVA_FLAK_JACKET,
         item_id::ECOLOGIST_SSP_99,
     ];
     match tier {
+        MerchantTier::Basic if offer_pda => &BASIC_WITH_PDA,
+        MerchantTier::Standard if offer_pda => &STANDARD_WITH_PDA,
         MerchantTier::Basic => &BASIC,
         MerchantTier::Standard => &STANDARD,
         MerchantTier::Full => &FULL,
@@ -559,18 +779,159 @@ pub const fn merchant_stock(tier: MerchantTier) -> &'static [i16] {
 
 /// Every equippable artifact in the recovered item table, in item-ID order.
 /// The hidden Letov camp trader uses this presentation-only stock list.
-pub const ALL_ARTIFACTS: [i16; 7] = [120, 121, 122, 123, 124, 125, 126];
+pub const ALL_ARTIFACTS: [ItemId; 7] = [
+    ItemId(120),
+    ItemId(121),
+    ItemId(122),
+    ItemId(123),
+    ItemId(124),
+    ItemId(125),
+    ItemId(126),
+];
 
 /// Player weapon fire data per slot (`fireWeapon`): accuracy percent set at
 /// the moment of firing.
-pub fn weapon_fire_accuracy(slot: i8) -> Option<i32> {
-    Some(match slot {
-        0 => 60,
-        1 => 40,
-        2 => 50,
-        3 => 60,
-        _ => return None,
-    })
+pub fn weapon_fire_accuracy(slot: WeaponSlot) -> i32 {
+    match slot {
+        WeaponSlot::Pistol => 60,
+        WeaponSlot::Ak47 => 40,
+        WeaponSlot::GrozaOc14 => 50,
+        WeaponSlot::EnfieldL85s => 60,
+    }
+}
+
+/// The shipped combat values for one player weapon.
+///
+/// Accuracy and damage live together because the trade between them is the
+/// balance decision. Presentation reads this same table when it writes the
+/// two values into the localized inventory description, so prose cannot
+/// silently retain a different set of numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WeaponBalance {
+    pub accuracy_percent: i32,
+    pub damage: i32,
+}
+
+pub const SHIPPED_WEAPON_BALANCE: [WeaponBalance; weapon_slot::COUNT] = [
+    WeaponBalance {
+        accuracy_percent: 45,
+        damage: 1,
+    },
+    WeaponBalance {
+        accuracy_percent: 35,
+        damage: 3,
+    },
+    WeaponBalance {
+        accuracy_percent: 60,
+        damage: 2,
+    },
+    WeaponBalance {
+        accuracy_percent: 85,
+        damage: 2,
+    },
+];
+
+/// The rebalanced accuracy percent, used in place of
+/// [`weapon_fire_accuracy`] while the shipped weapon balance is on.
+///
+/// **Accepted port change.** The recovered rifles differ only in how often
+/// they hit, and every landed shot killed, so the three of them collapsed
+/// into one weapon that was strictly better the later you found it. Pairing
+/// accuracy with [`weapon_damage`] gives each a reason to be carried: the
+/// AK-47 hits hardest and sprays, the Groza is the steady middle, and the
+/// L85 almost never misses but needs two shots on anything tough. The pistol
+/// is less accurate than the recovered value but remains the infinite-ammo
+/// fallback.
+pub fn rebalanced_weapon_accuracy(slot: WeaponSlot) -> i32 {
+    SHIPPED_WEAPON_BALANCE[slot.index()].accuracy_percent
+}
+
+/// Damage one landed player shot deals, against the hit points in
+/// [`enemy_hit_points`].
+///
+/// **Accepted port change.** The recovered game had no damage number at all:
+/// a landed shot called `recordEnemyDefeat` outright. The infinite-ammo pistol
+/// stays at one, the smallest damage in the shipped table.
+pub fn weapon_damage(slot: WeaponSlot) -> i32 {
+    SHIPPED_WEAPON_BALANCE[slot.index()].damage
+}
+
+/// One weapon's recoil pattern: the per-shot kick, in degrees, as
+/// `(pitch, yaw)` offsets applied when a shot settles.
+///
+/// **Accepted port addition.** The recovered game had one shape for every
+/// weapon — six degrees of ramp, straight up and slightly left. A pattern
+/// per weapon gives each gun a hand the player learns: the pistol is small
+/// and almost vertical, the AK climbs hard and walks left then right, the
+/// Groza is tighter but drifts one way, and the L85 is the most controlled.
+///
+/// The sequence is *deterministic and cyclic*: shot `n` of a burst takes
+/// step `n % len`, so the same trigger discipline always produces the same
+/// climb and a player can learn to counter it. Sustained fire past the end
+/// of a pattern repeats it rather than growing without bound.
+pub fn weapon_recoil_pattern(slot: WeaponSlot) -> &'static [(f32, f32)] {
+    // Pistol: a short, near-vertical tap. Its rate of fire is the limit,
+    // not its climb.
+    const PISTOL: [(f32, f32); 4] = [(1.6, -0.2), (1.4, 0.3), (1.5, -0.4), (1.3, 0.2)];
+    // AK-47: the heaviest climb, wandering left before it swings back —
+    // the classic pattern to pull down and right against.
+    const AK_47: [(f32, f32); 8] = [
+        (4.0, -0.5),
+        (4.4, -1.4),
+        (4.8, -2.1),
+        (4.2, -1.5),
+        (3.7, 0.7),
+        (4.1, 1.9),
+        (4.4, 2.4),
+        (3.9, 1.0),
+    ];
+    // Groza: tighter than the AK and biased one way, so it is countered
+    // with a steady lean rather than a sweep.
+    const GROZA: [(f32, f32); 6] = [
+        (1.9, 0.4),
+        (2.1, 0.7),
+        (2.2, 0.9),
+        (2.0, 1.0),
+        (1.8, 0.8),
+        (1.7, 0.5),
+    ];
+    // L85: the most controlled — a slow, almost straight rise.
+    const L85: [(f32, f32); 6] = [
+        (1.5, -0.2),
+        (1.6, -0.3),
+        (1.7, -0.1),
+        (1.6, 0.2),
+        (1.5, 0.3),
+        (1.4, 0.1),
+    ];
+    match slot {
+        weapon_slot::AK_47 => &AK_47,
+        weapon_slot::GROZA_OC_14 => &GROZA,
+        weapon_slot::ENFIELD_L85S => &L85,
+        _ => &PISTOL,
+    }
+}
+
+/// How long a burst may pause before the pattern restarts from its first
+/// step. Anything longer is a fresh burst, not a continuation.
+pub const RECOIL_PATTERN_RESET_MILLIS: i32 = 700;
+
+/// How much damage an enemy archetype absorbs before it goes down, against
+/// the per-shot [`weapon_damage`].
+///
+/// **Accepted port change.** The recovered game had no enemy health at all:
+/// one successful accuracy roll called `recordEnemyDefeat` and the enemy
+/// died, whatever it was. Giving every weapon subgroup an explicit value lets
+/// tougher weapons also identify tougher variants inside a faction, without
+/// touching the recovered accuracy rolls or the damage the enemies deal back.
+pub const SHIPPED_ENEMY_HIT_POINTS: [i32; 13] = [1, 2, 2, 3, 3, 4, 4, 2, 3, 3, 4, 5, 6];
+
+pub fn enemy_hit_points(archetype: i8) -> i32 {
+    usize::try_from(archetype)
+        .ok()
+        .and_then(|archetype| SHIPPED_ENEMY_HIT_POINTS.get(archetype))
+        .copied()
+        .unwrap_or(1)
 }
 
 /// Enemy attack table (`resolveHostileAttack`), by the enemy's weapon type:
@@ -621,35 +982,58 @@ pub fn kill_experience(variant: i8) -> Option<i32> {
 }
 
 /// Dialogue trigger codes (`DialogueTriggerCode`).
+/// The recovered interactive trigger code, wrapped like [`ItemId`] so a
+/// trigger can never be passed where an item type belongs. The set is open:
+/// codes above 126 *are* item IDs by the recovered dispatch's own pun, and
+/// unreviewed content may carry codes this build has no name for, so this is
+/// a transparent wire newtype rather than a closed enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TriggerCode(pub i16);
+
 pub mod trigger_code {
-    pub const NONE: i16 = 0;
-    pub const BASIC_TRADER: i16 = 1;
-    pub const STANDARD_TRADER: i16 = 2;
-    pub const FULL_TRADER: i16 = 3;
-    pub const MERCHANT_FIRST: i16 = 1;
-    pub const MERCHANT_LAST: i16 = 3;
-    pub const SPEAKER_FIRST: i16 = 4;
-    pub const SPEAKER_LAST: i16 = 21;
+    use super::TriggerCode;
+
+    pub const NONE: TriggerCode = TriggerCode(0);
+    pub const BASIC_TRADER: TriggerCode = TriggerCode(1);
+    pub const STANDARD_TRADER: TriggerCode = TriggerCode(2);
+    pub const FULL_TRADER: TriggerCode = TriggerCode(3);
+    pub const SPEAKER_FIRST: TriggerCode = TriggerCode(4);
+    pub const SPEAKER_LAST: TriggerCode = TriggerCode(21);
     /// `DialogueTriggerCode.SPEAKER_RANGE_LAST` is `DialogueSpeaker.LAST`
     /// (21): the dispatch's upper branch covers exactly the merchant and
     /// speaker codes, nothing above.
-    pub const SPEAKER_RANGE_LAST: i16 = 21;
+    pub const SPEAKER_RANGE_LAST: TriggerCode = TriggerCode(21);
     /// Offers the Hollow artifact together with an AKS-74U magazine.
-    pub const PICKUP_HOLLOW_AND_MAGAZINE: i16 = 25;
+    pub const PICKUP_HOLLOW_AND_MAGAZINE: TriggerCode = TriggerCode(25);
     /// Awards quest item 127 and money record 140 without opening a screen.
-    pub const AWARD_QUEST_ITEMS_127_140: i16 = 26;
-    pub const SCRIPTED_FIRST: i16 = 50;
-    pub const UNLOCK_MAP_AND_PICKUP_131: i16 = 50;
-    pub const AWARD_QUEST_ITEMS_140_128: i16 = 51;
-    pub const AWARD_127_AND_PICKUP_FLASH: i16 = 52;
-    pub const PICKUP_MILITARY_FIRST_AID_KIT: i16 = 53;
-    pub const PICKUP_GROZA_OC_14: i16 = 54;
-    pub const PICKUP_FIELD_FIRST_AID_KIT: i16 = 55;
-    pub const UNLOCK_MAP_AND_PICKUP_BATTERY: i16 = 56;
-    pub const PICKUP_AK_47: i16 = 57;
-    pub const UNLOCK_MAP_ONLY: i16 = 58;
-    pub const SCRIPTED_LAST: i16 = 58;
-    pub const DIRECT_ITEM_GRANT_ABOVE: i16 = 126;
+    pub const AWARD_QUEST_ITEMS_127_140: TriggerCode = TriggerCode(26);
+    /// **Shipped addition.** Offers the PDA together with the field first aid
+    /// kit the l0s0 body already carries. 27 sits in the gap the recovered
+    /// codes leave between the quest award at 26 and the scripted run from
+    /// 50, so it cannot collide with a recovered trigger.
+    pub const PICKUP_FIRST_AID_KIT_AND_PDA: TriggerCode = TriggerCode(27);
+    /// **Shipped addition.** Offers the leather jacket together with one
+    /// anti-radiation complex: what the stalker who never made it out of the
+    /// cordon was still carrying. 28 sits in the same gap as 27.
+    pub const PICKUP_JACKET_AND_ANTI_RADIATION: TriggerCode = TriggerCode(28);
+    /// **Shipped addition.** Searches the resident section's unclaimed clear
+    /// rewards on the fallen enemy chosen to hold them, through the same
+    /// interactive path as the two authored bodies above. 29 sits in the
+    /// same recovered gap as 27 and 28.
+    pub const SEARCH_SECTION_SPOILS: TriggerCode = TriggerCode(29);
+    pub const SCRIPTED_FIRST: TriggerCode = TriggerCode(50);
+    pub const UNLOCK_MAP_AND_PICKUP_131: TriggerCode = TriggerCode(50);
+    pub const AWARD_QUEST_ITEMS_140_128: TriggerCode = TriggerCode(51);
+    pub const AWARD_127_AND_PICKUP_FLASH: TriggerCode = TriggerCode(52);
+    pub const PICKUP_MILITARY_FIRST_AID_KIT: TriggerCode = TriggerCode(53);
+    pub const PICKUP_GROZA_OC_14: TriggerCode = TriggerCode(54);
+    pub const PICKUP_FIELD_FIRST_AID_KIT: TriggerCode = TriggerCode(55);
+    pub const UNLOCK_MAP_AND_PICKUP_BATTERY: TriggerCode = TriggerCode(56);
+    pub const PICKUP_AK_47: TriggerCode = TriggerCode(57);
+    pub const UNLOCK_MAP_ONLY: TriggerCode = TriggerCode(58);
+    pub const SCRIPTED_LAST: TriggerCode = TriggerCode(58);
+    pub const DIRECT_ITEM_GRANT_ABOVE: TriggerCode = TriggerCode(126);
 }
 
 #[cfg(test)]
@@ -661,11 +1045,13 @@ mod tests {
         for raw in [
             100, 101, 102, 103, 104, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118,
             119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 131, 200,
-        ] {
+        ]
+        .map(ItemId)
+        {
             assert_eq!(item_raw_id(&item_name(raw)), Some(raw));
         }
-        assert_eq!(item_name(140), "item-140");
-        assert_eq!(item_raw_id("item-140"), Some(140));
+        assert_eq!(item_name(ItemId(140)), "item-140");
+        assert_eq!(item_raw_id("item-140"), Some(ItemId(140)));
     }
 
     #[test]
@@ -679,23 +1065,23 @@ mod tests {
 
     #[test]
     fn equipment_and_consumable_classes_cover_only_the_reviewed_ids() {
-        assert_eq!(item_class(106), ItemClass::Other);
+        assert_eq!(item_class(ItemId(106)), ItemClass::Other);
         for raw in 107..=109 {
-            assert_eq!(item_class(raw), ItemClass::Magazine);
+            assert_eq!(item_class(ItemId(raw)), ItemClass::Magazine);
         }
         for raw in 110..=115 {
-            assert_eq!(item_class(raw), ItemClass::Armor);
+            assert_eq!(item_class(ItemId(raw)), ItemClass::Armor);
         }
-        assert_eq!(item_class(116), ItemClass::Pistol);
+        assert_eq!(item_class(ItemId(116)), ItemClass::Pistol);
         for raw in 117..=119 {
-            assert_eq!(item_class(raw), ItemClass::Rifle);
+            assert_eq!(item_class(ItemId(raw)), ItemClass::Rifle);
         }
         for raw in 120..=126 {
-            assert_eq!(item_class(raw), ItemClass::Artifact);
+            assert_eq!(item_class(ItemId(raw)), ItemClass::Artifact);
         }
-        assert_eq!(item_class(127), ItemClass::Other);
+        assert_eq!(item_class(ItemId(127)), ItemClass::Other);
         for raw in 140..=148 {
-            assert_eq!(item_class(raw), ItemClass::Money);
+            assert_eq!(item_class(ItemId(raw)), ItemClass::Money);
         }
     }
 
@@ -738,14 +1124,14 @@ mod tests {
     #[test]
     fn secret_and_letov_traders_are_distinct_tiers() {
         assert_eq!(
-            merchant_stock(MerchantTier::Secret),
+            merchant_stock(MerchantTier::Secret, true),
             [
                 item_id::MILITARY_FIRST_AID_KIT,
                 item_id::SEVA_FLAK_JACKET,
                 item_id::ECOLOGIST_SSP_99,
             ]
         );
-        assert_eq!(merchant_stock(MerchantTier::Letov), ALL_ARTIFACTS);
+        assert_eq!(merchant_stock(MerchantTier::Letov, true), ALL_ARTIFACTS);
     }
 
     #[test]

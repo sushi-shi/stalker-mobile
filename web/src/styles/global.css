@@ -262,23 +262,14 @@ button:disabled, button:disabled:hover {
 .museum-stage { min-width: 0; display: grid; place-items: center; overflow: hidden; position: relative; }
 .museum-stage .texture-viewer, .museum-stage .audio-exhibit, .museum-stage .empty-exhibit { border: 0; width: 100%; height: 100%; min-height: 0; }
 .museum-stage .texture-stage { min-height: 0; }
+/* The alternate presentation of a node-gated exhibit (an effect texture's own
+   image card) fills the stage exactly as the gated renderer does. */
+.museum-stage .museum-node-gate { display: grid; width: 100%; height: 100%; min-height: 0; }
 .museum-stage .checkerboard { background-color: #111; background-image: linear-gradient(45deg,#1b1e1a 25%,transparent 25%),linear-gradient(-45deg,#1b1e1a 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#1b1e1a 75%),linear-gradient(-45deg,transparent 75%,#1b1e1a 75%); }
 .museum-bottom-nav { display: grid; grid-template-columns: 1fr auto 1fr; border-top: 1px solid var(--line-soft); background: #101210; }
 .museum-bottom-nav a { padding: .55rem 1rem; color: var(--muted); font: .68rem ui-monospace,monospace; text-align: center; text-decoration: none; }
 .museum-bottom-filter { min-width: 8rem; padding: .55rem 1rem; border-inline: 1px solid var(--line-soft); color: var(--accent); font: .68rem ui-monospace,monospace; text-align: center; }
 .museum-bottom-nav a:hover { color: var(--accent); background: #151815; }
-.light-palette { width: 100%; height: 100%; overflow-y: auto; background: #0b0c0b; }
-.light-palette-inner { padding: 1.2rem; max-width: 72rem; margin: 0 auto; }
-.light-palette-lede { margin: 0 0 1rem; color: var(--muted); font-size: .84rem; line-height: 1.6; }
-.light-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill,minmax(260px,1fr)); gap: .6rem; }
-.light-card { display: grid; grid-template-columns: auto 1fr; gap: .6rem; padding: .6rem; border: 1px solid var(--line-soft); background: #101210; }
-.light-card.is-unused { opacity: .55; border-style: dashed; }
-.light-card strong { font: .74rem ui-monospace,monospace; }
-.light-card dl { display: grid; grid-template-columns: minmax(5rem,auto) 1fr; gap: .1rem .5rem; margin: .35rem 0 0; font-size: .74rem; }
-.light-card dt { color: var(--muted); }
-.light-card dd { margin: 0; }
-.light-swatch { display: block; width: 1.5rem; height: 1.5rem; border: 1px solid var(--line); }
-.light-swatch.is-inline { display: inline-block; width: .7rem; height: .7rem; margin-right: .3rem; vertical-align: baseline; }
 .node-roster { margin-top: 1rem; }
 .node-roster ul { list-style: none; margin: .35rem 0 0; padding: 0; display: grid; gap: .3rem; }
 .node-roster li { display: grid; grid-template-columns: 2.4rem 1fr; gap: .5rem; padding: .35rem .45rem; border: 1px solid var(--line-soft); font-size: .74rem; line-height: 1.45; }

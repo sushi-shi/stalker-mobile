@@ -226,6 +226,149 @@ export function museumG2dNodes(resource: ResourceRecord): MuseumSyntheticNode[] 
     }));
 }
 
+/** The build the museum opens on, and the payload every shelf entry prefers. */
+export const BASELINE_BUILD = "nokia-n70.jar";
+
+/** One card on a museum shelf: an exhibit page plus the node it selects. */
+export interface MuseumShelfEntry {
+  resource: ResourceRecord;
+  variants: ResourceRecord[];
+  derivative?: DerivedAsset;
+  node?: MuseumSyntheticNode;
+}
+
+/** One museum shelf: a titled run of cards. */
+export interface MuseumShelf {
+  kind: string;
+  label: string;
+  entries: MuseumShelfEntry[];
+}
+
+/**
+ * The museum's shelves in display order.
+ *
+ * This is the museum's **one ordering**. The index grid renders it and the
+ * exhibit pages' Previous/Next walk it, so what a visitor sees listed is
+ * exactly what stepping through visits. The two used to be computed
+ * separately — the grid by shelf, the walk by raw resource order — and drifted
+ * apart: the m3g-node shelf lists the three weapon meshes followed by the
+ * three animated effects, while the walk stepped from the last weapon straight
+ * into the sound files and reached the effects somewhere else entirely.
+ *
+ * Most museum items remain byte-distinct payloads: grouping arbitrary files by
+ * name would hide localized resources such as the Czech N70 `d` pack. Built
+ * maps are different: the M3G and Mascot payloads with one `lN` name are the
+ * same semantic room graph expressed for two recovered renderer lineages, and
+ * their exhibit already exposes those payloads as versions of one family.
+ * PNGs get one narrower exception: two encodings of the same named decoded
+ * pixels are one visual exhibit. Their source records and per-build targets
+ * remain separate variants behind that card.
+ */
+export function museumShelves(catalog: CatalogV1): MuseumShelf[] {
+  const exhibits = catalog.resources.filter(isExhibit);
+  const resourcesByKind = new Map<string, ResourceRecord[]>();
+  for (const exhibit of exhibits) {
+    // Z1 and Mascot MBAC files paired by the recovered level records are one
+    // logical object family. Keep unpaired Mascot-only characters, effects and
+    // props in their source-format group.
+    const shelfKind = exhibit.model_version_family ? "model/level-object" : exhibit.kind;
+    resourcesByKind.set(shelfKind, [...(resourcesByKind.get(shelfKind) ?? []), exhibit]);
+  }
+  const preferred = (variants: ResourceRecord[]) =>
+    variants.find((variant) => resourceArchives(variant).includes(BASELINE_BUILD)) ?? variants[0];
+  const byFamily = (resources: ResourceRecord[]) =>
+    [...Map.groupBy(resources, (resource) => resourceVersionKey(resource)).values()]
+      .map((variants) => ({ resource: preferred(variants), variants }));
+  const resourceShelves = [...resourcesByKind].map(([kind, resources]) => {
+    let entries: MuseumShelfEntry[];
+    if (kind === "custom/level" || kind === "model/level-object") {
+      entries = byFamily(resources);
+    } else if (kind === "custom/g2d") {
+      entries = resources.flatMap<MuseumShelfEntry>((resource) => {
+        const nodes = museumG2dNodes(resource);
+        return nodes.length
+          ? nodes.map(({ derivative, userId, label }) => ({
+            resource,
+            variants: [resource],
+            derivative,
+            node: {
+              userId,
+              label,
+              kind: "custom/g2d",
+              eyebrow: `g2d node · ${derivative?.width ?? "?"}×${derivative?.height ?? "?"}`,
+            },
+          }))
+          : [{ resource, variants: [resource] }];
+      });
+    } else if (kind === "image/png") {
+      entries = [...Map.groupBy(resources, (resource) =>
+        `${resourceVersionKey(resource)}:${resource.pixel_sha256 ?? resource.sha256}`).values()]
+        .map((variants) => ({ resource: preferred(variants), variants }));
+    } else {
+      entries = resources.map((resource) => ({ resource, variants: [resource] }));
+    }
+    return {
+      kind,
+      label: kind === "custom/level"
+        ? "Built maps"
+        : kind === "model/level-object"
+          ? "Level object models"
+          : kindLabel(kind),
+      entries,
+    };
+  });
+  // The synthetic shelf: the character's weapon meshes, then one animated
+  // effect per family. Each effect's own PNG stays an ordinary image card on
+  // its own shelf, because the texture and the reconstructed presentation are
+  // two different exhibits of one payload.
+  const nodeEntries = exhibits.flatMap<MuseumShelfEntry>((resource) =>
+    museumM3gNodes(resource).map(({ derivative, ...node }) => ({
+      resource,
+      variants: [resource],
+      derivative,
+      node,
+    })));
+  const weaponEntries = nodeEntries.filter((entry) => typeof entry.node?.userId === "number");
+  const effectEntries = [...Map.groupBy(
+    nodeEntries.filter((entry) => entry.node?.userId === "effect"),
+    (entry) => resourceVersionKey(entry.resource),
+  ).values()].map((entries) => {
+    const entry = entries.find((candidate) =>
+      resourceArchives(candidate.resource).includes(BASELINE_BUILD)) ?? entries[0];
+    return { ...entry, variants: entries.map((candidate) => candidate.resource) };
+  });
+  return [
+    ...resourceShelves,
+    ...(weaponEntries.length || effectEntries.length
+      ? [{
+        kind: "model/m3g-node",
+        label: "m3g nodes",
+        entries: [...weaponEntries, ...effectEntries],
+      }]
+      : []),
+  ];
+}
+
+/** One stop of the museum walk: an exhibit page and the node it opens on. */
+export interface MuseumStop {
+  /** The payload this stop opens by default: its family's baseline member. */
+  sha256: string;
+  /** `null` for a whole-resource stop, otherwise the `?node=` value. */
+  node: string | null;
+  /** The payload this stop resolves to under each build lens. */
+  byArchive: Record<string, string>;
+}
+
+/** [`museumShelves`] flattened into the Previous/Next sequence it defines. */
+export function museumWalk(shelves: MuseumShelf[]): MuseumStop[] {
+  return shelves.flatMap((shelf) => shelf.entries.map((entry) => ({
+    sha256: entry.resource.sha256,
+    node: entry.node === undefined ? null : String(entry.node.userId),
+    byArchive: Object.fromEntries(entry.variants.flatMap((variant) =>
+      resourceArchives(variant).map((archive) => [archive, variant.sha256]))),
+  })));
+}
+
 /** Stable family key for byte-distinct or cross-renderer versions of one resource. */
 export function resourceVersionKey(resource: ResourceRecord): string {
   return resource.model_version_family
@@ -243,6 +386,16 @@ export function resourceVersionKey(resource: ResourceRecord): string {
  * build page that ships them, and on the model and level pages they drive.
  */
 export function isExhibit(resource: ResourceRecord): boolean {
+  // A model whose whole node table is lights has nothing to inspect: the
+  // exhibit was a table of numbers the format documentation already carries
+  // (`docs/FORMATS.md`), and the level rooms that place those lights show what
+  // they actually do. The payload keeps its catalog entry and its provenance;
+  // only the museum page goes.
+  if (resource.kind === "model/m3g"
+    && resource.model_nodes.length > 0
+    && !resource.model_nodes.some((node) => node.kind === "mesh")) {
+    return false;
+  }
   return resource.render_status !== "metadata_only" || resource.kind.startsWith("model/");
 }
 

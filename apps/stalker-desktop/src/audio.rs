@@ -77,12 +77,27 @@ struct BackgroundPlayback {
     gain: f32,
 }
 
+/// One overlaid one-shot effect with its own gain. Voices never repeat, and
+/// each track owns at most one — a retrigger rewinds it (see
+/// [`SinkOp::StartEffect`]).
+struct EffectVoice {
+    track: TrackId,
+    samples: Arc<[f32]>,
+    position: usize,
+    gain: f32,
+}
+
 /// What the audio callback reads. Locked briefly; never allocated in.
 #[derive(Default)]
 struct Playback {
     active: Option<ActivePlayback>,
+    effects: Vec<EffectVoice>,
     background: Option<BackgroundPlayback>,
+    hazard_loop: Option<ActivePlayback>,
+    hazard_click: Option<ActivePlayback>,
     gain: f32,
+    hazard_gain: f32,
+    geiger_gain: f32,
 }
 
 /// The desktop playback endpoint.
@@ -90,6 +105,8 @@ pub struct NativeAudioSink {
     tracks: [Option<PreparedTrack>; 6],
     easter_egg: Option<PreparedTrack>,
     death_music: Option<PreparedTrack>,
+    zone_buzz: Option<PreparedTrack>,
+    geiger_click: Option<PreparedTrack>,
     playback: Arc<Mutex<Playback>>,
     /// Held only to keep the device open; dropping it stops playback.
     stream: Option<cpal::Stream>,
@@ -118,24 +135,62 @@ fn fill(playback: &Arc<Mutex<Playback>>, output: &mut [f32], channels: usize) {
     };
     let Playback {
         active,
+        effects,
         background,
+        hazard_loop,
+        hazard_click,
         gain,
+        hazard_gain,
+        geiger_gain,
     } = &mut *state;
     for frame in output.chunks_mut(channels.max(1)) {
         let (sample, finished) = active.as_mut().map(next_sample).unwrap_or((0.0, false));
         if finished {
             *active = None;
         }
+        let mut effect_sample = 0.0;
+        for voice in effects.iter_mut() {
+            if voice.position < voice.samples.len() {
+                effect_sample += voice.samples[voice.position] * voice.gain;
+                voice.position += 1;
+            }
+        }
         let background_sample = background
             .as_mut()
             .map(BackgroundPlayback::next_sample)
             .unwrap_or(0.0);
+        let (hazard_sample, hazard_finished) = hazard_loop
+            .as_mut()
+            .map(next_sample)
+            .unwrap_or((0.0, false));
+        if hazard_finished {
+            *hazard_loop = None;
+        }
+        let (geiger_sample, geiger_finished) = hazard_click
+            .as_mut()
+            .map(next_sample)
+            .unwrap_or((0.0, false));
+        if geiger_finished {
+            *hazard_click = None;
+        }
         // Clamped at the sink boundary. Nothing in the recovered content
         // reaches full scale even after the resampler's overshoot, and the
         // loudness test asserts that; this makes it impossible for anything
         // to leave here distorted regardless.
-        frame.fill((sample * *gain + background_sample).clamp(-1.0, 1.0));
+        frame.fill(
+            (sample * *gain
+                + effect_sample
+                + background_sample
+                + hazard_sample * *hazard_gain
+                + geiger_sample * *geiger_gain)
+                .clamp(-1.0, 1.0),
+        );
     }
+    // Finished voices contribute silence above; pruning once per buffer keeps
+    // the loop free of per-frame shifting. `retain` neither allocates nor
+    // runs a last-Arc deallocator — the prepared-track table keeps a
+    // permanent handle to every buffer.
+    effects.retain(|voice| voice.position < voice.samples.len());
 }
 
 impl BackgroundPlayback {
@@ -246,6 +301,8 @@ impl NativeAudioSink {
             tracks: Default::default(),
             easter_egg: None,
             death_music: None,
+            zone_buzz: None,
+            geiger_click: None,
             playback,
             stream,
             output_rate,
@@ -273,6 +330,32 @@ impl NativeAudioSink {
                 });
             }
             Err(error) => eprintln!("warning: menu easter-egg clip is silent: {error}"),
+        }
+        for (slot, decoded, label) in [
+            (
+                &mut sink.zone_buzz,
+                stalker_audio::hazard::zone_buzz_samples(),
+                "zone buzz",
+            ),
+            (
+                &mut sink.geiger_click,
+                stalker_audio::hazard::geiger_click_samples(),
+                "Geiger click",
+            ),
+        ] {
+            match decoded {
+                Ok((samples, source_rate)) => {
+                    let duration_millis =
+                        (samples.len() as u64 * 1_000 / u64::from(source_rate)) as u32;
+                    let samples =
+                        stalker_audio::resample::to_rate(&samples, source_rate, output_rate).into();
+                    *slot = Some(PreparedTrack {
+                        samples,
+                        duration_millis,
+                    });
+                }
+                Err(error) => eprintln!("warning: {label} is silent: {error}"),
+            }
         }
         Ok(sink)
     }
@@ -347,6 +430,33 @@ impl NativeAudioSink {
     fn stop_active(&mut self) {
         if let Ok(mut state) = self.playback.lock() {
             state.active = None;
+            // "Whatever is sounding": an explicit stop silences the overlay
+            // voices together with the channel.
+            state.effects.clear();
+        }
+    }
+
+    fn start_effect(&mut self, track: TrackId, gain: f32) {
+        let Some(prepared) = &self.tracks[track.index()] else {
+            self.warn_once(format!(
+                "audio track {} was not prepared; playing silently",
+                track.engine_asset()
+            ));
+            return;
+        };
+        let samples = Arc::clone(&prepared.samples);
+        let gain = gain.clamp(0.0, 1.0);
+        if let Ok(mut state) = self.playback.lock() {
+            // One voice per track: a retrigger rewinds rather than stacks,
+            // so the walk cycle restarts the recovered way instead of
+            // layering phasing copies of itself.
+            state.effects.retain(|voice| voice.track != track);
+            state.effects.push(EffectVoice {
+                track,
+                samples,
+                position: 0,
+                gain,
+            });
         }
     }
 
@@ -437,6 +547,51 @@ impl NativeAudioSink {
             state.background = None;
         }
     }
+
+    fn start_zone_buzz(&mut self, gain: f32) {
+        let Some(samples) = self
+            .zone_buzz
+            .as_ref()
+            .map(|track| Arc::clone(&track.samples))
+        else {
+            self.warn_once("zone buzz was not prepared; playing silently".to_owned());
+            return;
+        };
+        if let Ok(mut state) = self.playback.lock() {
+            state.hazard_loop = Some(ActivePlayback::Track {
+                samples,
+                position: 0,
+                repeat: true,
+            });
+            state.hazard_gain = gain.clamp(0.0, 1.0);
+        }
+    }
+
+    fn start_geiger_click(&mut self, gain: f32) {
+        let Some(samples) = self
+            .geiger_click
+            .as_ref()
+            .map(|track| Arc::clone(&track.samples))
+        else {
+            self.warn_once("Geiger click was not prepared; playing silently".to_owned());
+            return;
+        };
+        if let Ok(mut state) = self.playback.lock() {
+            state.hazard_click = Some(ActivePlayback::Track {
+                samples,
+                position: 0,
+                repeat: false,
+            });
+            state.geiger_gain = gain.clamp(0.0, 1.0);
+        }
+    }
+
+    fn stop_hazard_audio(&mut self) {
+        if let Ok(mut state) = self.playback.lock() {
+            state.hazard_loop = None;
+            state.hazard_click = None;
+        }
+    }
 }
 
 /// Opens the default output device and starts its stream.
@@ -522,6 +677,10 @@ impl AudioSink for NativeAudioSink {
                 fade_in_seconds,
             } => self.start_death_music(*gain, *fade_in_seconds),
             SinkOp::StopDeathMusic => self.stop_death_music(),
+            SinkOp::StartZoneBuzz { gain } => self.start_zone_buzz(*gain),
+            SinkOp::StopHazardAudio => self.stop_hazard_audio(),
+            SinkOp::StartGeigerClick { gain } => self.start_geiger_click(*gain),
+            SinkOp::StartEffect { track, gain } => self.start_effect(*track, *gain),
             SinkOp::Vibrate { millis } => {
                 self.vibration.requested += 1;
                 self.vibration.requested_millis += u64::from(*millis);
@@ -545,6 +704,7 @@ impl Drop for NativeAudioSink {
     fn drop(&mut self) {
         self.stop_active();
         self.stop_death_music();
+        self.stop_hazard_audio();
         // Dropping the stream closes the device; do it before the buffers
         // it reads from go away.
         self.stream = None;
@@ -565,6 +725,7 @@ mod tests {
             }),
             background: None,
             gain: 1.0,
+            ..Playback::default()
         }));
         let mut output = [9.0; 6];
         fill(&playback, &mut output, 1);
@@ -584,9 +745,38 @@ mod tests {
                 gain: 0.5,
             }),
             gain: 1.0,
+            ..Playback::default()
         }));
         let mut output = [9.0; 5];
         fill(&playback, &mut output, 1);
         assert_eq!(output, [0.0, 0.25, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn hazard_layers_mix_without_replacing_the_recovered_channel() {
+        let playback = Arc::new(Mutex::new(Playback {
+            active: Some(ActivePlayback::Track {
+                samples: Arc::from([0.2, 0.2]),
+                position: 0,
+                repeat: false,
+            }),
+            hazard_loop: Some(ActivePlayback::Track {
+                samples: Arc::from([0.1]),
+                position: 0,
+                repeat: true,
+            }),
+            hazard_click: Some(ActivePlayback::Track {
+                samples: Arc::from([0.3]),
+                position: 0,
+                repeat: false,
+            }),
+            gain: 1.0,
+            hazard_gain: 0.5,
+            geiger_gain: 0.5,
+            ..Playback::default()
+        }));
+        let mut output = [0.0; 3];
+        fill(&playback, &mut output, 1);
+        assert_eq!(output, [0.4, 0.25, 0.05]);
     }
 }

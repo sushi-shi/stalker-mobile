@@ -42,8 +42,19 @@ test("a built map build selector switches between resident M3G and Mascot varian
     await warm;
   });
 
+  // The residency contract is about THIS level: switching builds must fetch
+  // none of its own payloads again. The switch also updates the build lens,
+  // which legitimately re-points the idle adjacent warm at the lens
+  // neighbors — that background traffic belongs to other exhibits and must
+  // not fail this gate (it did, flakily, whenever the idle callback landed
+  // inside this window).
+  const residentResources: string[] = await page.evaluate(() =>
+    JSON.parse(document.querySelector<HTMLElement>("[data-level-exhibit]")?.dataset.resources || "[]"));
+  expect(residentResources.length).toBeGreaterThan(0);
   const lateRequests: string[] = [];
-  page.on("request", (request) => lateRequests.push(request.url()));
+  page.on("request", (request) => {
+    if (residentResources.some((sha) => request.url().includes(sha))) lateRequests.push(request.url());
+  });
   const m3gBuild = await selector.locator('option[value^="m3g:"]').last().getAttribute("value");
   if (!m3gBuild) throw new Error("M3G build option is absent");
   await selector.selectOption(m3gBuild);
@@ -54,7 +65,10 @@ test("a built map build selector switches between resident M3G and Mascot varian
     (window as any).__residentLevelViewer === (window as any).__stalkerLevelViewer)).toBe(true);
   expect(await page.evaluate(() => (window as any).__stalkerLevelViewer.animation_time_ms())).toBe(777);
   await expect(stage.locator("[data-level-loading]")).toHaveCount(0);
-  expect(lateRequests, "a resident renderer switch must perform no request").toEqual([]);
+  expect(
+    lateRequests,
+    "a resident renderer switch must fetch none of this level's own payloads",
+  ).toEqual([]);
 });
 
 test("level starts at the recovered player pose in fly mode", async ({ page, browserErrors: _browserErrors }) => {

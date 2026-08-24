@@ -387,11 +387,15 @@ fn a_language_added_to_the_tree_is_offered() {
     std::fs::write(
         root.join("zz").join("language.toml"),
         format!(
-            "code = \"zz\"\norder = 99\n\n[settings]\nsound = {:?}\nvibration = {:?}\naim_assist = {:?}\nfullscreen = {:?}\nlanguage = {:?}\n\n[help]\naim = {:?}\nfire = {:?}\nmenu = {:?}\naction = {:?}\nreload = {:?}\nfirst_aid = {:?}\nreturn_through_door = {:?}\npause = {:?}\n\n[saves]\nsave_game = {:?}\nload_game = {:?}\nupload_save = {:?}\ndownload_save = {:?}\ndiscard_progress_warning = {:?}\noverwrite_save_warning = {:?}\n\n[inventory]\nequipment = {:?}\ninfo = {:?}\nsearch = {:?}\ntrade = {:?}\ncharacter = {:?}\nparameters = {:?}\nweight = {:?}\nprice = {:?}\nuse_item = {:?}\n\n[dialogue]\nwhistler_key_hint = {:?}\n\n[text]\nsource = \"recovered\"\narchive = \
+            "code = \"zz\"\norder = 99\n\n[settings]\nsound = {:?}\nvibration = {:?}\naim_assist = {:?}\ngameplay = {:?}\nauto_reload = {:?}\nrecoil = {:?}\nauto_pickup = {:?}\nfullscreen = {:?}\nlanguage = {:?}\n\n[help]\naim = {:?}\nfire = {:?}\nmenu = {:?}\naction = {:?}\nreload = {:?}\nfirst_aid = {:?}\nreturn_through_door = {:?}\npause = {:?}\nfullscreen = {:?}\npda_map = {:?}\n\n[saves]\nsave_game = {:?}\nload_game = {:?}\nupload_save = {:?}\ndownload_save = {:?}\ndiscard_progress_warning = {:?}\noverwrite_save_warning = {:?}\n\n[inventory]\nequipment = {:?}\ninfo = {:?}\nsearch = {:?}\ntrade = {:?}\ncharacter = {:?}\nparameters = {:?}\nweight = {:?}\nprice = {:?}\nuse_item = {:?}\n\n[hud]\npaused = {:?}\npda = {:?}\n\n[dialogue]\nwhistler_key_hint = {:?}\nwhistler_camp_dismissal = {:?}\n\n[text]\nsource = \"recovered\"\narchive = \
              \"{}\"\n\n[font]\narchive = \"{}\"\npage = \"{}\"\n",
             donor.settings.sound,
             donor.settings.vibration,
             donor.settings.aim_assist,
+            donor.settings.gameplay,
+            donor.settings.auto_reload,
+            donor.settings.recoil,
+            donor.settings.auto_pickup,
             donor.settings.fullscreen,
             donor.settings.language,
             donor.help.aim,
@@ -402,6 +406,8 @@ fn a_language_added_to_the_tree_is_offered() {
             donor.help.first_aid,
             donor.help.return_through_door,
             donor.help.pause,
+            donor.help.fullscreen,
+            donor.help.pda_map,
             donor.saves.save_game,
             donor.saves.load_game,
             donor.saves.upload_save,
@@ -417,7 +423,10 @@ fn a_language_added_to_the_tree_is_offered() {
             donor.inventory.weight,
             donor.inventory.price,
             donor.inventory.use_item,
+            donor.hud.paused,
+            donor.hud.pda,
             donor.dialogue.whistler_key_hint,
+            donor.dialogue.whistler_camp_dismissal,
             donor.text_archive().expect("a recovered build"),
             donor.font.archive,
             donor.font.page_name,

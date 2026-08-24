@@ -29,6 +29,13 @@ const current = (prefix: string) => path.startsWith(`${base}${prefix}`.replaceAl
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content={description} />
     <meta name="theme-color" content={museum ? "#101210" : "#ffffff"} />
+    <!-- The game's own launcher icon: `MIDlet-1: Stalker, /icon.png, Main`
+         in the N70 manifest, padded to a square beside the play content it
+         ships with. The recovered icon is 36x28 — the shape a 2007 handset
+         menu wanted — and a browser draws a favicon in a square box, so the
+         icon itself would be stretched. Padding adds transparent margin and
+         resamples nothing. -->
+    <link rel="icon" type="image/png" href={`${base}play/favicon.png`} />
     <title>{title}</title>
     {immersive && museum && <ClientRouter fallback="swap" />}
   </head>

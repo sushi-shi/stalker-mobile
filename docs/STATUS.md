@@ -1,8 +1,386 @@
 # Status
 
-Last updated: 2026-08-21
+Last updated: 2026-08-24
 
 ## Completed
+
+- Typed the loose integer constants (2026-08-24), in four phases with no
+  behavior or wire change. Open sets became transparent newtypes whose named
+  constants keep their recovered spellings: `ItemId(i16)` (the item type,
+  distinct from the occurrence's `InventoryItemId`), `TriggerCode(i16)`
+  (whose above-126 item pun is now an explicit `ItemId(trigger.0)`
+  conversion at the recovered dispatch), and present's `SpriteId(i32)` /
+  `CompositeId(i32)` pair, which the similarly shaped drawing calls can no
+  longer swap (`item_sprite_id` was in fact a composite id, and is typed as
+  one). The closed player-weapon set became a real `WeaponSlot` enum with
+  the recovered `i8` as its serde wire; a save carrying any other value is
+  rejected as malformed. Raw integers now live only at the parse/serialize
+  edges — level TOMLs, save JSON, the JS boundary, the scene crate, and the
+  oracle traces — with a wrap/unwrap at each. Text ids stay `usize`, which
+  the compiler already separates from the i32 pair; a `TextSlot` newtype
+  would add churn without adding separation. Saves, snapshot JSON, and the
+  oracle comparisons are bit-identical; the full battery and all oracles
+  gate the migration.
+
+- Made the post-ambush map two-directional (2026-08-24). The reopened map
+  still preselects the interrupted destination; confirming the origin now
+  starts a real journey back from the fractional dot instead of the
+  recovered map close, which stranded the player in the standalone ambush
+  room. The retreat's mid-route start point already suppresses a second
+  ambush, and a zero-length journey (the recovered reload-in-place
+  confirmation) can no longer roll one either. Recovered behavior is
+  untouched where no override pixel exists — the oracle clears
+  `random_encounters`, the only source of one. Pinned by
+  `confirming_the_origin_after_an_ambush_travels_back_instead_of_closing`.
+
+- Put every inventory strip on its artwork's own grid (2026-08-24). A
+  playtest caught the trade screen's player strip painting icons two pixels
+  below the painted grid, over its bottom line and into the bezel: the
+  recovered `initializeSharedWidgets` adds two pixels to the player strip's
+  top, which matches the equipment background's art (its grid is authored
+  two pixels below the shared `INVENTORY_PANEL` anchors) but not the
+  trade/transfer panels (theirs sit exactly on the anchors). The shared
+  carousel widget now takes a `StripGrid` — anchor parts plus the painted
+  grid's displacement in that screen's art — so items, the selection
+  outline, and the viewport clip all derive from one authoritative origin
+  per screen. The `strip_grid_alignment` gate renders equipment, trade, and
+  transfer over the real JAR, finds the painted grid lines in the art, and
+  asserts icons stay inside the two-row band and the focused outline closes
+  on the band's edge rows; it was proven to fail against both the old
+  exchange offset and a broken equipment offset before being trusted.
+
+- Made the first PDA shipped permanent kit (2026-08-24, refined to
+  per-occurrence). `items::permanent_kit_occurrence` backs every guard —
+  the recovered pistol refusals, the slot removal, and the trade sell
+  list — and protects exactly the first-acquired PDA occurrence
+  (`items::protected_pda`, the lowest occurrence ID). Spare PDAs are
+  ordinary tradable goods. Merchants offer the PDA only while the player
+  carries none — the l0s0-body safety net stays, but a purchase makes the
+  bought PDA the protected occurrence, which nothing can remove, so the
+  trader row disappears for good (`offer_pda` at the merchant dispatch).
+  The equipment soft key for the PDA reads "use" (it opens the map),
+  classified beside the medkits in `items::inventory_slot_action`. The
+  recovered first-match removal scan simply passes over the protected
+  occurrence. Pinned by
+  `the_first_pda_is_permanent_kit_and_spares_are_ordinary` and
+  `merchants_offer_the_pda_only_until_one_is_owned`.
+
+- Trimmed the shipped key map and menu (2026-08-24). The H, B, and M
+  aliases are gone (T heals, X returns through the door, E is the right
+  soft key; the recovered digit and F1/F2 aliases stay); Z now appears on
+  the Help page as the PDA-map key in all six languages; and the recovered
+  "Play more games" and "Exit" rows left the main menu along with their
+  whole host action plumbing — a web page has nowhere to exit to, and the
+  2007 portal is gone.
+
+- Fixed the camera jumping to a random direction on pointer-lock entry
+  (2026-08-24). The reliable reproduction was pressing FIRE while the right
+  button was held: `pointerLockElement` flips before `pointerlockchange`
+  runs, so the report carrying the cursor-to-origin jump could slip past
+  the flag the event armed. The play page now detects the transition on
+  the report stream itself — the first report under a fresh lock is always
+  dropped — and discards any >600 px outlier report as the same artefact
+  wherever it lands. The Playwright mouse test steers with 500 px reports,
+  deliberately inside the gate.
+
+- Excluded origin-copied rooms from encounter rolls (2026-08-24). An ambush
+  could previously wear a room copied from the level the player had just
+  left, which read as two of the same level. `encounter::roll` now takes
+  the journey's origin and filters the pool by `map_location`; the
+  destination needs no filter because the three ambushed roads end at
+  locations that source no pool room. Pinned in `whistler_camp.rs` for an
+  origin that sources a copy, a neutral origin, and the gauntlet.
+
+- Completed the Help page's binding list and gave the desktop the
+  fullscreen key (2026-08-24). Help now lists `f / f11` beside the eight
+  recovered rows, with a translated description in all six languages, and
+  the native host toggles borderless fullscreen on the same keys the
+  browser page already handled — both routes keep the chrome's fullscreen
+  state in sync.
+
+- Made the accuracy upgrade real under the shipped balance (2026-08-24).
+  The recovered `fireWeapon` overwrote the player's accuracy stat with the
+  weapon constant on every shot, so the character panel's compounding
+  +10%-of-itself upgrade and the Flash/Moonlight artifact adjustments never
+  reached a roll. Shipped play now derives effective accuracy from the
+  equipped weapon's table base through the upgrade count (same integer
+  step, multiplicative) plus the artifacts' flat deltas, capped at 100; the
+  roll and the panel share the derivation, which refreshes on upgrade,
+  switch, artifact change and policy install. The recovered lifecycle stays
+  behind the cleared `modern_weapon_balance` flag and its pinned test.
+
+- Added l13s0 to the random-encounter pool (2026-08-24). `l22` is its
+  standalone one-section copy (l13 is already connectionless, so the copy is
+  verbatim plus provenance comment), registered exactly like l17-l21:
+  `SHIPPED_LEVEL_SOURCES`, `ENCOUNTER_MAPS` (map location 13), the
+  independence gate in `level_sources.rs`, and the pool pin in
+  `whistler_camp.rs`.
+
+- Repaired the transition walk's footstep pulse and effect voices
+  (2026-08-24). The recovered `legMillis % 800 < 100` window refired on
+  every frame it contained — one pulse at ~10 fps, a burst of restarts at a
+  modern frame rate — and is now edge-latched per window
+  (`TransitionState::last_footstep_pulse`). In the sinks, each effect track
+  owns at most one overlay voice: a retrigger rewinds it instead of
+  stacking a phasing copy.
+
+- Unified shipped loot into the one corpse path (2026-08-24). Winning any
+  room — campaign or ambush — grants no ordinary item by itself, whatever
+  the carry weight: quest keys, money, the map unlock and the radio flag are
+  granted at the clear (never searchable), the remaining real items stay in
+  the per-section `clear_reward_items` table, and a randomly chosen fallen
+  enemy becomes the searchable body. The body is a genuine interactive row
+  (`SEARCH_SECTION_SPOILS`) sharing the l0s0 body's select cursor, dispatch
+  and transfer screen; closing returns leftovers to the table, an emptied
+  body retires the row, and the ambush's rolled road reward joins the same
+  table through the same classification. A new `auto_pickup` setting (off by
+  default, persisted with the profile record in both hosts) grants the items
+  directly with notifications instead. The recovered
+  `awardLevelCompletionItems` grant survives behind the oracle-cleared
+  `corpse_clear_rewards` policy. Gates: engine unit tests for both policies
+  and the auto-pickup opt-in, the n70 gameplay oracle, content language
+  tree, play-export, present, desktop suites.
+
+- Shipped overlapping one-shot audio (2026-08-24,
+  `AudioDirector::overlapping_effects`, on by default). Effects no longer
+  cancel each other: each plays as its own voice through a new
+  `SinkOp::StartEffect`, mixed alongside the channel in both sinks (native
+  mixer voices, WebAudio overlay sources). Each track owns at most one
+  voice — a retrigger rewinds it, keeping the recovered walk-cycle restart
+  instead of layering phasing copies — while different tracks sound
+  together. The menu channel keeps the recovered stop-then-start edge and
+  explicit stops silence every voice. The recovered single-channel
+  interruption remains pinned behind the cleared flag, and the menu-audio
+  oracle is unaffected because its route plays no gameplay effect. Gates:
+  director policy tests, the native cross-track/retrigger sample test, the
+  menu-audio oracle, native play.
+
+- Added a fullscreen keyboard binding to the play page (2026-08-24). F or F11
+  toggles the game frame's element fullscreen with no page chrome. The
+  binding sits after the shared menu/chrome key routing (so letov typing and
+  chrome keys keep priority — the letov code contains no F, and `chrome_input`
+  ignores both codes), and it drives the same host `setFullscreen` owner as
+  the recovered settings entry, so the shared chrome always learns the real
+  outcome of the request. F11 is preventDefault-ed so the browser's window
+  fullscreen cannot race the frame's.
+
+- Corrected numeric prose in item descriptions (2026-08-23). The SSP-99's
+  "almost 100%" protection sentence and the Groza's "70 percent unified with
+  the AKM" sentence now stay in the regular face; only the following authored
+  stat, price and weight values use the numeric highlight face.
+
+- Added the requested Shadow of Chernobyl hazard audio (2026-08-23). The
+  installed Steam archives supplied the original
+  `sounds/anomaly/buzz_idle.ogg` and
+  `sounds/detectors/geiger_click3.ogg`; their source hashes and deterministic
+  PCM derivatives are owned by `stalker-audio`. The sound follows the shipped
+  room content: a room containing the authored `GreenAcid1` anomaly object
+  hisses and never clicks; a recovered damage-class room without that object
+  is radiation and only clicks (class 0 once per second, stronger classes
+  twice per second). Environment audio has its own mixer and WebAudio sources,
+  so weapon/reload effects do not interrupt it, and the sound setting, focus
+  loss and leaving the room stop it as one layer. The browser exporter emits
+  compact Ogg derivatives from the same shared PCM. Gates: hazard
+  decoder/director/mixer tests, the l5s2-anomaly/l5s5-radiation content test,
+  WASM compilation and the browser audio-buffer check.
+
+- Repaired Parent's l7 Battery quest in shipped play (2026-08-23). Asking
+  where the Battery is now always opens l7 and keeps the player's money,
+  while the explicit coffee-machine answer remains the 500-cost shortcut to
+  l9. Production selects a `parent-shipped` content graph whose phases remain
+  owned by the recovered `parent` save field; the recovered graph and its
+  same-press fallthrough remain unchanged behind the oracle-cleared
+  `fixed_parent_quest` policy.
+
+- Made the modern game's levels repository-owned source (2026-08-23).
+  `crates/stalker-content/levels/l0.toml` through `l21.toml` are the authority:
+  sections, viewpoints, transition paths, scenery, lights, oriented props,
+  interactives, enemies, indices and links are named records, while fixed
+  point and unknown values remain exact stored integers. `stalker-play-export`
+  compiles and copies those sources; it no longer mutates archive levels. The
+  N70 archive remains untouched evidence for the museum, transliteration and
+  oracles. Fifteen campaign sources still compile byte-for-byte to N70; `l0`
+  differs only by its PDA trigger and appended turning-tutorial body, while
+  `l2` differs only by the rightmost l2s2 mercenary. The added body's torso is
+  hidden behind the opening-room rocks while one hand remains visible; its
+  final placement is two logical screen pixels farther left. The
+  recovered l0s0 exit path and camera are unchanged. The body has no
+  live interaction target until both l0s1 bandits are dead; l0s1 remains
+  mandatory and combat locked, and the player may then return for the jacket
+  and anti-radiation complex or leave immediately. `l17` through `l22` are
+  independent one-section encounter maps copied respectively from l0s1,
+  l3s0, l8s0, l10s7 and l7s9. Gates:
+  `stalker-content`'s level-source unit tests and
+  `stalker-play-export/tests/level_sources.rs`.
+
+- Restored the l5 Coward quest as the owner of its AKM reward (2026-08-23).
+  The reward had been attached to a generic engine hook that ran whenever a
+  Coward dialogue happened to finish. The shipped content now has an explicit
+  `coward-shipped` quest graph: it retains the recovered l5 sequence (unlock
+  l6, raise the map, spend Coward's trigger, return to play) and adds the AK
+  at that sequence's terminal node. The recovered `coward` graph remains
+  unchanged for the dialogue and gameplay oracles. An end-to-end l5 test aims
+  at the actual section-10 trigger and proves both policies.
+
+- Unified money, non-counter pickup and character-level notifications
+  (2026-08-23). The engine already reported each ordinary item landing in the
+  inventory, but the HUD held only one item for the frame: completion loot
+  arriving together could overwrite the green military medkit before either
+  was painted. Money, items and level increases now share one right-side FIFO,
+  one lifetime and a short separating beat, so two identical medkits read as
+  two events. Purchases and corpse/trader transfer-screen takes remain
+  deliberately quiet because the exchange screen already shows them. Level
+  loads have no name announcement, so standalone encounter levels cannot
+  inherit an arrival label from the campaign room they copied.
+
+- Moved random-encounter selection onto the journey itself (2026-08-23). A
+  route rolls once at departure, and a successful roll also chooses a fraction
+  strictly between its start and destination markers. The world-map dot moves
+  normally until that point, where the standalone encounter loads. Clearing
+  it restores map travel at the same interpolated dot and preselects the
+  interrupted destination. Completion now derives that dot again from the
+  stored origin, destination and fraction, fixing the old fallback to the
+  journey's starting marker. The player confirms the continuation, whose first
+  leg is protected from another encounter. Connectionless maps including
+  `l21s0` therefore cannot softlock. Both l0-to-l1 departures are explicitly
+  encounter-free: leaving directly from mandatory l0s1 or returning through
+  l0s0 cannot insert a second fight. Encounter combat ignores the
+  borrowed route origin's campaign-room clear bit, so its enemies remain
+  targetable. After the final enemy finishes falling, that enemy's rendered
+  corpse becomes searchable. It holds every item from the copied room's
+  guaranteed clear-reward array plus the separately rolled encounter reward;
+  winning neither grants the items nor opens the transfer screen. The player
+  must aim at the body and use it, exactly like the l0s0 PDA/medkit corpse. A
+  weight-refused item remains on the body, closing it leaves the remaining
+  contents searchable, and the player can move carried items into it to make
+  room. The additional reward remains a 35% roll on the roads to l1 and l6,
+  with no additional roll on the road to l12. Strict oracle policy retains
+  the recovered destructive transfer behavior.
+
+- Set the shipped AK-47/AKM buy price to 1,000 and made price ownership
+  consistent (2026-08-23). Recovered item prices and the two shipped overrides
+  (AK 1,000, PDA 200) currently live in `stalker-engine/src/items.rs`, not an
+  external configuration file. Both the transaction debit and the exchange
+  readout now consume `balanced_item_price`; previously the readout bypassed
+  the shipped override and called the recovered table directly.
+
+- Deleted the combat test map and left one way into the game (2026-08-23).
+  `tools/stalker-testkit`, its ten-room replacement `l0`, the `?content=` web
+  tree selector and its armed fixture save are gone. The browser always loads
+  the shipped play manifest. Native `--play` likewise requires the exported
+  `--content` tree; `--jar` remains an inspection/reconstruction input and is
+  rejected as playable content.
+
+- Kept the museum build lens on direct-link-only exhibits (2026-08-23). A
+  Mascot model can be opened under a phone filter that did not ship it. That
+  exceptional page no longer relabels itself "all builds" or walks the whole
+  corpus: Previous/Next project to the nearest stops in the selected phone's
+  index order and keep the build parameter. The browser gate opens a
+  Sony-Ericsson-only Fire1 model under the N70 lens and follows it back into
+  the N70 walk.
+
+- Gave the PDA its description and fixed its screen (2026-08-23). The
+  description is authored into text slot 316 — blank in every surviving build
+  — through the same language-tree override mechanism every other correction
+  uses, in the recovered layout: prose, then `Цена: 200.`, then `Вес: 0,3.`,
+  with the two value rows registered as numeric so they highlight like every
+  other item's. The screen's pan was accumulating an offset the picture could
+  not honour, so panning past an edge did nothing visible and then took as
+  many presses back before it moved again; the clamp now lives at the pan
+  itself, against the map's own bounds plus half a window of overscroll, and
+  the map starts immediately under the title band so the frame's inner top
+  rail no longer crosses above it. `Z` now opens that screen directly from
+  play when the PDA is carried and does nothing without it. Gates:
+  `stalker-present`'s `pda` and chrome-flow unit tests, the browser shortcut
+  test, and the language-tree manifests.
+
+- Dropped one exhibit (2026-08-22). `Lights.m3g` is no longer an exhibit: a
+  model whose whole node table is
+  lights is a table of numbers that `docs/FORMATS.md` already carries, and the
+  rooms placing those lights show what they do. The payload keeps its catalog
+  entry and provenance.
+
+- Balanced the four weapons against per-archetype hit points (2026-08-23).
+  One weapon table now owns accuracy/damage: Fort-12 45/1, AK-47 35/3, Groza
+  60/2 and L85 85/2. One 13-entry enemy table owns HP by exact recovered
+  archetype: `[1,2,2,3,3,4,4,2,3,3,4,5,6]`. The inventory screen retains all
+  six languages' authored weapon prose and labels but replaces the obsolete
+  accuracy and damage numerals from that same live table, preventing combat
+  and descriptions from drifting apart. The AK's recoil pattern kicks hardest
+  to match. The blood billboard is drawn on every landed shot rather than only
+  on a kill, which was complete only while a landed shot *was* a kill. All of
+  it sits behind the `modern_weapon_balance` `GameConfig` flag (renamed from
+  `faction_enemy_toughness`, which no longer describes what it gates) that the
+  gameplay oracle clears. The campaign build also promotes
+  the rightmost l2s2 enemy — the shooter behind the fence — from bandit to
+  mercenary archetype 6, so the level closes on something dangerous; the
+  museum's archival construction keeps the authored three bandits. Gates:
+  `stalker-engine/tests/whistler_camp.rs` (hit points, the accuracy/damage
+  trade, and the source-authored mercenary) and `stalker-present`'s live
+  weapon-description regression.
+
+- Made the museum index the museum's one ordering (2026-08-22). The index grid
+  and the exhibits' Previous/Next used to be built separately — the grid by
+  shelf, the walk by raw resource order — and disagreed: the m3g-node shelf
+  lists three weapon meshes then three reconstructed effects, while the walk
+  stepped from the last weapon straight into the sound files and reached the
+  effects elsewhere entirely. `museumShelves` in `web/src/lib/catalog.ts` now
+  owns the shelves, `museumWalk` flattens them into stops, and each exhibit
+  page carries only the stops it hosts plus where each one leads (per build
+  lens). One card is one stop, so a weapon mesh, a G2D panel and an effect are
+  visited exactly where the index lists them. This removed the per-page
+  synthetic-node stepping, its duplicate inside the warm-cache walk, and the
+  `?node=last` hint they needed.
+  An effect texture is now two cards of one payload, as the index always
+  listed it: `sfire1.png` opens as the plain image on the image shelf, and
+  `?node=effect` opens the reconstructed crossed sprites on the m3g-node
+  shelf; the renderer never starts for a visitor looking at the texture.
+  Weapon-node exhibits also keep a loading cover — the node's own
+  `snapshot-weapon-<id>.png` rather than the composed-character snapshot they
+  used to discard — so entering one no longer flashes a blank canvas. Gates:
+  `museum.ui.spec.ts` "the walk follows the museum index's own shelf order"
+  and "an effect texture opens as its own png and as the reconstructed
+  effect".
+
+- Added three accepted gameplay/presentation changes (2026-08-22). The
+  scripted third-person walk now wears the equipped suit's faction body — the
+  chain armour jacket is bandit gear, the mercenary overalls are the killers',
+  every other suit and the unarmored walk keep the stalker body — carried as
+  per-component armor selectors so no primitive needs a default path. The
+  paused world draws a localized title centered in the recovered amber
+  highlight face. The pistol must be reloaded once its clip empties
+  (its ammunition stays infinite) — a shipped divergence behind the
+  `modern_reload_flow` `GameConfig` flag the gameplay oracle clears, whose
+  ammunition traces confirm the reference comparison is unaffected. Auto
+  reload, where pulling the trigger on an empty magazine works the action,
+  is instead a player setting defaulting off; it, the aim snap, and the
+  recovered weapon recoil now live in a Gameplay subwindow of the settings
+  screen, which keeps either list inside the recovered content window without
+  a scrolling viewport.
+
+- Ported the recovered weapon recoil camera (2026-08-22). Firing ramps
+  `(6 * elapsed) / 200` degrees onto the camera pitch and off its yaw, peaking
+  at three degrees at 100 ms and releasing at 200 ms; it had never been
+  implemented, and the presentation's recoil latch only kept the muzzle flash
+  alive. The recovered ten-frame-rate gate is deliberately dropped. Retired
+  the two gameplay-oracle comparisons the shipped inventory/equipment/armour
+  rules have outgrown (`#[ignore]`d with the reason in the harness), leaving
+  the other sixteen subsystem comparisons live; the workspace suite is green. Gates: the driver's armor-selection test, the `n70_inspection`
+  variant-coverage test, the `n70_chrome` paused-title pixel test, and the
+  engine's pistol policy test.
+
+- Added the accepted Whistler-retirement staging (2026-08-22). Once Whistler
+  was rescued and Parent's coffee quest is complete, the campaign level
+  construction (`LevelWorld::build_for_campaign`) appends one interactive to
+  l1s0: Whistler seated at the fire with his recovered l4 body object and
+  speaker trigger, opening the modern one-line `whistler-camp` dialogue
+  ("Go away, stalker.", localized through the language tree across all six
+  languages). Recovered interactive indices never move, saves written before
+  the staging reconcile their trigger tables on restore, and the museum's
+  inspection construction stays authored. Gates:
+  `stalker-engine/tests/whistler_camp.rs`, the `n70_inspection` bundle test,
+  and the `n70_chrome` dismissal render test; the policy is recorded in
+  `docs/BEHAVIORAL_DIFFERENCES.md`.
 
 - Narrowed the shared ECS and GPU dependency features to the behavior each
   target actually uses (2026-08-21). `stalker-engine` now requests only
@@ -322,12 +700,13 @@ Last updated: 2026-08-21
   cue and the eight documented silent-tier builds omit it. No town name,
   location constant, map slot, dialogue, or resource was found in the named
   N70 source or any recovered lineage; all location IDs 0 through 16 are
-  accounted for, with l9 merely the unnamed pass. Finally, failed overweight
-  pickup attempts restore the carried-weight value, but the transfer screen
-  unconditionally removes the rejected item and can clear its corpse/stash
-  trigger. Raising capacity therefore permits later pickups but cannot recover
-  the already-consumed contents; the exact Java/Rust oracle preserves that
-  shipped defect.
+  accounted for, with l9 merely the unnamed pass. Finally, the recovered game
+  restores the carried-weight value after a failed overweight pickup, but its
+  transfer screen still removes the rejected item and can clear its
+  corpse/stash trigger. The exact Java/Rust oracle preserves that retail
+  defect. Shipped play now treats the transfer as a real container instead:
+  refused items remain on its counterparty side and player-side gifts move
+  into it rather than being destroyed.
 
 - Removed the remaining visible M3G grass-tile joints (2026-08-19). Exact
   cardinal placement had closed the geometry crack, but `GrassPlot1_00.z1`

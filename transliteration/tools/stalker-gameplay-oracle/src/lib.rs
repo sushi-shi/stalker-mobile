@@ -139,17 +139,47 @@ pub fn content() -> Arc<ContentDatabase> {
 /// A use or a sale takes the slot the cursor is on, where the recovered
 /// `removeInventoryItem(short)` takes the first copy at or after slot 1; and
 /// a transaction retains the carousel selection, where recovered
-/// `ItemCarousel.activate` resets both cursors to zero. Nothing in the
-/// reference can answer what the divergent game would do, so the oracle
-/// drives the recovered halves by clearing both flags. Weakening
-/// `compare_items` or `compare_shop` to tolerate either difference would
+/// `ItemCarousel.activate` resets both cursors to zero. The shipped pistol
+/// also has to be reloaded once its clip empties, where the recovered
+/// `fireWeapon` refilled it in the same frame. Nothing in the reference can
+/// answer what the divergent game would do, so the oracle drives the
+/// recovered halves by clearing those flags.
+///
+/// The weapon recoil is the one piece no flag can recover: the shipped game
+/// replaced the recovered 200 ms up-and-back ramp with a 100 ms rise that
+/// settles into the aim, on a per-weapon pattern, so neither its offset nor
+/// its window length has a recovered counterpart to compare against. It is
+/// therefore absent from [`Trace`] entirely — recorded in
+/// `docs/BEHAVIORAL_DIFFERENCES.md` and pinned frame by frame by the
+/// engine's own tests rather than compared here. Clearing `recoil_enabled`
+/// below is still required: it restores the recovered *aim window*, which
+/// the shipped game narrows to the reticle. Weakening `compare_items`,
+/// `compare_shop`, or the ammunition trace to tolerate a difference would
 /// trade a fact for a shrug; the modernizations are pinned separately.
 pub fn oracle_config() -> GameConfig {
     GameConfig {
         slot_accurate_item_selection: false,
         preserve_shop_selection: false,
         counterparty_first_shop: false,
+        safe_transfer_pickups: false,
+        // The recovered awardLevelCompletionItems grant: a cleared room's
+        // rewards enter the inventory at the kill, not via a corpse search.
+        corpse_clear_rewards: false,
         continuous_key_aim: false,
+        modern_reload_flow: false,
+        // Clearing recoil restores both halves of the shipped combat change
+        // at once: the recovered generous aim box (ten degrees of yaw, five
+        // of pitch padding) and the recovered camera, which never settles a
+        // kick into the aim. Enemy toughness needs no flag here — bandits,
+        // the only faction these scenarios fight, still fall to one shot.
+        recoil_enabled: false,
+        // The recovered kill: one landed accuracy roll defeats any enemy,
+        // whatever faction it is.
+        modern_weapon_balance: false,
+        pda_map: false,
+        item_notifications: false,
+        fixed_parent_quest: false,
+        random_encounters: false,
         ..GameConfig::default()
     }
 }
@@ -595,7 +625,7 @@ impl Pair {
             health: gameplay.player.current_health,
             maximum_health: gameplay.player.maximum_health,
             ammo: gameplay.player.weapon_ammo_by_slot,
-            weapon_slot: gameplay.player.current_weapon_slot,
+            weapon_slot: i8::from(gameplay.player.current_weapon_slot),
             money: campaign.money,
             experience: attributes("experience"),
             player_level: attributes("player-level"),
@@ -636,7 +666,7 @@ impl Pair {
                 .map(|equipped| {
                     equipped
                         .and_then(|id| campaign.inventory.iter().find(|item| item.id == id))
-                        .map(|item| item.item_type)
+                        .map(|item| item.item_type.0)
                         .unwrap_or(-1)
                 })
                 .collect(),
@@ -715,10 +745,10 @@ impl Pair {
         let campaign = self.candidate.campaign();
         let mut candidate = BTreeMap::<i16, u32>::new();
         for item in &campaign.inventory {
-            *candidate.entry(item.item_type).or_default() += 1;
+            *candidate.entry(item.item_type.0).or_default() += 1;
         }
         for raw in &campaign.quest_items {
-            *candidate.entry(*raw).or_default() += 1;
+            *candidate.entry(raw.0).or_default() += 1;
         }
         assert_eq!(reference, candidate, "{at}: item counts diverged");
         // Counts alone would let a compaction defect hide, so the carried
@@ -728,7 +758,7 @@ impl Pair {
         let candidate_order: Vec<_> = campaign
             .inventory
             .iter()
-            .map(|item| item.item_type)
+            .map(|item| item.item_type.0)
             .collect();
         assert_eq!(
             reference_order, &candidate_order,
@@ -742,7 +772,11 @@ impl Pair {
                 .copied()
                 .filter(|id| *id > 0)
                 .collect::<Vec<_>>(),
-            campaign.quest_items,
+            campaign
+                .quest_items
+                .iter()
+                .map(|id| id.0)
+                .collect::<Vec<_>>(),
             "{at}: quest tail diverged"
         );
     }
@@ -779,7 +813,9 @@ impl Pair {
             let (state, world, hud) = self.reference.interaction_parts();
             reference_inventory::add_inventory_item(state, hud, world, raw).unwrap();
         }
-        self.candidate.give_item(raw).unwrap();
+        self.candidate
+            .give_item(stalker_engine::items::ItemId(raw))
+            .unwrap();
         self.compare("give");
         self.compare_items("give");
     }
@@ -793,7 +829,9 @@ impl Pair {
             reference_inventory::activate_inventory_item(state, hud, world, &mut effects, raw)
                 .unwrap();
         }
-        self.candidate.use_item(raw).unwrap();
+        self.candidate
+            .use_item(stalker_engine::items::ItemId(raw))
+            .unwrap();
         self.compare("activate");
         self.compare_items("activate");
     }
@@ -990,8 +1028,9 @@ impl Pair {
                 .as_ref()
                 .expect("the transfer screen has a pickup list"),
         };
+        let candidate_items: Vec<i16> = shop.counterparty_items.iter().map(|item| item.0).collect();
         assert_eq!(
-            reference_items, &shop.counterparty_items,
+            reference_items, &candidate_items,
             "{at}: counterparty items diverged"
         );
         let screen = match shop.screen {
@@ -1021,7 +1060,7 @@ impl Pair {
             .campaign()
             .inventory
             .iter()
-            .map(|item| item.item_type)
+            .map(|item| item.item_type.0)
             .collect();
         let reference_order = &fields.inventory_item_ids[..fields.inventory_item_count as usize];
         assert_eq!(reference_order, &order, "{at}: slot order diverged");
@@ -1169,7 +1208,7 @@ impl Pair {
         let gameplay = self.candidate.gameplay().unwrap();
         gameplay.interactive_trigger_codes[gameplay.current_section]
             .iter()
-            .position(|candidate| *candidate == code)
+            .position(|candidate| *candidate == stalker_engine::items::TriggerCode(code))
             .unwrap_or_else(|| panic!("no interactive carries code {code}"))
     }
 

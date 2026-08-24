@@ -47,7 +47,7 @@ fn dialogue_choice_flows_from_input_to_campaign_save_and_render_snapshot() {
     assert!(snapshot.flags.contains("accepted-botanik-task"));
     // The one owner is the ordered carried slots; the grant lands at the
     // tail because the recovered `addInventoryItem` appends.
-    assert_eq!(snapshot.inventory, vec![101]);
+    assert_eq!(snapshot.inventory, vec![stalker_engine::items::ItemId(101)]);
     assert!(snapshot.active_dialogue.as_ref().unwrap().finished);
     assert_eq!(Presentation::extract_game(&snapshot).text.len(), 1);
 

@@ -57,15 +57,16 @@ fn the_native_sink_prepares_every_recovered_track_and_drains_without_a_device() 
     }
 
     // Director-driven session: menu music on the menu edge, a gunshot that
-    // interrupts it, an explicit stop, and one vibration. The queue drains
-    // completely and nothing panics without a display or audio device.
+    // overlays it as its own voice, an explicit stop, and one vibration. The
+    // queue drains completely and nothing panics without a display or audio
+    // device.
     let mut director = AudioDirector::default();
     let mut ops = Vec::new();
     director.observe_screen(ScreenKind::MainMenu, &mut ops);
     director.play("pistol-fire", 0.8, &mut ops);
     director.stop(&mut ops);
     director.vibrate(100, &mut ops);
-    assert_eq!(ops.len(), 6, "stop+start, stop+start, stop, vibrate");
+    assert_eq!(ops.len(), 5, "stop+start, effect overlay, stop, vibrate");
     for op in ops.drain(..) {
         sink.apply(&op);
     }
@@ -212,7 +213,7 @@ fn the_recovered_vibration_setting_stops_the_request_before_the_endpoint() {
         NativeAudioSink::new(&content).expect("sink prepares"),
     ));
     // `SettingsScreen`: sound stays on, vibration off.
-    play.set_settings(true, false, false);
+    play.set_settings(true, false, false, false, true, false);
 
     assert!(
         stand_in_the_bandit_room(&mut play).is_some(),
@@ -371,6 +372,81 @@ fn starting_a_track_puts_real_samples_through_the_callbacks_mixer() {
     // later the channel must be quiet without anyone having stopped it.
     let _ = sink.render(rate * 2, 1);
     assert_eq!(rms(&sink.render(rate / 10, 1)), 0.0, "the one-shot looped");
+}
+
+/// The shipped overlay policy, observed in the samples: different tracks
+/// sound together, a retrigger of the same track rewinds its one voice
+/// instead of stacking a phasing copy (the walk cycle regression), and an
+/// explicit stop silences every voice at once.
+#[test]
+fn overlaid_effects_mix_across_tracks_and_retrigger_within_one() {
+    if !jar_path().exists() {
+        eprintln!("corpus absent; skipping the overlay mixing check");
+        return;
+    }
+    let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
+    let rate = 48_000usize;
+    let window = rate / 20;
+
+    let mut rifle = NativeAudioSink::without_device(&content, rate as u32).expect("sink prepares");
+    rifle.apply(&SinkOp::StartEffect {
+        track: TrackId::RifleFire,
+        gain: 0.4,
+    });
+    let rifle_solo = rifle.render(window, 1);
+    assert!(rms(&rifle_solo) > 0.0);
+    let mut pistol = NativeAudioSink::without_device(&content, rate as u32).expect("sink prepares");
+    pistol.apply(&SinkOp::StartEffect {
+        track: TrackId::PistolFire,
+        gain: 0.4,
+    });
+    let pistol_solo = pistol.render(window, 1);
+    assert!(rms(&pistol_solo) > 0.0);
+
+    // Two tracks at the same offset sum exactly; 0.4 gains keep the summed
+    // peak under the clamp.
+    let mut duet = NativeAudioSink::without_device(&content, rate as u32).expect("sink prepares");
+    duet.apply(&SinkOp::StartEffect {
+        track: TrackId::RifleFire,
+        gain: 0.4,
+    });
+    duet.apply(&SinkOp::StartEffect {
+        track: TrackId::PistolFire,
+        gain: 0.4,
+    });
+    let both = duet.render(window, 1);
+    for (index, ((a, b), sum)) in rifle_solo.iter().zip(&pistol_solo).zip(&both).enumerate() {
+        assert!(
+            (sum - (a + b)).abs() < 1e-6,
+            "sample {index}: overlay {sum} is not the two solos {a}+{b}"
+        );
+    }
+
+    // A same-track retrigger rewinds the one voice: after rendering half a
+    // window and retriggering, the next window equals the track's leading
+    // window again, not a two-copy mix.
+    let mut retrigger =
+        NativeAudioSink::without_device(&content, rate as u32).expect("sink prepares");
+    retrigger.apply(&SinkOp::StartEffect {
+        track: TrackId::RifleFire,
+        gain: 0.4,
+    });
+    let _ = retrigger.render(window / 2, 1);
+    retrigger.apply(&SinkOp::StartEffect {
+        track: TrackId::RifleFire,
+        gain: 0.4,
+    });
+    let restarted = retrigger.render(window, 1);
+    for (index, (a, b)) in rifle_solo.iter().zip(&restarted).enumerate() {
+        assert!(
+            (b - a).abs() < 1e-6,
+            "sample {index}: retrigger {b} did not rewind to the solo {a}"
+        );
+    }
+
+    // The stop that means "whatever is sounding" takes the voices with it.
+    duet.apply(&SinkOp::StopActive);
+    assert_eq!(rms(&duet.render(rate / 10, 1)), 0.0);
 }
 
 /// Every recovered track reaches the device at its recovered loudness.

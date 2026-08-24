@@ -13,6 +13,10 @@ pack = "d"
 sound = "звуки"
 vibration = "вибра"
 aim_assist = "автоприцел"
+gameplay = "геймплей"
+auto_reload = "автозарядка"
+recoil = "отдача"
+auto_pickup = "автоподбор"
 fullscreen = "полный эк."
 language = "язык"
 
@@ -25,6 +29,8 @@ reload = "перезарядить оружие"
 first_aid = "использовать аптечку"
 return_through_door = "вернуться через дверь"
 pause = "пауза"
+fullscreen = "полный экран"
+pda_map = "карта КПК"
 
 [saves]
 save_game = "сохранить игру"
@@ -45,8 +51,13 @@ weight = "вес"
 price = "цена"
 use_item = "исп."
 
+[hud]
+paused = "Пауза"
+pda = "КПК"
+
 [dialogue]
 whistler_key_hint = "У меня там, дальше в Зоне, тайник есть. Вот ключ."
+whistler_camp_dismissal = "Иди своей дорогой, сталкер."
 
 [text]
 source = "recovered"
@@ -85,6 +96,10 @@ value = "вес"
 [[text.overrides]]
 slot = 310
 value = "цена"
+
+[[text.overrides]]
+slot = 316
+value = "Является неотъемлемой частью экипировки сталкера. В основном применяется для связи с другими сталкерами или как карта.\nЦена: 200.\nВес: 0,3."
 
 [font]
 archive = "nokia-n70_ru.jar"

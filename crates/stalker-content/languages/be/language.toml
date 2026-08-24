@@ -9,6 +9,10 @@ order = 40
 sound = "гукі"
 vibration = "вібра"
 aim_assist = "аўтапрыцэл"
+gameplay = "геймплей"
+auto_reload = "аўтазарадка"
+recoil = "аддача"
+auto_pickup = "аўтападбор"
 fullscreen = "поўны эк."
 language = "мова"
 
@@ -21,6 +25,8 @@ reload = "перазарадзіць зброю"
 first_aid = "выкарыстаць аптэчку"
 return_through_door = "вярнуцца праз дзверы"
 pause = "паўза"
+fullscreen = "поўны экран"
+pda_map = "карта КПК"
 
 [saves]
 save_game = "захаваць гульню"
@@ -41,13 +47,22 @@ weight = "вага"
 price = "кошт"
 use_item = "вык."
 
+[hud]
+paused = "Паўза"
+pda = "КПК"
+
 [dialogue]
 whistler_key_hint = "У мяне там, далей у Зоне, ёсць схованка. Вось ключ."
+whistler_camp_dismissal = "Ідзі сваёй дарогай, сталкер."
 
 [text]
 source = "translated"
 catalog = "be.ftl"
 state = "draft"
+
+[[text.overrides]]
+slot = 316
+value = "З'яўляецца неад'емнай часткай экіпіроўкі сталкера. У асноўным ужываецца для сувязі з іншымі сталкерамі або як карта.\nКошт: 200.\nВага: 0,3."
 
 [font]
 archive = "nokia-n70_ru.jar"

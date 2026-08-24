@@ -2535,6 +2535,14 @@ impl Session {
         &self.world
     }
 
+    /// `PlatformUtil.framesPerSecond`, the measured paint rate the recovered
+    /// recoil and money-notification rules branch on. Exposed so the
+    /// differential oracle can hold the candidate to the same measurement
+    /// rather than assuming both sides sampled the same frames.
+    pub fn frames_per_second(&self) -> i32 {
+        self.platform.frames_per_second
+    }
+
     /// The same, mutable, for a test seeding a state the port cannot yet reach
     /// through the game.
     /// The three borrows `dispatchWorldEntityInteraction` needs, taken

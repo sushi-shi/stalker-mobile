@@ -9,6 +9,7 @@ pub mod hud;
 pub mod inventory;
 pub mod level;
 pub mod pack;
+pub mod pda;
 pub mod screens;
 pub mod sprites;
 pub mod surface;
@@ -21,10 +22,11 @@ pub use camera::{
 };
 pub use level::{
     enemy_body_texture_name, enemy_mascot_models, enemy_weapon_slot, enemy_weapon_user_id,
-    level_inspection_runtime, level_inspection_sections, level_render_bundle, stage_autumn_camp,
-    weapon_slot_name, world_render_bundle, world_render_bundle_for_campaign, EnemySkinTier,
-    LevelBundleError, LevelRenderAsset, LevelRenderBundle, AUTUMN_CAMP_LOCATION_ID,
-    AUTUMN_CAMP_SCENE_ID, CHARACTER_BODY_USER_IDS, ENEMY_ARCHETYPE_COUNT, FACTION_BODY_TEXTURES,
+    level_inspection_runtime, level_inspection_sections, level_render_bundle,
+    session_render_bundle, stage_autumn_camp, weapon_slot_name, world_render_bundle,
+    world_render_bundle_for_campaign, EnemySkinTier, LevelBundleError, LevelRenderAsset,
+    LevelRenderBundle, AUTUMN_CAMP_LOCATION_ID, AUTUMN_CAMP_SCENE_ID, CHARACTER_BODY_USER_IDS,
+    ENEMY_ARCHETYPE_COUNT, FACTION_BODY_TEXTURES,
 };
 
 use serde::{Deserialize, Serialize};
@@ -180,7 +182,15 @@ pub struct PlayerFrame {
     pub pose_time_ms: f32,
     /// Recovered weapon slot: pistol 0 has no third-person mesh; long guns
     /// select their resident AK/Groza/L85 component.
-    pub weapon_slot: i8,
+    pub weapon_slot: stalker_engine::items::WeaponSlot,
+    /// Raw armor item type worn during the walk, `-1` when no suit is
+    /// equipped. Selects which tagged body variant the driver shows.
+    #[serde(default = "no_player_armor")]
+    pub armor_item: stalker_engine::items::ItemId,
+}
+
+fn no_player_armor() -> stalker_engine::items::ItemId {
+    stalker_engine::items::ItemId(-1)
 }
 
 /// The recovered stance clocks live in `stalker-engine`, which calls them
@@ -227,7 +237,7 @@ pub struct GameFrame {
 pub struct GameHud {
     pub health: i32,
     pub maximum_health: i32,
-    pub weapon_slot: i8,
+    pub weapon_slot: stalker_engine::items::WeaponSlot,
     pub ammo: i32,
     pub money: i32,
     pub experience: i32,
@@ -366,6 +376,10 @@ impl Presentation {
                 yaw_degrees: player.yaw_degrees,
                 pose_time_ms: player.pose_time_ms,
                 weapon_slot: gameplay.player.current_weapon_slot,
+                armor_item: gameplay.player.equipped_item_instance_ids_by_slot
+                    [stalker_engine::items::equipped_slot::ARMOR]
+                    .and_then(|id| snapshot.inventory.iter().find(|item| item.id == id))
+                    .map_or(no_player_armor(), |item| item.item_type),
             }),
             animation_time_milliseconds: gameplay.simulation_time_millis as f32,
             mode: gameplay.mode,
@@ -387,7 +401,7 @@ impl Presentation {
             ammo: gameplay
                 .player
                 .weapon_ammo_by_slot
-                .get(slot.max(0) as usize)
+                .get(slot.index())
                 .copied()
                 .unwrap_or(0),
             money: snapshot.money,
@@ -481,14 +495,15 @@ mod tests {
                 current_health: 73,
                 maximum_health: 100,
                 weapon_ammo_by_slot: [9, 0, 0, 0],
-                current_weapon_slot: 0,
-                previous_weapon_slot: 0,
+                current_weapon_slot: stalker_engine::items::weapon_slot::PISTOL,
+                previous_weapon_slot: stalker_engine::items::weapon_slot::PISTOL,
                 weapon_accuracy_percent: 50,
                 bullet_defense_percent: 0,
                 anomaly_defense_percent: 0,
                 radiation_defense_percent: 0,
                 maximum_carry_weight_tenths: 350,
                 attribute_upgrade_counts: [0; 3],
+                artifact_accuracy_delta: 0,
                 equipped_item_instance_ids_by_slot: [None; 7],
                 anti_radiation_active: false,
                 anti_radiation_remaining_millis: 20_000,
@@ -508,6 +523,7 @@ mod tests {
             },
             enemies: EncounterState {
                 count: 3,
+                damage_taken: Vec::new(),
                 active: 0,
                 dying: 2,
                 aimed: -100,
@@ -552,6 +568,8 @@ mod tests {
             interactive_trigger_codes: vec![Vec::new(), Vec::new()],
             clear_reward_items: vec![Vec::new(), Vec::new()],
             cleared_by_location: vec![vec![false, false]],
+            visited_by_location: vec![vec![true, false]],
+            sensed_by_location: vec![vec![false, true]],
             defeated: vec![Vec::new(), vec![false, false, true]],
             last_radiation_tick_millis: 0,
             radiation_damage_active: false,
@@ -559,12 +577,28 @@ mod tests {
             selected_location: 0,
             map_return_mode: PlayMode::Playing,
             map_travel_origin_section: 0,
+            map_position_override: None,
+            map_continuation_destination: None,
+            random_encounter_active: false,
+            loot_body_by_section: vec![None, None],
             travel: stalker_engine::TravelState::default(),
             ending: stalker_engine::EndingState::default(),
             active_dialogue_interactive: None,
             slot_accurate_item_selection: true,
+            modern_reload_flow: true,
+            auto_reload: false,
+            auto_pickup: false,
+            recoil_enabled: true,
+            modern_weapon_balance: true,
+            pda_map: true,
+            item_notifications: true,
+            weapon_recoil_active: false,
+            weapon_recoil_started_at_millis: 0,
+            weapon_recoil_shot: 0,
             preserve_shop_selection: true,
             counterparty_first_shop: true,
+            safe_transfer_pickups: true,
+            corpse_clear_rewards: true,
             shop: None,
             world_unloaded: false,
             third_person_transition_active: false,
@@ -631,6 +665,7 @@ mod tests {
             closed_locations: BTreeSet::new(),
             repeatable_locations: BTreeSet::new(),
             pending_travel_location: None,
+            pending_encounter: None,
             ending_triggered: false,
             level: Some(LevelId::new("levels/l0").unwrap()),
             gameplay: Some(slice_gameplay()),
@@ -721,6 +756,7 @@ mod tests {
             gameplay.aim.yaw_degrees = 20.0;
             gameplay.aim.pitch_degrees = 5.0;
             gameplay.transition = TransitionState {
+                last_footstep_pulse: None,
                 next_section: 0,
                 source_viewpoint: 1,
                 start_viewpoint: 0,
@@ -802,7 +838,7 @@ mod tests {
         let hud = Presentation::extract_game_hud(&slice_snapshot()).unwrap();
         assert_eq!(hud.health, 73);
         assert_eq!(hud.maximum_health, 100);
-        assert_eq!(hud.weapon_slot, 0);
+        assert_eq!(hud.weapon_slot, stalker_engine::items::weapon_slot::PISTOL);
         assert_eq!(hud.ammo, 9);
         assert_eq!(hud.money, 45);
         assert_eq!(hud.experience, 60);
@@ -938,7 +974,10 @@ mod tests {
             assert_eq!(enemy_body_texture_name(archetype), Some(texture));
             assert_eq!(enemy_weapon_user_id(archetype), Some(weapon));
             assert_eq!(enemy_weapon_slot(archetype), Some(slot));
-            assert!(weapon_slot_name(slot).is_some());
+            assert!(
+                !weapon_slot_name(stalker_engine::items::WeaponSlot::from_raw(slot).unwrap())
+                    .is_empty()
+            );
         }
         for outside in [-1_i8, ENEMY_ARCHETYPE_COUNT] {
             assert_eq!(enemy_body_texture_name(outside), None);

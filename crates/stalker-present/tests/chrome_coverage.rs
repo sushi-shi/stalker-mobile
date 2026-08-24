@@ -55,13 +55,14 @@ fn jar_bytes() -> Option<Vec<u8>> {
     std::fs::read(path).ok()
 }
 
-const ALL_INPUTS: [ChromeInput; 9] = [
+const ALL_INPUTS: [ChromeInput; 10] = [
     ChromeInput::Left,
     ChromeInput::Right,
     ChromeInput::Up,
     ChromeInput::Down,
     ChromeInput::ScrollPrevious,
     ChromeInput::ScrollNext,
+    ChromeInput::OpenPda,
     ChromeInput::Fire,
     ChromeInput::SoftLeft,
     ChromeInput::SoftRight,
@@ -147,24 +148,28 @@ const COMMAND_OWNERS: &[(&str, Option<&str>)] = &[
     ),
 ];
 
-/// One stable name per chrome screen. Exhaustive for the same reason.
+/// One stable name per chrome screen, from the shared production mapping.
+/// The match stays exhaustive for the same reason as [`command_name`]: a new
+/// screen variant refuses to compile here until its coverage is accounted
+/// for in [`ALL_SCREENS`] and [`states`].
 fn screen_name(screen: &ChromeScreen) -> &'static str {
     match screen {
-        ChromeScreen::MainMenu(_) => "main_menu",
-        ChromeScreen::Narrative(_) => "narrative",
-        ChromeScreen::Playing => "playing",
-        ChromeScreen::List(_) => "list",
-        ChromeScreen::SoundConfirm => "sound_confirm",
-        ChromeScreen::Confirmation(_) => "confirmation",
-        ChromeScreen::Settings(_) => "settings",
-        ChromeScreen::Information(_) => "information",
-        ChromeScreen::Inventory(_) => "inventory",
-        ChromeScreen::Character => "character",
-        ChromeScreen::Exchange(_) => "exchange",
+        ChromeScreen::MainMenu(_)
+        | ChromeScreen::Narrative(_)
+        | ChromeScreen::Playing
+        | ChromeScreen::List(_)
+        | ChromeScreen::SoundConfirm
+        | ChromeScreen::Confirmation(_)
+        | ChromeScreen::Settings(_)
+        | ChromeScreen::Information(_)
+        | ChromeScreen::Inventory(_)
+        | ChromeScreen::Character
+        | ChromeScreen::PdaMap(_)
+        | ChromeScreen::Exchange(_) => screen.name(),
     }
 }
 
-const ALL_SCREENS: [&str; 11] = [
+const ALL_SCREENS: [&str; 12] = [
     "main_menu",
     "narrative",
     "playing",
@@ -175,6 +180,7 @@ const ALL_SCREENS: [&str; 11] = [
     "information",
     "inventory",
     "character",
+    "pda_map",
     "exchange",
 ];
 
@@ -203,8 +209,8 @@ fn open_world() -> Option<World> {
         .advance(16, vec![InputCommand::DismissNarrative])
         .ok()?;
     // Something on both sides of an exchange strip.
-    session.give_item(110).ok()?;
-    session.give_item(101).ok()?;
+    session.give_item(stalker_engine::items::ItemId(110)).ok()?;
+    session.give_item(stalker_engine::items::ItemId(101)).ok()?;
     session.advance(32, Vec::new()).ok()?;
     let playing = session.snapshot();
     session
@@ -226,7 +232,7 @@ fn open_world() -> Option<World> {
     // them from inside the gameplay update. Synthesizing the engine state
     // they leave behind is what makes their keys reachable here at all --
     // which is exactly the reachability the loot freeze lacked.
-    let shop = |screen: ShopScreen, counterparty: Vec<i16>| {
+    let shop = |screen: ShopScreen, counterparty: Vec<stalker_engine::items::ItemId>| {
         let mut snapshot = playing.clone();
         let carried_count = snapshot.inventory.len() as i32;
         if let Some(gameplay) = snapshot.gameplay.as_mut() {
@@ -254,8 +260,17 @@ fn open_world() -> Option<World> {
     };
     Some(World {
         pack,
-        trade: shop(ShopScreen::Trade, vec![107, 117]),
-        transfer: shop(ShopScreen::Transfer, vec![101]),
+        trade: shop(
+            ShopScreen::Trade,
+            vec![
+                stalker_engine::items::ItemId(107),
+                stalker_engine::items::ItemId(117),
+            ],
+        ),
+        transfer: shop(
+            ShopScreen::Transfer,
+            vec![stalker_engine::items::ItemId(101)],
+        ),
         dialogue,
         world_map: in_mode(PlayMode::WorldMap),
         narrative: in_mode(PlayMode::OpeningNarrative),
@@ -314,6 +329,10 @@ fn states(world: &World) -> Vec<(ChromeScreen, &GameSnapshot)> {
             playing,
         ),
         (ChromeScreen::Character, playing),
+        (
+            ChromeScreen::PdaMap(stalker_present::screens::PdaMapChrome::default()),
+            playing,
+        ),
         // Both exchange screens are entered by the flow's own engine watch,
         // so they are installed here through `Playing` plus a shop state.
         (ChromeScreen::Playing, &world.trade),
@@ -581,6 +600,8 @@ fn event_name(event: &GameEvent) -> &'static str {
         GameEvent::ShopClosed => "shop-closed",
         GameEvent::ContinueOpened { .. } => "continue-opened",
         GameEvent::MoneyNotification { .. } => "money-notification",
+        GameEvent::ItemNotification { .. } => "item-notification",
+        GameEvent::LevelNotification { .. } => "level-notification",
     }
 }
 
@@ -604,11 +625,19 @@ fn all_events() -> Vec<GameEvent> {
         GameEvent::LocationLoaded { location: 1 },
         GameEvent::EndingTriggered,
         GameEvent::CampaignCompleted,
-        GameEvent::MerchantOpened { stock: vec![101] },
-        GameEvent::TransferOpened { items: vec![101] },
+        GameEvent::MerchantOpened {
+            stock: vec![stalker_engine::items::ItemId(101)],
+        },
+        GameEvent::TransferOpened {
+            items: vec![stalker_engine::items::ItemId(101)],
+        },
         GameEvent::ShopClosed,
         GameEvent::ContinueOpened { location: 1 },
         GameEvent::MoneyNotification { amount: 100 },
+        GameEvent::ItemNotification {
+            item: stalker_engine::items::item_id::AK_47,
+        },
+        GameEvent::LevelNotification { level: 2 },
     ]
 }
 
@@ -708,6 +737,8 @@ const EVENT_OWNERS: &[(&str, EventOwner)] = &[
         EventOwner::Elsewhere("the host's restore flow already knows"),
     ),
     ("money-notification", EventOwner::Hud),
+    ("item-notification", EventOwner::Hud),
+    ("level-notification", EventOwner::Hud),
 ];
 
 /// Every engine event either drives a live consumer or is accounted for.
@@ -955,4 +986,108 @@ fn the_death_deadline_returns_the_play_flow_to_the_menu() {
         !flow.gameplay_active(),
         "the menu must stop the host advancing the dead session"
     );
+}
+
+/// The added destructive-action confirmations ask in authored words, and a
+/// raw research archive carries no reading table to draw them: those builds
+/// must act directly, as the device did, rather than open a dialog whose
+/// question paints as nothing. The browser smoke suite holds the other
+/// direction — shipped content, which always carries a language tree, does
+/// open the confirmations.
+#[test]
+fn a_raw_archive_acts_directly_instead_of_asking_in_authored_words() {
+    let Some(world) = open_world() else {
+        return; // original archives are intentionally not distributed
+    };
+    assert!(
+        world.pack.language().is_none(),
+        "this gate needs the language-less raw archive"
+    );
+
+    // Save over an existing save: no overwrite question, one direct save.
+    let mut flow = PlayChrome::new();
+    let mut list = ListChrome::pause_menu(0);
+    list.selected = 1; // SaveGame
+    flow.screen = ChromeScreen::List(list);
+    let mut dialogue = DialogueChromeState::default();
+    let actions = flow.handle_input_with_save(
+        ChromeInput::Fire,
+        true,
+        Some(&world.playing),
+        Some(&world.pack),
+        &mut dialogue,
+        1_000,
+    );
+    assert!(
+        !matches!(flow.screen, ChromeScreen::Confirmation(_)),
+        "a raw archive must not open a dialog it cannot word"
+    );
+    assert!(
+        actions
+            .iter()
+            .any(|action| matches!(action, ChromeAction::PersistSave)),
+        "the save must happen directly instead"
+    );
+
+    // Main menu with unsaved progress: straight out, the recovered route.
+    let mut flow = PlayChrome::new();
+    let mut list = ListChrome::pause_menu(0);
+    list.selected = 8; // ToMainMenu
+    flow.screen = ChromeScreen::List(list);
+    let mut dialogue = DialogueChromeState::default();
+    flow.handle_input_with_save(
+        ChromeInput::Fire,
+        true,
+        Some(&world.playing),
+        Some(&world.pack),
+        &mut dialogue,
+        1_000,
+    );
+    assert!(
+        matches!(flow.screen, ChromeScreen::MainMenu(_)),
+        "a raw archive leaves to the menu directly"
+    );
+}
+
+/// FIRE opened the confirmation (the pause-menu rows activate on it), so the
+/// dialog must not also accept FIRE as YES: a double-tap would confirm a
+/// destructive action after a single repaint. The recovered SoundConfirm
+/// listens to the two soft keys alone, and this dialog holds to the same
+/// contract.
+#[test]
+fn the_key_that_opened_a_confirmation_cannot_also_accept_it() {
+    let Some(world) = open_world() else {
+        return; // original archives are intentionally not distributed
+    };
+    for action in [
+        ConfirmationAction::MainMenu,
+        ConfirmationAction::LoadGame,
+        ConfirmationAction::OverwriteSave,
+    ] {
+        let mut flow = PlayChrome::new();
+        flow.screen = ChromeScreen::Confirmation(ConfirmationChrome { action });
+        let mut dialogue = DialogueChromeState::default();
+        let actions = flow.handle_input(
+            ChromeInput::Fire,
+            Some(&world.playing),
+            Some(&world.pack),
+            &mut dialogue,
+            1_000,
+        );
+        assert!(
+            actions.is_empty() && matches!(flow.screen, ChromeScreen::Confirmation(_)),
+            "{action:?}: FIRE on a confirmation must be inert"
+        );
+        flow.handle_input(
+            ChromeInput::SoftRight,
+            Some(&world.playing),
+            Some(&world.pack),
+            &mut dialogue,
+            1_000,
+        );
+        assert!(
+            !matches!(flow.screen, ChromeScreen::Confirmation(_)),
+            "{action:?}: the right soft key still accepts"
+        );
+    }
 }

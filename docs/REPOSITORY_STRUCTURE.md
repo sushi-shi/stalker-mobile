@@ -14,7 +14,7 @@ apps/
 
 crates/
   stalker-audio/             shared audio policy, decoding, and synthesis
-  stalker-content/           imported content, dialogue, and localization
+  stalker-content/           repo-owned levels, imported content, dialogue, localization
   stalker-engine/            modern game and inspection sessions
   stalker-formats/           original-resource parsers
   stalker-gpu/               shared wgpu primitives

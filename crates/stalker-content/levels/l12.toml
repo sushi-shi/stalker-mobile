@@ -1,0 +1,330 @@
+format = "stalker-level-source-v1"
+version = 1
+initial_section_1_based = 1
+initial_viewpoint_1_based = 1
+
+[[sections]]
+anchor_hundredths = [
+    0,
+    0,
+    0,
+]
+heading_hundredths = 0
+tag = 0
+ambient_color_raw = 9013641
+ambient_intensity_hundredths = 0
+background_color_raw = 0
+indices = [100]
+
+[[sections.viewpoints]]
+position_hundredths = [
+    -300,
+    160,
+    -300,
+]
+destination_section_1_based = 0
+destination_viewpoint_1_based = 0
+yaw_limits_degrees = [
+    105,
+    58,
+]
+transition_kind = 0
+
+[[sections.scenery]]
+position_hundredths = [
+    0,
+    0,
+    0,
+]
+yaw_hundredths = 0
+object_index = 1
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    800,
+    0,
+    -60,
+]
+yaw_hundredths = -9000
+object_index = 7
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    800,
+    0,
+    0,
+]
+yaw_hundredths = -9000
+object_index = 6
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    400,
+    380,
+    0,
+]
+yaw_hundredths = 9500
+object_index = 9
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    -400,
+    380,
+    0,
+]
+yaw_hundredths = 3500
+object_index = 9
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    -400,
+    260,
+    0,
+]
+yaw_hundredths = 0
+object_index = 18
+scale_hundredths = 100
+
+[[sections.scenery]]
+position_hundredths = [
+    400,
+    260,
+    0,
+]
+yaw_hundredths = 0
+object_index = 18
+scale_hundredths = 100
+
+[[sections.lights]]
+position_hundredths = [
+    400,
+    240,
+    0,
+]
+yaw_hundredths = 0
+object_index = 51
+
+[[sections.lights]]
+position_hundredths = [
+    -400,
+    240,
+    0,
+]
+yaw_hundredths = 0
+object_index = 60
+
+[[sections.oriented_props]]
+position_hundredths = [
+    20,
+    0,
+    190,
+]
+rotation_hundredths = [
+    0,
+    -7500,
+    0,
+]
+object_index = 83
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    600,
+    0,
+    400,
+]
+rotation_hundredths = [
+    0,
+    0,
+    0,
+]
+object_index = 79
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    190,
+    0,
+    400,
+]
+rotation_hundredths = [
+    0,
+    0,
+    0,
+]
+object_index = 79
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    740,
+    0,
+    -210,
+]
+rotation_hundredths = [
+    0,
+    -8500,
+    0,
+]
+object_index = 85
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    750,
+    60,
+    -210,
+]
+rotation_hundredths = [
+    0,
+    -9500,
+    0,
+]
+object_index = 85
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    750,
+    0,
+    220,
+]
+rotation_hundredths = [
+    0,
+    -8500,
+    0,
+]
+object_index = 85
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    200,
+    190,
+    -340,
+]
+rotation_hundredths = [
+    0,
+    9000,
+    0,
+]
+object_index = 87
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    409,
+    0,
+    340,
+]
+rotation_hundredths = [
+    0,
+    1000,
+    0,
+]
+object_index = 76
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    -350,
+    -20,
+    360,
+]
+rotation_hundredths = [
+    0,
+    0,
+    0,
+]
+object_index = 85
+scale_hundredths = 100
+
+[[sections.oriented_props]]
+position_hundredths = [
+    630,
+    0,
+    250,
+]
+rotation_hundredths = [
+    -5000,
+    -8500,
+    0,
+]
+object_index = 84
+scale_hundredths = 100
+
+[[sections.interactives]]
+position_hundredths = [
+    70,
+    0,
+    140,
+]
+raw_controls_hundredths = [
+    0,
+    0,
+]
+yaw_hundredths = -6000
+object_index = 68
+trigger = 12
+
+[[sections.interactives]]
+position_hundredths = [
+    -160,
+    0,
+    180,
+]
+raw_controls_hundredths = [
+    0,
+    0,
+]
+yaw_hundredths = 500
+object_index = 65
+trigger = 11
+
+[[sections.interactives]]
+position_hundredths = [
+    90,
+    0,
+    -229,
+]
+raw_controls_hundredths = [
+    0,
+    0,
+]
+yaw_hundredths = -12000
+object_index = 64
+trigger = 13
+
+[[sections.interactives]]
+position_hundredths = [
+    -300,
+    0,
+    300,
+]
+raw_controls_hundredths = [
+    0,
+    0,
+]
+yaw_hundredths = 3000
+object_index = 63
+trigger = 3
+
+[[sections.interactives]]
+position_hundredths = [
+    -530,
+    0,
+    -10,
+]
+raw_controls_hundredths = [
+    0,
+    0,
+]
+yaw_hundredths = 5000
+object_index = 61
+trigger = 14
+

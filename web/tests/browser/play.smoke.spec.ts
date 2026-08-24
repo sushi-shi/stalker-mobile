@@ -24,7 +24,7 @@
 // numbers as the native `level_arrival` gate.
 
 import type { Page } from "@playwright/test";
-import { expect, test } from "./helpers";
+import { enterPlaying, expect, openPlay, test } from "./helpers";
 
 type Game = {
   locale(): string;
@@ -52,13 +52,6 @@ const game = <T>(page: Page, read: (game: Game) => T): Promise<T> =>
     },
     read.toString(),
   );
-
-async function openPlay(page: Page) {
-  await page.goto("/play/?test=1", { waitUntil: "networkidle" });
-  const canvas = page.locator("[data-play-canvas]");
-  await expect(canvas).toHaveAttribute("data-render-ready", "true", { timeout: 60_000 });
-  return canvas;
-}
 
 test("the fullscreen setting requests fullscreen on the game frame", async ({
   page,
@@ -203,7 +196,9 @@ test("the recovered new-game flow starts the campaign in l0s0", async ({
     const snapshot = JSON.parse(handle.snapshot_json());
     const gameplay = snapshot.gameplay;
     const section = gameplay.current_section as number;
-    const bodyIndex = (gameplay.interactive_trigger_codes[section] as number[]).indexOf(101);
+    // 27 is trigger_code::PICKUP_FIRST_AID_KIT_AND_PDA: the l0s0 searchable
+    // body offering the PDA together with its field first aid kit.
+    const bodyIndex = (gameplay.interactive_trigger_codes[section] as number[]).indexOf(27);
     return {
       level: snapshot.level ?? null,
       bodyIndex,
@@ -220,58 +215,23 @@ test("the recovered new-game flow starts the campaign in l0s0", async ({
   expect(result.minimumPitch).toBeLessThan(result.maximumPitch);
 });
 
-test("Play more games opens the modern site in a new tab", async ({
+test("Z opens the map only while the PDA is carried", async ({
   page,
   browserErrors: _browserErrors,
 }) => {
-  await page.addInitScript(() => {
-    // Sound off skips the recovered boot confirmation so the test starts on
-    // the menu. Keep vibration enabled and leave locale at the content-owned
-    // default, exercising compatibility with a legacy two-bit record.
-    localStorage.setItem("stalker-play-settings", "01");
-    window.open = ((url?: string | URL, target?: string, features?: string) => {
-      (window as unknown as Record<string, unknown>).__stalkerOpenedUrl = {
-        url: String(url),
-        target,
-        features,
-      };
-      return null;
-    }) as typeof window.open;
-  });
   await openPlay(page);
-  await expect.poll(() => game(page, (handle) => handle.chrome_screen())).toBe("main_menu");
+  await enterPlaying(page);
+  await expect.poll(() => game(page, (handle) => handle.chrome_screen())).toBe("playing");
 
-  // New Game is index 1 and Play more games is index 5. Advance the shared
-  // chrome directly and give every recovered 20-pixel slide enough actual
-  // paints to settle; wall-clock sleeps are not a paint guarantee in a
-  // throttled headless browser. Confirm once directly to pin the WASM action,
-  // then again through the real key listener to exercise the page host.
-  const action = await page.evaluate(async () => {
-    const handle = (window as unknown as Record<string, Game>).__stalkerPlayGame;
-    for (let move = 0; move < 4; move += 1) {
-      handle.chrome_key("ArrowRight");
-      for (let frame = 0; frame < 12; frame += 1) {
-        await new Promise((resolve) => requestAnimationFrame(resolve));
-      }
-    }
-    return JSON.parse(handle.chrome_key("Enter")).action as string;
-  });
-  expect(action).toBe("open_url:https://www.stalker2.com/");
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("KeyZ");
+  expect(await game(page, (handle) => handle.chrome_screen())).toBe("playing");
 
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () =>
-          (window as unknown as Record<string, { url: string; target: string; features: string }>)
-            .__stalkerOpenedUrl,
-      ),
-    )
-    .toEqual({
-      url: "https://www.stalker2.com/",
-      target: "_blank",
-      features: "noopener,noreferrer",
-    });
+  await game(page, (handle) => handle.give_item(106));
+  await page.keyboard.press("KeyZ");
+  await expect.poll(() => game(page, (handle) => handle.chrome_screen())).toBe("pda_map");
+
+  await page.keyboard.press("KeyE");
+  await expect.poll(() => game(page, (handle) => handle.chrome_screen())).toBe("playing");
 });
 
 test("the language row reaches every language the tree ships", async ({
@@ -379,16 +339,15 @@ test("the language row reaches every language the tree ships", async ({
   await expect(page.locator("[data-play-hud]")).toHaveAttribute("data-locale", fresh);
 });
 
-// Primitives the section-scoped pass issues draws for, measured from the N70
-// content by the native `level_arrival` gate. Two levels, two counts: this is
-// what makes "which level is on the canvas" an observation rather than an
-// assumption.
+// Primitives the section-scoped pass issues draws for in the opening room.
+// The exact destination-room count depends on which l1 connection the map
+// selects, so the arrival assertion below combines a changed draw count with
+// the renderer's resident-level identity.
 // Each M3G section includes one resident blood-marker primitive, hidden until
 // a hit. The viewer reports resident slots rather than only visible draws.
-const L0S0_PRIMITIVES = 16;
-const L1S0_PRIMITIVES = 28;
+const L0S0_PRIMITIVES = 17;
 
-test("travelling to l1 puts l1s0 on the canvas, not l0s0", async ({
+test("leaving l0s0 reaches l1 without a random encounter", async ({
   page,
   browserErrors: _browserErrors,
 }) => {
@@ -435,9 +394,9 @@ test("travelling to l1 puts l1s0 on the canvas, not l0s0", async ({
     });
   expect(await drawnPrimitives(), "a fresh campaign draws l0s0").toBe(L0S0_PRIMITIVES);
 
-  // The recovered route to another level: the map unlock (item 100), the
-  // right soft key's map arm, LEFT onto the repeatable stalker camp, and
-  // confirm. Then ride the recovered wall-clock journey to arrival.
+  // The route toward another level: the map unlock (item 100), the right soft
+  // key's map arm, LEFT onto the repeatable stalker camp, and confirm. The
+  // opening tutorial route is encounter-free from l0s0 as well as l0s1.
   await page.evaluate(async () => {
     const handle = (window as unknown as Record<string, Game>).__stalkerPlayGame;
     handle.give_item(100);
@@ -451,19 +410,18 @@ test("travelling to l1 puts l1s0 on the canvas, not l0s0", async ({
   await expect
     .poll(
       async () => JSON.parse(await game(page, (handle) => handle.snapshot_json())).level,
-      { timeout: 60_000, message: "the recovered journey should arrive in l1" },
+      { timeout: 60_000, message: "the tutorial journey should arrive directly in l1" },
     )
     .toBe("levels/l1");
 
-  // The claim, stated as what the canvas draws: standing in l1s0 the
-  // section-scoped pass must issue l1s0's draws. Pre-fix it kept issuing
-  // l0s0's while the camera and the enemies were l1's.
+  // The claim, stated as what the canvas draws: no standalone encounter was
+  // inserted, and the resident renderer changed directly from l0 to l1.
   await expect
     .poll(drawnPrimitives, {
       timeout: 20_000,
-      message: `standing in l1s0 the canvas must draw l1s0's ${L1S0_PRIMITIVES} primitives, not l0s0's ${L0S0_PRIMITIVES}`,
+      message: `l1 must replace l0s0's ${L0S0_PRIMITIVES} resident primitives`,
     })
-    .toBe(L1S0_PRIMITIVES);
+    .not.toBe(L0S0_PRIMITIVES);
   await expect(canvas).toHaveAttribute("data-resident-level", "levels/l1");
   expect(
     await page.evaluate(() => document.pointerLockElement?.matches("[data-play-canvas]") ?? false),
@@ -648,9 +606,16 @@ test("mouse buttons and wheel route through the recovered game controls", async 
   await expect
     .poll(() => page.evaluate(() => document.pointerLockElement?.tagName ?? null))
     .toBe("CANVAS");
-  await canvas.dispatchEvent("pointermove", { movementX: -500, movementY: 0 });
+  // Turn away from every door and speaker so the shot below is a shot rather
+  // than a use. The turn is re-sent each poll on purpose: the page drops the
+  // first report under a fresh lock — the jump from the real cursor to the
+  // locked origin, an arbitrarily large delta the player never made — so a
+  // single synthetic report can be the one eaten. A real mouse streams
+  // reports and never notices. The 500 px turn is deliberately inside the
+  // page's 600 px outlier gate.
   await expect
     .poll(async () => {
+      await canvas.dispatchEvent("pointermove", { movementX: -500, movementY: 0 });
       const gameplay = JSON.parse(
         await game(page, (handle) => handle.snapshot_json()),
       ).gameplay;

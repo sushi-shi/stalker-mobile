@@ -380,7 +380,7 @@ impl CandidateRun {
     /// with the recovered sound and vibration settings both enabled.
     pub fn open(continuous_menu_music: bool) -> Self {
         let mut chrome = PlayChrome::new();
-        chrome.set_settings(true, true, true);
+        chrome.set_settings(true, true, true, false, true, false);
         let mut director = AudioDirector::default();
         director.continuous_menu_music = continuous_menu_music;
         // `PlayApp::set_settings`: the host seeds the director's gates from
@@ -437,6 +437,14 @@ impl CandidateRun {
                 }
                 SinkOp::StartDeathMusic { .. } | SinkOp::StopDeathMusic => {
                     panic!("the recovered menu route changed the modern first-camp track")
+                }
+                SinkOp::StartZoneBuzz { .. }
+                | SinkOp::StopHazardAudio
+                | SinkOp::StartGeigerClick { .. } => {
+                    panic!("the recovered menu route changed the modern hazard layer")
+                }
+                SinkOp::StartEffect { .. } => {
+                    panic!("the recovered menu route emitted a gameplay effect overlay")
                 }
                 SinkOp::Vibrate { millis } => {
                     panic!("the menu route asked for a {millis} ms vibration")

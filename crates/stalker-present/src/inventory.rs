@@ -60,7 +60,10 @@
 //!   tokens use the highlight face; atlas-cell numbers never stand in for
 //!   that classification because some Cyrillic letters share digit cells.
 
-use stalker_engine::items::{item_class, item_weight_tenths, InventorySlotAction, ItemClass};
+use stalker_engine::items::{
+    item_class, item_weight_tenths, rebalanced_weapon_accuracy, weapon_damage, weapon_slot,
+    InventorySlotAction, ItemClass, ItemId,
+};
 use stalker_engine::{items::InventoryItem, GameSnapshot, GameplayState, ShopScreen, ShopState};
 use stalker_formats::text::CodePage;
 
@@ -96,7 +99,7 @@ fn inventory_label_glyphs(pack: &ChromePack, label: InventoryLabel) -> Option<Ve
 fn draw_inventory_caption(
     surface: &mut Surface,
     pack: &ChromePack,
-    recovered_composite: i32,
+    recovered_composite: crate::sprites::CompositeId,
     label: InventoryLabel,
     x: i32,
     y: i32,
@@ -130,8 +133,9 @@ const INVENTORY_GRID_CELL_WIDTH: i32 = 8;
 /// `itemSpriteId(ItemType)`: item raw id -> composite sprite id. An item
 /// with no match (and `UNRESOLVED_105` explicitly) maps to `SpriteId.MISSING`
 /// (-2).
-pub fn item_sprite_id(raw_item_id: i16) -> i32 {
-    match raw_item_id {
+pub fn item_sprite_id(raw_item_id: ItemId) -> crate::sprites::CompositeId {
+    let ItemId(raw_item_id) = raw_item_id;
+    crate::sprites::CompositeId(match raw_item_id {
         101 => 73, // FIELD_FIRST_AID_KIT
         102 => 74, // MILITARY_FIRST_AID_KIT
         103 => 65, // ANTI_RADIATION_COMPLEX
@@ -159,21 +163,21 @@ pub fn item_sprite_id(raw_item_id: i16) -> i32 {
         125 => 66, // BATTERY
         126 => 72, // HOLLOW
         _ => -2,
-    }
+    })
 }
 
 /// `EquipmentScreen.itemDescriptionTextId(short)`: a bare offset from the
 /// first item record (`FIELD_FIRST_AID_SET_311`) with no range check.
-pub fn item_description_text_id(raw_item_id: i16) -> i32 {
-    311 + (i32::from(raw_item_id) - 101)
+pub fn item_description_text_id(raw_item_id: ItemId) -> i32 {
+    311 + (i32::from(raw_item_id.0) - 101)
 }
 
 /// `ResourceManager.compositeWidth(itemSpriteId(short))` — the width lookup
 /// every carousel movement performs, including the recovered 35-pixel
 /// fallback for the MISSING sentinel.
-fn item_width(pack: &ChromePack, raw_item_id: i16) -> i32 {
+pub(crate) fn item_width(pack: &ChromePack, raw_item_id: ItemId) -> i32 {
     let sprite = item_sprite_id(raw_item_id);
-    if sprite < 0 {
+    if sprite.0 < 0 {
         return 35;
     }
     composite_width(pack, sprite)
@@ -182,7 +186,7 @@ fn item_width(pack: &ChromePack, raw_item_id: i16) -> i32 {
 /// Width reserved by an item in the panel grid. Wide weapons span several
 /// cells; smaller supplies still receive enough complete cells to contain
 /// their sprite without shifting every item that follows off-grid.
-fn item_span_width(pack: &ChromePack, raw_item_id: i16) -> i32 {
+fn item_span_width(pack: &ChromePack, raw_item_id: ItemId) -> i32 {
     if item_class(raw_item_id) == ItemClass::Armor {
         INVENTORY_GRID_CELL_WIDTH * 3
     } else {
@@ -214,9 +218,9 @@ fn centered_item_vertical_offset(container_extent: i32, item_extent: i32) -> i32
     (container_extent - item_extent).div_euclid(2)
 }
 
-fn item_height(pack: &ChromePack, raw_item_id: i16) -> i32 {
+fn item_height(pack: &ChromePack, raw_item_id: ItemId) -> i32 {
     let sprite = item_sprite_id(raw_item_id);
-    if sprite < 0 {
+    if sprite.0 < 0 {
         // The original's compositeHeight(-2) throws; unreachable with
         // recovered content, measured as zero here.
         return 0;
@@ -229,7 +233,7 @@ fn item_height(pack: &ChromePack, raw_item_id: i16) -> i32 {
 /// create a second top-left placement path.
 fn item_origin_in_bounds(
     pack: &ChromePack,
-    raw_item_id: i16,
+    raw_item_id: ItemId,
     bounds_x: i32,
     bounds_y: i32,
     bounds_width: i32,
@@ -244,14 +248,14 @@ fn item_origin_in_bounds(
 fn draw_item_in_bounds(
     surface: &mut Surface,
     pack: &ChromePack,
-    raw_item_id: i16,
+    raw_item_id: ItemId,
     bounds_x: i32,
     bounds_y: i32,
     bounds_width: i32,
     bounds_height: i32,
 ) {
     let sprite = item_sprite_id(raw_item_id);
-    if sprite < 0 {
+    if sprite.0 < 0 {
         // The original's drawCompositeSprite(-2) throws mid-paint;
         // unreachable with recovered content, skipped here.
         return;
@@ -289,13 +293,13 @@ fn carousel_item_origin(
 fn draw_carousel_item_in_bounds(
     surface: &mut Surface,
     pack: &ChromePack,
-    raw_item_id: i16,
+    raw_item_id: ItemId,
     bounds_x: i32,
     bounds_y: i32,
     bounds_width: i32,
 ) {
     let sprite = item_sprite_id(raw_item_id);
-    if sprite < 0 {
+    if sprite.0 < 0 {
         return;
     }
     if item_class(raw_item_id) == ItemClass::Armor {
@@ -559,12 +563,21 @@ fn item_paragraph_has_numbers(text_id: usize, paragraph: usize) -> bool {
     match text_id {
         311 | 312 => matches!(paragraph, 2..=4),
         313 => matches!(paragraph, 2..=3),
+        // The PDA's authored description: prose, then its price and weight
+        // rows, written into slot 316 the way every recovered one is.
+        316 => matches!(paragraph, 1..=2),
         317..=319 => matches!(paragraph, 1..=2),
         320..=324 => matches!(paragraph, 2..=6),
-        325 => matches!(paragraph, 1..=6),
+        // SSP-99 paragraph 1 says its poor bullet protection is compensated
+        // by "almost 100%" anomaly/radiation protection. That number is prose,
+        // not one of the following authored stat rows.
+        325 => matches!(paragraph, 2..=6),
         326 => matches!(paragraph, 1..=5),
         327 => matches!(paragraph, 1..=6),
-        328 => matches!(paragraph, 1..=7),
+        // Groza paragraph 1 says the rifle is 70 percent unified with the
+        // AKM. Like the SSP-99 comparison above, that is descriptive prose;
+        // its authored specification rows begin with paragraph 2.
+        328 => matches!(paragraph, 2..=7),
         329 => matches!(paragraph, 2..=7),
         330..=333 => matches!(paragraph, 2..=5),
         334 => matches!(paragraph, 2..=6),
@@ -574,12 +587,67 @@ fn item_paragraph_has_numbers(text_id: usize, paragraph: usize) -> bool {
     }
 }
 
+/// The recovered descriptions carry obsolete balance numbers. Keep every
+/// locale's prose and labels, but obtain these two live specification values
+/// from the same table combat uses. Paragraph positions are stable records in
+/// all recovered and translated packs.
+fn weapon_description_stat(text_id: usize, paragraph: usize) -> Option<i32> {
+    let (slot, accuracy_paragraph, damage_paragraph) = match text_id {
+        326 => (weapon_slot::PISTOL, 2, 3),
+        327 => (weapon_slot::AK_47, 3, 4),
+        328 => (weapon_slot::GROZA_OC_14, 4, 5),
+        329 => (weapon_slot::ENFIELD_L85S, 4, 5),
+        _ => return None,
+    };
+    if paragraph == accuracy_paragraph {
+        Some(rebalanced_weapon_accuracy(slot))
+    } else if paragraph == damage_paragraph {
+        Some(weapon_damage(slot))
+    } else {
+        None
+    }
+}
+
+fn style_weapon_stat_paragraph(
+    page: Option<&CodePage>,
+    text_id: usize,
+    paragraph: usize,
+    glyphs: &[i8],
+) -> Option<Vec<StyledGlyph>> {
+    let value = weapon_description_stat(text_id, paragraph)?;
+    let page = page?;
+    let colon = page.glyph(':')? as i8;
+    let period = page.glyph('.')? as i8;
+    let delimiter = glyphs.iter().rposition(|&glyph| glyph == colon)?;
+    let mut value_start = delimiter + 1;
+    while glyphs.get(value_start).copied() == Some(SPACE_GLYPH as i8) {
+        value_start += 1;
+    }
+    let suffix_start = glyphs[value_start..]
+        .iter()
+        .rposition(|&glyph| glyph == period)
+        .map_or(glyphs.len(), |index| value_start + index);
+
+    let mut styled = regular_text(&glyphs[..value_start]);
+    styled.extend(generated_value(&unsigned_decimal_glyphs(value)));
+    styled.extend(regular_text(&glyphs[suffix_start..]));
+    Some(styled)
+}
+
 fn style_item_paragraph(
     pack: &ChromePack,
     text_id: usize,
     paragraph: usize,
     glyphs: &[i8],
 ) -> Vec<StyledGlyph> {
+    if let Some(styled) = style_weapon_stat_paragraph(
+        pack.language().map(|language| &language.font.page),
+        text_id,
+        paragraph,
+        glyphs,
+    ) {
+        return styled;
+    }
     let highlighted = if item_paragraph_has_numbers(text_id, paragraph) {
         numeric_token_mask(pack.language().map(|language| &language.font.page), glyphs)
     } else {
@@ -792,8 +860,57 @@ impl DescriptionPanel {
 // `ItemCarousel` — the equipment strip.
 // ---------------------------------------------------------------------------
 
+/// One authored strip grid: where the artwork a carousel paints over
+/// actually draws its eight-pixel cells.
+///
+/// The recovered `initializeSharedWidgets` measures every strip from the
+/// shared `INVENTORY_PANEL` part anchors, but each screen composites its own
+/// panel art, and the art decides where the grid really is. The equipment
+/// background paints its strip two pixels below the shared anchors — the
+/// recovered constructor's `+2`, which belongs to that art alone. Both
+/// exchange panels paint theirs exactly on the anchors; the recovered code
+/// shifted those too, which left every player-strip icon two pixels below
+/// the trade grid and spilling over its bottom line. Each screen states its
+/// art displacement here, once, and the strip-alignment gate measures the
+/// shipped panels to keep these numbers honest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StripGrid {
+    /// `INVENTORY_PANEL` part index of the strip's top-left anchor.
+    top_part: i32,
+    /// Part index of the opposite anchor the extents measure to.
+    bottom_part: i32,
+    /// Vertical displacement of the painted grid from the anchors in the
+    /// artwork this strip draws over.
+    art_offset_y: i32,
+}
+
+/// The equipment background's strip, authored two pixels below the anchors.
+pub(crate) const EQUIPMENT_STRIP: StripGrid = StripGrid {
+    top_part: 14,
+    bottom_part: 15,
+    art_offset_y: 2,
+};
+
+/// The trade/transfer panels' player strip, authored exactly on the anchors.
+pub(crate) const EXCHANGE_PLAYER_STRIP: StripGrid = StripGrid {
+    top_part: 14,
+    bottom_part: 15,
+    art_offset_y: 0,
+};
+
+/// The trade/transfer panels' counterparty strip.
+pub(crate) const EXCHANGE_COUNTERPARTY_STRIP: StripGrid = StripGrid {
+    top_part: 0,
+    bottom_part: 1,
+    art_offset_y: 0,
+};
+
 /// The strip's presentation-only geometry and viewport state. It deliberately
 /// has no cursor or count: its owning screen supplies those logical values.
+///
+/// This is the one geometry owner for everything on the strip: the item run,
+/// the selection outline, and the viewport clip all derive from the same
+/// [`StripGrid`]-built bounds, so they cannot sit on different grids.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ItemCarouselChrome {
     bounds_x: i32,
@@ -851,25 +968,23 @@ impl ItemCarouselChrome {
         selected.clamp(0, count.saturating_sub(1).max(0))
     }
 
-    /// The strip `initializeSharedWidgets` builds from `INVENTORY_PANEL`:
-    /// parts 14/15 for the player's strip, with **two pixels** added to its
-    /// top, and parts 0/1 for the counterparty's.
-    fn from_panel_parts(pack: &ChromePack, top_part: i32, bottom_part: i32, top_pad: i32) -> Self {
-        let x = composite_part_x(pack, composite_id::INVENTORY_PANEL, top_part);
-        let y = composite_part_y(pack, composite_id::INVENTORY_PANEL, top_part);
+    /// The strip `initializeSharedWidgets` measures from `INVENTORY_PANEL`,
+    /// placed on the authored grid of the screen's own panel art. The whole
+    /// rectangle shifts with the art; its extents remain the anchor
+    /// distances, so every strip keeps the same two-row cell height.
+    fn on_grid(pack: &ChromePack, grid: StripGrid) -> Self {
+        let x = composite_part_x(pack, composite_id::INVENTORY_PANEL, grid.top_part);
+        let y = composite_part_y(pack, composite_id::INVENTORY_PANEL, grid.top_part);
         Self {
             bounds_x: x,
-            // The recovered constructor shifts the player's complete
-            // rectangle, not only its sprites. Its height remains measured
-            // from the unshifted anchor.
-            bounds_y: y + top_pad,
+            bounds_y: y + grid.art_offset_y,
             visible_width: grid_viewport_width(
                 x,
-                composite_part_x(pack, composite_id::INVENTORY_PANEL, bottom_part),
+                composite_part_x(pack, composite_id::INVENTORY_PANEL, grid.bottom_part),
             ),
             visible_height: viewport_extent(
                 y,
-                composite_part_y(pack, composite_id::INVENTORY_PANEL, bottom_part),
+                composite_part_y(pack, composite_id::INVENTORY_PANEL, grid.bottom_part),
             ),
             ..Self::default()
         }
@@ -879,7 +994,7 @@ impl ItemCarouselChrome {
     /// `contentWidth` is re-accumulated over the whole list. Selection is not
     /// stored here: exchange selection belongs to the engine's `ShopState`,
     /// and equipment selection belongs directly to [`EquipmentChrome`].
-    fn activate_offsets(&mut self, pack: &ChromePack, items: &[i16]) {
+    fn activate_offsets(&mut self, pack: &ChromePack, items: &[ItemId]) {
         self.scroll_offset_x = 0;
         self.content_width = items.iter().map(|&raw| item_span_width(pack, raw)).sum();
     }
@@ -888,7 +1003,7 @@ impl ItemCarouselChrome {
     /// This used to be mutable state alongside the logical cursor, which let
     /// a relatch reset the pixels without resetting the engine selection.
     /// It is purely derived from the one cursor now.
-    fn item_offset(pack: &ChromePack, items: &[i16], selected: i32) -> i32 {
+    fn item_offset(pack: &ChromePack, items: &[ItemId], selected: i32) -> i32 {
         items
             .iter()
             .take(selected.max(0) as usize)
@@ -900,7 +1015,7 @@ impl ItemCarouselChrome {
     /// same span used to place and advance the item, so both geometry owners
     /// agree whether this is a two-cell jacket or a three-cell weapon. It is
     /// never vertically inset with the player's sprite art.
-    fn selection_bounds(&self, pack: &ChromePack, items: &[i16], selected: i32) -> [i32; 4] {
+    fn selection_bounds(&self, pack: &ChromePack, items: &[ItemId], selected: i32) -> [i32; 4] {
         let selection_width = usize::try_from(selected)
             .ok()
             .and_then(|slot| items.get(slot))
@@ -917,7 +1032,7 @@ impl ItemCarouselChrome {
     /// Rebuilds a newly activated viewport around its owning logical cursor.
     /// No cursor is copied into chrome state: replaying the recovered RIGHT
     /// scroll arithmetic derives only the viewport offset.
-    fn activate_offsets_at(&mut self, pack: &ChromePack, items: &[i16], selected: i32) {
+    fn activate_offsets_at(&mut self, pack: &ChromePack, items: &[ItemId], selected: i32) {
         self.activate_offsets(pack, items);
         let count = items.len() as i32;
         let selected = Self::clamp_selection(selected, count);
@@ -931,7 +1046,7 @@ impl ItemCarouselChrome {
     /// run; shrinking content clamps an origin that no longer exists, and a
     /// changed selected slot moves the viewport only when needed to keep the
     /// selection visible.
-    fn relatch_offsets(&mut self, pack: &ChromePack, items: &[i16], selected: i32) {
+    fn relatch_offsets(&mut self, pack: &ChromePack, items: &[ItemId], selected: i32) {
         self.content_width = items.iter().map(|&raw| item_span_width(pack, raw)).sum();
         let selected = Self::clamp_selection(selected, items.len() as i32);
         let selected_offset = Self::item_offset(pack, items, selected);
@@ -964,7 +1079,7 @@ impl ItemCarouselChrome {
         direction: CarouselDirection,
         cursor: i32,
         count: i32,
-        items: &[i16],
+        items: &[ItemId],
         pack: &ChromePack,
     ) -> i32 {
         let width_of = |index: i32| -> i32 {
@@ -1018,7 +1133,7 @@ impl ItemCarouselChrome {
     /// The one item-row renderer used by equipment, pickup, and merchant
     /// carousels. Context changes the source and cursor, never grid geometry
     /// or clipping.
-    fn render_run(&self, surface: &mut Surface, pack: &ChromePack, items: &[i16], count: i32) {
+    fn render_run(&self, surface: &mut Surface, pack: &ChromePack, items: &[ItemId], count: i32) {
         self.set_viewport_clip(surface);
         if items.is_empty() {
             return;
@@ -1053,7 +1168,7 @@ impl ItemCarouselChrome {
         &self,
         surface: &mut Surface,
         pack: &ChromePack,
-        items: &[i16],
+        items: &[ItemId],
         selected: i32,
         color: u32,
     ) {
@@ -1089,6 +1204,11 @@ pub enum EquipmentOutcome {
     DeactivateItem {
         slot: usize,
     },
+    /// **Accepted port addition.** Using the PDA opens its map. The engine
+    /// never hears about it: the map is drawn from the campaign's own visited
+    /// rooms and the exported pictures, so nothing about the world changes by
+    /// reading it.
+    OpenPdaMap,
     /// Modern keyboard convenience: stable-sort the carried owner by the
     /// requested gameplay categories, retaining equipped occurrences first.
     SortItems,
@@ -1112,12 +1232,11 @@ pub struct EquipmentChrome {
 
 impl EquipmentChrome {
     /// `EquipmentScreen.activate(byte)` over `initializeSharedWidgets`'s
-    /// strip bounds (INVENTORY_PANEL parts 14/15, two pixels added to the
-    /// top).
+    /// strip bounds, on the equipment background's own grid.
     pub fn open(pack: &ChromePack, carried: &[InventoryItem], wall_now: i64) -> Self {
         let item_types: Vec<_> = carried.iter().map(|item| item.item_type).collect();
         let mut chrome = Self {
-            carousel: ItemCarouselChrome::from_panel_parts(pack, 14, 15, 2),
+            carousel: ItemCarouselChrome::on_grid(pack, EQUIPMENT_STRIP),
             description: DescriptionPanel::default(),
             selected_index: 0,
             item_count: 0,
@@ -1128,7 +1247,7 @@ impl EquipmentChrome {
     }
 
     /// `EquipmentScreen.activate(byte)` + `ItemCarousel.activate(EQUIPMENT)`.
-    fn activate(&mut self, pack: &ChromePack, carried: &[i16], wall_now: i64) {
+    fn activate(&mut self, pack: &ChromePack, carried: &[ItemId], wall_now: i64) {
         self.description.initialize();
         let panel = composite_id::EQUIPMENT_SLOT_PANEL;
         let header_left = composite_part_x(pack, panel, 15);
@@ -1159,7 +1278,7 @@ impl EquipmentChrome {
     /// Refreshes the shared carousel after its item source changes while
     /// retaining the semantic slot the screen owns. The shared widget derives
     /// the current viewport wherever it is still valid.
-    fn relatch_carousel(&mut self, pack: &ChromePack, carried: &[i16], wall_now: i64) {
+    fn relatch_carousel(&mut self, pack: &ChromePack, carried: &[ItemId], wall_now: i64) {
         self.description.reset_auto_scroll(wall_now);
         self.item_count = carried.len() as i32;
         self.selected_index =
@@ -1192,11 +1311,11 @@ impl EquipmentChrome {
     /// original indexes the fixed 100-slot array unchecked; the engine's
     /// live list is exactly the populated prefix, so an out-of-range read is
     /// unreachable and answers 0 (no item) instead of throwing.
-    pub fn selected_item(&self, carried: &[InventoryItem]) -> i16 {
+    pub fn selected_item(&self, carried: &[InventoryItem]) -> ItemId {
         carried
             .get(self.selected_slot())
             .map(|item| item.item_type)
-            .unwrap_or(0)
+            .unwrap_or(ItemId(0))
     }
 
     /// `ItemCarousel.playerSelectedIndex` as a carried-slot index.
@@ -1251,6 +1370,11 @@ impl EquipmentChrome {
                     }
                     InventorySlotAction::Activate | InventorySlotAction::Use => {
                         self.pending_selected_item = carried.get(slot).map(|item| item.id);
+                        if carried.get(slot).map(|item| item.item_type)
+                            == Some(stalker_engine::items::PDA)
+                        {
+                            return EquipmentOutcome::OpenPdaMap;
+                        }
                         EquipmentOutcome::ActivateItem { slot }
                     }
                     InventorySlotAction::Disabled => EquipmentOutcome::None,
@@ -1271,7 +1395,7 @@ impl EquipmentChrome {
     fn carousel_key(
         &mut self,
         direction: CarouselDirection,
-        carried: &[i16],
+        carried: &[ItemId],
         pack: &ChromePack,
         wall_now: i64,
         carousel_context: i32,
@@ -1316,8 +1440,22 @@ impl EquipmentChrome {
         draw_composite(surface, pack, composite_id::EQUIPMENT_BACKGROUND, 0, 0);
         surface.set_clip(0, 0, WIDTH, HEIGHT);
         hud::draw_soft_keys(surface, pack, gameplay, 0, 1, 6, true);
-        draw_inventory_caption(surface, pack, 77, |labels| &labels.equipment, 17, 3);
-        draw_inventory_caption(surface, pack, 79, |labels| &labels.info, 108, 21);
+        draw_inventory_caption(
+            surface,
+            pack,
+            crate::sprites::CompositeId(77),
+            |labels| &labels.equipment,
+            17,
+            3,
+        );
+        draw_inventory_caption(
+            surface,
+            pack,
+            crate::sprites::CompositeId(79),
+            |labels| &labels.info,
+            108,
+            21,
+        );
 
         let panel = composite_id::EQUIPMENT_SLOT_PANEL;
         let table = &pack.data.text;
@@ -1366,7 +1504,7 @@ impl EquipmentChrome {
         // Money as the amber sprite run, unit glyph in the trailing slot.
         let mut money = number_sprite_ids(snapshot.money, false);
         let last = money.len() - 1;
-        money[last] = sprite_id::MONEY_UNIT_GLYPH as i16;
+        money[last] = sprite_id::MONEY_UNIT_GLYPH.0 as i16;
         draw_sprite_run(
             surface,
             pack,
@@ -1380,7 +1518,7 @@ impl EquipmentChrome {
 
         let action = gameplay.inventory_slot_action(carried, self.selected_slot());
         let (prompt, enabled) = match action {
-            InventorySlotAction::Deactivate if selected != 116 => {
+            InventorySlotAction::Deactivate if selected != ItemId(116) => {
                 (text_glyphs_signed(&pack.data.text, 374), true)
             }
             InventorySlotAction::Use => {
@@ -1546,10 +1684,8 @@ impl ExchangeChrome {
     ) -> Self {
         let mut chrome = Self {
             screen,
-            // `initializeSharedWidgets`: parts 14/15 with two pixels added
-            // to the player strip's top, parts 0/1 for the counterparty's.
-            player: ItemCarouselChrome::from_panel_parts(pack, 14, 15, 2),
-            counterparty: ItemCarouselChrome::from_panel_parts(pack, 0, 1, 0),
+            player: ItemCarouselChrome::on_grid(pack, EXCHANGE_PLAYER_STRIP),
+            counterparty: ItemCarouselChrome::on_grid(pack, EXCHANGE_COUNTERPARTY_STRIP),
             description: DescriptionPanel::default(),
         };
         let player_items = gameplay.shop_player_inventory(screen, carried);
@@ -1560,7 +1696,7 @@ impl ExchangeChrome {
     /// The composite whose parts 2..5 carry the description bounds and whose
     /// 6/7/10..13 carry the readout anchors: the transfer screen reads
     /// `TRANSFER_COUNTERPARTY`, the trade screen `INVENTORY_PANEL`.
-    fn anchor_panel(&self) -> i32 {
+    fn anchor_panel(&self) -> crate::sprites::CompositeId {
         match self.screen {
             ShopScreen::Transfer => composite_id::TRANSFER_COUNTERPARTY,
             ShopScreen::Trade => composite_id::INVENTORY_PANEL,
@@ -1571,7 +1707,7 @@ impl ExchangeChrome {
         &mut self,
         pack: &ChromePack,
         shop: &ShopState,
-        player_items: &[i16],
+        player_items: &[ItemId],
         wall_now: i64,
     ) {
         self.description.initialize();
@@ -1604,7 +1740,7 @@ impl ExchangeChrome {
     /// mirror; the same carousel primitive retains the viewport used by the
     /// equipment screen and moves it only to keep an engine-owned cursor
     /// visible.
-    fn sync(&mut self, pack: &ChromePack, shop: &ShopState, player_items: &[i16]) {
+    fn sync(&mut self, pack: &ChromePack, shop: &ShopState, player_items: &[ItemId]) {
         self.player
             .relatch_offsets(pack, player_items, shop.player_selected);
         self.counterparty.relatch_offsets(
@@ -1615,7 +1751,7 @@ impl ExchangeChrome {
     }
 
     /// The list and cursor the focused panel selects.
-    fn focused<'a>(&self, shop: &'a ShopState, player_items: &'a [i16]) -> (&'a [i16], i32) {
+    fn focused<'a>(&self, shop: &'a ShopState, player_items: &'a [ItemId]) -> (&'a [ItemId], i32) {
         if shop.player_panel_active {
             (player_items, shop.player_selected)
         } else {
@@ -1661,6 +1797,7 @@ impl ExchangeChrome {
             }
             ChromeInput::SoftLeft | ChromeInput::Fire => ExchangeOutcome::Confirm,
             ChromeInput::SoftRight => ExchangeOutcome::Close,
+            ChromeInput::OpenPda => ExchangeOutcome::None,
         }
     }
 
@@ -1690,7 +1827,10 @@ impl ExchangeChrome {
         let (items, index) = self.focused(shop, &player_items);
         // The original indexes unchecked; an exhausted transfer list closes
         // the screen before it can be read, so the fallback is unreachable.
-        let selected = items.get(index.max(0) as usize).copied().unwrap_or(-1);
+        let selected = items
+            .get(index.max(0) as usize)
+            .copied()
+            .unwrap_or(ItemId(-1));
 
         let background = match self.screen {
             ShopScreen::Transfer => composite_id::TRANSFER_PANEL,
@@ -1805,7 +1945,13 @@ impl ExchangeChrome {
 
         if self.screen == ShopScreen::Trade {
             // The sell margin: the player's own strip shows half price.
-            let price = stalker_engine::items::item_price(selected);
+            // One price owner for both the transaction and its readout. The
+            // recovered table remains available under strict policy; shipped
+            // play shows the same AK/PDA overrides it actually debits.
+            let price = stalker_engine::items::balanced_item_price(
+                selected,
+                gameplay.modern_weapon_balance,
+            );
             let shown = if !shop.player_panel_active && shop.counterparty_items_free {
                 0
             } else if shop.player_panel_active {
@@ -1828,7 +1974,7 @@ impl ExchangeChrome {
             );
             let mut money = number_sprite_ids(snapshot.money, false);
             let last = money.len() - 1;
-            money[last] = sprite_id::MONEY_UNIT_GLYPH as i16;
+            money[last] = sprite_id::MONEY_UNIT_GLYPH.0 as i16;
             draw_sprite_run(
                 surface,
                 pack,
@@ -1935,8 +2081,22 @@ impl CharacterChrome {
         let rows = composite_id::CHARACTER_STAT_ROWS;
         draw_composite(surface, pack, composite_id::CHARACTER_PANEL, 0, 0);
         surface.set_clip(0, 0, WIDTH, HEIGHT);
-        draw_inventory_caption(surface, pack, 86, |labels| &labels.character, 18, 3);
-        draw_inventory_caption(surface, pack, 85, |labels| &labels.parameters, 119, 48);
+        draw_inventory_caption(
+            surface,
+            pack,
+            crate::sprites::CompositeId(86),
+            |labels| &labels.character,
+            18,
+            3,
+        );
+        draw_inventory_caption(
+            surface,
+            pack,
+            crate::sprites::CompositeId(85),
+            |labels| &labels.parameters,
+            119,
+            48,
+        );
 
         let level = snapshot
             .attributes
@@ -1960,7 +2120,7 @@ impl CharacterChrome {
         let counts = gameplay.player.attribute_upgrade_counts;
         let spent = counts[0] + counts[1] + counts[2];
         let stats = [
-            gameplay.player.weapon_accuracy_percent,
+            gameplay.displayed_weapon_accuracy(),
             gameplay.player.maximum_health,
             gameplay.player.bullet_defense_percent,
             gameplay.player.radiation_defense_percent,
@@ -2018,9 +2178,9 @@ impl CharacterChrome {
             run[last] = if stat == 1 {
                 -2
             } else if stats[stat] < 0 {
-                sprite_id::STAT_NEGATIVE_GLYPH as i16
+                sprite_id::STAT_NEGATIVE_GLYPH.0 as i16
             } else {
-                sprite_id::STAT_POSITIVE_GLYPH as i16
+                sprite_id::STAT_POSITIVE_GLYPH.0 as i16
             };
             draw_sprite_run(
                 surface,
@@ -2187,10 +2347,18 @@ mod tests {
         }
         assert!(item_paragraph_has_numbers(317, 1));
         assert!(item_paragraph_has_numbers(319, 2));
-        assert!(item_paragraph_has_numbers(325, 1));
+        assert!(
+            !item_paragraph_has_numbers(325, 1),
+            "SSP-99's almost-100% sentence is ordinary description prose"
+        );
+        assert!(item_paragraph_has_numbers(325, 2));
         assert!(item_paragraph_has_numbers(326, 1));
         assert!(item_paragraph_has_numbers(327, 1));
-        assert!(item_paragraph_has_numbers(328, 1));
+        assert!(
+            !item_paragraph_has_numbers(328, 1),
+            "Groza's 70-percent-unified sentence is ordinary description prose"
+        );
+        assert!(item_paragraph_has_numbers(328, 2));
         assert!(item_paragraph_has_numbers(328, 7));
         assert!(item_paragraph_has_numbers(329, 7));
         assert!(!item_paragraph_has_numbers(330, 1));
@@ -2201,6 +2369,64 @@ mod tests {
         assert!(item_paragraph_has_numbers(329, 2));
         assert!(!item_paragraph_has_numbers(329, 1));
         assert!(!item_paragraph_has_numbers(314, 0));
+    }
+
+    #[test]
+    fn weapon_descriptions_take_accuracy_and_damage_from_live_balance() {
+        for (text_id, accuracy_paragraph, damage_paragraph, accuracy, damage) in [
+            (326, 2, 3, 45, 1),
+            (327, 3, 4, 35, 3),
+            (328, 4, 5, 60, 2),
+            (329, 4, 5, 85, 2),
+        ] {
+            assert_eq!(
+                weapon_description_stat(text_id, accuracy_paragraph),
+                Some(accuracy)
+            );
+            assert_eq!(
+                weapon_description_stat(text_id, damage_paragraph),
+                Some(damage)
+            );
+            assert_eq!(weapon_description_stat(text_id, 0), None);
+        }
+
+        let page = shared_digit_page();
+        let styled = style_weapon_stat_paragraph(
+            Some(&page),
+            326,
+            2,
+            &[14, 10, SPACE_GLYPH as i8, 7, 5, 11],
+        )
+        .expect("Fort accuracy is a live stat row");
+        assert_eq!(
+            styled,
+            vec![
+                StyledGlyph {
+                    glyph: 14,
+                    highlighted: false,
+                },
+                StyledGlyph {
+                    glyph: 10,
+                    highlighted: false,
+                },
+                StyledGlyph {
+                    glyph: SPACE_GLYPH as i8,
+                    highlighted: false,
+                },
+                StyledGlyph {
+                    glyph: 4,
+                    highlighted: true,
+                },
+                StyledGlyph {
+                    glyph: 5,
+                    highlighted: true,
+                },
+                StyledGlyph {
+                    glyph: 11,
+                    highlighted: false,
+                },
+            ]
+        );
     }
 
     #[test]
@@ -2241,25 +2467,25 @@ mod tests {
         let reordered = [
             InventoryItem {
                 id: stalker_engine::items::InventoryItemId(1),
-                item_type: 116,
+                item_type: ItemId(116),
             },
             InventoryItem {
                 id: stalker_engine::items::InventoryItemId(4),
-                item_type: 125,
+                item_type: ItemId(125),
             },
             InventoryItem {
                 id: stalker_engine::items::InventoryItemId(2),
-                item_type: 101,
+                item_type: ItemId(101),
             },
             InventoryItem {
                 id: stalker_engine::items::InventoryItemId(3),
-                item_type: 103,
+                item_type: ItemId(103),
             },
         ];
 
         assert!(chrome.resolve_pending_selection(&reordered));
         assert_eq!(chrome.selected_slot(), 1);
-        assert_eq!(chrome.selected_item(&reordered), 125);
+        assert_eq!(chrome.selected_item(&reordered), ItemId(125));
         assert!(!chrome.resolve_pending_selection(&reordered));
     }
 
@@ -2349,20 +2575,24 @@ mod tests {
 
     #[test]
     fn item_sprites_map_the_recovered_table() {
-        assert_eq!(item_sprite_id(116), 53, "the Fort-12 pistol");
-        assert_eq!(item_sprite_id(110), 61, "the leather jacket");
-        assert_eq!(item_sprite_id(105), -2, "UNRESOLVED_105 is MISSING");
-        assert_eq!(item_sprite_id(0), -2);
-        assert_eq!(item_sprite_id(-1), -2);
+        assert_eq!(item_sprite_id(ItemId(116)).0, 53, "the Fort-12 pistol");
+        assert_eq!(item_sprite_id(ItemId(110)).0, 61, "the leather jacket");
+        assert_eq!(
+            item_sprite_id(ItemId(105)).0,
+            -2,
+            "UNRESOLVED_105 is MISSING"
+        );
+        assert_eq!(item_sprite_id(ItemId(0)).0, -2);
+        assert_eq!(item_sprite_id(ItemId(-1)).0, -2);
     }
 
     #[test]
     fn the_description_text_is_an_offset_from_the_first_item() {
-        assert_eq!(item_description_text_id(101), 311);
-        assert_eq!(item_description_text_id(126), 336);
+        assert_eq!(item_description_text_id(ItemId(101)), 311);
+        assert_eq!(item_description_text_id(ItemId(126)), 336);
         // No range check: an ID below the first item addresses an earlier
         // record rather than falling back.
-        assert_eq!(item_description_text_id(100), 310);
+        assert_eq!(item_description_text_id(ItemId(100)), 310);
     }
 
     #[test]

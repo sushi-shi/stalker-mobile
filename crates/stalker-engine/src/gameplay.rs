@@ -26,7 +26,7 @@ use crate::enemy_pose::{ENEMY_CORPSE_POSE_MS, ENEMY_DEATH_FALL_MILLIS};
 use crate::items::{
     enemy_attack, enemy_weapon_type, first_aid_heal, item_id, item_weight_tenths, kill_experience,
     magazine_rule, money_pickup_value, rifle_magazine, trigger_code, weapon_fire_accuracy,
-    weapon_slot, InventoryItem, InventoryItemId, MerchantTier,
+    weapon_slot, InventoryItem, InventoryItemId, ItemId, MerchantTier, TriggerCode, WeaponSlot,
 };
 use crate::random::JavaRandom;
 use crate::{DialogueContext, GameEvent, HostCommand};
@@ -35,6 +35,12 @@ use stalker_scene::{Bounds, LevelMap, LevelMapSection};
 
 const SECRET_TRADER_LOCATION: i32 = 1;
 const SECRET_TRADER_SECTION: usize = 0;
+/// Shipped opening tutorial: the body hidden in l0s0 is a reward for clearing
+/// the two bandits in l0s1, not a pickup the player can take by turning around
+/// before the fight.
+const TURNING_TUTORIAL_LOCATION: i32 = 0;
+const TURNING_TUTORIAL_BODY_SECTION: usize = 0;
+const TURNING_TUTORIAL_BANDIT_SECTION: usize = 1;
 /// Accepted gameplay repair: helping Whistler is saved, while the temporary
 /// quest keys are intentionally cleared on every location load. The shipped
 /// l9 graph nevertheless gates its only route to the Hollow/Flash stash on a
@@ -81,6 +87,19 @@ pub const ENEMY_SPAWN_STANCE: i8 = 2;
 /// stance is active. It is not a sixth animation window -- the original stops
 /// animating rather than posing anything for it.
 pub const ENEMY_STANCE_NONE: i8 = -1;
+/// Half the width of the aimed-shot window once recoil is on, in degrees.
+///
+/// The recovered canvas is 176 pixels across a ~43-degree horizontal field,
+/// so a degree is about four pixels and two degrees either side is roughly
+/// the reticle sprite itself: what the player sees under the crosshair is
+/// what they hit.
+const CROSSHAIR_AIM_HALF_WIDTH_DEGREES: f32 = 2.0;
+
+/// How long the recoil takes to reach the top of its ramp. The recovered
+/// window is twice this: it spent the second half returning to the aim,
+/// which this port replaces with a settle into the aim itself.
+const WEAPON_RECOIL_RISE_MILLIS: i32 = 100;
+
 /// `GameState.weaponSwitchDurationMillis` / `weaponReloadDurationMillis`.
 pub const WEAPON_TRANSITION_DURATION_MILLIS: i32 = 1000;
 /// `setTimedWorldMode(DEATH, 3000)`.
@@ -148,14 +167,20 @@ pub struct PlayerCombat {
     pub current_health: i32,
     pub maximum_health: i32,
     pub weapon_ammo_by_slot: [i32; weapon_slot::COUNT],
-    pub current_weapon_slot: i8,
-    pub previous_weapon_slot: i8,
+    pub current_weapon_slot: WeaponSlot,
+    pub previous_weapon_slot: WeaponSlot,
     pub weapon_accuracy_percent: i32,
     pub bullet_defense_percent: i32,
     pub anomaly_defense_percent: i32,
     pub radiation_defense_percent: i32,
     pub maximum_carry_weight_tenths: i32,
     pub attribute_upgrade_counts: [i32; 3],
+    /// The equipped artifacts' flat accuracy adjustment (Flash −10,
+    /// Moonlight +6), tracked apart from the displayed stat so the shipped
+    /// balance can re-derive the equipped weapon's effective accuracy. The
+    /// recovered path never writes it.
+    #[serde(default)]
+    pub artifact_accuracy_delta: i32,
     #[serde(
         default = "empty_equipment_instance_slots",
         alias = "equipped_item_ids_by_slot",
@@ -224,14 +249,15 @@ impl PlayerCombat {
             current_health: 100,
             maximum_health: 100,
             weapon_ammo_by_slot: [12, 0, 0, 0],
-            current_weapon_slot: 0,
-            previous_weapon_slot: 0,
+            current_weapon_slot: weapon_slot::PISTOL,
+            previous_weapon_slot: weapon_slot::PISTOL,
             weapon_accuracy_percent: 50,
             bullet_defense_percent: 0,
             anomaly_defense_percent: 0,
             radiation_defense_percent: 0,
             maximum_carry_weight_tenths: 350,
             attribute_upgrade_counts: [0; 3],
+            artifact_accuracy_delta: 0,
             equipped_item_instance_ids_by_slot: [None; 7],
             anti_radiation_active: false,
             anti_radiation_remaining_millis: 20_000,
@@ -298,6 +324,12 @@ pub struct EncounterState {
     pub movement_cycle_millis: i32,
     pub weapon_types: Vec<i8>,
     pub variants: Vec<i8>,
+    /// Damage each enemy has taken this section, against
+    /// [`crate::items::enemy_hit_points`]. The recovered game had no such
+    /// state — one successful roll killed anything — so this is part of the
+    /// accepted weapon balance and resets with the section.
+    #[serde(default)]
+    pub damage_taken: Vec<i32>,
     /// Whether the recovered runtime *draws* each enemy's character group.
     ///
     /// This is not [`Self::visible`]. That field is
@@ -395,6 +427,7 @@ impl EncounterState {
         let slots = self.direction.len();
         self.rendering_enabled.resize(slots, false);
         self.pose_time_ms.resize(slots, 0);
+        self.damage_taken.resize(slots, 0);
         while self.node_translations.len() < slots {
             let index = self.node_translations.len();
             let fallback = self
@@ -430,6 +463,7 @@ impl EncounterState {
             movement_cycle_millis: ENEMY_MOVEMENT_CYCLE_MILLIS,
             weapon_types: Vec::new(),
             variants: Vec::new(),
+            damage_taken: Vec::new(),
             rendering_enabled: Vec::new(),
             pose_time_ms: Vec::new(),
             node_translations: Vec::new(),
@@ -501,6 +535,15 @@ pub struct TransitionState {
     /// The X/Z of the walk-target viewpoint the second leg lands on.
     #[serde(default)]
     pub walk_target: [f32; 2],
+    /// The footstep pulse already sounded, as (second leg, `legMillis / 800`).
+    ///
+    /// The recovered `legMillis % 800 < 100` window re-fired on every paint
+    /// frame it contained — exactly one at the device's ~10 fps cadence. A
+    /// modern frame rate puts several frames inside each window, so the
+    /// pulse is edge-latched here: one footstep per window, whatever the
+    /// frame rate.
+    #[serde(default)]
+    pub last_footstep_pulse: Option<(bool, i32)>,
 }
 
 impl Default for TransitionState {
@@ -518,6 +561,7 @@ impl Default for TransitionState {
             end_yaw_degrees: 0.0,
             saved_camera_position: [0.0; 3],
             walk_target: [0.0; 2],
+            last_footstep_pulse: None,
         }
     }
 }
@@ -570,9 +614,27 @@ pub struct TravelState {
     pub active: bool,
     pub started_at_millis: i64,
     pub start_location: i8,
+    /// A route interrupted by an encounter resumes from a point between two
+    /// recovered location markers rather than snapping back to the origin.
+    #[serde(default)]
+    pub start_position: Option<[i32; 2]>,
+    /// Planned interruption point in thousandths of this journey.
+    #[serde(default)]
+    pub encounter_fraction_per_mille: Option<u16>,
     /// `Hud.mapTravelCompletePending`: the marker reached the destination on
     /// the previous paint; the next `GameState.update` saves and loads.
     pub complete_pending: bool,
+}
+
+/// A map confirmation which has just begun moving. The session owns encounter
+/// selection because it also owns level loading; this is the exact departure
+/// fact it needs to make the roll once, before any travel frame advances.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TravelDeparture {
+    pub origin_location: i32,
+    pub origin_section: usize,
+    pub destination_location: i32,
+    pub start_position: Option<[i32; 2]>,
 }
 
 /// The ending-cutscene clock state (`World.endingCutscene*`). The camera and
@@ -624,13 +686,32 @@ pub struct GameplayState {
     pub transition: TransitionState,
     /// Mutable dialogue-trigger codes per section; consumed codes become 0,
     /// exactly as `setDialogueTriggerCode` writes into the level table.
-    pub interactive_trigger_codes: Vec<Vec<i16>>,
+    pub interactive_trigger_codes: Vec<Vec<TriggerCode>>,
     /// Section-clear reward items per section; awarded rewards become 0.
-    pub clear_reward_items: Vec<Vec<i16>>,
+    pub clear_reward_items: Vec<Vec<ItemId>>,
     /// `World.sublevelClearedByLocation[17][15]`: cleared flags persist per
     /// location across travel even though `enemyDefeatedBySublevel` resets
     /// on every location load — the preserved respawn quirk.
     pub cleared_by_location: Vec<Vec<bool>>,
+    /// **Accepted port addition.** Rooms the player has seen a door to, per
+    /// location, in the same fixed shape as the cleared table.
+    ///
+    /// Standing in a room sees every door it has, so the rooms those doors
+    /// lead to are *sensed*: the PDA map draws them as a glow with no detail,
+    /// which is what the player knows — something is through there, but not
+    /// what. A room can be both sensed and visited; the map prefers visited.
+    #[serde(default)]
+    pub sensed_by_location: Vec<Vec<bool>>,
+    /// **Accepted port addition.** Which rooms the player has actually stood
+    /// in, per location, in the same fixed shape as the cleared table.
+    ///
+    /// The recovered game records nothing of the kind: it never had a map of
+    /// a location, so it never needed to know where you had been. The PDA map
+    /// draws only these rooms, which is the whole point of carrying it.
+    /// Cleared is not a substitute — a room can be walked through without a
+    /// fight, and one can be cleared from its doorway.
+    #[serde(default)]
+    pub visited_by_location: Vec<Vec<bool>>,
     pub defeated: Vec<Vec<bool>>,
     pub last_radiation_tick_millis: i32,
     pub radiation_damage_active: bool,
@@ -644,6 +725,24 @@ pub struct GameplayState {
     pub map_return_mode: PlayMode,
     /// `World.mapTravelOriginSublevelId`.
     pub map_travel_origin_section: i8,
+    /// Accepted encounter addition: while standing between locations, this
+    /// is the exact recovered-map pixel where the ambush interrupted travel.
+    #[serde(default)]
+    pub map_position_override: Option<[i32; 2]>,
+    /// The destination selected before the interruption. Opening the map
+    /// after combat points back to it, but still waits for player confirmation.
+    #[serde(default)]
+    pub map_continuation_destination: Option<i32>,
+    /// The resident level is a standalone random-encounter room. Its enemies
+    /// must not write campaign-room clear flags belonging to the route origin.
+    #[serde(default)]
+    pub random_encounter_active: bool,
+    /// Per-section enemy slot whose rendered corpse opens that section's
+    /// still-unclaimed [`Self::clear_reward_items`] entries. The table stays
+    /// the one owner of unclaimed loot; this only remembers which body the
+    /// player must search to reach it.
+    #[serde(default)]
+    pub loot_body_by_section: Vec<Option<usize>>,
     pub travel: TravelState,
     pub ending: EndingState,
     /// The interactive index that opened the live conversation
@@ -697,6 +796,97 @@ pub struct GameplayState {
     /// top-to-bottom order. The strict oracle restores player-first focus.
     #[serde(skip, default = "counterparty_first_shop_default")]
     pub counterparty_first_shop: bool,
+    /// **Deliberate divergence, on by default.** A corpse or stash remains a
+    /// real container: a pickup refused by the carry-weight gate stays in its
+    /// loot list, and an item given from the player panel moves into that
+    /// list instead of being destroyed.
+    ///
+    /// The recovered transfer screen removes either side's selected entry
+    /// unconditionally. Clear this for the retail behavior; the gameplay
+    /// oracle does so explicitly.
+    #[serde(skip, default = "safe_transfer_pickups_default")]
+    pub safe_transfer_pickups: bool,
+    /// **Deliberate divergence, on by default.** Winning a room grants
+    /// nothing by itself: the section's clear rewards stay in their table and
+    /// the enemy killed last becomes the searchable body that opens them,
+    /// exactly as an ambush corpse does — whatever the player's carry weight.
+    /// Clear this to restore the recovered `awardLevelCompletionItems`
+    /// automatic grant; the gameplay oracle drives it cleared. A standalone
+    /// ambush stages its spoils on the corpse in either case, because the
+    /// encounter is itself an addition with no recovered award to return to.
+    ///
+    /// Policy, not campaign state: [`crate::GameConfig`] installs it on every
+    /// construction and restore, so no save can carry a rule.
+    #[serde(skip, default = "corpse_clear_rewards_default")]
+    pub corpse_clear_rewards: bool,
+    /// **Deliberate divergence, on by default.** An emptied pistol clip must
+    /// be reloaded before the pistol fires again.
+    ///
+    /// The recovered `fireWeapon` refilled the pistol to twelve in the same
+    /// frame it reached zero, so the pistol never reloaded and its recovered
+    /// reload animation was unreachable. Pistol ammunition remains infinite,
+    /// so that reload needs no magazine item and always succeeds. Clear it to
+    /// restore the recovered same-frame refill; the gameplay oracle drives it
+    /// cleared.
+    /// `weaponRecoilActive` / `weaponRecoilStartedAtMillis`: the window
+    /// `fireWeapon` arms and the recoil settles.
+    pub weapon_recoil_active: bool,
+    pub weapon_recoil_started_at_millis: i32,
+    /// Which step of the weapon's recoil pattern this shot is: the burst
+    /// index, reset once the trigger has been off long enough
+    /// (`RECOIL_PATTERN_RESET_MILLIS`) that the next shot starts a new burst.
+    #[serde(default)]
+    pub weapon_recoil_shot: u32,
+    #[serde(skip, default = "modern_reload_flow_default")]
+    pub modern_reload_flow: bool,
+    /// **User setting, off by default.** Pulling the trigger on an empty
+    /// magazine works the action instead of doing nothing.
+    ///
+    /// Policy, not campaign state, and the player owns it: the settings
+    /// screen toggles it and the host persists it beside sound, vibration
+    /// and aim assist. A rifle still needs a spare magazine, so an empty
+    /// trigger pull stays inert exactly when a reload would be.
+    #[serde(skip)]
+    pub auto_reload: bool,
+    /// **User setting, off by default.** A cleared room's remaining ordinary
+    /// items enter the inventory at the kill — each announced by its item
+    /// notification — instead of waiting on the searchable body. Off, the
+    /// body search is the game's behaviour; the player who prefers the
+    /// convenience opts in.
+    ///
+    /// Policy, not campaign state: the settings screen toggles it and the
+    /// host persists it beside sound, vibration and aim assist.
+    #[serde(skip)]
+    pub auto_pickup: bool,
+    /// **User setting, on by default.** The recovered camera kick after a
+    /// shot. It is recovered behaviour, so the shipped game keeps it and the
+    /// settings screen only lets a player who dislikes it turn it off.
+    #[serde(skip, default = "recoil_enabled_default")]
+    pub recoil_enabled: bool,
+    /// **Deliberate divergence, on by default.** The shipped weapon balance:
+    /// per-weapon accuracy ([`crate::items::rebalanced_weapon_accuracy`]) and
+    /// damage ([`crate::items::weapon_damage`]) against archetype hit points
+    /// ([`crate::items::enemy_hit_points`]).
+    ///
+    /// The recovered game had none of it: every weapon differed only in its
+    /// accuracy roll, and one landed shot killed anything. Clear this to
+    /// restore that; the gameplay oracle drives it cleared.
+    #[serde(skip, default = "modern_weapon_balance_default")]
+    pub modern_weapon_balance: bool,
+    /// **Deliberate divergence, on by default.** Every pickup announces
+    /// itself on the HUD, not only money, and arriving somewhere names the
+    /// place. The recovered game announces money alone.
+    #[serde(skip, default = "item_notifications_default")]
+    pub item_notifications: bool,
+    /// **Deliberate divergence, on by default.** The PDA: item 106 can be
+    /// carried, is priced, and is stocked by the first two merchants.
+    ///
+    /// The recovered `addInventoryItem` refuses that ID outright, so the item
+    /// row, its device icon and its weight describe something the game never
+    /// let anyone hold. Clear this to restore the refusal; the gameplay oracle
+    /// drives it cleared.
+    #[serde(skip, default = "pda_map_default")]
+    pub pda_map: bool,
     /// Whether the recovered 300 ms enemy snap may steer free aim. This is
     /// host-configured policy rather than campaign state, so saves never
     /// carry it.
@@ -763,7 +953,7 @@ pub struct ShopState {
     pub screen: ShopScreen,
     /// The merchant stock or pickup list. Merchant stock never shrinks; the
     /// pickup list loses each taken item.
-    pub counterparty_items: Vec<i16>,
+    pub counterparty_items: Vec<ItemId>,
     /// Concrete carried occurrences offered by the player-side carousel.
     /// This list is initialized when the screen opens, purchases append to
     /// its end, and completed sales/gifts remove from it.
@@ -840,6 +1030,11 @@ pub struct FrameEffects {
     /// level; the session performs the shared `LevelWorld::build` and calls
     /// [`GameplayState::relocate`] in the same frame.
     pub load_location: Option<i32>,
+    /// A world-map journey began on this frame and needs its one encounter
+    /// roll before the marker advances.
+    pub travel_started: Option<TravelDeparture>,
+    /// The marker reached a previously planned encounter fraction.
+    pub encounter_reached: bool,
     /// Leaving the map screen onto the world clears `simulationPaused`.
     pub unpause: bool,
 }
@@ -862,9 +1057,55 @@ fn preserve_shop_selection_default() -> bool {
     true
 }
 
+/// The shipped value of [`GameplayState::modern_weapon_balance`].
+fn modern_weapon_balance_default() -> bool {
+    true
+}
+
+/// The shipped value of [`GameplayState::item_notifications`].
+fn item_notifications_default() -> bool {
+    true
+}
+
+/// The shipped value of [`GameplayState::pda_map`].
+fn pda_map_default() -> bool {
+    true
+}
+
+/// The shipped value of [`GameplayState::recoil_enabled`].
+fn recoil_enabled_default() -> bool {
+    true
+}
+
+/// The shipped value of [`GameplayState::modern_reload_flow`].
+fn modern_reload_flow_default() -> bool {
+    true
+}
+
 /// The shipped value of [`GameplayState::counterparty_first_shop`].
 fn counterparty_first_shop_default() -> bool {
     true
+}
+
+/// The shipped value of [`GameplayState::safe_transfer_pickups`].
+fn safe_transfer_pickups_default() -> bool {
+    true
+}
+
+/// The shipped value of [`GameplayState::corpse_clear_rewards`].
+fn corpse_clear_rewards_default() -> bool {
+    true
+}
+
+/// Whether a clear reward is a record rather than a thing: quest keys, money
+/// denominations, the map unlock, and the radio flag are granted at the
+/// clear instead of waiting on the spoils body. Artifacts up to 130 and the
+/// 131 quest device remain real searchable items.
+fn direct_grant_reward(item: ItemId) -> bool {
+    (item_id::QUEST_ITEM_127..=item_id::QUEST_ITEM_129).contains(&item)
+        || (item_id::MONEY_100..=item_id::MONEY_75).contains(&item)
+        || item == item_id::MAP_UNLOCK
+        || item == item_id::RADIO
 }
 
 /// The recovered game always enables its 300 ms target snap. Modern hosts
@@ -890,7 +1131,7 @@ fn wrap_byte(value: i32) -> i32 {
 /// `hasInventoryItem(short)`: a scan of the carried slots. The quest tail is
 /// invisible to it, exactly as it is to the original's loop over
 /// `inventoryItemIds[0..inventoryItemCount]`.
-fn has_item(context: &DialogueContext, raw: i16) -> bool {
+fn has_item(context: &DialogueContext, raw: ItemId) -> bool {
     context.inventory.iter().any(|item| item.item_type == raw)
 }
 
@@ -904,13 +1145,13 @@ fn connection_requirement_satisfied(
     current_section: usize,
     needs_no_item: bool,
     viewpoint: &stalker_scene::LevelViewpoint,
-    quest_items: &[i16],
+    quest_items: &[ItemId],
     flags: &BTreeSet<String>,
 ) -> bool {
     needs_no_item
         || viewpoint
             .transition_index
-            .is_some_and(|required| quest_items.contains(&i16::from(required)))
+            .is_some_and(|required| quest_items.contains(&ItemId(i16::from(required))))
         || (current_location == BLOCKED_STASH_LOCATION
             && current_section == BLOCKED_STASH_SOURCE_SECTION
             && viewpoint.destination_section_index == Some(BLOCKED_STASH_DESTINATION_SECTION)
@@ -925,7 +1166,7 @@ fn connection_requirement_satisfied(
 pub fn nearby_usable_connection_index(
     gameplay: &GameplayState,
     map: &LevelMap,
-    quest_items: &[i16],
+    quest_items: &[ItemId],
     flags: &BTreeSet<String>,
 ) -> Option<usize> {
     let section = map
@@ -1034,10 +1275,17 @@ impl GameplayState {
     /// so presentation code only converts coordinate conventions.
     pub fn scene_pose(&self) -> GameplayScenePose {
         let base_yaw = self.base_camera_yaw_degrees as f32;
+        // `updateWeaponRecoilCamera`: 6 degrees ramped up over the first
+        // 100 ms and back down over the next, added to the pitch and taken
+        // off the yaw. The recovered recoil rebuilds the camera as
+        // `preRotate(pitch, X)` then `preRotate(yaw, Y)`, which composes to
+        // the same `Ryaw * Rpitch` the ordinary `setOrientation` +
+        // `postRotate` path builds, so the kick is exactly these two angles.
+        let (recoil_pitch, recoil_yaw) = self.weapon_recoil_offset();
         let held_camera = GameplayCameraPose {
             position: self.camera_position,
-            yaw_degrees: base_yaw + self.aim.yaw_degrees,
-            pitch_degrees: self.aim.pitch_degrees,
+            yaw_degrees: base_yaw + self.aim.yaw_degrees + recoil_yaw,
+            pitch_degrees: self.aim.pitch_degrees + recoil_pitch,
         };
         let transition = &self.transition;
         if self.mode != PlayMode::SublevelConnection
@@ -1159,6 +1407,17 @@ impl GameplayState {
     /// and index out of bounds on the next frame.
     pub fn migrate_restored(&mut self) {
         self.enemies.resize_scene_arrays();
+        // A save written before the PDA map existed carries no visited table.
+        // An empty one is honest — that player's rooms were never recorded —
+        // and it has to be the recovered shape before anything indexes it.
+        if self.visited_by_location.len() != crate::locations::LOCATION_COUNT {
+            self.visited_by_location =
+                vec![vec![false; MAX_SECTIONS]; crate::locations::LOCATION_COUNT];
+        }
+        if self.sensed_by_location.len() != crate::locations::LOCATION_COUNT {
+            self.sensed_by_location =
+                vec![vec![false; MAX_SECTIONS]; crate::locations::LOCATION_COUNT];
+        }
         let count = self
             .interactive_trigger_codes
             .get(self.current_section)
@@ -1166,6 +1425,28 @@ impl GameplayState {
             .max(10);
         self.interactives.yaw_half_width_degrees = vec![5.0; count];
         self.interactive_visual_bounds.clear();
+    }
+
+    /// Joins a restored trigger table with the staged map: a save written
+    /// before a campaign-staged interactive existed carries the shorter
+    /// recovered list, so the staged tail arrives with its map trigger code.
+    /// Recovered indices never move — staging only ever appends — so a
+    /// restored table is only ever extended, never reordered.
+    pub(crate) fn reconcile_interactive_codes(&mut self, map: &LevelMap) {
+        for (section_index, section) in map.sections.iter().enumerate() {
+            let codes: Vec<TriggerCode> = section
+                .instances
+                .iter()
+                .filter(|instance| instance.kind == stalker_scene::LevelInstanceKind::Interactive)
+                .map(|instance| TriggerCode(i16::from(instance.state.unwrap_or(0))))
+                .collect();
+            match self.interactive_trigger_codes.get_mut(section_index) {
+                Some(existing) if existing.len() < codes.len() => {
+                    existing.extend_from_slice(&codes[existing.len()..]);
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Resolves legacy type-based equipment slots and validates current
@@ -1184,7 +1465,7 @@ impl GameplayState {
                 continue;
             };
             let candidate = if legacy_type_references {
-                let item_type = saved.0 as i16;
+                let item_type = ItemId(saved.0 as i16);
                 inventory
                     .iter()
                     .find(|item| item.item_type == item_type && !used_ids.contains(&item.id))
@@ -1283,7 +1564,7 @@ impl GameplayState {
                         .filter(|instance| {
                             instance.kind == stalker_scene::LevelInstanceKind::Interactive
                         })
-                        .map(|instance| i16::from(instance.state.unwrap_or(0)))
+                        .map(|instance| TriggerCode(i16::from(instance.state.unwrap_or(0))))
                         .collect()
                 })
                 .collect(),
@@ -1294,11 +1575,13 @@ impl GameplayState {
                     section
                         .indices
                         .iter()
-                        .map(|reward| i16::from(*reward))
+                        .map(|reward| ItemId(i16::from(*reward)))
                         .collect()
                 })
                 .collect(),
             cleared_by_location: vec![vec![false; MAX_SECTIONS]; crate::locations::LOCATION_COUNT],
+            visited_by_location: vec![vec![false; MAX_SECTIONS]; crate::locations::LOCATION_COUNT],
+            sensed_by_location: vec![vec![false; MAX_SECTIONS]; crate::locations::LOCATION_COUNT],
             defeated: map
                 .sections
                 .iter()
@@ -1310,12 +1593,28 @@ impl GameplayState {
             selected_location: location,
             map_return_mode: PlayMode::Playing,
             map_travel_origin_section: 0,
+            map_position_override: None,
+            map_continuation_destination: None,
+            random_encounter_active: false,
+            loot_body_by_section: vec![None; map.sections.len()],
             travel: TravelState::default(),
             ending: EndingState::default(),
             active_dialogue_interactive: None,
             slot_accurate_item_selection: slot_accurate_item_selection_default(),
+            weapon_recoil_active: false,
+            weapon_recoil_started_at_millis: 0,
+            weapon_recoil_shot: 0,
+            modern_reload_flow: modern_reload_flow_default(),
+            auto_reload: false,
+            auto_pickup: false,
+            recoil_enabled: recoil_enabled_default(),
+            modern_weapon_balance: modern_weapon_balance_default(),
+            pda_map: pda_map_default(),
+            item_notifications: item_notifications_default(),
             preserve_shop_selection: preserve_shop_selection_default(),
             counterparty_first_shop: counterparty_first_shop_default(),
+            safe_transfer_pickups: safe_transfer_pickups_default(),
+            corpse_clear_rewards: corpse_clear_rewards_default(),
             aim_assist: aim_assist_default(),
             shop: None,
             world_unloaded: true,
@@ -1339,7 +1638,7 @@ impl GameplayState {
 
     /// The dual-use link byte: -1 when absent, the raw stored byte otherwise
     /// (`sectionLinkTargetOrRadiationClass`).
-    fn radiation_class(&self, map: &LevelMap) -> i32 {
+    pub(crate) fn radiation_class(&self, map: &LevelMap) -> i32 {
         match &self.section(map).link {
             None => -1,
             Some(link) => link
@@ -1358,10 +1657,10 @@ impl GameplayState {
     pub fn add_inventory_item(
         &mut self,
         context: &mut DialogueContext,
-        raw: i16,
+        raw: ItemId,
         effects: &mut FrameEffects,
-    ) {
-        self.add_inventory_item_reserving(context, raw, 0, effects);
+    ) -> bool {
+        self.add_inventory_item_reserving(context, raw, 0, effects)
     }
 
     /// `addInventoryItem(short)` with the caller's already-committed weight.
@@ -1375,29 +1674,30 @@ impl GameplayState {
     fn add_inventory_item_reserving(
         &mut self,
         context: &mut DialogueContext,
-        raw: i16,
+        raw: ItemId,
         reserved_weight_tenths: i32,
         effects: &mut FrameEffects,
-    ) {
-        if raw == 0 || raw == item_id::UNRESOLVED_106 {
-            return;
+    ) -> bool {
+        if raw == ItemId(0) || (raw == crate::items::PDA && !self.pda_map) {
+            return false;
         }
         if raw == item_id::RADIO {
             context.flags.insert("radio-available".to_owned());
-            return;
+            return true;
         }
         if (item_id::QUEST_ITEM_127..=item_id::QUEST_ITEM_129).contains(&raw) {
             // Quest items fill the five-slot tail and are silently dropped
             // when it is full. They never enter the carried slot order.
             if context.quest_items.len() < QUEST_ITEM_SLOTS {
                 context.quest_items.push(raw);
+                return true;
             }
-            return;
+            return false;
         }
         if carried_weight_tenths(context) + reserved_weight_tenths + item_weight_tenths(raw)
             > self.player.maximum_carry_weight_tenths
         {
-            return;
+            return false;
         }
         if let Some(magazine) = rifle_magazine(raw) {
             // The implicit magazine activates *before* the rifle lands in
@@ -1416,6 +1716,17 @@ impl GameplayState {
         if is_money || raw == item_id::MAP_UNLOCK {
             self.activate_inventory_item(context, raw, effects);
         }
+        // Money announces itself through the recovered notification; every
+        // other pickup announces itself here, which is the same event told
+        // the same way — except across a counter. An exchange screen is
+        // already showing the player what they are taking, item by item, so
+        // announcing it over the top says nothing they cannot see. What the
+        // notification is *for* is the pickup nothing draws: loot that lands
+        // in a pocket while the player is fighting.
+        if !is_money && self.item_notifications && self.shop.is_none() {
+            effects.game.push(GameEvent::ItemNotification { item: raw });
+        }
+        true
     }
 
     /// `removeInventoryItem(short)`: the pistol is refused outright, and the
@@ -1427,16 +1738,21 @@ impl GameplayState {
     /// `take_item`, a reload consuming a magazine, a quest removal — have
     /// nothing better to offer and keep this exact behavior. Callers that
     /// know the slot go through [`Self::remove_inventory_slot`].
-    pub fn remove_inventory_item(&mut self, context: &mut DialogueContext, raw: i16) {
+    pub fn remove_inventory_item(&mut self, context: &mut DialogueContext, raw: ItemId) {
+        // The pistol refusal is recovered. The first-acquired PDA is shipped
+        // permanent kit: the recovered first-match scan simply passes over
+        // that one occurrence, so a spare PDA remains removable.
         if raw == item_id::FORT_12_PISTOL {
             return;
         }
+        let protected = crate::items::protected_pda(&context.inventory);
         let Some(position) = context
             .inventory
             .iter()
+            .enumerate()
             .skip(1)
-            .position(|candidate| candidate.item_type == raw)
-            .map(|offset| offset + 1)
+            .find(|(_, candidate)| candidate.item_type == raw && Some(candidate.id) != protected)
+            .map(|(slot, _)| slot)
         else {
             return;
         };
@@ -1452,7 +1768,7 @@ impl GameplayState {
         if slot == 0 || slot >= context.inventory.len() {
             return;
         }
-        if context.inventory[slot].item_type == item_id::FORT_12_PISTOL {
+        if crate::items::permanent_kit_occurrence(&context.inventory, slot) {
             return;
         }
         context.inventory.remove(slot);
@@ -1461,7 +1777,7 @@ impl GameplayState {
     /// One removal on behalf of a screen that has a cursor: the named slot
     /// when the modernization is on, the recovered first-match scan when it
     /// is off. `slot` must already hold `raw`.
-    fn remove_selected_item(&mut self, context: &mut DialogueContext, raw: i16, slot: usize) {
+    fn remove_selected_item(&mut self, context: &mut DialogueContext, raw: ItemId, slot: usize) {
         if self.slot_accurate_item_selection {
             self.remove_inventory_slot(context, slot);
         } else {
@@ -1474,7 +1790,7 @@ impl GameplayState {
     fn remove_activated_item(
         &mut self,
         context: &mut DialogueContext,
-        raw: i16,
+        raw: ItemId,
         selected: Option<usize>,
     ) {
         match selected {
@@ -1489,7 +1805,7 @@ impl GameplayState {
     pub(crate) fn apply_dialogue_item_grant(
         &mut self,
         context: &mut DialogueContext,
-        raw: i16,
+        raw: ItemId,
         effects: &mut FrameEffects,
     ) {
         self.add_inventory_item(context, raw, effects);
@@ -1501,7 +1817,7 @@ impl GameplayState {
     pub(crate) fn apply_dialogue_item_take(
         &mut self,
         context: &mut DialogueContext,
-        raw: i16,
+        raw: ItemId,
         effects: &mut FrameEffects,
     ) {
         self.take_item_for_dialogue(context, raw, effects);
@@ -1513,7 +1829,7 @@ impl GameplayState {
     fn take_item_for_dialogue(
         &mut self,
         context: &mut DialogueContext,
-        raw: i16,
+        raw: ItemId,
         effects: &mut FrameEffects,
     ) {
         if (item_id::QUEST_ITEM_127..=item_id::QUEST_ITEM_129).contains(&raw) {
@@ -1531,7 +1847,7 @@ impl GameplayState {
     }
 
     /// ID-only recovered predicate, now resolved through occurrence identity.
-    pub fn is_item_type_equipped(&self, inventory: &[InventoryItem], raw: i16) -> bool {
+    pub fn is_item_type_equipped(&self, inventory: &[InventoryItem], raw: ItemId) -> bool {
         self.player
             .equipped_item_instance_ids_by_slot
             .iter()
@@ -1631,7 +1947,7 @@ impl GameplayState {
     pub fn activate_inventory_item(
         &mut self,
         context: &mut DialogueContext,
-        raw: i16,
+        raw: ItemId,
         effects: &mut FrameEffects,
     ) {
         self.activate_item(context, raw, None, effects);
@@ -1667,7 +1983,7 @@ impl GameplayState {
     fn activate_item(
         &mut self,
         context: &mut DialogueContext,
-        raw: i16,
+        raw: ItemId,
         selected: Option<usize>,
         effects: &mut FrameEffects,
     ) {
@@ -1732,9 +2048,11 @@ impl GameplayState {
                     self.apply_item_stat_effects(raw, 1)
                 }
             }
-            item_id::FORT_12_PISTOL => self.select_weapon_slot((raw - 116) as i8),
+            item_id::FORT_12_PISTOL => self.select_weapon_slot(weapon_slot::PISTOL),
             raw if crate::items::item_class(raw) == crate::items::ItemClass::Rifle => {
-                self.select_weapon_slot((raw - 116) as i8);
+                self.select_weapon_slot(
+                    WeaponSlot::from_raw((raw.0 - 116) as i8).expect("rifle range"),
+                );
                 let magazine = rifle_magazine(raw).expect("rifle range");
                 if has_item(context, magazine) {
                     self.activate_inventory_item(context, magazine, effects);
@@ -1781,7 +2099,7 @@ impl GameplayState {
     pub fn deactivate_inventory_item(
         &mut self,
         context: &mut DialogueContext,
-        raw: i16,
+        raw: ItemId,
         effects: &mut FrameEffects,
     ) {
         if raw == item_id::FORT_12_PISTOL {
@@ -1885,14 +2203,14 @@ impl GameplayState {
     /// rows and the seven artifact effects. `direction` is +1 on equip and
     /// -1 on removal, so every effect is its own inverse; the carry-weight
     /// deltas are written as `n * direction * 10` — whole kilograms.
-    fn apply_item_stat_effects(&mut self, raw: i16, direction: i32) {
+    fn apply_item_stat_effects(&mut self, raw: ItemId, direction: i32) {
         match raw {
-            110 => self.adjust_armor_protection_stats(10, 0, 10, direction),
-            111 => self.adjust_armor_protection_stats(15, 0, 0, direction),
-            112 => self.adjust_armor_protection_stats(25, 5, 5, direction),
-            113 => self.adjust_armor_protection_stats(45, 20, 30, direction),
-            114 => self.adjust_armor_protection_stats(30, 15, 20, direction),
-            115 => self.adjust_armor_protection_stats(20, 80, 90, direction),
+            ItemId(110) => self.adjust_armor_protection_stats(10, 0, 10, direction),
+            ItemId(111) => self.adjust_armor_protection_stats(15, 0, 0, direction),
+            ItemId(112) => self.adjust_armor_protection_stats(25, 5, 5, direction),
+            ItemId(113) => self.adjust_armor_protection_stats(45, 20, 30, direction),
+            ItemId(114) => self.adjust_armor_protection_stats(30, 15, 20, direction),
+            ItemId(115) => self.adjust_armor_protection_stats(20, 80, 90, direction),
             item_id::JELLYFISH => self.adjust_armor_protection_stats(5, -10, 0, direction),
             item_id::FIREBALL => {
                 self.adjust_armor_protection_stats(10, 0, 0, direction);
@@ -1907,12 +2225,20 @@ impl GameplayState {
             item_id::FLASH => {
                 self.player.maximum_health =
                     wrap_short(self.player.maximum_health + 50 * direction);
-                self.player.weapon_accuracy_percent =
-                    wrap_byte(self.player.weapon_accuracy_percent - 10 * direction);
+                if self.modern_weapon_balance {
+                    self.player.artifact_accuracy_delta -= 10 * direction;
+                } else {
+                    self.player.weapon_accuracy_percent =
+                        wrap_byte(self.player.weapon_accuracy_percent - 10 * direction);
+                }
             }
             item_id::MOONLIGHT => {
-                self.player.weapon_accuracy_percent =
-                    wrap_byte(self.player.weapon_accuracy_percent + 6 * direction);
+                if self.modern_weapon_balance {
+                    self.player.artifact_accuracy_delta += 6 * direction;
+                } else {
+                    self.player.weapon_accuracy_percent =
+                        wrap_byte(self.player.weapon_accuracy_percent + 6 * direction);
+                }
                 self.player.maximum_carry_weight_tenths =
                     wrap_short(self.player.maximum_carry_weight_tenths - 15 * direction * 10);
                 self.adjust_armor_protection_stats(0, -5, 0, direction);
@@ -1933,6 +2259,11 @@ impl GameplayState {
     /// the player level. Accuracy grows by a tenth of itself (compounding);
     /// health and carry weight grow by flat steps. Indices outside 0..=2 are
     /// unreachable from the character panel and are refused here.
+    ///
+    /// Under the shipped balance the accuracy arm writes nothing directly:
+    /// the upgrade count is the owner, and the displayed stat re-derives
+    /// from the equipped weapon so the point bought is real rather than a
+    /// number the next shot overwrites (the recovered defect).
     pub fn upgrade_attribute(&mut self, context: &DialogueContext, attribute_index: usize) {
         if attribute_index >= self.player.attribute_upgrade_counts.len() {
             return;
@@ -1942,7 +2273,7 @@ impl GameplayState {
             return;
         }
         match attribute_index {
-            0 => {
+            0 if !self.modern_weapon_balance => {
                 self.player.weapon_accuracy_percent = wrap_byte(
                     self.player.weapon_accuracy_percent
                         + self.player.weapon_accuracy_percent * 10 / 100,
@@ -1960,10 +2291,47 @@ impl GameplayState {
         self.player.attribute_upgrade_counts[attribute_index] += 1;
     }
 
+    /// The shipped effective accuracy of one weapon: its balance-table base
+    /// grown by the recovered +10%-of-itself integer step once per purchased
+    /// accuracy upgrade, plus the equipped artifacts' flat adjustments,
+    /// capped at the roll's own 100.
+    fn effective_weapon_accuracy(&self, slot: WeaponSlot) -> i32 {
+        let mut value = crate::items::rebalanced_weapon_accuracy(slot);
+        for _ in 0..self.player.attribute_upgrade_counts[0].max(0) {
+            value += value * 10 / 100;
+        }
+        (value + self.player.artifact_accuracy_delta).clamp(0, 100)
+    }
+
+    /// The accuracy number the character panel shows. Under the shipped
+    /// balance it derives from the equipped weapon at read time — never
+    /// stored, so no construction order or stale stat can desynchronize it
+    /// from what the next shot rolls. The recovered policy shows the
+    /// recovered stat field with its recovered lifecycle.
+    pub fn displayed_weapon_accuracy(&self) -> i32 {
+        if self.modern_weapon_balance {
+            return self.effective_weapon_accuracy(self.player.current_weapon_slot);
+        }
+        self.player.weapon_accuracy_percent
+    }
+
     /// `selectWeaponSlot(byte)`.
-    fn select_weapon_slot(&mut self, slot: i8) {
+    fn select_weapon_slot(&mut self, slot: WeaponSlot) {
         if self.player.reload_animation_active {
-            return;
+            // The recovered guard drops the request outright, which leaves the
+            // equipment screen and the hands disagreeing: the screen has
+            // already moved the weapon out of its slot, and the room's frozen
+            // clock means the reload cannot expire while the player is in
+            // there, so the unequipped weapon stays in hand indefinitely.
+            //
+            // The shipped flow cancels the reload instead. Nothing is lost by
+            // that: the recovered `reloadWeapon` spends the magazine and
+            // refills the clip when it *starts*, so the animation is all that
+            // remains to interrupt.
+            if !self.modern_reload_flow {
+                return;
+            }
+            self.player.reload_animation_active = false;
         }
         self.player.switch_animation_active = true;
         self.player.switch_started_at_millis = self.simulation_time_millis as i32;
@@ -2020,7 +2388,7 @@ impl GameplayState {
         &self,
         screen: ShopScreen,
         inventory: &[InventoryItem],
-    ) -> Vec<i16> {
+    ) -> Vec<ItemId> {
         self.shop_player_inventory_slots(screen, inventory)
             .into_iter()
             .map(|slot| inventory[slot].item_type)
@@ -2035,7 +2403,10 @@ impl GameplayState {
     fn try_apply_trade_money_delta(&mut self, context: &mut DialogueContext, signed: i16) -> bool {
         let previous = context.money;
         let margin_percent: i32 = if signed > 0 { 50 } else { -100 };
-        let price = crate::items::item_price(signed.unsigned_abs() as i16);
+        let price = crate::items::balanced_item_price(
+            ItemId(signed.unsigned_abs() as i16),
+            self.modern_weapon_balance,
+        );
         context.money = context.money.wrapping_add(price * margin_percent / 100);
         if margin_percent >= 0 || context.money >= 0 {
             return true;
@@ -2047,8 +2418,8 @@ impl GameplayState {
     /// `buyItem(short)`: the item is only added if the debit went through —
     /// but an add the weight gate then refuses still keeps the money spent.
     /// Preserved quirk.
-    fn buy_item(&mut self, context: &mut DialogueContext, raw: i16, effects: &mut FrameEffects) {
-        if self.try_apply_trade_money_delta(context, 0i16.wrapping_sub(raw)) {
+    fn buy_item(&mut self, context: &mut DialogueContext, raw: ItemId, effects: &mut FrameEffects) {
+        if self.try_apply_trade_money_delta(context, 0i16.wrapping_sub(raw.0)) {
             self.add_inventory_item(context, raw, effects);
         }
     }
@@ -2060,11 +2431,11 @@ impl GameplayState {
     fn sell_item_recovered(
         &mut self,
         context: &mut DialogueContext,
-        raw: i16,
+        raw: ItemId,
         slot: usize,
         effects: &mut FrameEffects,
     ) {
-        self.try_apply_trade_money_delta(context, raw);
+        self.try_apply_trade_money_delta(context, raw.0);
         if self.is_item_type_equipped(&context.inventory, raw) {
             self.deactivate_inventory_item(context, raw, effects);
         }
@@ -2092,7 +2463,7 @@ impl GameplayState {
             return;
         }
         let raw = context.inventory[slot].item_type;
-        self.try_apply_trade_money_delta(context, raw);
+        self.try_apply_trade_money_delta(context, raw.0);
         self.remove_inventory_slot(context, slot);
         if let Some(shop) = self.shop.as_mut() {
             shop.player_item_ids.retain(|id| *id != selected_id);
@@ -2146,7 +2517,7 @@ impl GameplayState {
         &mut self,
         context: &DialogueContext,
         screen: ShopScreen,
-        counterparty_items: Vec<i16>,
+        counterparty_items: Vec<ItemId>,
         entity_index: i8,
         effects: &mut FrameEffects,
     ) {
@@ -2158,7 +2529,15 @@ impl GameplayState {
             .inventory
             .iter()
             .enumerate()
-            .filter(|(slot, _)| screen == ShopScreen::Transfer || !equipment.is_equipped(*slot))
+            .filter(|(slot, _)| {
+                // The trade screen's sell list drops equipped occurrences
+                // and the shipped permanent kit — the pistol and the first
+                // PDA; a spare PDA sells like anything else. Transfer
+                // screens keep the whole recovered view.
+                screen == ShopScreen::Transfer
+                    || (!equipment.is_equipped(*slot)
+                        && !crate::items::permanent_kit_occurrence(&context.inventory, *slot))
+            })
             .map(|(_, item)| item.id)
             .collect();
         self.shop = Some(ShopState {
@@ -2276,8 +2655,8 @@ impl GameplayState {
                         .counterparty_items
                         .get(shop.counterparty_selected as usize)
                         .copied()
-                        .unwrap_or(-1)
-                        != -1
+                        .unwrap_or(ItemId(-1))
+                        != ItemId(-1)
                 {
                     let raw = shop.counterparty_items[shop.counterparty_selected as usize];
                     let previous_ids: Vec<_> =
@@ -2349,19 +2728,23 @@ impl GameplayState {
                         .counterparty_items
                         .get(shop.counterparty_selected as usize)
                         .copied()
-                        .unwrap_or(-1)
-                        != -1
+                        .unwrap_or(ItemId(-1))
+                        != ItemId(-1)
                 {
                     let raw = shop.counterparty_items[shop.counterparty_selected as usize];
-                    // The taken entry leaves the list whether or not the
-                    // weight gate let the item in — a refused pickup is
-                    // lost. Preserved quirk.
+                    // Retail removes the entry even when the weight gate
+                    // refuses it. Shipped play keeps the refused item in the
+                    // corpse/stash, so the player can put something down and
+                    // try again without losing the reward.
                     let previous_ids: Vec<_> =
                         context.inventory.iter().map(|item| item.id).collect();
-                    self.add_inventory_item(context, raw, effects);
+                    let accepted = self.add_inventory_item(context, raw, effects);
+                    let remove_from_body = accepted || !self.safe_transfer_pickups;
                     if let Some(shop) = self.shop.as_mut() {
-                        shop.counterparty_items
-                            .remove(shop.counterparty_selected as usize);
+                        if remove_from_body {
+                            shop.counterparty_items
+                                .remove(shop.counterparty_selected as usize);
+                        }
                         shop.player_item_ids.extend(
                             context
                                 .inventory
@@ -2392,7 +2775,13 @@ impl GameplayState {
                         if self.is_inventory_slot_equipped(&context.inventory, slot) {
                             self.deactivate_inventory_item(context, raw, effects);
                         }
+                        let before = context.inventory.len();
                         self.remove_selected_item(context, raw, slot);
+                        if self.safe_transfer_pickups && context.inventory.len() < before {
+                            if let Some(active) = self.shop.as_mut() {
+                                active.counterparty_items.push(raw);
+                            }
+                        }
                         self.relatch_shop_carousels(context);
                         return;
                     }
@@ -2422,6 +2811,9 @@ impl GameplayState {
                         if context.inventory.len() < before {
                             if let Some(active) = self.shop.as_mut() {
                                 active.player_item_ids.retain(|id| *id != selected_id);
+                                if self.safe_transfer_pickups {
+                                    active.counterparty_items.push(raw);
+                                }
                             }
                         }
                     }
@@ -2438,9 +2830,26 @@ impl GameplayState {
         let Some(shop) = self.shop.take() else {
             return;
         };
-        if clear_trigger {
+        let spoils_body = shop.entity_index >= 0
+            && self
+                .interactive_trigger_codes
+                .get(self.current_section)
+                .and_then(|codes| codes.get(shop.entity_index as usize))
+                .copied()
+                == Some(trigger_code::SEARCH_SECTION_SPOILS);
+        if spoils_body {
+            // Whatever the player left behind returns to the section table,
+            // the one owner of unclaimed loot, so the same corpse can be
+            // searched again; the row retires once the body has nothing left
+            // to give. Unlike the authored bodies below, this exit must not
+            // spend the trigger while items remain.
+            if let Some(items) = self.clear_reward_items.get_mut(self.current_section) {
+                items.extend(shop.counterparty_items.iter().copied());
+            }
+            self.retire_empty_spoils_interactive();
+        } else if clear_trigger && shop.entity_index >= 0 {
             if let Some(code) = self.interactive_trigger_codes[self.current_section]
-                .get_mut(shop.entity_index.max(0) as usize)
+                .get_mut(shop.entity_index as usize)
             {
                 *code = trigger_code::NONE;
             }
@@ -2565,20 +2974,63 @@ impl GameplayState {
         }
         let slot = self.player.current_weapon_slot;
         let index = slot as usize;
-        if !(self.player.weapon_ammo_by_slot[index] > 0 || slot == weapon_slot::PISTOL) {
+        let pistol_refills = slot == weapon_slot::PISTOL && !self.modern_reload_flow;
+        if !(self.player.weapon_ammo_by_slot[index] > 0 || pistol_refills) {
+            // The player's auto-reload setting: pulling the trigger on an
+            // empty magazine works the action instead of doing nothing. A
+            // rifle still needs a spare magazine — `reload_weapon` refuses
+            // without one — so an empty trigger pull is inert exactly when a
+            // reload would be.
+            if self.auto_reload {
+                self.reload_weapon(context, effects);
+            }
             return;
         }
         let mut gunshot = "rifle-fire";
-        if let Some(accuracy) = weapon_fire_accuracy(slot) {
+        // The recovered `fireWeapon` overwrites the player's accuracy stat
+        // with the weapon's constant on every shot, which silently undoes
+        // the character panel's accuracy upgrades and the artifacts before
+        // the roll ever happens. The shipped balance derives the effective
+        // value from the same base *through* those modifiers instead
+        // (see [`Self::displayed_weapon_accuracy`]), so levelling accuracy
+        // is real; the assignment below keeps the recovered stat lifecycle
+        // (the field holds what the last shot rolled) in both modes.
+        let accuracy = if self.modern_weapon_balance {
+            self.effective_weapon_accuracy(slot)
+        } else {
+            weapon_fire_accuracy(slot)
+        };
+        {
             self.player.weapon_accuracy_percent = accuracy;
             self.player.weapon_ammo_by_slot[index] -= 1;
             if slot == weapon_slot::PISTOL {
                 gunshot = "pistol-fire";
-                if self.player.weapon_ammo_by_slot[0] < 1 {
+                // The recovered same-frame refill: the pistol never empties,
+                // so it never reloads.
+                if pistol_refills && self.player.weapon_ammo_by_slot[0] < 1 {
                     self.player.weapon_ammo_by_slot[0] = 12;
                 }
             }
         }
+        // `fireWeapon` arms the muzzle flash and the recoil together, before
+        // the shot is resolved. The pattern step advances with the burst and
+        // restarts once the trigger has been off long enough.
+        let now = self.simulation_time_millis as i32;
+        let continues_burst = self.weapon_recoil_shot > 0
+            && now - self.weapon_recoil_started_at_millis
+                <= crate::items::RECOIL_PATTERN_RESET_MILLIS;
+        // A shot fired while the last one is still rising settles it first,
+        // so every trigger pull contributes its step exactly once.
+        if self.weapon_recoil_active {
+            self.fold_weapon_recoil_into_aim(map);
+        }
+        self.weapon_recoil_shot = if continues_burst {
+            self.weapon_recoil_shot.wrapping_add(1)
+        } else {
+            1
+        };
+        self.weapon_recoil_active = true;
+        self.weapon_recoil_started_at_millis = now;
         self.play_sound(effects, gunshot);
         effects.game.push(GameEvent::Fired);
         if !self.player.hostile_target_in_crosshair
@@ -2586,27 +3038,37 @@ impl GameplayState {
         {
             return;
         }
-        self.record_enemy_defeat(map, context, effects);
+        // The accuracy roll landed. Whether that finishes the enemy is the
+        // accepted weapon balance; the recovered game had no health at all
+        // and every landed shot was fatal.
+        let aimed = self.enemies.aimed.max(0) as usize;
+        let archetype = self.enemies.variants.get(aimed).copied().unwrap_or(0);
+        let (damage, hit_points) = if self.modern_weapon_balance {
+            (
+                crate::items::weapon_damage(slot),
+                crate::items::enemy_hit_points(archetype),
+            )
+        } else {
+            (1, 1)
+        };
+        if self.enemies.damage_taken.len() <= aimed {
+            self.enemies.damage_taken.resize(aimed + 1, 0);
+        }
+        self.enemies.damage_taken[aimed] += damage;
+        if self.enemies.damage_taken[aimed] < hit_points {
+            // A survivor still bleeds. The recovered blood billboard only
+            // ever marked a kill because a hit *was* a kill; showing it on
+            // every landed shot is what tells the player their aim was good
+            // and the enemy simply needs more.
+            self.show_enemy_hit_marker(map, aimed);
+            return;
+        }
+        self.record_enemy_defeat(map, context, random, effects);
     }
 
-    /// `recordEnemyDefeat()`.
-    fn record_enemy_defeat(
-        &mut self,
-        map: &LevelMap,
-        context: &mut DialogueContext,
-        effects: &mut FrameEffects,
-    ) {
-        let aimed = self.enemies.aimed;
-        debug_assert!(
-            aimed >= 0,
-            "recordEnemyDefeat is only reachable behind hostileTargetInCrosshair"
-        );
-        let slot = aimed as usize;
-        self.defeated[self.current_section][slot] = true;
-        self.enemies.defeated_count += 1;
-        // beginEnemyDeathAnimation.
-        self.enemies.dying = aimed;
-        self.enemies.death_ends_at_millis[slot] = self.simulation_time_millis as i32 + 500;
+    /// Places `World.enemyTargetMarkerSprite` — the blood billboard — on one
+    /// enemy and shows it for the recovered 200 ms.
+    fn show_enemy_hit_marker(&mut self, map: &LevelMap, slot: usize) {
         let stance = self.enemies.direction[slot];
         if let Some(anchor_index) = crate::stance_target_anchor_index(stance) {
             let position = self.rig.target_anchor_world_position(
@@ -2621,6 +3083,28 @@ impl GameplayState {
         // no anchor, in which case it remains at its last position.
         self.enemies.target_marker.visible = true;
         self.enemies.target_marker.hide_after_millis = self.simulation_time_millis as i32 + 200;
+    }
+
+    /// `recordEnemyDefeat()`.
+    fn record_enemy_defeat(
+        &mut self,
+        map: &LevelMap,
+        context: &mut DialogueContext,
+        random: &mut JavaRandom,
+        effects: &mut FrameEffects,
+    ) {
+        let aimed = self.enemies.aimed;
+        debug_assert!(
+            aimed >= 0,
+            "recordEnemyDefeat is only reachable behind hostileTargetInCrosshair"
+        );
+        let slot = aimed as usize;
+        self.defeated[self.current_section][slot] = true;
+        self.enemies.defeated_count += 1;
+        // beginEnemyDeathAnimation.
+        self.enemies.dying = aimed;
+        self.enemies.death_ends_at_millis[slot] = self.simulation_time_millis as i32 + 500;
+        self.show_enemy_hit_marker(map, slot);
         let variant = self.enemies.variants[slot];
         if let Some(experience) = kill_experience(variant) {
             let total = attribute(context, "experience").wrapping_add(experience);
@@ -2628,12 +3112,54 @@ impl GameplayState {
         }
         effects.game.push(GameEvent::EnemyDefeated { enemy: slot });
         if self.enemies.count as i32 - self.enemies.defeated_count as i32 == 0 {
-            self.award_level_completion_items(context, effects);
+            // Winning grants no ordinary item by itself; an ambush works
+            // this way even under the recovered policy, because the
+            // encounter has no recovered award to fall back to.
+            if self.corpse_clear_rewards || self.random_encounter_active {
+                // Money, quest keys, and the map unlock never wait on a
+                // body: they are granted at the clear, with their ordinary
+                // notifications.
+                self.grant_direct_clear_rewards(context, effects);
+                if self.auto_pickup {
+                    // The opt-in convenience: the remaining items also
+                    // arrive directly, each announced by its notification.
+                    self.award_level_completion_items(context, effects);
+                } else if let Some(body) = self.loot_body_by_section.get_mut(self.current_section) {
+                    // One fallen enemy, chosen at random, holds the whole
+                    // haul; the session may still add an ambush's rolled
+                    // road reward to the same body.
+                    let count = self.enemies.count.max(1) as i32;
+                    body.get_or_insert_with(|| random.random_int(count).max(0) as usize);
+                }
+                self.sync_spoils_interactive(map);
+            } else {
+                self.award_level_completion_items(context, effects);
+            }
+        }
+    }
+
+    /// Grants every clear reward that is a record rather than a thing — the
+    /// quest keys, the money denominations, the map unlock, and the radio
+    /// flag — leaving only real carried items in the section table for the
+    /// body. A money row rendered as searchable "loot" is exactly the stale
+    /// display this classification exists to prevent.
+    fn grant_direct_clear_rewards(
+        &mut self,
+        context: &mut DialogueContext,
+        effects: &mut FrameEffects,
+    ) {
+        for index in 0..self.clear_reward_items[self.current_section].len() {
+            let item = self.clear_reward_items[self.current_section][index];
+            if item != ItemId(0) && direct_grant_reward(item) {
+                self.add_inventory_item(context, item, effects);
+                self.clear_reward_items[self.current_section][index] = ItemId(0);
+            }
         }
     }
 
     /// `awardLevelCompletionItems()`: each non-zero reward is granted once and
-    /// cleared from the table.
+    /// cleared from the table. The recovered automatic grant, reachable only
+    /// with [`Self::corpse_clear_rewards`] cleared as the strict oracle runs.
     fn award_level_completion_items(
         &mut self,
         context: &mut DialogueContext,
@@ -2641,16 +3167,164 @@ impl GameplayState {
     ) {
         for index in 0..self.clear_reward_items[self.current_section].len() {
             let item = self.clear_reward_items[self.current_section][index];
-            if item != 0 {
+            if item != ItemId(0) {
                 self.add_inventory_item(context, item, effects);
-                self.clear_reward_items[self.current_section][index] = 0;
+                self.clear_reward_items[self.current_section][index] = ItemId(0);
             }
         }
     }
 
+    /// Removes the resident section's still-unclaimed clear rewards from the
+    /// table, compacting the spent zero slots away. The positions stop
+    /// meaning anything once the automatic per-index grant is out of the
+    /// picture, and compaction keeps the close-time writeback from growing
+    /// the table on every open/close cycle.
+    fn take_section_clear_rewards(&mut self) -> Vec<ItemId> {
+        let Some(items) = self.clear_reward_items.get_mut(self.current_section) else {
+            return Vec::new();
+        };
+        items.drain(..).filter(|item| *item != ItemId(0)).collect()
+    }
+
+    /// Stages one more clear reward — an ambush's separately rolled road
+    /// reward — through the same classification the kill uses: direct-grant
+    /// IDs (and every ID once auto-pickup is on) enter the inventory, an
+    /// ordinary item joins the section table on the spoils body.
+    pub(crate) fn stage_clear_reward(
+        &mut self,
+        map: &LevelMap,
+        context: &mut DialogueContext,
+        item: ItemId,
+        effects: &mut FrameEffects,
+    ) {
+        if direct_grant_reward(item)
+            || self.auto_pickup
+            || !(self.corpse_clear_rewards || self.random_encounter_active)
+        {
+            self.add_inventory_item(context, item, effects);
+        } else if let Some(items) = self.clear_reward_items.get_mut(self.current_section) {
+            items.push(item);
+        }
+        self.sync_spoils_interactive(map);
+    }
+
+    /// Keeps the searchable-spoils interactive consistent with the section
+    /// table: a live [`trigger_code::SEARCH_SECTION_SPOILS`] row with a
+    /// corpse-shaped aim window while unclaimed items remain, no row
+    /// otherwise. The row rides the ordinary interactive path — the select
+    /// cursor, `findNearbyDialogueTrigger`, and the dispatch are exactly the
+    /// l0s0 body's — so there is one search logic, not two.
+    fn sync_spoils_interactive(&mut self, map: &LevelMap) {
+        let section = self.current_section;
+        let has_items = self
+            .clear_reward_items
+            .get(section)
+            .is_some_and(|items| items.iter().any(|item| *item != ItemId(0)));
+        let slot = self.loot_body_by_section.get(section).copied().flatten();
+        let existing = self
+            .interactive_trigger_codes
+            .get(section)
+            .and_then(|codes| {
+                codes
+                    .iter()
+                    .position(|code| *code == trigger_code::SEARCH_SECTION_SPOILS)
+            });
+        match (has_items && slot.is_some(), existing) {
+            (true, None) => {
+                let Some(codes) = self.interactive_trigger_codes.get_mut(section) else {
+                    return;
+                };
+                codes.push(trigger_code::SEARCH_SECTION_SPOILS);
+                let index = codes.len() - 1;
+                self.ensure_interactive_slot(index);
+                self.configure_spoils_window(map, index, slot.expect("checked above"));
+            }
+            (true, Some(index)) => {
+                self.ensure_interactive_slot(index);
+                self.configure_spoils_window(map, index, slot.expect("checked above"));
+            }
+            (false, Some(index)) => {
+                if let Some(codes) = self.interactive_trigger_codes.get_mut(section) {
+                    codes.remove(index);
+                }
+            }
+            (false, None) => {}
+        }
+    }
+
+    /// Removes the spoils row once its table is empty; the close path's half
+    /// of [`Self::sync_spoils_interactive`], which needs no map because an
+    /// emptied body only ever loses its row.
+    fn retire_empty_spoils_interactive(&mut self) {
+        let section = self.current_section;
+        if self
+            .clear_reward_items
+            .get(section)
+            .is_some_and(|items| items.iter().any(|item| *item != ItemId(0)))
+        {
+            return;
+        }
+        if let Some(codes) = self.interactive_trigger_codes.get_mut(section) {
+            codes.retain(|code| *code != trigger_code::SEARCH_SECTION_SPOILS);
+        }
+    }
+
+    /// Grows the interactive runtime arrays to hold `index`, which the
+    /// spoils row may push past the section's authored count.
+    fn ensure_interactive_slot(&mut self, index: usize) {
+        let interactives = &mut self.interactives;
+        while interactives.inside_aim.len() <= index {
+            interactives.inside_aim.push(false);
+        }
+        while interactives.yaw_degrees.len() <= index {
+            interactives.yaw_degrees.push(0.0);
+        }
+        while interactives.yaw_half_width_degrees.len() <= index {
+            interactives.yaw_half_width_degrees.push(5.0);
+        }
+        while interactives.min_pitch_degrees.len() <= index {
+            interactives.min_pitch_degrees.push(0.0);
+        }
+        while interactives.max_pitch_degrees.len() <= index {
+            interactives.max_pitch_degrees.push(0.0);
+        }
+    }
+
+    /// Writes the spoils corpse's reticle window into the interactive row:
+    /// the generous ±10-degree yaw and ±5-degree pitch forgiveness the body
+    /// search has always had, around the rendered corpse.
+    fn configure_spoils_window(&mut self, map: &LevelMap, index: usize, slot: usize) {
+        let Some(&body) = self.enemies.node_translations.get(slot) else {
+            return;
+        };
+        let camera = self.camera_position;
+        let anchor = self.section(map).anchor;
+        let yaw =
+            angle_between_2d_rays(camera[0], camera[2], body[0], body[2], anchor[0], anchor[2])
+                * orientation_sign(
+                    [anchor[0] - camera[0], anchor[2] - camera[2]],
+                    [body[0] - camera[0], body[2] - camera[2]],
+                ) as f32;
+        let (max_pitch, min_pitch) = pitch_window(
+            camera,
+            camera[1] - 1.6,
+            [body[0], body[1] + 0.8, body[2]],
+            body,
+            camera[1] <= body[1] + 0.8,
+        );
+        self.interactives.yaw_degrees[index] = yaw;
+        self.interactives.yaw_half_width_degrees[index] = 10.0;
+        self.interactives.min_pitch_degrees[index] = min_pitch - 5.0;
+        self.interactives.max_pitch_degrees[index] = max_pitch + 5.0;
+    }
+
     /// `updatePlayerLevelFromExperience()`, including the preserved
     /// `Math.min(10, playerLevel)` defect in the final band.
-    fn update_player_level_from_experience(&mut self, context: &mut DialogueContext) {
+    fn update_player_level_from_experience(
+        &mut self,
+        context: &mut DialogueContext,
+        effects: &mut FrameEffects,
+    ) {
         let experience = attribute(context, "experience");
         let level = attribute(context, "player-level");
         let updated = match experience {
@@ -2666,6 +3340,11 @@ impl GameplayState {
             _ => return,
         };
         set_attribute(context, "player-level", updated);
+        if updated > level && self.item_notifications {
+            effects
+                .game
+                .push(GameEvent::LevelNotification { level: updated });
+        }
     }
 
     // ------------------------------------------------------------------
@@ -2711,7 +3390,7 @@ impl GameplayState {
             return;
         }
         let section_index = self.current_section;
-        let cleared = self.cleared_by_location[self.current_location as usize][section_index];
+        let cleared = self.current_section_cleared();
         let section = self.section(map);
         let spawn_connections = section
             .enemies
@@ -3045,7 +3724,7 @@ impl GameplayState {
         if !self.enemies.inside_aim[index]
             || self.defeated[self.current_section][index]
             || !self.enemies.visible[index]
-            || self.cleared_by_location[self.current_location as usize][self.current_section]
+            || self.current_section_cleared()
         {
             self.aim.snap_active = false;
             return false;
@@ -3083,16 +3762,32 @@ impl GameplayState {
     }
 
     /// `updateActiveEnemyAimBounds()`.
+    ///
+    /// The recovered test is a generous box around the enemy: ten degrees of
+    /// yaw either side and the body's pitch window padded by five. On a
+    /// 176x208 canvas that yaw span is about a third of the screen, so a
+    /// cursor visibly off the target still counted as pointed at it.
+    ///
+    /// With recoil on, aiming is the point, so the window tightens to the
+    /// reticle itself — [`CROSSHAIR_AIM_HALF_WIDTH_DEGREES`] of yaw and the
+    /// body's own unpadded pitch extent, which is already a real hitbox.
+    /// Turning recoil off restores the recovered box along with the
+    /// recovered kick, so the forgiving original remains one setting away.
     fn update_active_enemy_aim_bounds(&mut self) {
         let active = self.enemies.active;
         if active < 0 {
             return;
         }
         let index = active as usize;
-        if self.aim.yaw_degrees <= self.enemies.yaw_degrees[index] - 10.0
-            || self.aim.yaw_degrees >= self.enemies.yaw_degrees[index] + 10.0
-            || self.aim.pitch_degrees < self.enemies.min_pitch_degrees[index] - 5.0
-            || self.aim.pitch_degrees > self.enemies.max_pitch_degrees[index] + 5.0
+        let (yaw_half_width, pitch_padding) = if self.recoil_enabled {
+            (CROSSHAIR_AIM_HALF_WIDTH_DEGREES, 0.0)
+        } else {
+            (10.0, 5.0)
+        };
+        if self.aim.yaw_degrees <= self.enemies.yaw_degrees[index] - yaw_half_width
+            || self.aim.yaw_degrees >= self.enemies.yaw_degrees[index] + yaw_half_width
+            || self.aim.pitch_degrees < self.enemies.min_pitch_degrees[index] - pitch_padding
+            || self.aim.pitch_degrees > self.enemies.max_pitch_degrees[index] + pitch_padding
         {
             self.enemies.inside_aim[index] = false;
         } else {
@@ -3102,6 +3797,12 @@ impl GameplayState {
 
     /// `updateSublevelCleared()`, redundant first write included.
     fn update_sublevel_cleared(&mut self, map: &LevelMap) {
+        if self.random_encounter_active {
+            // A standalone encounter room borrows a campaign location only so
+            // shared arrays remain addressable. Clearing it must not mark the
+            // origin's section zero as cleared.
+            return;
+        }
         let enemy_count = self.section(map).enemies.len();
         if enemy_count == 0 {
             self.cleared_by_location[self.current_location as usize][self.current_section] = true;
@@ -3114,12 +3815,23 @@ impl GameplayState {
             defeated == enemy_count;
     }
 
+    /// The campaign's persistent clear bit for the resident room. A random
+    /// encounter borrows its route origin only to keep shared location arrays
+    /// addressable; it must never inherit that origin room's cleared state.
+    fn current_section_cleared(&self) -> bool {
+        !self.random_encounter_active
+            && self
+                .cleared_by_location
+                .get(self.current_location.max(0) as usize)
+                .and_then(|sections| sections.get(self.current_section))
+                .copied()
+                .unwrap_or(false)
+    }
+
     /// `updateNearbyConnections()`: +/-10 degree yaw window against an `int`
     /// truncation of the stored yaw, gated on the mid-combat lock.
     fn update_nearby_connections(&mut self, map: &LevelMap) {
-        if !self.cleared_by_location[self.current_location as usize][self.current_section]
-            && self.enemies.visible_undefeated != 0
-        {
+        if !self.current_section_cleared() && self.enemies.visible_undefeated != 0 {
             return;
         }
         let count = self.section(map).viewpoints.len();
@@ -3135,13 +3847,18 @@ impl GameplayState {
 
     /// `updateNearbyInteractives()`: +/-5.0 degree float window.
     fn update_nearby_interactives(&mut self, map: &LevelMap) {
-        if !self.cleared_by_location[self.current_location as usize][self.current_section]
-            && self.enemies.visible_undefeated != 0
-        {
+        if !self.current_section_cleared() && self.enemies.visible_undefeated != 0 {
             return;
         }
         let count = self.interactive_trigger_codes[self.current_section].len();
         for index in 0..count {
+            let trigger = self.interactive_trigger_codes[self.current_section][index];
+            if self.turning_tutorial_body_locked(trigger) {
+                // The body is physically present for the visual tutorial, but
+                // it has no live aim target until both bandits are down.
+                self.interactives.inside_aim[index] = false;
+                continue;
+            }
             let yaw = self.interactives.yaw_degrees[index];
             let half_width = self
                 .interactives
@@ -3155,6 +3872,22 @@ impl GameplayState {
                 || self.aim.pitch_degrees > self.interactives.max_pitch_degrees[index]);
         }
         let _ = map;
+    }
+
+    /// The one content-specific interaction lock requested by the opening
+    /// tutorial. `cleared_by_location[0][1]` only becomes true after l0s1's
+    /// two authored enemies have both been defeated, and persists when the
+    /// player walks back into l0s0.
+    fn turning_tutorial_body_locked(&self, trigger: TriggerCode) -> bool {
+        trigger == trigger_code::PICKUP_JACKET_AND_ANTI_RADIATION
+            && self.current_location == TURNING_TUTORIAL_LOCATION
+            && self.current_section == TURNING_TUTORIAL_BODY_SECTION
+            && !self
+                .cleared_by_location
+                .get(TURNING_TUTORIAL_LOCATION as usize)
+                .and_then(|sections| sections.get(TURNING_TUTORIAL_BANDIT_SECTION))
+                .copied()
+                .unwrap_or(false)
     }
 
     /// `findNearbyUsableSublevelConnection()`: a query that records its
@@ -3205,6 +3938,12 @@ impl GameplayState {
         effects: &mut FrameEffects,
     ) {
         let trigger = self.interactive_trigger_codes[self.current_section][entity_index as usize];
+        // Input consumes the proximity result from the previous world update.
+        // Keep the tutorial lock here as well as in target acquisition so a
+        // stale aimed-at bit cannot open the body on the frame before combat.
+        if self.turning_tutorial_body_locked(trigger) {
+            return;
+        }
         let clear_trigger = |state: &mut Self| {
             state.interactive_trigger_codes[state.current_section][entity_index as usize] =
                 trigger_code::NONE;
@@ -3218,13 +3957,17 @@ impl GameplayState {
                 {
                     tier = MerchantTier::Secret;
                 }
-                self.open_shop(
-                    context,
-                    ShopScreen::Trade,
-                    crate::items::merchant_stock(tier).to_vec(),
-                    entity_index,
-                    effects,
-                );
+                // Merchants carry the PDA only until the player owns one:
+                // the first acquired PDA is permanent kit, so once bought it
+                // can never leave the inventory and the trader row would be
+                // dead stock forever.
+                let offer_pda = self.pda_map
+                    && !context
+                        .inventory
+                        .iter()
+                        .any(|item| item.item_type == crate::items::PDA);
+                let stock = crate::items::merchant_stock(tier, offer_pda).to_vec();
+                self.open_shop(context, ShopScreen::Trade, stock, entity_index, effects);
                 return;
             }
             if trigger != trigger_code::NONE {
@@ -3233,7 +3976,7 @@ impl GameplayState {
                 // exhausted phase (-1) opens nothing.
                 let phase = stalker_content::n70_dialogue_bindings()
                     .iter()
-                    .find(|binding| binding.speaker_id == trigger)
+                    .find(|binding| binding.speaker_id == trigger.0)
                     .map(|binding| {
                         stalker_content::DialogueId::new(binding.id.clone())
                             .ok()
@@ -3244,7 +3987,7 @@ impl GameplayState {
                     if phase >= 0 {
                         self.mode = PlayMode::Dialogue;
                         self.active_dialogue_interactive = Some(entity_index);
-                        effects.begin_dialogue_speaker = Some(trigger);
+                        effects.begin_dialogue_speaker = Some(trigger.0);
                     }
                 }
             }
@@ -3253,9 +3996,46 @@ impl GameplayState {
         if !(trigger_code::UNLOCK_MAP_AND_PICKUP_131..=trigger_code::SCRIPTED_LAST)
             .contains(&trigger)
         {
-            if trigger > trigger_code::DIRECT_ITEM_GRANT_ABOVE || trigger == item_id::MAP_UNLOCK {
-                self.add_inventory_item(context, trigger, effects);
+            if trigger > trigger_code::DIRECT_ITEM_GRANT_ABOVE
+                || ItemId(trigger.0) == item_id::MAP_UNLOCK
+            {
+                self.add_inventory_item(context, ItemId(trigger.0), effects);
                 clear_trigger(self);
+                return;
+            }
+            if trigger == trigger_code::PICKUP_FIRST_AID_KIT_AND_PDA {
+                // The source-authored l0s0 body. Offered through the recovered transfer
+                // screen rather than granted outright, because a body that
+                // carries two things is exactly what that screen is for — and
+                // the player keeps the medkit they came for either way.
+                self.open_shop(
+                    context,
+                    ShopScreen::Transfer,
+                    vec![item_id::FIELD_FIRST_AID_KIT, crate::items::PDA],
+                    entity_index,
+                    effects,
+                );
+                return;
+            }
+            if trigger == trigger_code::PICKUP_JACKET_AND_ANTI_RADIATION {
+                // The source-authored l0s1 body, for the same reason: two things, so
+                // the recovered transfer screen is what offers them.
+                self.open_shop(
+                    context,
+                    ShopScreen::Transfer,
+                    vec![item_id::LEATHER_JACKET, item_id::ANTI_RADIATION_COMPLEX],
+                    entity_index,
+                    effects,
+                );
+                return;
+            }
+            if trigger == trigger_code::SEARCH_SECTION_SPOILS {
+                // The fallen enemy holding the section's unclaimed clear
+                // rewards, searched exactly like the authored bodies above.
+                // The table stays the owner of anything the player leaves;
+                // the close path returns leftovers to it.
+                let items = self.take_section_clear_rewards();
+                self.open_shop(context, ShopScreen::Transfer, items, entity_index, effects);
                 return;
             }
             if trigger == trigger_code::PICKUP_HOLLOW_AND_MAGAZINE {
@@ -3272,7 +4052,7 @@ impl GameplayState {
                 self.open_shop(
                     context,
                     ShopScreen::Transfer,
-                    vec![trigger],
+                    vec![ItemId(trigger.0)],
                     entity_index,
                     effects,
                 );
@@ -3380,9 +4160,7 @@ impl GameplayState {
     /// `tryEnterSublevelConnection(byte)`, including the dead-connection
     /// quirk that records `transitionStartViewpointIndex` before bailing.
     fn try_enter_sublevel_connection(&mut self, map: &LevelMap, connection_index: i8) {
-        if !(self.cleared_by_location[self.current_location as usize][self.current_section]
-            || self.enemies.visible_undefeated == 0)
-        {
+        if !(self.current_section_cleared() || self.enemies.visible_undefeated == 0) {
             return;
         }
         self.transition.start_viewpoint = self.current_connection;
@@ -3477,6 +4255,7 @@ impl GameplayState {
             self.transition.start_yaw_degrees = if first_yaw != 180.0 { first_yaw } else { 0.0 };
             self.transition.end_yaw_degrees = self.transition.start_yaw_degrees + second_yaw;
             self.transition.started_at_millis = self.simulation_time_millis as i32;
+            self.transition.last_footstep_pulse = None;
             // snapshotCameraPosition().
             self.transition.saved_camera_position = self.camera_position;
         }
@@ -3507,13 +4286,20 @@ impl GameplayState {
         // The walk arms share one footstep pulse on the per-leg clock: leg 1
         // measures from the blend's end (`index4 = index3`), leg 2 subtracts
         // the first leg's duration before the modulo.
-        let leg_millis = if leg_elapsed <= self.transition.first_leg_duration_millis {
-            leg_elapsed
-        } else {
+        let second_leg = leg_elapsed > self.transition.first_leg_duration_millis;
+        let leg_millis = if second_leg {
             leg_elapsed - self.transition.first_leg_duration_millis
+        } else {
+            leg_elapsed
         };
         if leg_millis % 800 < 100 {
-            self.play_sound(effects, "footstep");
+            // One footstep per recovered pulse window; see
+            // `TransitionState::last_footstep_pulse`.
+            let pulse = (second_leg, leg_millis / 800);
+            if self.transition.last_footstep_pulse != Some(pulse) {
+                self.transition.last_footstep_pulse = Some(pulse);
+                self.play_sound(effects, "footstep");
+            }
         }
     }
 
@@ -3568,6 +4354,29 @@ impl GameplayState {
         effects: &mut FrameEffects,
     ) {
         let section_index = self.current_section;
+        // Standing in a room is what puts it on the PDA map. This is the one
+        // place every arrival passes through — a new game, a section walk, a
+        // location load and a restore all end here — so it is the one place
+        // that needs to say so.
+        let location_index = self.current_location.max(0) as usize;
+        if let Some(location) = self.visited_by_location.get_mut(location_index) {
+            if let Some(visited) = location.get_mut(section_index) {
+                *visited = true;
+            }
+        }
+        // Every door this room has is a room the player now knows exists.
+        let doors: Vec<usize> = map.sections[section_index]
+            .viewpoints
+            .iter()
+            .filter_map(|viewpoint| viewpoint.destination_section_index)
+            .collect();
+        if let Some(location) = self.sensed_by_location.get_mut(location_index) {
+            for door in doors {
+                if let Some(sensed) = location.get_mut(door) {
+                    *sensed = true;
+                }
+            }
+        }
         let section = &map.sections[section_index];
         let count = section.enemies.len();
         // `World.enemyMovementCycleMillis` is a static: 2000 from
@@ -3652,6 +4461,9 @@ impl GameplayState {
                 .chain(std::iter::repeat(0))
                 .take(count.max(10))
                 .collect(),
+            // Wounds do not survive a section load: the recovered runtime
+            // rebuilds its whole encounter table here.
+            damage_taken: vec![0; count.max(10)],
             ..EncounterState::empty()
         };
         self.connections.needs_no_item = section
@@ -3772,6 +4584,11 @@ impl GameplayState {
         self.map_return_mode = self.mode;
         self.mode = PlayMode::WorldMap;
         self.commit_map_travel_selection(context);
+        if let Some(destination) = self.map_continuation_destination {
+            if is_map_location_available(context, self.current_location, destination) {
+                self.selected_location = destination;
+            }
+        }
     }
 
     /// `commitMapTravelSelection()`.
@@ -3866,7 +4683,15 @@ impl GameplayState {
             if self.travel.active {
                 return;
             }
-            if self.selected_location == self.current_location && !self.world_unloaded {
+            // Mid-route after a cleared ambush the marker stands at the
+            // stored fractional pixel, not at any location: confirming the
+            // origin is then a real journey back the way they came, not the
+            // recovered map close — the standalone ambush room is nowhere to
+            // stay.
+            if self.selected_location == self.current_location
+                && !self.world_unloaded
+                && self.map_position_override.is_none()
+            {
                 self.mode = self.map_return_mode;
                 effects.unpause = true;
                 return;
@@ -3882,8 +4707,16 @@ impl GameplayState {
             // simulation clock.
             self.travel.started_at_millis = now_milliseconds;
             self.travel.start_location = self.current_location as i8;
+            self.travel.start_position = self.map_position_override;
+            self.travel.encounter_fraction_per_mille = None;
             self.travel.active = true;
             self.map_travel_origin_section = self.current_section as i8;
+            effects.travel_started = Some(TravelDeparture {
+                origin_location: self.current_location,
+                origin_section: self.current_section,
+                destination_location: self.selected_location,
+                start_position: self.map_position_override,
+            });
             self.current_location = self.selected_location;
             return;
         }
@@ -3948,6 +4781,7 @@ impl GameplayState {
         &mut self,
         now_milliseconds: i64,
         map_positions: Option<&[[i32; 2]; crate::locations::LOCATION_COUNT]>,
+        effects: &mut FrameEffects,
     ) {
         if self.mode != PlayMode::WorldMap || !self.travel.active {
             return;
@@ -3955,7 +4789,10 @@ impl GameplayState {
         let elapsed = now_milliseconds.wrapping_sub(self.travel.started_at_millis) as i32;
         let duration = map_positions
             .map(|positions| {
-                let start = positions[self.travel.start_location.max(0) as usize];
+                let start = self
+                    .travel
+                    .start_position
+                    .unwrap_or_else(|| positions[self.travel.start_location.max(0) as usize]);
                 let end = positions[self.selected_location.max(0) as usize];
                 let dx = end[0] - start[0];
                 let dy = end[1] - start[1];
@@ -3963,10 +4800,37 @@ impl GameplayState {
                 1000 * distance / 30
             })
             .unwrap_or(0);
+        if let (Some(positions), Some(fraction)) =
+            (map_positions, self.travel.encounter_fraction_per_mille)
+        {
+            if duration > 0 && elapsed.saturating_mul(1_000) >= duration * i32::from(fraction) {
+                let origin = i32::from(self.travel.start_location.max(0));
+                let route = crate::encounter::EncounterRoute {
+                    origin_location: origin,
+                    destination_location: self.selected_location,
+                    fraction_per_mille: fraction,
+                };
+                self.map_position_override = route.map_position(positions);
+                self.map_continuation_destination = Some(self.selected_location);
+                self.current_location = origin;
+                self.travel.active = false;
+                self.travel.start_location = -1;
+                self.travel.start_position = None;
+                self.travel.encounter_fraction_per_mille = None;
+                self.travel.complete_pending = false;
+                self.mode = PlayMode::LoadRequested;
+                effects.encounter_reached = true;
+                return;
+            }
+        }
         if elapsed > duration || duration <= 0 {
             self.travel.active = false;
             self.travel.complete_pending = true;
             self.travel.start_location = -1;
+            self.travel.start_position = None;
+            self.travel.encounter_fraction_per_mille = None;
+            self.map_position_override = None;
+            self.map_continuation_destination = None;
         }
     }
 
@@ -3986,6 +4850,7 @@ impl GameplayState {
         effects: &mut FrameEffects,
     ) {
         self.current_location = location;
+        self.loot_body_by_section = vec![None; map.sections.len()];
         // resetLocationRuntimeState.
         context.flags.remove("map-available");
         context.quest_items.clear();
@@ -4006,7 +4871,7 @@ impl GameplayState {
                     .filter(|instance| {
                         instance.kind == stalker_scene::LevelInstanceKind::Interactive
                     })
-                    .map(|instance| i16::from(instance.state.unwrap_or(0)))
+                    .map(|instance| TriggerCode(i16::from(instance.state.unwrap_or(0))))
                     .collect()
             })
             .collect();
@@ -4018,7 +4883,7 @@ impl GameplayState {
                 section
                     .indices
                     .iter()
-                    .map(|reward| i16::from(*reward))
+                    .map(|reward| ItemId(i16::from(*reward)))
                     .collect()
             })
             .collect();
@@ -4128,6 +4993,7 @@ impl GameplayState {
                 radiation_defense_percent: saved.player.radiation_defense_percent,
                 maximum_carry_weight_tenths: saved.player.maximum_carry_weight_tenths,
                 attribute_upgrade_counts: saved.player.attribute_upgrade_counts,
+                artifact_accuracy_delta: saved.player.artifact_accuracy_delta,
                 equipped_item_instance_ids_by_slot: saved.player.equipped_item_instance_ids_by_slot,
                 ..PlayerCombat::new_game()
             },
@@ -4148,6 +5014,8 @@ impl GameplayState {
             interactive_trigger_codes: vec![Vec::new(); map.sections.len()],
             clear_reward_items: vec![Vec::new(); map.sections.len()],
             cleared_by_location: vec![vec![false; MAX_SECTIONS]; crate::locations::LOCATION_COUNT],
+            visited_by_location: vec![vec![false; MAX_SECTIONS]; crate::locations::LOCATION_COUNT],
+            sensed_by_location: vec![vec![false; MAX_SECTIONS]; crate::locations::LOCATION_COUNT],
             defeated: vec![Vec::new(); map.sections.len()],
             last_radiation_tick_millis: 0,
             radiation_damage_active: false,
@@ -4155,19 +5023,40 @@ impl GameplayState {
             selected_location: saved.current_location,
             map_return_mode: PlayMode::Playing,
             map_travel_origin_section: 0,
+            map_position_override: saved.map_position_override,
+            map_continuation_destination: saved.map_continuation_destination,
+            random_encounter_active: saved.random_encounter_active,
+            // The record restores over an unloaded world; the reward tables
+            // are rebuilt empty until the confirm reloads the location, so no
+            // corpse has anything left to give.
+            loot_body_by_section: vec![None; map.sections.len()],
             travel: TravelState {
                 active: false,
                 started_at_millis: 0,
                 // `Hud.mapTravelStartLocation` is the one Hud field in the
                 // record.
                 start_location: saved.travel.start_location,
+                start_position: saved.travel.start_position,
+                encounter_fraction_per_mille: saved.travel.encounter_fraction_per_mille,
                 complete_pending: false,
             },
             ending: EndingState::default(),
             active_dialogue_interactive: None,
             slot_accurate_item_selection: saved.slot_accurate_item_selection,
+            weapon_recoil_active: false,
+            weapon_recoil_started_at_millis: 0,
+            weapon_recoil_shot: 0,
+            modern_reload_flow: saved.modern_reload_flow,
+            auto_reload: saved.auto_reload,
+            auto_pickup: saved.auto_pickup,
+            recoil_enabled: saved.recoil_enabled,
+            modern_weapon_balance: saved.modern_weapon_balance,
+            pda_map: saved.pda_map,
+            item_notifications: saved.item_notifications,
             preserve_shop_selection: saved.preserve_shop_selection,
             counterparty_first_shop: saved.counterparty_first_shop,
+            safe_transfer_pickups: saved.safe_transfer_pickups,
+            corpse_clear_rewards: saved.corpse_clear_rewards,
             aim_assist: saved.aim_assist,
             shop: None,
             world_unloaded: true,
@@ -4228,6 +5117,90 @@ impl GameplayState {
             self.compute_enemy_aim_bounds(map, index as i8, stance);
         }
         self.compute_interactive_aim_bounds(map);
+    }
+
+    /// The recovered recoil offset for this frame, in degrees.
+    ///
+    /// Zero while the player has the setting off, and outside the rise.
+    ///
+    /// The recovered ramp is `(6.0 * elapsed) / 200.0` degrees — note the
+    /// parenthesisation, never `6.0 * (elapsed / 200.0)` — climbing to three
+    /// degrees at 100 ms. The recovered camera then rolled that same ramp
+    /// back down and returned exactly to the aim, so a burst left the player
+    /// pointing where they started.
+    ///
+    /// This port keeps the rise and drops the return: at the top of the ramp
+    /// [`Self::settle_weapon_recoil`] folds the offset into the aim itself,
+    /// so the shot has actually moved the gun and the player pulls back down.
+    /// The camera never jumps, because the fold adds exactly what the offset
+    /// stops contributing.
+    pub fn weapon_recoil_degrees(&self) -> f32 {
+        self.weapon_recoil_offset().0
+    }
+
+    /// This frame's kick as `(pitch, yaw)` degrees.
+    ///
+    /// The shape is the weapon's own pattern step; the ramp across the rise
+    /// is the recovered `(6 * elapsed) / 200` curve, normalised so the step
+    /// is reached at the top of it.
+    pub fn weapon_recoil_offset(&self) -> (f32, f32) {
+        if !self.recoil_enabled || !self.weapon_recoil_active {
+            return (0.0, 0.0);
+        }
+        let elapsed = self.simulation_time_millis as i32 - self.weapon_recoil_started_at_millis;
+        if !(0..=WEAPON_RECOIL_RISE_MILLIS).contains(&elapsed) {
+            return (0.0, 0.0);
+        }
+        // The recovered ramp reaches three degrees at the top of the rise;
+        // dividing by that turns it into the 0..1 progress the step scales.
+        let progress = ((6.0 * elapsed as f32) / 200.0) / 3.0;
+        let (pitch, yaw) = self.weapon_recoil_step();
+        (pitch * progress, yaw * progress)
+    }
+
+    /// The step of the current weapon's pattern this shot lands on.
+    fn weapon_recoil_step(&self) -> (f32, f32) {
+        let pattern = crate::items::weapon_recoil_pattern(self.player.current_weapon_slot);
+        if pattern.is_empty() || self.weapon_recoil_shot == 0 {
+            return (0.0, 0.0);
+        }
+        pattern[(self.weapon_recoil_shot as usize - 1) % pattern.len()]
+    }
+
+    /// Folds a finished kick into the aim and closes the window.
+    ///
+    /// Both halves happen together on purpose: the offset the camera loses is
+    /// exactly the aim it gains, so the frame the recoil settles on is
+    /// visually identical to the one before it.
+    fn settle_weapon_recoil(&mut self, map: &LevelMap) {
+        if !self.weapon_recoil_active
+            || self.simulation_time_millis as i32 - self.weapon_recoil_started_at_millis
+                <= WEAPON_RECOIL_RISE_MILLIS
+        {
+            return;
+        }
+        self.fold_weapon_recoil_into_aim(map);
+    }
+
+    /// Folds the current kick into the aim now, whatever the rise has
+    /// reached. Firing again mid-rise takes this path: a burst is a *sum* of
+    /// its pattern steps, so a shot that has not finished rising still owes
+    /// the aim its step — dropping it would make fast fire recoil less than
+    /// slow fire, which is exactly backwards.
+    fn fold_weapon_recoil_into_aim(&mut self, map: &LevelMap) {
+        let (pitch, yaw) = if self.recoil_enabled {
+            self.weapon_recoil_step()
+        } else {
+            (0.0, 0.0)
+        };
+        self.weapon_recoil_active = false;
+        if pitch == 0.0 && yaw == 0.0 {
+            return;
+        }
+        // Through the recovered clamps, so a kick can never point the aim
+        // somewhere the player could not have aimed themselves.
+        self.aim.pitch_degrees = (self.aim.pitch_degrees + pitch).clamp(-50.0, 50.0);
+        self.aim.yaw_degrees = self.clamp_aim_yaw(map, self.aim.yaw_degrees + yaw);
     }
 
     /// `computeEnemyAimBounds(byte, byte, byte)`.
@@ -4373,6 +5346,28 @@ impl GameplayState {
                 continue;
             };
             self.apply_interactive_visual_bounds(index, anchor, bounds);
+        }
+        // The spoils row sits past the authored instances, so the loop above
+        // never reaches it; its window comes from the rendered corpse. This
+        // is what restores the window when a section with an unsearched body
+        // is re-entered.
+        let spoils = self
+            .interactive_trigger_codes
+            .get(self.current_section)
+            .and_then(|codes| {
+                codes
+                    .iter()
+                    .position(|code| *code == trigger_code::SEARCH_SECTION_SPOILS)
+            });
+        if let (Some(index), Some(slot)) = (
+            spoils,
+            self.loot_body_by_section
+                .get(self.current_section)
+                .copied()
+                .flatten(),
+        ) {
+            self.ensure_interactive_slot(index);
+            self.configure_spoils_window(map, index, slot);
         }
     }
 
@@ -4548,7 +5543,7 @@ impl GameplayState {
 
         // The update tail requires PLAYING.
         if self.mode == PlayMode::Playing {
-            self.update_player_level_from_experience(context);
+            self.update_player_level_from_experience(context, effects);
             let ending = context.flags.contains("ending-cutscene-active");
             self.player.hostile_target_in_crosshair = self.acquire_enemy_aim(ending);
             self.resolve_hostile_attack(random, effects);
@@ -4622,7 +5617,7 @@ impl GameplayState {
         // The map screen's own paint (drawMapTravelScreen) closes the frame;
         // its marker-arrival test is the completion latch the next frame's
         // update consumes.
-        self.detect_travel_completion(now_milliseconds, map_positions);
+        self.detect_travel_completion(now_milliseconds, map_positions, effects);
     }
 
     /// `handleGameplayInput()`'s recovered arms.
@@ -4745,11 +5740,54 @@ impl GameplayState {
         yaw
     }
 
+    /// Whether the weapon in a slot is already carrying a full clip.
+    ///
+    /// The pistol's twelve are the recovered refill; a rifle's capacity is the
+    /// magazine that loads it, so the two answers come from the same recovered
+    /// tables the reload itself reads.
+    fn weapon_is_full(&self, slot: WeaponSlot) -> bool {
+        let loaded = self
+            .player
+            .weapon_ammo_by_slot
+            .get(slot.index())
+            .copied()
+            .unwrap_or(0);
+        let capacity = if slot == weapon_slot::PISTOL {
+            12
+        } else {
+            crate::items::magazine_rule_for_slot(slot).map_or(0, |(_, rounds)| rounds)
+        };
+        capacity > 0 && loaded >= capacity
+    }
+
     /// `reloadWeapon(byte)`: the pistol refuses, a rifle needs its magazine,
     /// and a failed reload has already dropped the zoom.
     fn reload_weapon(&mut self, context: &mut DialogueContext, effects: &mut FrameEffects) {
         let slot = self.player.current_weapon_slot;
-        if slot == weapon_slot::PISTOL || self.player.switch_animation_active {
+        if self.player.switch_animation_active {
+            return;
+        }
+        // A full weapon has nothing to reload. The recovered `reloadWeapon`
+        // never asks: it spends the magazine and refills a clip that was
+        // already full, which costs the player a magazine for nothing.
+        if self.modern_reload_flow && self.weapon_is_full(slot) {
+            return;
+        }
+        // The pistol's ammunition is infinite: its reload needs no magazine
+        // item and always succeeds, which is what keeps the accepted
+        // empty-clip rule from ever stranding a player. Everything else —
+        // the animation, its duration, the zoom drop — is the recovered
+        // rifle path.
+        if slot == weapon_slot::PISTOL {
+            if !self.modern_reload_flow {
+                // The recovered pistol has no reload at all.
+                return;
+            }
+            self.player.zoom_active = false;
+            self.player.weapon_ammo_by_slot[weapon_slot::PISTOL.index()] = 12;
+            self.player.transition_sound_played = false;
+            self.player.reload_animation_active = true;
+            self.player.reload_started_at_millis = self.simulation_time_millis as i32;
             return;
         }
         self.player.zoom_active = false;
@@ -4777,7 +5815,7 @@ impl GameplayState {
         context: &mut DialogueContext,
         effects: &mut FrameEffects,
     ) {
-        let target = if self.player.current_weapon_slot == 0 {
+        let target = if self.player.current_weapon_slot == weapon_slot::PISTOL {
             let Some(id) = self.player.equipped_item_instance_ids_by_slot[0] else {
                 return;
             };
@@ -4816,6 +5854,10 @@ impl GameplayState {
             }
             PlayMode::Playing => {
                 self.update_sublevel_cleared(map);
+                // The recoil's settle half. The rising offset itself is
+                // derived in `scene_pose`, so the camera cannot hold a stale
+                // kick between the two owners.
+                self.settle_weapon_recoil(map);
                 let ending = context.flags.contains("ending-cutscene-active");
                 self.update_enemy_visibility(map, ending);
                 self.update_enemy_runtime(map, context, random, effects);
@@ -5002,6 +6044,45 @@ pub fn secret_trader_unlocked(context: &DialogueContext) -> bool {
         .any(|(dialogue, phase)| dialogue.as_str() == "parent" && *phase >= 3)
 }
 
+/// The campaign site whose Basic-tier merchant [`secret_trader_unlocked`]
+/// promotes: `(location, section_index)`, the same pair
+/// `dispatch_world_entity_interaction` checks before upgrading the tier.
+pub const SECRET_TRADER_SITE: (i32, usize) = (SECRET_TRADER_LOCATION, SECRET_TRADER_SECTION);
+
+/// Accepted port addition: once Whistler was rescued (his first-aid quest —
+/// never after his death or a refusal, which leave the flag unset) and
+/// Parent's coffee quest is complete, the campaign seats him at the l1s0
+/// campfire with a one-line dismissal. Both facts already have save-backed
+/// owners — the rescue flag and Parent's phase — so no new state is added.
+/// See `docs/BEHAVIORAL_DIFFERENCES.md`.
+pub fn whistler_retired_to_camp(context: &DialogueContext) -> bool {
+    context.flags.contains(WHISTLER_RESCUE_FLAG) && secret_trader_unlocked(context)
+}
+
+/// The campfire site the retirement stages: the same `(location, section)`
+/// pair whose Basic merchant the coffee quest promotes.
+pub const WHISTLER_CAMP_SITE: (i32, usize) = (SECRET_TRADER_LOCATION, SECRET_TRADER_SECTION);
+
+/// The section-local index of the interactive the unlock promotes: the
+/// entity at the secret site whose trigger code is the Basic merchant tier.
+///
+/// The position is counted among the section's interactives — the same
+/// filtered order `interactive_trigger_codes` is built over and the
+/// placement graph publishes as `kind_index` — so presentation reskins
+/// exactly the entity gameplay promotes, from this one owner, instead of
+/// mirroring a hardcoded index.
+pub fn secret_trader_interactive_index(map: &LevelMap) -> Option<usize> {
+    map.sections
+        .get(SECRET_TRADER_SITE.1)?
+        .instances
+        .iter()
+        .filter(|instance| instance.kind == stalker_scene::LevelInstanceKind::Interactive)
+        .position(|instance| {
+            MerchantTier::from_trigger(TriggerCode(i16::from(instance.state.unwrap_or(0))))
+                == Some(MerchantTier::Basic)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5103,7 +6184,7 @@ mod tests {
         context.flags.remove(WHISTLER_RESCUE_FLAG);
         context
             .quest_items
-            .push(i16::from(BLOCKED_STASH_QUEST_ITEM));
+            .push(ItemId(i16::from(BLOCKED_STASH_QUEST_ITEM)));
         assert!(connection_requirement_satisfied(
             BLOCKED_STASH_LOCATION,
             BLOCKED_STASH_SOURCE_SECTION,
@@ -5238,6 +6319,272 @@ mod tests {
         assert_eq!(state.aim.yaw_degrees, -4.0, "the target may not steer aim");
         assert!(!state.aim.snap_active, "manual aim must remain writable");
         assert_eq!(state.aim.snap_started_at_millis, -1);
+    }
+
+    #[test]
+    fn an_encounter_does_not_inherit_its_route_origins_cleared_combat_gate() {
+        let map = one_enemy_map(0.0, [0.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
+        let mut state = firing_state(&map, crate::CharacterRig::default());
+        state.enemies.inside_aim[0] = true;
+        state.enemies.visible[0] = true;
+        state.cleared_by_location[0][0] = true;
+
+        assert!(
+            !state.acquire_enemy_aim(false),
+            "an ordinary cleared campaign room stays non-hostile"
+        );
+        state.random_encounter_active = true;
+        assert!(
+            state.acquire_enemy_aim(false),
+            "the standalone encounter must remain targetable and damageable"
+        );
+        state.player.hostile_target_in_crosshair = true;
+        state.player.switch_animation_active = false;
+        let mut context = DialogueContext::default();
+        let mut effects = FrameEffects::default();
+        let mut random = JavaRandom::new(4);
+        for _ in 0..100 {
+            state.player.weapon_ammo_by_slot[weapon_slot::PISTOL.index()] = 12;
+            state.fire_weapon(&map, &mut context, &mut random, &mut effects);
+            if state.defeated[0][0] {
+                break;
+            }
+        }
+        assert!(
+            state.defeated[0][0],
+            "a landed encounter shot must reach the ordinary damage path"
+        );
+    }
+
+    #[test]
+    fn clear_rewards_wait_on_a_selectable_spoils_body() {
+        let mut map = one_enemy_map(0.0, [0.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
+        map.sections[0].indices = vec![
+            item_id::FIELD_FIRST_AID_KIT.0 as u8,
+            item_id::QUEST_ITEM_127.0 as u8,
+            item_id::MONEY_100.0 as u8,
+            item_id::AKS_74U_MAGAZINE.0 as u8,
+        ];
+        let mut state = firing_state(&map, crate::CharacterRig::default());
+        state.enemies.aimed = 0;
+        let mut context = DialogueContext::default();
+        // Real-play inventory shape: the pistol owns slot 0, which the
+        // recovered money self-activation relies on (its removal scan skips
+        // slot 0).
+        context.push_inventory_item(item_id::FORT_12_PISTOL);
+        let mut effects = FrameEffects::default();
+        let mut random = JavaRandom::new(7);
+        let authored_interactives = state.interactive_trigger_codes[0].len();
+
+        state.record_enemy_defeat(&map, &mut context, &mut random, &mut effects);
+
+        // The special records never wait on the body: the quest key and the
+        // money enter directly, only the two carried items remain staged.
+        assert!(
+            context.quest_items.contains(&item_id::QUEST_ITEM_127),
+            "the quest key is granted at the clear"
+        );
+        assert_eq!(context.money, 100, "the money record becomes balance");
+        assert_eq!(
+            context
+                .inventory
+                .iter()
+                .map(|item| item.item_type)
+                .collect::<Vec<_>>(),
+            vec![item_id::FORT_12_PISTOL],
+            "ordinary items are not auto-granted and no money row remains"
+        );
+        assert_eq!(state.loot_body_by_section[0], Some(0));
+        assert_eq!(
+            state.clear_reward_items[0],
+            vec![
+                item_id::FIELD_FIRST_AID_KIT,
+                ItemId(0),
+                ItemId(0),
+                item_id::AKS_74U_MAGAZINE
+            ],
+            "the section table stays the owner of the unclaimed items"
+        );
+
+        // The body is one more interactive: the same trigger table and aim
+        // windows the l0s0 body uses, so the select cursor finds it.
+        let spoils_index = authored_interactives;
+        assert_eq!(
+            state.interactive_trigger_codes[0].get(spoils_index),
+            Some(&trigger_code::SEARCH_SECTION_SPOILS)
+        );
+
+        // An ambush's separately rolled road reward joins the same table.
+        state.stage_clear_reward(
+            &map,
+            &mut context,
+            item_id::ANTI_RADIATION_COMPLEX,
+            &mut effects,
+        );
+        let loot = vec![
+            item_id::FIELD_FIRST_AID_KIT,
+            item_id::AKS_74U_MAGAZINE,
+            item_id::ANTI_RADIATION_COMPLEX,
+        ];
+        assert!(
+            state.shop.is_none(),
+            "winning must not open the body automatically"
+        );
+        state.aim.yaw_degrees = state.interactives.yaw_degrees[spoils_index];
+        state.aim.pitch_degrees = (state.interactives.min_pitch_degrees[spoils_index]
+            + state.interactives.max_pitch_degrees[spoils_index])
+            / 2.0;
+        state.interactives.inside_aim[spoils_index] = true;
+        state.handle_gameplay_input(
+            &map,
+            &mut context,
+            &mut JavaRandom::new(2),
+            &FrameInput {
+                fire: true,
+                ..FrameInput::default()
+            },
+            100,
+            false,
+            &mut effects,
+        );
+        assert_eq!(
+            state.shop.as_ref().unwrap().counterparty_items,
+            loot,
+            "FIRE on the selected corpse opens its complete haul"
+        );
+
+        // Leaving without taking anything returns the spoils to the section
+        // table on the same corpse, so it can be searched again.
+        state.handle_shop_input(
+            &mut context,
+            &FrameInput {
+                shop_close: true,
+                ..FrameInput::default()
+            },
+            &mut effects,
+        );
+        assert_eq!(state.clear_reward_items[0], loot);
+        assert_eq!(state.loot_body_by_section[0], Some(0));
+        assert_eq!(
+            state.interactive_trigger_codes[0].get(spoils_index),
+            Some(&trigger_code::SEARCH_SECTION_SPOILS),
+            "an unemptied body keeps its trigger"
+        );
+
+        // Emptying the body retires the row: search everything out.
+        state.interactives.inside_aim[spoils_index] = true;
+        state.handle_gameplay_input(
+            &map,
+            &mut context,
+            &mut JavaRandom::new(2),
+            &FrameInput {
+                fire: true,
+                ..FrameInput::default()
+            },
+            200,
+            false,
+            &mut effects,
+        );
+        for _ in 0..loot.len() {
+            state.handle_shop_input(
+                &mut context,
+                &FrameInput {
+                    shop_confirm: true,
+                    ..FrameInput::default()
+                },
+                &mut effects,
+            );
+        }
+        assert_eq!(
+            context
+                .inventory
+                .iter()
+                .map(|item| item.item_type)
+                .collect::<Vec<_>>(),
+            std::iter::once(item_id::FORT_12_PISTOL)
+                .chain(loot.iter().copied())
+                .collect::<Vec<_>>(),
+            "taking everything moves the haul into the inventory"
+        );
+        assert!(
+            !state.interactive_trigger_codes[0].contains(&trigger_code::SEARCH_SECTION_SPOILS),
+            "an emptied body stops being a target"
+        );
+    }
+
+    #[test]
+    fn auto_pickup_grants_the_ordinary_items_at_the_kill() {
+        let mut map = one_enemy_map(0.0, [0.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
+        map.sections[0].indices = vec![
+            item_id::FIELD_FIRST_AID_KIT.0 as u8,
+            item_id::AKS_74U_MAGAZINE.0 as u8,
+        ];
+        let mut state = firing_state(&map, crate::CharacterRig::default());
+        state.auto_pickup = true;
+        state.enemies.aimed = 0;
+        let mut context = DialogueContext::default();
+        let mut effects = FrameEffects::default();
+        let mut random = JavaRandom::new(7);
+
+        state.record_enemy_defeat(&map, &mut context, &mut random, &mut effects);
+
+        assert_eq!(
+            context
+                .inventory
+                .iter()
+                .map(|item| item.item_type)
+                .collect::<Vec<_>>(),
+            vec![item_id::FIELD_FIRST_AID_KIT, item_id::AKS_74U_MAGAZINE],
+            "the opt-in grants the items directly"
+        );
+        assert!(
+            !state.interactive_trigger_codes[0].contains(&trigger_code::SEARCH_SECTION_SPOILS),
+            "nothing is left to search"
+        );
+    }
+
+    #[test]
+    fn clearing_corpse_clear_rewards_restores_the_recovered_automatic_award() {
+        let mut map = one_enemy_map(0.0, [0.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
+        map.sections[0].indices = vec![
+            item_id::FIELD_FIRST_AID_KIT.0 as u8,
+            item_id::AKS_74U_MAGAZINE.0 as u8,
+        ];
+        let mut state = firing_state(&map, crate::CharacterRig::default());
+        state.corpse_clear_rewards = false;
+        state.enemies.aimed = 0;
+        let mut context = DialogueContext::default();
+        let mut effects = FrameEffects::default();
+        let mut random = JavaRandom::new(7);
+
+        state.record_enemy_defeat(&map, &mut context, &mut random, &mut effects);
+
+        assert_eq!(
+            context
+                .inventory
+                .iter()
+                .map(|item| item.item_type)
+                .collect::<Vec<_>>(),
+            vec![item_id::FIELD_FIRST_AID_KIT, item_id::AKS_74U_MAGAZINE],
+            "the oracle policy grants the recovered award at the kill"
+        );
+        assert_eq!(state.clear_reward_items[0], vec![ItemId(0), ItemId(0)]);
+        assert_eq!(state.loot_body_by_section[0], None);
+
+        // A standalone ambush still stages its spoils on the corpse: the
+        // encounter is an addition with no recovered award to return to.
+        state.defeated[0][0] = false;
+        state.enemies.defeated_count = 0;
+        state.random_encounter_active = true;
+        state.clear_reward_items[0] = vec![item_id::FIELD_FIRST_AID_KIT];
+        let before = context.inventory.len();
+        state.record_enemy_defeat(&map, &mut context, &mut random, &mut effects);
+        assert_eq!(context.inventory.len(), before);
+        assert_eq!(state.loot_body_by_section[0], Some(0));
+        assert_eq!(
+            state.clear_reward_items[0],
+            vec![item_id::FIELD_FIRST_AID_KIT]
+        );
     }
 
     /// The recovered strobe: dark outside the firing window, and inside it a
@@ -5393,12 +6740,78 @@ mod tests {
         state.simulation_time_millis = 1_000;
         let mut context = DialogueContext::default();
         let mut effects = FrameEffects::default();
+        let mut random = JavaRandom::new(7);
 
-        state.record_enemy_defeat(&map, &mut context, &mut effects);
+        state.record_enemy_defeat(&map, &mut context, &mut random, &mut effects);
 
         assert!(state.enemies.target_marker.visible);
         assert_eq!(state.enemies.target_marker.position, [10.0, 1.4, -3.8]);
         assert_eq!(state.enemies.target_marker.hide_after_millis, 1_200);
+    }
+
+    /// A survivor bleeds too. The recovered game placed the blood billboard
+    /// only in `recordEnemyDefeat`, which was complete while a landed shot
+    /// *was* a kill; with faction hit points, a hit that leaves the enemy
+    /// standing must still show that the aim was good.
+    #[test]
+    fn a_survived_hit_places_the_blood_marker_without_defeating_the_enemy() {
+        let map = one_enemy_map(0.0, [10.0, 0.0, -4.0], [14.0, 0.0, -4.0]);
+        let rig = crate::CharacterRig::from_target_anchor_transforms(
+            stalker_scene::NodeTransform {
+                translation: [0.0, 0.6, 0.2],
+                ..Default::default()
+            },
+            stalker_scene::NodeTransform {
+                translation: [0.0, 1.4, 0.2],
+                ..Default::default()
+            },
+        );
+        let mut state = firing_state(&map, rig);
+        state.player.switch_animation_active = false;
+        state.player.current_weapon_slot = weapon_slot::PISTOL;
+        state.player.hostile_target_in_crosshair = true;
+        state.enemies.aimed = 0;
+        state.enemies.direction[0] = ENEMY_SPAWN_STANCE;
+        state.enemies.node_translations[0] = [10.0, 0.0, -4.0];
+        // A mercenary: three hit points against the pistol's one damage.
+        state.enemies.variants[0] = 4;
+        state.simulation_time_millis = 1_000;
+        let mut context = DialogueContext::default();
+        let mut effects = FrameEffects::default();
+        // A generator whose first rolls all land the shot, so the test
+        // measures the hit-point rule rather than the accuracy roll.
+        let mut random = JavaRandom::new(4);
+
+        let mut landed = 0;
+        while landed < 2 {
+            state.player.weapon_ammo_by_slot[weapon_slot::PISTOL.index()] = 12;
+            state.enemies.target_marker.visible = false;
+            state.fire_weapon(&map, &mut context, &mut random, &mut effects);
+            if !state.enemies.target_marker.visible {
+                // The roll missed; misses draw no blood and cost only ammunition.
+                continue;
+            }
+            landed += 1;
+            assert_eq!(
+                state.enemies.target_marker.position,
+                [10.0, 1.4, -3.8],
+                "the blood sits on the enemy's stance anchor, hit {landed}",
+            );
+            assert!(
+                !state.defeated[state.current_section][0],
+                "a mercenary survives {landed} pistol hits",
+            );
+        }
+
+        state.player.weapon_ammo_by_slot[weapon_slot::PISTOL.index()] = 12;
+        while !state.defeated[state.current_section][0] {
+            state.fire_weapon(&map, &mut context, &mut random, &mut effects);
+            state.player.weapon_ammo_by_slot[weapon_slot::PISTOL.index()] = 12;
+        }
+        assert!(
+            state.enemies.target_marker.visible,
+            "the kill bleeds as well"
+        );
     }
 
     /// The walk moves the character group across the whole leg the rolled
@@ -5550,6 +6963,7 @@ mod tests {
     #[test]
     fn experience_bands_preserve_the_level_ten_defect() {
         let (mut state, mut context, _) = fresh();
+        let mut effects = FrameEffects::default();
         for (experience, expected) in [
             (0, 1),
             (149, 1),
@@ -5561,10 +6975,19 @@ mod tests {
         ] {
             context.attributes.insert("player-level".into(), 1);
             context.attributes.insert("experience".into(), experience);
-            state.update_player_level_from_experience(&mut context);
+            effects.game.clear();
+            state.update_player_level_from_experience(&mut context, &mut effects);
             assert_eq!(
                 context.attributes["player-level"], expected,
                 "experience {experience}"
+            );
+            assert_eq!(
+                effects.game,
+                (expected > 1)
+                    .then_some(GameEvent::LevelNotification { level: expected })
+                    .into_iter()
+                    .collect::<Vec<_>>(),
+                "experience {experience} announces exactly an actual level increase"
             );
         }
         // The defective final band: min(10, level) leaves a level-1 player at
@@ -5572,12 +6995,27 @@ mod tests {
         for (level, expected) in [(1, 1), (9, 9), (12, 10)] {
             context.attributes.insert("player-level".into(), level);
             context.attributes.insert("experience".into(), 2000);
-            state.update_player_level_from_experience(&mut context);
+            effects.game.clear();
+            state.update_player_level_from_experience(&mut context, &mut effects);
             assert_eq!(
                 context.attributes["player-level"], expected,
                 "level {level}"
             );
+            assert!(
+                effects.game.is_empty(),
+                "the defective final band never raises a level"
+            );
         }
+
+        state.item_notifications = false;
+        context.attributes.insert("player-level".into(), 1);
+        context.attributes.insert("experience".into(), 150);
+        state.update_player_level_from_experience(&mut context, &mut effects);
+        assert_eq!(context.attributes["player-level"], 2);
+        assert!(
+            effects.game.is_empty(),
+            "the notification policy only gates chrome"
+        );
     }
 
     #[test]
@@ -5625,6 +7063,155 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event, crate::GameEvent::MoneyNotification { amount: 100 })),
             "the self-activation reported startMoneyNotification's amount"
+        );
+    }
+
+    /// The first PDA is shipped permanent kit, like the pistol: no sale, no
+    /// gift, no removal. A spare PDA is ordinary goods, and the merchants
+    /// keep selling theirs either way.
+    #[test]
+    fn the_first_pda_is_permanent_kit_and_spares_are_ordinary() {
+        let map = map_with_interactive(1);
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            crate::CharacterRig::default(),
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+
+        state.add_inventory_item(&mut context, crate::items::PDA, &mut effects);
+        let first = crate::items::protected_pda(&context.inventory).expect("the PDA is carried");
+        state.add_inventory_item(&mut context, crate::items::PDA, &mut effects);
+        assert_eq!(
+            crate::items::protected_pda(&context.inventory),
+            Some(first),
+            "the first acquired occurrence stays the protected one"
+        );
+
+        // The recovered scan removes the spare and passes over the first.
+        state.remove_inventory_item(&mut context, crate::items::PDA);
+        assert_eq!(
+            context
+                .inventory
+                .iter()
+                .filter(|item| item.item_type == crate::items::PDA)
+                .map(|item| item.id)
+                .collect::<Vec<_>>(),
+            vec![first],
+            "the spare left; the first PDA cannot"
+        );
+        let slot = context
+            .inventory
+            .iter()
+            .position(|item| item.id == first)
+            .expect("the protected PDA is carried");
+        state.remove_inventory_item(&mut context, crate::items::PDA);
+        state.remove_inventory_slot(&mut context, slot);
+        assert!(
+            has_item(&context, crate::items::PDA),
+            "no removal path takes the protected occurrence"
+        );
+
+        // A carried PDA removes the trader row — the protected occurrence
+        // can never leave the inventory, so the offer would be dead stock.
+        // The sell list still offers exactly the spare.
+        state.add_inventory_item(&mut context, crate::items::PDA, &mut effects);
+        state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
+        assert!(
+            !state
+                .shop
+                .as_ref()
+                .expect("the merchant opened")
+                .counterparty_items
+                .contains(&crate::items::PDA),
+            "an owned PDA leaves the merchant stock"
+        );
+        let listed_pdas = state
+            .shop_player_inventory(ShopScreen::Trade, &context.inventory)
+            .iter()
+            .filter(|item| **item == crate::items::PDA)
+            .count();
+        assert_eq!(
+            listed_pdas, 1,
+            "exactly the spare PDA is sellable; the first is equipped kit"
+        );
+    }
+
+    /// **Shipped addition.** Merchants offer the PDA only while the player
+    /// carries none. Buying one makes it the protected first occurrence,
+    /// which no sale or gift can remove, so the trader row disappears with
+    /// the purchase and never returns.
+    #[test]
+    fn merchants_offer_the_pda_only_until_one_is_owned() {
+        let map = map_with_interactive(1);
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            crate::CharacterRig::default(),
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+
+        state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
+        assert!(
+            state
+                .shop
+                .as_ref()
+                .expect("the merchant opened")
+                .counterparty_items
+                .contains(&crate::items::PDA),
+            "with no PDA carried the merchant offers one"
+        );
+        state.close_shop(false, &mut effects);
+
+        state.add_inventory_item(&mut context, crate::items::PDA, &mut effects);
+        state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
+        assert!(
+            !state
+                .shop
+                .as_ref()
+                .expect("the merchant reopened")
+                .counterparty_items
+                .contains(&crate::items::PDA),
+            "one owned PDA removes the trader row for good"
+        );
+    }
+
+    /// A level point spent on carry weight is real: the +50-tenths step
+    /// raises the same gate `addInventoryItem` checks, so a pickup refused
+    /// one tenth short fits after the upgrade. Unlike the accuracy stat,
+    /// nothing ever rewrites the carry maximum, so the point persists.
+    #[test]
+    fn a_weight_point_raises_the_carry_gate_by_five() {
+        let (mut state, mut context, _) = fresh();
+        let mut effects = FrameEffects::default();
+        context.attributes.insert("player-level".into(), 1);
+        // Room for everything carried, one tenth short of the rifle.
+        state.player.maximum_carry_weight_tenths =
+            carried_weight_tenths(&context) + item_weight_tenths(item_id::AK_47) - 1;
+        state.add_inventory_item(&mut context, item_id::AK_47, &mut effects);
+        assert!(
+            !has_item(&context, item_id::AK_47),
+            "one tenth short refuses the rifle"
+        );
+
+        state.upgrade_attribute(&context, 2);
+        assert_eq!(state.player.attribute_upgrade_counts, [0, 0, 1]);
+        state.add_inventory_item(&mut context, item_id::AK_47, &mut effects);
+        assert!(
+            has_item(&context, item_id::AK_47),
+            "the +5.0 carry point admits the refused rifle"
         );
     }
 
@@ -5699,6 +7286,120 @@ mod tests {
         assert_eq!(state.travel.start_location, 0);
         assert_eq!(state.map_travel_origin_section, 2);
         assert_eq!(state.current_location, 1);
+    }
+
+    #[test]
+    fn an_encounter_interrupts_the_marker_and_the_next_leg_resumes_from_that_point() {
+        let (mut state, mut context, _) = fresh();
+        context.flags.insert("map-available".to_owned());
+        state.enter_map_travel_screen(&mut context);
+        state.selected_location = 1;
+        let confirm = FrameInput {
+            fire: true,
+            ..FrameInput::default()
+        };
+        let mut effects = FrameEffects::default();
+        state.handle_map_travel_input(&mut context, &confirm, 0, &mut effects);
+        assert_eq!(
+            effects.travel_started,
+            Some(TravelDeparture {
+                origin_location: 0,
+                origin_section: 0,
+                destination_location: 1,
+                start_position: None,
+            })
+        );
+
+        let mut positions = [[0, 0]; crate::locations::LOCATION_COUNT];
+        positions[1] = [30, 0];
+        state.travel.encounter_fraction_per_mille = Some(500);
+        effects = FrameEffects::default();
+        state.detect_travel_completion(500, Some(&positions), &mut effects);
+        assert!(effects.encounter_reached);
+        assert_eq!(state.mode, PlayMode::LoadRequested);
+        assert_eq!(state.current_location, 0);
+        assert_eq!(state.map_position_override, Some([15, 0]));
+        assert_eq!(state.map_continuation_destination, Some(1));
+        assert!(!state.travel.active);
+
+        // Clearing the encounter restores map availability in the session.
+        // Opening it points at the interrupted destination, but confirmation
+        // is still the player's action and starts at the fractional dot.
+        state.mode = PlayMode::Playing;
+        state.enter_map_travel_screen(&mut context);
+        assert_eq!(state.selected_location, 1);
+        effects = FrameEffects::default();
+        state.handle_map_travel_input(&mut context, &confirm, 1_000, &mut effects);
+        assert_eq!(state.travel.start_position, Some([15, 0]));
+        assert_eq!(
+            effects.travel_started.unwrap().start_position,
+            Some([15, 0])
+        );
+
+        state.detect_travel_completion(1_501, Some(&positions), &mut effects);
+        assert!(state.travel.complete_pending);
+        assert_eq!(state.map_position_override, None);
+        assert_eq!(state.map_continuation_destination, None);
+    }
+
+    /// **Shipped addition.** After a cleared ambush the marker stands at the
+    /// route's fractional pixel, not at any location, so confirming the
+    /// origin is a real journey back the way the player came — not the
+    /// recovered map close, which would strand them in the standalone ambush
+    /// room. The retreat resumes from the stored dot; its non-location start
+    /// point already suppresses a second ambush.
+    #[test]
+    fn confirming_the_origin_after_an_ambush_travels_back_instead_of_closing() {
+        let (mut state, mut context, _) = fresh();
+        context.flags.insert("map-available".to_owned());
+        state.enter_map_travel_screen(&mut context);
+        state.selected_location = 1;
+        let confirm = FrameInput {
+            fire: true,
+            ..FrameInput::default()
+        };
+        let mut effects = FrameEffects::default();
+        state.handle_map_travel_input(&mut context, &confirm, 0, &mut effects);
+        let mut positions = [[0, 0]; crate::locations::LOCATION_COUNT];
+        positions[1] = [30, 0];
+        state.travel.encounter_fraction_per_mille = Some(500);
+        effects = FrameEffects::default();
+        state.detect_travel_completion(500, Some(&positions), &mut effects);
+        assert_eq!(state.map_position_override, Some([15, 0]));
+
+        // The reopened map preselects the interrupted destination; stepping
+        // the selection back to the origin and confirming starts the
+        // retreat instead of closing the screen.
+        state.mode = PlayMode::Playing;
+        state.enter_map_travel_screen(&mut context);
+        assert_eq!(state.selected_location, 1, "the interrupted destination");
+        state.selected_location = 0;
+        effects = FrameEffects::default();
+        state.handle_map_travel_input(&mut context, &confirm, 1_000, &mut effects);
+        assert_eq!(
+            state.mode,
+            PlayMode::WorldMap,
+            "the confirm is not the recovered close"
+        );
+        assert!(state.travel.active, "the retreat is a real journey");
+        assert_eq!(state.travel.start_position, Some([15, 0]));
+        assert_eq!(
+            effects.travel_started,
+            Some(TravelDeparture {
+                origin_location: 0,
+                origin_section: 0,
+                destination_location: 0,
+                start_position: Some([15, 0]),
+            })
+        );
+
+        state.detect_travel_completion(2_000, Some(&positions), &mut effects);
+        assert!(
+            state.travel.complete_pending,
+            "the retreat lands at the origin and reloads it"
+        );
+        assert_eq!(state.current_location, 0);
+        assert_eq!(state.map_position_override, None);
     }
 
     /// `commitMapTravelSelection` pays the arrival reward only once the map
@@ -6022,10 +7723,10 @@ mod tests {
     fn a_fifth_artifact_cannot_equip_or_apply_hidden_stats() {
         let (mut state, mut context, _) = fresh();
         let mut effects = FrameEffects::default();
-        for artifact in item_id::JELLYFISH..=item_id::MOONLIGHT {
+        for artifact in (item_id::JELLYFISH.0..=item_id::MOONLIGHT.0).map(ItemId) {
             state.add_inventory_item(&mut context, artifact, &mut effects);
         }
-        for artifact in item_id::JELLYFISH..item_id::MOONLIGHT {
+        for artifact in (item_id::JELLYFISH.0..item_id::MOONLIGHT.0).map(ItemId) {
             state.activate_inventory_item(&mut context, artifact, &mut effects);
         }
         let equipped_types: Vec<_> = state.player.equipped_item_instance_ids_by_slot[3..7]
@@ -6034,7 +7735,7 @@ mod tests {
                 equipped
                     .and_then(|id| context.inventory.iter().find(|item| item.id == id))
                     .map(|item| item.item_type)
-                    .unwrap_or(-1)
+                    .unwrap_or(ItemId(-1))
             })
             .collect();
         assert_eq!(
@@ -6074,9 +7775,9 @@ mod tests {
         let mut effects = FrameEffects::default();
         state.add_inventory_item(&mut context, item_id::AK_47, &mut effects);
         state.activate_inventory_item(&mut context, item_id::AK_47, &mut effects);
-        assert_eq!(state.player.current_weapon_slot, 1);
+        assert_eq!(state.player.current_weapon_slot, weapon_slot::AK_47);
         state.deactivate_inventory_item(&mut context, item_id::AK_47, &mut effects);
-        assert_eq!(state.player.current_weapon_slot, 0);
+        assert_eq!(state.player.current_weapon_slot, weapon_slot::PISTOL);
         assert_eq!(state.player.equipped_item_instance_ids_by_slot[0], None);
     }
 
@@ -6131,13 +7832,13 @@ mod tests {
         state.add_inventory_item(&mut context, item_id::MONEY_100, &mut effects);
         assert_eq!(context.money, 32_860, "pickups retain the i32 balance");
 
-        assert!(state.try_apply_trade_money_delta(&mut context, item_id::BATTERY));
+        assert!(state.try_apply_trade_money_delta(&mut context, item_id::BATTERY.0));
         assert_eq!(
             context.money, 33_260,
             "selling credits half the Battery price without short wrapping"
         );
         assert!(
-            state.try_apply_trade_money_delta(&mut context, 0i16.wrapping_sub(item_id::BATTERY))
+            state.try_apply_trade_money_delta(&mut context, 0i16.wrapping_sub(item_id::BATTERY.0))
         );
         assert_eq!(
             context.money, 32_460,
@@ -6202,7 +7903,11 @@ mod tests {
         context.money = 2000;
         state.player.maximum_carry_weight_tenths = 12; // pistol already weighs 10
         state.buy_item(&mut context, item_id::AK_47, &mut effects);
-        assert_eq!(context.money, 500, "the full price is gone");
+        assert_eq!(
+            context.money,
+            2000 - crate::items::balanced_item_price(item_id::AK_47, state.modern_weapon_balance),
+            "the full price is gone",
+        );
         assert!(
             !has_item(&context, item_id::AK_47),
             "the rifle never landed"
@@ -6241,7 +7946,12 @@ mod tests {
         state.add_inventory_item(&mut context, item_id::FIELD_FIRST_AID_KIT, &mut effects);
         assert_eq!(
             context.inventory,
-            vec![item_id::FORT_12_PISTOL, 101, 120, 101],
+            vec![
+                item_id::FORT_12_PISTOL,
+                ItemId(101),
+                ItemId(120),
+                ItemId(101)
+            ],
             "the fixture the player reported: copies in slots 1 and 3"
         );
         (state, context)
@@ -6260,7 +7970,7 @@ mod tests {
         state.activate_inventory_slot(&mut context, 3, &mut effects);
         assert_eq!(
             context.inventory,
-            vec![item_id::FORT_12_PISTOL, 120, 101],
+            vec![item_id::FORT_12_PISTOL, ItemId(120), ItemId(101)],
             "the recovered scan spent slot 1 and slid slot 3 down to slot 2"
         );
     }
@@ -6277,7 +7987,7 @@ mod tests {
         state.activate_inventory_slot(&mut context, 3, &mut effects);
         assert_eq!(
             context.inventory,
-            vec![item_id::FORT_12_PISTOL, 101, 120],
+            vec![item_id::FORT_12_PISTOL, ItemId(101), ItemId(120)],
             "the selected copy left and nothing before it moved"
         );
     }
@@ -6291,7 +8001,10 @@ mod tests {
         let mut effects = FrameEffects::default();
         state.open_shop(&context, ShopScreen::Trade, Vec::new(), 0, &mut effects);
         state.sell_shop_item(&mut context, selected_id);
-        assert_eq!(context.inventory, vec![item_id::FORT_12_PISTOL, 101, 120]);
+        assert_eq!(
+            context.inventory,
+            vec![item_id::FORT_12_PISTOL, ItemId(101), ItemId(120)]
+        );
     }
 
     /// The modernization reaches the two screens and nothing else: a caller
@@ -6306,7 +8019,7 @@ mod tests {
         state.remove_inventory_item(&mut context, item_id::FIELD_FIRST_AID_KIT);
         assert_eq!(
             context.inventory,
-            vec![item_id::FORT_12_PISTOL, 120, 101],
+            vec![item_id::FORT_12_PISTOL, ItemId(120), ItemId(101)],
             "an ID-only removal still takes the first match"
         );
     }
@@ -6358,7 +8071,12 @@ mod tests {
         state.remove_inventory_slot(&mut context, 99);
         assert_eq!(
             context.inventory,
-            vec![item_id::FORT_12_PISTOL, 101, 120, 101]
+            vec![
+                item_id::FORT_12_PISTOL,
+                ItemId(101),
+                ItemId(120),
+                ItemId(101)
+            ]
         );
     }
 
@@ -6374,12 +8092,17 @@ mod tests {
         state.add_inventory_item(&mut context, item_id::QUEST_ITEM_127, &mut effects);
         assert_eq!(
             context.inventory,
-            vec![item_id::FORT_12_PISTOL, 120, 121, 120]
+            vec![
+                item_id::FORT_12_PISTOL,
+                ItemId(120),
+                ItemId(121),
+                ItemId(120)
+            ]
         );
         state.remove_inventory_item(&mut context, item_id::JELLYFISH);
         assert_eq!(
             context.inventory,
-            vec![item_id::FORT_12_PISTOL, 121, 120],
+            vec![item_id::FORT_12_PISTOL, ItemId(121), ItemId(120)],
             "the first copy from slot 1 upward leaves"
         );
         state.remove_inventory_item(&mut context, item_id::FORT_12_PISTOL);
@@ -6445,6 +8168,45 @@ mod tests {
         assert!(!state.interactives.inside_aim[0]);
     }
 
+    #[test]
+    fn the_l0_turning_body_is_inert_until_l0s1_is_clear() {
+        let map = map_with_interactive(
+            u8::try_from(trigger_code::PICKUP_JACKET_AND_ANTI_RADIATION.0).unwrap(),
+        );
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            crate::CharacterRig::default(),
+            TURNING_TUTORIAL_LOCATION,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        state.mode = PlayMode::Playing;
+        state.aim.yaw_degrees = state.interactives.yaw_degrees[0];
+        state.aim.pitch_degrees = (state.interactives.min_pitch_degrees[0]
+            + state.interactives.max_pitch_degrees[0])
+            * 0.5;
+        state.update_nearby_interactives(&map);
+        assert!(!state.interactives.inside_aim[0]);
+        state.interactives.inside_aim[0] = true;
+        state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
+        assert!(
+            state.shop.is_none(),
+            "a stale target cannot bypass the lock"
+        );
+
+        state.cleared_by_location[TURNING_TUTORIAL_LOCATION as usize]
+            [TURNING_TUTORIAL_BANDIT_SECTION] = true;
+        state.update_nearby_interactives(&map);
+        assert!(state.interactives.inside_aim[0]);
+        state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
+        assert_eq!(state.shop.as_ref().unwrap().screen, ShopScreen::Transfer);
+    }
+
     /// Trigger code 1 opens the basic six-line merchant; under recovered
     /// policy buying and selling relatch both carousels to zero, and the
     /// right-soft exit leaves the merchant's trigger armed for the next visit.
@@ -6469,16 +8231,30 @@ mod tests {
         state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
         let shop = state.shop.as_ref().expect("the trade screen is up");
         assert_eq!(shop.screen, ShopScreen::Trade);
-        assert_eq!(shop.counterparty_items, vec![101, 103, 107, 117, 110, 111]);
+        // The shipped map item this merchant leads with, then the recovered
+        // tier-1 rows.
+        assert_eq!(
+            shop.counterparty_items,
+            vec![
+                crate::items::PDA,
+                ItemId(101),
+                ItemId(103),
+                ItemId(107),
+                ItemId(117),
+                ItemId(110),
+                ItemId(111)
+            ],
+        );
         assert!(
             !shop.player_panel_active,
             "the equipped pistol leaves no player stock to focus"
         );
-        assert_eq!(shop.counterparty_count, 6);
+        assert_eq!(shop.counterparty_count, 7);
         assert_eq!(shop.player_count, 0);
 
         // The merchant panel is already active; wrap the selection left onto
-        // the last line, then buy it (chain armor, 400).
+        // the last line, which is the recovered list's own last row — chain
+        // armor, 400 — because the shipped map item leads the stock instead.
         let mut input = FrameInput {
             shop_previous: true,
             ..FrameInput::default()
@@ -6486,20 +8262,21 @@ mod tests {
         state.handle_shop_input(&mut context, &input, &mut effects);
         let shop = state.shop.as_ref().unwrap();
         assert!(!shop.player_panel_active);
-        assert_eq!(shop.counterparty_selected, 5);
+        assert_eq!(shop.counterparty_selected, 6);
+        assert_eq!(shop.counterparty_items[6], item_id::CHAIN_ARMOR_JACKET);
         input = FrameInput {
             shop_confirm: true,
             ..FrameInput::default()
         };
         state.handle_shop_input(&mut context, &input, &mut effects);
         assert_eq!(context.money, 100);
-        assert!(has_item(&context, 111));
+        assert!(has_item(&context, ItemId(111)));
         let shop = state.shop.as_ref().unwrap();
         assert_eq!(
             shop.counterparty_selected, 0,
             "activate reset the selection"
         );
-        assert_eq!(shop.counterparty_items.len(), 6, "stock never shrinks");
+        assert_eq!(shop.counterparty_items.len(), 7, "stock never shrinks");
         assert_eq!(shop.player_count, 1);
         let bought_jacket = context
             .inventory
@@ -6522,7 +8299,7 @@ mod tests {
         };
         state.handle_shop_input(&mut context, &input, &mut effects);
         assert_eq!(context.money, 300);
-        assert!(!has_item(&context, 111));
+        assert!(!has_item(&context, ItemId(111)));
         assert!(state.shop.as_ref().unwrap().player_item_ids.is_empty());
 
         // The exit leaves the merchant reusable.
@@ -6532,7 +8309,7 @@ mod tests {
         };
         state.handle_shop_input(&mut context, &input, &mut effects);
         assert!(state.shop.is_none());
-        assert_eq!(state.interactive_trigger_codes[0][0], 1);
+        assert_eq!(state.interactive_trigger_codes[0][0], TriggerCode(1));
     }
 
     #[test]
@@ -6594,7 +8371,7 @@ mod tests {
         state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
         assert_eq!(
             state.shop.as_ref().unwrap().counterparty_items,
-            crate::items::merchant_stock(MerchantTier::Secret),
+            crate::items::merchant_stock(MerchantTier::Secret, true),
             "l1s0 replaces ordinary equipment with the focused secret stock"
         );
 
@@ -6680,7 +8457,7 @@ mod tests {
         shop.counterparty_items_free = true;
 
         for artifact in crate::items::ALL_ARTIFACTS {
-            state.shop.as_mut().unwrap().counterparty_selected = i32::from(artifact - 120);
+            state.shop.as_mut().unwrap().counterparty_selected = i32::from(artifact.0 - 120);
             state.handle_shop_input(
                 &mut context,
                 &FrameInput {
@@ -6692,7 +8469,10 @@ mod tests {
         }
         assert_eq!(context.money, 0);
         for artifact in crate::items::ALL_ARTIFACTS {
-            assert!(has_item(&context, artifact), "artifact {artifact} was free");
+            assert!(
+                has_item(&context, artifact),
+                "artifact {artifact:?} was free"
+            );
         }
         assert_eq!(
             state.shop.as_ref().unwrap().counterparty_items,
@@ -6914,16 +8694,122 @@ mod tests {
         state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
         let shop = state.shop.as_ref().expect("the transfer screen is up");
         assert_eq!(shop.screen, ShopScreen::Transfer);
-        assert_eq!(shop.counterparty_items, vec![101]);
+        assert_eq!(shop.counterparty_items, vec![ItemId(101)]);
 
         let input = FrameInput {
             shop_confirm: true,
             ..FrameInput::default()
         };
         state.handle_shop_input(&mut context, &input, &mut effects);
-        assert!(has_item(&context, 101));
+        assert!(has_item(&context, ItemId(101)));
         assert!(state.shop.is_none(), "the exhausted list closed the screen");
-        assert_eq!(state.interactive_trigger_codes[0][0], 0);
+        assert_eq!(state.interactive_trigger_codes[0][0], trigger_code::NONE);
+    }
+
+    #[test]
+    fn shipped_body_loot_keeps_overweight_items_and_accepts_items_put_down() {
+        let map = map_with_interactive(item_id::FIELD_FIRST_AID_KIT.0 as u8);
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            crate::CharacterRig::default(),
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        state.add_inventory_item(&mut context, item_id::LEATHER_JACKET, &mut effects);
+        state.player.maximum_carry_weight_tenths = carried_weight_tenths(&context);
+        state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
+
+        state.handle_shop_input(
+            &mut context,
+            &FrameInput {
+                shop_confirm: true,
+                ..FrameInput::default()
+            },
+            &mut effects,
+        );
+        assert_eq!(
+            state.shop.as_ref().unwrap().counterparty_items,
+            vec![item_id::FIELD_FIRST_AID_KIT],
+            "the weight gate must leave refused loot on the body",
+        );
+        assert!(!has_item(&context, item_id::FIELD_FIRST_AID_KIT));
+
+        // Put the jacket into the body. That makes enough room to take the
+        // medkit without ever leaving the transfer screen.
+        state.handle_shop_input(
+            &mut context,
+            &FrameInput {
+                shop_switch_panel: true,
+                shop_next: true,
+                ..FrameInput::default()
+            },
+            &mut effects,
+        );
+        state.handle_shop_input(
+            &mut context,
+            &FrameInput {
+                shop_confirm: true,
+                ..FrameInput::default()
+            },
+            &mut effects,
+        );
+        assert!(!has_item(&context, item_id::LEATHER_JACKET));
+        assert_eq!(
+            state.shop.as_ref().unwrap().counterparty_items,
+            vec![item_id::FIELD_FIRST_AID_KIT, item_id::LEATHER_JACKET],
+        );
+
+        state.handle_shop_input(
+            &mut context,
+            &FrameInput {
+                shop_switch_panel: true,
+                shop_confirm: true,
+                ..FrameInput::default()
+            },
+            &mut effects,
+        );
+        assert!(has_item(&context, item_id::FIELD_FIRST_AID_KIT));
+        assert_eq!(
+            state.shop.as_ref().unwrap().counterparty_items,
+            vec![item_id::LEATHER_JACKET],
+        );
+    }
+
+    #[test]
+    fn strict_body_loot_preserves_the_recovered_destructive_weight_gate() {
+        let map = map_with_interactive(item_id::FIELD_FIRST_AID_KIT.0 as u8);
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            crate::CharacterRig::default(),
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        state.safe_transfer_pickups = false;
+        state.player.maximum_carry_weight_tenths = carried_weight_tenths(&context);
+        state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
+        state.handle_shop_input(
+            &mut context,
+            &FrameInput {
+                shop_confirm: true,
+                ..FrameInput::default()
+            },
+            &mut effects,
+        );
+
+        assert!(state.shop.is_none(), "retail consumes the refused item");
+        assert!(!has_item(&context, item_id::FIELD_FIRST_AID_KIT));
     }
 
     /// Leaving the transfer screen without taking anything still spends the
@@ -6950,8 +8836,8 @@ mod tests {
         };
         state.handle_shop_input(&mut context, &input, &mut effects);
         assert!(state.shop.is_none());
-        assert!(!has_item(&context, 101));
-        assert_eq!(state.interactive_trigger_codes[0][0], 0);
+        assert!(!has_item(&context, ItemId(101)));
+        assert_eq!(state.interactive_trigger_codes[0][0], trigger_code::NONE);
     }
 
     /// A money record applies synchronously — no screen, the trigger spent.
@@ -6973,14 +8859,18 @@ mod tests {
         state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
         assert!(state.shop.is_none());
         assert_eq!(context.money, 50);
-        assert_eq!(state.interactive_trigger_codes[0][0], 0);
+        assert_eq!(state.interactive_trigger_codes[0][0], trigger_code::NONE);
     }
 
     /// `upgradeAttribute`: the level gates the point total and accuracy
-    /// compounds by a tenth of itself.
+    /// compounds by a tenth of itself. The recovered arithmetic, retained
+    /// behind the cleared shipped balance — where it is also the recovered
+    /// defect: the next `fireWeapon` overwrites the compounded stat with
+    /// the weapon constant before any roll uses it.
     #[test]
     fn attribute_upgrades_follow_the_recovered_arithmetic() {
         let (mut state, mut context, _) = fresh();
+        state.modern_weapon_balance = false;
         context.attributes.insert("player-level".into(), 2);
         state.upgrade_attribute(&context, 0);
         assert_eq!(state.player.weapon_accuracy_percent, 55);
@@ -6992,6 +8882,73 @@ mod tests {
             "two points consumed the level-2 budget"
         );
         assert_eq!(state.player.attribute_upgrade_counts, [1, 1, 0]);
+    }
+
+    /// The shipped balance makes the accuracy point real: the roll and the
+    /// panel both derive from the equipped weapon's base through the
+    /// upgrade count and artifact deltas, at read time, so no shot and no
+    /// construction order can undo them.
+    #[test]
+    fn shipped_accuracy_upgrades_survive_the_next_shot() {
+        let (mut state, mut context, _) = fresh();
+        context.attributes.insert("player-level".into(), 4);
+        assert_eq!(
+            state.displayed_weapon_accuracy(),
+            45,
+            "the panel derives the equipped pistol's base before any upgrade"
+        );
+
+        // Fort-12 base 45; one +10%-of-itself step lands on 49.
+        state.upgrade_attribute(&context, 0);
+        assert_eq!(state.player.attribute_upgrade_counts[0], 1);
+        assert_eq!(state.displayed_weapon_accuracy(), 49);
+        assert_eq!(state.effective_weapon_accuracy(weapon_slot::PISTOL), 49);
+        assert_eq!(
+            state.effective_weapon_accuracy(weapon_slot::AK_47),
+            38,
+            "the AK derives from its own 35 base"
+        );
+
+        // Switching weapons re-derives the panel without needing a shot.
+        state.select_weapon_slot(weapon_slot::AK_47);
+        assert_eq!(state.displayed_weapon_accuracy(), 38);
+        state.select_weapon_slot(weapon_slot::PISTOL);
+        assert_eq!(state.displayed_weapon_accuracy(), 49);
+
+        // The stored stat keeps its recovered lifecycle: nothing above wrote
+        // it, so no construction order can leak a derived value into the
+        // recovered comparison.
+        assert_eq!(state.player.weapon_accuracy_percent, 50);
+
+        // The Moonlight artifact adds its flat 6 on top of the derivation,
+        // and unequipping takes it back.
+        state.add_inventory_item(
+            &mut context,
+            item_id::MOONLIGHT,
+            &mut FrameEffects::default(),
+        );
+        state.activate_inventory_item(
+            &mut context,
+            item_id::MOONLIGHT,
+            &mut FrameEffects::default(),
+        );
+        assert_eq!(state.player.artifact_accuracy_delta, 6);
+        assert_eq!(state.displayed_weapon_accuracy(), 55);
+        state.deactivate_inventory_item(
+            &mut context,
+            item_id::MOONLIGHT,
+            &mut FrameEffects::default(),
+        );
+        assert_eq!(state.player.artifact_accuracy_delta, 0);
+        assert_eq!(state.displayed_weapon_accuracy(), 49);
+
+        // The derivation caps at the roll's own 100: the L85's 85 base
+        // reaches 93 after one step and would pass 100 after two.
+        state.upgrade_attribute(&context, 0);
+        assert_eq!(
+            state.effective_weapon_accuracy(weapon_slot::ENFIELD_L85S),
+            100
+        );
     }
 
     /// The map unlock grants the radio instead of the map in location 10.
@@ -7051,7 +9008,7 @@ mod tests {
             &mut effects,
         );
         assert_eq!(state.mode, PlayMode::Playing);
-        assert_eq!(state.player.current_weapon_slot, 0);
+        assert_eq!(state.player.current_weapon_slot, weapon_slot::PISTOL);
 
         // With a rifle equipped the toggle switches to it and back.
         state.add_inventory_item(&mut context, item_id::AK_47, &mut effects);
@@ -7067,7 +9024,7 @@ mod tests {
             false,
             &mut effects,
         );
-        assert_eq!(state.player.current_weapon_slot, 1);
+        assert_eq!(state.player.current_weapon_slot, weapon_slot::AK_47);
 
         // The map outranks the toggle.
         context.flags.insert("map-available".into());
@@ -7130,7 +9087,8 @@ mod tests {
         // The map paint detects the zero-distance arrival immediately; the
         // next update saves and asks to load.
         let positions = [[10, 10]; crate::locations::LOCATION_COUNT];
-        continued.detect_travel_completion(5_000, Some(&positions));
+        let mut effects = FrameEffects::default();
+        continued.detect_travel_completion(5_000, Some(&positions), &mut effects);
         assert!(continued.travel.complete_pending);
         let mut effects = FrameEffects::default();
         continued.frame(
@@ -7202,9 +9160,72 @@ mod tests {
             .collect()
     }
 
+    /// l0s1 has no non-combat route: its return connection becomes available
+    /// only after both bandits are defeated. Once clear, the player may leave
+    /// immediately; the turning-tutorial body and its loot are back in l0s0.
+    #[test]
+    fn l0s1_exit_requires_every_bandit_before_it_unlocks() {
+        let mut map = map_with_transition();
+        let bandit = stalker_scene::LevelEnemy {
+            position: [0.0, 0.0, -4.0],
+            alternate_positions: [[0.0, 0.0, -4.0]; 2],
+            yaw_degrees: 0.0,
+            viewpoint_index: Some(0),
+            direction_flags: [1; 5],
+            archetype: 0,
+        };
+        map.sections[0].enemies = vec![bandit.clone(), bandit];
+
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            crate::CharacterRig::default(),
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        state.mode = PlayMode::Playing;
+        state.aim.yaw_degrees = 0.0;
+        state.aim.pitch_degrees = 0.0;
+        state.connections.yaw_degrees[1] = 0.0;
+        state.connections.min_pitch_degrees[1] = -10.0;
+        state.connections.max_pitch_degrees[1] = 10.0;
+        state.interactives.yaw_degrees[0] = 0.0;
+        state.interactives.yaw_half_width_degrees[0] = 5.0;
+        state.interactives.min_pitch_degrees[0] = -10.0;
+        state.interactives.max_pitch_degrees[0] = 10.0;
+
+        for defeated in 0..2 {
+            state.enemies.visible_undefeated = (2 - defeated) as i32;
+            state.update_sublevel_cleared(&map);
+            state.update_nearby_connections(&map);
+            assert!(!state.connections.inside_aim[1]);
+            state.try_enter_sublevel_connection(&map, 1);
+            assert_eq!(state.mode, PlayMode::Playing);
+            assert_eq!(state.current_section, 0);
+            state.defeated[0][defeated] = true;
+        }
+
+        state.enemies.visible_undefeated = 0;
+        state.update_sublevel_cleared(&map);
+        state.update_nearby_connections(&map);
+        assert!(state.connections.inside_aim[1]);
+
+        state.try_enter_sublevel_connection(&map, 1);
+        assert_eq!(state.mode, PlayMode::SublevelConnection);
+        assert_eq!(state.transition.next_section, 1);
+    }
+
     /// `animateSublevelConnection`'s tail: the footstep pulses while
     /// `legMillis % 800 < 100`, leg 1 measured from the blend's end and leg 2
-    /// restarting its own clock, and the finish stops the audio channel.
+    /// restarting its own clock, and the finish stops the audio channel. A
+    /// pulse window fires exactly once however many frames land inside it —
+    /// the recovered per-frame refire was an artefact of the ~10 fps paint
+    /// clock, not a design.
     #[test]
     fn transition_walk_emits_the_recovered_footstep_pulses_and_finish_stop() {
         let map = map_with_transition();
@@ -7232,11 +9253,13 @@ mod tests {
         for (elapsed, expected) in [
             (400, false),  // still inside the 500 ms yaw blend
             (550, true),   // leg 1: 50 % 800 = 50
+            (590, false),  // leg 1: 90 % 800 = 90 — same window, no refire
             (650, false),  // leg 1: 150 % 800 = 150
             (1_350, true), // leg 1: 850 % 800 = 50
             // leg 2 subtracts the first leg: 1050 % 800 = 250 would be
             // silent, but the per-leg clock reads 50.
             (1_550, true),
+            (1_580, false), // leg 2: 80 — the same window stays spent
             (2_450, false), // leg 2: 950 % 800 = 150
         ] {
             state.simulation_time_millis = i64::from(elapsed);

@@ -22,8 +22,8 @@ use std::{
 /// half-applied conversation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialogueItemOperation {
-    Give(i16),
-    Take(i16),
+    Give(crate::items::ItemId),
+    Take(crate::items::ItemId),
 }
 
 /// Mutable values visible to the dialogue condition/action vocabulary.
@@ -56,7 +56,7 @@ pub struct DialogueContext {
     /// they never reach the carousel, weigh nothing, and are the only list
     /// the locked-connection check consults. `resetLocationRuntimeState`
     /// wipes it on every location load.
-    pub quest_items: Vec<i16>,
+    pub quest_items: Vec<crate::items::ItemId>,
     /// See [`DialogueItemOperation`].
     pub item_operations: Vec<DialogueItemOperation>,
     pub dialogue_phases: BTreeMap<DialogueId, i32>,
@@ -82,7 +82,8 @@ pub struct DialogueContext {
 }
 
 /// The recovered quest-item range (`questItemIds` only ever holds these).
-const QUEST_ITEM_RANGE: std::ops::RangeInclusive<i16> = 127..=129;
+const QUEST_ITEM_RANGE: std::ops::RangeInclusive<crate::items::ItemId> =
+    crate::items::ItemId(127)..=crate::items::ItemId(129);
 
 /// The recovered quest tail's length: five slots, silently full afterwards.
 const QUEST_ITEM_SLOTS: usize = 5;
@@ -101,7 +102,7 @@ impl DialogueContext {
 
     /// How many copies of one raw item the campaign holds, carried slots and
     /// quest tail together. A scan, because the owner is a list.
-    pub fn held_count(&self, raw: i16) -> u32 {
+    pub fn held_count(&self, raw: crate::items::ItemId) -> u32 {
         let carried = self
             .inventory
             .iter()
@@ -112,7 +113,7 @@ impl DialogueContext {
     }
 
     /// Appends one carried occurrence and returns its never-zero identity.
-    pub fn push_inventory_item(&mut self, item_type: i16) -> InventoryItemId {
+    pub fn push_inventory_item(&mut self, item_type: crate::items::ItemId) -> InventoryItemId {
         let floor = self
             .inventory
             .iter()
@@ -192,7 +193,7 @@ impl DialogueContext {
 /// raw item IDs the one owner stores. An item the recovered table does not
 /// name cannot be carried at all — the gameplay inventory is a `short[]` —
 /// so a dialogue that grants one is a content error rather than a silent loss.
-fn raw_item_id(item: &ItemId) -> Result<i16, DialogueRuntimeError> {
+fn raw_item_id(item: &ItemId) -> Result<crate::items::ItemId, DialogueRuntimeError> {
     crate::items::item_raw_id(item.as_str())
         .ok_or_else(|| DialogueRuntimeError::UnknownItem(item.clone()))
 }
@@ -574,14 +575,20 @@ mod tests {
         let mut context = DialogueContext {
             inventory: vec![InventoryItem {
                 id: InventoryItemId(u32::MAX),
-                item_type: 120,
+                item_type: crate::items::ItemId(120),
             }],
             next_inventory_item_id: u32::MAX,
             ..DialogueContext::default()
         };
 
-        assert_eq!(context.push_inventory_item(120), InventoryItemId(1));
-        assert_eq!(context.push_inventory_item(120), InventoryItemId(2));
+        assert_eq!(
+            context.push_inventory_item(crate::items::ItemId(120)),
+            InventoryItemId(1)
+        );
+        assert_eq!(
+            context.push_inventory_item(crate::items::ItemId(120)),
+            InventoryItemId(2)
+        );
         assert_eq!(context.next_inventory_item_id, 3);
     }
 
@@ -620,7 +627,10 @@ mod tests {
         for operation in std::mem::take(&mut context.item_operations) {
             context.apply_item_operation(operation);
         }
-        assert_eq!(context.inventory, vec![101, 101]);
+        assert_eq!(
+            context.inventory,
+            vec![crate::items::ItemId(101), crate::items::ItemId(101)]
+        );
         assert!(context.flags.contains("helped-botanik"));
         assert_eq!(context.money, 40);
     }

@@ -1,0 +1,24 @@
+# Shipped Coward quest. The recovered graph remains `coward`; this graph keeps
+# its exact l5 completion sequence and adds the requested AK-47/AKM reward at
+# that sequence's terminal node. The engine selects it only under the shipped
+# weapon-balance policy, so the dialogue and gameplay oracles retain the
+# recovered conversation unchanged.
+dialogue coward-shipped {
+  phase 0 {
+    node n0-p0 {
+      say coward dialogue-line-165;
+      choice dialogue-line-166 -> n1-p1;
+    }
+    node n1-p1 {
+      say coward dialogue-line-167;
+      choice dialogue-line-168 -> x-done;
+    }
+    node x-done {
+      do give_item ak-47;
+      do unlock_location go-to-stalkers-camp;
+      do set_flag map-available;
+      do set_entity_trigger coward none;
+      end;
+    }
+  }
+}

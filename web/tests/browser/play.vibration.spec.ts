@@ -20,7 +20,7 @@
 // and requires the page to still be alive: no page errors, an engine that
 // still answers, and a canvas that is still being repainted.
 
-import { test, expect } from "./helpers";
+import { test, expect, openPlay, enterPlaying } from "./helpers";
 import type { Page } from "@playwright/test";
 
 /// The engine's public snapshot, through the `?test=1` handle.
@@ -41,26 +41,16 @@ test("the play page survives a browser without the Vibration API", async ({
       typeof (navigator as unknown as { vibrate?: unknown }).vibrate === "undefined";
   });
 
-  await page.goto("/play/?test=1", { waitUntil: "networkidle" });
+  // The page ships its own content now: there is no upload and no location
+  // list, and the recovered flow decides that a campaign starts in l0.
+  const canvas = await openPlay(page);
   expect(
     await page.evaluate(() => (window as any).__vibrateRemoved),
     "the gate must actually remove navigator.vibrate, or it proves nothing",
   ).toBe(true);
 
-  // The page ships its own content now: there is no upload and no location
-  // list, and the recovered flow decides that a campaign starts in l0.
-  const canvas = page.locator("[data-play-canvas]");
-  await expect(canvas).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
-
-  // The recovered boot route on the canvas: the right soft key answers the
-  // sound confirmation, fire starts a new game, the right soft key skips the
-  // opening narrative.
-  await page.keyboard.press("KeyE");
-  await page.waitForTimeout(300);
-  await page.keyboard.press("Enter");
-  await page.waitForTimeout(600);
-  await page.keyboard.press("KeyE");
-  await page.waitForTimeout(600);
+  // The recovered boot route on the canvas, screen-polled at every step.
+  await enterPlaying(page);
   expect((await snapshot(page)).gameplay.mode).toBe("playing");
 
   // Aim into `l0s0`'s recovered connection window toward `l0s1` and fire to

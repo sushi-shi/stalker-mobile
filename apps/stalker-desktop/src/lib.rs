@@ -161,13 +161,21 @@ pub fn load_game(
     content: &Arc<ContentDatabase>,
     level_id: &str,
 ) -> Result<LoadedGame, DesktopError> {
+    load_game_with(content, level_id, stalker_engine::GameConfig::default())
+}
+
+/// [`load_game`] under a named configuration, for a caller that needs one of
+/// the shipped rules off — a gate about travel, say, that a random encounter
+/// would legitimately interrupt.
+pub fn load_game_with(
+    content: &Arc<ContentDatabase>,
+    level_id: &str,
+    config: stalker_engine::GameConfig,
+) -> Result<LoadedGame, DesktopError> {
     let level = LevelId::new(level_id.to_owned())
         .map_err(|error| DesktopError(format!("invalid level id {level_id:?}: {error}")))?;
-    let mut session = stalker_engine::GameSession::new(
-        Arc::clone(content),
-        stalker_engine::GameConfig::default(),
-    )
-    .map_err(|error| DesktopError(error.to_string()))?;
+    let mut session = stalker_engine::GameSession::new(Arc::clone(content), config)
+        .map_err(|error| DesktopError(error.to_string()))?;
     session
         .load_level(&level)
         .map_err(|error| DesktopError(error.to_string()))?;
@@ -216,26 +224,8 @@ pub fn assemble_live_level_with_letov(
     ),
     DesktopError,
 > {
-    let world = session
-        .level_world()
-        .ok_or_else(|| DesktopError("the game session has no level world".into()))?;
-    let mut bundle = stalker_present::world_render_bundle_for_campaign(
-        world,
-        session.content(),
-        LevelRuntimeProfile::M3g,
-        session.campaign(),
-    )
-    .map_err(|error| DesktopError(error.to_string()))?;
-    if letov_easter_egg {
-        if let Some(gameplay) = session.gameplay() {
-            stalker_present::stage_autumn_camp(
-                &mut bundle,
-                &gameplay.interactive_trigger_codes,
-                session.content(),
-            )
-            .map_err(|error| DesktopError(error.to_string()))?;
-        }
-    }
+    let bundle = stalker_present::session_render_bundle(session, letov_easter_egg)
+        .map_err(|error| DesktopError(error.to_string()))?;
     let (assembled, warnings) = assemble_bundle(content, &bundle)?;
     Ok((bundle, assembled, warnings))
 }
@@ -374,25 +364,28 @@ pub fn initial_camera(
 // ---------------------------------------------------------------------------
 
 use stalker_audio::director::{
-    AudioDirector, AudioDirectorEvent, AudioSink, CountingSink, ScreenKind, SinkOp,
+    AudioDirector, AudioDirectorEvent, AudioSink, CountingSink, HazardAudio, ScreenKind, SinkOp,
 };
-use stalker_engine::{GameEvent, GameSession, HostCommand, InputCommand, SaveGame};
+use stalker_engine::{AudibleHazard, GameEvent, GameSession, HostCommand, InputCommand, SaveGame};
 use stalker_present::driver::{
     apply_resident_scene_policy, GamePresenter, LivePose, PrimitiveRoles,
 };
 use stalker_present::hud::HudState;
 use stalker_present::pack::ChromePack;
-use stalker_present::screens::{ChromeAction, ChromeInput, ChromeScreen, PlayChrome};
+use stalker_present::screens::{ChromeAction, ChromeInput, PlayChrome};
 use stalker_present::surface::Surface;
 use stalker_present::{GameFrame, Presentation};
+
+fn hazard_audio(hazard: Option<AudibleHazard>) -> Option<HazardAudio> {
+    hazard.map(|hazard| match hazard {
+        AudibleHazard::Anomaly => HazardAudio::Anomaly,
+        AudibleHazard::Radiation { class } => HazardAudio::Radiation { class },
+    })
+}
 
 /// What the host must do in response to routed chrome input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlayHostAction {
-    /// Leave the game (close the window / end the test).
-    Exit,
-    /// Open a URL in the user's default browser.
-    OpenUrl { url: &'static str },
     /// Restore the host-persisted save, if one exists.
     RestoreSave,
     /// Persist the current session into the host's single save slot.
@@ -408,6 +401,9 @@ pub enum PlayHostAction {
         sound: bool,
         vibration: bool,
         aim_assist: bool,
+        auto_reload: bool,
+        recoil: bool,
+        auto_pickup: bool,
         locale: String,
     },
 }
@@ -417,6 +413,10 @@ pub enum PlayHostAction {
 pub struct NativePlay {
     content: Arc<ContentDatabase>,
     level_id: String,
+    /// The configuration a *new* game starts under. The recovered flow lets a
+    /// player start over from the menu, and starting over must not quietly
+    /// re-enable a shipped rule the host was opened without.
+    new_game_config: stalker_engine::GameConfig,
     pub session: GameSession,
     pub presenter: GamePresenter,
     pack: ChromePack,
@@ -505,6 +505,7 @@ impl NativePlay {
         let mut play = Self {
             content,
             level_id: level_id.to_owned(),
+            new_game_config: stalker_engine::GameConfig::default(),
             session,
             presenter,
             resident,
@@ -617,7 +618,7 @@ impl NativePlay {
     /// stops whatever is sounding.
     pub fn host_focus_lost(&mut self) {
         let mut ops = Vec::new();
-        self.audio.stop(&mut ops);
+        self.audio.stop_all(&mut ops);
         self.apply_audio_ops(&ops);
     }
 
@@ -640,26 +641,32 @@ impl NativePlay {
 
     /// The active chrome screen name (for titles, tests, and hosts).
     pub fn screen_name(&self) -> &'static str {
-        match self.flow.screen {
-            ChromeScreen::MainMenu(_) => "main_menu",
-            ChromeScreen::Narrative(_) => "narrative",
-            ChromeScreen::Playing => "playing",
-            ChromeScreen::List(_) => "list",
-            ChromeScreen::SoundConfirm => "sound_confirm",
-            ChromeScreen::Confirmation(_) => "confirmation",
-            ChromeScreen::Settings(_) => "settings",
-            ChromeScreen::Information(_) => "information",
-            ChromeScreen::Inventory(_) => "inventory",
-            ChromeScreen::Character => "character",
-            ChromeScreen::Exchange(_) => "exchange",
-        }
+        self.flow.screen.name()
     }
 
     /// Seeds the persisted sound/vibration settings: the chrome boot screen
     /// and the audio director's recovered gates. Call before the first frame.
-    pub fn set_settings(&mut self, sound: bool, vibration: bool, aim_assist: bool) {
-        self.flow.set_settings(sound, vibration, aim_assist);
+    pub fn set_settings(
+        &mut self,
+        sound: bool,
+        vibration: bool,
+        aim_assist: bool,
+        auto_reload: bool,
+        recoil: bool,
+        auto_pickup: bool,
+    ) {
+        self.flow.set_settings(
+            sound,
+            vibration,
+            aim_assist,
+            auto_reload,
+            recoil,
+            auto_pickup,
+        );
         self.session.set_aim_assist(aim_assist);
+        self.session.set_auto_reload(auto_reload);
+        self.session.set_recoil_enabled(recoil);
+        self.session.set_auto_pickup(auto_pickup);
         let mut ops = Vec::new();
         self.audio.apply_settings(sound, vibration, &mut ops);
         self.apply_audio_ops(&ops);
@@ -668,11 +675,9 @@ impl NativePlay {
     /// Loads one language into the presentation pack and records the choice on
     /// the flow, so the settings row and the pixels agree.
     ///
-    /// The flow is resynced from the pack whether the load succeeded or not.
-    /// The `--jar` route carries only its own build's language, so a refused
-    /// load is the ordinary case there rather than an edge one, and a row left
-    /// naming a language the pack never loaded is worse than a row that
-    /// refuses to move.
+    /// The flow is resynced from the pack whether the load succeeded or not,
+    /// so a malformed or stale tag cannot leave the row naming a language the
+    /// presentation pack never loaded.
     pub fn set_locale(&mut self, tag: &str) -> Result<(), DesktopError> {
         let outcome = self
             .pack
@@ -736,40 +741,51 @@ impl NativePlay {
                 // Native play does not expose these rows until it has a
                 // platform file-picker contract equivalent to the browser.
                 ChromeAction::UploadSave | ChromeAction::DownloadSave => {}
-                ChromeAction::OpenUrl { url } => host_actions.push(PlayHostAction::OpenUrl { url }),
                 ChromeAction::ApplySettings {
                     sound,
                     vibration,
                     aim_assist,
+                    auto_reload,
+                    recoil,
+                    auto_pickup,
                 } => {
                     let mut ops = Vec::new();
                     self.audio.apply_settings(sound, vibration, &mut ops);
                     self.apply_audio_ops(&ops);
                     self.session.set_aim_assist(aim_assist);
+                    self.session.set_auto_reload(auto_reload);
+                    self.session.set_recoil_enabled(recoil);
+                    self.session.set_auto_pickup(auto_pickup);
                 }
                 ChromeAction::PersistSettings {
                     sound,
                     vibration,
                     aim_assist,
+                    auto_reload,
+                    recoil,
+                    auto_pickup,
                     locale,
                 } => {
                     let mut ops = Vec::new();
                     self.audio.apply_settings(sound, vibration, &mut ops);
                     self.apply_audio_ops(&ops);
                     self.session.set_aim_assist(aim_assist);
+                    self.session.set_auto_reload(auto_reload);
+                    self.session.set_recoil_enabled(recoil);
+                    self.session.set_auto_pickup(auto_pickup);
                     host_actions.push(PlayHostAction::PersistSettings {
                         sound,
                         vibration,
                         aim_assist,
+                        auto_reload,
+                        recoil,
+                        auto_pickup,
                         locale,
                     });
                 }
-                // The host owns the archive, so it performs the swap the
-                // flow asked for. A plain `--jar` run carries only its own
-                // build's language, so the load can fail; the row is then
-                // put back where the pack actually is, because a settings
-                // row that disagrees with the screen is worse than one that
-                // refuses to move.
+                // The host owns the content tree, so it performs the swap the
+                // flow asked for. A stale or malformed tag can still fail;
+                // the row is then put back where the pack actually is.
                 ChromeAction::SelectLocale { tag } => {
                     if let Err(error) = self.set_locale(&tag) {
                         eprintln!("warning: {error}");
@@ -797,7 +813,6 @@ impl NativePlay {
                 // The recovered ending erased the player profile; the store
                 // half of that is the host's save file.
                 ChromeAction::DiscardSave => host_actions.push(PlayHostAction::DiscardSave),
-                ChromeAction::Exit => host_actions.push(PlayHostAction::Exit),
             }
         }
         // `MainMenuScreen.activate` starts the menu track inside the key
@@ -808,6 +823,14 @@ impl NativePlay {
         let mut ops = Vec::new();
         let screen = self.screen_kind();
         let snapshot = self.session.snapshot();
+        let hazard = matches!(
+            screen,
+            ScreenKind::Narrative | ScreenKind::Playing | ScreenKind::List
+        )
+        .then(|| hazard_audio(self.session.audible_hazard()))
+        .flatten();
+        self.audio
+            .observe_hazard(hazard, wall_now.max(0) as u64, &mut ops);
         let audio_event = self.audio.observe_context(
             screen,
             self.resident.autumn_camp_visible(&snapshot),
@@ -897,18 +920,24 @@ impl NativePlay {
         self.flow.save_slot_changed(was_available, false);
     }
 
+    /// Names the configuration a new game starts under; see
+    /// [`NativePlay::new_game_config`].
+    pub fn set_new_game_config(&mut self, config: stalker_engine::GameConfig) {
+        self.new_game_config = config;
+    }
+
     fn reset_session(&mut self) -> Result<(), DesktopError> {
-        let mut fresh = GameSession::new(
-            Arc::clone(&self.content),
-            stalker_engine::GameConfig::default(),
-        )
-        .map_err(|error| DesktopError(error.to_string()))?;
+        let mut fresh = GameSession::new(Arc::clone(&self.content), self.new_game_config.clone())
+            .map_err(|error| DesktopError(error.to_string()))?;
         let level =
             LevelId::new(self.level_id.clone()).map_err(|error| DesktopError(error.to_string()))?;
         fresh
             .load_level(&level)
             .map_err(|error| DesktopError(error.to_string()))?;
         fresh.set_aim_assist(self.flow.aim_assist_enabled());
+        fresh.set_auto_reload(self.flow.auto_reload_enabled());
+        fresh.set_recoil_enabled(self.flow.recoil_enabled());
+        fresh.set_auto_pickup(self.flow.auto_pickup_enabled());
         if self.resident.level() == &level {
             fresh.configure_interactive_visual_bounds(self.resident_interactive_bounds.clone());
         }
@@ -1009,12 +1038,17 @@ impl NativePlay {
         // the advance so a map arrival changes audio in this same frame.
         let mut snapshot = self.session.snapshot();
         let autumn_camp_visible = self.resident.autumn_camp_visible(&snapshot);
-        let audio_event = self.audio.observe_context(
-            self.screen_kind(),
-            autumn_camp_visible,
-            now_ms,
-            &mut audio_ops,
-        );
+        let screen = self.screen_kind();
+        let hazard = matches!(
+            screen,
+            ScreenKind::Narrative | ScreenKind::Playing | ScreenKind::List
+        )
+        .then(|| hazard_audio(self.session.audible_hazard()))
+        .flatten();
+        self.audio.observe_hazard(hazard, now_ms, &mut audio_ops);
+        let audio_event =
+            self.audio
+                .observe_context(screen, autumn_camp_visible, now_ms, &mut audio_ops);
         self.apply_audio_ops(&audio_ops);
         if audio_event == Some(AudioDirectorEvent::DeathMusicFinished) {
             self.session.trigger_death_music_game_over();

@@ -7,6 +7,9 @@ pub const SONY_ERICSSON_MENU_AUDIO_MEMBER: &str = "ported/audio/menu-sony-ericss
 pub const MENU_AUDIO_MEMBERS: [&str; 2] = [N70_MENU_AUDIO_MEMBER, SONY_ERICSSON_MENU_AUDIO_MEMBER];
 pub const EASTER_EGG_AUDIO_MEMBER: &str = "ported/audio/menu-easter-egg.ogg";
 pub const DEATH_MUSIC_AUDIO_MEMBER: &str = "ported/audio/death-music.ogg";
+pub const ZONE_BUZZ_AUDIO_MEMBER: &str = "ported/audio/zone-buzz.ogg";
+pub const GEIGER_CLICK_AUDIO_MEMBER: &str = "ported/audio/geiger-click.ogg";
+pub const HAZARD_AUDIO_MEMBERS: [&str; 2] = [ZONE_BUZZ_AUDIO_MEMBER, GEIGER_CLICK_AUDIO_MEMBER];
 pub const EFFECT_AUDIO_MEMBERS: [&str; 5] = [
     "ported/audio/rifle-fire.ogg",
     "ported/audio/weapon-reload.ogg",
@@ -40,6 +43,7 @@ pub fn select_menu_variant(roll: f64) -> MenuAudioVariant {
 pub fn is_preprocessed_audio_member(name: &str) -> bool {
     MENU_AUDIO_MEMBERS.contains(&name)
         || EFFECT_AUDIO_MEMBERS.contains(&name)
+        || HAZARD_AUDIO_MEMBERS.contains(&name)
         || matches!(name, EASTER_EGG_AUDIO_MEMBER | DEATH_MUSIC_AUDIO_MEMBER)
 }
 
@@ -77,5 +81,8 @@ mod tests {
             assert!(is_preprocessed_audio_member(member));
         }
         assert_eq!(effect_audio_member(crate::tracks::TrackId::MenuMusic), None);
+        for member in HAZARD_AUDIO_MEMBERS {
+            assert!(is_preprocessed_audio_member(member));
+        }
     }
 }

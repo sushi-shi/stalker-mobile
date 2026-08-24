@@ -6,6 +6,7 @@ const n70Tree2 = "7c5ba8b0d3c22e5228c80d24fdb725cd4ed9f17b502d0713b9a94707f5d62c
 const twoRoomLevel = "b0ad2a3f56dc9c62d8491716822784e10b1f80181473b3b7e3a5100915fdf7b3";
 const twoRoomLevelM3g = "dfd5a5dc87b5e89e6e6edf95cfc63928e34d066bb78a9d9f1a2ca1a92e5b44c9";
 const l15Mascot = "09d0fc4f4f055bc8c77b79bb9a381556e0112a8fa9d947ead4cd2f103eb6019d";
+const mascotOnlyFire = "72305b613dc9cc25104f81d54f3275ce72a5a3d9f19c6830dd601dd37ff61061";
 // `sfire1.png`: the recovered eight-column fire sheet the M3G levels place as
 // an animated camera-facing sprite, 256x32 with five 200 ms frames.
 const n70Fire = "ad458c0cc28831de242ab9d1cfc66f84c0fb96bbdc0388dc97d3017b1f5c0891";
@@ -126,6 +127,23 @@ test("the exhibit footer names the corpus-wide lens", async ({ page, browserErro
   // detail pages treat it exactly like an absent build parameter.
   await page.goto(`/museum/${directPng}/?build=all`, { waitUntil: "networkidle" });
   await expect(page.locator("[data-museum-filter]")).toHaveText("all builds");
+});
+
+test("a direct Mascot exhibit never drops a build lens that lacks that model", async ({ page, browserErrors: _browserErrors }) => {
+  // Fire1_00.mbac exists only in Sony Ericsson builds. A deep link may still
+  // inspect it under the N70 filter, but its footer and walk must remain N70:
+  // Previous/Next rejoin the nearest N70 shelf entries instead of silently
+  // changing to the all-builds walk.
+  await page.goto(`/museum/${mascotOnlyFire}/?build=nokia-n70.jar`, { waitUntil: "networkidle" });
+  await expect(page.locator("[data-museum-filter]")).toHaveText("nokia-n70.jar");
+  for (const link of await page.locator(".museum-bottom-nav a").all()) {
+    await expect(link).toHaveAttribute("href", /build=nokia-n70\.jar/);
+  }
+  const next = page.locator("[data-museum-next]");
+  await next.click();
+  await page.waitForURL((url) => url.pathname !== `/museum/${mascotOnlyFire}/`);
+  expect(new URL(page.url()).searchParams.get("build")).toBe("nokia-n70.jar");
+  await expect(page.locator("[data-museum-filter]")).toHaveText("nokia-n70.jar");
 });
 
 test("direct PNG resource cards use their source blobs as previews", async ({ page, browserErrors: _browserErrors }) => {
@@ -393,32 +411,18 @@ test("small PNG starts centered at maximum useful zoom and reset restores it", a
 // `Lights.m3g`: ten JSR-184 lights and no geometry at all.
 const lightPalette = "dbdd8302b00dcf6c08ef0f656c4933c82eeb85d2e2aeda983aeb5a95e31232e2";
 
-test("a geometry-free M3G palette is presented as its light table", async ({ page, browserErrors: _browserErrors }) => {
-  await page.goto(`/museum/${lightPalette}/`, { waitUntil: "networkidle" });
-  // There is nothing to rasterize, so the exhibit is the recovered table
-  // rather than an empty 3D canvas.
-  await expect(page.locator("[data-rust-viewer]")).toHaveCount(0);
-  const cards = page.locator(".light-card");
-  await expect(cards).toHaveCount(10);
+// The museum lists what can be inspected. A model whose whole node table is
+// lights is a table of numbers, which `docs/FORMATS.md` already carries and
+// the rooms that place those lights already show; it keeps its catalog entry
+// and its provenance, and loses only the exhibit.
+test("a geometry-free M3G palette is not an exhibit", async ({ page, browserErrors: _browserErrors }) => {
+  // Fetched rather than navigated to: a 404 navigation is a page error, and
+  // this suite treats those as failures.
+  const response = await page.request.get(`/museum/${lightPalette}/`);
+  expect(response.status()).toBe(404);
 
-  // Attenuation is per light, not one value for the file.
-  await expect(cards.nth(0)).toContainText("0, 0.7, 0");
-  await expect(cards.nth(3)).toContainText("1, 0, 0");
-  // The one spot light states its cone; the omni lights do not.
-  await expect(cards.nth(5)).toContainText("spot");
-  await expect(cards.nth(5)).toContainText("60° · exponent 0.5");
-  await expect(cards.nth(0)).not.toContainText("cone");
-
-  // The recovered pairings, as room sharing rather than as assertion: the
-  // animated amber light shares every room it is placed in with the fire
-  // sprite, and the acid-green light with the acid pool mesh.
-  // `toContainText` reads concatenated text content, and a `dt` runs straight
-  // into its `dd` there; the grid supplies the visual gap.
-  await expect(cards.nth(1)).toContainText(/animated\s*colour, intensity/);
-  await expect(cards.nth(1)).toContainText("sfire1.png [10] 7/7");
-  await expect(cards.nth(8)).toContainText("GreenAcid1_00.z1 [98] 9/9");
-  await expect(page.locator(".museum-panel")).toHaveCount(0);
-  await expect(page.locator(".museum-bottom-nav a")).toHaveCount(2);
+  await page.goto("/museum/?build=all", { waitUntil: "networkidle" });
+  await expect(page.locator(`[data-resource-card][data-resource-sha="${lightPalette}"]`)).toHaveCount(0);
 });
 
 test("the Fire1 effect does not repeat its source texture sheet", async ({ page, browserErrors: _browserErrors }) => {
@@ -429,6 +433,8 @@ test("the Fire1 effect does not repeat its source texture sheet", async ({ page,
   await expect(page.locator("[data-sprite-animation-speed]")).toHaveCount(0);
   await expect(page.locator("[data-viewer-item-name]")).toHaveText("Fire1");
   await expect(page).toHaveTitle("Fire1 · Museum");
+  // Previous leads back into the weapon meshes that precede the effects on the
+  // m3g-node shelf, never to this exhibit's own texture card.
   await expect(page.locator("[data-museum-previous]")).not.toHaveAttribute("href", new RegExp(n70Fire));
   const fireUrl = page.url();
   await page.locator("[data-museum-next]").click();
@@ -438,6 +444,49 @@ test("the Fire1 effect does not repeat its source texture sheet", async ({ page,
   expect(new URL(page.url()).searchParams.get("build")).toBe("nokia-n70.jar");
   await expect(page.locator("[data-viewer-item-name]")).toHaveText("LampGlare1");
   await expect(page.locator("[data-museum-filter]")).toHaveText("nokia-n70.jar");
+});
+
+// Previous/Next walk the museum index. The m3g-node shelf lists the three
+// weapon meshes and then the three reconstructed effects, so stepping through
+// it visits exactly that, and leaves it only at its ends. The walk used to be
+// a second sequence over raw resources, which stepped from the last weapon
+// straight into the sound files and reached the effects somewhere else.
+test("the walk follows the museum index's own shelf order", async ({ page, browserErrors: _browserErrors }) => {
+  await page.goto(`/museum/${n70Character}/?node=22&build=nokia-n70.jar&test=1`, { waitUntil: "networkidle" });
+  await expect(page.locator("[data-viewer-item-name]")).toHaveText("AK-47");
+
+  const shelf = ["OC-14 Groza", "Enfield L85S", "Fire1", "LampGlare1", "RedGlare"];
+  for (const label of shelf) {
+    await page.locator("[data-museum-next]").click();
+    await expect(page.locator("[data-viewer-item-name]")).toHaveText(label, { timeout: 30_000 });
+    expect(new URL(page.url()).searchParams.get("build")).toBe("nokia-n70.jar");
+  }
+  // Every effect card is the node card, never the bare texture behind it.
+  expect(new URL(page.url()).searchParams.get("node")).toBe("effect");
+
+  for (const label of [...shelf].reverse().slice(1)) {
+    await page.locator("[data-museum-previous]").click();
+    await expect(page.locator("[data-viewer-item-name]")).toHaveText(label, { timeout: 30_000 });
+  }
+  await page.locator("[data-museum-previous]").click();
+  await expect(page.locator("[data-viewer-item-name]")).toHaveText("AK-47", { timeout: 30_000 });
+  expect(new URL(page.url()).searchParams.get("node")).toBe("22");
+});
+
+// One payload, two cards: the museum lists `sfire1.png` on the image shelf and
+// the reconstructed `Fire1` presentation on the m3g-node shelf, so the page
+// opens the texture by default and the crossed sprites only under its node.
+test("an effect texture opens as its own png and as the reconstructed effect", async ({ page, browserErrors: _browserErrors }) => {
+  await page.goto(`/museum/${n70Fire}/?test=1`, { waitUntil: "networkidle" });
+  await expect(page.locator("[data-texture-viewer]")).toHaveCount(1);
+  await expect(page.locator("[data-rust-viewer]")).toHaveCount(0);
+  // The bare URL is the image card's own address and stays that way.
+  expect(new URL(page.url()).searchParams.get("node")).toBeNull();
+
+  await page.goto(`/museum/${n70Fire}/?node=effect&test=1`, { waitUntil: "networkidle" });
+  await expect(page.locator("[data-rust-viewer]")).toHaveCount(1);
+  await expect(page.locator("[data-texture-viewer]")).toHaveCount(0);
+  await expect(page.locator("[data-viewer-item-name]")).toHaveText("Fire1");
 });
 
 test("a build choice survives a level change", async ({ page, browserErrors: _browserErrors }) => {

@@ -217,14 +217,47 @@ impl SnapshotOptions {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+    /// Which room owns each pixel, as the level partition slot that last
+    /// stamped depth there; [`Snapshot::NO_SECTION`] where nothing was drawn
+    /// or the scene has no rooms at all.
+    ///
+    /// This is what lets a caller mask one render per room after the fact —
+    /// the PDA map draws only the rooms the player has stood in — without
+    /// rendering the level once per room and losing the occlusion between
+    /// them. It follows the depth stamp exactly, so a pixel is attributed to
+    /// whatever ends up visible in it.
+    pub section_ids: Vec<u16>,
+    /// The view-projection this image was rendered with, column-major.
+    ///
+    /// It travels with the image so a caller can put a world position on the
+    /// picture — the PDA map's player dot — without reconstructing the camera
+    /// from the options and risking a second, drifting copy of the framing
+    /// rule. [`Snapshot::project`] is that projection.
+    pub view_projection: [f32; 16],
 }
 
 impl Snapshot {
+    /// The [`Snapshot::section_ids`] value for a pixel no room owns.
+    pub const NO_SECTION: u16 = u16::MAX;
+
+    /// Where a world position lands on this image, in pixels.
+    ///
+    /// `None` when the point is behind the camera, which for an overview
+    /// framing means it is not on the picture at all.
+    pub fn project(
+        view_projection: &[f32; 16],
+        width: u32,
+        height: u32,
+        world: [f32; 3],
+    ) -> Option<(f32, f32)> {
+        stalker_scene::project_to_image(view_projection, width, height, world)
+    }
+
     pub fn png_bytes(&self) -> Result<Vec<u8>, RenderError> {
         let image = image::RgbaImage::from_raw(self.width, self.height, self.rgba.clone())
             .ok_or_else(|| RenderError::new("snapshot RGBA storage is inconsistent"))?;
@@ -801,6 +834,7 @@ pub fn render_level(
         .ok_or_else(|| RenderError::new("snapshot dimensions overflow"))?;
     let mut rgba = BACKGROUND.repeat(pixel_count);
     let mut depth_buffer = vec![f32::INFINITY; pixel_count];
+    let mut section_ids = vec![Snapshot::NO_SECTION; pixel_count];
 
     let pose = camera_pose(scene, options);
     let matrix = pose.view_projection;
@@ -1055,6 +1089,9 @@ pub fn render_level(
                     // *testing* stays on for every class.
                     if writes_depth {
                         depth_buffer[pixel_index] = depth;
+                        section_ids[pixel_index] = owning_slot
+                            .and_then(|slot| u16::try_from(slot).ok())
+                            .unwrap_or(Snapshot::NO_SECTION);
                     }
                 }
             }
@@ -1064,6 +1101,8 @@ pub fn render_level(
         width: options.width,
         height: options.height,
         rgba,
+        section_ids,
+        view_projection: matrix.to_cols_array(),
     })
 }
 

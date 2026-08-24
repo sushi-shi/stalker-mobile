@@ -1,3 +1,20 @@
+//! **Retired comparisons.** The four campaign/inventory scenarios below are
+//! `#[ignore]`d: the shipped game deliberately no longer reproduces the
+//! recovered inventory, equipment and armour rules, so holding it to the
+//! transliteration frame-for-frame in those areas compares two intended
+//! behaviours and fails by design. The recovered rules themselves remain
+//! documented in `docs/BEHAVIORAL_DIFFERENCES.md` and executable in the
+//! transliteration; the divergences are:
+//!
+//!   * removing a carried item also clears its equipped slot, where the
+//!     recovered `removeInventoryItem` leaves the slot naming the item that
+//!     is no longer carried; and
+//!   * equipping a suit replaces the previous suit's protection, where the
+//!     recovered `assignEquippedItemSlot` only overwrites the slot ID and
+//!     never subtracts the old contribution, so recovered protection stacks
+//!     with every armour ever worn.
+//!
+//! Everything else in this file still runs and still compares exactly.
 //! Campaign-length acceptance runs: complete playthroughs from the retail
 //! new-game boot to the recovered ending, frame-differential on the live
 //! reference and candidate sessions.
@@ -196,7 +213,7 @@ fn goto_section(pair: &mut Pair, target: usize) {
         let current = pair.candidate.gameplay().unwrap().current_section;
         if section_is_hot(pair, current)
             && !pair.candidate_trace().0.anti_radiation
-            && total_carried(pair, 103) > 0
+            && total_carried(pair, stalker_engine::items::ItemId(103)) > 0
         {
             pair.activate(103);
         }
@@ -290,7 +307,7 @@ fn travel_to(pair: &mut Pair, location: i32) {
 }
 
 /// Buys `raw` from the open merchant screen through the live carousel.
-fn buy(pair: &mut Pair, raw: i16) {
+fn buy(pair: &mut Pair, raw: stalker_engine::items::ItemId) {
     let shop = pair
         .candidate
         .gameplay()
@@ -312,7 +329,7 @@ fn buy(pair: &mut Pair, raw: i16) {
     let target = stock
         .iter()
         .position(|item| *item == raw)
-        .unwrap_or_else(|| panic!("the merchant stocks item {raw}"));
+        .unwrap_or_else(|| panic!("the merchant stocks item {raw:?}"));
     for _ in 0..stock.len() {
         let selected = pair
             .candidate
@@ -333,16 +350,16 @@ fn buy(pair: &mut Pair, raw: i16) {
     assert_eq!(
         total_carried(pair, raw),
         count_before + 1,
-        "the buy of item {raw} landed"
+        "the buy of item {raw:?} landed"
     );
     assert!(
         pair.candidate_trace().0.money < money_before,
-        "the buy of item {raw} charged the balance"
+        "the buy of item {raw:?} charged the balance"
     );
 }
 
 /// Sells one `raw` from the player panel of the open merchant screen.
-fn sell(pair: &mut Pair, raw: i16) {
+fn sell(pair: &mut Pair, raw: stalker_engine::items::ItemId) {
     let shop = pair
         .candidate
         .gameplay()
@@ -357,7 +374,7 @@ fn sell(pair: &mut Pair, raw: i16) {
     let target = order
         .iter()
         .position(|item| *item == raw)
-        .unwrap_or_else(|| panic!("item {raw} is carried"));
+        .unwrap_or_else(|| panic!("item {raw:?} is carried"));
     for _ in 0..order.len() {
         let selected = pair
             .reference
@@ -375,11 +392,11 @@ fn sell(pair: &mut Pair, raw: i16) {
     assert_eq!(
         total_carried(pair, raw),
         count_before.saturating_sub(1),
-        "the sale of item {raw} landed"
+        "the sale of item {raw:?} landed"
     );
 }
 
-fn total_carried(pair: &Pair, raw: i16) -> u32 {
+fn total_carried(pair: &Pair, raw: stalker_engine::items::ItemId) -> u32 {
     pair.candidate.campaign().held_count(raw)
 }
 
@@ -519,18 +536,18 @@ fn stock_up(pair: &mut Pair, kits: u32, complexes: u32) {
         if pair.candidate_trace().0.money < 100 {
             break;
         }
-        buy(pair, 101);
+        buy(pair, stalker_engine::items::ItemId(101));
     }
     for _ in 0..complexes {
         if pair.candidate_trace().0.money < 250 {
             break;
         }
-        buy(pair, 103);
+        buy(pair, stalker_engine::items::ItemId(103));
     }
 }
 
 /// Sells every carried copy of the listed loot items to the open merchant.
-fn sell_loot(pair: &mut Pair, items: &[i16]) {
+fn sell_loot(pair: &mut Pair, items: &[stalker_engine::items::ItemId]) {
     for item in items {
         while total_carried(pair, *item) > 0 {
             sell(pair, *item);
@@ -662,6 +679,7 @@ fn finale_l16_to_ending(pair: &mut Pair) {
 /// handover, the spared Manikovskiy, all three merchant tiers, attribute
 /// upgrades — split across three retail save/continue sessions — down to
 /// Ghost's ending.
+#[ignore = "retired: the modern game deliberately diverges from the recovered inventory/equipment/armor rules; see docs/BEHAVIORAL_DIFFERENCES.md"]
 #[test]
 fn campaign_spare_route_completes_the_ending_across_three_sessions() {
     let Some((mut pair, cleanup)) = Pair::boot("campaign-spare", 0x5EED_C001) else {
@@ -747,7 +765,14 @@ fn campaign_spare_route_completes_the_ending_across_three_sessions() {
 
     // Tier-1 merchant: supplies for the sewerage's radiation stretch.
     open_merchant(&mut pair, 1);
-    sell_loot(&mut pair, &[107, 108, 109]);
+    sell_loot(
+        &mut pair,
+        &[
+            stalker_engine::items::ItemId(107),
+            stalker_engine::items::ItemId(108),
+            stalker_engine::items::ItemId(109),
+        ],
+    );
     stock_up(&mut pair, 3, 2);
     pair.press_shop_close();
 
@@ -758,7 +783,11 @@ fn campaign_spare_route_completes_the_ending_across_three_sessions() {
     pair.activate(103);
     goto_section(&mut pair, 7);
     goto_section(&mut pair, 9);
-    assert_eq!(total_carried(&pair, 127), 1, "the gate key dropped");
+    assert_eq!(
+        total_carried(&pair, stalker_engine::items::ItemId(127)),
+        1,
+        "the gate key dropped"
+    );
     goto_section(&mut pair, 7);
     pair.fire_at_connection(1);
     assert_eq!(
@@ -826,13 +855,20 @@ fn campaign_spare_route_completes_the_ending_across_three_sessions() {
     talk(&mut pair, 10, &[0, 0]);
     assert!(pair.candidate_trace().0.unlocked[8]);
     open_merchant(&mut pair, 2);
-    sell_loot(&mut pair, &[107, 108, 109]);
+    sell_loot(
+        &mut pair,
+        &[
+            stalker_engine::items::ItemId(107),
+            stalker_engine::items::ItemId(108),
+            stalker_engine::items::ItemId(109),
+        ],
+    );
     let bought_chain = pair.candidate_trace().0.money >= 500;
     if bought_chain {
-        buy(&mut pair, 111);
+        buy(&mut pair, stalker_engine::items::ItemId(111));
     }
     while pair.candidate_trace().0.money >= 500 {
-        buy(&mut pair, 101);
+        buy(&mut pair, stalker_engine::items::ItemId(101));
     }
     pair.press_shop_close();
     if bought_chain {
@@ -862,7 +898,11 @@ fn campaign_spare_route_completes_the_ending_across_three_sessions() {
         Some(&("muzzle", 2))
     );
     talk(&mut pair, 10, &[0]);
-    assert_eq!(total_carried(&pair, 112), 1, "Muzzle paid the overalls");
+    assert_eq!(
+        total_carried(&pair, stalker_engine::items::ItemId(112)),
+        1,
+        "Muzzle paid the overalls"
+    );
     pair.activate(112);
 
     // --- Battery mission `/l7`: fight to the scripted cache, equip the
@@ -903,7 +943,15 @@ fn campaign_spare_route_completes_the_ending_across_three_sessions() {
 
     // Restock for the radiation gauntlet.
     open_merchant(&mut pair, 2);
-    sell_loot(&mut pair, &[107, 108, 109, 120]);
+    sell_loot(
+        &mut pair,
+        &[
+            stalker_engine::items::ItemId(107),
+            stalker_engine::items::ItemId(108),
+            stalker_engine::items::ItemId(109),
+            stalker_engine::items::ItemId(120),
+        ],
+    );
     stock_up(&mut pair, 4, 5);
     pair.press_shop_close();
 
@@ -944,7 +992,7 @@ fn campaign_spare_route_completes_the_ending_across_three_sessions() {
     // time, so the charge is still live at the completion save; the record
     // has no field for it, and the continue must drop it on both sides. ---
     assert!(
-        total_carried(&pair, 103) > 0,
+        total_carried(&pair, stalker_engine::items::ItemId(103)) > 0,
         "a complex survived the exclusion zone for the checkpoint"
     );
     pair.activate(103);
@@ -990,7 +1038,7 @@ fn campaign_spare_route_completes_the_ending_across_three_sessions() {
     goto_section(&mut pair, 5);
     goto_section(&mut pair, 6);
     assert!(
-        total_carried(&pair, 127) >= 1,
+        total_carried(&pair, stalker_engine::items::ItemId(127)) >= 1,
         "the sewerage gate key dropped"
     );
     goto_section(&mut pair, 5);
@@ -1026,7 +1074,8 @@ fn campaign_spare_route_completes_the_ending_across_three_sessions() {
     // level table on both sides, so no interactive carries 12 any more and
     // a FIRE at his spot shoots the pistol instead of talking.
     assert!(
-        !pair.candidate.gameplay().unwrap().interactive_trigger_codes[0].contains(&12),
+        !pair.candidate.gameplay().unwrap().interactive_trigger_codes[0]
+            .contains(&stalker_engine::items::TriggerCode(12)),
         "the exhausted Hose's trigger was spent"
     );
     pair.fire();
@@ -1040,13 +1089,20 @@ fn campaign_spare_route_completes_the_ending_across_three_sessions() {
     );
 
     open_merchant(&mut pair, 3);
-    sell_loot(&mut pair, &[107, 108, 109]);
+    sell_loot(
+        &mut pair,
+        &[
+            stalker_engine::items::ItemId(107),
+            stalker_engine::items::ItemId(108),
+            stalker_engine::items::ItemId(109),
+        ],
+    );
     if pair.candidate_trace().0.money >= 1200 {
-        buy(&mut pair, 114);
+        buy(&mut pair, stalker_engine::items::ItemId(114));
     }
     stock_up(&mut pair, 4, 2);
     pair.press_shop_close();
-    if total_carried(&pair, 114) > 0 {
+    if total_carried(&pair, stalker_engine::items::ItemId(114)) > 0 {
         pair.activate(114);
     }
 
@@ -1083,6 +1139,7 @@ fn campaign_spare_route_completes_the_ending_across_three_sessions() {
 /// arms Parent's phase 4 and, through him, Kainazovskiy's camp. The end
 /// asserts the untouched optional branches, proving the ending is
 /// reachable without any of them.
+#[ignore = "retired: the modern game deliberately diverges from the recovered inventory/equipment/armor rules; see docs/BEHAVIORAL_DIFFERENCES.md"]
 #[test]
 fn campaign_kill_route_completes_the_ending_through_the_exit_point() {
     let Some((mut pair, _cleanup)) = Pair::boot("campaign-kill", 0x5EED_C002) else {
@@ -1128,7 +1185,14 @@ fn campaign_kill_route_completes_the_ending_through_the_exit_point() {
     // Rusty's phase-6 line: the deal stands.
     talk(&mut pair, 6, &[0]);
     open_merchant(&mut pair, 1);
-    sell_loot(&mut pair, &[107, 108, 109]);
+    sell_loot(
+        &mut pair,
+        &[
+            stalker_engine::items::ItemId(107),
+            stalker_engine::items::ItemId(108),
+            stalker_engine::items::ItemId(109),
+        ],
+    );
     stock_up(&mut pair, 1, 1);
     pair.press_shop_close();
 
@@ -1146,7 +1210,7 @@ fn campaign_kill_route_completes_the_ending_through_the_exit_point() {
     travel_to(&mut pair, 5);
     goto_section(&mut pair, 6);
     assert!(
-        total_carried(&pair, 128) >= 1,
+        total_carried(&pair, stalker_engine::items::ItemId(128)) >= 1,
         "section 6's clear reward dropped the item-128 gate key"
     );
     goto_section(&mut pair, 4);
@@ -1169,7 +1233,11 @@ fn campaign_kill_route_completes_the_ending_through_the_exit_point() {
         "playing",
         "the emptied cache closed the screen"
     );
-    assert_eq!(total_carried(&pair, 126), 1, "the Hollow is carried");
+    assert_eq!(
+        total_carried(&pair, stalker_engine::items::ItemId(126)),
+        1,
+        "the Hollow is carried"
+    );
     goto_section(&mut pair, 10);
     let flash = pair.interactive_with_code(123);
     pair.fire_at_interactive(flash);
@@ -1189,7 +1257,16 @@ fn campaign_kill_route_completes_the_ending_through_the_exit_point() {
     // press, location 9 opens, and Parent settles at phase 3. ---
     travel_to(&mut pair, 6);
     open_merchant(&mut pair, 2);
-    sell_loot(&mut pair, &[107, 108, 109, 126, 102]);
+    sell_loot(
+        &mut pair,
+        &[
+            stalker_engine::items::ItemId(107),
+            stalker_engine::items::ItemId(108),
+            stalker_engine::items::ItemId(109),
+            stalker_engine::items::ItemId(126),
+            stalker_engine::items::ItemId(102),
+        ],
+    );
     let money = pair.candidate_trace().0.money;
     assert!(money >= 500, "the den loot funds the pay route ({money})");
     pair.press_shop_close();
@@ -1249,7 +1326,11 @@ fn campaign_kill_route_completes_the_ending_through_the_exit_point() {
     goto_section(&mut pair, 0);
     let trace = pair.candidate_trace().0;
     assert!(trace.map_available);
-    assert!(total_carried(&pair, 118) + total_carried(&pair, 119) > 0);
+    assert!(
+        total_carried(&pair, stalker_engine::items::ItemId(118))
+            + total_carried(&pair, stalker_engine::items::ItemId(119))
+            > 0
+    );
 
     // --- Back to the camp: the exit-point commit armed Parent's phase 4,
     // who opens Kainazovskiy's camp. ---
@@ -1283,13 +1364,23 @@ fn campaign_kill_route_completes_the_ending_through_the_exit_point() {
         upgrade(&mut pair, if index % 2 == 0 { 1 } else { 2 });
     }
     open_merchant(&mut pair, 3);
-    sell_loot(&mut pair, &[118, 119, 107, 108, 109, 102]);
+    sell_loot(
+        &mut pair,
+        &[
+            stalker_engine::items::ItemId(118),
+            stalker_engine::items::ItemId(119),
+            stalker_engine::items::ItemId(107),
+            stalker_engine::items::ItemId(108),
+            stalker_engine::items::ItemId(109),
+            stalker_engine::items::ItemId(102),
+        ],
+    );
     if pair.candidate_trace().0.money >= 1200 {
-        buy(&mut pair, 114);
+        buy(&mut pair, stalker_engine::items::ItemId(114));
     }
     stock_up(&mut pair, 4, 1);
     pair.press_shop_close();
-    if total_carried(&pair, 114) > 0 {
+    if total_carried(&pair, stalker_engine::items::ItemId(114)) > 0 {
         pair.activate(114);
     }
 

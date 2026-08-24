@@ -9,6 +9,10 @@ order = 50
 sound = "dźwięki"
 vibration = "wibra"
 aim_assist = "auto celow."
+gameplay = "rozgrywka"
+auto_reload = "auto przeład."
+recoil = "odrzut"
+auto_pickup = "auto podnosz."
 fullscreen = "pełny ekran"
 language = "język"
 
@@ -21,6 +25,8 @@ reload = "przeładuj broń"
 first_aid = "użyj apteczki"
 return_through_door = "wróć przez drzwi"
 pause = "pauza"
+fullscreen = "pełny ekran"
+pda_map = "mapa PDA"
 
 [saves]
 save_game = "zapisz grę"
@@ -41,13 +47,22 @@ weight = "waga"
 price = "cena"
 use_item = "użyj"
 
+[hud]
+paused = "Pauza"
+pda = "PDA"
+
 [dialogue]
 whistler_key_hint = "Mam tam, głębiej w Zonie, skrytkę. Oto klucz."
+whistler_camp_dismissal = "Idź swoją drogą, stalkerze."
 
 [text]
 source = "translated"
 catalog = "pl.ftl"
 state = "draft"
+
+[[text.overrides]]
+slot = 316
+value = "Nieodłączna część wyposażenia stalkera. Służy głównie do łączności z innymi stalkerami albo jako mapa.\nCena: 200.\nWaga: 0,3."
 
 [font]
 archive = "nokia-n70_ru.jar"

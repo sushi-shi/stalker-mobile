@@ -30,6 +30,9 @@ const base = import.meta.env.BASE_URL;
           <dt>events</dt><dd data-play-events></dd>
           <dt>audio</dt><dd data-play-audio></dd>
         </dl>
+        <!-- A wasm panic aborts the frame and wedges the game; showing the
+             first message here is what makes it reportable. -->
+        <pre class="play-panic" data-play-panic hidden></pre>
       </div>
     </section>
   </div>
@@ -107,6 +110,20 @@ const base = import.meta.env.BASE_URL;
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
+  }
+  .play-panic {
+    margin: 0;
+    padding: 0.6rem 0.75rem;
+    max-width: 32rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 0.8rem;
+    line-height: 1.4;
+    color: #ffd9d9;
+    background: #3a1414;
+    border: 1px solid #a33;
+    border-radius: 4px;
+    user-select: text;
   }
 </style>
 
@@ -187,6 +204,22 @@ const base = import.meta.env.BASE_URL;
   const discardSave = () => {
     game?.discard_save();
   };
+  // One owner for the fullscreen transition: the recovered settings entry
+  // and the page button both land here, and the shared chrome is told the
+  // real outcome either way (a refused request must not flip its setting).
+  const setFullscreen = async (fullscreen: boolean) => {
+    try {
+      if (fullscreen && document.fullscreenElement !== playFrame) {
+        await playFrame.requestFullscreen();
+      } else if (!fullscreen && document.fullscreenElement === playFrame) {
+        await document.exitFullscreen();
+      }
+    } catch (error) {
+      console.error(error);
+    } finally {
+      game?.set_fullscreen(document.fullscreenElement === playFrame);
+    }
+  };
   const saveCurrentGame = () => {
     if (!game) return;
     try {
@@ -210,6 +243,9 @@ const base = import.meta.env.BASE_URL;
   let queued: Array<Record<string, unknown>> = [];
   let pointerYaw = 0;
   let pointerPitch = 0;
+  // Whether the previous pointer report was already under our lock; see the
+  // `pointermove` handler, which owns lock-transition detection.
+  let pointerWasLocked = false;
   const AIM_KEYS: Record<string, "left" | "right" | "up" | "down"> = {
     ArrowLeft: "left",
     KeyA: "left",
@@ -323,38 +359,14 @@ const base = import.meta.env.BASE_URL;
         URL.revokeObjectURL(link.href);
         break;
       }
-      case "exit":
-        if (viewer) viewer.stop();
-        running = false;
-        stage.hidden = true;
-        if (document.fullscreenElement === playFrame) void document.exitFullscreen();
-        break;
       default:
         if (action.startsWith("set_fullscreen:")) {
-          const fullscreen = action.endsWith(":1");
-          try {
-            if (fullscreen && document.fullscreenElement !== playFrame) {
-              await playFrame.requestFullscreen();
-            } else if (!fullscreen && document.fullscreenElement === playFrame) {
-              await document.exitFullscreen();
-            }
-          } catch (error) {
-            console.error(error);
-          } finally {
-            game?.set_fullscreen(document.fullscreenElement === playFrame);
-          }
+          await setFullscreen(action.endsWith(":1"));
           break;
         }
-        // External destinations are selected by shared Rust chrome. Opening
-        // stays here at the host boundary so the menu remains platform-
-        // independent and the call occurs inside the browser input gesture.
-        if (action.startsWith("open_url:")) {
-          window.open(action.slice("open_url:".length), "_blank", "noopener,noreferrer");
-          break;
-        }
-        // The persisted profile record: "persist_settings:SVA<tag>" carries
-        // sound, vibration, and modern aim assist followed by the chosen
-        // recovered language.
+        // The persisted profile record: "persist_settings:SVARK<tag>" carries
+        // sound, vibration, and the three gameplay settings followed by the
+        // chosen recovered language.
         if (action.startsWith("persist_settings:")) {
           localStorage.setItem("stalker-play-settings", action.slice("persist_settings:".length));
           showLocation();
@@ -369,14 +381,27 @@ const base = import.meta.env.BASE_URL;
   // is returned only when the record names one: the game already opens in the
   // default language, and restating that default here would give it a second
   // owner that could drift from the first.
-  const loadSettings = (): [boolean, boolean, boolean, string] => {
+  const loadSettings = (): [boolean, boolean, boolean, boolean, boolean, boolean, string] => {
     const record = localStorage.getItem("stalker-play-settings") ?? "110";
-    const hasAimAssist = record[2] === "0" || record[2] === "1";
+    // Older records are shorter: they simply lack the later flags, and their
+    // language tag follows whatever they do carry. An absent flag reads as
+    // off, except recoil — recovered behaviour, kept on rather than silently
+    // turned off for a returning player.
+    const present = (index: number) => record[index] === "0" || record[index] === "1";
+    const hasAimAssist = present(2);
+    const hasAutoReload = hasAimAssist && present(3);
+    const hasRecoil = hasAutoReload && present(4);
+    const hasAutoPickup = hasRecoil && present(5);
     return [
       record[0] !== "0",
       record[1] !== "0",
       hasAimAssist && record[2] === "1",
-      record.slice(hasAimAssist ? 3 : 2),
+      hasAutoReload && record[3] === "1",
+      hasRecoil ? record[4] === "1" : true,
+      hasAutoPickup && record[5] === "1",
+      record.slice(
+        hasAutoPickup ? 6 : hasRecoil ? 5 : hasAutoReload ? 4 : hasAimAssist ? 3 : 2,
+      ),
     ];
   };
 
@@ -411,11 +436,11 @@ const base = import.meta.env.BASE_URL;
         case "KeyR":
           queued.push({ kind: "reload" });
           break;
-        case "KeyH":
+        case "KeyT":
           queued.push({ kind: "use_first_aid" });
           break;
         case "Digit0":
-        case "KeyB":
+        case "KeyX":
           // The recovered digit-0 arm: back through the connection the
           // player stands on (its own aim window is degenerate, so FIRE
           // can never re-enter it). In a dead end like l0s1 this is the
@@ -425,6 +450,15 @@ const base = import.meta.env.BASE_URL;
         case "KeyP":
           paused = !paused;
           queued.push({ kind: "pause", paused });
+          break;
+        case "KeyF":
+        case "F11":
+          // Toggles element fullscreen; chrome routing above keeps menu
+          // typing and any future chrome use of the key ahead of this. F11
+          // is preventDefault-ed so the browser's window fullscreen cannot
+          // race the game frame's.
+          event.preventDefault();
+          void setFullscreen(document.fullscreenElement !== playFrame);
           break;
       }
     });
@@ -485,7 +519,28 @@ const base = import.meta.env.BASE_URL;
       }
     });
     canvas.addEventListener("pointermove", (event) => {
-      if (!running || document.pointerLockElement !== canvas) return;
+      if (!running || document.pointerLockElement !== canvas) {
+        pointerWasLocked = false;
+        return;
+      }
+      // Reports around a lock transition carry the jump from the real
+      // cursor to the locked origin — an arbitrarily large delta the player
+      // never made, which threw the aim across the room. The transition is
+      // detected here on the stream itself, because `pointerLockElement`
+      // flips *before* `pointerlockchange` runs: a report arriving in that
+      // gap would slip past any flag armed by the event (the reliable
+      // reproduction was clicking FIRE while the right button was held —
+      // exactly when the hand jostles the mouse mid-transition). The first
+      // report under a fresh lock is always the transition's.
+      if (!pointerWasLocked) {
+        pointerWasLocked = true;
+        return;
+      }
+      // Chrome can spread the same jump over an extra early report; nothing
+      // a hand does to a mouse moves it 600 px between two reports, so the
+      // outlier is dropped wherever it lands. (The Playwright mouse test
+      // steers with synthetic 500 px reports, deliberately inside the gate.)
+      if (Math.abs(event.movementX) > 600 || Math.abs(event.movementY) > 600) return;
       // Mouse left looks left (positive recovered yaw), mouse up aims up
       // (positive recovered pitch).
       pointerYaw -= event.movementX * MOUSE_DEGREES_PER_PIXEL;
@@ -594,7 +649,12 @@ const base = import.meta.env.BASE_URL;
     const queue = [...entries];
     const worker = async () => {
       for (let entry = queue.shift(); entry; entry = queue.shift()) {
-        const response = await fetch(new URL(entry.path, root));
+        // Content-addressed: the manifest names each member's payload hash,
+        // so a changed member is a new URL and a stale HTTP cache entry can
+        // never satisfy it, while unchanged members stay cached forever.
+        const member = new URL(entry.path, root);
+        member.searchParams.set("v", entry.sha256);
+        const response = await fetch(member);
         if (!response.ok) {
           throw new Error(`${entry.path} is missing (${response.status})`);
         }
@@ -700,6 +760,9 @@ const base = import.meta.env.BASE_URL;
     if (startup) return startup;
     startup = (async () => {
       try {
+        // There is one playable content tree: the repository-owned levels and
+        // their runtime assets. Alternate query-selected trees used only by
+        // the deleted combat test map are intentionally not an entry path.
         const manifestUrl = new URL(host.dataset.manifest!, window.location.href);
         const wasmReady = (async () => {
           const module = await import(/* @vite-ignore */ host.dataset.wasm!);
@@ -707,7 +770,10 @@ const base = import.meta.env.BASE_URL;
           return module;
         })();
         const manifestReady = (async () => {
-          const response = await fetch(manifestUrl);
+          // The manifest is the one uncacheable URL: it must revalidate on
+          // every boot (a 304 when unchanged is cheap), because everything
+          // else cache-busts through the hashes it carries.
+          const response = await fetch(manifestUrl, { cache: "no-cache" });
           if (!response.ok) {
             throw new Error(
               `the play content manifest is missing (${response.status}); run \`pnpm data:play\``,
@@ -730,8 +796,9 @@ const base = import.meta.env.BASE_URL;
         eventsOutput.textContent = "";
         game = new wasm.PlayBoot(bootMembers);
         {
-          const [sound, vibration, aimAssist, locale] = loadSettings();
-          game.configure_settings(sound, vibration, aimAssist);
+          const [sound, vibration, aimAssist, autoReload, recoil, autoPickup, locale] =
+            loadSettings();
+          game.configure_settings(sound, vibration, aimAssist, autoReload, recoil, autoPickup);
           if (locale) {
             try {
               game.set_locale(locale);

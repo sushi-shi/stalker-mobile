@@ -1,0 +1,13 @@
+# Accepted port addition, not recovered content. Once Whistler was rescued
+# (gave-first-aid-to-whistler) and Parent's coffee quest is complete, the
+# campaign seats him at the l1s0 campfire; the engine routes that staged
+# trigger here so the recovered whistler graph stays byte-faithful to the
+# N70 tables. One phase, one line, no choices: he has nothing left to say.
+dialogue whistler-camp {
+  phase 0 {
+    node n0-p0 {
+      say whistler whistler-camp-dismissal;
+      end;
+    }
+  }
+}

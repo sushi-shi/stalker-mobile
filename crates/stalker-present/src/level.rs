@@ -91,9 +91,10 @@ const AUTUMN_CAMP_BACKGROUND_COLOR: u32 = 0x0039_2e3d;
 const AUTUMN_CAMP_SEATED_POSE_MS: f32 = 2_100.0;
 pub const AUTUMN_CAMP_SCENE_ID: &str = "autumn_camp";
 pub const AUTUMN_CAMP_LOCATION_ID: &str = "l1s4";
-const SECRET_TRADER_LEVEL: &str = "levels/l1";
-const SECRET_TRADER_SECTION: usize = 0;
-const SECRET_TRADER_INTERACTIVE_INDEX: usize = 3;
+/// The military body the promoted merchant wears. The body is presentation's
+/// choice; *which* interactive wears it comes from the engine's
+/// [`stalker_engine::secret_trader_interactive_index`], the same owner that
+/// promotes the stock tier.
 const SECRET_TRADER_TEXTURE: &str = "psoldier.png";
 
 /// Applies the hidden Letov staging to the live first-camp render bundle.
@@ -108,7 +109,7 @@ const SECRET_TRADER_TEXTURE: &str = "psoldier.png";
 /// the transformation does not depend on incidental placement order.
 pub fn stage_autumn_camp(
     bundle: &mut LevelRenderBundle,
-    trigger_codes: &[Vec<i16>],
+    trigger_codes: &[Vec<stalker_engine::items::TriggerCode>],
     content: &ContentDatabase,
 ) -> Result<bool, LevelBundleError> {
     if bundle.level.as_str() != AUTUMN_CAMP_LEVEL {
@@ -134,8 +135,8 @@ pub fn stage_autumn_camp(
     // X/Z positions form a close ring around the recovered fire at
     // [3.6, *, 2.7]. The northeast sector stays empty so the recovered player
     // camera at [5, 1.6, 6] retains an unobstructed line to the flames.
-    let staged_pose = |code: i16| -> Option<([f32; 3], f32)> {
-        Some(match code {
+    let staged_pose = |code: stalker_engine::items::TriggerCode| -> Option<([f32; 3], f32)> {
+        Some(match code.0 {
             5 => ([4.8, 0.3, 0.7], -30.964),
             7 => ([5.9, 0.3, 2.5], -85.03),
             6 => ([2.3, 0.3, 4.9], 138.814),
@@ -181,7 +182,7 @@ pub fn stage_autumn_camp(
                 .any(|user_id| (22..=24).contains(user_id))
                 && !component.model.name.starts_with(SONY_WEAPON_MODEL_PREFIX)
         });
-        if code == 5 {
+        if code.0 == 5 {
             player_body = Some(instance.clone());
         }
         staged_characters += 1;
@@ -349,8 +350,55 @@ fn character_component(
         texture_override_user_ids,
         animation_time_ms,
         player_weapon_slot: None,
+        player_armor_items: Vec::new(),
         initially_visible: true,
     }
+}
+
+/// Accepted port presentation: the third-person walk model wears the
+/// equipped suit's faction body. The chain armour jacket is the bandits'
+/// gear and the mercenary overalls are the killers' — the two suits the
+/// recovered content ties to a faction; every other suit (and the bare
+/// jacket start) keeps the stalker body. `-1` is the unarmored walk.
+pub fn player_body_texture_name(armor_item: stalker_engine::items::ItemId) -> &'static str {
+    use stalker_engine::items::item_id;
+    match armor_item {
+        item_id::CHAIN_ARMOR_JACKET => "pbandit.png",
+        item_id::MERCENARY_OVERALLS => "pkiller.png",
+        _ => "pstalker.png",
+    }
+}
+
+/// Every armor selector value the walk model distinguishes: the six suits
+/// plus the unarmored `-1`.
+const PLAYER_ARMOR_SELECTORS: [stalker_engine::items::ItemId; 7] = [
+    stalker_engine::items::ItemId(-1),
+    stalker_engine::items::ItemId(110),
+    stalker_engine::items::ItemId(111),
+    stalker_engine::items::ItemId(112),
+    stalker_engine::items::ItemId(113),
+    stalker_engine::items::ItemId(114),
+    stalker_engine::items::ItemId(115),
+];
+
+/// Groups the armor selectors by the faction body each one wears on this
+/// build, resolved through the enemy-skin tier so a single-skin archive
+/// collapses to one untagged stalker body exactly as before.
+fn player_body_variants(
+    skin_tier: &EnemySkinTier,
+) -> Vec<(&'static str, Vec<stalker_engine::items::ItemId>)> {
+    let mut variants: Vec<(&'static str, Vec<stalker_engine::items::ItemId>)> = Vec::new();
+    for armor in PLAYER_ARMOR_SELECTORS {
+        let resolved = skin_tier.character_texture_name(player_body_texture_name(armor));
+        match variants
+            .iter_mut()
+            .find(|(texture, _)| *texture == resolved)
+        {
+            Some((_, selectors)) => selectors.push(armor),
+            None => variants.push((resolved, vec![armor])),
+        }
+    }
+    variants
 }
 
 /// Composes the shared `pers.m3g` character group for a type-4 interactive
@@ -426,6 +474,7 @@ pub const PLAYER_ATTACHMENT_USER_ID: u32 = 25;
 
 fn third_person_player_components(
     use_sony_art: bool,
+    skin_tier: &EnemySkinTier,
     asset_keys: &mut AssetKeys,
 ) -> Vec<LevelCharacterComponent> {
     let body_ids = CHARACTER_BODY_USER_IDS.to_vec();
@@ -433,34 +482,57 @@ fn third_person_player_components(
         // The ported Figure is one complete authored character. Node 25 is a
         // rigid, independently animated child of the old M3G skeleton; adding
         // it beside a Mascot body mixes incompatible attachment motion and
-        // makes the backpack jump during scripted walks.
-        vec![character_component(
-            "ported/sony-k750/pers_stalker.mbac",
+        // makes the backpack jump during scripted walks. The port ships all
+        // four faction figures, so the armor variants bypass the archive's
+        // skin tier — that tier describes the M3G `p*.png` payload.
+        let mut variants: Vec<(&'static str, Vec<stalker_engine::items::ItemId>)> = Vec::new();
+        for armor in PLAYER_ARMOR_SELECTORS {
+            let faction = player_body_texture_name(armor);
+            match variants.iter_mut().find(|(texture, _)| *texture == faction) {
+                Some((_, selectors)) => selectors.push(armor),
+                None => variants.push((faction, vec![armor])),
+            }
+        }
+        variants
+            .into_iter()
+            .map(|(faction, selectors)| {
+                let model =
+                    sony_body_model(faction).expect("every faction body has a ported Sony figure");
+                let mut body =
+                    character_component(model, None, Vec::new(), Vec::new(), 0.0, asset_keys);
+                // `stalker-scene` stays engine-independent, so the typed
+                // selector list crosses into it as the raw wire shorts.
+                body.player_armor_items = selectors.iter().map(|item| item.0).collect();
+                body
+            })
+            .collect()
+    } else {
+        let mut components: Vec<LevelCharacterComponent> = player_body_variants(skin_tier)
+            .into_iter()
+            .map(|(texture, selectors)| {
+                let mut body = character_component(
+                    "pers.m3g",
+                    Some(texture),
+                    body_ids.clone(),
+                    body_ids.clone(),
+                    0.0,
+                    asset_keys,
+                );
+                // `stalker-scene` stays engine-independent, so the typed
+                // selector list crosses into it as the raw wire shorts.
+                body.player_armor_items = selectors.iter().map(|item| item.0).collect();
+                body
+            })
+            .collect();
+        components.push(character_component(
+            "pers.m3g",
             None,
-            Vec::new(),
+            vec![PLAYER_ATTACHMENT_USER_ID],
             Vec::new(),
             0.0,
             asset_keys,
-        )]
-    } else {
-        vec![
-            character_component(
-                "pers.m3g",
-                Some("pstalker.png"),
-                body_ids.clone(),
-                body_ids,
-                0.0,
-                asset_keys,
-            ),
-            character_component(
-                "pers.m3g",
-                None,
-                vec![PLAYER_ATTACHMENT_USER_ID],
-                Vec::new(),
-                0.0,
-                asset_keys,
-            ),
-        ]
+        ));
+        components
     };
     for component in &mut components {
         component.initially_visible = false;
@@ -483,7 +555,9 @@ fn third_person_player_components(
             character_component("pers.m3g", None, vec![user_id], Vec::new(), 0.0, asset_keys)
         };
         weapon.initially_visible = false;
-        weapon.player_weapon_slot = Some(weapon_slot);
+        // `stalker-scene` stays engine-independent; the slot crosses into
+        // it as the recovered wire byte.
+        weapon.player_weapon_slot = Some(i8::from(weapon_slot));
         components.push(weapon);
     }
     components
@@ -669,14 +743,14 @@ pub fn enemy_weapon_slot(archetype: i8) -> Option<i8> {
     }
 }
 
-/// The weapon a `WeaponSlot` holds, as `WeaponSlot` names them.
-pub fn weapon_slot_name(slot: i8) -> Option<&'static str> {
+/// The weapon a `WeaponSlot` holds, as `WeaponSlot` names them. Total now
+/// that the slot is a closed enum.
+pub fn weapon_slot_name(slot: stalker_engine::items::WeaponSlot) -> &'static str {
     match slot {
-        stalker_engine::items::weapon_slot::PISTOL => Some("Fort-12 pistol"),
-        stalker_engine::items::weapon_slot::AK_47 => Some("AK-47"),
-        stalker_engine::items::weapon_slot::GROZA_OC_14 => Some("OC-14 Groza"),
-        stalker_engine::items::weapon_slot::ENFIELD_L85S => Some("Enfield L85S"),
-        _ => None,
+        stalker_engine::items::weapon_slot::PISTOL => "Fort-12 pistol",
+        stalker_engine::items::weapon_slot::AK_47 => "AK-47",
+        stalker_engine::items::weapon_slot::GROZA_OC_14 => "OC-14 Groza",
+        stalker_engine::items::weapon_slot::ENFIELD_L85S => "Enfield L85S",
     }
 }
 
@@ -766,6 +840,36 @@ pub fn world_render_bundle(
     world_render_bundle_with_trader_state(world, content, profile, false)
 }
 
+/// The one live-session bundle assembly both hosts run: the session's world
+/// through the campaign-aware bundle, then the optional hidden Letov camp
+/// staging. The Letov condition itself stays host-owned (each host has its
+/// own trigger surface); everything downstream of that bool must not fork,
+/// or the desktop and browser rendered worlds silently drift.
+pub fn session_render_bundle(
+    session: &stalker_engine::GameSession,
+    letov_easter_egg: bool,
+) -> Result<LevelRenderBundle, LevelBundleError> {
+    let world = session
+        .level_world()
+        .ok_or_else(|| LevelBundleError("the game session has no level world".into()))?;
+    let mut bundle = world_render_bundle_for_campaign(
+        world,
+        session.content(),
+        LevelRuntimeProfile::M3g,
+        session.campaign(),
+    )?;
+    if letov_easter_egg {
+        if let Some(gameplay) = session.gameplay() {
+            stage_autumn_camp(
+                &mut bundle,
+                &gameplay.interactive_trigger_codes,
+                session.content(),
+            )?;
+        }
+    }
+    Ok(bundle)
+}
+
 /// Live-game variant of [`world_render_bundle`]. The static museum view keeps
 /// the authored novice trader, while a campaign that completed Parent's
 /// coffee quest substitutes the military body at the same moment the engine
@@ -817,7 +921,11 @@ fn world_render_bundle_with_trader_state(
         .copied()
         .unwrap_or(false)
         && profile == LevelRuntimeProfile::M3g;
-    let contains_secret_trader = world.level_id().as_str() == SECRET_TRADER_LEVEL;
+    let secret_trader_index = (secret_trader_active
+        && world.level_id().as_str()
+            == format!("levels/l{}", stalker_engine::SECRET_TRADER_SITE.0))
+    .then(|| stalker_engine::secret_trader_interactive_index(level))
+    .flatten();
     let sections = graph
         .sections
         .into_iter()
@@ -835,11 +943,9 @@ fn world_render_bundle_with_trader_state(
                 .map(|instance| {
                     let model = (!instance.model.is_empty() && instance.model != "*")
                         .then_some(instance.model.clone());
-                    let is_secret_trader = secret_trader_active
-                        && contains_secret_trader
-                        && section_index == SECRET_TRADER_SECTION
-                        && instance.kind == LevelInstanceKind::Interactive
-                        && instance.kind_index == SECRET_TRADER_INTERACTIVE_INDEX;
+                    let is_secret_trader = secret_trader_index == Some(instance.kind_index)
+                        && section_index == stalker_engine::SECRET_TRADER_SITE.1
+                        && instance.kind == LevelInstanceKind::Interactive;
                     let recovered_texture = if is_secret_trader {
                         Some(SECRET_TRADER_TEXTURE.to_owned())
                     } else {
@@ -946,7 +1052,11 @@ fn world_render_bundle_with_trader_state(
                 enemies,
                 player: third_person_player.then(|| LevelPlacementPlayer {
                     transform: stalker_scene::NodeTransform::default(),
-                    components: third_person_player_components(use_sony_art, &mut asset_keys),
+                    components: third_person_player_components(
+                        use_sony_art,
+                        &skin_tier,
+                        &mut asset_keys,
+                    ),
                 }),
                 target_marker: target_marker.clone(),
             })

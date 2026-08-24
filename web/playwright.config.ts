@@ -26,6 +26,10 @@ const deterministicArgs = [
 export default defineConfig({
   testDir: "./tests/browser",
   outputDir: "./_test-results",
+  // Refuse to run against a `_dist` that predates the current `_public`:
+  // `pnpm wasm` and the data exports write `_public`, only `astro build`
+  // copies it forward, and the server below serves `_dist`.
+  globalSetup: "./tests/browser/freshness.setup.mjs",
   snapshotPathTemplate: "{testDir}/snapshots/{projectName}/{arg}{ext}",
   fullyParallel: false,
   workers: 1,

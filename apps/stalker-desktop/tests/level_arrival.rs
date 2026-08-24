@@ -23,7 +23,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use stalker_desktop::{
-    assemble_live_level, assemble_live_level_with_letov, import_content, load_game, NativePlay,
+    assemble_live_level, assemble_live_level_with_letov, import_content, load_game, load_game_with,
+    NativePlay,
 };
 use stalker_engine::{GameEvent, InputCommand};
 use stalker_present::driver::ResidentLevel;
@@ -32,7 +33,7 @@ use stalker_scene::Bounds;
 
 /// `MapLocation` item 100: the recovered map unlock, the one thing a fresh
 /// l0 campaign is missing before it can travel anywhere.
-const MAP_UNLOCK_ITEM: i16 = 100;
+const MAP_UNLOCK_ITEM: stalker_engine::items::ItemId = stalker_engine::items::ItemId(100);
 
 /// Resident primitive slots in each section, including the hidden blood-marker
 /// sprite. The browser gate reads the same two numbers out of the live viewer,
@@ -59,8 +60,23 @@ struct Host {
 
 impl Host {
     fn open(content: &Arc<stalker_content::ContentDatabase>, level: &str) -> Self {
-        let loaded = load_game(content, level).expect("the level opens as a live game");
-        let play = NativePlay::new(
+        // These gates are about what arriving somewhere draws. The shipped
+        // ambushes would interrupt the journey on the way — which is what they
+        // are for — so this host travels the recovered straight line.
+        let loaded = load_game_with(
+            content,
+            level,
+            stalker_engine::GameConfig {
+                random_encounters: false,
+                ..stalker_engine::GameConfig::default()
+            },
+        )
+        .expect("the level opens as a live game");
+        let config = stalker_engine::GameConfig {
+            random_encounters: false,
+            ..stalker_engine::GameConfig::default()
+        };
+        let mut play = NativePlay::new(
             Arc::clone(content),
             level,
             ResidentLevel::of_bundle(&loaded.bundle),
@@ -69,6 +85,7 @@ impl Host {
             None,
         )
         .expect("play driver");
+        play.set_new_game_config(config);
         Self {
             content: Arc::clone(content),
             play,
@@ -339,7 +356,7 @@ fn autumn_camp_is_a_distinct_first_camp_scene_bundle() {
         let code = trigger_codes[instance.interactive_index.expect("interactive owner")];
         let (_, translation) = expected
             .iter()
-            .find(|(expected_code, _)| *expected_code == code)
+            .find(|(expected_code, _)| *expected_code == code.0)
             .expect("every l1s4 character has a staged role");
         assert_eq!(
             instance.transform.as_ref().unwrap().translation,
@@ -359,10 +376,14 @@ fn autumn_camp_is_a_distinct_first_camp_scene_bundle() {
         let translation = instance.transform.as_ref().unwrap().translation;
         let fire_distance =
             ((translation[0] - 3.6).powi(2) + (translation[2] - 2.7).powi(2)).sqrt();
-        let maximum_fire_distance = if code == 6 { 2.75 } else { 2.5 };
+        let maximum_fire_distance = if code == stalker_engine::items::TriggerCode(6) {
+            2.75
+        } else {
+            2.5
+        };
         assert!(
             fire_distance < maximum_fire_distance,
-            "character {code} sits close to the fire: {fire_distance}"
+            "character {code:?} sits close to the fire: {fire_distance}"
         );
         let camera_to_fire = [3.6_f32 - 5.0, 2.7_f32 - 6.0];
         let camera_to_character = [translation[0] - 5.0, translation[2] - 6.0];
@@ -379,7 +400,7 @@ fn autumn_camp_is_a_distinct_first_camp_scene_bundle() {
             ((translation[0] - nearest[0]).powi(2) + (translation[2] - nearest[1]).powi(2)).sqrt();
         assert!(
             sightline_distance > 1.0,
-            "character {code} stays clear of the camera-to-fire sightline: {sightline_distance}"
+            "character {code:?} stays clear of the camera-to-fire sightline: {sightline_distance}"
         );
         staged += 1;
     }
@@ -515,12 +536,12 @@ fn autumn_camp_is_a_distinct_first_camp_scene_bundle() {
         projected
     };
     let trader_box = project_bounds(
-        character_bounds[0][interactive_index_for(1)]
+        character_bounds[0][interactive_index_for(stalker_engine::items::TriggerCode(1))]
             .as_ref()
             .expect("trader bounds"),
     );
     let letov_box = project_bounds(
-        character_bounds[0][interactive_index_for(6)]
+        character_bounds[0][interactive_index_for(stalker_engine::items::TriggerCode(6))]
             .as_ref()
             .expect("Letov bounds"),
     );

@@ -115,3 +115,121 @@ fn l1s0_trader_changes_to_the_military_skin_only_after_coffee() {
     .unwrap();
     assert!(is_military(&secret));
 }
+
+/// The retired Whistler renders where gameplay stages him: the campaign
+/// world build appends the seated character to l1s0, and the shared bundle
+/// carries it into both hosts. The authored (museum) world never shows him.
+#[test]
+fn l1s0_seats_whistler_only_in_the_retired_campaign_world() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar");
+    if !path.exists() {
+        return;
+    }
+    let content = Arc::new(ContentDatabase::import_jar(&fs::read(path).unwrap()).unwrap());
+    let level = LevelId::new("levels/l1").unwrap();
+
+    let mut campaign = DialogueContext::default();
+    campaign
+        .flags
+        .insert("gave-first-aid-to-whistler".to_owned());
+    campaign
+        .dialogue_phases
+        .insert(DialogueId::new("parent").unwrap(), 3);
+
+    let authored = stalker_engine::LevelWorld::build(&content, &level).unwrap();
+    let staged =
+        stalker_engine::LevelWorld::build_for_campaign(&content, &level, &campaign).unwrap();
+    let authored_bundle =
+        world_render_bundle_for_campaign(&authored, &content, LevelRuntimeProfile::M3g, &campaign)
+            .unwrap();
+    let staged_bundle =
+        world_render_bundle_for_campaign(&staged, &content, LevelRuntimeProfile::M3g, &campaign)
+            .unwrap();
+
+    let authored_count = authored_bundle.manifest.sections[0].instances.len();
+    assert_eq!(
+        staged_bundle.manifest.sections[0].instances.len(),
+        authored_count + 1,
+    );
+    let whistler = staged_bundle.manifest.sections[0]
+        .instances
+        .iter()
+        .find(|instance| instance.interactive_index == Some(5))
+        .expect("the appended camp interactive renders");
+    assert!(
+        !whistler.character_components.is_empty(),
+        "the camp Whistler is a composed character body"
+    );
+}
+
+/// The scripted third-person walk wears the equipped suit: the chain armour
+/// jacket is bandit gear and the mercenary overalls are the killers', so the
+/// bundle carries one body variant per faction with the armor ids that
+/// select it. Every armor id is covered exactly once — there is no untagged
+/// default body — and single-skin builds collapse to one stalker variant
+/// carrying them all.
+#[test]
+fn the_walk_body_variants_cover_every_suit_once() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar");
+    if !path.exists() {
+        return;
+    }
+    let content = Arc::new(ContentDatabase::import_jar(&fs::read(path).unwrap()).unwrap());
+    // Location 2 is one of the four recovered third-person walk locations
+    // (`THIRD_PERSON_TRANSITION_BY_LOCATION`).
+    let level = LevelId::new("levels/l2").unwrap();
+    let session = InspectionSession::open_level(Arc::clone(&content), &level).unwrap();
+    let bundle = level_render_bundle(&session, LevelRuntimeProfile::M3g).unwrap();
+    let player = bundle
+        .manifest
+        .sections
+        .iter()
+        .find_map(|section| section.player.as_ref())
+        .expect("l2 carries the scripted third-person player");
+
+    let bodies: Vec<_> = player
+        .components
+        .iter()
+        .filter(|component| !component.player_armor_items.is_empty())
+        .collect();
+    assert!(
+        bodies.len() > 1,
+        "the four-skin N70 build distinguishes faction bodies"
+    );
+    let mut covered: Vec<i16> = bodies
+        .iter()
+        .flat_map(|component| component.player_armor_items.clone())
+        .collect();
+    covered.sort_unstable();
+    assert_eq!(
+        covered,
+        vec![-1, 110, 111, 112, 113, 114, 115],
+        "every suit plus the unarmored walk is selected exactly once"
+    );
+
+    let body_for = |armor: i16| {
+        bodies
+            .iter()
+            .find(|component| component.player_armor_items.contains(&armor))
+            .and_then(|component| component.texture_override.as_ref())
+            .map(|texture| texture.name.clone())
+            .expect("each armor selects a body")
+    };
+    assert_eq!(
+        body_for(111),
+        "pbandit.png",
+        "chain armour walks as a bandit"
+    );
+    assert_eq!(body_for(112), "pkiller.png", "the overalls walk as a merc");
+    for armor in [-1, 110, 113, 114, 115] {
+        assert_eq!(body_for(armor), "pstalker.png", "armor {armor}");
+    }
+
+    // Weapons and the attachment stay untagged: they show for every suit.
+    let untagged = player
+        .components
+        .iter()
+        .filter(|component| component.player_armor_items.is_empty())
+        .count();
+    assert_eq!(untagged, 4, "three long guns plus the backpack attachment");
+}

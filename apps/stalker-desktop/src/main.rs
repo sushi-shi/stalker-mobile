@@ -39,12 +39,12 @@ USAGE:
                     [--list-levels] [--play]
 
 OPTIONS:
-    --jar <path>     original N70 game archive (imported automatically). A raw
+    --jar <path>     original N70 game archive, for inspection only. A raw
                      archive carries one language and no way to say which, so
-                     the settings screen has no language row on this route.
+                     it is never a playable-game content source.
     --content <dir>  unpacked content tree as `stalker-play-export` writes it
-                     (its `content/` directory). This is what the website
-                     ships, language tree included.
+                     (its `content/` directory). This is the only game source
+                     and what the website ships, language tree included.
     --level <id>     recovered level to open (default: levels/l0)
     --list-levels    print the archive's recovered level IDs and exit
     --play           play the recovered game slice (176x208 logical canvas,
@@ -152,6 +152,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if args.play && matches!(&args.source, ContentSource::Jar(_)) {
+        eprintln!(
+            "error: --play requires --content; original JARs are inspection evidence, not game content"
+        );
+        return ExitCode::FAILURE;
+    }
     let content = match &args.source {
         ContentSource::Jar(path) => match std::fs::read(path) {
             Ok(bytes) => import_content(&bytes),

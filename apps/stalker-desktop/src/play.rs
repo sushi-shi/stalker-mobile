@@ -6,9 +6,10 @@
 //! `InputCommand` key model as the browser play page (arrows/WASD aim, whose
 //! recovered 2/8/10-degree acceleration and paint-frame rate the engine owns
 //! so neither host can tie it to a display refresh, Enter/Space/5 fire,
-//! Q/Escape and E/M soft keys, R reload, H first aid, 0/B back through the
-//! standing connection, P pause, F5 save), an offscreen 176x208 logical
-//! canvas, and the letterboxed integer-scale presentation.
+//! Q/Escape and E soft keys, R reload, T first aid, Z PDA, 0/X back through
+//! the standing connection, P pause, F/F11 fullscreen, F5 save), an
+//! offscreen 176x208 logical canvas, and the letterboxed integer-scale
+//! presentation.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -48,26 +49,45 @@ fn settings_file(save_file: &Path) -> std::path::PathBuf {
 /// The persisted profile record: sound, vibration, and modern aim assist as
 /// 0/1 digits followed by the chosen language tag.
 ///
-/// The language is returned only when the record actually names one. An older
-/// A legacy two-digit record has aim assist off and leaves its following
+/// The language is returned only when the record actually names one. Older
+/// records are shorter: a two-digit one has aim assist and auto reload off, a
+/// three-digit one has auto reload off, and both leave their following
 /// language tag intact. Whether the tag names a language this content offers
 /// is the content's question, not this file's, and the load answers it.
-fn read_settings(path: &Path) -> (bool, bool, bool, Option<String>) {
+fn read_settings(path: &Path) -> (bool, bool, bool, bool, bool, bool, Option<String>) {
     match std::fs::read_to_string(path) {
         Ok(text) => {
             let text = text.trim();
             let mut digits = text.chars();
             let sound = digits.next() != Some('0');
             let vibration = digits.next() != Some('0');
-            let aim_assist = matches!(digits.clone().next(), Some('1'));
-            if matches!(digits.clone().next(), Some('0' | '1')) {
-                digits.next();
-            }
+            // Each later flag is optional: an older, shorter record simply
+            // lacks it. Absent flags read as off, except recoil — recovered
+            // behaviour, kept on rather than silently turned off.
+            let mut flag = |absent: bool| match digits.clone().next() {
+                Some(digit @ ('0' | '1')) => {
+                    digits.next();
+                    digit == '1'
+                }
+                _ => absent,
+            };
+            let aim_assist = flag(false);
+            let auto_reload = flag(false);
+            let recoil = flag(true);
+            let auto_pickup = flag(false);
             let tag = digits.as_str();
             let tag = (!tag.is_empty()).then(|| tag.to_owned());
-            (sound, vibration, aim_assist, tag)
+            (
+                sound,
+                vibration,
+                aim_assist,
+                auto_reload,
+                recoil,
+                auto_pickup,
+                tag,
+            )
         }
-        Err(_) => (true, true, false, None),
+        Err(_) => (true, true, false, false, true, false, None),
     }
 }
 
@@ -124,8 +144,16 @@ pub fn run(
     // two ASCII digits beside the save file. Absent means the recovered
     // defaults (both on), which routes the boot through the ENABLE_SOUND
     // confirmation exactly as the original asks.
-    let (sound, vibration, aim_assist, locale) = read_settings(&settings_file(save_file));
-    play.set_settings(sound, vibration, aim_assist);
+    let (sound, vibration, aim_assist, auto_reload, recoil, auto_pickup, locale) =
+        read_settings(&settings_file(save_file));
+    play.set_settings(
+        sound,
+        vibration,
+        aim_assist,
+        auto_reload,
+        recoil,
+        auto_pickup,
+    );
     if let Some(locale) = locale {
         if let Err(error) = play.set_locale(&locale) {
             eprintln!("warning: {error}; staying on {}", play.locale());
@@ -220,11 +248,12 @@ fn chrome_input_for(code: KeyCode) -> Option<ChromeInput> {
         KeyCode::ArrowUp | KeyCode::KeyW | KeyCode::Digit2 => ChromeInput::Up,
         KeyCode::ArrowDown | KeyCode::Digit8 => ChromeInput::Down,
         KeyCode::KeyS => ChromeInput::Sort,
+        KeyCode::KeyZ => ChromeInput::OpenPda,
         KeyCode::Enter | KeyCode::Space | KeyCode::NumpadEnter | KeyCode::Digit5 => {
             ChromeInput::Fire
         }
         KeyCode::Escape | KeyCode::KeyQ | KeyCode::F1 => ChromeInput::SoftLeft,
-        KeyCode::KeyE | KeyCode::KeyM | KeyCode::F2 => ChromeInput::SoftRight,
+        KeyCode::KeyE | KeyCode::F2 => ChromeInput::SoftRight,
         _ => return None,
     })
 }
@@ -601,23 +630,9 @@ impl PlayApp {
         })
     }
 
-    fn handle_host_actions(&mut self, actions: Vec<PlayHostAction>, event_loop: &ActiveEventLoop) {
+    fn handle_host_actions(&mut self, actions: Vec<PlayHostAction>) {
         for action in actions {
             match action {
-                PlayHostAction::Exit => event_loop.exit(),
-                PlayHostAction::OpenUrl { url } => {
-                    #[cfg(target_os = "windows")]
-                    let result = std::process::Command::new("cmd")
-                        .args(["/C", "start", "", url])
-                        .spawn();
-                    #[cfg(target_os = "macos")]
-                    let result = std::process::Command::new("open").arg(url).spawn();
-                    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-                    let result = std::process::Command::new("xdg-open").arg(url).spawn();
-                    if let Err(error) = result {
-                        eprintln!("warning: could not open {url}: {error}");
-                    }
-                }
                 PlayHostAction::RestoreSave => {
                     let Some(gpu) = self.gpu.as_mut() else {
                         continue;
@@ -674,14 +689,20 @@ impl PlayApp {
                     sound,
                     vibration,
                     aim_assist,
+                    auto_reload,
+                    recoil,
+                    auto_pickup,
                     locale,
                 } => {
                     let path = settings_file(&self.save_file);
                     let record = format!(
-                        "{}{}{}{locale}",
+                        "{}{}{}{}{}{}{locale}",
                         i8::from(sound),
                         i8::from(vibration),
-                        i8::from(aim_assist)
+                        i8::from(aim_assist),
+                        i8::from(auto_reload),
+                        i8::from(recoil),
+                        i8::from(auto_pickup)
                     );
                     match std::fs::write(&path, record) {
                         Ok(()) => println!("saved settings {}", path.display()),
@@ -798,7 +819,7 @@ impl ApplicationHandler for PlayApp {
                                 let actions = gpu.play.chrome_input(input, &mut pending, wall_now);
                                 gpu.pending = pending;
                                 match actions {
-                                    Ok(actions) => self.handle_host_actions(actions, event_loop),
+                                    Ok(actions) => self.handle_host_actions(actions),
                                     Err(error) => eprintln!("warning: {error}"),
                                 }
                                 return;
@@ -815,18 +836,30 @@ impl ApplicationHandler for PlayApp {
                         }
                         match code {
                             KeyCode::KeyR => gpu.pending.push(InputCommand::Reload),
-                            KeyCode::KeyH => gpu.pending.push(InputCommand::UseFirstAid),
+                            KeyCode::KeyT => gpu.pending.push(InputCommand::UseFirstAid),
                             // The recovered digit-0 arm: back through the
                             // connection the player stands on (its own aim
                             // window is degenerate, so FIRE can never
                             // re-enter it).
-                            KeyCode::Digit0 | KeyCode::KeyB => {
+                            KeyCode::Digit0 | KeyCode::KeyX => {
                                 gpu.pending.push(InputCommand::EnterCurrentConnection);
                             }
                             KeyCode::KeyP => {
                                 gpu.paused = !gpu.paused;
                                 let paused = gpu.paused;
                                 gpu.pending.push(InputCommand::Pause { paused });
+                            }
+                            KeyCode::KeyF | KeyCode::F11 => {
+                                // The fullscreen binding Help lists; the key
+                                // and the settings row share one outcome, and
+                                // the chrome learns it either way.
+                                if let Some(window) = &self.window {
+                                    let fullscreen = window.fullscreen().is_none();
+                                    window.set_fullscreen(
+                                        fullscreen.then(|| Fullscreen::Borderless(None)),
+                                    );
+                                    gpu.play.flow.set_fullscreen(fullscreen);
+                                }
                             }
                             KeyCode::F5 => {
                                 let bytes = gpu.play.session.save().to_bytes();
@@ -887,7 +920,7 @@ impl ApplicationHandler for PlayApp {
                     .chrome_input(ChromeInput::SoftRight, &mut pending, wall_now);
                 gpu.pending = pending;
                 match actions {
-                    Ok(actions) => self.handle_host_actions(actions, event_loop),
+                    Ok(actions) => self.handle_host_actions(actions),
                     Err(error) => eprintln!("warning: {error}"),
                 }
             }
@@ -906,7 +939,7 @@ impl ApplicationHandler for PlayApp {
                     .chrome_input(ChromeInput::SoftLeft, &mut pending, wall_now);
                 gpu.pending = pending;
                 match actions {
-                    Ok(actions) => self.handle_host_actions(actions, event_loop),
+                    Ok(actions) => self.handle_host_actions(actions),
                     Err(error) => eprintln!("warning: {error}"),
                 }
             }
@@ -933,7 +966,7 @@ impl ApplicationHandler for PlayApp {
                 let actions = gpu.play.chrome_input(input, &mut pending, wall_now);
                 gpu.pending = pending;
                 match actions {
-                    Ok(actions) => self.handle_host_actions(actions, event_loop),
+                    Ok(actions) => self.handle_host_actions(actions),
                     Err(error) => eprintln!("warning: {error}"),
                 }
             }
@@ -950,7 +983,7 @@ impl ApplicationHandler for PlayApp {
                     .map(|gpu| gpu.play.take_host_actions())
                     .unwrap_or_default();
                 if !actions.is_empty() {
-                    self.handle_host_actions(actions, event_loop);
+                    self.handle_host_actions(actions);
                 }
             }
             _ => {}

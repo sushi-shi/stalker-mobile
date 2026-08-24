@@ -47,6 +47,18 @@ pub const N70_DIALOGUE_SOURCES: [(&str, &str); 18] = [
 /// it against both the compiled graphs and the recovered tables.
 pub const N70_DIALOGUE_LEDGER: &str = include_str!("../dialogues/n70/ledger.toml");
 
+/// Accepted port additions beside the recovered pack. The recovered graphs
+/// above remain the oracle inputs; production explicitly selects these IDs
+/// only for their shipped campaign additions.
+pub const MODERN_WHISTLER_CAMP_SOURCE: &str = include_str!("../dialogues/modern/whistler-camp.dlg");
+pub const MODERN_COWARD_SOURCE: &str = include_str!("../dialogues/modern/coward-shipped.dlg");
+pub const MODERN_PARENT_SOURCE: &str = include_str!("../dialogues/modern/parent-shipped.dlg");
+
+/// The camp dismissal's runtime-authored text key. It is deliberately not a
+/// `dialogue-line-<slot>` key: the words come from the language tree's
+/// dialogue labels, never from a recovered slot.
+pub const WHISTLER_CAMP_DISMISSAL_KEY: &str = "whistler-camp-dismissal";
+
 /// One ledger row's identity binding: the DSL dialogue, the recovered
 /// `DialogueSpeaker` code its level triggers carry, and the phase a fresh
 /// campaign starts it at (`resetDialoguePhases`).
@@ -84,13 +96,28 @@ pub fn n70_localization_registry() -> LocalizationRegistry {
     registry
 }
 
-/// Compiles and installs the complete N70 dialogue pack.
+/// Compiles and installs the complete N70 dialogue pack plus the explicitly
+/// selected modern campaign graphs.
 pub fn install_n70_dialogues(database: &mut ContentDatabase) -> Result<(), ContentError> {
-    let registry = n70_localization_registry();
+    let mut registry = n70_localization_registry();
     for (name, source) in N70_DIALOGUE_SOURCES {
         let id = database.install_dialogue_source(source, Some(&registry))?;
         debug_assert_eq!(id.as_str(), name, "dialogue file name matches its ID");
     }
+    registry
+        .register(crate::MessageSpec {
+            key: crate::TextKey::new(WHISTLER_CAMP_DISMISSAL_KEY)
+                .expect("the camp dismissal key is a valid text key"),
+            subsystem: "dialogue".into(),
+            variables: std::collections::BTreeSet::new(),
+        })
+        .expect("the camp dismissal key collides with no recovered key");
+    let id = database.install_dialogue_source(MODERN_WHISTLER_CAMP_SOURCE, Some(&registry))?;
+    debug_assert_eq!(id.as_str(), "whistler-camp");
+    let id = database.install_dialogue_source(MODERN_COWARD_SOURCE, Some(&registry))?;
+    debug_assert_eq!(id.as_str(), "coward-shipped");
+    let id = database.install_dialogue_source(MODERN_PARENT_SOURCE, Some(&registry))?;
+    debug_assert_eq!(id.as_str(), "parent-shipped");
     Ok(())
 }
 
@@ -106,5 +133,11 @@ mod tests {
                 .unwrap_or_else(|error| panic!("dialogue {name}: {error}"));
             assert_eq!(graph.id.as_str(), name);
         }
+        let graph = crate::compile_dialogue(MODERN_COWARD_SOURCE, Some(&registry))
+            .expect("the shipped Coward quest compiles");
+        assert_eq!(graph.id.as_str(), "coward-shipped");
+        let graph = crate::compile_dialogue(MODERN_PARENT_SOURCE, Some(&registry))
+            .expect("the shipped Parent quest compiles");
+        assert_eq!(graph.id.as_str(), "parent-shipped");
     }
 }

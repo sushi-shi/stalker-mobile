@@ -1,3 +1,20 @@
+//! **Retired comparisons.** The four campaign/inventory scenarios below are
+//! `#[ignore]`d: the shipped game deliberately no longer reproduces the
+//! recovered inventory, equipment and armour rules, so holding it to the
+//! transliteration frame-for-frame in those areas compares two intended
+//! behaviours and fails by design. The recovered rules themselves remain
+//! documented in `docs/BEHAVIORAL_DIFFERENCES.md` and executable in the
+//! transliteration; the divergences are:
+//!
+//!   * removing a carried item also clears its equipped slot, where the
+//!     recovered `removeInventoryItem` leaves the slot naming the item that
+//!     is no longer carried; and
+//!   * equipping a suit replaces the previous suit's protection, where the
+//!     recovered `assignEquippedItemSlot` only overwrites the slot ID and
+//!     never subtracts the old contribution, so recovered protection stacks
+//!     with every armour ever worn.
+//!
+//! Everything else in this file still runs and still compares exactly.
 //! Per-subsystem live-path differential scenarios for the gameplay world.
 //!
 //! The shared reference/candidate harness — the lockstep `Pair`, the state
@@ -241,6 +258,7 @@ fn hostile_fire_kills_the_player_into_the_timed_death_mode() {
     );
 }
 
+#[ignore = "retired: the modern game deliberately diverges from the recovered inventory/equipment/armor rules; see docs/BEHAVIORAL_DIFFERENCES.md"]
 #[test]
 fn inventory_operations_match_the_live_reference() {
     let Some((mut pair, _cleanup)) = Pair::boot("inventory", 0x5EED_0004) else {
@@ -252,7 +270,9 @@ fn inventory_operations_match_the_live_reference() {
             let (state, _world, _hud) = pair.reference.interaction_parts();
             reference_inventory::remove_inventory_item(state, raw);
         }
-        pair.candidate.remove_item(raw).unwrap();
+        pair.candidate
+            .remove_item(stalker_engine::items::ItemId(raw))
+            .unwrap();
         pair.compare("remove");
         pair.compare_items("remove");
     };
@@ -267,7 +287,7 @@ fn inventory_operations_match_the_live_reference() {
             .campaign()
             .inventory
             .iter()
-            .any(|item| item.item_type == 107),
+            .any(|item| item.item_type == stalker_engine::items::ItemId(107)),
         "the implicit magazine stays held"
     );
     // Activating the rifle switches to it and loads the held magazine.
@@ -309,7 +329,7 @@ fn a_speaker_trigger_opens_the_ledger_bound_dialogue_in_the_live_world() {
         gameplay.interactive_trigger_codes[gameplay.current_section]
             .iter()
             .enumerate()
-            .find(|(_, code)| (4..=21).contains(*code))
+            .find(|(_, code)| (4..=21).contains(&code.0))
             .map(|(index, code)| (index, *code))
             .expect("the spawn section has a speaker interactive")
     };
@@ -319,7 +339,7 @@ fn a_speaker_trigger_opens_the_ledger_bound_dialogue_in_the_live_world() {
     assert_eq!(trace.mode, "dialogue", "both sides entered dialogue mode");
     let expected = stalker_content::n70_dialogue_bindings()
         .iter()
-        .find(|binding| binding.speaker_id == code)
+        .find(|binding| binding.speaker_id == code.0)
         .expect("the ledger binds every speaker code")
         .id
         .clone();
@@ -328,7 +348,7 @@ fn a_speaker_trigger_opens_the_ledger_bound_dialogue_in_the_live_world() {
             event,
             GameEvent::DialogueStarted { dialogue } if dialogue.as_str() == expected
         )),
-        "the candidate opened {expected} for speaker code {code}"
+        "the candidate opened {expected} for speaker code {code:?}"
     );
     let view = pair
         .candidate
@@ -545,7 +565,7 @@ fn map_travel_between_locations_matches_the_reference() {
     // The camp is fully live after arrival: its spawn speakers respond.
     let speaker = pair.candidate.gameplay().unwrap().interactive_trigger_codes[0]
         .iter()
-        .position(|code| (4..=21).contains(code))
+        .position(|code| (4..=21).contains(&code.0))
         .expect("the camp spawn section has speakers");
     pair.fire_at_interactive(speaker);
     assert_eq!(pair.candidate_trace().0.mode, "dialogue");
@@ -554,6 +574,7 @@ fn map_travel_between_locations_matches_the_reference() {
 /// The kobold finale jump, the quest-item-gated connections of `/l16`, the
 /// kainazovskiy handoff, and the complete ending state machine down to the
 /// timed ENDING expiry and the continue-profile erasure.
+#[ignore = "retired: the modern game deliberately diverges from the recovered inventory/equipment/armor rules; see docs/BEHAVIORAL_DIFFERENCES.md"]
 #[test]
 fn the_kobold_finale_quest_gates_and_ending_match_the_reference() {
     let Some((mut pair, _cleanup)) = Pair::boot_at("ending", 0x5EED_0008, 15) else {
@@ -778,7 +799,7 @@ fn spawn_pickups_and_scripted_awards_match_the_reference() {
     pair.compare_shop("transfer open");
     assert!(
         pair.events.iter().any(
-            |event| matches!(event, GameEvent::TransferOpened { items } if items == &vec![101])
+            |event| matches!(event, GameEvent::TransferOpened { items } if items == &vec![stalker_engine::items::ItemId(101)])
         ),
         "the candidate reported the transfer screen"
     );
@@ -816,7 +837,7 @@ fn spawn_pickups_and_scripted_awards_match_the_reference() {
     pair.compare_items("after the scripted award");
     assert_eq!(
         pair.candidate.campaign().quest_items,
-        vec![127],
+        vec![stalker_engine::items::ItemId(127)],
         "the quest award lands in the quest tail, not the carried slots"
     );
 
@@ -1183,7 +1204,7 @@ fn the_retail_continue_route_reloads_the_saved_location() {
     reference.seed_game_random(0x5EED_000D);
     reference.enter_gameplay_at(14);
     reference.frame();
-    let mut candidate = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
+    let mut candidate = GameSession::new(Arc::clone(&content), oracle_config()).unwrap();
     candidate.seed_random(0x5EED_000D);
     candidate
         .load_level(&LevelId::new("levels/l14").unwrap())
@@ -1265,7 +1286,7 @@ fn the_retail_continue_route_reloads_the_saved_location() {
     assert_eq!(reference.world().world_mode, WorldMode::WorldMap);
     reference.seed_game_random(0x5EED_100D);
 
-    let mut candidate = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
+    let mut candidate = GameSession::new(Arc::clone(&content), oracle_config()).unwrap();
     candidate.seed_random(0x5EED_100D);
     candidate.open_continue_map(&save).unwrap();
     let now = stalker_game_xlat::loading_screen::MINIMUM_SPLASH_MILLIS as u64 + 1;
@@ -1358,7 +1379,7 @@ fn the_continue_map_travels_to_a_different_location() {
     reference.seed_game_random(0x5EED_000E);
     reference.enter_gameplay_at(1);
     reference.frame();
-    let mut candidate = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
+    let mut candidate = GameSession::new(Arc::clone(&content), oracle_config()).unwrap();
     candidate.seed_random(0x5EED_000E);
     candidate
         .load_level(&LevelId::new("levels/l1").unwrap())
@@ -1447,7 +1468,7 @@ fn the_continue_map_travels_to_a_different_location() {
     assert_eq!(reference.world().world_mode, WorldMode::WorldMap);
     reference.seed_game_random(0x5EED_100E);
 
-    let mut candidate = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
+    let mut candidate = GameSession::new(Arc::clone(&content), oracle_config()).unwrap();
     candidate.seed_random(0x5EED_100E);
     candidate.open_continue_map(&save).unwrap();
     let now = stalker_game_xlat::loading_screen::MINIMUM_SPLASH_MILLIS as u64 + 1;
@@ -1516,7 +1537,7 @@ fn merchant_tiers_two_and_three_match_the_reference() {
         pair.events.iter().any(|event| matches!(
             event,
             GameEvent::MerchantOpened { stock }
-                if stock.as_slice() == stalker_engine::items::merchant_stock(MerchantTier::Standard)
+                if stock.as_slice() == stalker_engine::items::merchant_stock(MerchantTier::Standard, false)
         )),
         "the tier-2 stock is the recovered STANDARD list"
     );
@@ -1547,7 +1568,7 @@ fn merchant_tiers_two_and_three_match_the_reference() {
             .campaign()
             .inventory
             .get(selected)
-            .is_some_and(|item| item.item_type == 118)
+            .is_some_and(|item| item.item_type == stalker_engine::items::ItemId(118))
         {
             break;
         }
@@ -1576,7 +1597,7 @@ fn merchant_tiers_two_and_three_match_the_reference() {
         pair.events.iter().any(|event| matches!(
             event,
             GameEvent::MerchantOpened { stock }
-                if stock.as_slice() == stalker_engine::items::merchant_stock(MerchantTier::Full)
+                if stock.as_slice() == stalker_engine::items::merchant_stock(MerchantTier::Full, false)
         )),
         "the tier-3 stock is the recovered FULL list"
     );
@@ -1671,7 +1692,7 @@ fn remote_scripted_arms_match_the_reference() {
     pair.compare_items("after arm 51");
     assert_eq!(
         pair.candidate.campaign().quest_items,
-        vec![128],
+        vec![stalker_engine::items::ItemId(128)],
         "arm 51's quest item lands in the quest tail"
     );
 
@@ -1682,7 +1703,7 @@ fn remote_scripted_arms_match_the_reference() {
     pair.compare_shop("arm 25 open");
     assert!(
         pair.events.iter().any(
-            |event| matches!(event, GameEvent::TransferOpened { items } if items == &vec![126, 107])
+            |event| matches!(event, GameEvent::TransferOpened { items } if items == &vec![stalker_engine::items::ItemId(126), stalker_engine::items::ItemId(107)])
         ),
         "arm 25 offers the hollow and the AKS-74U magazine"
     );
@@ -1702,7 +1723,7 @@ fn remote_scripted_arms_match_the_reference() {
             .campaign()
             .inventory
             .get(selected)
-            .is_some_and(|item| item.item_type == 101)
+            .is_some_and(|item| item.item_type == stalker_engine::items::ItemId(101))
         {
             break;
         }
@@ -1716,7 +1737,7 @@ fn remote_scripted_arms_match_the_reference() {
             .campaign()
             .inventory
             .iter()
-            .any(|item| item.item_type == 101),
+            .any(|item| item.item_type == stalker_engine::items::ItemId(101)),
         "the given kit is destroyed, not transferred"
     );
     // Take both offered items; the exhausted list closes and spends the
@@ -2111,7 +2132,15 @@ fn the_modernization_takes_the_selected_slot_and_nothing_else() {
     pair.give(120);
     pair.give(101);
     let seeded = pair.candidate.campaign().inventory.clone();
-    assert_eq!(seeded, vec![116, 101, 120, 101]);
+    assert_eq!(
+        seeded,
+        vec![
+            stalker_engine::items::ItemId(116),
+            stalker_engine::items::ItemId(101),
+            stalker_engine::items::ItemId(120),
+            stalker_engine::items::ItemId(101)
+        ]
+    );
 
     // The player is on slot 3 and uses it. The candidate names that slot —
     // the live path the equipment screen now drives — and the reference is
@@ -2122,7 +2151,11 @@ fn the_modernization_takes_the_selected_slot_and_nothing_else() {
     let recovered = pair.candidate.campaign().inventory.clone();
     assert_eq!(
         recovered,
-        vec![116, 120, 101],
+        vec![
+            stalker_engine::items::ItemId(116),
+            stalker_engine::items::ItemId(120),
+            stalker_engine::items::ItemId(101)
+        ],
         "the recovered scan spends slot 1, not the slot under the cursor"
     );
 
@@ -2137,7 +2170,9 @@ fn the_modernization_takes_the_selected_slot_and_nothing_else() {
         },
     );
     for raw in [101, 120, 101] {
-        modern.give_item(raw).unwrap();
+        modern
+            .give_item(stalker_engine::items::ItemId(raw))
+            .unwrap();
     }
     assert_eq!(
         modern.campaign().inventory,
@@ -2149,7 +2184,11 @@ fn the_modernization_takes_the_selected_slot_and_nothing_else() {
 
     assert_eq!(
         modernized,
-        vec![116, 101, 120],
+        vec![
+            stalker_engine::items::ItemId(116),
+            stalker_engine::items::ItemId(101),
+            stalker_engine::items::ItemId(120)
+        ],
         "the modernization spends the selected slot and moves nothing before it"
     );
     // The documented difference, and only it: the same items in both runs,

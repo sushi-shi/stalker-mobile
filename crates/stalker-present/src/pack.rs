@@ -33,6 +33,11 @@ impl std::error::Error for ChromeError {}
 
 /// Every decoded asset the recovered presentation draws from.
 pub struct ChromePack {
+    /// **Accepted port addition.** The exported PDA maps, empty for content
+    /// that ships none. They are decoded here because the pack is what a host
+    /// loads once per content database, and the map images are exactly that
+    /// kind of asset: read once, drawn many times, never per level.
+    pub pda_maps: crate::pda::PdaMaps,
     /// The parsed `d` pack: text table and sprite/composite tables.
     ///
     /// The sprite and composite tables always stay the running build's. Only
@@ -163,6 +168,7 @@ impl ChromePack {
             // Nothing here picks a language; the tree does.
             language,
             languages,
+            pda_maps: crate::pda::PdaMaps::from_assets(asset),
         })
     }
 
