@@ -44,7 +44,7 @@ const base = import.meta.env.BASE_URL;
           <li>Weapon rebalance to account for mouse support.</li>
           <li>Random ambushes on the road.</li>
           <li>Loot is searched from fallen bodies.</li>
-          <li>The PDA shows a map of the level.</li>
+          <li>The PDA shows a minimap of the level.</li>
         </ul>
         <h4>Bugfixes</h4>
         <ul>
@@ -96,6 +96,10 @@ const base = import.meta.env.BASE_URL;
     flex-direction: column;
     gap: 1.5rem;
     align-items: flex-start;
+    /* Pinned to the frame's width so a long events readout wraps in place
+       instead of widening the column and shoving the change log around. */
+    width: calc(176px * 3);
+    flex: none;
   }
   .play-frame {
     position: relative;

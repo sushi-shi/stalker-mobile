@@ -22,6 +22,26 @@ Last updated: 2026-08-24
   oracle comparisons are bit-identical; the full battery and all oracles
   gate the migration.
 
+- Paid experience for every kill and typed the enemy archetypes
+  (2026-08-24). The recovered kill-experience switch pays nothing for the
+  Groza/Enfield bandits and the AK military; the shipped table
+  (`items::SHIPPED_KILL_EXPERIENCE`) is authored outright per archetype —
+  this build owns its balance, it does not patch the recovered switch —
+  and sits behind `modern_weapon_balance` beside the damage and hit-point
+  tables, with the recovered zeros kept for the strict policy and the
+  oracle. The closed 13-variant set became the `items::EnemyArchetype`
+  enum (recovered `i8` wire via serde, malformed records rejected):
+  `EncounterState::variants`, the ambush rosters, and every archetype
+  table (`kill_experience`, `enemy_hit_points`, `enemy_weapon_type` — all
+  total now) carry the enum, with raw bytes only at the scene-record
+  boundary. Pinned by
+  `the_shipped_balance_pays_experience_for_every_defeated_enemy`. The
+  draft-locale FTL headers also lost their stale `locales.rs` pointers
+  (completeness gates live in `localization.rs`, letterforms come from the
+  per-language font cut in `fonts.rs`), the change-log bullet now says
+  "minimap", and the play page's left column is pinned to the frame width
+  so a long events readout cannot shove the change log around.
+
 - Let the animated light complete its sweep (2026-08-24). A playtest caught
   the l4s5 rotating light skipping the last step of its revolution; the
   cause is the recovered clock, `simulationTimeMillis & 1000` — a bitwise

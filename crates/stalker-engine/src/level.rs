@@ -52,11 +52,12 @@ impl LevelWorld {
     ///
     /// The placements are the room's own — an ambush uses the enemies the
     /// level already puts there, and only decides what they are.
-    pub fn with_encounter(mut self, archetypes: &[i8]) -> Self {
+    pub fn with_encounter(mut self, archetypes: &[crate::items::EnemyArchetype]) -> Self {
         let mut map = (*self.map).clone();
         if let Some(section) = map.sections.first_mut() {
             for (enemy, archetype) in section.enemies.iter_mut().zip(archetypes) {
-                enemy.archetype = *archetype;
+                // The scene record keeps the recovered raw byte.
+                enemy.archetype = i8::from(*archetype);
             }
             self.map = Arc::new(map);
         }

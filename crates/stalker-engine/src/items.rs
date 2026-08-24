@@ -926,12 +926,8 @@ pub const RECOIL_PATTERN_RESET_MILLIS: i32 = 700;
 /// touching the recovered accuracy rolls or the damage the enemies deal back.
 pub const SHIPPED_ENEMY_HIT_POINTS: [i32; 13] = [1, 2, 2, 3, 3, 4, 4, 2, 3, 3, 4, 5, 6];
 
-pub fn enemy_hit_points(archetype: i8) -> i32 {
-    usize::try_from(archetype)
-        .ok()
-        .and_then(|archetype| SHIPPED_ENEMY_HIT_POINTS.get(archetype))
-        .copied()
-        .unwrap_or(1)
+pub fn enemy_hit_points(archetype: EnemyArchetype) -> i32 {
+    SHIPPED_ENEMY_HIT_POINTS[archetype.index()]
 }
 
 /// Enemy attack table (`resolveHostileAttack`), by the enemy's weapon type:
@@ -947,38 +943,114 @@ pub fn enemy_attack(weapon_type: i8) -> Option<(i32, i32)> {
     })
 }
 
-/// `CharacterModelFactory.attachEnemyWeaponModel`: enemy archetype/variant to
-/// its weapon type. Variant 0 is unarmed tier 0 (pistol-class attack row).
-pub fn enemy_weapon_type(variant: i8) -> Option<i8> {
-    Some(match variant {
-        0 => 0,
-        1..=3 => variant,
-        4..=6 => variant - 3,
-        7..=9 => variant - 6,
-        10..=12 => variant - 9,
-        _ => return None,
-    })
+/// One recovered enemy archetype (`CharacterModelFactory` variants 0-12):
+/// the tutorial pistol bandit, then four factions of three ascending weapon
+/// tiers. A genuinely closed set, so it is a real enum; the recovered `i8`
+/// remains its wire shape (saves, snapshots), and a record carrying any
+/// other value is rejected as malformed rather than coerced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(into = "i8", try_from = "i8")]
+pub enum EnemyArchetype {
+    PistolBandit,
+    BanditAk47,
+    BanditGroza,
+    BanditEnfield,
+    MercenaryAk47,
+    MercenaryGroza,
+    MercenaryEnfield,
+    StalkerAk47,
+    StalkerGroza,
+    StalkerEnfield,
+    MilitaryAk47,
+    MilitaryGroza,
+    MilitaryEnfield,
 }
 
-/// `recordEnemyDefeat`'s kill-experience switch (`QuestReward`): variants
-/// 2, 3, and 10 award zero by recovered table value; unknown variants have no
-/// arm at all.
-pub fn kill_experience(variant: i8) -> Option<i32> {
-    Some(match variant {
-        0 => 1,
-        1 => 3,
-        2 | 3 => 0,
-        4 => 5,
-        5 => 7,
-        6 => 10,
-        7 => 8,
-        8 => 10,
-        9 => 12,
-        10 => 0,
-        11 => 14,
-        12 => 16,
-        _ => return None,
-    })
+impl EnemyArchetype {
+    pub const ALL: [EnemyArchetype; 13] = [
+        EnemyArchetype::PistolBandit,
+        EnemyArchetype::BanditAk47,
+        EnemyArchetype::BanditGroza,
+        EnemyArchetype::BanditEnfield,
+        EnemyArchetype::MercenaryAk47,
+        EnemyArchetype::MercenaryGroza,
+        EnemyArchetype::MercenaryEnfield,
+        EnemyArchetype::StalkerAk47,
+        EnemyArchetype::StalkerGroza,
+        EnemyArchetype::StalkerEnfield,
+        EnemyArchetype::MilitaryAk47,
+        EnemyArchetype::MilitaryGroza,
+        EnemyArchetype::MilitaryEnfield,
+    ];
+
+    /// The recovered variant number, as an array index.
+    pub fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|candidate| *candidate == self)
+            .expect("every archetype is in ALL")
+    }
+
+    /// The recovered variant a wire value names, if any.
+    pub fn from_raw(raw: i8) -> Option<Self> {
+        Self::ALL.get(usize::try_from(raw).ok()?).copied()
+    }
+}
+
+impl From<EnemyArchetype> for i8 {
+    fn from(archetype: EnemyArchetype) -> i8 {
+        archetype.index() as i8
+    }
+}
+
+impl TryFrom<i8> for EnemyArchetype {
+    type Error = String;
+
+    fn try_from(raw: i8) -> Result<Self, Self::Error> {
+        Self::from_raw(raw).ok_or_else(|| format!("{raw} is not a recovered enemy archetype"))
+    }
+}
+
+/// `CharacterModelFactory.attachEnemyWeaponModel`: enemy archetype/variant to
+/// its weapon type. Variant 0 is unarmed tier 0 (pistol-class attack row).
+pub fn enemy_weapon_type(archetype: EnemyArchetype) -> i8 {
+    use EnemyArchetype::*;
+    match archetype {
+        PistolBandit => 0,
+        BanditAk47 | MercenaryAk47 | StalkerAk47 | MilitaryAk47 => 1,
+        BanditGroza | MercenaryGroza | StalkerGroza | MilitaryGroza => 2,
+        BanditEnfield | MercenaryEnfield | StalkerEnfield | MilitaryEnfield => 3,
+    }
+}
+
+/// `recordEnemyDefeat`'s kill-experience switch (`QuestReward`): the Groza
+/// and Enfield bandits and the AK military award zero by recovered table
+/// value.
+pub fn kill_experience(archetype: EnemyArchetype) -> i32 {
+    use EnemyArchetype::*;
+    match archetype {
+        PistolBandit => 1,
+        BanditAk47 => 3,
+        BanditGroza | BanditEnfield => 0,
+        MercenaryAk47 => 5,
+        MercenaryGroza => 7,
+        MercenaryEnfield => 10,
+        StalkerAk47 => 8,
+        StalkerGroza => 10,
+        StalkerEnfield => 12,
+        MilitaryAk47 => 0,
+        MilitaryGroza => 14,
+        MilitaryEnfield => 16,
+    }
+}
+
+/// The shipped kill-experience table, authored outright per archetype like
+/// [`SHIPPED_ENEMY_HIT_POINTS`] — this build owns its balance rather than
+/// patching the recovered switch. No defeated enemy is worth nothing.
+pub const SHIPPED_KILL_EXPERIENCE: [i32; 13] = [1, 3, 1, 2, 5, 7, 10, 8, 10, 12, 12, 14, 16];
+
+pub fn shipped_kill_experience(archetype: EnemyArchetype) -> i32 {
+    SHIPPED_KILL_EXPERIENCE[archetype.index()]
 }
 
 /// Dialogue trigger codes (`DialogueTriggerCode`).
@@ -1056,11 +1128,19 @@ mod tests {
 
     #[test]
     fn enemy_weapon_types_follow_the_tier_table() {
-        assert_eq!(enemy_weapon_type(0), Some(0));
-        assert_eq!(enemy_weapon_type(3), Some(3));
-        assert_eq!(enemy_weapon_type(4), Some(1));
-        assert_eq!(enemy_weapon_type(12), Some(3));
-        assert_eq!(enemy_weapon_type(13), None);
+        use EnemyArchetype::*;
+        assert_eq!(enemy_weapon_type(PistolBandit), 0);
+        assert_eq!(enemy_weapon_type(BanditEnfield), 3);
+        assert_eq!(enemy_weapon_type(MercenaryAk47), 1);
+        assert_eq!(enemy_weapon_type(MilitaryEnfield), 3);
+        assert!(EnemyArchetype::from_raw(13).is_none());
+        // The wire round trip covers the whole recovered range.
+        for archetype in EnemyArchetype::ALL {
+            assert_eq!(
+                EnemyArchetype::from_raw(i8::from(archetype)),
+                Some(archetype)
+            );
+        }
     }
 
     #[test]

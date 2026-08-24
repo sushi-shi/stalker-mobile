@@ -20,7 +20,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::items::item_id;
+use crate::items::{item_id, EnemyArchetype};
 use crate::random::JavaRandom;
 
 /// One dedicated encounter map and the campaign location its copied geometry
@@ -85,9 +85,9 @@ pub const MAX_ENCOUNTER_ENEMIES: usize = 10;
 pub struct EncounterRoster {
     /// The archetype every enemy starts as: the most experienced of its band,
     /// because an ambush is not where the campaign's weakest wait.
-    pub base: i8,
+    pub base: EnemyArchetype,
     /// What some of them turn out to be instead, and how often.
-    pub promoted: Option<i8>,
+    pub promoted: Option<EnemyArchetype>,
     /// Whether clearing it can leave a reward.
     pub rewards: bool,
 }
@@ -101,23 +101,23 @@ pub struct EncounterRoster {
 pub fn roster_for(location: i32) -> Option<EncounterRoster> {
     match location {
         1 => Some(EncounterRoster {
-            // Bandits: archetype 1 is the band's most experienced (three
-            // points, where 2 and 3 award none at all).
-            base: 1,
-            promoted: Some(6),
+            // Bandits: the AK bandit is the band's most experienced (three
+            // points, where the recovered table pays its spares nothing).
+            base: EnemyArchetype::BanditAk47,
+            promoted: Some(EnemyArchetype::MercenaryEnfield),
             rewards: true,
         }),
         6 => Some(EncounterRoster {
             // Mercenaries, sometimes stalkers — who are worth more than the
             // mercenaries they stand with.
-            base: 6,
-            promoted: Some(9),
+            base: EnemyArchetype::MercenaryEnfield,
+            promoted: Some(EnemyArchetype::StalkerEnfield),
             rewards: true,
         }),
         12 => Some(EncounterRoster {
             // The gauntlet: the most experienced military the tables hold,
             // every one of them, and nothing for clearing it.
-            base: 12,
+            base: EnemyArchetype::MilitaryEnfield,
             promoted: None,
             rewards: false,
         }),
@@ -182,7 +182,7 @@ pub struct Encounter {
     /// The dedicated one-section map it wears.
     pub map: EncounterMap,
     /// The archetype of each enemy the room places, in placement order.
-    pub archetypes: Vec<i8>,
+    pub archetypes: Vec<EnemyArchetype>,
     /// The item clearing it leaves, if any.
     pub reward: Option<crate::items::ItemId>,
     /// Where this encounter lies on the interrupted route. Old saves and

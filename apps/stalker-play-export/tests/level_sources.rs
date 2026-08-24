@@ -121,7 +121,10 @@ fn clearing_l21_restores_the_route_map_instead_of_softlocking() {
             level: 21,
             map_location: 7,
         },
-        archetypes: vec![6; l21.sections[0].enemies.len()],
+        archetypes: vec![
+            stalker_engine::items::EnemyArchetype::MercenaryEnfield;
+            l21.sections[0].enemies.len()
+        ],
         reward: None,
         route: Some(route),
         active: true,
@@ -275,6 +278,16 @@ fn l2_source_owns_only_the_rightmost_shooters_mercenary_archetype() {
             .collect::<Vec<_>>(),
         vec![0, 1, 6]
     );
-    assert_eq!(stalker_engine::items::enemy_hit_points(6), 4);
-    assert_eq!(stalker_engine::items::enemy_weapon_type(6), Some(3));
+    assert_eq!(
+        stalker_engine::items::enemy_hit_points(
+            stalker_engine::items::EnemyArchetype::MercenaryEnfield
+        ),
+        4
+    );
+    assert_eq!(
+        stalker_engine::items::enemy_weapon_type(
+            stalker_engine::items::EnemyArchetype::MercenaryEnfield
+        ),
+        3
+    );
 }

@@ -651,11 +651,15 @@ fn each_enemy_archetype_carries_its_own_hit_points() {
         SHIPPED_ENEMY_HIT_POINTS,
         [1, 2, 2, 3, 3, 4, 4, 2, 3, 3, 4, 5, 6]
     );
-    for (archetype, expected) in SHIPPED_ENEMY_HIT_POINTS.into_iter().enumerate() {
-        assert_eq!(enemy_hit_points(archetype as i8), expected);
+    for (archetype, expected) in stalker_engine::items::EnemyArchetype::ALL
+        .into_iter()
+        .zip(SHIPPED_ENEMY_HIT_POINTS)
+    {
+        assert_eq!(enemy_hit_points(archetype), expected);
     }
-    assert_eq!(enemy_hit_points(-1), 1);
-    assert_eq!(enemy_hit_points(13), 1);
+    // Out-of-table bytes are rejected at the wire, not defaulted here.
+    assert!(stalker_engine::items::EnemyArchetype::from_raw(-1).is_none());
+    assert!(stalker_engine::items::EnemyArchetype::from_raw(13).is_none());
 }
 
 /// Each weapon is worth carrying for a different reason. The pistol remains
@@ -683,7 +687,8 @@ fn every_weapon_trades_accuracy_against_damage() {
 
     // What the numbers mean at the table: shots to drop a representative
     // member of each faction.
-    let shots = |slot: stalker_engine::items::WeaponSlot, archetype: i8| {
+    let shots = |slot: stalker_engine::items::WeaponSlot,
+                 archetype: stalker_engine::items::EnemyArchetype| {
         (enemy_hit_points(archetype) + weapon_damage(slot) - 1) / weapon_damage(slot)
     };
     // Bandit, stalker, mercenary, military.
@@ -693,7 +698,13 @@ fn every_weapon_trades_accuracy_against_damage() {
         (weapon_slot::GROZA_OC_14, [1, 1, 2, 2]),
         (weapon_slot::ENFIELD_L85S, [1, 1, 2, 2]),
     ] {
-        let measured = [0, 7, 4, 10].map(|archetype| shots(slot, archetype));
+        let measured = [
+            stalker_engine::items::EnemyArchetype::PistolBandit,
+            stalker_engine::items::EnemyArchetype::StalkerAk47,
+            stalker_engine::items::EnemyArchetype::MercenaryAk47,
+            stalker_engine::items::EnemyArchetype::MilitaryAk47,
+        ]
+        .map(|archetype| shots(slot, archetype));
         assert_eq!(
             measured, expected,
             "shots to drop each faction with {slot:?}"
@@ -921,9 +932,16 @@ fn the_road_to_a_camp_can_be_ambushed() {
     let bandits = roster_for(1).expect("the road to the stalkers' camp");
     let mercenaries = roster_for(6).expect("the road to the second camp");
     let gauntlet = roster_for(12).expect("the last road");
-    assert_eq!((bandits.base, bandits.promoted), (1, Some(6)));
-    assert_eq!((mercenaries.base, mercenaries.promoted), (6, Some(9)));
-    assert_eq!((gauntlet.base, gauntlet.promoted), (12, None));
+    use stalker_engine::items::EnemyArchetype::*;
+    assert_eq!(
+        (bandits.base, bandits.promoted),
+        (BanditAk47, Some(MercenaryEnfield))
+    );
+    assert_eq!(
+        (mercenaries.base, mercenaries.promoted),
+        (MercenaryEnfield, Some(StalkerEnfield))
+    );
+    assert_eq!((gauntlet.base, gauntlet.promoted), (MilitaryEnfield, None));
     assert!(bandits.rewards && mercenaries.rewards && !gauntlet.rewards);
     assert_eq!(
         ENCOUNTER_MAPS
@@ -938,7 +956,8 @@ fn the_road_to_a_camp_can_be_ambushed() {
     for (roster, band) in [(bandits, 0..=3), (mercenaries, 4..=6), (gauntlet, 10..=12)] {
         let best = band
             .clone()
-            .max_by_key(|archetype| stalker_engine::items::kill_experience(*archetype).unwrap_or(0))
+            .filter_map(stalker_engine::items::EnemyArchetype::from_raw)
+            .max_by_key(|archetype| stalker_engine::items::kill_experience(*archetype))
             .unwrap();
         assert_eq!(roster.base, best, "band {band:?} names its best");
     }
@@ -983,7 +1002,12 @@ fn the_road_to_a_camp_can_be_ambushed() {
     );
     assert_eq!(
         archetypes,
-        [1, 6].into_iter().collect(),
+        [
+            stalker_engine::items::EnemyArchetype::BanditAk47,
+            stalker_engine::items::EnemyArchetype::MercenaryEnfield,
+        ]
+        .into_iter()
+        .collect(),
         "bandits, and the mercenaries that stand with them",
     );
 
@@ -1009,7 +1033,8 @@ fn the_road_to_a_camp_can_be_ambushed() {
             assert!(encounter
                 .archetypes
                 .iter()
-                .all(|archetype| *archetype == 12));
+                .all(|archetype| *archetype
+                    == stalker_engine::items::EnemyArchetype::MilitaryEnfield));
             assert_eq!(encounter.reward, None);
             assert_ne!(encounter.map.map_location, 10);
         }

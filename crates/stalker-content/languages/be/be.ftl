@@ -5,13 +5,14 @@
 # development- and preview-only until it is promoted to release. Key coverage,
 # Fluent variable signatures, line structure, and the per-line edge whitespace
 # of the original are preserved slot for slot, and the completeness gates in
-# `crates/stalker-content/src/locales.rs` hold it to that.
+# `crates/stalker-content/src/localization.rs` hold it to that.
 #
 # The Russian baseline is regenerated from the glyph tables by
 # `tools/corpus/decode_localization.py`; this file is hand-authored against it.
 #
-# The recovered N70 bitmap font cannot render this locale as-is - see the
-# glyph-coverage audit in `crates/stalker-content/src/locales.rs`.
+# The recovered N70 atlas alone cannot draw this locale; the per-language
+# font cut in `crates/stalker-content/src/fonts.rs` supplies the missing
+# letterforms at export time.
 
 legacy-text-1 = меню
 legacy-text-2 = ок

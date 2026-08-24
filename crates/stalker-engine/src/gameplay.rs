@@ -323,7 +323,7 @@ pub struct EncounterState {
     pub damage_window_active: bool,
     pub movement_cycle_millis: i32,
     pub weapon_types: Vec<i8>,
-    pub variants: Vec<i8>,
+    pub variants: Vec<crate::items::EnemyArchetype>,
     /// Damage each enemy has taken this section, against
     /// [`crate::items::enemy_hit_points`]. The recovered game had no such
     /// state — one successful roll killed anything — so this is part of the
@@ -3070,7 +3070,12 @@ impl GameplayState {
         // accepted weapon balance; the recovered game had no health at all
         // and every landed shot was fatal.
         let aimed = self.enemies.aimed.max(0) as usize;
-        let archetype = self.enemies.variants.get(aimed).copied().unwrap_or(0);
+        let archetype = self
+            .enemies
+            .variants
+            .get(aimed)
+            .copied()
+            .unwrap_or(crate::items::EnemyArchetype::PistolBandit);
         let (damage, hit_points) = if self.modern_weapon_balance {
             (
                 crate::items::weapon_damage(slot),
@@ -3134,10 +3139,15 @@ impl GameplayState {
         self.enemies.death_ends_at_millis[slot] = self.simulation_time_millis as i32 + 500;
         self.show_enemy_hit_marker(map, slot);
         let variant = self.enemies.variants[slot];
-        if let Some(experience) = kill_experience(variant) {
-            let total = attribute(context, "experience").wrapping_add(experience);
-            set_attribute(context, "experience", total);
-        }
+        // The shipped balance owns its experience table; the strict policy
+        // keeps the recovered switch and its zero rows.
+        let experience = if self.modern_weapon_balance {
+            crate::items::shipped_kill_experience(variant)
+        } else {
+            kill_experience(variant)
+        };
+        let total = attribute(context, "experience").wrapping_add(experience);
+        set_attribute(context, "experience", total);
         effects.game.push(GameEvent::EnemyDefeated { enemy: slot });
         if self.enemies.count as i32 - self.enemies.defeated_count as i32 == 0 {
             // Winning grants no ordinary item by itself; an ambush works
@@ -4478,15 +4488,27 @@ impl GameplayState {
             weapon_types: section
                 .enemies
                 .iter()
-                .map(|enemy| enemy_weapon_type(enemy.archetype).unwrap_or(0))
+                .map(|enemy| {
+                    crate::items::EnemyArchetype::from_raw(enemy.archetype)
+                        .map(enemy_weapon_type)
+                        .unwrap_or(0)
+                })
                 .chain(std::iter::repeat(0))
                 .take(count.max(10))
                 .collect(),
             variants: section
                 .enemies
                 .iter()
-                .map(|enemy| enemy.archetype)
-                .chain(std::iter::repeat(0))
+                .map(|enemy| {
+                    // Corpus archetypes are all recovered values; a record
+                    // outside the table falls to the unarmed tutorial tier
+                    // exactly as the raw tables treated it.
+                    crate::items::EnemyArchetype::from_raw(enemy.archetype)
+                        .unwrap_or(crate::items::EnemyArchetype::PistolBandit)
+                })
+                .chain(std::iter::repeat(
+                    crate::items::EnemyArchetype::PistolBandit,
+                ))
                 .take(count.max(10))
                 .collect(),
             // Wounds do not survive a section load: the recovered runtime
@@ -6803,7 +6825,7 @@ mod tests {
         state.enemies.direction[0] = ENEMY_SPAWN_STANCE;
         state.enemies.node_translations[0] = [10.0, 0.0, -4.0];
         // A mercenary: three hit points against the pistol's one damage.
-        state.enemies.variants[0] = 4;
+        state.enemies.variants[0] = crate::items::EnemyArchetype::MercenaryAk47;
         state.simulation_time_millis = 1_000;
         let mut context = DialogueContext::default();
         let mut effects = FrameEffects::default();
@@ -7828,6 +7850,37 @@ mod tests {
                 state.player.equipped_item_instance_ids_by_slot[2],
                 Some(jacket),
                 "both policies leave the leather jacket worn"
+            );
+        }
+    }
+
+    /// The shipped balance closes the kill-experience table's zero rows:
+    /// bandit spares 2/3 and the weakest military 10 award nothing by the
+    /// recovered table, so a defeated enemy could be worth nothing at all.
+    /// Under `modern_weapon_balance` they take the steps their bands imply
+    /// (1, 2, and 12); clearing the flag keeps the recovered zeros.
+    #[test]
+    fn the_shipped_balance_pays_experience_for_every_defeated_enemy() {
+        for (modern, expected) in [(true, 1), (false, 0)] {
+            let map = one_enemy_map(0.0, [0.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
+            let mut state = firing_state(&map, crate::CharacterRig::default());
+            state.modern_weapon_balance = modern;
+            state.enemies.aimed = 0;
+            state.enemies.variants[0] = crate::items::EnemyArchetype::BanditGroza;
+            let mut context = DialogueContext::default();
+            let mut effects = FrameEffects::default();
+            let mut random = JavaRandom::new(7);
+            state.record_enemy_defeat(&map, &mut context, &mut random, &mut effects);
+            assert_eq!(
+                attribute(&context, "experience"),
+                expected,
+                "modern_weapon_balance = {modern}"
+            );
+        }
+        for archetype in crate::items::EnemyArchetype::ALL {
+            assert!(
+                crate::items::shipped_kill_experience(archetype) > 0,
+                "{archetype:?} must be worth something under the shipped table"
             );
         }
     }

@@ -5,7 +5,7 @@
 # development- and preview-only until it is promoted to release. Key coverage,
 # Fluent variable signatures, line structure, and the per-line edge whitespace
 # of the original are preserved slot for slot, and the completeness gates in
-# `crates/stalker-content/src/locales.rs` hold it to that.
+# `crates/stalker-content/src/localization.rs` hold it to that.
 #
 # The Russian baseline is regenerated from the glyph tables by
 # `tools/corpus/decode_localization.py`; this file is hand-authored against it.
@@ -14,8 +14,9 @@
 # deliberately so: no recovered bitmap font can draw them, and stripping them
 # to fit the atlas would hide that behind text that merely looks wrong. The
 # Russian atlas draws none of `ą ć ę ł ń ó ś ź ż`; the Czech atlas draws `ó`
-# and nothing else Polish needs. See the glyph-coverage audit in
-# `crates/stalker-content/src/locales.rs`.
+# and nothing else Polish needs. The per-language font cut in
+# `crates/stalker-content/src/fonts.rs` supplies the missing letterforms at
+# export time.
 
 legacy-text-1 = menu
 legacy-text-2 = ok

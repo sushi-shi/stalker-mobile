@@ -444,6 +444,14 @@ Five smaller shipped divergences, each a `GameConfig` flag the oracle clears:
   medkit to that same body, while the road to `l12` has no additional rolled
   reward. Every connectionless encounter map, including l21s0, restores the
   map after its last enemy.
+- `modern_weapon_balance` also selects the shipped kill-experience table.
+  The recovered `QuestReward` switch pays nothing for the Groza and Enfield
+  bandits and the AK military, so most of a bandit camp is worth no
+  experience at all. `items::SHIPPED_KILL_EXPERIENCE` is authored outright
+  per archetype, like the shipped hit-point and damage tables — owned
+  balance, not a patch over the recovered switch — and no defeated enemy is
+  worth nothing under it. Clearing the flag restores the recovered switch
+  and its zeros.
 - `modern_armor_stats` makes an armor swap replace its protection: activating
   one suit over another takes the replaced suit's stats off before the new
   suit's apply, and a re-activation of the worn suit applies nothing. The

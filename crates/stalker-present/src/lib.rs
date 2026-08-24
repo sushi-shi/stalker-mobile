@@ -556,7 +556,7 @@ mod tests {
                 damage_window_active: false,
                 movement_cycle_millis: ENEMY_MOVEMENT_CYCLE_MILLIS,
                 weapon_types: vec![0; 3],
-                variants: vec![0; 3],
+                variants: vec![stalker_engine::items::EnemyArchetype::PistolBandit; 3],
             },
             connections: ConnectionState::default(),
             interactives: InteractiveState::default(),
