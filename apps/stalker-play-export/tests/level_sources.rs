@@ -162,6 +162,54 @@ fn clearing_l21_restores_the_route_map_instead_of_softlocking() {
     );
 }
 
+/// Every interactive trigger the repository level sources place is either a
+/// code the recovered dispatch understands or an authored body the shipped
+/// definitions give a transfer list. An orphaned code would be a body that
+/// silently does nothing when used; this ties the two authored sources —
+/// levels and definitions — to each other.
+#[test]
+fn every_placed_trigger_is_recovered_known_or_defined() {
+    let compiled = stalker_content::compile_shipped_levels().expect("sources compile");
+    let shipped =
+        stalker_content::DefinitionSet::from_toml(stalker_content::SHIPPED_DEFINITIONS_SOURCE)
+            .expect("the shipped definitions parse");
+    let defined: std::collections::BTreeSet<i16> =
+        shipped.triggers.iter().map(|row| row.code).collect();
+    // The recovered dispatch: merchants and speakers (0..=21), the recovered
+    // gap codes 25/26, the engine-generated spoils body 29, the scripted run
+    // 50..=58, and the recovered pun — a code that *is* an item ID grants
+    // above 126 and opens a single-item body at 100..=126.
+    let recovered_known = |code: i16| {
+        (0..=21).contains(&code)
+            || code == 25
+            || code == 26
+            || code == 29
+            || (50..=58).contains(&code)
+            || (100..=126).contains(&code)
+            || code > 126
+    };
+    let mut checked = 0;
+    for (name, bytes) in &compiled {
+        let parsed = stalker_formats::level::parse(bytes)
+            .unwrap_or_else(|error| panic!("{name} parses: {error}"));
+        for (section_index, section) in parsed.sections.iter().enumerate() {
+            for record in &section.records_f {
+                let code = i16::from(record.unsigned_6_to_7[1]);
+                if code == 0 {
+                    continue;
+                }
+                assert!(
+                    recovered_known(code) || defined.contains(&code),
+                    "{name} s{section_index} places trigger {code}, which neither the \
+                     recovered dispatch nor the shipped definitions know"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 0, "the sources place no triggers at all");
+}
+
 #[test]
 fn untouched_sources_still_match_the_n70_archive_byte_for_byte() {
     let Some(_) = originals() else {

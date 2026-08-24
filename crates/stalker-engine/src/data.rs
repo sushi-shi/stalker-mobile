@@ -22,6 +22,23 @@ pub enum PromotionRequirement {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+struct ConnectionUnlock {
+    location: i32,
+    section: usize,
+    destination_section: usize,
+    quest_item: u8,
+    flag: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct InteractionLock {
+    location: i32,
+    section: usize,
+    trigger: i16,
+    until_cleared_section: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct MerchantPromotion {
     location: i32,
     section: usize,
@@ -45,6 +62,9 @@ fn merchant_tier(name: &str) -> Option<MerchantTier> {
 /// [`stalker_content::DefinitionSet`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct GameData {
+    trigger_transfers: BTreeMap<i16, Vec<ItemId>>,
+    connection_unlocks: Vec<ConnectionUnlock>,
+    interaction_locks: Vec<InteractionLock>,
     dialogue_variants: BTreeMap<String, String>,
     item_prices: BTreeMap<i16, i32>,
     non_carryable: BTreeSet<i16>,
@@ -140,7 +160,43 @@ impl GameData {
             .iter()
             .map(|row| (row.speaker.clone(), row.graph.clone()))
             .collect();
+        let trigger_transfers: BTreeMap<i16, Vec<ItemId>> = set
+            .triggers
+            .iter()
+            .map(|row| {
+                (
+                    row.code,
+                    row.transfer.iter().map(|&raw| ItemId(raw)).collect(),
+                )
+            })
+            .collect();
+        let connection_unlocks = set
+            .world
+            .connection_unlocks
+            .iter()
+            .map(|row| ConnectionUnlock {
+                location: row.location,
+                section: row.section,
+                destination_section: row.destination_section,
+                quest_item: row.quest_item,
+                flag: row.flag.clone(),
+            })
+            .collect();
+        let interaction_locks = set
+            .world
+            .interaction_locks
+            .iter()
+            .map(|row| InteractionLock {
+                location: row.location,
+                section: row.section,
+                trigger: row.trigger,
+                until_cleared_section: row.until_cleared_section,
+            })
+            .collect();
         Ok(Self {
+            trigger_transfers,
+            connection_unlocks,
+            interaction_locks,
             dialogue_variants,
             item_prices,
             non_carryable,
@@ -185,6 +241,48 @@ impl GameData {
                 .expect("the embedded recovered definitions parse; pinned by content tests"),
             )
         }))
+    }
+
+    /// The items an authored body trigger offers through the transfer
+    /// screen, if the data declares the code.
+    pub fn trigger_transfer(&self, trigger: crate::items::TriggerCode) -> Option<&[ItemId]> {
+        self.trigger_transfers.get(&trigger.0).map(Vec::as_slice)
+    }
+
+    /// The campaign flag that satisfies this connection's quest-item
+    /// requirement instead, if the data declares a repair for it.
+    pub fn connection_unlock_flag(
+        &self,
+        location: i32,
+        section: usize,
+        destination_section: Option<usize>,
+        quest_item: Option<u8>,
+    ) -> Option<&str> {
+        self.connection_unlocks
+            .iter()
+            .find(|unlock| {
+                unlock.location == location
+                    && unlock.section == section
+                    && Some(unlock.destination_section) == destination_section
+                    && Some(unlock.quest_item) == quest_item
+            })
+            .map(|unlock| unlock.flag.as_str())
+    }
+
+    /// The section that must be cleared before this interactive answers, if
+    /// the data locks it.
+    pub fn interaction_lock(
+        &self,
+        location: i32,
+        section: usize,
+        trigger: crate::items::TriggerCode,
+    ) -> Option<usize> {
+        self.interaction_locks
+            .iter()
+            .find(|lock| {
+                lock.location == location && lock.section == section && lock.trigger == trigger.0
+            })
+            .map(|lock| lock.until_cleared_section)
     }
 
     /// The authored graph that replaces this recovered speaker's, if the

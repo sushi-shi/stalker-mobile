@@ -151,6 +151,37 @@ stock = [102, 113, 115]
 tier = "letov"
 stock = [120, 121, 122, 123, 124, 125, 126]
 
+# The two source-authored l0 bodies. Each offers its items through the
+# recovered transfer screen — a body that carries two things is exactly
+# what that screen is for. The codes live in the repository level sources;
+# these rows are what they hand over.
+
+[[triggers]]
+code = 27
+transfer = [101, 106]
+
+[[triggers]]
+code = 28
+transfer = [110, 103]
+
+# The l9 blocked stash: the recovered requirement demands quest item 127,
+# which that campaign route cannot hold; rescuing Whistler is the reviewed
+# alternative key. The l0 turning-tutorial body stays inert until the l0s1
+# bandits are dead, so the tutorial cannot be skipped by looting early.
+
+[[world.connection_unlocks]]
+location = 9
+section = 4
+destination_section = 8
+quest_item = 127
+flag = "gave-first-aid-to-whistler"
+
+[[world.interaction_locks]]
+location = 0
+section = 0
+trigger = 28
+until_cleared_section = 1
+
 # The two authored conversation variants. The recovered graphs stay
 # installed under their own IDs — the JAR plays them — while our packaging
 # opens these instead: the Coward hands over an AK tied to the shipped

@@ -35,22 +35,12 @@ use stalker_scene::{Bounds, LevelMap, LevelMapSection};
 
 const SECRET_TRADER_LOCATION: i32 = 1;
 const SECRET_TRADER_SECTION: usize = 0;
-/// Shipped opening tutorial: the body hidden in l0s0 is a reward for clearing
-/// the two bandits in l0s1, not a pickup the player can take by turning around
-/// before the fight.
-const TURNING_TUTORIAL_LOCATION: i32 = 0;
-const TURNING_TUTORIAL_BODY_SECTION: usize = 0;
-const TURNING_TUTORIAL_BANDIT_SECTION: usize = 1;
 /// Accepted gameplay repair: helping Whistler is saved, while the temporary
 /// quest keys are intentionally cleared on every location load. The shipped
 /// l9 graph nevertheless gates its only route to the Hollow/Flash stash on a
 /// key the location cannot award. Let the persistent rescue outcome satisfy
 /// that one edge without changing item 127 or any other keyed connection.
 const WHISTLER_RESCUE_FLAG: &str = "gave-first-aid-to-whistler";
-const BLOCKED_STASH_LOCATION: i32 = 9;
-const BLOCKED_STASH_SOURCE_SECTION: usize = 4;
-const BLOCKED_STASH_DESTINATION_SECTION: usize = 8;
-const BLOCKED_STASH_QUEST_ITEM: u8 = 127;
 const SUBLEVEL_CAMERA_TURN_MILLIS: i32 = 500;
 const WORLD_ANIMATION_PHASE_MASK: i32 = 1000;
 const CAMERA_BOB_HALF_CYCLE_MILLIS: i32 = 500;
@@ -1148,6 +1138,7 @@ fn has_item(context: &DialogueContext, raw: ItemId) -> bool {
 /// inserted quest item: quest items are location-local runtime state, whereas
 /// the rescue outcome is already part of the retail save record.
 fn connection_requirement_satisfied(
+    data: &crate::data::GameData,
     current_location: i32,
     current_section: usize,
     needs_no_item: bool,
@@ -1159,11 +1150,14 @@ fn connection_requirement_satisfied(
         || viewpoint
             .transition_index
             .is_some_and(|required| quest_items.contains(&ItemId(i16::from(required))))
-        || (current_location == BLOCKED_STASH_LOCATION
-            && current_section == BLOCKED_STASH_SOURCE_SECTION
-            && viewpoint.destination_section_index == Some(BLOCKED_STASH_DESTINATION_SECTION)
-            && viewpoint.transition_index == Some(BLOCKED_STASH_QUEST_ITEM)
-            && flags.contains(WHISTLER_RESCUE_FLAG))
+        || data
+            .connection_unlock_flag(
+                current_location,
+                current_section,
+                viewpoint.destination_section_index,
+                viewpoint.transition_index,
+            )
+            .is_some_and(|flag| flags.contains(flag))
 }
 
 /// `World.findNearbyUsableSublevelConnection()`, with the reviewed Whistler
@@ -1188,6 +1182,7 @@ pub fn nearby_usable_connection_index(
             (index as i8 != gameplay.current_connection
                 && gameplay.connections.inside_aim.get(index).copied() == Some(true)
                 && connection_requirement_satisfied(
+                    &gameplay.data,
                     gameplay.current_location,
                     gameplay.current_section,
                     gameplay
@@ -3902,15 +3897,18 @@ impl GameplayState {
     /// two authored enemies have both been defeated, and persists when the
     /// player walks back into l0s0.
     fn turning_tutorial_body_locked(&self, trigger: TriggerCode) -> bool {
-        trigger == trigger_code::PICKUP_JACKET_AND_ANTI_RADIATION
-            && self.current_location == TURNING_TUTORIAL_LOCATION
-            && self.current_section == TURNING_TUTORIAL_BODY_SECTION
-            && !self
-                .cleared_by_location
-                .get(TURNING_TUTORIAL_LOCATION as usize)
-                .and_then(|sections| sections.get(TURNING_TUTORIAL_BANDIT_SECTION))
-                .copied()
-                .unwrap_or(false)
+        let Some(until_cleared) =
+            self.data
+                .interaction_lock(self.current_location, self.current_section, trigger)
+        else {
+            return false;
+        };
+        !self
+            .cleared_by_location
+            .get(self.current_location.max(0) as usize)
+            .and_then(|sections| sections.get(until_cleared))
+            .copied()
+            .unwrap_or(false)
     }
 
     /// `findNearbyUsableSublevelConnection()`: a query that records its
@@ -4034,30 +4032,14 @@ impl GameplayState {
                 clear_trigger(self);
                 return;
             }
-            if trigger == trigger_code::PICKUP_FIRST_AID_KIT_AND_PDA {
-                // The source-authored l0s0 body. Offered through the recovered transfer
-                // screen rather than granted outright, because a body that
-                // carries two things is exactly what that screen is for — and
-                // the player keeps the medkit they came for either way.
-                self.open_shop(
-                    context,
-                    ShopScreen::Transfer,
-                    vec![item_id::FIELD_FIRST_AID_KIT, crate::items::PDA],
-                    entity_index,
-                    effects,
-                );
-                return;
-            }
-            if trigger == trigger_code::PICKUP_JACKET_AND_ANTI_RADIATION {
-                // The source-authored l0s1 body, for the same reason: two things, so
-                // the recovered transfer screen is what offers them.
-                self.open_shop(
-                    context,
-                    ShopScreen::Transfer,
-                    vec![item_id::LEATHER_JACKET, item_id::ANTI_RADIATION_COMPLEX],
-                    entity_index,
-                    effects,
-                );
+            // A body trigger the definitions declare offers its authored
+            // list through the recovered transfer screen — a body that
+            // carries two things is exactly what that screen is for. The
+            // codes live in the repository level sources; the data owns
+            // what they hand over, and the recovered set declares none.
+            if let Some(items) = self.data.trigger_transfer(trigger) {
+                let items = items.to_vec();
+                self.open_shop(context, ShopScreen::Transfer, items, entity_index, effects);
                 return;
             }
             if trigger == trigger_code::SEARCH_SECTION_SPOILS {
@@ -6136,16 +6118,18 @@ mod tests {
     fn helping_whistler_unlocks_only_the_shipped_l9_stash_dead_end() {
         let gated_stash = stalker_scene::LevelViewpoint {
             position: [0.0; 3],
-            destination_section_index: Some(BLOCKED_STASH_DESTINATION_SECTION),
+            destination_section_index: Some(8),
             destination_viewpoint_index: Some(0),
             yaw_limits_degrees: [0; 2],
             transition_kind: 1,
-            transition_index: Some(BLOCKED_STASH_QUEST_ITEM),
+            transition_index: Some(127),
         };
+        let shipped = crate::data::GameData::shipped();
         let mut context = DialogueContext::default();
         assert!(!connection_requirement_satisfied(
-            BLOCKED_STASH_LOCATION,
-            BLOCKED_STASH_SOURCE_SECTION,
+            &shipped,
+            9,
+            4,
             false,
             &gated_stash,
             &context.quest_items,
@@ -6154,8 +6138,19 @@ mod tests {
 
         context.flags.insert(WHISTLER_RESCUE_FLAG.to_owned());
         assert!(connection_requirement_satisfied(
-            BLOCKED_STASH_LOCATION,
-            BLOCKED_STASH_SOURCE_SECTION,
+            &shipped,
+            9,
+            4,
+            false,
+            &gated_stash,
+            &context.quest_items,
+            &context.flags,
+        ));
+        // The recovered set declares no repair: the same flags open nothing.
+        assert!(!connection_requirement_satisfied(
+            &crate::data::GameData::recovered(),
+            9,
+            4,
             false,
             &gated_stash,
             &context.quest_items,
@@ -6164,22 +6159,22 @@ mod tests {
 
         let mut map = synthetic_map();
         let template = map.sections[0].clone();
-        map.sections = (0..=BLOCKED_STASH_SOURCE_SECTION)
+        map.sections = (0..=4)
             .map(|index| LevelMapSection {
                 index,
                 ..template.clone()
             })
             .collect();
-        map.initial_section_index = Some(BLOCKED_STASH_SOURCE_SECTION);
+        map.initial_section_index = Some(4);
         map.initial_viewpoint_index = Some(0);
-        map.sections[BLOCKED_STASH_SOURCE_SECTION].viewpoints = vec![gated_stash.clone()];
+        map.sections[4].viewpoints = vec![gated_stash.clone()];
         let mut state_context = DialogueContext::default();
         let mut random = JavaRandom::new(1);
         let mut effects = FrameEffects::default();
         let mut state = GameplayState::new_game(
             &map,
             crate::CharacterRig::default(),
-            BLOCKED_STASH_LOCATION,
+            9,
             &mut state_context,
             &mut random,
             &BTreeMap::new(),
@@ -6209,15 +6204,17 @@ mod tests {
         );
 
         assert!(!connection_requirement_satisfied(
+            &shipped,
             4,
-            BLOCKED_STASH_SOURCE_SECTION,
+            4,
             false,
             &gated_stash,
             &context.quest_items,
             &context.flags,
         ));
         assert!(!connection_requirement_satisfied(
-            BLOCKED_STASH_LOCATION,
+            &shipped,
+            9,
             3,
             false,
             &gated_stash,
@@ -6226,12 +6223,11 @@ mod tests {
         ));
 
         context.flags.remove(WHISTLER_RESCUE_FLAG);
-        context
-            .quest_items
-            .push(ItemId(i16::from(BLOCKED_STASH_QUEST_ITEM)));
+        context.quest_items.push(ItemId(127));
         assert!(connection_requirement_satisfied(
-            BLOCKED_STASH_LOCATION,
-            BLOCKED_STASH_SOURCE_SECTION,
+            &shipped,
+            9,
+            4,
             false,
             &gated_stash,
             &context.quest_items,
@@ -8292,7 +8288,7 @@ mod tests {
         let mut state = GameplayState::new_game(
             &map,
             crate::CharacterRig::default(),
-            TURNING_TUTORIAL_LOCATION,
+            0,
             &mut context,
             &mut random,
             &BTreeMap::new(),
@@ -8312,8 +8308,7 @@ mod tests {
             "a stale target cannot bypass the lock"
         );
 
-        state.cleared_by_location[TURNING_TUTORIAL_LOCATION as usize]
-            [TURNING_TUTORIAL_BANDIT_SECTION] = true;
+        state.cleared_by_location[0][1] = true;
         state.update_nearby_interactives(&map);
         assert!(state.interactives.inside_aim[0]);
         state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);

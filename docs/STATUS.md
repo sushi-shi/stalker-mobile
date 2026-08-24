@@ -22,6 +22,21 @@ Last updated: 2026-08-24
   oracle comparisons are bit-identical; the full battery and all oracles
   gate the migration.
 
+- Moved the world content rules into the definitions (2026-08-24,
+  migration phase 4). The l0 body triggers' grant lists (`[[triggers]]`
+  27/28), the l9 blocked-stash connection repair
+  (`[[world.connection_unlocks]]`), and the l0 turning-tutorial body lock
+  (`[[world.interaction_locks]]`) are shipped-set rows; the recovered set
+  declares none, so the archive dispatch is untouched. The engine keeps
+  one generic arm per rule (data-listed transfers, flag-satisfied
+  connection unlocks, cleared-section interaction locks) and lost the
+  seven hardcoded location/section consts. New bake gate
+  (`every_placed_trigger_is_recovered_known_or_defined`) ties the two
+  authored sources together: every trigger the level sources place must
+  be recovered-known — including the recovered item-body pun at
+  100..=126, which the gate's first run taught — or carry a definitions
+  row.
+
 - Made conversation variants data and deleted `fixed_parent_quest`
   (2026-08-24, migration phase 3). `[[dialogue.variants]]` in the shipped
   set maps `coward` and `parent` to their authored graphs; the recovered

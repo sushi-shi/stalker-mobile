@@ -126,6 +126,50 @@ pub struct EnemyRow {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct TriggerRow {
+    /// The interactive trigger code the row dispatches.
+    pub code: i16,
+    /// The item types the body offers through the transfer screen.
+    pub transfer: Vec<i16>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionUnlockRow {
+    /// The campaign location and section whose connection this repairs.
+    pub location: i32,
+    pub section: usize,
+    /// The viewpoint's destination section.
+    pub destination_section: usize,
+    /// The quest item the recovered requirement demands.
+    pub quest_item: u8,
+    /// The campaign flag that satisfies the requirement instead.
+    pub flag: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InteractionLockRow {
+    /// The campaign location and section whose interactive is locked.
+    pub location: i32,
+    pub section: usize,
+    /// The trigger code the lock covers.
+    pub trigger: i16,
+    /// The lock holds until this section of the same location is cleared.
+    pub until_cleared_section: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorldDefinitions {
+    #[serde(default)]
+    pub connection_unlocks: Vec<ConnectionUnlockRow>,
+    #[serde(default)]
+    pub interaction_locks: Vec<InteractionLockRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DialogueVariantRow {
     /// The recovered speaker whose graph this variant replaces. Campaign
     /// phases and entity triggers stay owned by this recovered ID.
@@ -162,6 +206,10 @@ pub struct DefinitionSet {
     pub merchants: Vec<MerchantRow>,
     #[serde(default)]
     pub merchant_promotions: Vec<MerchantPromotionRow>,
+    #[serde(default)]
+    pub triggers: Vec<TriggerRow>,
+    #[serde(default)]
+    pub world: WorldDefinitions,
     #[serde(default)]
     pub dialogue: DialogueDefinitions,
     #[serde(default)]
@@ -264,6 +312,29 @@ impl DefinitionSet {
                 diagnostics.push(Diagnostic::new(
                     "definitions.vocabulary",
                     format!("{:?} is not a promotion requirement", promotion.requires),
+                ));
+            }
+        }
+        let mut trigger_codes = BTreeSet::new();
+        for row in &self.triggers {
+            if !trigger_codes.insert(row.code) {
+                diagnostics.push(Diagnostic::new(
+                    "definitions.duplicate",
+                    format!("trigger {} is declared twice", row.code),
+                ));
+            }
+            if row.transfer.is_empty() {
+                diagnostics.push(Diagnostic::new(
+                    "definitions.trigger-transfer",
+                    format!("trigger {} offers nothing", row.code),
+                ));
+            }
+        }
+        for unlock in &self.world.connection_unlocks {
+            if unlock.flag.is_empty() {
+                diagnostics.push(Diagnostic::new(
+                    "definitions.connection-unlock",
+                    format!("the l{} unlock names an empty flag", unlock.location),
                 ));
             }
         }
