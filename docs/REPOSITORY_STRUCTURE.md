@@ -82,9 +82,11 @@ never literal copied binaries. Resources live in exactly three layers:
    surviving distributions (`originals/`: 46 payload occurrences across 41
    jars, 5 zip wrappers, and 41 jad companions), the four shipped WAV
    assets `stalker-audio` embeds, and the recovered parser fixtures
-   `stalker-formats`' corpus tests embed. `nix run .#fetch-resources`
-   copies them from a sibling checkout (or `$STALKER_RESOURCES`) into
-   their git-ignored working locations — `_originals/`,
+   `stalker-formats`' corpus tests embed.
+   `nix run .#fetch-resources -- <checkout-path-or-git-url>` (or the same
+   value in `$STALKER_RESOURCES`) copies them from the externally named
+   source into their git-ignored working locations — no resources
+   location is ever baked into this repository — — `_originals/`,
    `crates/stalker-audio/assets/`,
    `crates/stalker-formats/tests/fixtures/` — and
    `tools/originals/verify.py` (also `just originals-verify`) reconciles

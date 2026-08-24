@@ -87,11 +87,16 @@
             program = "${self.packages.${system}.stalker-linux}/bin/stalker-linux";
             meta.description = "Run Stalker 1.1.0 over the git-supplied N70 archive (see fetch-originals)";
           };
-          # Binary resources live in the sibling private `stalker-resources`
-          # repository (this repo is CC0 and resource-free). The app copies
-          # them into their git-ignored working locations and verifies the
-          # evidence payloads against builds.toml. Point STALKER_RESOURCES at
-          # a checkout, or keep one beside this repository.
+          # Binary resources live in the private `stalker-resources`
+          # repository (this repo is CC0 and resource-free). The app takes
+          # the resources location explicitly — a local checkout path or a
+          # git URL — copies the contents into their git-ignored working
+          # locations, and verifies the evidence payloads against
+          # builds.toml:
+          #   nix run .#fetch-resources -- ../stalker-resources
+          #   nix run .#fetch-resources -- git@github.com:OWNER/stalker-resources.git
+          #   STALKER_RESOURCES=... nix run .#fetch-resources
+          # No location is ever baked into this repository.
           fetchResources = {
             type = "app";
             program = toString (
@@ -101,10 +106,22 @@
                   echo "run from the repository root" >&2
                   exit 1
                 fi
-                resources="''${STALKER_RESOURCES:-../stalker-resources}"
+                source="''${1:-''${STALKER_RESOURCES:-}}"
+                if [ -z "$source" ]; then
+                  echo "usage: nix run .#fetch-resources -- <checkout-path-or-git-url>" >&2
+                  echo "   or: STALKER_RESOURCES=<same> nix run .#fetch-resources" >&2
+                  exit 1
+                fi
+                if [ -d "$source" ]; then
+                  resources=$source
+                else
+                  tmp=$(${pkgs.coreutils}/bin/mktemp -d)
+                  trap 'rm -rf "$tmp"' EXIT
+                  ${pkgs.git}/bin/git clone --quiet --depth 1 "$source" "$tmp/resources"
+                  resources=$tmp/resources
+                fi
                 if [ ! -d "$resources/originals" ]; then
-                  echo "stalker-resources checkout not found at $resources" >&2
-                  echo "clone it there or set STALKER_RESOURCES" >&2
+                  echo "$source does not look like the stalker-resources repository" >&2
                   exit 1
                 fi
                 rm -rf _originals
@@ -118,7 +135,7 @@
                 ${pkgs.python3}/bin/python3 tools/originals/verify.py
               ''
             );
-            meta.description = "Materialize and verify the binary resources from the stalker-resources checkout";
+            meta.description = "Materialize and verify the binary resources from an explicit checkout path or git URL";
           };
         in
         {
