@@ -789,146 +789,11 @@ pub const ALL_ARTIFACTS: [ItemId; 7] = [
     ItemId(126),
 ];
 
-/// Player weapon fire data per slot (`fireWeapon`): accuracy percent set at
-/// the moment of firing.
-pub fn weapon_fire_accuracy(slot: WeaponSlot) -> i32 {
-    match slot {
-        WeaponSlot::Pistol => 60,
-        WeaponSlot::Ak47 => 40,
-        WeaponSlot::GrozaOc14 => 50,
-        WeaponSlot::EnfieldL85s => 60,
-    }
-}
-
 /// The shipped combat values for one player weapon.
 ///
-/// Accuracy and damage live together because the trade between them is the
-/// balance decision. Presentation reads this same table when it writes the
-/// two values into the localized inventory description, so prose cannot
-/// silently retain a different set of numbers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WeaponBalance {
-    pub accuracy_percent: i32,
-    pub damage: i32,
-}
-
-pub const SHIPPED_WEAPON_BALANCE: [WeaponBalance; weapon_slot::COUNT] = [
-    WeaponBalance {
-        accuracy_percent: 45,
-        damage: 1,
-    },
-    WeaponBalance {
-        accuracy_percent: 35,
-        damage: 3,
-    },
-    WeaponBalance {
-        accuracy_percent: 60,
-        damage: 2,
-    },
-    WeaponBalance {
-        accuracy_percent: 85,
-        damage: 2,
-    },
-];
-
-/// The rebalanced accuracy percent, used in place of
-/// [`weapon_fire_accuracy`] while the shipped weapon balance is on.
-///
-/// **Accepted port change.** The recovered rifles differ only in how often
-/// they hit, and every landed shot killed, so the three of them collapsed
-/// into one weapon that was strictly better the later you found it. Pairing
-/// accuracy with [`weapon_damage`] gives each a reason to be carried: the
-/// AK-47 hits hardest and sprays, the Groza is the steady middle, and the
-/// L85 almost never misses but needs two shots on anything tough. The pistol
-/// is less accurate than the recovered value but remains the infinite-ammo
-/// fallback.
-pub fn rebalanced_weapon_accuracy(slot: WeaponSlot) -> i32 {
-    SHIPPED_WEAPON_BALANCE[slot.index()].accuracy_percent
-}
-
-/// Damage one landed player shot deals, against the hit points in
-/// [`enemy_hit_points`].
-///
-/// **Accepted port change.** The recovered game had no damage number at all:
-/// a landed shot called `recordEnemyDefeat` outright. The infinite-ammo pistol
-/// stays at one, the smallest damage in the shipped table.
-pub fn weapon_damage(slot: WeaponSlot) -> i32 {
-    SHIPPED_WEAPON_BALANCE[slot.index()].damage
-}
-
-/// One weapon's recoil pattern: the per-shot kick, in degrees, as
-/// `(pitch, yaw)` offsets applied when a shot settles.
-///
-/// **Accepted port addition.** The recovered game had one shape for every
-/// weapon — six degrees of ramp, straight up and slightly left. A pattern
-/// per weapon gives each gun a hand the player learns: the pistol is small
-/// and almost vertical, the AK climbs hard and walks left then right, the
-/// Groza is tighter but drifts one way, and the L85 is the most controlled.
-///
-/// The sequence is *deterministic and cyclic*: shot `n` of a burst takes
-/// step `n % len`, so the same trigger discipline always produces the same
-/// climb and a player can learn to counter it. Sustained fire past the end
-/// of a pattern repeats it rather than growing without bound.
-pub fn weapon_recoil_pattern(slot: WeaponSlot) -> &'static [(f32, f32)] {
-    // Pistol: a short, near-vertical tap. Its rate of fire is the limit,
-    // not its climb.
-    const PISTOL: [(f32, f32); 4] = [(1.6, -0.2), (1.4, 0.3), (1.5, -0.4), (1.3, 0.2)];
-    // AK-47: the heaviest climb, wandering left before it swings back —
-    // the classic pattern to pull down and right against.
-    const AK_47: [(f32, f32); 8] = [
-        (4.0, -0.5),
-        (4.4, -1.4),
-        (4.8, -2.1),
-        (4.2, -1.5),
-        (3.7, 0.7),
-        (4.1, 1.9),
-        (4.4, 2.4),
-        (3.9, 1.0),
-    ];
-    // Groza: tighter than the AK and biased one way, so it is countered
-    // with a steady lean rather than a sweep.
-    const GROZA: [(f32, f32); 6] = [
-        (1.9, 0.4),
-        (2.1, 0.7),
-        (2.2, 0.9),
-        (2.0, 1.0),
-        (1.8, 0.8),
-        (1.7, 0.5),
-    ];
-    // L85: the most controlled — a slow, almost straight rise.
-    const L85: [(f32, f32); 6] = [
-        (1.5, -0.2),
-        (1.6, -0.3),
-        (1.7, -0.1),
-        (1.6, 0.2),
-        (1.5, 0.3),
-        (1.4, 0.1),
-    ];
-    match slot {
-        weapon_slot::AK_47 => &AK_47,
-        weapon_slot::GROZA_OC_14 => &GROZA,
-        weapon_slot::ENFIELD_L85S => &L85,
-        _ => &PISTOL,
-    }
-}
-
 /// How long a burst may pause before the pattern restarts from its first
 /// step. Anything longer is a fresh burst, not a continuation.
 pub const RECOIL_PATTERN_RESET_MILLIS: i32 = 700;
-
-/// How much damage an enemy archetype absorbs before it goes down, against
-/// the per-shot [`weapon_damage`].
-///
-/// **Accepted port change.** The recovered game had no enemy health at all:
-/// one successful accuracy roll called `recordEnemyDefeat` and the enemy
-/// died, whatever it was. Giving every weapon subgroup an explicit value lets
-/// tougher weapons also identify tougher variants inside a faction, without
-/// touching the recovered accuracy rolls or the damage the enemies deal back.
-pub const SHIPPED_ENEMY_HIT_POINTS: [i32; 13] = [1, 2, 2, 3, 3, 4, 4, 2, 3, 3, 4, 5, 6];
-
-pub fn enemy_hit_points(archetype: EnemyArchetype) -> i32 {
-    SHIPPED_ENEMY_HIT_POINTS[archetype.index()]
-}
 
 /// Enemy attack table (`resolveHostileAttack`), by the enemy's weapon type:
 /// `(damage, hit_threshold)` where the attack lands when
@@ -1021,36 +886,6 @@ pub fn enemy_weapon_type(archetype: EnemyArchetype) -> i8 {
         BanditGroza | MercenaryGroza | StalkerGroza | MilitaryGroza => 2,
         BanditEnfield | MercenaryEnfield | StalkerEnfield | MilitaryEnfield => 3,
     }
-}
-
-/// `recordEnemyDefeat`'s kill-experience switch (`QuestReward`): the Groza
-/// and Enfield bandits and the AK military award zero by recovered table
-/// value.
-pub fn kill_experience(archetype: EnemyArchetype) -> i32 {
-    use EnemyArchetype::*;
-    match archetype {
-        PistolBandit => 1,
-        BanditAk47 => 3,
-        BanditGroza | BanditEnfield => 0,
-        MercenaryAk47 => 5,
-        MercenaryGroza => 7,
-        MercenaryEnfield => 10,
-        StalkerAk47 => 8,
-        StalkerGroza => 10,
-        StalkerEnfield => 12,
-        MilitaryAk47 => 0,
-        MilitaryGroza => 14,
-        MilitaryEnfield => 16,
-    }
-}
-
-/// The shipped kill-experience table, authored outright per archetype like
-/// [`SHIPPED_ENEMY_HIT_POINTS`] — this build owns its balance rather than
-/// patching the recovered switch. No defeated enemy is worth nothing.
-pub const SHIPPED_KILL_EXPERIENCE: [i32; 13] = [1, 3, 1, 2, 5, 7, 10, 8, 10, 12, 12, 14, 16];
-
-pub fn shipped_kill_experience(archetype: EnemyArchetype) -> i32 {
-    SHIPPED_KILL_EXPERIENCE[archetype.index()]
 }
 
 /// Dialogue trigger codes (`DialogueTriggerCode`).

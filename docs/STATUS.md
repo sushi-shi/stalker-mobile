@@ -22,6 +22,32 @@ Last updated: 2026-08-24
   oracle comparisons are bit-identical; the full battery and all oracles
   gate the migration.
 
+- Made authored definitions the one owner of combat data (2026-08-24,
+  migration phase 1 of the approved plan; phase 0 shipped the
+  generated-locale text-override fix beside it). Two repository TOMLs —
+  `crates/stalker-content/definitions/recovered.toml` (the recovered N70
+  data, one-shot combat stated as damage 1 vs hit points 1) and
+  `shipped.toml` (the game we ship; editing it is how balance changes) —
+  are the only owners of weapon accuracy/damage/recoil and enemy
+  hit-point/kill-experience tables. The tree's `definitions.toml` member is
+  the sole discriminator: the bake writes the shipped source, a raw JAR
+  (museum/oracle input) synthesizes the recovered set at import, and the
+  engine reads one `GameData` installed into `GameplayState` like the rig
+  (serde-skip, session-installed, never in the save wire). Deleted from
+  `items.rs`: `SHIPPED_WEAPON_BALANCE`, `weapon_fire_accuracy`,
+  `rebalanced_weapon_accuracy`, `weapon_damage`, `weapon_recoil_pattern`,
+  `SHIPPED_ENEMY_HIT_POINTS`, `enemy_hit_points`, `kill_experience`,
+  `SHIPPED_KILL_EXPERIENCE`, `shipped_kill_experience`; the fire path's
+  damage/hit-point and kill-experience flag branches are gone
+  (`modern_weapon_balance` keeps only its accuracy-lifecycle behavior
+  role), and `ChromePack.weapon_specs` feeds the description substitution
+  from the same owner. Gates: literal pins of both sets
+  (`data.rs`), the discriminator test
+  (`the_definitions_member_selects_the_shipped_game_and_its_absence_the_recovered`
+  — tree → shipped, JAR → recovered, stripped member → recovered,
+  malformed member → refused import), and the gameplay oracle green with
+  recovered data arriving via the JAR import instead of a cleared flag.
+
 - Paid experience for every kill and typed the enemy archetypes
   (2026-08-24). The recovered kill-experience switch pays nothing for the
   Groza/Enfield bandits and the AK military; the shipped table

@@ -483,6 +483,7 @@ mod tests {
     fn slice_gameplay() -> GameplayState {
         GameplayState {
             mode: PlayMode::Playing,
+            data: stalker_engine::data::GameData::shipped(),
             timed_mode_deadline_millis: 0,
             simulation_time_millis: 1_250,
             last_wall_clock_millis: 1_250,

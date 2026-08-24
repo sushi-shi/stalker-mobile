@@ -85,16 +85,18 @@ pub struct ContentDatabase {
     level_by_id: BTreeMap<LevelId, LevelKey>,
     legacy_text_count: usize,
     languages: LanguageSet,
+    definitions: crate::DefinitionSet,
 }
 
 impl ContentDatabase {
     /// Imports a complete game archive directly from memory.
     ///
-    /// This is the zip front end: it unpacks the archive and hands the
-    /// members to [`Self::import_members`], which is where every rule about
+    /// The zip front end alone: it unpacks an archive into the member map
+    /// [`Self::import_members`] consumes, which is where every rule about
     /// what content *is* lives. A tree of loose files and a zip of the same
-    /// files therefore import identically, fingerprint included.
-    pub fn import_jar(bytes: &[u8]) -> Result<Self, ImportError> {
+    /// files therefore import identically, fingerprint included. Tests use
+    /// this to compose archive evidence with authored members.
+    pub fn jar_members(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, ImportError> {
         if bytes.len() > MAX_JAR_BYTES {
             return Err(ImportError::one(
                 "jar.size-limit",
@@ -168,7 +170,12 @@ impl ContentDatabase {
         if !diagnostics.is_empty() {
             return Err(ImportError { diagnostics });
         }
-        Self::import_members(files)
+        Ok(files)
+    }
+
+    /// Imports a complete game archive directly from memory.
+    pub fn import_jar(bytes: &[u8]) -> Result<Self, ImportError> {
+        Self::import_members(Self::jar_members(bytes)?)
     }
 
     /// Imports a complete game from its members, whatever carried them.
@@ -238,6 +245,23 @@ impl ContentDatabase {
         })
         .map_err(|error| ImportError::one("content.languages", error.to_string()))?;
 
+        // The definitions the game runs on: a tree that carries its own
+        // authored `definitions.toml` member is the shipped game; a tree
+        // without one — the raw JAR, museum and oracle input — is the
+        // recovered game, whose set is embedded in this crate. The member,
+        // not a policy flag, is the one discriminator between the two.
+        let definitions = match files.get(crate::DEFINITIONS_MEMBER) {
+            Some(bytes) => {
+                let source = std::str::from_utf8(bytes).map_err(|_| {
+                    ImportError::one("content.definitions", "definitions.toml is not UTF-8 text")
+                })?;
+                crate::DefinitionSet::from_toml(source)
+                    .map_err(|error| ImportError::one("content.definitions", error.to_string()))?
+            }
+            None => crate::DefinitionSet::from_toml(crate::RECOVERED_DEFINITIONS_SOURCE)
+                .map_err(|error| ImportError::one("content.definitions", error.to_string()))?,
+        };
+
         for required in ["pers.m3g", "ForestDecors.m3g", "Lights.m3g"] {
             if !files.contains_key(required) {
                 diagnostics.push(Diagnostic::new(
@@ -298,6 +322,7 @@ impl ContentDatabase {
             level_by_id,
             legacy_text_count,
             languages,
+            definitions,
         };
         // The recovered conversation graphs are part of the N70 profile, not
         // of the archive bytes; every successful import carries them.
@@ -326,6 +351,13 @@ impl ContentDatabase {
     /// them.
     pub fn languages(&self) -> &LanguageSet {
         &self.languages
+    }
+
+    /// The authored data set this content runs on: the tree's own
+    /// `definitions.toml` member, or the embedded recovered set when the
+    /// content (a raw JAR) carries none.
+    pub fn definitions(&self) -> &crate::DefinitionSet {
+        &self.definitions
     }
 
     /// Every member name, in order.

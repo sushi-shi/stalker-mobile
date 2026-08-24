@@ -287,8 +287,16 @@ The recovered game showed it in `recordEnemyDefeat` alone, which was complete
 then because a landed shot *was* a kill; with hit points, a survivor that
 never bleeds reads as a miss.
 
-All of this is one `GameConfig` flag (`modern_weapon_balance`) the gameplay
-oracle clears, restoring the recovered accuracy table and the one-roll kill.
+All of these numbers are authored data, not code: the shipped tables live in
+`crates/stalker-content/definitions/shipped.toml`, the recovered ones —
+which state the one-roll kill as damage 1 against hit points 1 — in
+`recovered.toml`, and a session runs on whichever set its content carries.
+The play tree bakes the shipped source as its `definitions.toml` member; a
+raw JAR (museum and oracle input) has none and imports the recovered set.
+`modern_weapon_balance` no longer selects any table — it keeps only the
+accuracy-*lifecycle* divergence (the derived, upgrade-respecting stat versus
+the recovered overwrite-per-shot field) and, until the dialogue variants
+migrate, the Coward's shipped graph.
 
 Three rules are the player's own choice instead, reached through a Gameplay
 subwindow of the settings screen (Settings > Gameplay): the recovered enemy
@@ -444,14 +452,12 @@ Five smaller shipped divergences, each a `GameConfig` flag the oracle clears:
   medkit to that same body, while the road to `l12` has no additional rolled
   reward. Every connectionless encounter map, including l21s0, restores the
   map after its last enemy.
-- `modern_weapon_balance` also selects the shipped kill-experience table.
-  The recovered `QuestReward` switch pays nothing for the Groza and Enfield
-  bandits and the AK military, so most of a bandit camp is worth no
-  experience at all. `items::SHIPPED_KILL_EXPERIENCE` is authored outright
-  per archetype, like the shipped hit-point and damage tables — owned
-  balance, not a patch over the recovered switch — and no defeated enemy is
-  worth nothing under it. Clearing the flag restores the recovered switch
-  and its zeros.
+- Kill experience is definitions data, not a flag. The recovered
+  `QuestReward` switch pays nothing for the Groza and Enfield bandits and
+  the AK military, so most of a bandit camp is worth no experience at all;
+  `recovered.toml` keeps those zeros and `shipped.toml` pays something for
+  every defeated enemy. Which table a session runs on follows its content,
+  exactly as with accuracy, damage, and hit points above.
 - `modern_armor_stats` makes an armor swap replace its protection: activating
   one suit over another takes the replaced suit's stats off before the new
   suit's apply, and a re-activation of the worn suit applies nothing. The

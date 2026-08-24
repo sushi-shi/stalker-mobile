@@ -24,9 +24,9 @@
 
 use crate::enemy_pose::{ENEMY_CORPSE_POSE_MS, ENEMY_DEATH_FALL_MILLIS};
 use crate::items::{
-    enemy_attack, enemy_weapon_type, first_aid_heal, item_id, item_weight_tenths, kill_experience,
-    magazine_rule, money_pickup_value, rifle_magazine, trigger_code, weapon_fire_accuracy,
-    weapon_slot, InventoryItem, InventoryItemId, ItemId, MerchantTier, TriggerCode, WeaponSlot,
+    enemy_attack, enemy_weapon_type, first_aid_heal, item_id, item_weight_tenths, magazine_rule,
+    money_pickup_value, rifle_magazine, trigger_code, weapon_slot, InventoryItem, InventoryItemId,
+    ItemId, MerchantTier, TriggerCode, WeaponSlot,
 };
 use crate::random::JavaRandom;
 use crate::{DialogueContext, GameEvent, HostCommand};
@@ -941,6 +941,12 @@ pub struct GameplayState {
     /// signatures.
     #[serde(skip)]
     pub rig: crate::CharacterRig,
+    /// The authored data set this state runs on, installed by the session
+    /// at every construction and restore exactly like the rig. Directly
+    /// constructed states carry the shipped set, matching the policy-flag
+    /// defaults.
+    #[serde(skip, default = "crate::data::GameData::shipped")]
+    pub data: std::sync::Arc<crate::data::GameData>,
 }
 
 /// Which of the two exchange screens is up (`InventoryContext.TRADE` /
@@ -1552,6 +1558,7 @@ impl GameplayState {
             // `resetForNewGame` raises `openingNarrativePending` and the
             // LOAD_LOCATION tail honors it.
             mode: PlayMode::OpeningNarrative,
+            data: crate::data::GameData::shipped(),
             timed_mode_deadline_millis: 0,
             simulation_time_millis: 0,
             last_wall_clock_millis: 0,
@@ -2324,7 +2331,7 @@ impl GameplayState {
     /// accuracy upgrade, plus the equipped artifacts' flat adjustments,
     /// capped at the roll's own 100.
     fn effective_weapon_accuracy(&self, slot: WeaponSlot) -> i32 {
-        let mut value = crate::items::rebalanced_weapon_accuracy(slot);
+        let mut value = self.data.weapon_accuracy(slot);
         for _ in 0..self.player.attribute_upgrade_counts[0].max(0) {
             value += value * 10 / 100;
         }
@@ -3026,7 +3033,7 @@ impl GameplayState {
         let accuracy = if self.modern_weapon_balance {
             self.effective_weapon_accuracy(slot)
         } else {
-            weapon_fire_accuracy(slot)
+            self.data.weapon_accuracy(slot)
         };
         {
             self.player.weapon_accuracy_percent = accuracy;
@@ -3076,14 +3083,13 @@ impl GameplayState {
             .get(aimed)
             .copied()
             .unwrap_or(crate::items::EnemyArchetype::PistolBandit);
-        let (damage, hit_points) = if self.modern_weapon_balance {
-            (
-                crate::items::weapon_damage(slot),
-                crate::items::enemy_hit_points(archetype),
-            )
-        } else {
-            (1, 1)
-        };
+        // The recovered set states the recovered one-shot as data — damage
+        // 1 against hit points 1 — so one read serves both worlds and the
+        // arithmetic below is the arithmetic the recovered arm always ran.
+        let (damage, hit_points) = (
+            self.data.weapon_damage(slot),
+            self.data.enemy_hit_points(archetype),
+        );
         if self.enemies.damage_taken.len() <= aimed {
             self.enemies.damage_taken.resize(aimed + 1, 0);
         }
@@ -3139,13 +3145,9 @@ impl GameplayState {
         self.enemies.death_ends_at_millis[slot] = self.simulation_time_millis as i32 + 500;
         self.show_enemy_hit_marker(map, slot);
         let variant = self.enemies.variants[slot];
-        // The shipped balance owns its experience table; the strict policy
-        // keeps the recovered switch and its zero rows.
-        let experience = if self.modern_weapon_balance {
-            crate::items::shipped_kill_experience(variant)
-        } else {
-            kill_experience(variant)
-        };
+        // The experience table is data: the shipped set pays for every
+        // kill, the recovered set keeps its zero rows.
+        let experience = self.data.kill_experience(variant);
         let total = attribute(context, "experience").wrapping_add(experience);
         set_attribute(context, "experience", total);
         effects.game.push(GameEvent::EnemyDefeated { enemy: slot });
@@ -5020,6 +5022,7 @@ impl GameplayState {
     ) -> Self {
         let mut state = Self {
             mode: PlayMode::Playing,
+            data: std::sync::Arc::clone(&saved.data),
             timed_mode_deadline_millis: 0,
             simulation_time_millis: 0,
             last_wall_clock_millis: 0,
@@ -5211,7 +5214,7 @@ impl GameplayState {
 
     /// The step of the current weapon's pattern this shot lands on.
     fn weapon_recoil_step(&self) -> (f32, f32) {
-        let pattern = crate::items::weapon_recoil_pattern(self.player.current_weapon_slot);
+        let pattern = self.data.weapon_recoil(self.player.current_weapon_slot);
         if pattern.is_empty() || self.weapon_recoil_shot == 0 {
             return (0.0, 0.0);
         }
@@ -7854,17 +7857,19 @@ mod tests {
         }
     }
 
-    /// The shipped balance closes the kill-experience table's zero rows:
-    /// bandit spares 2/3 and the weakest military 10 award nothing by the
-    /// recovered table, so a defeated enemy could be worth nothing at all.
-    /// Under `modern_weapon_balance` they take the steps their bands imply
-    /// (1, 2, and 12); clearing the flag keeps the recovered zeros.
+    /// The kill-experience table is data, not a policy flag: the shipped
+    /// set pays for every defeated enemy while the recovered set keeps its
+    /// zero rows (the Groza/Enfield bandits and the AK military), and which
+    /// one a session runs on is decided by the content it loaded.
     #[test]
     fn the_shipped_balance_pays_experience_for_every_defeated_enemy() {
-        for (modern, expected) in [(true, 1), (false, 0)] {
+        for (data, expected) in [
+            (crate::data::GameData::shipped(), 1),
+            (crate::data::GameData::recovered(), 0),
+        ] {
             let map = one_enemy_map(0.0, [0.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
             let mut state = firing_state(&map, crate::CharacterRig::default());
-            state.modern_weapon_balance = modern;
+            state.data = data;
             state.enemies.aimed = 0;
             state.enemies.variants[0] = crate::items::EnemyArchetype::BanditGroza;
             let mut context = DialogueContext::default();
@@ -7874,12 +7879,12 @@ mod tests {
             assert_eq!(
                 attribute(&context, "experience"),
                 expected,
-                "modern_weapon_balance = {modern}"
+                "the installed data set decides the award"
             );
         }
         for archetype in crate::items::EnemyArchetype::ALL {
             assert!(
-                crate::items::shipped_kill_experience(archetype) > 0,
+                crate::data::GameData::shipped().kill_experience(archetype) > 0,
                 "{archetype:?} must be worth something under the shipped table"
             );
         }

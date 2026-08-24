@@ -19,6 +19,21 @@ fn content() -> Option<Arc<ContentDatabase>> {
     Some(Arc::new(ContentDatabase::import_jar(&jar).ok()?))
 }
 
+/// The archive's members with the shipped definitions member on top: our
+/// own packaging, for tests that assert the shipped game. A plain
+/// [`content`] import is the recovered game.
+fn shipped_content() -> Option<Arc<ContentDatabase>> {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../_originals/nokia-n70_ru.jar");
+    let jar = std::fs::read(path).ok()?;
+    let mut members = ContentDatabase::jar_members(&jar).ok()?;
+    members.insert(
+        stalker_content::DEFINITIONS_MEMBER.to_owned(),
+        stalker_content::SHIPPED_DEFINITIONS_SOURCE.as_bytes().to_vec(),
+    );
+    Some(Arc::new(ContentDatabase::import_members(members).ok()?))
+}
+
 fn retired_context() -> DialogueContext {
     let mut context = DialogueContext::default();
     context
@@ -429,14 +444,15 @@ fn the_gameplay_settings_have_the_shipped_defaults() {
 /// is what makes it learnable.
 #[test]
 fn each_weapon_walks_the_aim_along_its_own_recoil_pattern() {
-    use stalker_engine::items::{weapon_recoil_pattern, weapon_slot};
+    use stalker_engine::items::weapon_slot;
 
     // The patterns are distinct, non-empty, and all climb (positive pitch),
     // which is what the player pulls against.
-    let pistol = weapon_recoil_pattern(weapon_slot::PISTOL);
-    let ak = weapon_recoil_pattern(weapon_slot::AK_47);
-    let groza = weapon_recoil_pattern(weapon_slot::GROZA_OC_14);
-    let l85 = weapon_recoil_pattern(weapon_slot::ENFIELD_L85S);
+    let data = stalker_engine::data::GameData::shipped();
+    let pistol = data.weapon_recoil(weapon_slot::PISTOL);
+    let ak = data.weapon_recoil(weapon_slot::AK_47);
+    let groza = data.weapon_recoil(weapon_slot::GROZA_OC_14);
+    let l85 = data.weapon_recoil(weapon_slot::ENFIELD_L85S);
     for pattern in [pistol, ak, groza, l85] {
         assert!(!pattern.is_empty());
         assert!(
@@ -460,7 +476,7 @@ fn each_weapon_walks_the_aim_along_its_own_recoil_pattern() {
         "the Groza drifts one way"
     );
 
-    let Some(content) = content() else {
+    let Some(content) = shipped_content() else {
         return; // original archives are intentionally not distributed
     };
     let mut session = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
@@ -513,7 +529,8 @@ fn each_weapon_walks_the_aim_along_its_own_recoil_pattern() {
 
     // The burst walked the aim up, and it stayed there.
     let (walked_yaw, walked_pitch) = aim(&session);
-    let pattern = weapon_recoil_pattern(weapon_slot::PISTOL);
+    let data = stalker_engine::data::GameData::shipped();
+    let pattern = data.weapon_recoil(weapon_slot::PISTOL);
     let expected_pitch: f32 = pattern.iter().take(shots).map(|(pitch, _)| pitch).sum();
     let expected_yaw: f32 = pattern.iter().take(shots).map(|(_, yaw)| yaw).sum();
     assert!(
@@ -645,17 +662,12 @@ fn changing_weapons_mid_reload_follows_the_equipment_screen() {
 /// killed anything — so this is an accepted change.
 #[test]
 fn each_enemy_archetype_carries_its_own_hit_points() {
-    use stalker_engine::items::{enemy_hit_points, SHIPPED_ENEMY_HIT_POINTS};
-
-    assert_eq!(
-        SHIPPED_ENEMY_HIT_POINTS,
-        [1, 2, 2, 3, 3, 4, 4, 2, 3, 3, 4, 5, 6]
-    );
+    let data = stalker_engine::data::GameData::shipped();
     for (archetype, expected) in stalker_engine::items::EnemyArchetype::ALL
         .into_iter()
-        .zip(SHIPPED_ENEMY_HIT_POINTS)
+        .zip([1, 2, 2, 3, 3, 4, 4, 2, 3, 3, 4, 5, 6])
     {
-        assert_eq!(enemy_hit_points(archetype), expected);
+        assert_eq!(data.enemy_hit_points(archetype), expected);
     }
     // Out-of-table bytes are rejected at the wire, not defaulted here.
     assert!(stalker_engine::items::EnemyArchetype::from_raw(-1).is_none());
@@ -668,18 +680,18 @@ fn each_enemy_archetype_carries_its_own_hit_points() {
 /// tough.
 #[test]
 fn every_weapon_trades_accuracy_against_damage() {
-    use stalker_engine::items::{
-        enemy_hit_points, rebalanced_weapon_accuracy, weapon_damage, weapon_fire_accuracy,
-        weapon_slot,
-    };
+    use stalker_engine::items::weapon_slot;
 
-    let accuracy = |slot: stalker_engine::items::WeaponSlot| rebalanced_weapon_accuracy(slot);
+    let shipped = stalker_engine::data::GameData::shipped();
+    let recovered = stalker_engine::data::GameData::recovered();
+    let accuracy = |slot: stalker_engine::items::WeaponSlot| shipped.weapon_accuracy(slot);
     assert_eq!(accuracy(weapon_slot::PISTOL), 45);
-    assert!(accuracy(weapon_slot::PISTOL) < weapon_fire_accuracy(weapon_slot::PISTOL));
-    assert!(accuracy(weapon_slot::AK_47) < weapon_fire_accuracy(weapon_slot::AK_47));
+    assert!(accuracy(weapon_slot::PISTOL) < recovered.weapon_accuracy(weapon_slot::PISTOL));
+    assert!(accuracy(weapon_slot::AK_47) < recovered.weapon_accuracy(weapon_slot::AK_47));
     assert!(accuracy(weapon_slot::AK_47) < accuracy(weapon_slot::GROZA_OC_14));
     assert!(accuracy(weapon_slot::GROZA_OC_14) < accuracy(weapon_slot::ENFIELD_L85S));
 
+    let weapon_damage = |slot: stalker_engine::items::WeaponSlot| shipped.weapon_damage(slot);
     assert_eq!(weapon_damage(weapon_slot::PISTOL), 1);
     assert_eq!(weapon_damage(weapon_slot::AK_47), 3);
     assert_eq!(weapon_damage(weapon_slot::GROZA_OC_14), 2);
@@ -689,7 +701,7 @@ fn every_weapon_trades_accuracy_against_damage() {
     // member of each faction.
     let shots = |slot: stalker_engine::items::WeaponSlot,
                  archetype: stalker_engine::items::EnemyArchetype| {
-        (enemy_hit_points(archetype) + weapon_damage(slot) - 1) / weapon_damage(slot)
+        (shipped.enemy_hit_points(archetype) + weapon_damage(slot) - 1) / weapon_damage(slot)
     };
     // Bandit, stalker, mercenary, military.
     for (slot, expected) in [
@@ -957,7 +969,9 @@ fn the_road_to_a_camp_can_be_ambushed() {
         let best = band
             .clone()
             .filter_map(stalker_engine::items::EnemyArchetype::from_raw)
-            .max_by_key(|archetype| stalker_engine::items::kill_experience(*archetype))
+            .max_by_key(|archetype| {
+                stalker_engine::data::GameData::recovered().kill_experience(*archetype)
+            })
             .unwrap();
         assert_eq!(roster.base, best, "band {band:?} names its best");
     }

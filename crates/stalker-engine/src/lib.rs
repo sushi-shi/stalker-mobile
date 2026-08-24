@@ -4,6 +4,7 @@
 //! IDs, commands, events, and immutable snapshots; no `bevy_ecs::Entity`
 //! escapes this crate.
 
+pub mod data;
 mod dialogue;
 pub mod encounter;
 pub mod enemy_pose;
@@ -623,6 +624,9 @@ pub struct GameSession {
     recoil_enabled: bool,
     modern_weapon_balance: bool,
     modern_armor_stats: bool,
+    /// The content's authored data set, converted once at session build and
+    /// installed into every gameplay state like the character rig.
+    game_data: std::sync::Arc<data::GameData>,
     pda_map: bool,
     item_notifications: bool,
     fixed_parent_quest: bool,
@@ -675,6 +679,8 @@ impl GameSession {
         ));
         let map_positions = locations::map_location_positions(&content);
         let rig = CharacterRig::from_content(&content).unwrap_or_default();
+        let game_data =
+            std::sync::Arc::new(data::GameData::from_definitions(content.definitions())?);
         Ok(Self {
             content,
             pending_encounter: None,
@@ -694,6 +700,7 @@ impl GameSession {
             recoil_enabled: config.recoil_enabled,
             modern_weapon_balance: config.modern_weapon_balance,
             modern_armor_stats: config.modern_armor_stats,
+            game_data,
             pda_map: config.pda_map,
             item_notifications: config.item_notifications,
             fixed_parent_quest: config.fixed_parent_quest,
@@ -2365,6 +2372,7 @@ impl GameSession {
         let recoil_enabled = self.recoil_enabled;
         let modern_weapon_balance = self.modern_weapon_balance;
         let modern_armor_stats = self.modern_armor_stats;
+        let game_data = std::sync::Arc::clone(&self.game_data);
         let pda_map = self.pda_map;
         let item_notifications = self.item_notifications;
         let aim_assist = self.aim_assist;
@@ -2380,6 +2388,7 @@ impl GameSession {
             gameplay.recoil_enabled = recoil_enabled;
             gameplay.modern_weapon_balance = modern_weapon_balance;
             gameplay.modern_armor_stats = modern_armor_stats;
+            gameplay.data = game_data;
             gameplay.pda_map = pda_map;
             gameplay.item_notifications = item_notifications;
             gameplay.aim_assist = aim_assist;
@@ -2911,6 +2920,8 @@ pub enum EngineError {
     Save(String),
     Dialogue(String),
     MissingText(TextKey),
+    /// The content's authored data set failed engine-side conversion.
+    Content(String),
 }
 
 impl fmt::Display for EngineError {
@@ -2918,6 +2929,7 @@ impl fmt::Display for EngineError {
         match self {
             Self::DuplicateEntity(id) => write!(formatter, "entity {id} already exists"),
             Self::MissingLevel(id) => write!(formatter, "level {id} is absent"),
+            Self::Content(message) => write!(formatter, "content definitions: {message}"),
             Self::MissingDialogue(id) => write!(formatter, "dialogue {id} is absent"),
             Self::MissingSection { level, section } => {
                 write!(formatter, "level {level} has no section {section}")

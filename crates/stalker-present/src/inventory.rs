@@ -61,8 +61,7 @@
 //!   that classification because some Cyrillic letters share digit cells.
 
 use stalker_engine::items::{
-    item_class, item_weight_tenths, rebalanced_weapon_accuracy, weapon_damage, weapon_slot,
-    InventorySlotAction, ItemClass, ItemId,
+    item_class, item_weight_tenths, weapon_slot, InventorySlotAction, ItemClass, ItemId,
 };
 use stalker_engine::{items::InventoryItem, GameSnapshot, GameplayState, ShopScreen, ShopState};
 use stalker_formats::text::CodePage;
@@ -591,7 +590,11 @@ fn item_paragraph_has_numbers(text_id: usize, paragraph: usize) -> bool {
 /// locale's prose and labels, but obtain these two live specification values
 /// from the same table combat uses. Paragraph positions are stable records in
 /// all recovered and translated packs.
-fn weapon_description_stat(text_id: usize, paragraph: usize) -> Option<i32> {
+fn weapon_description_stat(
+    specs: &[(i32, i32); 4],
+    text_id: usize,
+    paragraph: usize,
+) -> Option<i32> {
     let (slot, accuracy_paragraph, damage_paragraph) = match text_id {
         326 => (weapon_slot::PISTOL, 2, 3),
         327 => (weapon_slot::AK_47, 3, 4),
@@ -599,22 +602,24 @@ fn weapon_description_stat(text_id: usize, paragraph: usize) -> Option<i32> {
         329 => (weapon_slot::ENFIELD_L85S, 4, 5),
         _ => return None,
     };
+    let (accuracy, damage) = specs[slot.index()];
     if paragraph == accuracy_paragraph {
-        Some(rebalanced_weapon_accuracy(slot))
+        Some(accuracy)
     } else if paragraph == damage_paragraph {
-        Some(weapon_damage(slot))
+        Some(damage)
     } else {
         None
     }
 }
 
 fn style_weapon_stat_paragraph(
+    specs: &[(i32, i32); 4],
     page: Option<&CodePage>,
     text_id: usize,
     paragraph: usize,
     glyphs: &[i8],
 ) -> Option<Vec<StyledGlyph>> {
-    let value = weapon_description_stat(text_id, paragraph)?;
+    let value = weapon_description_stat(specs, text_id, paragraph)?;
     let page = page?;
     let colon = page.glyph(':')? as i8;
     let period = page.glyph('.')? as i8;
@@ -641,6 +646,7 @@ fn style_item_paragraph(
     glyphs: &[i8],
 ) -> Vec<StyledGlyph> {
     if let Some(styled) = style_weapon_stat_paragraph(
+        &pack.weapon_specs,
         pack.language().map(|language| &language.font.page),
         text_id,
         paragraph,
@@ -2252,6 +2258,10 @@ impl CharacterChrome {
 mod tests {
     use super::*;
 
+    fn shipped_specs() -> [(i32, i32); 4] {
+        ChromePack::default_weapon_specs()
+    }
+
     fn shared_digit_page() -> CodePage {
         CodePage::new(
             vec![
@@ -2379,19 +2389,21 @@ mod tests {
             (328, 4, 5, 60, 2),
             (329, 4, 5, 85, 2),
         ] {
+            let specs = shipped_specs();
             assert_eq!(
-                weapon_description_stat(text_id, accuracy_paragraph),
+                weapon_description_stat(&specs, text_id, accuracy_paragraph),
                 Some(accuracy)
             );
             assert_eq!(
-                weapon_description_stat(text_id, damage_paragraph),
+                weapon_description_stat(&specs, text_id, damage_paragraph),
                 Some(damage)
             );
-            assert_eq!(weapon_description_stat(text_id, 0), None);
+            assert_eq!(weapon_description_stat(&specs, text_id, 0), None);
         }
 
         let page = shared_digit_page();
         let styled = style_weapon_stat_paragraph(
+            &shipped_specs(),
             Some(&page),
             326,
             2,

@@ -15,8 +15,9 @@ mod localization;
 mod n70;
 
 pub use definitions::{
-    DefinitionError, DefinitionSet, EnemyDefinition, ItemDefinition, LocationDefinition,
-    NpcDefinition, WeaponDefinition,
+    CombatDefinitions, DefinitionError, DefinitionSet, EnemyRow, WeaponRow, DEFINITIONS_MEMBER,
+    ENEMY_ARCHETYPE_NAMES, RECOVERED_DEFINITIONS_SOURCE, SHIPPED_DEFINITIONS_SOURCE,
+    WEAPON_SLOT_NAMES,
 };
 pub use dialogue::{
     compile_dialogue, Action, Comparison, Condition, DialogueChoice, DialogueCompileError,

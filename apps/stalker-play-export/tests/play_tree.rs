@@ -271,6 +271,8 @@ fn the_tree_leaves_the_original_program_behind() {
     // table those manifests resolve against.
     let authored = authored();
     let mut expected: Vec<String> = Vec::new();
+    // The authored data set the shipped game runs on.
+    expected.push(stalker_content::DEFINITIONS_MEMBER.to_owned());
     for language in authored.set().iter() {
         expected.push(language.pack.clone());
         expected.push(language.manifest_member());
@@ -425,6 +427,69 @@ fn the_tree_carries_every_recovered_language_with_reviewed_corrections() {
         checked += 1;
     }
     assert!(checked > 0, "the tree carries no recovered language");
+}
+
+/// The definitions member is the one discriminator between the two games.
+///
+/// The tree carries `definitions.toml` byte-for-byte from the authored
+/// shipped source and a session over it runs the shipped balance; the raw
+/// JAR carries none and runs the recovered set; stripping the member from
+/// the tree falls back to exactly the recovered data — no flag anywhere. A
+/// malformed member refuses to import instead of falling back.
+#[test]
+fn the_definitions_member_selects_the_shipped_game_and_its_absence_the_recovered() {
+    let Some(originals) = originals() else {
+        return;
+    };
+    let built = build_tree(&originals).expect("the tree builds");
+    assert_eq!(
+        built.members[stalker_content::DEFINITIONS_MEMBER],
+        stalker_content::SHIPPED_DEFINITIONS_SOURCE.as_bytes(),
+        "the member is the authored shipped source, verbatim"
+    );
+
+    use stalker_engine::items::{weapon_slot, EnemyArchetype};
+    let content = stalker_content::ContentDatabase::import_members(built.members.clone())
+        .expect("the tree imports");
+    let shipped = stalker_engine::data::GameData::from_definitions(content.definitions())
+        .expect("the shipped set converts");
+    assert_eq!(shipped.weapon_accuracy(weapon_slot::AK_47), 35);
+    assert_eq!(shipped.weapon_damage(weapon_slot::AK_47), 3);
+    assert!(shipped.kill_experience(EnemyArchetype::BanditGroza) > 0);
+
+    let jar = std::fs::read(originals.join("nokia-n70_ru.jar")).expect("baseline archive");
+    let jar_content = stalker_content::ContentDatabase::import_jar(&jar).expect("the JAR imports");
+    let recovered = stalker_engine::data::GameData::from_definitions(jar_content.definitions())
+        .expect("the recovered set converts");
+    assert_eq!(recovered.weapon_accuracy(weapon_slot::AK_47), 40);
+    assert_eq!(recovered.weapon_damage(weapon_slot::AK_47), 1);
+    assert_eq!(
+        recovered.enemy_hit_points(EnemyArchetype::MilitaryEnfield),
+        1
+    );
+    assert_eq!(recovered.kill_experience(EnemyArchetype::BanditGroza), 0);
+
+    let mut stripped = built.members.clone();
+    stripped.remove(stalker_content::DEFINITIONS_MEMBER);
+    let fallback = stalker_content::ContentDatabase::import_members(stripped)
+        .expect("a tree without the member still imports");
+    let fallback = stalker_engine::data::GameData::from_definitions(fallback.definitions())
+        .expect("the fallback set converts");
+    assert_eq!(
+        fallback, recovered,
+        "absence of the member means exactly the recovered data"
+    );
+
+    let mut malformed = built.members.clone();
+    malformed.insert(
+        stalker_content::DEFINITIONS_MEMBER.to_owned(),
+        b"format = 1\n[[combat.weapons]]\nslot = \"bfg\"\naccuracy_percent = 99\ndamage = 9"
+            .to_vec(),
+    );
+    assert!(
+        stalker_content::ContentDatabase::import_members(malformed).is_err(),
+        "a malformed member refuses to import instead of falling back"
+    );
 }
 
 /// Every authored text override survives into every language's shipped pack.

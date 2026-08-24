@@ -1,0 +1,102 @@
+# The recovered N70 game data, transcribed from the reviewed named Java
+# source with the strict transliteration as the executable reference.
+# Frozen evidence: this file changes only when the recovery itself is
+# corrected. A content tree without a definitions member — the raw JAR,
+# which is museum and oracle input — runs on this set.
+
+format = 1
+
+# `GameState.fireWeapon` accuracy constants per weapon slot. The recovered
+# game had no per-shot damage and no enemy health — one landed roll killed
+# anything — which these rows state as damage 1 against hit_points 1, the
+# exact arithmetic the recovered arm always performed. No recoil pattern
+# exists in the recovered game; the empty pattern kicks nothing.
+
+[[combat.weapons]]
+slot = "pistol"
+accuracy_percent = 60
+damage = 1
+
+[[combat.weapons]]
+slot = "ak-47"
+accuracy_percent = 40
+damage = 1
+
+[[combat.weapons]]
+slot = "groza-oc-14"
+accuracy_percent = 50
+damage = 1
+
+[[combat.weapons]]
+slot = "enfield-l85s"
+accuracy_percent = 60
+damage = 1
+
+# `recordEnemyDefeat`'s kill-experience switch (`QuestReward`): the Groza
+# and Enfield bandits and the AK military award zero by recovered table
+# value.
+
+[[combat.enemies]]
+archetype = "pistol-bandit"
+hit_points = 1
+kill_experience = 1
+
+[[combat.enemies]]
+archetype = "bandit-ak47"
+hit_points = 1
+kill_experience = 3
+
+[[combat.enemies]]
+archetype = "bandit-groza"
+hit_points = 1
+kill_experience = 0
+
+[[combat.enemies]]
+archetype = "bandit-enfield"
+hit_points = 1
+kill_experience = 0
+
+[[combat.enemies]]
+archetype = "mercenary-ak47"
+hit_points = 1
+kill_experience = 5
+
+[[combat.enemies]]
+archetype = "mercenary-groza"
+hit_points = 1
+kill_experience = 7
+
+[[combat.enemies]]
+archetype = "mercenary-enfield"
+hit_points = 1
+kill_experience = 10
+
+[[combat.enemies]]
+archetype = "stalker-ak47"
+hit_points = 1
+kill_experience = 8
+
+[[combat.enemies]]
+archetype = "stalker-groza"
+hit_points = 1
+kill_experience = 10
+
+[[combat.enemies]]
+archetype = "stalker-enfield"
+hit_points = 1
+kill_experience = 12
+
+[[combat.enemies]]
+archetype = "military-ak47"
+hit_points = 1
+kill_experience = 0
+
+[[combat.enemies]]
+archetype = "military-groza"
+hit_points = 1
+kill_experience = 14
+
+[[combat.enemies]]
+archetype = "military-enfield"
+hit_points = 1
+kill_experience = 16

@@ -185,7 +185,13 @@ pub struct ManifestMember {
 pub fn is_boot_member(name: &str) -> bool {
     matches!(
         name,
-        "d" | "g2d" | "fr_game.png" | "lock.png" | "dmgL.png" | "wm.png" | "antirad.png"
+        "d" | "g2d"
+            | "fr_game.png"
+            | "lock.png"
+            | "dmgL.png"
+            | "wm.png"
+            | "antirad.png"
+            | "definitions.toml"
     ) || (is_preprocessed_audio_member(name) && name != DEATH_MUSIC_AUDIO_MEMBER)
         || name
             .strip_prefix('i')
@@ -610,6 +616,16 @@ pub fn build_tree_from_with_overrides(
     members.extend(
         stalker_content::compile_shipped_levels()
             .map_err(|error| format!("repository level sources: {error}"))?,
+    );
+    // The shipped game's data set travels as its own member: the tree, not a
+    // policy flag, is what makes a session the shipped game. A content
+    // source without this member — the raw JAR, museum and oracle input —
+    // runs on the embedded recovered set.
+    members.insert(
+        stalker_content::DEFINITIONS_MEMBER.to_owned(),
+        stalker_content::SHIPPED_DEFINITIONS_SOURCE
+            .as_bytes()
+            .to_vec(),
     );
     let sony = read_archive(originals, SONY_CHARACTER_ARCHIVE)?;
     add_sony_character_port(&sony, &mut members)?;

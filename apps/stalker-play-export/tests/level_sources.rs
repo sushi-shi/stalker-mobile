@@ -279,9 +279,8 @@ fn l2_source_owns_only_the_rightmost_shooters_mercenary_archetype() {
         vec![0, 1, 6]
     );
     assert_eq!(
-        stalker_engine::items::enemy_hit_points(
-            stalker_engine::items::EnemyArchetype::MercenaryEnfield
-        ),
+        stalker_engine::data::GameData::shipped()
+            .enemy_hit_points(stalker_engine::items::EnemyArchetype::MercenaryEnfield),
         4
     );
     assert_eq!(

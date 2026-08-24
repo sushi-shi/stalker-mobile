@@ -1,183 +1,164 @@
-use crate::{Diagnostic, DialogueId, EntityId, ItemId, LevelId, LocalizationRegistry, TextKey};
+//! Authored game-data definitions: the one owner of the data the engine
+//! consumes.
+//!
+//! Two sources exist, both repository-authored TOML under `definitions/`:
+//! `recovered.toml` transcribes the recovered N70 data (frozen evidence,
+//! commented with its Java provenance) and `shipped.toml` is the game we
+//! ship — editing it is how balance changes, with no engine edit and no
+//! policy flag. A content tree carries its set as the `definitions.toml`
+//! member; a tree without one — the raw JAR, which is museum and oracle
+//! input — is the recovered game.
+//!
+//! Unknown fields are errors so a typo can never silently fall back to
+//! hardcoded behavior, and the closed vocabularies (weapon slots, enemy
+//! archetypes) must each be covered exactly once so a missing row cannot
+//! hide behind a default.
+
+use crate::Diagnostic;
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt,
-};
+use std::collections::BTreeSet;
+use std::fmt;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The authored source both sets are parsed from.
+pub const RECOVERED_DEFINITIONS_SOURCE: &str = include_str!("../definitions/recovered.toml");
+/// The shipped game's data. The bake writes this as the tree's
+/// `definitions.toml` member.
+pub const SHIPPED_DEFINITIONS_SOURCE: &str = include_str!("../definitions/shipped.toml");
+
+/// The member name a content tree carries its definitions under.
+pub const DEFINITIONS_MEMBER: &str = "definitions.toml";
+
+/// The recovered player-weapon slots, in slot order. Definition rows name
+/// slots with these strings.
+pub const WEAPON_SLOT_NAMES: [&str; 4] = ["pistol", "ak-47", "groza-oc-14", "enfield-l85s"];
+
+/// The recovered enemy archetypes, in variant order 0..=12.
+pub const ENEMY_ARCHETYPE_NAMES: [&str; 13] = [
+    "pistol-bandit",
+    "bandit-ak47",
+    "bandit-groza",
+    "bandit-enfield",
+    "mercenary-ak47",
+    "mercenary-groza",
+    "mercenary-enfield",
+    "stalker-ak47",
+    "stalker-groza",
+    "stalker-enfield",
+    "military-ak47",
+    "military-groza",
+    "military-enfield",
+];
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ItemDefinition {
-    pub id: ItemId,
-    pub name: TextKey,
-    pub description: TextKey,
-    pub weight_grams: u32,
-    pub stack_limit: u32,
+pub struct WeaponRow {
+    /// One of [`WEAPON_SLOT_NAMES`].
+    pub slot: String,
+    /// The base accuracy the roll and the character panel derive from.
+    pub accuracy_percent: i32,
+    /// Damage per landed shot, against [`EnemyRow::hit_points`].
+    pub damage: i32,
+    /// Camera kick per burst step as `[pitch, yaw]` degree pairs. An empty
+    /// pattern kicks nothing.
+    #[serde(default)]
+    pub recoil: Vec<[f32; 2]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct WeaponDefinition {
-    pub id: ItemId,
-    pub ammunition: ItemId,
-    pub damage: u32,
-    pub cooldown_milliseconds: u32,
+pub struct EnemyRow {
+    /// One of [`ENEMY_ARCHETYPE_NAMES`].
+    pub archetype: String,
+    /// Damage absorbed before the enemy goes down.
+    pub hit_points: i32,
+    /// Experience a kill awards.
+    pub kill_experience: i32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct EnemyDefinition {
-    pub id: EntityId,
-    pub name: TextKey,
-    pub maximum_health: u32,
-    pub weapon: ItemId,
+pub struct CombatDefinitions {
+    #[serde(default)]
+    pub weapons: Vec<WeaponRow>,
+    #[serde(default)]
+    pub enemies: Vec<EnemyRow>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LocationDefinition {
-    pub id: String,
-    pub name: TextKey,
-    pub level: LevelId,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NpcDefinition {
-    pub id: EntityId,
-    pub name: TextKey,
-    pub dialogue: DialogueId,
-}
-
-/// Strict project-owned data tables. Unknown fields are errors so a typo can
-/// never silently fall back to hardcoded behavior.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// One authored data set.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DefinitionSet {
+    /// Schema version; this build reads exactly version 1.
+    pub format: u32,
     #[serde(default)]
-    pub items: Vec<ItemDefinition>,
-    #[serde(default)]
-    pub weapons: Vec<WeaponDefinition>,
-    #[serde(default)]
-    pub enemies: Vec<EnemyDefinition>,
-    #[serde(default)]
-    pub locations: Vec<LocationDefinition>,
-    #[serde(default)]
-    pub npcs: Vec<NpcDefinition>,
+    pub combat: CombatDefinitions,
 }
 
 impl DefinitionSet {
+    /// Parses and validates one authored source. Every problem is reported
+    /// as a diagnostic; nothing panics on malformed input.
     pub fn from_toml(source: &str) -> Result<Self, DefinitionError> {
-        toml::from_str(source).map_err(|error| DefinitionError {
+        let parsed: Self = toml::from_str(source).map_err(|error| DefinitionError {
             diagnostics: vec![Diagnostic::new("definitions.toml", error.to_string())],
-        })
+        })?;
+        parsed.validate()?;
+        Ok(parsed)
     }
 
-    pub fn validate(
-        &self,
-        localization: &LocalizationRegistry,
-        available_levels: impl IntoIterator<Item = LevelId>,
-        available_dialogues: impl IntoIterator<Item = DialogueId>,
-    ) -> Result<(), DefinitionError> {
-        let levels = available_levels.into_iter().collect::<BTreeSet<_>>();
-        let dialogues = available_dialogues.into_iter().collect::<BTreeSet<_>>();
-        let items = self
-            .items
-            .iter()
-            .map(|value| value.id.clone())
-            .collect::<BTreeSet<_>>();
+    fn validate(&self) -> Result<(), DefinitionError> {
         let mut diagnostics = Vec::new();
-        duplicate_ids(
-            self.items.iter().map(|value| value.id.as_str()),
-            "item",
-            &mut diagnostics,
-        );
-        duplicate_ids(
-            self.weapons.iter().map(|value| value.id.as_str()),
-            "weapon",
-            &mut diagnostics,
-        );
-        duplicate_ids(
-            self.enemies.iter().map(|value| value.id.as_str()),
-            "enemy",
-            &mut diagnostics,
-        );
-        duplicate_ids(
-            self.locations.iter().map(|value| value.id.as_str()),
-            "location",
-            &mut diagnostics,
-        );
-        duplicate_ids(
-            self.npcs.iter().map(|value| value.id.as_str()),
-            "NPC",
-            &mut diagnostics,
-        );
-
-        for item in &self.items {
-            check_text(localization, &item.name, &mut diagnostics);
-            check_text(localization, &item.description, &mut diagnostics);
-            if item.stack_limit == 0 {
-                diagnostics.push(Diagnostic::new(
-                    "definitions.stack-limit",
-                    format!("item {} has a zero stack limit", item.id),
-                ));
-            }
+        if self.format != 1 {
+            diagnostics.push(Diagnostic::new(
+                "definitions.format",
+                format!("format {} is not the supported version 1", self.format),
+            ));
         }
-        let mut weapon_ids = BTreeSet::new();
-        for weapon in &self.weapons {
-            weapon_ids.insert(weapon.id.clone());
-            if !items.contains(&weapon.id) || !items.contains(&weapon.ammunition) {
+        closed_vocabulary(
+            "weapon slot",
+            &WEAPON_SLOT_NAMES,
+            self.combat.weapons.iter().map(|row| row.slot.as_str()),
+            &mut diagnostics,
+        );
+        closed_vocabulary(
+            "enemy archetype",
+            &ENEMY_ARCHETYPE_NAMES,
+            self.combat.enemies.iter().map(|row| row.archetype.as_str()),
+            &mut diagnostics,
+        );
+        for weapon in &self.combat.weapons {
+            if !(0..=100).contains(&weapon.accuracy_percent) {
                 diagnostics.push(Diagnostic::new(
-                    "definitions.weapon-item",
+                    "definitions.accuracy",
                     format!(
-                        "weapon {} or ammunition {} is not an item",
-                        weapon.id, weapon.ammunition
+                        "weapon {} accuracy {} is outside 0..=100",
+                        weapon.slot, weapon.accuracy_percent
                     ),
                 ));
             }
-            if weapon.cooldown_milliseconds == 0 {
+            if weapon.damage < 1 {
                 diagnostics.push(Diagnostic::new(
-                    "definitions.cooldown",
-                    format!("weapon {} has a zero cooldown", weapon.id),
+                    "definitions.damage",
+                    format!("weapon {} damage {} is below 1", weapon.slot, weapon.damage),
                 ));
             }
         }
-        for enemy in &self.enemies {
-            check_text(localization, &enemy.name, &mut diagnostics);
-            if !weapon_ids.contains(&enemy.weapon) {
+        for enemy in &self.combat.enemies {
+            if enemy.hit_points < 1 {
                 diagnostics.push(Diagnostic::new(
-                    "definitions.enemy-weapon",
+                    "definitions.hit-points",
                     format!(
-                        "enemy {} references absent weapon {}",
-                        enemy.id, enemy.weapon
+                        "enemy {} hit points {} are below 1",
+                        enemy.archetype, enemy.hit_points
                     ),
                 ));
             }
-        }
-        for location in &self.locations {
-            check_text(localization, &location.name, &mut diagnostics);
-            if !portable_id(&location.id) {
+            if enemy.kill_experience < 0 {
                 diagnostics.push(Diagnostic::new(
-                    "definitions.location-id",
-                    format!("location ID {:?} is not portable", location.id),
-                ));
-            }
-            if !levels.contains(&location.level) {
-                diagnostics.push(Diagnostic::new(
-                    "definitions.location-level",
+                    "definitions.kill-experience",
                     format!(
-                        "location {} references absent level {}",
-                        location.id, location.level
+                        "enemy {} kill experience {} is negative",
+                        enemy.archetype, enemy.kill_experience
                     ),
-                ));
-            }
-        }
-        for npc in &self.npcs {
-            check_text(localization, &npc.name, &mut diagnostics);
-            if !dialogues.contains(&npc.dialogue) {
-                diagnostics.push(Diagnostic::new(
-                    "definitions.npc-dialogue",
-                    format!("NPC {} references absent dialogue {}", npc.id, npc.dialogue),
                 ));
             }
         }
@@ -187,45 +168,38 @@ impl DefinitionSet {
             Err(DefinitionError { diagnostics })
         }
     }
-
-    pub fn item_map(&self) -> BTreeMap<&ItemId, &ItemDefinition> {
-        self.items.iter().map(|item| (&item.id, item)).collect()
-    }
 }
 
-fn check_text(
-    localization: &LocalizationRegistry,
-    key: &TextKey,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    if !localization.contains(key) {
-        diagnostics.push(Diagnostic::new(
-            "definitions.text-key",
-            format!("definition references unregistered text key {key}"),
-        ));
-    }
-}
-
-fn duplicate_ids<'a>(
-    values: impl IntoIterator<Item = &'a str>,
+/// A closed vocabulary must be covered exactly once per name: a duplicate is
+/// two owners of one fact and a missing row would hide behind a default.
+fn closed_vocabulary<'a>(
     kind: &str,
+    names: &[&str],
+    rows: impl IntoIterator<Item = &'a str>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let mut seen = BTreeSet::new();
-    for value in values {
-        if !seen.insert(value) {
+    for row in rows {
+        if !names.contains(&row) {
             diagnostics.push(Diagnostic::new(
-                "definitions.duplicate-id",
-                format!("{kind} ID {value} is declared twice"),
+                "definitions.vocabulary",
+                format!("{row:?} is not a recovered {kind}"),
+            ));
+        } else if !seen.insert(row) {
+            diagnostics.push(Diagnostic::new(
+                "definitions.duplicate",
+                format!("{kind} {row} is declared twice"),
             ));
         }
     }
-}
-
-fn portable_id(value: &str) -> bool {
-    let mut bytes = value.bytes();
-    matches!(bytes.next(), Some(b'a'..=b'z'))
-        && bytes.all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_'))
+    for name in names {
+        if !seen.contains(name) {
+            diagnostics.push(Diagnostic::new(
+                "definitions.missing",
+                format!("{kind} {name} has no row"),
+            ));
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -250,62 +224,41 @@ impl std::error::Error for DefinitionError {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::MessageSpec;
 
+    /// The two embedded sources must always parse and validate: they are the
+    /// data every session runs on, and a panic here is the panic-free-parse
+    /// rule's proof for the authored files.
     #[test]
-    fn strict_toml_tables_validate_cross_references() {
-        let source = r#"
-            [[items]]
-            id = "pistol"
-            name = "item-pistol"
-            description = "item-pistol-description"
-            weight_grams = 900
-            stack_limit = 1
-
-            [[items]]
-            id = "pistol-ammo"
-            name = "item-ammo"
-            description = "item-ammo-description"
-            weight_grams = 10
-            stack_limit = 100
-
-            [[weapons]]
-            id = "pistol"
-            ammunition = "pistol-ammo"
-            damage = 10
-            cooldown_milliseconds = 400
-        "#;
-        let definitions = DefinitionSet::from_toml(source).unwrap();
-        let mut registry = LocalizationRegistry::default();
-        for key in [
-            "item-pistol",
-            "item-pistol-description",
-            "item-ammo",
-            "item-ammo-description",
-        ] {
-            registry
-                .register(MessageSpec {
-                    key: TextKey::new(key).unwrap(),
-                    subsystem: "items".into(),
-                    variables: BTreeSet::new(),
-                })
-                .unwrap();
-        }
-        definitions.validate(&registry, [], []).unwrap();
-        assert_eq!(definitions.item_map().len(), 2);
+    fn both_embedded_sources_parse_and_validate() {
+        let recovered = DefinitionSet::from_toml(RECOVERED_DEFINITIONS_SOURCE).unwrap();
+        let shipped = DefinitionSet::from_toml(SHIPPED_DEFINITIONS_SOURCE).unwrap();
+        assert_eq!(recovered.combat.weapons.len(), 4);
+        assert_eq!(recovered.combat.enemies.len(), 13);
+        assert_eq!(shipped.combat.weapons.len(), 4);
+        assert_eq!(shipped.combat.enemies.len(), 13);
+        assert_ne!(recovered, shipped, "the two sets differ on purpose");
     }
 
     #[test]
-    fn unknown_toml_fields_are_rejected() {
-        let source = r#"
-            [[items]]
-            id = "pistol"
-            name = "item-pistol"
-            description = "item-pistol-description"
-            weight_grams = 900
-            stack_limit = 1
+    fn unknown_fields_and_bad_vocabulary_are_rejected() {
+        assert!(DefinitionSet::from_toml("format = 2").is_err());
+        let unknown = r#"
+            format = 1
+            [[combat.weapons]]
+            slot = "pistol"
+            accuracy_percent = 60
+            damage = 1
             damge = 10
         "#;
-        assert!(DefinitionSet::from_toml(source).is_err());
+        assert!(DefinitionSet::from_toml(unknown).is_err());
+        let stray = r#"
+            format = 1
+            [[combat.enemies]]
+            archetype = "bandit-mosin"
+            hit_points = 1
+            kill_experience = 1
+        "#;
+        let error = DefinitionSet::from_toml(stray).unwrap_err();
+        assert!(error.to_string().contains("bandit-mosin"));
     }
 }

@@ -38,6 +38,10 @@ pub struct ChromePack {
     /// loads once per content database, and the map images are exactly that
     /// kind of asset: read once, drawn many times, never per level.
     pub pda_maps: crate::pda::PdaMaps,
+    /// Weapon `(accuracy percent, damage)` pairs in slot order, captured
+    /// from the content's definitions so the description prose substitutes
+    /// the same numbers combat rolls — one owner, no second table.
+    pub weapon_specs: [(i32, i32); 4],
     /// The parsed `d` pack: text table and sprite/composite tables.
     ///
     /// The sprite and composite tables always stay the running build's. Only
@@ -152,6 +156,10 @@ impl ChromePack {
         let baseline_page = language.as_ref().map(|language| language.font.page.clone());
         Ok(Self {
             data,
+            // Loaders that never see a content database (bundle fixtures,
+            // the museum's raw-pack path) carry the shipped pairs; a real
+            // content import overrides them from its own definitions.
+            weapon_specs: weapon_specs_from(&shipped_definitions()),
             baseline_fonts: fonts.clone(),
             baseline_page,
             fonts,
@@ -175,10 +183,12 @@ impl ChromePack {
     /// Loads from an imported content database (the shared archive owner),
     /// over the language tree that content carries.
     pub fn from_content(content: &stalker_content::ContentDatabase) -> Result<Self, ChromeError> {
-        Self::load(
+        let mut pack = Self::load(
             &|name| content.asset(name).map(|asset| asset.bytes().to_vec()),
             content.languages().clone(),
-        )
+        )?;
+        pack.weapon_specs = weapon_specs_from(content.definitions());
+        Ok(pack)
     }
 
     /// Every language this content offers.
@@ -302,4 +312,30 @@ impl ChromePack {
     pub fn image(&self, slot: usize) -> Option<&ChromeImage> {
         self.images.get(slot).and_then(Option::as_ref)
     }
+}
+
+impl ChromePack {
+    /// The shipped pairs, for fixtures that never load a content database.
+    pub fn default_weapon_specs() -> [(i32, i32); 4] {
+        weapon_specs_from(&shipped_definitions())
+    }
+}
+
+/// The one place the definitions' weapon rows become the pack's dense pairs.
+fn weapon_specs_from(set: &stalker_content::DefinitionSet) -> [(i32, i32); 4] {
+    let mut specs = [(0, 0); 4];
+    for row in &set.combat.weapons {
+        if let Some(index) = stalker_content::WEAPON_SLOT_NAMES
+            .iter()
+            .position(|name| *name == row.slot)
+        {
+            specs[index] = (row.accuracy_percent, row.damage);
+        }
+    }
+    specs
+}
+
+fn shipped_definitions() -> stalker_content::DefinitionSet {
+    stalker_content::DefinitionSet::from_toml(stalker_content::SHIPPED_DEFINITIONS_SOURCE)
+        .expect("the embedded shipped definitions parse; pinned by content tests")
 }
