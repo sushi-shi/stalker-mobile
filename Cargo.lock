@@ -2985,7 +2985,6 @@ version = "0.1.0"
 dependencies = [
  "fluent-bundle",
  "serde",
- "serde_json",
  "sha2",
  "slotmap",
  "stalker-formats",

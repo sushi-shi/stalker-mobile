@@ -27,7 +27,7 @@
 //! differ by 7,981 pixels in one contiguous region; with the cutout rule they
 //! are byte-identical.
 //!
-//! The original archives are intentionally not distributed; the test skips
+//! The original archives come from the resources repository; the test skips
 //! cleanly when the JAR is absent, like every other corpus test.
 
 use std::path::PathBuf;
@@ -218,7 +218,7 @@ fn bounds_of(primitives: &[Primitive]) -> Bounds {
 fn the_l0s0_forest_from_behind_matches_its_opaque_cutout_control() {
     let path = jar_path();
     if !path.exists() {
-        eprintln!("original archives are intentionally not distributed; skipping");
+        eprintln!("resources not fetched (see `just bootstrap`); skipping");
         return;
     }
     let content = import_content(&std::fs::read(path).expect("read JAR")).expect("import");

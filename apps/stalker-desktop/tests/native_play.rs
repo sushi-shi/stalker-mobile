@@ -398,7 +398,7 @@ fn opening_searchable_body_uses_its_posed_model_as_the_target() {
 fn native_play_mode_drives_the_recovered_slice_with_pixels() {
     let _gpu_test = gpu_test_lock();
     if !jar_path().exists() {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     }
     let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
 
@@ -675,7 +675,7 @@ fn native_play_mode_drives_the_recovered_slice_with_pixels() {
 fn native_play_loot_pickup_opens_and_closes_the_recovered_transfer_screen() {
     let _gpu_test = gpu_test_lock();
     if !jar_path().exists() {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     }
     let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
     let mut harness = Harness::open(&content, "levels/l0");
@@ -905,7 +905,7 @@ fn native_play_loot_pickup_opens_and_closes_the_recovered_transfer_screen() {
 fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() {
     let _gpu_test = gpu_test_lock();
     if !jar_path().exists() {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     }
     let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
     let mut harness = Harness::open(&content, "levels/l0");
@@ -1223,7 +1223,7 @@ fn native_play_pause_menu_opens_the_recovered_inventory_and_character_screens() 
 fn native_play_starts_the_menu_track_for_a_menu_that_never_saw_a_frame() {
     let _gpu_test = gpu_test_lock();
     if !jar_path().exists() {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     }
     let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
     let mut harness = Harness::open(&content, "levels/l0");
@@ -1267,7 +1267,7 @@ fn native_play_starts_the_menu_track_for_a_menu_that_never_saw_a_frame() {
 fn native_play_honors_a_carousel_key_that_beats_the_first_equipment_paint() {
     let _gpu_test = gpu_test_lock();
     if !jar_path().exists() {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     }
     let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
     let mut harness = Harness::open(&content, "levels/l0");
@@ -1356,7 +1356,7 @@ fn import_shipped_content(jar_bytes: &[u8]) -> Arc<stalker_content::ContentDatab
 fn native_play_merchant_opens_the_recovered_trade_screen() {
     let _gpu_test = gpu_test_lock();
     if !jar_path().exists() {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     }
     // This flow asserts the shipped stock and prices, so it plays our own
     // packaging rather than the archive.

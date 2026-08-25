@@ -8,7 +8,7 @@
 //! thousand pixels that differ from the modal room background. Canary PNGs are
 //! written under `CARGO_TARGET_TMPDIR` for human inspection.
 //!
-//! The original archives are intentionally not distributed; the test skips
+//! The original archives come from the resources repository; the test skips
 //! cleanly when the JAR is absent, like every other corpus test.
 
 use std::collections::HashMap;
@@ -219,7 +219,7 @@ fn real_n70_level_renders_natively_with_room_switching_and_animation() {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let path = jar_path();
     if !path.exists() {
-        eprintln!("original archives are intentionally not distributed; skipping");
+        eprintln!("resources not fetched (see `just bootstrap`); skipping");
         return;
     }
     let content = import_content(&std::fs::read(path).expect("read JAR")).expect("import");
@@ -548,7 +548,7 @@ fn l5_arrangement_is_lit_while_the_camera_is_outside_every_room() {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let path = jar_path();
     if !path.exists() {
-        eprintln!("original archives are intentionally not distributed; skipping");
+        eprintln!("resources not fetched (see `just bootstrap`); skipping");
         return;
     }
     let content = import_content(&std::fs::read(path).expect("read JAR")).expect("import");
@@ -630,7 +630,7 @@ fn l5_arrangement_is_lit_while_the_camera_is_outside_every_room() {
 fn the_initial_camera_is_the_recovered_entry_pose() {
     let path = jar_path();
     if !path.exists() {
-        eprintln!("original archives are intentionally not distributed; skipping");
+        eprintln!("resources not fetched (see `just bootstrap`); skipping");
         return;
     }
     let content = import_content(&std::fs::read(path).expect("read JAR")).expect("import");
@@ -653,7 +653,7 @@ fn the_initial_camera_is_the_recovered_entry_pose() {
 fn constant_fly_speed_is_between_the_previous_l0_and_l5_speeds() {
     let path = jar_path();
     if !path.exists() {
-        eprintln!("original archives are intentionally not distributed; skipping");
+        eprintln!("resources not fetched (see `just bootstrap`); skipping");
         return;
     }
     let content = import_content(&std::fs::read(path).expect("read JAR")).expect("import");
@@ -695,7 +695,7 @@ fn constant_fly_speed_is_between_the_previous_l0_and_l5_speeds() {
 fn the_level_listing_runs_in_map_order() {
     let path = jar_path();
     if !path.exists() {
-        eprintln!("original archives are intentionally not distributed; skipping");
+        eprintln!("resources not fetched (see `just bootstrap`); skipping");
         return;
     }
     let content = import_content(&std::fs::read(path).expect("read JAR")).expect("import");

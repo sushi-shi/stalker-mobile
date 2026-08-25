@@ -603,7 +603,7 @@ fn autumn_camp_is_a_distinct_first_camp_scene_bundle() {
 #[test]
 fn arriving_in_l1s0_draws_l1s0_and_not_l0s0() {
     if !jar_path().exists() {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     }
     let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
 

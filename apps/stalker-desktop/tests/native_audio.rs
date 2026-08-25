@@ -33,7 +33,7 @@ fn jar_path() -> PathBuf {
 #[test]
 fn the_native_sink_prepares_every_recovered_track_and_drains_without_a_device() {
     if !jar_path().exists() {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     }
     let content = import_content(&std::fs::read(jar_path()).unwrap()).unwrap();
     let mut sink = NativeAudioSink::new(&content).expect("sink prepares");
@@ -140,7 +140,7 @@ fn a_start_for_an_unprepared_track_degrades_to_silence_not_a_panic() {
 #[test]
 fn the_recovered_hit_vibration_reaches_the_platform_endpoint() {
     if !jar_path().exists() {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     }
     std::env::set_var("SDL_AUDIODRIVER", "dummy");
     let content = std::sync::Arc::new(import_content(&std::fs::read(jar_path()).unwrap()).unwrap());
