@@ -7,6 +7,9 @@ tools/
   audio/             codec oracles for the recovered audio decoders
   corpus/            original-archive catalogs, decompilation, and variation
   java/              named Java build, generation, and validation
+  originals/         evidence-directory verification against builds.toml
+  package/           deployable-artifact profile verification
+  rust/              Rust tree hygiene validators
   transliteration/   Java↔Rust oracles, audits, and Java ME frame harness
   rendering/         deterministic renderer snapshot workflows
   tests/             unit tests for the active toolchain

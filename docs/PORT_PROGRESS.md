@@ -2151,7 +2151,7 @@ Behaviour the wiring preserves, each tested:
 | Oracle scenarios | 22, **8,019 comparisons, 0 differing** |
 | Rust tests | **443** |
 | `just render-snapshots-check` | green |
-| `just java-preservation-check` | green |
+| `just java-named-check` | green |
 | `just site-browser-firefox-test` | 4/4 goldens, wgpu 27 |
 | `cargo clippy --workspace -D warnings` | clean |
 | `cargo fmt --check` | clean |
@@ -2213,7 +2213,7 @@ the RGBA byte order wgpu uploads, and a fullscreen-triangle blit samples it with
 | Oracle scenarios | 22, **8,019 comparisons, 0 differing** |
 | Rust tests | **457** |
 | `just render-snapshots-check` | green |
-| `just java-preservation-check` | green |
+| `just java-named-check` | green |
 | `just site-browser-firefox-test` | 4/4 goldens, wgpu 27 |
 | clippy `-D warnings`, `cargo fmt --check` | clean |
 

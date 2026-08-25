@@ -3378,7 +3378,7 @@ Last updated: 2026-08-24
 - Added executable canonical Java behavior tests for raw-key mapping, release
   timestamps, retained hold state, one-shot timer sentinels, repeating counts,
   reset behavior, lookup-table angles, Euclidean distance, numeric helpers, and
-  sentinel-array removal; they run inside `just java-preservation-check`.
+  sentinel-array removal; they run inside `just java-named-check`.
 - Completed N70 `PlatformUtil`: all seven fields and 17 methods now name its
   sine lookup tables, arccosine interpolation, RNG, FPS window, resource
   streams, stripped-PNG reconstruction, numeric helpers, and compact-array

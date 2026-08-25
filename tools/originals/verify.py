@@ -8,7 +8,7 @@ manifest agree:
 - every `[[builds]]` row's `archive` exists and hashes to its recorded sha256;
 - every `.jar` on disk is claimed by at least one row;
 - `.jad` companions are counted (they carry no per-file manifest hash; the
-  originals release tarball's own content hash covers them).
+  stalker-resources repository's own history covers them).
 
 Exit code 0 only when everything reconciles.
 """
@@ -34,7 +34,7 @@ def sha256(path: Path) -> str:
 
 def main() -> int:
     if not ORIGINALS.is_dir():
-        print(f"error: {ORIGINALS} is missing — fetch the originals release first")
+        print(f"error: {ORIGINALS} is missing — run `nix run .#fetch-resources` first")
         return 1
     manifest = tomllib.loads(MANIFEST.read_text())
     rows = manifest.get("builds", [])

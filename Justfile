@@ -107,9 +107,16 @@ build-shapes:
 localization:
     python3 tools/corpus/extract_localization.py
 
-# Verify the checked localization extract still reproduces from its provenance.
+# Verify the localization extract and the checked-in ru.ftl catalog reproduce.
 localization-check:
-    python3 tools/corpus/extract_localization.py --check
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -d _reference/localization ]; then
+        python3 tools/corpus/extract_localization.py --check
+    else
+        python3 tools/corpus/extract_localization.py
+    fi
+    python3 tools/corpus/decode_localization.py --check
 
 # --- Named Java reconstruction ----------------------------------------------
 
