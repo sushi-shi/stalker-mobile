@@ -800,11 +800,12 @@ test("WebGPU keeps both sides of the composed M3G enemy visible", async ({ page,
   savePng(testInfo.outputPath("character-front.png"), front.png);
   savePng(testInfo.outputPath("character-back.png"), back.png);
   console.log("composed enemy front/back evidence", { front: front.contrast, back: back.contrast });
-  // The composed character sits on the ordinary near-black museum clear, the
-  // same one every other exhibit uses; it had its own lighter field until the
-  // inconsistency became more distracting than the contrast was worth.
-  expect(front.contrast.background).toEqual([2, 3, 2]);
-  expect(back.contrast.background).toEqual([2, 3, 2]);
+  // The composed character sits on its own lighter backdrop
+  // (CHARACTER_INSPECTION_BACKGROUND): the recovered wardrobe is near-black,
+  // and on the ordinary museum clear a correctly rendered back disappears
+  // perceptually — the uniformity experiment reproduced exactly that report.
+  expect(front.contrast.background).toEqual([32, 36, 42]);
+  expect(back.contrast.background).toEqual([32, 36, 42]);
   // Both views draw the body, and enough of each side differs visibly from
   // the clear that the black backpack cannot merge into it.
   expect(front.foreground).toBeGreaterThan(200);

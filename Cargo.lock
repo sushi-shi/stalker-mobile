@@ -3174,6 +3174,7 @@ dependencies = [
  "stalker-formats",
  "stalker-gpu",
  "stalker-me",
+ "stalker-present",
  "stalker-scene",
  "wgpu",
 ]

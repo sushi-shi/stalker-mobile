@@ -45,6 +45,19 @@ use stalker_scene::compose::{
 /// such as the synthetic weapon exhibits are not characters and retain the
 /// normal black standalone clear.
 
+/// The composed character's own backdrop. `pers.m3g`'s recovered wardrobe is
+/// mostly near-black leather and fabric.
+/// On a black clear they are rendered correctly but disappear perceptually,
+/// which makes the rear of a model look as if it was culled. Raw palette nodes
+/// such as the synthetic weapon exhibits are not characters and retain the
+/// normal black standalone clear.
+const CHARACTER_INSPECTION_BACKGROUND: wgpu::Color = wgpu::Color {
+    r: 32.0 / 255.0,
+    g: 36.0 / 255.0,
+    b: 42.0 / 255.0,
+    a: 1.0,
+};
+
 /// The browser's WebGPU device is a museum-session resource, not an exhibit
 /// resource. Astro swaps exhibit DOM in place, so retaining this handle avoids
 /// negotiating a new adapter/device every time Previous or Next is pressed.
@@ -1390,10 +1403,14 @@ impl App {
     }
 
     fn background_color(&self) -> wgpu::Color {
-        // The composed character used to get a lighter backdrop of its own,
-        // which made it the one exhibit in the museum that did not sit on
-        // the same near-black as everything else. One ground for every
-        // exhibit is worth more than the small contrast that bought.
+        // The composed character sits on its own lighter backdrop. This was
+        // removed once for one-ground-for-every-exhibit uniformity, and the
+        // museum promptly reproduced the problem the constant documents:
+        // black clothing on a black clear disappears perceptually and the
+        // rear of the model reads as culled.
+        if self.game.is_none() && self.level_lens.is_none() && self.character.is_some() {
+            return CHARACTER_INSPECTION_BACKGROUND;
+        }
         scoped_background_color(
             self.render_scope,
             self.active_partition()
