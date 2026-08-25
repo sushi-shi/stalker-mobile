@@ -365,8 +365,9 @@ game jar="_originals/nokia-n70_ru.jar":
 website:
     cd web && pnpm preview
 
-# Astro's live dev server, for encyclopedia/styling work. The play page and
-# museum canvases import the built WASM from _public and work here too, but
-# the built site is the deployable truth -- verify there.
+# Astro's live dev server, for encyclopedia/styling work only. The play page
+# and museum canvases dynamically import the built WASM from _public, which
+# Vite's dev transform refuses -- they only work on the built site
+# (`just site-build` then `just website`).
 website-dev:
     cd web && pnpm dev
