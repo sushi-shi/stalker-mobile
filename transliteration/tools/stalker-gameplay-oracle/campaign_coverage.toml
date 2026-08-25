@@ -7,7 +7,10 @@
 # machine-checks this file: the ending count against the compiled dialogue
 # corpus's `trigger_ending` actions, the seventeen locations for totality,
 # every `covered_by` name against the test sources, and every entry for a
-# scenario or a reason.
+# scenario or a reason. The name check is existence only: the four retired
+# scenario tests are `#[ignore]`d (see the test headers), so the ending, the
+# ten locations, and the branches covered only by them are exercised on
+# demand rather than by the default battery.
 #
 # Topology sources: the N70 dialogue DSL corpus
 # (crates/stalker-content/dialogues/n70/), GameState.commitMapTravelSelection

@@ -1,4 +1,7 @@
-//! **Retired comparisons.** The four campaign/inventory scenarios below are
+//! Per-subsystem live-path differential scenarios for the gameplay world.
+//!
+//! **Retired comparisons.** Two of the four retired campaign/inventory scenarios
+//! live in this file (the other two in `n70_campaign_oracle.rs`); all are
 //! `#[ignore]`d: the shipped game deliberately no longer reproduces the
 //! recovered inventory, equipment and armour rules, so holding it to the
 //! transliteration frame-for-frame in those areas compares two intended
@@ -15,7 +18,6 @@
 //!     with every armour ever worn.
 //!
 //! Everything else in this file still runs and still compares exactly.
-//! Per-subsystem live-path differential scenarios for the gameplay world.
 //!
 //! The shared reference/candidate harness — the lockstep `Pair`, the state
 //! `Trace`, the audio trace, and the steering helpers — lives in the crate

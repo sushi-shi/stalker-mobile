@@ -12,6 +12,9 @@ different claims.
 - `apps/stalker-xlat-runner`: the existing native reference executable (Cargo
   package `stalker-linux`).
 - `tools/stalker-ast-audit`: structural Java/Rust comparison support.
+- `tools/stalker-gameplay-oracle`: the live-path gameplay and campaign
+  differential harness against the modern engine.
+- `tools/stalker-dialogue-oracle`: the dialogue-graph differential harness.
 - `audits`: reviewed method mappings, call graphs, reachability rules, and state
   ownership records.
 

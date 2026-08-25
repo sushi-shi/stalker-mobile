@@ -1,4 +1,7 @@
-//! **Retired comparisons.** The four campaign/inventory scenarios below are
+//! Campaign-length acceptance runs: complete playthroughs from the retail
+//!
+//! **Retired comparisons.** Two of the four retired campaign/inventory scenarios
+//! live in this file (the other two in `n70_gameplay_oracle.rs`); all are
 //! `#[ignore]`d: the shipped game deliberately no longer reproduces the
 //! recovered inventory, equipment and armour rules, so holding it to the
 //! transliteration frame-for-frame in those areas compares two intended
@@ -15,7 +18,6 @@
 //!     with every armour ever worn.
 //!
 //! Everything else in this file still runs and still compares exactly.
-//! Campaign-length acceptance runs: complete playthroughs from the retail
 //! new-game boot to the recovered ending, frame-differential on the live
 //! reference and candidate sessions.
 //!
