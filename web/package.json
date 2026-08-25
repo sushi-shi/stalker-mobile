@@ -10,6 +10,7 @@
     "data:play": "cargo run --quiet --manifest-path ../Cargo.toml -p stalker-play-export -- --originals ../_originals --output _public/play",
     "wasm": "wasm-pack build ../apps/stalker-museum-wasm --target web --out-dir ../../web/_public/wasm/stalker-web --release",
     "dev": "astro dev",
+    "preview": "astro preview",
     "build": "astro build",
     "build:full": "pnpm wasm && pnpm data:full && pnpm data:play && astro build",
     "build:safe": "pnpm wasm && pnpm data:safe && pnpm data:play && astro build",

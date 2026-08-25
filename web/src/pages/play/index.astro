@@ -8,7 +8,7 @@ const base = import.meta.env.BASE_URL;
   <div
     class="page play-page"
     data-play
-    data-wasm={`${base}wasm/stalker-web/stalker_web.js?v=${ENGINE_BUILD_STAMP}`}
+    data-wasm={`${base}wasm/stalker-web/stalker_web.js?build=${ENGINE_BUILD_STAMP}`}
     data-manifest={`${base}play/manifest.json`}
   >
     <section class="play-start" aria-labelledby="play-start-title">

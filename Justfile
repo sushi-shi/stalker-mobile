@@ -361,5 +361,12 @@ game jar="_originals/nokia-n70_ru.jar":
     cargo run --manifest-path Cargo.toml -p stalker-linux -- --jar {{quote(jar)}}
 
 # Serve existing generated data with Astro's live development server.
+# Serve the built site from web/_dist -- run `just site-build` first.
 website:
+    cd web && pnpm preview
+
+# Astro's live dev server, for encyclopedia/styling work. The play page and
+# museum canvases import the built WASM from _public and work here too, but
+# the built site is the deployable truth -- verify there.
+website-dev:
     cd web && pnpm dev
