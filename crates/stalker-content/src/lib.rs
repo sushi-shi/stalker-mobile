@@ -40,7 +40,7 @@ pub use languages::{
 };
 pub use levels::{
     compile_level_source, compile_level_sources, compile_shipped_levels, parse_level_source,
-    serialize_level_source, write_level_source, LevelSource, LevelSourceEnemy, LevelSourceError,
+    serialize_level_source, LevelSource, LevelSourceEnemy, LevelSourceError,
     LevelSourceInteractive, LevelSourceLight, LevelSourceLink, LevelSourceOrientedProp,
     LevelSourceScenery, LevelSourceSection, LevelSourceTransitionPath, LevelSourceViewpoint,
     LEVEL_SOURCE_FORMAT, SHIPPED_LEVEL_SOURCES,

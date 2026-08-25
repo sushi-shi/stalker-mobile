@@ -90,7 +90,7 @@ fn partitions(section_index: usize, count: usize) -> LevelPartitions {
 #[test]
 fn a_refused_whistler_is_posed_dead_by_the_frame() {
     let Some(content) = shipped_content() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let mut session = GameSession::new(content, GameConfig::default()).unwrap();
     session
@@ -223,7 +223,7 @@ fn a_refused_whistler_is_posed_dead_by_the_frame() {
 #[test]
 fn a_killed_manikovskiy_is_posed_dead_by_the_frame() {
     let Some(content) = shipped_content() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let mut session = GameSession::new(content, GameConfig::default()).unwrap();
     session

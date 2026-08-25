@@ -4,9 +4,6 @@ version = "0.1.0"
 edition = "2021"
 description = "Parsers for Qplaze Stalker Java ME resource formats"
 
-[lib]
-path = "src/lib.rs"
-
 [dependencies]
 flate2 = "1"
 

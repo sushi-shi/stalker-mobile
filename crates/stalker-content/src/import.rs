@@ -360,11 +360,6 @@ impl ContentDatabase {
         &self.definitions
     }
 
-    /// Every member name, in order.
-    pub fn asset_names(&self) -> impl Iterator<Item = &str> {
-        self.asset_by_name.keys().map(String::as_str)
-    }
-
     pub fn asset(&self, name: &str) -> Option<&AssetRecord> {
         self.asset_by_name
             .get(name)

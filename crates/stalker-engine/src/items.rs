@@ -761,8 +761,6 @@ pub mod trigger_code {
     pub const BASIC_TRADER: TriggerCode = TriggerCode(1);
     pub const STANDARD_TRADER: TriggerCode = TriggerCode(2);
     pub const FULL_TRADER: TriggerCode = TriggerCode(3);
-    pub const SPEAKER_FIRST: TriggerCode = TriggerCode(4);
-    pub const SPEAKER_LAST: TriggerCode = TriggerCode(21);
     /// `DialogueTriggerCode.SPEAKER_RANGE_LAST` is `DialogueSpeaker.LAST`
     /// (21): the dispatch's upper branch covers exactly the merchant and
     /// speaker codes, nothing above.

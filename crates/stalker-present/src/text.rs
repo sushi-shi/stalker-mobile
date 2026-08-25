@@ -224,33 +224,6 @@ pub fn tenths_decimal_glyphs(tenths: i32) -> Vec<i8> {
     }
 }
 
-/// `drawGlyphRangeWithDecimalPoint`: [`draw_glyph_run`] with one extra
-/// branch — the decimal-point sentinel is drawn as glyph **63** (the '.'
-/// cell) instead of being treated as an ordinary negative index.
-pub fn draw_glyph_run_with_decimal_point(
-    surface: &mut Surface,
-    font: &FontFace,
-    glyphs: &[i8],
-    mut x: i32,
-    mut y: i32,
-    anchor: i32,
-) {
-    if anchor & 3 != 0 {
-        x += anchor_offset_by_shift(anchor & 3, measure_glyphs_tight(font, glyphs));
-    }
-    if anchor > 3 {
-        y += anchor_offset_by_shift(anchor >> 2, font.height());
-    }
-    for &glyph in glyphs {
-        let index = if glyph == DECIMAL_POINT_GLYPH {
-            63
-        } else {
-            i32::from(glyph)
-        };
-        x += draw_glyph(surface, font, index, x, y);
-    }
-}
-
 /// One wrapped line: `[start_offset, glyph_count]`, exactly as the original
 /// stores `int[]{lineStart, length}` vectors.
 pub type WrappedLine = (i32, i32);

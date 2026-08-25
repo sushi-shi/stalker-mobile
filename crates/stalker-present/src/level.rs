@@ -29,7 +29,7 @@ use crate::camera::{profile_up_axis, Camera};
 /// Everything a frontend must load to assemble one recovered level: the
 /// placement manifest plus the archive names of every referenced model,
 /// texture, and sprite sheet. Field names are a serialization contract with
-/// the museum editor page.
+/// the museum pages.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LevelRenderBundle {
     /// The level this geometry is. A host uploads a bundle once and then

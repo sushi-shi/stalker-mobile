@@ -204,7 +204,7 @@ fn with_shop(base: &GameSnapshot, shop: &ShopState) -> GameSnapshot {
 #[test]
 fn exchange_strips_sit_on_the_painted_grid() {
     let Some(fixture) = fixture() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let pack = &fixture.pack;
     for screen in [ShopScreen::Trade, ShopScreen::Transfer] {
@@ -249,7 +249,7 @@ fn exchange_strips_sit_on_the_painted_grid() {
 #[test]
 fn equipment_strip_sits_on_its_background_grid() {
     let Some(fixture) = fixture() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let pack = &fixture.pack;
     let mut carousel_context = 0i32;

@@ -10,7 +10,7 @@ pub const CLIP_FADE_OUT_SECONDS: u32 = 2;
 
 const CLIP_WAV: &[u8] = include_bytes!("../assets/menu-easter-egg.wav");
 
-/// Decodes the repository's PCM WAV excerpt to mono normalized samples.
+/// Decodes the fetched PCM WAV excerpt to mono normalized samples.
 ///
 /// The parser is intentionally narrow: this is a build-owned asset, so a
 /// format change should fail visibly instead of silently acquiring a second

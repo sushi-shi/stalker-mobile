@@ -35,7 +35,7 @@ fn jar_entries(path: &PathBuf, suffixes: &[&str]) -> Vec<(String, Vec<u8>)> {
 fn the_n70_baseline_blobs_parse_with_the_recovered_shape() {
     let jar = originals_dir().join("nokia-n70_ru.jar");
     if !jar.exists() {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     }
     let entries = jar_entries(&jar, &[".amr", ".mid"]);
     let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
@@ -84,7 +84,7 @@ fn the_n70_baseline_blobs_parse_with_the_recovered_shape() {
 fn every_surviving_builds_audio_blobs_parse() {
     let originals = originals_dir();
     if !originals.exists() {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     }
     let mut jars: Vec<PathBuf> = std::fs::read_dir(&originals)
         .expect("originals directory lists")

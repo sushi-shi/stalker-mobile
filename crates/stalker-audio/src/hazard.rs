@@ -2,7 +2,9 @@
 //!
 //! These are the original `sounds/anomaly/buzz_idle.ogg` and
 //! `sounds/detectors/geiger_click3.ogg` assets, decoded once from the user's
-//! installed 1.0006 data archives and stored here as deterministic PCM16 WAV.
+//! installed 1.0006 data archives as deterministic PCM16 WAV, shipped from the
+//! private resources repository (`crates/stalker-audio/assets/` is fetched,
+//! never committed here).
 //! Their source Ogg SHA-256 digests are, respectively,
 //! `ffa056afcdd35752d0604e1cdf41bc51853c0808c8fb0ceb7c4b701d3609dcc6`
 //! and `62631fc35a710db6651393d1cbf4245fd84bd6e2a267942382cd5058403bd549`.

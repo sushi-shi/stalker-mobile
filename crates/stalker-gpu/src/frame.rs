@@ -1069,13 +1069,6 @@ impl LevelSceneRenderer {
         self.scene.primitives.len()
     }
 
-    /// Whether `primitive_index` is a placed live primitive.
-    pub fn is_live_primitive(&self, primitive_index: usize) -> bool {
-        self.live_primitives
-            .get(primitive_index)
-            .is_some_and(Option::is_some)
-    }
-
     /// Moves one gameplay-driven primitive, whether its source vertices are
     /// animated or it is a rigid resident effect.
     pub fn set_live_translation(&mut self, primitive_index: usize, translation: [f32; 3]) -> bool {

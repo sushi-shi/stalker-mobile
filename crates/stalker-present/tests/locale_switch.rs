@@ -151,7 +151,7 @@ fn bundle_asset(name: &str) -> Option<Vec<u8>> {
 }
 
 fn pack() -> Option<ChromePack> {
-    // The archives are intentionally not distributed; skip without them.
+    // The archives come from the resources repository; skip without them.
     bundle_asset("d")?;
     let members = bundle()?;
     let names: Vec<&str> = members.keys().map(String::as_str).collect();
@@ -310,7 +310,7 @@ fn settings_on_language_row(pack: &ChromePack) -> Vec<u8> {
 #[test]
 fn keyboard_help_draws_highlighted_keys_in_every_language() {
     let Some(mut pack) = pack() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     for language in tree().set().iter() {
         pack.set_locale(&language.tag, &bundle_asset)
@@ -422,7 +422,7 @@ fn settings_row() -> usize {
 #[test]
 fn every_recovered_language_redraws_the_recovered_text() {
     let Some(mut pack) = pack() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let mut frames: Vec<(String, Vec<u8>)> = Vec::new();
     let mut labels: Vec<(String, Vec<u8>)> = Vec::new();
@@ -528,7 +528,7 @@ fn every_recovered_language_redraws_the_recovered_text() {
 #[test]
 fn a_fresh_profile_opens_on_the_language_the_tree_names() {
     let Some(mut pack) = pack() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let menu = |pack: &ChromePack| {
         let mut surface = Surface::new(FAITHFUL_LOGICAL_WIDTH, FAITHFUL_LOGICAL_HEIGHT);
@@ -615,7 +615,7 @@ fn a_fresh_profile_opens_on_the_language_the_tree_names() {
 #[test]
 fn the_language_row_is_drawn_at_the_size_of_the_rows_beside_it() {
     let Some(mut pack) = pack() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     // What the recovered Sound row measures in every recovered language.
     let mut recovered: Option<Vec<usize>> = None;
@@ -691,7 +691,7 @@ fn the_language_row_is_drawn_at_the_size_of_the_rows_beside_it() {
 #[test]
 fn the_language_row_cycles_and_asks_the_host_to_load() {
     let Some(mut pack) = pack() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let set = tree().set();
     let default = set
@@ -835,7 +835,7 @@ fn the_language_row_cycles_and_asks_the_host_to_load() {
 #[test]
 fn a_language_change_leaves_the_recovered_layout_alone() {
     let Some(mut pack) = pack() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let baseline_sprites = pack.data.sprites.clone();
     let mut divergent = 0;
@@ -884,7 +884,7 @@ fn a_language_change_leaves_the_recovered_layout_alone() {
 #[test]
 fn runtime_authored_text_is_spellable_in_every_offered_font() {
     let Some(mut pack) = pack() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let donors = donors().expect("the donor packs, since the archives are here");
     let mut cut_faces = 0;
@@ -962,7 +962,7 @@ fn runtime_authored_text_is_spellable_in_every_offered_font() {
 #[test]
 fn runtime_authored_labels_fit_their_recovered_slots() {
     let Some(mut pack) = pack() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let row_right = (CONTENT_X + CONTENT_WIDTH) as i32;
     let label_x = ROW_TEXT_X as i32;
@@ -1075,7 +1075,7 @@ fn letov_aliases_keep_the_baseline_cyrillic_face_in_every_locale() {
 #[test]
 fn a_failed_load_leaves_the_row_where_the_pack_is() {
     let Some(mut pack) = pack() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let root = baseline().pack.clone();
     let only_baseline = move |name: &str| (root == name).then(|| bundle_asset(&root)).flatten();
@@ -1108,7 +1108,7 @@ fn a_failed_load_leaves_the_row_where_the_pack_is() {
 #[test]
 fn a_missing_locale_pack_is_an_error_not_a_silent_fallback() {
     let Some(mut pack) = pack() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let root = baseline().pack.clone();
     let only_baseline = move |name: &str| (root == name).then(|| bundle_asset(&root)).flatten();

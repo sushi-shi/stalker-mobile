@@ -55,7 +55,7 @@ fn baseline() -> &'static Language {
 }
 
 /// The recovered `d` packs the cutter reads, or nothing when the original
-/// archives are absent - they are intentionally not distributed.
+/// archives are absent - resources not fetched (`just bootstrap`).
 fn donors() -> Option<&'static FontDonors> {
     static DONORS: OnceLock<Option<FontDonors>> = OnceLock::new();
     DONORS
@@ -235,7 +235,7 @@ fn render(
 #[test]
 fn the_generated_faces_redraw_every_recovered_slot_identically() {
     let Some(donors) = donors() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let mut checked = 0;
     for language in tree()
@@ -289,7 +289,7 @@ fn the_generated_faces_redraw_every_recovered_slot_identically() {
 #[test]
 fn the_generated_faces_redraw_the_recovered_menu_identically() {
     let Some(donors) = donors() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let mut checked = 0;
     for language in tree()

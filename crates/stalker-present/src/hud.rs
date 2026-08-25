@@ -44,7 +44,6 @@ const HEIGHT: i32 = HEIGHT_U32 as i32;
 
 /// The ledger text ids the HUD draws (`TextId`).
 pub mod text_id {
-    pub const LEFT_SOFT_MENU: usize = 1;
     pub const MAP: usize = 38;
     pub const PLAYER_LEVEL: usize = 39;
     pub const LOADING: usize = 41;
@@ -92,12 +91,6 @@ pub fn speaker_text_id(code: i16) -> Option<usize> {
         21 => 387, // radio
         _ => return None,
     })
-}
-
-/// The engine's dialogue speakers are entity names; the recovered HUD needs
-/// the same ledger slots `currentDialogueSpeakerTextId` selects.
-pub fn speaker_name_text_id(name: &str) -> Option<usize> {
-    speaker_code(name).and_then(speaker_text_id)
 }
 
 fn speaker_code(name: &str) -> Option<i16> {

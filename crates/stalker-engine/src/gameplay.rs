@@ -5276,30 +5276,22 @@ impl GameplayState {
         self.compute_interactive_aim_bounds(map);
     }
 
-    /// The recovered recoil offset for this frame, in degrees.
+    /// This frame's kick as `(pitch, yaw)` degrees.
     ///
     /// Zero while the player has the setting off, and outside the rise.
-    ///
-    /// The recovered ramp is `(6.0 * elapsed) / 200.0` degrees — note the
-    /// parenthesisation, never `6.0 * (elapsed / 200.0)` — climbing to three
-    /// degrees at 100 ms. The recovered camera then rolled that same ramp
-    /// back down and returned exactly to the aim, so a burst left the player
-    /// pointing where they started.
+    /// The shape is the weapon's own pattern step; the ramp across the rise
+    /// is the recovered `(6.0 * elapsed) / 200.0` curve — note the
+    /// parenthesisation, never `6.0 * (elapsed / 200.0)` — normalised so the
+    /// step is reached at the top of it, three degrees at 100 ms. The
+    /// recovered camera then rolled that same ramp back down and returned
+    /// exactly to the aim, so a burst left the player pointing where they
+    /// started.
     ///
     /// This port keeps the rise and drops the return: at the top of the ramp
     /// [`Self::settle_weapon_recoil`] folds the offset into the aim itself,
     /// so the shot has actually moved the gun and the player pulls back down.
     /// The camera never jumps, because the fold adds exactly what the offset
     /// stops contributing.
-    pub fn weapon_recoil_degrees(&self) -> f32 {
-        self.weapon_recoil_offset().0
-    }
-
-    /// This frame's kick as `(pitch, yaw)` degrees.
-    ///
-    /// The shape is the weapon's own pattern step; the ramp across the rise
-    /// is the recovered `(6 * elapsed) / 200` curve, normalised so the step
-    /// is reached at the top of it.
     pub fn weapon_recoil_offset(&self) -> (f32, f32) {
         if !self.recoil_enabled || !self.weapon_recoil_active {
             return (0.0, 0.0);

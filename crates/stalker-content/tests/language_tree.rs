@@ -22,7 +22,7 @@ fn originals() -> PathBuf {
 }
 
 /// The `d` member of one recovered archive, or nothing when the original
-/// archives are absent — they are intentionally not distributed.
+/// archives are absent — resources not fetched (`just bootstrap`).
 fn data_pack(archive: &str) -> Option<Vec<u8>> {
     let bytes = std::fs::read(originals().join(archive)).ok()?;
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
@@ -243,7 +243,7 @@ fn the_recovered_pages_draw_the_recovered_languages_and_not_the_translations() {
     let archives = FontDonors::required_archives(authored.set());
     for archive in &archives {
         if data_pack(archive).is_none() {
-            return; // original archives are intentionally not distributed
+            return; // resources not fetched; see `just bootstrap`
         }
     }
     let donors = FontDonors::read(&archives, &data_pack).expect("the donor packs parse");
@@ -292,7 +292,7 @@ fn the_baselines_catalog_re_encodes_to_the_shipped_glyphs() {
         .expect("the tree names a baseline");
     let archive = baseline.text_archive().expect("a recovered build");
     let Some(bytes) = data_pack(archive) else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let recovered = stalker_formats::data_pack::parse(&bytes).expect("the data pack parses");
     let pack = stalker_content::apply_text_overrides(baseline, &recovered)

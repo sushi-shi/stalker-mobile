@@ -43,7 +43,7 @@ fn shipped_content() -> Option<Arc<ContentDatabase>> {
 #[test]
 fn the_content_decides_whether_the_pda_exists() {
     let (Some(recovered), Some(shipped)) = (content(), shipped_content()) else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     for (content, carried) in [(recovered, false), (shipped, true)] {
         let mut session =
@@ -75,7 +75,7 @@ fn the_content_decides_whether_the_pda_exists() {
 #[test]
 fn an_abandoned_conversation_leaves_the_speaker_usable() {
     let Some(content) = shipped_content() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let mut session = GameSession::new(content, GameConfig::default()).unwrap();
     session
@@ -210,7 +210,7 @@ fn an_abandoned_conversation_leaves_the_speaker_usable() {
 #[test]
 fn refusing_whistler_marks_him_dead() {
     let Some(content) = shipped_content() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let mut session = GameSession::new(content, GameConfig::default()).unwrap();
     session
@@ -435,7 +435,7 @@ fn authored_rooms_distinguish_anomaly_hiss_from_radiation_clicks() {
 #[test]
 fn the_camp_stays_authored_until_both_quests_complete() {
     let Some(content) = content() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let l1 = LevelId::new("levels/l1").unwrap();
     let authored = LevelWorld::build(&content, &l1).unwrap();
@@ -478,7 +478,7 @@ fn the_camp_stays_authored_until_both_quests_complete() {
 #[test]
 fn the_camp_dialogue_ships_with_every_import() {
     let Some(content) = content() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let camp = DialogueId::new("whistler-camp").unwrap();
     let graph = content.dialogue(&camp).expect("the camp dialogue installs");
@@ -652,7 +652,7 @@ fn the_shipped_parent_job_opens_l7_without_spending_the_players_money() {
 #[test]
 fn the_pistol_empties_and_reloads_only_under_the_shipped_policy() {
     let Some(content) = content() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let level = LevelId::new("levels/l0").unwrap();
     let ammo = |snapshot: &stalker_engine::GameSnapshot| {
@@ -837,7 +837,7 @@ fn each_weapon_walks_the_aim_along_its_own_recoil_pattern() {
     );
 
     let Some(content) = shipped_content() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let mut session = GameSession::new(Arc::clone(&content), GameConfig::default()).unwrap();
     session

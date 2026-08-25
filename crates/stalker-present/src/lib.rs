@@ -1,4 +1,4 @@
-//! Shared presentation state for the modern game, museum, and exhibit editor.
+//! Shared presentation state for the modern game and museum.
 //!
 //! This crate contains no window, DOM, or GPU-surface types. Frontends turn a
 //! [`RenderSnapshot`] into platform events and `stalker-gpu` draw calls.

@@ -363,7 +363,7 @@ fn every_engine_command_has_a_live_producer() {
     }
 
     let Some(world) = open_world() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let mut produced: Vec<&'static str> = Vec::new();
     for (screen, snapshot) in states(&world) {
@@ -423,7 +423,7 @@ fn every_engine_command_has_a_live_producer() {
 #[test]
 fn every_chrome_screen_paints() {
     let Some(world) = open_world() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let mut seen: Vec<&'static str> = Vec::new();
     for (screen, snapshot) in states(&world) {
@@ -480,7 +480,7 @@ fn every_chrome_screen_paints() {
 #[test]
 fn no_chrome_screen_inherits_the_previous_frame() {
     let Some(world) = open_world() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     for (screen, snapshot) in states(&world) {
         // Seed a surface with a different screen's finished pixels.
@@ -532,7 +532,7 @@ fn no_chrome_screen_inherits_the_previous_frame() {
 #[test]
 fn the_settings_toggle_repaints_over_its_own_previous_frame() {
     let Some(world) = open_world() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let mut flow = PlayChrome::new();
     let mut dialogue = DialogueChromeState::default();
@@ -765,7 +765,7 @@ fn every_engine_event_has_a_live_consumer() {
     }
 
     let Some(world) = open_world() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     for (event, (name, owner)) in events.iter().zip(EVENT_OWNERS) {
         match owner {
@@ -868,7 +868,7 @@ fn the_death_deadline_returns_the_play_flow_to_the_menu() {
     const STEP_BUDGET: u64 = 2_000;
 
     let Some(jar) = jar_bytes() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let content = Arc::new(ContentDatabase::import_jar(&jar).unwrap());
     let pack = ChromePack::from_content(&content).unwrap();
@@ -997,7 +997,7 @@ fn the_death_deadline_returns_the_play_flow_to_the_menu() {
 #[test]
 fn a_raw_archive_acts_directly_instead_of_asking_in_authored_words() {
     let Some(world) = open_world() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     assert!(
         world.pack.language().is_none(),
@@ -1057,7 +1057,7 @@ fn a_raw_archive_acts_directly_instead_of_asking_in_authored_words() {
 #[test]
 fn the_key_that_opened_a_confirmation_cannot_also_accept_it() {
     let Some(world) = open_world() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     for action in [
         ConfirmationAction::MainMenu,

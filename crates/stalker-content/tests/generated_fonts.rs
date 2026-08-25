@@ -45,7 +45,7 @@ fn data_pack(archive: &str) -> Option<Vec<u8>> {
 }
 
 /// The authored tree plus the donor packs it asks for, or nothing when the
-/// original archives are absent — they are intentionally not distributed.
+/// original archives are absent — resources not fetched (`just bootstrap`).
 fn tree() -> Option<(AuthoredLanguages, FontDonors)> {
     let authored = AuthoredLanguages::shipped().expect("the authored language tree reads");
     let archives = FontDonors::required_archives(authored.set());

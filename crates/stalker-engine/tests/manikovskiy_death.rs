@@ -99,7 +99,7 @@ fn kill_choice(session: &mut GameSession, now: &mut u64) -> stalker_engine::Fram
 #[test]
 fn the_kill_choice_shoots_him_and_stages_his_body() {
     let Some(content) = shipped_content() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let mut session = GameSession::new(content, GameConfig::default()).unwrap();
     let mut now = 0;
@@ -217,7 +217,7 @@ fn the_kill_choice_shoots_him_and_stages_his_body() {
 #[test]
 fn the_recovered_kill_choice_stays_silent() {
     let Some(content) = recovered_content() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let mut session = GameSession::new(content, GameConfig::default()).unwrap();
     let mut now = 0;

@@ -1,7 +1,8 @@
 //! The optional first-death music unlocked by the main-menu `letov` code.
 //!
 //! This is deliberately presentation content rather than a recovered N70
-//! track. The repository-owned excerpt is IMA ADPCM so the seven-minute loop
+//! track. The excerpt (fetched from the private resources repository) is IMA
+//! ADPCM so the seven-minute loop
 //! does not add a large uncompressed PCM blob to every native and WASM build;
 //! both hosts decode these exact samples through this small shared decoder.
 

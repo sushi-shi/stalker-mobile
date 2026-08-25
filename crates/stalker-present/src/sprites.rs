@@ -452,18 +452,6 @@ pub mod composite_id {
     /// carries the trade screen's description bounds and readout anchors.
     pub const INVENTORY_PANEL: CompositeId = CompositeId(48);
     pub const DIALOG_FRAME: CompositeId = CompositeId(49);
-    /// The equipment screen's recovered title caption. Localized play
-    /// replaces it with active-language bitmap text.
-    pub const EQUIPMENT_TITLE_CAPTION: CompositeId = CompositeId(77);
-    /// The equipment screen's recovered info caption. Localized play
-    /// replaces it.
-    pub const EQUIPMENT_INFO_CAPTION: CompositeId = CompositeId(79);
-    /// The character screen's recovered parameters caption. Localized play
-    /// replaces it.
-    pub const CHARACTER_PARAMETERS_CAPTION: CompositeId = CompositeId(85);
-    /// The character screen's recovered title caption. Localized play
-    /// replaces it.
-    pub const CHARACTER_TITLE_CAPTION: CompositeId = CompositeId(86);
     /// The recovered `ИНФО` caption both exchange screens stamp over their
     /// panel. Localized play replaces it with active-language bitmap text.
     pub const TRANSFER_WEIGHT_READOUT: CompositeId = CompositeId(81);

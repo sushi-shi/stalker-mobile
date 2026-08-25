@@ -40,9 +40,7 @@ pub use gameplay::{
 };
 pub use level::LevelWorld;
 pub use random::JavaRandom;
-pub use rig::{
-    CharacterRig, CHARACTER_MODEL_ASSET, MUZZLE_FLASH_LIGHT_USER_ID, TARGET_ANCHOR_USER_IDS,
-};
+pub use rig::{CharacterRig, MUZZLE_FLASH_LIGHT_USER_ID};
 
 use gameplay::{FrameEffects, FrameInput, TravelDeparture};
 
@@ -1191,23 +1189,6 @@ impl GameSession {
             .ok_or_else(|| EngineError::Save("no level is loaded".into()))?;
         gameplay.remove_inventory_item(&mut self.dialogue_context, raw_item_id);
         self.sync_dialogue_context();
-        Ok(())
-    }
-
-    /// Unequips an item through the recovered `deactivateInventoryItem`
-    /// rules: the pistol refuses, armors and artifacts reverse their stats,
-    /// and a rifle hands back to the pistol.
-    pub fn deactivate_item(&mut self, raw_item_id: items::ItemId) -> Result<(), EngineError> {
-        let gameplay = self
-            .gameplay
-            .as_mut()
-            .ok_or_else(|| EngineError::Save("no level is loaded".into()))?;
-        let mut effects = FrameEffects::default();
-        gameplay.deactivate_inventory_item(&mut self.dialogue_context, raw_item_id, &mut effects);
-        self.sync_dialogue_context();
-        let mut pending = self.world.resource_mut::<PendingEvents>();
-        pending.game.extend(effects.game);
-        pending.host.extend(effects.host);
         Ok(())
     }
 
@@ -2975,21 +2956,6 @@ pub struct InspectionSnapshot {
     pub background_color: u32,
     pub ambient_light_color: u32,
     pub ambient_light_intensity: f32,
-}
-
-pub trait Clock {
-    fn now_milliseconds(&self) -> u64;
-}
-
-pub trait SaveStorage {
-    type Error: std::error::Error + Send + Sync + 'static;
-
-    fn load(&self, slot: &str) -> Result<Option<Vec<u8>>, Self::Error>;
-    fn store(&mut self, slot: &str, bytes: &[u8]) -> Result<(), Self::Error>;
-}
-
-pub trait AudioOutput {
-    fn submit(&mut self, command: &HostCommand);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

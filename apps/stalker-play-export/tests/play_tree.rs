@@ -35,7 +35,7 @@ fn originals() -> Option<PathBuf> {
 #[test]
 fn the_tree_boots_a_campaign_in_l0s0() {
     let Some(originals) = originals() else {
-        return; // original archives are intentionally not distributed
+        return; // resources not fetched; see `just bootstrap`
     };
     let built = build_tree(&originals).expect("the tree builds");
     let content = std::sync::Arc::new(

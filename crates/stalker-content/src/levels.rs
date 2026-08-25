@@ -487,18 +487,13 @@ pub fn parse_level_source(source: &str) -> Result<LevelSource, LevelSourceError>
 /// Serializes an edited repository level source without routing it through
 /// the recovered binary representation first.
 ///
-/// Placement tools use this after moving authored records. Compilation is
-/// still the validation boundary: callers should call [`LevelSource::compile`]
-/// before offering the text as a finished level.
+/// Compilation is still the validation boundary: callers should call
+/// [`LevelSource::compile`] before offering the text as a finished level.
 pub fn serialize_level_source(source: &LevelSource) -> Result<String, LevelSourceError> {
     let mut text =
         toml::to_string_pretty(source).map_err(|error| LevelSourceError::new(error.to_string()))?;
     text.push('\n');
     Ok(text)
-}
-
-pub fn write_level_source(level: &Level) -> Result<String, LevelSourceError> {
-    serialize_level_source(&LevelSource::from_level(level))
 }
 
 pub fn compile_level_source(source: &str) -> Result<Vec<u8>, LevelSourceError> {

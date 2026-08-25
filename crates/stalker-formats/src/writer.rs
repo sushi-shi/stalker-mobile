@@ -7,16 +7,11 @@
 //! drops information.
 
 /// Accumulates big-endian values, matching `java.io.DataOutputStream`.
-///
-/// Some accessors are unused until the remaining format writers land; they are
-/// kept so the API is symmetric with `Cursor` rather than growing one method at
-/// a time as each writer is added.
 #[derive(Debug, Default, Clone)]
 pub struct Writer {
     data: Vec<u8>,
 }
 
-#[allow(dead_code)]
 impl Writer {
     pub fn new() -> Self {
         Self::default()
@@ -139,15 +134,9 @@ pub struct BitWriter {
     cached_bits: u8,
 }
 
-#[allow(dead_code)]
 impl BitWriter {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Number of bits still short of a whole byte.
-    pub fn padding_bits(&self) -> u8 {
-        (8 - self.cached_bits % 8) % 8
     }
 
     pub fn bits(&mut self, count: u8, value: u32) {

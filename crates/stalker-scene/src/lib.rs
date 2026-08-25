@@ -1870,13 +1870,6 @@ impl Scene {
         Ok(scene)
     }
 
-    pub fn light_states_at(&self, world_time_ms: f32) -> Vec<SceneLightState> {
-        self.lights
-            .iter()
-            .map(|light| light.state_at(world_time_ms))
-            .collect()
-    }
-
     pub fn skeleton_matrices_at(&self, world_time_ms: f32) -> Option<Vec<glam::Mat4>> {
         self.skeleton
             .as_ref()
