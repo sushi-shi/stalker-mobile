@@ -399,28 +399,6 @@ export function isExhibit(resource: ResourceRecord): boolean {
   return resource.render_status !== "metadata_only" || resource.kind.startsWith("model/");
 }
 
-/**
- * The texture atlas a model addresses, as `[width, height]`.
- *
- * Read from the shipped atlas' own header, which is the evidence that
- * separates the two payloads of every Mascot model name: identical geometry
- * whose texture coordinates index either a 196x196 or a 256x256 atlas.
- */
-export function textureAtlasSize(resource: ResourceRecord): [number, number] | null {
-  for (const set of resource.texture_sets) {
-    for (const texture of set.textures) {
-      if (texture.width && texture.height) return [texture.width, texture.height];
-    }
-  }
-  return null;
-}
-
-/** `"256x256 atlas"`, or null when the resource addresses no sized atlas. */
-export function textureAtlasLabel(resource: ResourceRecord): string | null {
-  const size = textureAtlasSize(resource);
-  return size ? `${size[0]}×${size[1]} atlas` : null;
-}
-
 /** Every build that ships a resource, in stable order. */
 export function resourceArchives(resource: ResourceRecord): string[] {
   return [...new Set(resource.occurrences.map((occurrence) => occurrence.archive))].sort(compareText);

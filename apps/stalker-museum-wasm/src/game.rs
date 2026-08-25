@@ -1,6 +1,7 @@
 //! Browser frontend for the live gameplay slice.
 //!
-//! [`ModernGame`] owns a `GameSession` over a user-supplied JAR and feeds the
+//! [`ModernGame`] owns a `GameSession` over the exported play tree's members
+//! and feeds the
 //! same resident renderer the museum uses: the static level comes from the
 //! generalized `stalker_present::world_render_bundle`, the per-frame dynamic
 //! state from `Presentation::extract_game_frame`. Input crosses the engine's
@@ -768,12 +769,6 @@ impl PlayBoot {
         self.audio.sink.resume_from_gesture();
     }
 
-    pub fn host_hidden(&mut self) {
-        let mut ops = Vec::new();
-        self.audio.director.stop_all(&mut ops);
-        self.audio.apply(&ops);
-    }
-
     pub fn audio_stats_json(&self) -> Result<String, JsValue> {
         serde_json::to_string(&PlayAudioState {
             director: self.audio.director.stats(),
@@ -1144,19 +1139,8 @@ impl ModernGame {
         // Every key is a user gesture: resume an autoplay-gated context.
         // Menu music was already scheduled when the menu opened.
         self.audio.borrow_mut().sink.resume_from_gesture();
-        let input = match code.as_str() {
-            "ArrowLeft" | "KeyA" | "Digit4" => ChromeInput::Left,
-            "ArrowRight" | "KeyD" | "Digit6" => ChromeInput::Right,
-            "ArrowUp" | "KeyW" | "Digit2" => ChromeInput::Up,
-            "ArrowDown" | "Digit8" => ChromeInput::Down,
-            "KeyS" => ChromeInput::Sort,
-            "KeyZ" => ChromeInput::OpenPda,
-            "WheelUp" => ChromeInput::ScrollPrevious,
-            "WheelDown" => ChromeInput::ScrollNext,
-            "Space" | "Enter" | "NumpadEnter" | "Digit5" => ChromeInput::Fire,
-            "Escape" | "KeyQ" | "F1" => ChromeInput::SoftLeft,
-            "KeyE" | "F2" => ChromeInput::SoftRight,
-            _ => return Ok(r#"{"handled":false,"action":"none"}"#.to_owned()),
+        let Some(input) = chrome_input(&code) else {
+            return Ok(r#"{"handled":false,"action":"none"}"#.to_owned());
         };
         // Main-menu chrome never reads the live world. Building its complete
         // gameplay snapshot here is both unnecessary and expensive once the
@@ -1436,17 +1420,6 @@ impl ModernGame {
             .map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
-    /// Jumps the chrome flow straight into gameplay (the archival page's
-    /// direct-start affordance and the test hook). Queues the narrative
-    /// dismissal too, so a fresh campaign skipped this way leaves the
-    /// engine's OPENING_NARRATIVE mode; other modes ignore the command.
-    pub fn chrome_skip_to_play(&self) {
-        self.chrome.borrow_mut().flow.skip_to_play();
-        self.pending
-            .borrow_mut()
-            .push(InputCommand::DismissNarrative);
-    }
-
     /// The generalized static bundle for the loaded level, extracted from the
     /// live game's own `LevelWorld` -- the same path the museum inspection
     /// adapts to.
@@ -1489,15 +1462,6 @@ impl ModernGame {
         self.audio.borrow_mut().sink.resume_from_gesture();
     }
 
-    /// The recovered `hideNotify`/`pauseApp` behavior: a hidden page stops
-    /// whatever is sounding.
-    pub fn host_hidden(&self) {
-        let mut audio = self.audio.borrow_mut();
-        let mut ops = Vec::new();
-        audio.director.stop_all(&mut ops);
-        audio.apply(&ops);
-    }
-
     /// The honest audio state: the shared director's counters plus the
     /// WebAudio sink's readiness, for the page panel and the browser tests.
     pub fn audio_stats_json(&self) -> Result<String, JsValue> {
@@ -1534,23 +1498,9 @@ impl ModernGame {
         serde_json::to_string(&state).map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
-    /// Drains the game events accumulated by simulated frames since the last
-    /// call, in frame order.
-    pub fn drain_events_json(&self) -> Result<String, JsValue> {
-        let events: Vec<GameEvent> = self.events.borrow_mut().drain(..).collect();
-        serde_json::to_string(&events).map_err(|error| JsValue::from_str(&error.to_string()))
-    }
-
     /// The engine's complete public snapshot -- the test and debugging hook.
     pub fn snapshot_json(&self) -> Result<String, JsValue> {
         serde_json::to_string(&self.session.borrow_mut().snapshot())
-            .map_err(|error| JsValue::from_str(&error.to_string()))
-    }
-
-    /// The per-frame dynamic render state derived from the snapshot.
-    pub fn game_frame_json(&self) -> Result<String, JsValue> {
-        let snapshot = self.session.borrow_mut().snapshot();
-        serde_json::to_string(&Presentation::extract_game_frame(&snapshot))
             .map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
@@ -1624,19 +1574,6 @@ impl ModernGame {
             .get(font_index)
             .map(|font| font.atlas.to_png())
             .ok_or_else(|| JsValue::from_str(&format!("archive font {font_index} is absent")))
-    }
-
-    pub fn font_metrics_json(&self, font_index: usize) -> Result<String, JsValue> {
-        let chrome = self.chrome.borrow();
-        let font =
-            chrome.pack.data.fonts.get(font_index).ok_or_else(|| {
-                JsValue::from_str(&format!("archive font {font_index} is absent"))
-            })?;
-        serde_json::to_string(&stalker_present::text::font_metrics(
-            &chrome.pack.data.text,
-            font,
-        ))
-        .map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
     /// Serializes the current campaign without changing the save slot.

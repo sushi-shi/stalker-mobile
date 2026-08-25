@@ -2,7 +2,7 @@
 name = "stalker-desktop"
 version = "0.1.0"
 edition = "2021"
-description = "Native Linux/Windows desktop frontend for the shared Stalker level inspection path"
+description = "Native desktop host for the Stalker game and the shared level inspection path"
 
 [dependencies]
 cpal = { version = "0.18.2", default-features = false }

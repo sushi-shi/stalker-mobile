@@ -880,7 +880,7 @@ pub fn world_render_bundle_for_campaign(
     profile: LevelRuntimeProfile,
     campaign: &DialogueContext,
 ) -> Result<LevelRenderBundle, LevelBundleError> {
-    let mut bundle = world_render_bundle_with_trader_state(
+    let bundle = world_render_bundle_with_trader_state(
         world,
         content,
         profile,

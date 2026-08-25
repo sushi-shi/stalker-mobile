@@ -25,6 +25,3 @@ stalker-render = { path = "../../crates/stalker-render" }
 stalker-scene = { path = "../../crates/stalker-scene" }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
-[dev-dependencies]
-stalker-scene = { path = "../../crates/stalker-scene" }
-zip = { version = "2", default-features = false, features = ["deflate"] }

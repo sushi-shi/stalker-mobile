@@ -473,8 +473,8 @@ const base = import.meta.env.BASE_URL;
     ];
   };
 
-  // Window listeners attach once; canvas listeners re-attach when a restart
-  // replaces the canvas element.
+  // Window and canvas listeners each attach exactly once; the canvas is
+  // never replaced (one canvas, one viewer, for the session's lifetime).
   const attachWindowInput = () => {
     window.addEventListener("keydown", (event) => {
       if (!running || event.repeat) return;

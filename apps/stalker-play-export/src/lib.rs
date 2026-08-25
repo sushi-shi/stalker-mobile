@@ -566,22 +566,6 @@ pub fn build_tree(originals: &Path) -> Result<PlayTree> {
     build_tree_from(originals, &authored)
 }
 
-/// The deployable tree with some members replaced.
-///
-/// The overrides join the member set before the import check and before the
-/// fingerprint, so a replaced member is proven to load exactly as a recovered
-/// one is, and a save taken against the result carries a fingerprint that
-/// matches it. Used by the playtest fixtures, which ship their generated map
-/// in a content tree of their own rather than in the deployable game.
-pub fn build_tree_with_overrides(
-    originals: &Path,
-    overrides: &BTreeMap<String, Vec<u8>>,
-) -> Result<PlayTree> {
-    let pages = CodePages::recovered()?;
-    let authored = AuthoredLanguages::read(&stalker_content::authored_languages_dir(), &pages)?;
-    build_tree_from_with_overrides(originals, &authored, overrides)
-}
-
 /// Builds the play tree from a named authored language tree.
 ///
 /// The tree is a parameter rather than a constant so a gate can hand it a
@@ -591,8 +575,13 @@ pub fn build_tree_from(originals: &Path, authored: &AuthoredLanguages) -> Result
     build_tree_from_with_overrides(originals, authored, &BTreeMap::new())
 }
 
-/// [`build_tree_from`] with some members replaced; see
-/// [`build_tree_with_overrides`].
+/// [`build_tree_from`] with some members replaced.
+///
+/// The overrides join the member set before the import check and before the
+/// fingerprint, so a replaced member is proven to load exactly as a recovered
+/// one is, and a save taken against the result carries a fingerprint that
+/// matches it. Used by the playtest fixtures, which ship their generated map
+/// in a content tree of their own rather than in the deployable game.
 pub fn build_tree_from_with_overrides(
     originals: &Path,
     authored: &AuthoredLanguages,

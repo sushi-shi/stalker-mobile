@@ -58,8 +58,9 @@ pub struct LoadedLevel {
     pub texture_warnings: Vec<String>,
 }
 
-/// Imports a user-supplied JAR into the shared content database. No manual
-/// unpacking is exposed anywhere in this path.
+/// Imports an original JAR into the shared content database -- the
+/// inspection-evidence path (`--jar`), never a playable-game content source.
+/// No manual unpacking is exposed anywhere in this path.
 pub fn import_content(jar_bytes: &[u8]) -> Result<Arc<ContentDatabase>, DesktopError> {
     ContentDatabase::import_jar(jar_bytes)
         .map(Arc::new)

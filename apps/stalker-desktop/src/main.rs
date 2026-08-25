@@ -36,7 +36,8 @@ use stalker_scene::Bounds;
 const USAGE: &str = "\
 USAGE:
     stalker-desktop (--jar <path> | --content <dir>) [--level <id>]
-                    [--list-levels] [--play]
+                    [--list-levels] [--play] [--save-file <path>]
+                    [--exit-after-seconds <n>]
 
 OPTIONS:
     --jar <path>     original N70 game archive, for inspection only. A raw
@@ -54,21 +55,29 @@ OPTIONS:
     --exit-after-seconds <n>
                      close the window after n seconds (windowed smoke runs)
 
-CONTROLS:
+CONTROLS (inspection):
     A scene opens in fly with the mouse already grabbed -- a native window
     needs no trusted gesture first, unlike the browser museum.
     orbit: drag LMB rotate, drag RMB pan, wheel zoom
     Tab    toggle orbit/fly (fly: WASD + Q/E, Shift boost, mouse look,
            hold LMB/RMB to fly forward/backward)
-    [ / ]  previous / next level section
+    [ / ]  previous / next level section (PageUp/PageDown also step)
     V      enter the section's next recovered viewpoint
     L      toggle whole-level scope (every room at once, per-room lighting,
            skies hidden, black background; the camera stays where it is)
-    R      reset the camera to frame the room (or the whole level in L)
+    R / F  reset the camera to frame the room (or the whole level in L)
     B      toggle two-sided inspection (show back faces)
     Space  pause/resume animation
     Esc    release the mouse -- still in fly, click to take it back.
            Tab is the way out of fly.
+
+CONTROLS (--play):
+    arrows/WASD + mouse   move and aim
+    Space/Enter/LMB       centre key / fire
+    Q / Esc               left soft key        E  right soft key
+    R  reload   T  first aid   0/X  walk through   Z  PDA
+    S  sort inventory   P  pause   F/F11  fullscreen   F5  quicksave
+    number row            phone keypad
 ";
 
 struct Args {

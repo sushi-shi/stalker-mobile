@@ -33,9 +33,6 @@ const archives = [...new Set(variants.flatMap(resourceArchives))].sort();
 const occurrences = variants.reduce((total, variant) => total + variant.occurrences.length, 0);
 const resourceTargets = Object.fromEntries(variants.flatMap((variant) =>
   resourceArchives(variant).map((archive) => [archive, variant.sha256])));
-const searchable = `${node?.label ?? derivative?.label ?? ""} ${variants.map((variant) =>
-  `${name} ${variant.kind} ${variant.sha256} ${variant.occurrences.map((o) => `${o.archive} ${o.path} ${o.lineage}`).join(" ")}`)
-  .join(" ")}`.toLowerCase();
 ---
 <article
   class="resource-card"
@@ -43,10 +40,7 @@ const searchable = `${node?.label ?? derivative?.label ?? ""} ${variants.map((va
   data-resource-sha={resource.sha256}
   data-resource-node={node?.userId ?? derivativeKey}
   data-resource-targets={JSON.stringify(resourceTargets)}
-  data-kind={node?.kind ?? (node ? "model/m3g-node" : resource.kind)}
-  data-status={resource.render_status}
   data-builds={archives.join("\n")}
-  data-search={searchable}
 >
   {href ? (
     <a class="resource-preview" href={href}>

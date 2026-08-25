@@ -1822,13 +1822,6 @@ impl Viewer {
         .map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
-    /// Shows or hides the recovered sky meshes (the Z1 threshold-zero
-    /// white-emissive room boxes). They enclose whole rooms, so hiding them
-    /// is how a multi-room view or an outside-in thumbnail sees interiors.
-    pub fn set_sky_visible(&self, visible: bool) {
-        self.app.borrow_mut().sky_visible = visible;
-    }
-
     pub fn sky_visible(&self) -> bool {
         self.app.borrow().sky_visible
     }
@@ -2434,42 +2427,10 @@ impl Viewer {
             .unwrap_or_default()
     }
 
-    /// Rebinds the composed group to another recovered enemy variant: the
-    /// faction body texture and the single weapon mesh move together, exactly
-    /// as `loadEnemyCharacterModel` binds them.
-    ///
-    /// `texture_images` carries one decoded image per scene material, as the
-    /// standalone entry points take it; the page rebuilds it for the variant's
-    /// `p*.png` and the body materials it covers.
-    pub fn set_character_archetype(
-        &self,
-        archetype: i8,
-        texture_images: js_sys::Array,
-    ) -> Result<(), JsValue> {
-        let mut app = self.app.borrow_mut();
-        if app.character.is_none() {
-            return Err(JsValue::from_str("viewer is not a character exhibit"));
-        }
-        let visible = CharacterExhibit::visibility(&app.scene, archetype)?;
-        let materials = material_bind_groups(
-            &app.device,
-            &app.queue,
-            &app.pipelines.layouts,
-            &app.scene,
-            &texture_images,
-        );
-        app.material_bind_groups = materials.bind_groups;
-        app.material_texture_bytes = materials.texture_bytes;
-        app.distinct_material_textures = materials.distinct_textures;
-        app.active_material_set_id = None;
-        if let Some(exhibit) = app.character.as_mut() {
-            exhibit.archetype = archetype;
-            exhibit.visible = visible;
-        }
-        Ok(())
-    }
-
-    /// Re-composes the enemy with a texture set that is already GPU-resident.
+    /// Rebinds the composed group to another recovered enemy variant with a
+    /// texture set that is already GPU-resident: the faction body texture and
+    /// the single weapon mesh move together, exactly as
+    /// `loadEnemyCharacterModel` binds them.
     pub fn set_character_archetype_preloaded(
         &self,
         archetype: i8,

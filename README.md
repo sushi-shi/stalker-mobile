@@ -65,12 +65,15 @@ progress.
 | --- | --- |
 | Move or aim | Arrow keys or WASD, mouse |
 | Centre key / fire | Enter, Space, or left mouse button |
-| Left soft key | Q or Backspace |
-| Right soft key | E or Escape |
-| Walk through / fullscreen (browser) | F |
+| Left soft key | Q or Escape |
+| Right soft key | E |
+| Walk through | 0 or X |
+| Fullscreen (browser) | F |
 | Reload | R |
-| First aid | H |
-| Scope | Z |
+| First aid | T |
+| PDA | Z |
+| Sort inventory | S |
+| Pause | P |
 | Phone keypad | Number row |
 
 ## License

@@ -11,8 +11,7 @@ import {
   levelCameraState,
   numericAttribute,
 } from "./helpers";
-import { existsSync, writeFileSync } from "node:fs";
-import path from "node:path";
+import { writeFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 
 const woodReel = "1175ae798b6fe8de2c96bce1e2f348ff20491d9930f6c140bebf0c9dc00be854";
@@ -1015,9 +1014,6 @@ const bandit0Observation = (page: Page, slot: string) =>
 
 test("the Rust menu stays interactive while l0 loads in the background", async ({ page, browserErrors: _browserErrors }) => {
   test.setTimeout(180_000);
-  const jar = path.resolve("../_originals/nokia-n70_ru.jar");
-  test.skip(!existsSync(jar), "original archives are intentionally not distributed");
-
   let releaseLevel!: () => void;
   const levelGate = new Promise<void>((resolve) => { releaseLevel = resolve; });
   await page.addInitScript(() => localStorage.removeItem("stalker-play-settings"));
@@ -1077,9 +1073,6 @@ test("the Rust menu stays interactive while l0 loads in the background", async (
 
 test("a background browser tab keeps menu music alive", async ({ page, browserErrors: _browserErrors }) => {
   test.setTimeout(180_000);
-  const jar = path.resolve("../_originals/nokia-n70_ru.jar");
-  test.skip(!existsSync(jar), "original archives are intentionally not distributed");
-
   await page.goto("/play/?test=1", { waitUntil: "domcontentloaded" });
   await expect.poll(() => page.evaluate(() => Boolean(
     (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame,
@@ -1104,9 +1097,6 @@ test("a background browser tab keeps menu music alive", async ({ page, browserEr
 
 test("main and in-game menus share fullscreen and save-transfer settings", async ({ page, browserErrors: _browserErrors }) => {
   test.setTimeout(180_000);
-  const jar = path.resolve("../_originals/nokia-n70_ru.jar");
-  test.skip(!existsSync(jar), "original archives are intentionally not distributed");
-
   await page.addInitScript(() => {
     HTMLElement.prototype.requestFullscreen = function requestFullscreen() {
       (window as unknown as Record<string, string>).__stalkerFullscreenTarget = this.className;
@@ -1190,9 +1180,6 @@ test("main and in-game menus share fullscreen and save-transfer settings", async
 
 test("uploading a save installs the startup Load Game row without loading it", async ({ page, browserErrors: _browserErrors }) => {
   test.setTimeout(180_000);
-  const jar = path.resolve("../_originals/nokia-n70_ru.jar");
-  test.skip(!existsSync(jar), "original archives are intentionally not distributed");
-
   await openPlay(page);
   await expect.poll(() => chromeScreen(page)).toBe("sound_confirm");
   await pressKey(page, "KeyE");
@@ -1227,9 +1214,6 @@ test("uploading a save installs the startup Load Game row without loading it", a
 
 test("saving then returning to the main menu exposes the same slot", async ({ page, browserErrors: _browserErrors }) => {
   test.setTimeout(180_000);
-  const jar = path.resolve("../_originals/nokia-n70_ru.jar");
-  test.skip(!existsSync(jar), "original archives are intentionally not distributed");
-
   await openPlay(page);
   await expect.poll(() => chromeScreen(page)).toBe("sound_confirm");
   await pressKey(page, "KeyE");
@@ -1286,9 +1270,6 @@ test("saving then returning to the main menu exposes the same slot", async ({ pa
 
 test("typing letov on the main menu schedules the hidden track", async ({ page, browserErrors: _browserErrors }) => {
   test.setTimeout(180_000);
-  const jar = path.resolve("../_originals/nokia-n70_ru.jar");
-  test.skip(!existsSync(jar), "original archives are intentionally not distributed");
-
   await openPlay(page);
   if ((await chromeScreen(page)) === "sound_confirm") await pressKey(page, "KeyE");
   await expect.poll(() => chromeScreen(page)).toBe("main_menu");
@@ -1305,9 +1286,6 @@ test("typing letov on the main menu schedules the hidden track", async ({ page, 
 
 test("sound confirmation starts preprocessed menu music without blocking menu paint", async ({ page, browserErrors: _browserErrors }) => {
   test.setTimeout(180_000);
-  const jar = path.resolve("../_originals/nokia-n70_ru.jar");
-  test.skip(!existsSync(jar), "original archives are intentionally not distributed");
-
   await page.addInitScript(() => localStorage.removeItem("stalker-play-settings"));
   await openPlay(page);
   await expect.poll(() => chromeScreen(page)).toBe("sound_confirm");
@@ -1381,9 +1359,6 @@ test("sound confirmation starts preprocessed menu music without blocking menu pa
 
 test("WebGPU plays the live gameplay slice on the play page", async ({ page, browserErrors: _browserErrors }, testInfo) => {
   test.setTimeout(300_000);
-  const jar = path.resolve("../_originals/nokia-n70_ru.jar");
-  test.skip(!existsSync(jar), "original archives are intentionally not distributed");
-
   // Menu -> new game on l0, the campaign's recovered starting location.
   await page.goto("/play/?test=1", { waitUntil: "networkidle" });
   // The page ships its own game content now: there is no page-level launch,
