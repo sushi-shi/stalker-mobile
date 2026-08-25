@@ -393,8 +393,9 @@ test("WebGPU opens pers.m3g weapon nodes without a character", async ({ page, br
   expect(state.archetype).toBe(-1);
   expect(state.nodes).toEqual([22]);
   // Node 50 is an animated muzzle locator, not scene illumination. The
-  // standalone presentation replaces it with one neutral museum fill.
-  expect(state.lights).toBe(1);
+  // standalone presentation replaces it with the two-light inspection rig:
+  // the low ambient floor plus the camera-following directional key.
+  expect(state.lights).toBe(2);
   expect(state.animationTime).toBe(0);
   expect(state.distance).toBeGreaterThan(0);
   expect(Number.isFinite(state.distance)).toBe(true);

@@ -1460,6 +1460,19 @@ impl App {
             .camera
             .scoped_matrix(width as f32 / height as f32, self.far_clip_radius());
         let view = camera_view(&self.camera, matrix);
+        // The character rig's key light follows the camera, so an orbited
+        // back is as legible as the front. A directional light's aim is its
+        // transformed local -Z, so rotating -Z onto the camera forward aims
+        // the key along the view.
+        if self.character.is_some() {
+            let forward = self.camera.forward();
+            if let Some(key) = self.scene.lights.iter_mut().find(|light| {
+                light.user_id == stalker_present::CHARACTER_INSPECTION_KEY_LIGHT_USER_ID
+            }) {
+                key.transform.orientation =
+                    glam::Quat::from_rotation_arc(glam::Vec3::NEG_Z, forward).to_array();
+            }
+        }
         self.queue.write_buffer(
             &self.camera_buffer,
             0,

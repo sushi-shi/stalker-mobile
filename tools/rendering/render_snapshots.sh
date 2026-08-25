@@ -51,6 +51,6 @@ if [ "${STALKER_RENDER_SNAPSHOTS_UPDATE:-}" = 1 ]; then
   # first and say in the commit what moved and why. The verification below then
   # runs over the file just written, so a re-record that produced the wrong
   # number of snapshots still fails.
-  sha256sum -- *.png > checksums.sha256
+  sha256sum -- *.png > "$CHECKSUMS_MANIFEST"
 fi
 verify_checksums

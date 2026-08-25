@@ -23,12 +23,17 @@
 # One snapshot per renderer invocation in render_snapshots.sh.
 SNAPSHOT_COUNT=5
 
+# The manifest is tracked in the repository (the PNGs themselves are derived
+# from fetched resources and stay ignored), so a fresh clone still has the
+# baseline to verify a regeneration against.
+CHECKSUMS_MANIFEST="${CHECKSUMS_MANIFEST:-$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/render-snapshots.sha256}"
+
 verify_checksums() {
   local recorded
-  recorded="$(grep -cE '^[0-9a-f]{64} [ *].+' checksums.sha256 || true)"
+  recorded="$(grep -cE '^[0-9a-f]{64} [ *].+' "$CHECKSUMS_MANIFEST" || true)"
   if [ "$recorded" -ne "$SNAPSHOT_COUNT" ]; then
-    echo "checksums.sha256 carries $recorded well-formed rows, expected $SNAPSHOT_COUNT" >&2
+    echo "$CHECKSUMS_MANIFEST carries $recorded well-formed rows, expected $SNAPSHOT_COUNT" >&2
     return 1
   fi
-  sha256sum --check --strict checksums.sha256
+  sha256sum --check --strict "$CHECKSUMS_MANIFEST"
 }

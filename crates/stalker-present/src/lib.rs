@@ -36,6 +36,13 @@ use stalker_engine::{GameSnapshot, InspectionCamera, InspectionSnapshot, PlayMod
 pub const FAITHFUL_LOGICAL_WIDTH: u32 = 176;
 pub const FAITHFUL_LOGICAL_HEIGHT: u32 = 208;
 
+/// The synthetic key light [`prepare_character_inspection_scene`] adds. The
+/// id is far outside every recovered user-ID range, so it can never collide
+/// with archival node identity; the museum viewer finds it by this id and
+/// re-aims it at the camera every frame, which is what keeps an orbited
+/// back as legible as the front.
+pub const CHARACTER_INSPECTION_KEY_LIGHT_USER_ID: u32 = u32::MAX;
+
 /// Makes the recovered shared character model legible as a standalone museum
 /// exhibit without changing its archival node inventory.
 ///
@@ -43,11 +50,15 @@ pub const FAITHFUL_LOGICAL_HEIGHT: u32 = 208;
 /// runtime duplicates it with rendering disabled and reads only its animated
 /// transform as a muzzle-flash locator. Leaving it active in a standalone
 /// exhibit makes it the only illumination and leaves the body and weapon
-/// meshes almost black. This recognizes the full character container, removes
-/// only that locator from the presentation scene's active lights, and replaces
-/// it with a neutral ambient fill. Intensity 1.5 compensates the shared M3G
-/// weapon material's 149/255 ambient reflectance without rewriting recovered
-/// material or texture values.
+/// meshes almost black. This recognizes the full character container,
+/// removes that locator from the presentation scene's active lights, and
+/// installs a two-light inspection rig: a low ambient floor plus a white
+/// directional key. The character's materials and vertex colors are
+/// all-white, so a bright ambient fill alone would clamp the lit term to
+/// one and flatten the model into raw texels with no shading (the
+/// hollow-backed look); the directional key restores form, and the viewer
+/// steers it to follow the camera so every orbited side stays lit. Its
+/// default aim is the local -Z the thumbnail exporters already face.
 pub fn prepare_character_inspection_scene(scene: &mut stalker_scene::Scene) -> bool {
     let is_character_model = CHARACTER_BODY_USER_IDS.iter().all(|user_id| {
         scene
@@ -62,9 +73,14 @@ pub fn prepare_character_inspection_scene(scene: &mut stalker_scene::Scene) -> b
         scene
             .lights
             .retain(|light| light.user_id != stalker_engine::MUZZLE_FLASH_LIGHT_USER_ID);
-        let mut fill = stalker_scene::outside_level_inspection_light();
-        fill.intensity = 1.5;
-        scene.lights.push(fill);
+        let mut floor = stalker_scene::outside_level_inspection_light();
+        floor.intensity = 0.35;
+        scene.lights.push(floor);
+        let mut key = stalker_scene::outside_level_inspection_light();
+        key.user_id = CHARACTER_INSPECTION_KEY_LIGHT_USER_ID;
+        key.mode = 129;
+        key.intensity = 0.9;
+        scene.lights.push(key);
     }
     is_character_model
 }
@@ -667,10 +683,17 @@ mod tests {
         scene.lights.push(locator.clone());
 
         assert!(prepare_character_inspection_scene(&mut scene));
-        assert_eq!(scene.lights.len(), 1);
-        assert_eq!(scene.lights[0].user_id, 0);
+        // A low ambient floor plus the steerable directional key. A bright
+        // ambient fill alone would clamp the all-white materials to flat
+        // texels — the hollow-backed regression.
+        assert_eq!(scene.lights.len(), 2);
         assert_eq!(scene.lights[0].mode, 128);
-        assert_eq!(scene.lights[0].intensity, 1.5);
+        assert_eq!(scene.lights[0].intensity, 0.35);
+        assert_eq!(scene.lights[1].mode, 129);
+        assert_eq!(
+            scene.lights[1].user_id,
+            CHARACTER_INSPECTION_KEY_LIGHT_USER_ID
+        );
 
         // A generic M3G palette that merely reuses user ID 50 is not enough
         // to identify the character container and must retain its real light.
