@@ -75,8 +75,8 @@ flowchart LR
 2. Rich build-bound placement metadata and the renderer manifest are related
    contracts, not interchangeable structs. Both the exporter preview and the
    browser viewer use explicit projections.
-3. A campaign's current level and a host's resident uploaded level can differ
-   during loading. `ResidentLevel` owns that comparison and both hosts consume
+3. A campaign's current level and a host's resident GPU-uploaded level can
+   differ during loading. `ResidentLevel` owns that comparison and both hosts consume
    the same resident-scene policy.
 4. Audio policy is shared; actual scheduling and sample delivery remain
    platform-specific.

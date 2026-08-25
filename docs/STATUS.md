@@ -1,8 +1,18 @@
 # Status
 
-Last updated: 2026-08-24
+Last updated: 2026-08-25
 
 ## Completed
+
+- Made the repository resource-free under CC0 (2026-08-25). Every surviving
+  archive, the copied WAV excerpts, and the recovered format fixtures moved to
+  the private sibling `stalker-resources` repository, fetched with
+  `nix run .#fetch-resources -- <path-or-url>` (`just bootstrap <resources>`
+  chains fetch, classify, and catalog); no resource location is baked into
+  this repository. Git history was rewritten to purge every copied binary and
+  normalize author identity, and a clean-slate clone was proven: wipe →
+  bootstrap → `just site-build` → browser smoke and save restore, with an
+  identical content fingerprint.
 
 - Gave the campaign's two hard choices real consequences (2026-08-24),
   both as authored data over the one-owner model. **Whistler:** refusing
@@ -10,9 +20,7 @@ Last updated: 2026-08-24
   the spoken artifact, authored body trigger 30 (`transfer = [124]`) is
   staged on his interactive at the refusal, and the Moonlight is
   searched off his corpse through the standard transfer flow while the
-  250 money keeps its immediate grant (money never waits on a body); his
-  character holds the shared corpse frame under the `whistler-dead`
-  scene variant and resident scenes reload in place.
+  250 money keeps its immediate grant (money never waits on a body).
   **Manikovskiy:** the kill choice shoots him where he sits — the same
   death, with the shot heard on the choice press. The recovered graph is
   unchanged; the engine stages one of the four authored body triggers
@@ -25,9 +33,8 @@ Last updated: 2026-08-24
   scene variants, no staleness counters. Alongside: an abandoned conversation
   re-arms its speaker's interactive (the Kobold l16 softlock shape), and
   the dead shipped 104/105 price rows are gone. Gates:
-  `manikovskiy_hostility.rs`, `manikovskiy_staging.rs`,
-  `whistler_camp.rs`, `whistler_death_staging.rs`, each proven able to
-  fail.
+  `manikovskiy_death.rs`, `whistler_camp.rs`, and
+  `speaker_death_frames.rs`, each proven able to fail.
 
 - Typed the loose integer constants (2026-08-24), in four phases with no
   behavior or wire change. Open sets became transparent newtypes whose named
@@ -1958,7 +1965,8 @@ Last updated: 2026-08-24
   camera state bit-equal across scope toggles, Firefox WebGL2 goldens 4/4
   unchanged, and 803 workspace tests.
 
-- Completed the modern-engine museum/editor stage (2026-08-13). A shared
+- Completed the modern-engine museum/editor stage (2026-08-13; the editor
+  half was withdrawn 2026-08-16). A shared
   `InspectionRuntime` now owns section, viewpoint, canonical camera pose, and
   animation time for the public museum; `LevelPartitions` only describes
   immutable resident GPU primitive/light ranges. The JAR-backed exhibit editor
@@ -1982,7 +1990,8 @@ Last updated: 2026-08-24
   reports no adapter environment-wide (32 tests blocked, zero pixel
   mismatches), so Firefox remains the WebGL2 evidence harness.
 
-- Added the first usable browser exhibit-editor slice (2026-08-12) at
+- Added the first usable browser exhibit-editor slice (2026-08-12; withdrawn
+  2026-08-16) at
   `/museum/editor/`. It requires a user-supplied JAR and keeps its bytes local;
   Rust/WASM imports all recovered levels and exposes the actual room graph,
   connections, cameras, and inspection/render snapshots. The SVG board starts
@@ -3930,9 +3939,6 @@ it does not prove the output matches the device.
 10. Decode localized glyph tables.
 11. Validate rendering behavior against a Java ME reference runtime or captured
    gameplay.
-12. Implement the Rust vertical slice and complete native Linux runtime along
-   the boundaries in `RUST_PORT.md`, then migrate the museum's WASM viewer to
-   the same shared scene/animation/GPU APIs.
 
 ## Open questions
 

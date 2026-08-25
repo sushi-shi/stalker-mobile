@@ -86,7 +86,7 @@ never literal copied binaries. Resources live in exactly three layers:
    `nix run .#fetch-resources -- <checkout-path-or-git-url>` (or the same
    value in `$STALKER_RESOURCES`) copies them from the externally named
    source into their git-ignored working locations — no resources
-   location is ever baked into this repository — — `_originals/`,
+   location is ever baked into this repository — `_originals/`,
    `crates/stalker-audio/assets/`,
    `crates/stalker-formats/tests/fixtures/` — and
    `tools/originals/verify.py` (also `just originals-verify`) reconciles
@@ -101,19 +101,3 @@ never literal copied binaries. Resources live in exactly three layers:
    are rebuilt from layers 1 and 2 through the tools and are never backed
    up or committed.
 
-## Deliberately deferred until review
-
-This reorganization does not create or select names for a modern game-domain
-crate, engine/runtime crate, desktop application, or runtime-backed museum
-application. It also does not move existing museum logic into a claimed shared
-engine merely because both future frontends may need it.
-
-Phase two should first agree on the smallest runtime API that can support:
-
-1. the modern desktop game;
-2. a WASM game runtime;
-3. museum scenes backed by the same world, animation, camera, and renderer; and
-4. museum-only inspection controls such as free camera and cross-map travel.
-
-Only then should code be extracted from the current viewer or rewritten behind
-those contracts.

@@ -804,7 +804,7 @@ with `α = 0` contributes nothing, so discarding it cannot change a pixel's
 colour, and with no partial alpha every surviving texel is fully opaque. Both
 defects disappear together and draw order stops mattering.
 
-What makes the class safe is measurement, not the name of a file. Across all 47
+What makes the class safe is measurement, not the name of a file. Across all 46
 archives the only `ALPHA` textures are `texforest1.png` and `textree1..3.png`,
 every one binary; the only partial-alpha images anywhere are two LCDUI overlays
 no material binds. A test re-reads that from the corpus and fails if a payload

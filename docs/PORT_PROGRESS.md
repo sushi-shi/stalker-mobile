@@ -31,6 +31,11 @@ defects are resolved and gated.
 
 ## Two implementations
 
+> **Superseded plan (2026-07, retained as record).** The named crates below
+> (`stalker-game`, `stalker-game-native`, `stalker-data`) were never created;
+> the idiomatic implementation shipped as `stalker-content`/`stalker-engine`/
+> `stalker-present` per `MODERN_ENGINE_PLAN.md`.
+
 This is deliberate and affects how everything below is structured.
 
 | | Implementation #1 | Implementation #2 |

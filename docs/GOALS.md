@@ -1,5 +1,10 @@
 # Goals and working rules
 
+> **Historical charter (2026-06, retained as record).** The goals below are
+> largely delivered: the Rust engine, the native and browser game, and the
+> museum migration exist. Current status lives in `STATUS.md`; the shipping
+> architecture in `MODERN_ENGINE_PLAN.md`.
+
 ## Goal
 
 Recover the Java codebase of Qplaze's 2007 `Stalker` 1.1.0 and produce a
@@ -35,9 +40,9 @@ behavior and content matching the best available Java ME builds.
 ## Chosen strategy
 
 Use the decompiled Java as a behavioral specification, not as trusted source.
-Start a Rust reimplementation after the formats and game-state model are
-understood. Keep Java-native compilation as a fallback experiment, not the main
-architecture.
+The Rust reimplementation started once the formats and game-state model were
+understood and is now the shipped runtime. Java-native compilation stayed a
+fallback experiment, not the main architecture.
 
 Reasons:
 
@@ -71,10 +76,10 @@ That named model is the specification for the Rust port. A compilable cleaned
 Java edition may also be produced as a preservation artifact, but it must not
 erase variant behavior or imply that recovered names are original names.
 
-The complete runtime replacement and its browser reuse are staged in
-`RUST_PORT.md`. Native Linux is the primary game target. The existing museum
-remains useful as a format/rendering laboratory, then progressively moves from
-its viewer-specific code onto the same Rust engine crates used by the game.
+The complete runtime replacement and its browser reuse were staged in
+`RUST_PORT.md` and are delivered: native Linux and the browser play page are
+co-equal ship targets, and the museum runs on the same Rust engine crates as
+the game.
 
 ## Workspace rules
 

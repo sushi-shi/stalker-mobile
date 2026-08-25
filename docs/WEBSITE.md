@@ -43,6 +43,10 @@ plain links, static illustrations, and minimal client-side behavior. The visual
 hierarchy should come from typography and rules rather than gradients, cards,
 animation, or cinematic hero sections.
 
+The site also serves the playable game at `/play/`: the WASM engine over the
+exported play tree that `just site-build` bakes (`just site-data-play` bakes
+it alone), with locally saved games and save import/export.
+
 Museum routes are the deliberate exception. They use a separate dark display
 surface and may initialize the Rust/WASM viewer, texture controls, animation
 timeline, camera controls, or audio playback when the artifact requires them.
@@ -170,7 +174,9 @@ pending.
 
 ## Publication rule
 
-Keep the encyclopedia generator separate from a publicly deployable artifact.
-Raw third-party archives and resource blobs must not be published by default;
-deployment policy depends on confirmed redistribution rights. Metadata,
-locally-generated output, and public deployment should remain separable.
+The repository and everything it alone produces are CC0 and resource-free;
+the surviving archives live in the private `stalker-resources` repository
+(see `REPOSITORY_STRUCTURE.md`). The safe site profile is the deployable
+artifact: it must not expose source blobs, coordinates, models, textures, or
+placement manifests. The full profile embeds local research assets and stays
+local.

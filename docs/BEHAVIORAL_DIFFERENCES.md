@@ -523,12 +523,11 @@ clears:
   (`GameFrame::dead_speakers`, from the campaign facts alone) and the
   presenter holds his placed character on the shared corpse frame,
   pulled 2.2 units toward the entry viewpoint so the flat pose clears
-  the wall — the resident scene never rebuilds for a death. His placed character freezes on the shared corpse frame
-  (`whistler-dead` scene variant) and a resident scene rebuilds in place.
+  the wall — the resident scene never rebuilds for a death.
   The recovered graph keeps its spoken payout and no body trigger; content
   without the definitions row can never stage one. Gates:
   `stalker-engine/tests/whistler_camp.rs` and
-  `stalker-present/tests/whistler_death_staging.rs`.
+  `stalker-present/tests/speaker_death_frames.rs`.
 - Choosing to kill Manikovskiy now *shoots him where he sits* — the same
   death Whistler's refusal deals, with the shot heard on the choice
   press. The recovered graph is unchanged (its kill branch already
@@ -543,18 +542,10 @@ clears:
   without the definitions rows — the recovered set — keeps the silent
   resolution and no body. As a seated interactive he keeps every
   recovered rule; the conversation's kill choice is the one and only way
-  he dies. The engine converts his placed character into a live enemy record
-  at his own spot — the ordinary defeat, respawn, and clear machinery own
-  him from there — and while the row's recorded flag
-  (`chose-to-kill-manikovskiy`) stands, every rebuild of l10 restages
-  him, including across the save wire. His death drops exactly one
-  artifact from the authored pool `{120, 121, 122, 124}`, drawn with the
-  seeded session randomness, waiting on his own corpse through the
-  ordinary spoils search and claimed at most once per campaign. The
-  recovered kill choice stays a silent flag write with three unchanged
-  guards; the raw archive declares no `[[hostiles]]` row. Gates:
-  `stalker-engine/tests/manikovskiy_hostility.rs` and
-  `stalker-present/tests/manikovskiy_staging.rs`.
+  he dies. The recovered kill choice stays a silent flag write with
+  three unchanged guards. Gates:
+  `stalker-engine/tests/manikovskiy_death.rs` and
+  `stalker-present/tests/speaker_death_frames.rs`.
 
 ## Input and lifecycle
 

@@ -27,6 +27,6 @@ keeping an older suit in the inventory does not stack its protection.
    those two suits and green military medkits.
 4. At `l12s0`, buy Stalker overalls.
 
-The bundled `stalker-save-stats-20-all-items-10000.json` contains one of every
-real item type, including all six armors and all seven artifacts. It excludes
-the inert flashlight record 104 and unresolved/unobtainable records 105–106.
+The armor rows themselves are authored data owned by
+`crates/stalker-content/definitions/shipped.toml`; these tables restate them
+for play reference.

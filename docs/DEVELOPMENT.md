@@ -20,17 +20,30 @@ description.
 
 ## Everyday workflows
 
+A fresh clone must fetch resources first — the repository is resource-free:
+
+```sh
+just bootstrap ../stalker-resources   # nix run .#fetch-resources + classify + catalog
+```
+
+Then:
+
 ```sh
 just game /path/to/nokia-n70_ru.jar
 just website
 just test
+just modern-check
 just check
 ```
 
 `just game` runs the native port and reads the supplied JAR directly. `just
-website` serves already-generated museum data. `just test` runs the Python,
-Java, and Rust test suites. `just check` is the complete handoff gate, including
+website` serves already-generated museum data (`just site-build` regenerates
+it, and `just site-data-play` bakes only the play tree). `just test` runs the
+Python, Java, and Rust test suites and `just modern-check` the modern engine
+and its browser target. `just check` is the complete handoff gate, including
 formatting, lints, WASM compilation, site validation, and browser tests.
+`just package-web-play` and `just package-desktop` build the deployable
+artifacts.
 
 ## Corpus and reconstruction
 

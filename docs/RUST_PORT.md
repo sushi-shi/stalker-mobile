@@ -1,5 +1,12 @@
 # Rust engine and game reimplementation
 
+> **Superseded (2026-08).** This is the original staging plan, retained as
+> record. The crate boundaries that actually shipped are `stalker-content`,
+> `stalker-engine`, `stalker-present`, and `stalker-audio` — the proposed
+> `stalker-data`/`stalker-game` split was never created. See
+> `MODERN_ENGINE_PLAN.md` for the shipping architecture. The variable-timestep
+> rationale and the Bevy-host decision below remain accurate.
+
 ## Proposed end state
 
 The production game and engine will be reimplemented in idiomatic Rust. A

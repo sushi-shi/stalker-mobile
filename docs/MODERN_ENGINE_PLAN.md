@@ -9,7 +9,8 @@ production code must never depend on it at runtime.
 The modern engine will:
 
 - run the N70-faithful game on Linux, Windows, and WASM;
-- import a user-supplied JAR automatically;
+- load the exported content tree as the one game source (original JARs stay
+  inspection evidence);
 - use ECS only for dynamic world objects;
 - store definitions, assets, and dialogue graphs in typed arenas and external
   data;
@@ -39,7 +40,7 @@ The architecture is now executable rather than only proposed:
   camera-prefix/player-walk behavior.
 - `stalker-present` provides the 176x208 faithful logical canvas, shared render
   snapshots, and unrestricted free-camera behavior.
-- The WASM museum exports the shared JAR importer and inspection/presentation
+- The WASM museum exports the shared importer and inspection/presentation
   path. `InspectionRuntime` is the single owner of section, viewpoint, camera
   pose, and animation state for the public museum; resident GPU partitions are
   immutable render ranges rather than another navigation state machine.
@@ -121,17 +122,19 @@ events. Narrow host capabilities cover asset input, clocks, save storage,
 audio, vibration, logging, and external URL requests.
 
 Native uses winit/wgpu and platform application storage. WASM uses a canvas,
-browser file selection, WebAudio, and IndexedDB. Both use the same importer,
-simulation, cameras, shaders, and render extraction.
+WebAudio, and IndexedDB. Both use the same importer, simulation, cameras,
+shaders, and render extraction.
 
-### Automatic JAR import
+### Content import
 
 ```text
-JAR bytes -> bounded legacy parsers -> validated ContentDatabase -> typed arenas
+exported tree members -> bounded legacy parsers -> validated ContentDatabase -> typed arenas
 ```
 
-Native accepts `--jar`; WASM uses a file picker and may cache the imported
-database in IndexedDB. No manual unpacking is exposed.
+The play page and desktop `--content` load the exported play tree — the only
+game source, baked by `stalker-play-export` with the authored definitions.
+The same importer reads raw JAR bytes for inspection tooling (museum, desktop
+`--jar`, oracles), which is evidence access, never a playable-game source.
 
 The initial implementation supports the N70 content profile. Asset-source
 abstractions must not prevent future overlays, but no mod resolver, scripting
@@ -300,7 +303,8 @@ part that mattered.
 
 ## Acceptance criteria
 
-- Every supported JAR imports without manual extraction.
+- The exported content tree imports without manual extraction; supported
+  original JARs import for inspection.
 - Malformed content produces structured source-linked diagnostics.
 - All 395 original text slots are accounted for.
 - Every release locale has complete keys and compatible variable signatures.
@@ -310,11 +314,8 @@ part that mattered.
 - ECS schedules remain deterministic under virtual clocks and seeded RNG.
 - State traces agree with Java and the strict transliteration.
 - A fresh profile can complete every ending and major optional branch.
-- Desktop, WASM, museum, and editor consume the same render snapshots and
-  shaders.
+- Desktop, WASM, and museum consume the same render snapshots and shaders.
 - Existing CPU snapshots and browser goldens remain active.
-- Exhibit layouts round-trip, validate, restore bookmarks, cross maps, and
-  preserve unrestricted free flight.
 - Modern saves round-trip on native and IndexedDB, and incompatible content is
   rejected clearly.
 - CI checks Linux, Windows, and `wasm32-unknown-unknown`.
