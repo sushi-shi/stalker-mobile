@@ -720,10 +720,13 @@ pub struct GameplayState {
     /// `World.mapTravelOriginSublevelId`.
     pub map_travel_origin_section: i8,
     /// The location the campaign stood at before the current one, or -1.
-    /// Session memory for the ambush draw's back-to-back exclusion; never
-    /// part of the save wire, so a restore forgets it and the next journey
-    /// filters by origin alone.
-    #[serde(skip, default = "previous_location_default")]
+    /// Memory for the ambush draw's back-to-back exclusion. It rides the
+    /// save wire: keeping it session-only meant a save at the camp and a
+    /// reload forgot the level just departed, and the very next journey
+    /// could deal that level's ambush room — the one-camp-hop déjà vu the
+    /// draw promises to exclude. Saves that predate the field restore as
+    /// -1 and filter by origin alone, exactly the old behavior.
+    #[serde(default = "previous_location_default")]
     pub previous_location: i32,
     /// Accepted encounter addition: while standing between locations, this
     /// is the exact recovered-map pixel where the ambush interrupted travel.
@@ -7566,6 +7569,37 @@ mod tests {
             is_map_location_available(&context, 3, 3, false),
             "the recovered map keeps the current-location courtesy"
         );
+    }
+
+    /// The back-to-back ambush exclusion survives a save. `previous_location`
+    /// rides the wire — a camp save and reload must still remember the level
+    /// just departed — while a save that predates the field restores as -1
+    /// and filters by origin alone.
+    #[test]
+    fn the_previous_location_survives_the_save_wire() {
+        let map = one_enemy_map(0.0, [0.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
+        let mut context = DialogueContext::default();
+        let mut random = JavaRandom::new(1);
+        let mut effects = FrameEffects::default();
+        let mut state = GameplayState::new_game(
+            &map,
+            crate::CharacterRig::default(),
+            0,
+            &mut context,
+            &mut random,
+            &BTreeMap::new(),
+            &mut effects,
+        );
+        state.previous_location = 3;
+        let wire = serde_json::to_string(&state).unwrap();
+        assert!(wire.contains("\"previous_location\":3"));
+        let restored: GameplayState = serde_json::from_str(&wire).unwrap();
+        assert_eq!(restored.previous_location, 3);
+
+        let legacy = wire.replace("\"previous_location\":3,", "");
+        assert!(!legacy.contains("previous_location"));
+        let restored: GameplayState = serde_json::from_str(&legacy).unwrap();
+        assert_eq!(restored.previous_location, -1, "pre-field saves forget");
     }
 
     /// Confirming while the marker is moving is ignored; confirming on the
