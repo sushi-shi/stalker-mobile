@@ -27,6 +27,7 @@ pub use level::{
     world_render_bundle, world_render_bundle_for_campaign, EnemySkinTier, LevelBundleError,
     LevelRenderAsset, LevelRenderBundle, SpeakerBody, AUTUMN_CAMP_LOCATION_ID,
     AUTUMN_CAMP_SCENE_ID, CHARACTER_BODY_USER_IDS, ENEMY_ARCHETYPE_COUNT, FACTION_BODY_TEXTURES,
+    PLAYER_ATTACHMENT_USER_ID,
 };
 
 use serde::{Deserialize, Serialize};

@@ -379,8 +379,14 @@ struct CharacterExhibit {
 }
 
 impl CharacterExhibit {
-    /// The primitives one enemy group draws: the twelve body meshes plus the
-    /// single weapon mesh the variant attaches.
+    /// The primitives one composed character draws: the twelve body meshes,
+    /// the single weapon mesh the variant attaches, and the third-person
+    /// player's backpack (`PLAYER_ATTACHMENT_MESH`, user ID 25). The
+    /// recovered M3G game appends the backpack only to the player group,
+    /// and in that lineage the backpack is the model's only authored back
+    /// coverage - without it the open-shelled rear reads as hollow. The
+    /// Mascot lineage needs none of this: its ported bodies are closed
+    /// shells with the pack modelled in, legible from every angle.
     fn visibility(scene: &stalker_scene::Scene, archetype: i8) -> Result<Vec<bool>, JsValue> {
         let weapon = stalker_present::enemy_weapon_user_id(archetype).ok_or_else(|| {
             JsValue::from_str(&format!("unsupported M3G enemy archetype {archetype}"))
@@ -390,7 +396,9 @@ impl CharacterExhibit {
             .iter()
             .map(|primitive| {
                 primitive.source_user_id.is_some_and(|user_id| {
-                    stalker_present::CHARACTER_BODY_USER_IDS.contains(&user_id) || user_id == weapon
+                    stalker_present::CHARACTER_BODY_USER_IDS.contains(&user_id)
+                        || user_id == stalker_present::PLAYER_ATTACHMENT_USER_ID
+                        || user_id == weapon
                 })
             })
             .collect())
@@ -1490,21 +1498,22 @@ impl App {
                     glam::Quat::from_rotation_arc(glam::Vec3::NEG_Z, forward).to_array();
             }
         }
-        self.queue.write_buffer(
-            &self.camera_buffer,
-            0,
-            bytemuck::bytes_of(&CameraUniform::new(
-                &view,
-                self.show_back_faces,
-                active_lights(
-                    &self.scene,
-                    self.level_partitions.as_ref(),
-                    self.selected_build_slot(),
-                    active_section,
-                ),
-                animation_time_ms,
-            )),
+        let mut camera_uniform = CameraUniform::new(
+            &view,
+            self.show_back_faces,
+            active_lights(
+                &self.scene,
+                self.level_partitions.as_ref(),
+                self.selected_build_slot(),
+                active_section,
+            ),
+            animation_time_ms,
         );
+        if self.character.is_some() {
+            camera_uniform = camera_uniform.with_shadowed_interiors();
+        }
+        self.queue
+            .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&camera_uniform));
         // Level scope refreshes every section's camera uniform with the
         // shared pose and that section's own light slice, so a draw is lit by
         // the room that placed it rather than by the active room.

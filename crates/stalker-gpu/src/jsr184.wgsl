@@ -75,7 +75,8 @@ fn vertex_main(input: VertexInput) -> VertexOutput {
 @fragment
 fn fragment_main(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
     var normal = input.normal;
-    if (material.parameters.z > 0.5 || camera.inspection.x > 0.5) && !front_facing {
+    if (material.parameters.z > 0.5
+        || (camera.inspection.x > 0.5 && camera.inspection.y < 0.5)) && !front_facing {
         normal = -normal;
     }
     let sampled = textureSample(material_texture, material_sampler, input.texcoord);

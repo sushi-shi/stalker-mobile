@@ -3946,9 +3946,14 @@ fn character_snapshot_assets(
             let mut loaded = stalker_render::load_catalog_scene(database, model_sha256, archive)?;
             stalker_present::prepare_character_inspection_scene(&mut loaded.scene);
             let mut scene = loaded.scene;
+            // The third-person player's backpack (user ID 25) is part of the
+            // composed character's authored silhouette; it keeps its own
+            // appearance, so it is visible but never faction-skinned.
             scene.primitives.retain(|primitive| {
                 primitive.source_user_id.is_some_and(|user_id| {
-                    set.body_user_ids.contains(&user_id) || user_id == option.weapon_user_id
+                    set.body_user_ids.contains(&user_id)
+                        || user_id == stalker_present::PLAYER_ATTACHMENT_USER_ID
+                        || user_id == option.weapon_user_id
                 })
             });
             scene.bounds =

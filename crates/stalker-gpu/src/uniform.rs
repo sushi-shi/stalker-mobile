@@ -44,7 +44,10 @@ pub struct GpuLight {
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct CameraUniform {
     pub view_projection: [[f32; 4]; 4],
-    /// `x` is the museum's two-sided inspection flag; the rest is reserved.
+    /// `x` is the museum's two-sided inspection flag; `y` set keeps interior
+    /// (back-facing) fragments on their outward normals instead of flipping
+    /// them toward the camera, so the inside of an open shell falls into
+    /// shadow rather than being lit as a second front. The rest is reserved.
     pub inspection: [f32; 4],
     /// `x` is the live light count, `y` is set when the scene is Z-up.
     pub light_meta: [f32; 4],
@@ -116,6 +119,16 @@ impl CameraUniform {
             ],
             lights,
         }
+    }
+
+    /// Keeps interior faces on their outward normals under the two-sided
+    /// inspection aid. An open authored shell (the shared character's head
+    /// has no rear triangles) otherwise shows its inside lit toward the
+    /// camera - a second, inverted front. Shadowed, it reads as the inside
+    /// of the garment.
+    pub fn with_shadowed_interiors(mut self) -> Self {
+        self.inspection[1] = 1.0;
+        self
     }
 }
 
