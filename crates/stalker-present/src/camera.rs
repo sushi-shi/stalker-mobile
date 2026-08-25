@@ -111,6 +111,10 @@ pub struct Camera {
     /// so flight could never be resumed. Leaving fly is a toolbar decision;
     /// losing the pointer only suspends input.
     pub pointer_captured: bool,
+    /// Vertical field of view in degrees. Every inspection and museum view
+    /// keeps the recovered 50; live play narrows it to 30 while the
+    /// Enfield's telescopic sight is active (`GameState.setPerspective`).
+    pub vertical_fov_degrees: f32,
 }
 
 impl Camera {
@@ -127,6 +131,7 @@ impl Camera {
             distance: radius * 2.7,
             radius,
             pointer_captured: false,
+            vertical_fov_degrees: 50.0,
         };
         camera.update_orbit_position();
         camera
@@ -309,7 +314,12 @@ impl Camera {
         let far = far_radius.map_or(far, |far_radius| {
             far.max(stalker_scene::inspection_clip_planes(far_radius, distance)[1])
         });
-        let projection = Mat4::perspective_rh(50.0f32.to_radians(), aspect.max(0.01), near, far);
+        let projection = Mat4::perspective_rh(
+            self.vertical_fov_degrees.to_radians(),
+            aspect.max(0.01),
+            near,
+            far,
+        );
         let target = if self.mode == CameraMode::Orbit {
             self.target
         } else {

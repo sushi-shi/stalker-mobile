@@ -1177,6 +1177,7 @@ enum HelpAction {
     Pause,
     Fullscreen,
     PdaMap,
+    Zoom,
 }
 
 impl HelpAction {
@@ -1192,6 +1193,7 @@ impl HelpAction {
             Self::Pause => &labels.pause,
             Self::Fullscreen => &labels.fullscreen,
             Self::PdaMap => &labels.pda_map,
+            Self::Zoom => &labels.zoom,
         }
     }
 }
@@ -1199,13 +1201,14 @@ impl HelpAction {
 /// The primary PC bindings shown by Help. Compatibility aliases such as the
 /// old number keys and F1/F2 remain accepted by the hosts but do not belong in
 /// the concise desktop instructions.
-const HELP_BINDINGS: [(&str, HelpAction); 10] = [
+const HELP_BINDINGS: [(&str, HelpAction); 11] = [
     ("wasd / arrows", HelpAction::Aim),
     ("space / enter", HelpAction::Fire),
     ("q / esc", HelpAction::Menu),
     ("e", HelpAction::Action),
     ("z", HelpAction::PdaMap),
     ("r", HelpAction::Reload),
+    ("c", HelpAction::Zoom),
     ("t", HelpAction::FirstAid),
     ("x", HelpAction::ReturnThroughDoor),
     ("p", HelpAction::Pause),

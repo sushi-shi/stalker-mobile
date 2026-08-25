@@ -27,6 +27,7 @@ return_through_door = "return through door"
 pause = "pause"
 fullscreen = "fullscreen"
 pda_map = "PDA map"
+zoom = "scope (enfield)"
 
 [saves]
 save_game = "save game"

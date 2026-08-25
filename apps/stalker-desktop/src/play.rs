@@ -328,6 +328,7 @@ impl PlayGpu {
                 free_flight: false,
             },
         );
+        self.camera.vertical_fov_degrees = frame.camera.vertical_fov_degrees;
         self.last_frame = Some(frame.clone());
     }
 
@@ -836,6 +837,7 @@ impl ApplicationHandler for PlayApp {
                         }
                         match code {
                             KeyCode::KeyR => gpu.pending.push(InputCommand::Reload),
+                            KeyCode::KeyC => gpu.pending.push(InputCommand::ToggleZoom),
                             KeyCode::KeyT => gpu.pending.push(InputCommand::UseFirstAid),
                             // The recovered digit-0 arm: back through the
                             // connection the player stands on (its own aim

@@ -97,6 +97,7 @@ fn command_name(command: &InputCommand) -> &'static str {
         InputCommand::ShopClose => "shop-close",
         InputCommand::DismissNarrative => "dismiss-narrative",
         InputCommand::EnterCurrentConnection => "enter-current-connection",
+        InputCommand::ToggleZoom => "toggle-zoom",
     }
 }
 

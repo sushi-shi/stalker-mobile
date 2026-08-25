@@ -27,6 +27,7 @@ return_through_door = "вярнуцца праз дзверы"
 pause = "паўза"
 fullscreen = "поўны экран"
 pda_map = "карта КПК"
+zoom = "аптычны прыцэл"
 
 [saves]
 save_game = "захаваць гульню"

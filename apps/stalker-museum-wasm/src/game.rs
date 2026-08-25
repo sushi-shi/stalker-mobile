@@ -502,6 +502,7 @@ impl crate::App {
                 free_flight: false,
             },
         );
+        self.camera.vertical_fov_degrees = frame.camera.vertical_fov_degrees;
         game.frame = Some(frame);
     }
 }

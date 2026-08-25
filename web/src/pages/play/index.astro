@@ -504,6 +504,11 @@ const base = import.meta.env.BASE_URL;
         case "KeyR":
           queued.push({ kind: "reload" });
           break;
+        case "KeyC":
+          // The recovered pound-key arm: the Enfield's telescopic sight.
+          // The engine owns the only-slot-3 guard and the cancel rules.
+          queued.push({ kind: "toggle_zoom" });
+          break;
         case "KeyT":
           queued.push({ kind: "use_first_aid" });
           break;

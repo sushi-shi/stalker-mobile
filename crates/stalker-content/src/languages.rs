@@ -222,6 +222,8 @@ pub struct HelpLabels {
     pub fullscreen: String,
     /// Opening the PDA's map (`Z` on PC), once the PDA is carried.
     pub pda_map: String,
+    /// The Enfield's telescopic sight toggle (`C` on PC).
+    pub zoom: String,
 }
 
 /// The symmetrical actions for the game's one save slot.
@@ -332,6 +334,7 @@ impl HelpLabels {
             &self.pause,
             &self.fullscreen,
             &self.pda_map,
+            &self.zoom,
         ]
         .into_iter()
         .map(String::as_str)
@@ -1042,6 +1045,7 @@ return_through_door = "return xx"
 pause = "pause xx"
 fullscreen = "fullscreen xx"
 pda_map = "pda map xx"
+zoom = "zoom xx"
 
 [saves]
 save_game = "save game xx"
@@ -1106,6 +1110,7 @@ return_through_door = "return yy"
 pause = "pause yy"
 fullscreen = "fullscreen yy"
 pda_map = "pda map yy"
+zoom = "zoom yy"
 
 [saves]
 save_game = "save game yy"

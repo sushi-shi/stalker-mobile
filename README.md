@@ -70,6 +70,7 @@ progress.
 | Walk through | 0 or X |
 | Fullscreen (browser) | F |
 | Reload | R |
+| Scope (Enfield only) | C |
 | First aid | T |
 | PDA | Z |
 | Sort inventory | S |

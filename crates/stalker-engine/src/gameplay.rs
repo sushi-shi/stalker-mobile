@@ -1030,6 +1030,8 @@ pub struct FrameInput {
     pub dismiss_narrative: bool,
     /// The recovered digit-0 arm: enter the connection the player stands on.
     pub enter_current_connection: bool,
+    /// The recovered pound-key arm: toggle the Enfield's telescopic sight.
+    pub toggle_zoom: bool,
 }
 
 /// Host-visible effects the frame pushed.
@@ -5880,6 +5882,14 @@ impl GameplayState {
         }
         if input.reload {
             self.reload_weapon(context, effects);
+        }
+        // The recovered pound-key arm: `if (currentWeaponSlot == 3)` — only
+        // the Enfield L85S carries the telescopic sight, and the toggle is a
+        // silent no-op on every other slot. The FOV change is presentation
+        // (`GameState.setPerspective(30, ...)` vs 50); reload, weapon switch,
+        // and the right soft key drop the zoom through their own arms.
+        if input.toggle_zoom && self.player.current_weapon_slot == weapon_slot::ENFIELD_L85S {
+            self.player.zoom_active = !self.player.zoom_active;
         }
         if input.use_first_aid {
             if has_item(context, item_id::FIELD_FIRST_AID_KIT) {

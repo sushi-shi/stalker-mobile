@@ -23,20 +23,8 @@ impl Writer {
         }
     }
 
-    pub fn len(&self) -> usize {
-        self.data.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.data.is_empty()
-    }
-
     pub fn into_bytes(self) -> Vec<u8> {
         self.data
-    }
-
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.data
     }
 
     pub fn u8(&mut self, value: u8) -> &mut Self {
@@ -178,18 +166,6 @@ impl BitWriter {
 
     pub fn i16_le(&mut self, value: i16) {
         self.bytes(&value.to_le_bytes());
-    }
-
-    pub fn u32_le(&mut self, value: u32) {
-        self.bytes(&value.to_le_bytes());
-    }
-
-    pub fn len(&self) -> usize {
-        self.data.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.data.is_empty()
     }
 
     pub fn into_bytes(self) -> Vec<u8> {

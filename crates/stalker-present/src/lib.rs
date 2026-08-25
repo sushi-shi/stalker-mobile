@@ -394,7 +394,13 @@ impl Presentation {
                 // Gameplay retains the original up-positive pitch; the
                 // shared inspection camera consumes down-positive pitch.
                 pitch_degrees: -scene_pose.camera.pitch_degrees,
-                vertical_fov_degrees: 50.0,
+                // The recovered `GameState.setPerspective` pair: the
+                // Enfield's telescopic sight narrows 50 degrees to 30.
+                vertical_fov_degrees: if gameplay.player.zoom_active {
+                    30.0
+                } else {
+                    50.0
+                },
                 free_flight: false,
             },
             enemies,

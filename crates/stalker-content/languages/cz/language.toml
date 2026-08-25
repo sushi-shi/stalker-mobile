@@ -25,6 +25,7 @@ return_through_door = "vrátit se dveřmi"
 pause = "pauza"
 fullscreen = "celá obrazovka"
 pda_map = "mapa PDA"
+zoom = "puškohled"
 
 [saves]
 save_game = "uložit hru"

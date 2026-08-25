@@ -75,7 +75,7 @@ CONTROLS (--play):
     arrows/WASD + mouse   move and aim
     Space/Enter/LMB       centre key / fire
     Q / Esc               left soft key        E  right soft key
-    R  reload   T  first aid   0/X  walk through   Z  PDA
+    R  reload   C  scope (Enfield)   T  first aid   0/X  walk through   Z  PDA
     S  sort inventory   P  pause   F/F11  fullscreen   F5  quicksave
     number row            phone keypad
 ";

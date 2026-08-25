@@ -27,6 +27,7 @@ return_through_door = "wróć przez drzwi"
 pause = "pauza"
 fullscreen = "pełny ekran"
 pda_map = "mapa PDA"
+zoom = "celownik optyczny"
 
 [saves]
 save_game = "zapisz grę"

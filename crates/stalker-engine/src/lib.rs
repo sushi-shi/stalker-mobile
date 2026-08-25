@@ -168,6 +168,11 @@ pub enum InputCommand {
     /// the player is standing on — the only way back through a door whose
     /// own aim window is degenerate because the camera stands in it.
     EnterCurrentConnection,
+    /// The recovered pound-key arm: toggles the Enfield L85S's built-in
+    /// telescopic sight. The engine owns the recovered guard (only weapon
+    /// slot 3 has a scope) and the cancel rules (reload, weapon switch, and
+    /// the right soft key all drop the zoom).
+    ToggleZoom,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1549,6 +1554,7 @@ impl GameSession {
                 InputCommand::ShopClose => input.shop_close = true,
                 InputCommand::DismissNarrative => input.dismiss_narrative = true,
                 InputCommand::EnterCurrentConnection => input.enter_current_connection = true,
+                InputCommand::ToggleZoom => input.toggle_zoom = true,
             }
         }
         if let Some(paused) = pause {
@@ -2323,6 +2329,7 @@ impl GameSession {
                 InputCommand::AimKey { .. }
                 | InputCommand::Reload
                 | InputCommand::UseFirstAid
+                | InputCommand::ToggleZoom
                 | InputCommand::OpenMap
                 | InputCommand::MapNext
                 | InputCommand::MapPrevious
