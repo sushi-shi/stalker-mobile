@@ -33,18 +33,19 @@ const MEBIBYTE = 1024 * 1024;
 /// The exhibits measured, and what each one is here to catch.
 ///
 /// The combined l0 exhibit is the level the Firefox goldens already drive and
-/// the widest resident variant family in the corpus. The old two-build and
-/// seven-build pages are now one nine-build node with one selector, so measuring
-/// either payload address exercises the same resident allocation.
+/// the widest resident variant family in the corpus. Its build selector holds
+/// one set per placed-content group: builds whose placed rows resolve
+/// identically share a set, which is why the count is seven rather than one
+/// per build.
 const exhibits = [
   {
-    name: "l0-nine-set",
+    name: "l0-seven-set",
     sha: "b0ad2a3f56dc9c62d8491716822784e10b1f80181473b3b7e3a5100915fdf7b3",
     query: "objects=set-0&test=1",
-    builds: 9,
-    // Measured 1.99 MiB for 1,577 material slots sharing 27 uploads across all
-    // nine builds. The ceiling leaves room for one newly resolved atlas while
-    // still catching a duplicate-upload regression.
+    builds: 7,
+    // Measured 1.99 MiB for 1,143 material slots sharing 27 uploads across
+    // all seven sets. The ceiling leaves room for one newly resolved atlas
+    // while still catching a duplicate-upload regression.
     textureCeilingMiB: 2.3,
     maximumDistinctTextures: 32,
   },

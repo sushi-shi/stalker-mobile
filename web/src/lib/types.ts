@@ -233,7 +233,7 @@ export interface LevelObjectReference {
 export interface LevelObjectSet {
   id: string;
   runtime_profile: "m3g" | "mascot";
-  /** The build's `objects` registry, which bound these placements. */
+  /** A representative `objects` registry among the merged builds. */
   registry_name: string;
   registry_sha256: string;
   registry_url: string | null;

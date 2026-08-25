@@ -17,7 +17,9 @@ const twoRoomLevel = "b0ad2a3f56dc9c62d8491716822784e10b1f80181473b3b7e3a5100915
 // `ForestDecors.m3g` foliage declares `CompositingMode.ALPHA`. The Mascot
 // `l0` above has none, so it cannot see that failure class at all.
 const m3gLevel = "dfd5a5dc87b5e89e6e6edf95cfc63928e34d066bb78a9d9f1a2ca1a92e5b44c9";
-const m3gLevelSet = "set-6";
+// The N70 build's object set on that level. Set ids are ordinals over the
+// placed-content groups, so they shift when builds merge into one set.
+const m3gLevelSet = "set-4";
 const viewport = { width: 1280, height: 800 };
 const poses = [
   { name: "room-z1-default", yawOffset: 0, pitch: 0.25 },

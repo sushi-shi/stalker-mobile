@@ -132,10 +132,12 @@ struct LevelObjectReference {
 struct LevelObjectSet {
     id: String,
     runtime_profile: stalker_scene::LevelRuntimeProfile,
-    /// The build's `objects` registry: the table that binds every placed model
-    /// index to its archive model and atlas. It is a data file with nothing to
-    /// render on its own, so the level pages it produced are where it is
-    /// presented and where its payload stays reachable.
+    /// A representative `objects` registry among the merged builds: the table
+    /// that binds every placed model index to its archive model and atlas. It
+    /// is a data file with nothing to render on its own, so the level pages it
+    /// produced are where it is presented and where its payload stays
+    /// reachable. Builds whose registry bytes differ but resolve to identical
+    /// objects and enemy resources share one set, so this names the first.
     registry_name: String,
     registry_sha256: String,
     registry_url: Option<String>,
@@ -3264,9 +3266,19 @@ fn level_object_sets(
     resources_by_build: &HashMap<i64, HashMap<String, BuildResource>>,
     registries_by_build: &HashMap<i64, BuildObjectRegistry>,
     profile: ExportProfile,
+    level_data: &[u8],
 ) -> Result<(Vec<LevelObjectSet>, Vec<u8>)> {
     let mut sets: Vec<LevelObjectSet> = Vec::new();
     let mut canonical_registry: Option<&BuildObjectRegistry> = None;
+    // The registry rows and enemy archetypes this level actually places.
+    // The build selector answers "how does THIS map render per build", so
+    // builds whose resolutions differ only in rows the level never places
+    // (another map's texture tier riding in the shared registry) belong in
+    // one set; the full registry still travels in the set for provenance.
+    let mut placed: Option<(
+        std::collections::BTreeSet<u8>,
+        std::collections::BTreeSet<usize>,
+    )> = None;
     for occurrence in occurrences {
         let runtime_profile = level_runtime_profile(&occurrence.lineage)?;
         let registry = registries_by_build
@@ -3282,6 +3294,20 @@ fn level_object_sets(
             }
         } else {
             canonical_registry = Some(registry);
+        }
+        if placed.is_none() {
+            let map = stalker_scene::from_level_with_objects(level_data, &registry.data)?;
+            let objects_placed = map
+                .sections
+                .iter()
+                .flat_map(|section| section.instances.iter().filter_map(|i| i.object_index))
+                .collect();
+            let archetypes_placed = map
+                .sections
+                .iter()
+                .flat_map(|section| section.enemies.iter().map(|enemy| enemy.archetype as usize))
+                .collect();
+            placed = Some((objects_placed, archetypes_placed));
         }
         let table = stalker_formats::objects::parse(&registry.data)?;
         let build_resources = resources_by_build
@@ -3347,11 +3373,22 @@ fn level_object_sets(
                 enemy_archetype_resources(runtime_profile, archetype, build_resources, profile)
             })
             .collect::<Result<Vec<_>>>()?;
+        // The set is keyed by what this level actually renders: profile,
+        // the placed rows' resolutions, and the placed enemy archetypes'
+        // resources. Comparing the whole registry split builds that differ
+        // only in rows this map never places (another map's texture tier
+        // riding in the shared registry).
+        let (objects_placed, archetypes_placed) = placed
+            .as_ref()
+            .expect("placed sets computed with the registry");
         if let Some(existing) = sets.iter_mut().find(|set| {
             set.runtime_profile == runtime_profile
-                && set.registry_sha256 == registry.sha256
-                && set.objects == objects
-                && set.enemy_archetypes == enemy_archetypes
+                && objects_placed
+                    .iter()
+                    .all(|&index| set.objects.get(index as usize) == objects.get(index as usize))
+                && archetypes_placed.iter().all(|&archetype| {
+                    set.enemy_archetypes.get(archetype) == enemy_archetypes.get(archetype)
+                })
         }) {
             existing.archives.push(occurrence.archive.clone());
         } else {
@@ -4319,6 +4356,7 @@ fn export(arguments: Arguments) -> Result<()> {
                 &resources_by_build,
                 &registries_by_build,
                 arguments.profile,
+                &data,
             )?;
             let map = stalker_scene::from_level_with_objects(&data, &registry_data)?;
             (sets, Some(map))
@@ -5134,11 +5172,11 @@ mod tests {
         let resources_by_build = HashMap::from([
             (
                 1,
-                HashMap::from([("room1_00.z1".to_owned(), resource("low-model"))]),
+                HashMap::from([("stone1_00.z1".to_owned(), resource("low-model"))]),
             ),
             (
                 2,
-                HashMap::from([("room1_00.z1".to_owned(), resource("high-model"))]),
+                HashMap::from([("stone1_00.z1".to_owned(), resource("high-model"))]),
             ),
         ]);
         let registry = BuildObjectRegistry {
@@ -5153,6 +5191,7 @@ mod tests {
             &resources_by_build,
             &registries_by_build,
             ExportProfile::Full,
+            include_bytes!("../../../crates/stalker-formats/tests/fixtures/l0"),
         )
         .unwrap();
         assert_eq!(full.len(), 2);
@@ -5160,16 +5199,18 @@ mod tests {
             .iter()
             .all(|set| set.runtime_profile == stalker_scene::LevelRuntimeProfile::M3g));
         assert!(full.iter().all(|set| set.placement_url.is_none()));
+        // Object 25 (Stone1_00.z1) is one l0 actually places, which is what
+        // makes the differing resolution split the sets.
         assert_eq!(
-            full[0].objects[0].model.sha256.as_deref(),
+            full[0].objects[25].model.sha256.as_deref(),
             Some("low-model")
         );
         assert_eq!(
-            full[0].objects[0].model.asset_url.as_deref(),
+            full[0].objects[25].model.asset_url.as_deref(),
             Some("generated/blobs/low-model")
         );
         assert_eq!(
-            full[1].objects[0].model.sha256.as_deref(),
+            full[1].objects[25].model.sha256.as_deref(),
             Some("high-model")
         );
 
@@ -5178,6 +5219,7 @@ mod tests {
             &resources_by_build,
             &registries_by_build,
             ExportProfile::Safe,
+            include_bytes!("../../../crates/stalker-formats/tests/fixtures/l0"),
         )
         .unwrap();
         assert_eq!(safe.len(), 2);
@@ -5217,7 +5259,7 @@ mod tests {
                 })
             })));
         assert_eq!(
-            safe[0].objects[0].model.sha256.as_deref(),
+            safe[0].objects[25].model.sha256.as_deref(),
             Some("low-model")
         );
     }
@@ -5292,6 +5334,7 @@ mod tests {
             &resources_by_build,
             &registries_by_build,
             ExportProfile::Full,
+            include_bytes!("../../../crates/stalker-formats/tests/fixtures/l0"),
         )
         .unwrap();
         // The tier now separates the two builds; a tier-blind exporter would
@@ -5493,6 +5536,7 @@ mod tests {
             &resources_by_build,
             &registries_by_build,
             ExportProfile::Full,
+            include_bytes!("../../../crates/stalker-formats/tests/fixtures/l0"),
         )
         .unwrap();
         let room = &full[0].objects[0];
@@ -5523,6 +5567,7 @@ mod tests {
             &resources_by_build,
             &registries_by_build,
             ExportProfile::Safe,
+            include_bytes!("../../../crates/stalker-formats/tests/fixtures/l0"),
         )
         .unwrap();
         assert!(safe[0].objects[0].material_textures[0].url.is_none());
