@@ -601,17 +601,11 @@ impl PlayBoot {
         vibration: bool,
         aim_assist: bool,
         auto_reload: bool,
-        recoil: bool,
         auto_pickup: bool,
     ) {
-        self.chrome.flow.set_settings(
-            sound,
-            vibration,
-            aim_assist,
-            auto_reload,
-            recoil,
-            auto_pickup,
-        );
+        self.chrome
+            .flow
+            .set_settings(sound, vibration, aim_assist, auto_reload, auto_pickup);
         let mut ops = Vec::new();
         self.audio
             .director
@@ -673,7 +667,6 @@ impl PlayBoot {
                     vibration,
                     aim_assist: _,
                     auto_reload: _,
-                    recoil: _,
                     auto_pickup: _,
                 } => self
                     .audio
@@ -684,7 +677,6 @@ impl PlayBoot {
                     vibration,
                     aim_assist,
                     auto_reload,
-                    recoil,
                     auto_pickup,
                     locale,
                 } => {
@@ -692,12 +684,11 @@ impl PlayBoot {
                         .director
                         .apply_settings(sound, vibration, &mut ops);
                     page_action = format!(
-                        r#"persist_settings:{}{}{}{}{}{}{locale}"#,
+                        r#"persist_settings:{}{}{}{}{}{locale}"#,
                         i8::from(sound),
                         i8::from(vibration),
                         i8::from(aim_assist),
                         i8::from(auto_reload),
-                        i8::from(recoil),
                         i8::from(auto_pickup)
                     );
                 }
@@ -888,8 +879,6 @@ fn build_modern_game(
     game.session.borrow_mut().set_aim_assist(aim_assist);
     let auto_reload = game.chrome.borrow().flow.auto_reload_enabled();
     game.session.borrow_mut().set_auto_reload(auto_reload);
-    let recoil = game.chrome.borrow().flow.recoil_enabled();
-    game.session.borrow_mut().set_recoil_enabled(recoil);
     let auto_pickup = game.chrome.borrow().flow.auto_pickup_enabled();
     game.session.borrow_mut().set_auto_pickup(auto_pickup);
     Ok(game)
@@ -1085,7 +1074,6 @@ impl ModernGame {
         vibration: bool,
         aim_assist: bool,
         auto_reload: bool,
-        recoil: bool,
         auto_pickup: bool,
     ) {
         self.chrome.borrow_mut().flow.set_settings(
@@ -1093,12 +1081,10 @@ impl ModernGame {
             vibration,
             aim_assist,
             auto_reload,
-            recoil,
             auto_pickup,
         );
         self.session.borrow_mut().set_aim_assist(aim_assist);
         self.session.borrow_mut().set_auto_reload(auto_reload);
-        self.session.borrow_mut().set_recoil_enabled(recoil);
         self.session.borrow_mut().set_auto_pickup(auto_pickup);
         let mut audio = self.audio.borrow_mut();
         let mut ops = Vec::new();
@@ -1197,7 +1183,7 @@ impl ModernGame {
         );
         let mut page_action = "none".to_owned();
         let mut reset = false;
-        let mut settings_change: Option<(bool, bool, bool, bool, bool, bool, bool)> = None;
+        let mut settings_change: Option<(bool, bool, bool, bool, bool, bool)> = None;
         for action in actions {
             match action {
                 ChromeAction::Engine(command) => self.pending.borrow_mut().push(command),
@@ -1217,7 +1203,6 @@ impl ModernGame {
                     vibration,
                     aim_assist,
                     auto_reload,
-                    recoil,
                     auto_pickup,
                 } => {
                     settings_change = Some((
@@ -1225,7 +1210,6 @@ impl ModernGame {
                         vibration,
                         aim_assist,
                         auto_reload,
-                        recoil,
                         auto_pickup,
                         false,
                     ));
@@ -1235,26 +1219,17 @@ impl ModernGame {
                     vibration,
                     aim_assist,
                     auto_reload,
-                    recoil,
                     auto_pickup,
                     locale,
                 } => {
-                    settings_change = Some((
-                        sound,
-                        vibration,
-                        aim_assist,
-                        auto_reload,
-                        recoil,
-                        auto_pickup,
-                        true,
-                    ));
+                    settings_change =
+                        Some((sound, vibration, aim_assist, auto_reload, auto_pickup, true));
                     page_action = format!(
-                        r#"persist_settings:{}{}{}{}{}{}{locale}"#,
+                        r#"persist_settings:{}{}{}{}{}{locale}"#,
                         i8::from(sound),
                         i8::from(vibration),
                         i8::from(aim_assist),
                         i8::from(auto_reload),
-                        i8::from(recoil),
                         i8::from(auto_pickup)
                     );
                 }
@@ -1344,7 +1319,7 @@ impl ModernGame {
                 self.chrome.borrow_mut().flow.show_death_music_game_over();
             }
         }
-        if let Some((sound, vibration, aim_assist, auto_reload, recoil, auto_pickup, _persist)) =
+        if let Some((sound, vibration, aim_assist, auto_reload, auto_pickup, _persist)) =
             settings_change
         {
             // The recovered live application: the gates flip immediately and
@@ -1356,7 +1331,6 @@ impl ModernGame {
             drop(audio);
             self.session.borrow_mut().set_aim_assist(aim_assist);
             self.session.borrow_mut().set_auto_reload(auto_reload);
-            self.session.borrow_mut().set_recoil_enabled(recoil);
             self.session.borrow_mut().set_auto_pickup(auto_pickup);
         }
         if reset {
@@ -1375,7 +1349,6 @@ impl ModernGame {
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
         fresh.set_aim_assist(self.chrome.borrow().flow.aim_assist_enabled());
         fresh.set_auto_reload(self.chrome.borrow().flow.auto_reload_enabled());
-        fresh.set_recoil_enabled(self.chrome.borrow().flow.recoil_enabled());
         fresh.set_auto_pickup(self.chrome.borrow().flow.auto_pickup_enabled());
         let resident_matches = self
             .residency

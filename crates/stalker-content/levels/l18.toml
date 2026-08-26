@@ -15,13 +15,6 @@ tag = 0
 ambient_color_raw = 10729399
 ambient_intensity_hundredths = 500
 background_color_raw = 4879519
-indices = [
-    141,
-    101,
-    101,
-    107,
-    100,
-]
 
 [[sections.viewpoints]]
 position_hundredths = [

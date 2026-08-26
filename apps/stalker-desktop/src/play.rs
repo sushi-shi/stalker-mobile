@@ -54,7 +54,7 @@ fn settings_file(save_file: &Path) -> std::path::PathBuf {
 /// three-digit one has auto reload off, and both leave their following
 /// language tag intact. Whether the tag names a language this content offers
 /// is the content's question, not this file's, and the load answers it.
-fn read_settings(path: &Path) -> (bool, bool, bool, bool, bool, bool, Option<String>) {
+fn read_settings(path: &Path) -> (bool, bool, bool, bool, bool, Option<String>) {
     match std::fs::read_to_string(path) {
         Ok(text) => {
             let text = text.trim();
@@ -62,8 +62,8 @@ fn read_settings(path: &Path) -> (bool, bool, bool, bool, bool, bool, Option<Str
             let sound = digits.next() != Some('0');
             let vibration = digits.next() != Some('0');
             // Each later flag is optional: an older, shorter record simply
-            // lacks it. Absent flags read as off, except recoil — recovered
-            // behaviour, kept on rather than silently turned off.
+            // lacks it, and an absent flag reads as off. (Recoil has no flag:
+            // it is the inverse of aim assist, decided in the engine.)
             let mut flag = |absent: bool| match digits.clone().next() {
                 Some(digit @ ('0' | '1')) => {
                     digits.next();
@@ -73,21 +73,12 @@ fn read_settings(path: &Path) -> (bool, bool, bool, bool, bool, bool, Option<Str
             };
             let aim_assist = flag(false);
             let auto_reload = flag(false);
-            let recoil = flag(true);
             let auto_pickup = flag(false);
             let tag = digits.as_str();
             let tag = (!tag.is_empty()).then(|| tag.to_owned());
-            (
-                sound,
-                vibration,
-                aim_assist,
-                auto_reload,
-                recoil,
-                auto_pickup,
-                tag,
-            )
+            (sound, vibration, aim_assist, auto_reload, auto_pickup, tag)
         }
-        Err(_) => (true, true, false, false, true, false, None),
+        Err(_) => (true, true, false, false, false, None),
     }
 }
 
@@ -144,16 +135,9 @@ pub fn run(
     // two ASCII digits beside the save file. Absent means the recovered
     // defaults (both on), which routes the boot through the ENABLE_SOUND
     // confirmation exactly as the original asks.
-    let (sound, vibration, aim_assist, auto_reload, recoil, auto_pickup, locale) =
+    let (sound, vibration, aim_assist, auto_reload, auto_pickup, locale) =
         read_settings(&settings_file(save_file));
-    play.set_settings(
-        sound,
-        vibration,
-        aim_assist,
-        auto_reload,
-        recoil,
-        auto_pickup,
-    );
+    play.set_settings(sound, vibration, aim_assist, auto_reload, auto_pickup);
     if let Some(locale) = locale {
         if let Err(error) = play.set_locale(&locale) {
             eprintln!("warning: {error}; staying on {}", play.locale());
@@ -691,18 +675,16 @@ impl PlayApp {
                     vibration,
                     aim_assist,
                     auto_reload,
-                    recoil,
                     auto_pickup,
                     locale,
                 } => {
                     let path = settings_file(&self.save_file);
                     let record = format!(
-                        "{}{}{}{}{}{}{locale}",
+                        "{}{}{}{}{}{locale}",
                         i8::from(sound),
                         i8::from(vibration),
                         i8::from(aim_assist),
                         i8::from(auto_reload),
-                        i8::from(recoil),
                         i8::from(auto_pickup)
                     );
                     match std::fs::write(&path, record) {

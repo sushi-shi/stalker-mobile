@@ -608,27 +608,31 @@ pub struct TravelState {
     /// recovered location markers rather than snapping back to the origin.
     #[serde(default)]
     pub start_position: Option<[i32; 2]>,
-    /// Planned interruption point in thousandths of this journey.
-    #[serde(default)]
-    pub encounter_fraction_per_mille: Option<u16>,
     /// `Hud.mapTravelCompletePending`: the marker reached the destination on
     /// the previous paint; the next `GameState.update` saves and loads.
     pub complete_pending: bool,
 }
 
-/// A map confirmation which has just begun moving. The session owns encounter
-/// selection because it also owns level loading; this is the exact departure
-/// fact it needs to make the roll once, before any travel frame advances.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TravelDeparture {
-    pub origin_location: i32,
-    pub origin_section: usize,
-    pub destination_location: i32,
-    pub start_position: Option<[i32; 2]>,
-    /// The location visited before the origin, or -1. The ambush map draw
-    /// excludes its pool copy too: leaving a map and being ambushed in an
-    /// exact copy of it — even one camp hop later — is disorienting.
-    pub previous_location: i32,
+/// The location-local state parked while a road ambush borrows the origin's
+/// campaign location ID.
+///
+/// Ordinary location loads intentionally rebuild these tables. An ambush is
+/// different: it interrupts a journey rather than completing it, so returning
+/// to the origin must resume the room the player left instead of respawning
+/// its enemies and rearming its rewards. The snapshot remains save-backed
+/// until the post-ambush journey reaches either the origin (where it is
+/// restored) or another location (where it is discarded).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EncounterOriginState {
+    pub location: i32,
+    pub section: usize,
+    pub connection: i8,
+    pub defeated: Vec<Vec<bool>>,
+    pub interactive_trigger_codes: Vec<Vec<TriggerCode>>,
+    pub clear_reward_items: Vec<Vec<ItemId>>,
+    pub loot_body_by_section: Vec<Option<usize>>,
+    pub quest_items: Vec<ItemId>,
+    pub map_available: bool,
 }
 
 /// The ending-cutscene clock state (`World.endingCutscene*`). The camera and
@@ -736,10 +740,25 @@ pub struct GameplayState {
     /// after combat points back to it, but still waits for player confirmation.
     #[serde(default)]
     pub map_continuation_destination: Option<i32>,
-    /// The resident level is a standalone random-encounter room. Its enemies
-    /// must not write campaign-room clear flags belonging to the route origin.
+    /// **Accepted port addition.** The one rolled ambush of the confirmed
+    /// journey, whole: room, roster, reward, route point, and whether the
+    /// player is actually standing in it yet. Rolled at the map-confirm
+    /// button, resident once its room loads, gone when that room is cleared.
+    /// It rides the save wire with the rest of the campaign state; there is
+    /// no session-side half to fall out of step with.
     #[serde(default)]
-    pub random_encounter_active: bool,
+    pub ambush: Option<crate::encounter::PlannedAmbush>,
+    /// The departed location parked for a possible retreat after the ambush.
+    /// This is separate from [`Self::ambush`] because clearing the standalone
+    /// room spends the ambush plan before the player chooses which direction
+    /// to travel from the interrupted route point.
+    #[serde(default)]
+    pub encounter_origin: Option<EncounterOriginState>,
+    /// Whether ambush tables may roll at all (`GameConfig::random_encounters`).
+    /// Session policy, installed with the other policy switches; the save
+    /// value is overwritten on restore before any frame runs.
+    #[serde(default)]
+    pub random_encounters: bool,
     /// Per-section enemy slot whose rendered corpse opens that section's
     /// still-unclaimed [`Self::clear_reward_items`] entries. The table stays
     /// the one owner of unclaimed loot; this only remembers which body the
@@ -861,11 +880,6 @@ pub struct GameplayState {
     /// host persists it beside sound, vibration and aim assist.
     #[serde(skip)]
     pub auto_pickup: bool,
-    /// **User setting, on by default.** The recovered camera kick after a
-    /// shot. It is recovered behaviour, so the shipped game keeps it and the
-    /// settings screen only lets a player who dislikes it turn it off.
-    #[serde(skip, default = "recoil_enabled_default")]
-    pub recoil_enabled: bool,
     /// **Deliberate divergence, on by default.** The accuracy-stat
     /// lifecycle: the effective accuracy derives from the equipped weapon's
     /// data-table base through purchased upgrades and artifact deltas, so
@@ -901,6 +915,12 @@ pub struct GameplayState {
     /// Whether the recovered 300 ms enemy snap may steer free aim. This is
     /// host-configured policy rather than campaign state, so saves never
     /// carry it.
+    ///
+    /// It is also the one owner of the recoil switch. Recoil — the camera
+    /// kick after a shot — has no setting of its own: it is on by default
+    /// and turned off by aim assist, because the two are the same choice
+    /// (a player who wants the game to help them aim does not want the shot
+    /// fighting back). See [`Self::recoil_active`].
     #[serde(skip, default = "aim_assist_default")]
     pub aim_assist: bool,
     /// The live merchant or item-transfer screen, when one is up. While a
@@ -1049,11 +1069,6 @@ pub struct FrameEffects {
     /// level; the session performs the shared `LevelWorld::build` and calls
     /// [`GameplayState::relocate`] in the same frame.
     pub load_location: Option<i32>,
-    /// A world-map journey began on this frame and needs its one encounter
-    /// roll before the marker advances.
-    pub travel_started: Option<TravelDeparture>,
-    /// The marker reached a previously planned encounter fraction.
-    pub encounter_reached: bool,
     /// Leaving the map screen onto the world clears `simulationPaused`.
     pub unpause: bool,
 }
@@ -1114,11 +1129,6 @@ fn item_notifications_default() -> bool {
     true
 }
 
-/// The shipped value of [`GameplayState::recoil_enabled`].
-fn recoil_enabled_default() -> bool {
-    true
-}
-
 /// The shipped value of [`GameplayState::modern_reload_flow`].
 fn modern_reload_flow_default() -> bool {
     true
@@ -1154,7 +1164,7 @@ fn direct_grant_reward(item: ItemId) -> bool {
 /// seed the user-facing setting off, while strict construction keeps the
 /// recovered policy unless it explicitly opts out.
 fn aim_assist_default() -> bool {
-    true
+    false
 }
 
 /// Java `(short)` narrowing retained for maximum health and carry capacity.
@@ -1661,7 +1671,9 @@ impl GameplayState {
             previous_location: previous_location_default(),
             map_position_override: None,
             map_continuation_destination: None,
-            random_encounter_active: false,
+            ambush: None,
+            encounter_origin: None,
+            random_encounters: false,
             loot_body_by_section: vec![None; map.sections.len()],
             travel: TravelState::default(),
             ending: EndingState::default(),
@@ -1673,7 +1685,6 @@ impl GameplayState {
             modern_reload_flow: modern_reload_flow_default(),
             auto_reload: false,
             auto_pickup: false,
-            recoil_enabled: recoil_enabled_default(),
             derived_accuracy_stats: derived_accuracy_stats_default(),
             modern_armor_stats: modern_armor_stats_default(),
             single_mission_rewards: single_mission_rewards_default(),
@@ -3197,7 +3208,7 @@ impl GameplayState {
             // Winning grants no ordinary item by itself; an ambush works
             // this way even under the recovered policy, because the
             // encounter has no recovered award to fall back to.
-            if self.corpse_clear_rewards || self.random_encounter_active {
+            if self.corpse_clear_rewards || self.ambush_resident() {
                 // Money, quest keys, and the map unlock never wait on a
                 // body: they are granted at the clear, with their ordinary
                 // notifications.
@@ -3281,7 +3292,7 @@ impl GameplayState {
     ) {
         if direct_grant_reward(item)
             || self.auto_pickup
-            || !(self.corpse_clear_rewards || self.random_encounter_active)
+            || !(self.corpse_clear_rewards || self.ambush_resident())
         {
             self.add_inventory_item(context, item, effects);
         } else if let Some(items) = self.clear_reward_items.get_mut(self.current_section) {
@@ -3861,7 +3872,7 @@ impl GameplayState {
             return;
         }
         let index = active as usize;
-        let (yaw_half_width, pitch_padding) = if self.recoil_enabled {
+        let (yaw_half_width, pitch_padding) = if self.recoil_active() {
             (CROSSHAIR_AIM_HALF_WIDTH_DEGREES, 0.0)
         } else {
             (10.0, 5.0)
@@ -3877,9 +3888,40 @@ impl GameplayState {
         }
     }
 
+    /// Whether the weapon kicks after a shot. Derived from [`Self::aim_assist`]
+    /// — recoil is on unless aim assist is — so there is one owner, not a
+    /// second mirrored switch to fall out of step with it.
+    pub fn recoil_active(&self) -> bool {
+        !self.aim_assist
+    }
+
+    /// Whether the loaded level is a standalone ambush room. Derived from
+    /// the one plan: true exactly while [`Self::ambush`] is resident.
+    pub fn ambush_resident(&self) -> bool {
+        self.ambush.as_ref().is_some_and(|plan| plan.resident)
+    }
+
+    /// Parks precisely the state a location load would otherwise rebuild.
+    /// Campaign-wide state (health, inventory, experience, dialogue phases)
+    /// remains live while the encounter runs and is therefore never rolled
+    /// back when this snapshot is restored.
+    fn remember_encounter_origin(&mut self, context: &DialogueContext) {
+        self.encounter_origin = Some(EncounterOriginState {
+            location: self.current_location,
+            section: self.current_section,
+            connection: self.current_connection,
+            defeated: self.defeated.clone(),
+            interactive_trigger_codes: self.interactive_trigger_codes.clone(),
+            clear_reward_items: self.clear_reward_items.clone(),
+            loot_body_by_section: self.loot_body_by_section.clone(),
+            quest_items: context.quest_items.clone(),
+            map_available: context.flags.contains("map-available"),
+        });
+    }
+
     /// `updateSublevelCleared()`, redundant first write included.
     fn update_sublevel_cleared(&mut self, map: &LevelMap) {
-        if self.random_encounter_active {
+        if self.ambush_resident() {
             // A standalone encounter room borrows a campaign location only so
             // shared arrays remain addressable. Clearing it must not mark the
             // origin's section zero as cleared.
@@ -3901,7 +3943,7 @@ impl GameplayState {
     /// encounter borrows its route origin only to keep shared location arrays
     /// addressable; it must never inherit that origin room's cleared state.
     fn current_section_cleared(&self) -> bool {
-        !self.random_encounter_active
+        !self.ambush_resident()
             && self
                 .cleared_by_location
                 .get(self.current_location.max(0) as usize)
@@ -4718,7 +4760,7 @@ impl GameplayState {
                 context,
                 self.current_location,
                 destination,
-                self.random_encounter_active,
+                self.ambush_resident(),
             ) {
                 self.selected_location = destination;
             }
@@ -4810,12 +4852,16 @@ impl GameplayState {
         }
     }
 
-    /// `handleMapTravelInput()`'s three arms, in the recovered order.
+    /// `handleMapTravelInput()`'s three arms, in the recovered order. The
+    /// confirm arm additionally makes the journey's one ambush decision —
+    /// the roll happens at the button, and its whole result is stored as
+    /// [`Self::ambush`] before any travel frame advances.
     fn handle_map_travel_input(
         &mut self,
         context: &mut DialogueContext,
         input: &FrameInput,
         now_milliseconds: i64,
+        random: &mut JavaRandom,
         effects: &mut FrameEffects,
     ) {
         // Confirm: right soft key, fire, or digit 5 — ignored entirely while
@@ -4845,7 +4891,7 @@ impl GameplayState {
                 context,
                 self.current_location,
                 self.selected_location,
-                self.random_encounter_active,
+                self.ambush_resident(),
             ) {
                 return;
             }
@@ -4854,16 +4900,48 @@ impl GameplayState {
             self.travel.started_at_millis = now_milliseconds;
             self.travel.start_location = self.current_location as i8;
             self.travel.start_position = self.map_position_override;
-            self.travel.encounter_fraction_per_mille = None;
             self.travel.active = true;
             self.map_travel_origin_section = self.current_section as i8;
-            effects.travel_started = Some(TravelDeparture {
-                origin_location: self.current_location,
-                origin_section: self.current_section,
-                destination_location: self.selected_location,
-                start_position: self.map_position_override,
-                previous_location: self.previous_location,
-            });
+            // One journey, one ambush decision, made here at the button. A
+            // stale plan cannot outlive its journey; the roads that never
+            // roll are the continuation from a cleared ambush's fractional
+            // point (its non-location start is the cooldown), the recovered
+            // zero-length reload-in-place, and both exits of the mandatory
+            // opening tutorial.
+            self.ambush = None;
+            let continuation = self.travel.start_position.is_some();
+            // A real-location departure cannot belong to an older ambush.
+            // A continuation from the fractional route point deliberately
+            // keeps its parked origin until that leg chooses where to land.
+            if !continuation {
+                self.encounter_origin = None;
+            }
+            let tutorial_exit = self.current_location == 0
+                && matches!(self.current_section, 0 | 1)
+                && self.selected_location == 1;
+            if self.random_encounters
+                && !continuation
+                && self.selected_location != self.current_location
+                && !tutorial_exit
+            {
+                // The ambush tables are data the recovered set simply
+                // lacks, so a JAR session never rolls one whatever the
+                // policy flag says.
+                let data = std::sync::Arc::clone(&self.data);
+                if let Some(tables) = data.encounters() {
+                    self.ambush = crate::encounter::plan(
+                        tables,
+                        self.current_location,
+                        self.previous_location,
+                        self.selected_location,
+                        crate::encounter::MAX_ENCOUNTER_ENEMIES,
+                        random,
+                    );
+                    if self.ambush.is_some() {
+                        self.remember_encounter_origin(context);
+                    }
+                }
+            }
             self.previous_location = self.current_location;
             self.current_location = self.selected_location;
             return;
@@ -4873,11 +4951,8 @@ impl GameplayState {
             // The next available location, wrapping past 16 to 1; the inner
             // arm resets to 0 at 16 so the scan can reach location 0 from
             // the top even though the forward wrap never starts there.
-            if has_alternative_map_location(
-                context,
-                self.current_location,
-                self.random_encounter_active,
-            ) {
+            if has_alternative_map_location(context, self.current_location, self.ambush_resident())
+            {
                 loop {
                     self.selected_location += 1;
                     if self.selected_location > crate::locations::LOCATION_COUNT as i32 - 1 {
@@ -4887,7 +4962,7 @@ impl GameplayState {
                         context,
                         self.current_location,
                         self.selected_location,
-                        self.random_encounter_active,
+                        self.ambush_resident(),
                     ) {
                         break;
                     } else if self.selected_location == crate::locations::LOCATION_COUNT as i32 - 1
@@ -4903,11 +4978,8 @@ impl GameplayState {
             // player stands at the crash site, and the scan then breaks on
             // reaching 0 whether or not it is available.
             let at_start_location = self.current_location == 0;
-            if has_alternative_map_location(
-                context,
-                self.current_location,
-                self.random_encounter_active,
-            ) {
+            if has_alternative_map_location(context, self.current_location, self.ambush_resident())
+            {
                 loop {
                     self.selected_location -= 1;
                     if self.selected_location < if at_start_location { 0 } else { 1 } {
@@ -4920,7 +4992,7 @@ impl GameplayState {
                         context,
                         self.current_location,
                         self.selected_location,
-                        self.random_encounter_active,
+                        self.ambush_resident(),
                     ) {
                         break;
                     }
@@ -4939,7 +5011,6 @@ impl GameplayState {
         &mut self,
         now_milliseconds: i64,
         map_positions: Option<&[[i32; 2]; crate::locations::LOCATION_COUNT]>,
-        effects: &mut FrameEffects,
     ) {
         if self.mode != PlayMode::WorldMap || !self.travel.active {
             return;
@@ -4958,26 +5029,28 @@ impl GameplayState {
                 1000 * distance / 30
             })
             .unwrap_or(0);
-        if let (Some(positions), Some(fraction)) =
-            (map_positions, self.travel.encounter_fraction_per_mille)
-        {
-            if duration > 0 && elapsed.saturating_mul(1_000) >= duration * i32::from(fraction) {
-                let origin = i32::from(self.travel.start_location.max(0));
-                let route = crate::encounter::EncounterRoute {
-                    origin_location: origin,
-                    destination_location: self.selected_location,
-                    fraction_per_mille: fraction,
-                };
+        if let (Some(positions), Some(route)) = (
+            map_positions,
+            self.ambush
+                .as_ref()
+                .filter(|plan| !plan.resident)
+                .map(|plan| plan.route),
+        ) {
+            if duration > 0
+                && elapsed.saturating_mul(1_000) >= duration * i32::from(route.fraction_per_mille)
+            {
+                // The plan owns the road: the marker pixel, the borrowed
+                // origin id, and the protected continuation all come from
+                // the route rolled at the confirm, so a save, a reload, and
+                // the post-combat map land on the same point.
                 self.map_position_override = route.map_position(positions);
-                self.map_continuation_destination = Some(self.selected_location);
-                self.current_location = origin;
+                self.map_continuation_destination = Some(route.destination_location);
+                self.current_location = route.origin_location;
                 self.travel.active = false;
                 self.travel.start_location = -1;
                 self.travel.start_position = None;
-                self.travel.encounter_fraction_per_mille = None;
                 self.travel.complete_pending = false;
                 self.mode = PlayMode::LoadRequested;
-                effects.encounter_reached = true;
                 return;
             }
         }
@@ -4986,19 +5059,24 @@ impl GameplayState {
             self.travel.complete_pending = true;
             self.travel.start_location = -1;
             self.travel.start_position = None;
-            self.travel.encounter_fraction_per_mille = None;
             self.map_position_override = None;
             self.map_continuation_destination = None;
+            // A plan that never boarded dies with its journey. The fraction
+            // always fires before arrival, so this is pure self-healing for
+            // a state restored out of thin air.
+            self.ambush = None;
         }
     }
 
     /// `loadLocation`'s campaign-state half over the freshly built shared
     /// level construction, mid-campaign (no `resetForNewGame`).
     ///
-    /// `resetLocationRuntimeState` is the recovered surprise: every location
-    /// load drops the map (`mapAvailable = false`), wipes the five quest
-    /// slots, and resets the defeated table — while the per-location cleared
-    /// table persists.
+    /// `resetLocationRuntimeState` is the recovered surprise: an ordinary
+    /// location load drops the map (`mapAvailable = false`), wipes the five
+    /// quest slots, and resets the defeated table — while the per-location
+    /// cleared table persists. The accepted encounter-origin snapshot is the
+    /// one exception: a road interruption resumes, rather than reloads, the
+    /// departed location when the player retreats to it.
     pub(crate) fn relocate(
         &mut self,
         map: &LevelMap,
@@ -5008,45 +5086,71 @@ impl GameplayState {
         effects: &mut FrameEffects,
     ) {
         self.current_location = location;
-        self.loot_body_by_section = vec![None; map.sections.len()];
-        // resetLocationRuntimeState.
-        context.flags.remove("map-available");
-        context.quest_items.clear();
-        self.defeated = map
-            .sections
-            .iter()
-            .map(|section| vec![false; section.enemies.len()])
-            .collect();
-        // parseLevel rebuilds the interactive trigger and reward tables and
-        // republishes the level's own arrival section and viewpoint.
-        self.interactive_trigger_codes = map
-            .sections
-            .iter()
-            .map(|section| {
-                section
-                    .instances
-                    .iter()
-                    .filter(|instance| {
-                        instance.kind == stalker_scene::LevelInstanceKind::Interactive
-                    })
-                    .map(|instance| TriggerCode(i16::from(instance.state.unwrap_or(0))))
-                    .collect()
-            })
-            .collect();
+        // Loading the standalone encounter keeps its parked origin. The next
+        // ordinary location load consumes that snapshot: a retreat restores
+        // it, while continuing elsewhere discards it and takes the recovered
+        // reset path below.
+        let restored_origin = if self.ambush.is_none() {
+            self.encounter_origin
+                .take()
+                .filter(|origin| origin.location == location)
+        } else {
+            None
+        };
+        if let Some(origin) = restored_origin {
+            self.loot_body_by_section = origin.loot_body_by_section;
+            self.defeated = origin.defeated;
+            self.interactive_trigger_codes = origin.interactive_trigger_codes;
+            self.clear_reward_items = origin.clear_reward_items;
+            self.current_section = origin.section;
+            self.current_connection = origin.connection;
+            context.quest_items = origin.quest_items;
+            if origin.map_available {
+                context.flags.insert("map-available".to_owned());
+            } else {
+                context.flags.remove("map-available");
+            }
+        } else {
+            self.loot_body_by_section = vec![None; map.sections.len()];
+            // resetLocationRuntimeState.
+            context.flags.remove("map-available");
+            context.quest_items.clear();
+            self.defeated = map
+                .sections
+                .iter()
+                .map(|section| vec![false; section.enemies.len()])
+                .collect();
+            // parseLevel rebuilds the interactive trigger and reward tables
+            // and republishes the level's own arrival section and viewpoint.
+            self.interactive_trigger_codes = map
+                .sections
+                .iter()
+                .map(|section| {
+                    section
+                        .instances
+                        .iter()
+                        .filter(|instance| {
+                            instance.kind == stalker_scene::LevelInstanceKind::Interactive
+                        })
+                        .map(|instance| TriggerCode(i16::from(instance.state.unwrap_or(0))))
+                        .collect()
+                })
+                .collect();
+            self.clear_reward_items = map
+                .sections
+                .iter()
+                .map(|section| {
+                    section
+                        .indices
+                        .iter()
+                        .map(|reward| ItemId(i16::from(*reward)))
+                        .collect()
+                })
+                .collect();
+            self.current_section = map.initial_section_index.unwrap_or(0);
+            self.current_connection = map.initial_viewpoint_index.unwrap_or(0) as i8;
+        }
         self.interactive_visual_bounds.clear();
-        self.clear_reward_items = map
-            .sections
-            .iter()
-            .map(|section| {
-                section
-                    .indices
-                    .iter()
-                    .map(|reward| ItemId(i16::from(*reward)))
-                    .collect()
-            })
-            .collect();
-        self.current_section = map.initial_section_index.unwrap_or(0);
-        self.current_connection = map.initial_viewpoint_index.unwrap_or(0) as i8;
         // resetActiveSublevelState's aim and radiation baselines. The
         // recovered reset zeroes the aim and drops the snap flag but
         // **preserves** `aimSnapStartedAtMillis` and the snap start pose:
@@ -5186,7 +5290,13 @@ impl GameplayState {
             previous_location: previous_location_default(),
             map_position_override: saved.map_position_override,
             map_continuation_destination: saved.map_continuation_destination,
-            random_encounter_active: saved.random_encounter_active,
+            // The one plan travels whole. A record written mid-ambush keeps
+            // its resident room addressable on the continue map (the spent
+            // origin stays delisted); the next confirm starts a fresh
+            // journey and retires it.
+            ambush: saved.ambush.clone(),
+            encounter_origin: saved.encounter_origin.clone(),
+            random_encounters: saved.random_encounters,
             // The record restores over an unloaded world; the reward tables
             // are rebuilt empty until the confirm reloads the location, so no
             // corpse has anything left to give.
@@ -5198,7 +5308,6 @@ impl GameplayState {
                 // record.
                 start_location: saved.travel.start_location,
                 start_position: saved.travel.start_position,
-                encounter_fraction_per_mille: saved.travel.encounter_fraction_per_mille,
                 complete_pending: false,
             },
             ending: EndingState::default(),
@@ -5210,7 +5319,6 @@ impl GameplayState {
             modern_reload_flow: saved.modern_reload_flow,
             auto_reload: saved.auto_reload,
             auto_pickup: saved.auto_pickup,
-            recoil_enabled: saved.recoil_enabled,
             derived_accuracy_stats: saved.derived_accuracy_stats,
             modern_armor_stats: saved.modern_armor_stats,
             single_mission_rewards: saved.single_mission_rewards,
@@ -5298,7 +5406,7 @@ impl GameplayState {
     /// The camera never jumps, because the fold adds exactly what the offset
     /// stops contributing.
     pub fn weapon_recoil_offset(&self) -> (f32, f32) {
-        if !self.recoil_enabled || !self.weapon_recoil_active {
+        if !self.recoil_active() || !self.weapon_recoil_active {
             return (0.0, 0.0);
         }
         let elapsed = self.simulation_time_millis as i32 - self.weapon_recoil_started_at_millis;
@@ -5342,7 +5450,7 @@ impl GameplayState {
     /// the aim its step — dropping it would make fast fire recoil less than
     /// slow fire, which is exactly backwards.
     fn fold_weapon_recoil_into_aim(&mut self, map: &LevelMap) {
-        let (pitch, yaw) = if self.recoil_enabled {
+        let (pitch, yaw) = if self.recoil_active() {
             self.weapon_recoil_step()
         } else {
             (0.0, 0.0)
@@ -5802,7 +5910,60 @@ impl GameplayState {
         // The map screen's own paint (drawMapTravelScreen) closes the frame;
         // its marker-arrival test is the completion latch the next frame's
         // update consumes.
-        self.detect_travel_completion(now_milliseconds, map_positions, effects);
+        self.detect_travel_completion(now_milliseconds, map_positions);
+        self.settle_cleared_ambush(map, context, map_positions, effects);
+    }
+
+    /// The end of an ambush the player is actually standing in: the last
+    /// enemy of the loaded standalone room is down, so the plan is spent and
+    /// the road resumes from its fractional point.
+    ///
+    /// The `resident` gate is the whole safety argument. It flips inside the
+    /// load that makes the ambush room the current level, so the kill ledger
+    /// consulted here can never belong to any other level — in particular
+    /// not to a cleared room the player just departed, which is how an
+    /// interrupted journey once collapsed into a phantom reload of its own
+    /// origin.
+    fn settle_cleared_ambush(
+        &mut self,
+        map: &LevelMap,
+        context: &mut DialogueContext,
+        map_positions: Option<&[[i32; 2]; crate::locations::LOCATION_COUNT]>,
+        effects: &mut FrameEffects,
+    ) {
+        if !self.ambush_resident()
+            || self.current_section != 0
+            || self.enemies.dying != -1
+            || !self
+                .defeated
+                .first()
+                .is_some_and(|defeated| !defeated.is_empty() && defeated.iter().all(|down| *down))
+        {
+            return;
+        }
+        let plan = self.ambush.take().expect("gated on a resident plan");
+        // The journey they set out on does not resume by itself — the road
+        // took them somewhere, and where to go next is the map's question
+        // again, which is theirs to answer from the interrupted point.
+        self.current_location = plan.route.origin_location;
+        self.map_continuation_destination = Some(plan.route.destination_location);
+        if let Some(position) =
+            map_positions.and_then(|positions| plan.route.map_position(positions))
+        {
+            self.map_position_override = Some(position);
+        }
+        // Standalone encounter maps deliberately have no connection. The map
+        // is their exit, restored only after the final enemy so it cannot be
+        // used to abandon the fight.
+        context.flags.insert("map-available".to_owned());
+        // The copied room's ordinary rewards already wait in the section
+        // table with a corpse marked to hold them; only the separately
+        // rolled road reward still has to join them, through the same
+        // classification the kill used (money is granted outright, an item
+        // joins the body).
+        if let Some(reward) = plan.reward {
+            self.stage_clear_reward(map, context, reward, effects);
+        }
     }
 
     /// `handleGameplayInput()`'s recovered arms.
@@ -5843,7 +6004,7 @@ impl GameplayState {
             // `case WORLD_MAP:` -> handleMapTravelInput(). Dialogue-mode
             // choices are handled by the session.
             if self.mode == PlayMode::WorldMap {
-                self.handle_map_travel_input(context, input, now_milliseconds, effects);
+                self.handle_map_travel_input(context, input, now_milliseconds, random, effects);
             }
             return;
         }
@@ -6635,7 +6796,7 @@ mod tests {
             !state.acquire_enemy_aim(false),
             "an ordinary cleared campaign room stays non-hostile"
         );
-        state.random_encounter_active = true;
+        state.ambush = Some(resident_ambush());
         assert!(
             state.acquire_enemy_aim(false),
             "the standalone encounter must remain targetable and damageable"
@@ -6877,7 +7038,7 @@ mod tests {
         // encounter is an addition with no recovered award to return to.
         state.defeated[0][0] = false;
         state.enemies.defeated_count = 0;
-        state.random_encounter_active = true;
+        state.ambush = Some(resident_ambush());
         state.clear_reward_items[0] = vec![item_id::FIELD_FIRST_AID_KIT];
         let before = context.inventory.len();
         state.record_enemy_defeat(&map, &mut context, &mut random, &mut effects);
@@ -7153,6 +7314,36 @@ mod tests {
             "the enemy did not walk back: {:?}",
             state.enemies.node_translations[0]
         );
+    }
+
+    /// A plan still riding the marker toward its rolled fraction.
+    fn riding_ambush(
+        origin: i32,
+        destination: i32,
+        fraction: u16,
+    ) -> crate::encounter::PlannedAmbush {
+        crate::encounter::PlannedAmbush {
+            map: crate::encounter::EncounterMap {
+                level: 21,
+                map_location: 7,
+            },
+            archetypes: Vec::new(),
+            reward: None,
+            route: crate::encounter::EncounterRoute {
+                origin_location: origin,
+                destination_location: destination,
+                fraction_per_mille: fraction,
+            },
+            resident: false,
+        }
+    }
+
+    /// A plan whose standalone room is the loaded level.
+    fn resident_ambush() -> crate::encounter::PlannedAmbush {
+        crate::encounter::PlannedAmbush {
+            resident: true,
+            ..riding_ambush(0, 1, 500)
+        }
     }
 
     fn fresh() -> (GameplayState, DialogueContext, JavaRandom) {
@@ -7602,6 +7793,78 @@ mod tests {
         assert_eq!(restored.previous_location, -1, "pre-field saves forget");
     }
 
+    /// The whole ambush plan rides the campaign save wire as one value —
+    /// there is no session-side half for a save or reload to shear off.
+    #[test]
+    fn the_ambush_plan_rides_the_save_wire_whole() {
+        let (mut state, _, _) = fresh();
+        state.ambush = Some(riding_ambush(3, 6, 250));
+        let wire = serde_json::to_string(&state).unwrap();
+        let restored: GameplayState = serde_json::from_str(&wire).unwrap();
+        assert_eq!(restored.ambush, state.ambush);
+
+        let legacy = serde_json::to_string(&{
+            let (mut bare, _, _) = fresh();
+            bare.ambush = None;
+            bare
+        })
+        .unwrap();
+        let restored: GameplayState =
+            serde_json::from_str(&legacy.replace("\"ambush\":null,", "")).unwrap();
+        assert_eq!(restored.ambush, None, "pre-field saves carry no plan");
+    }
+
+    /// The confirm arm's roll guards: neither mandatory tutorial exit from
+    /// l0 to the stalkers' camp may insert a fight, while the same shipped
+    /// tables do roll ambushes on an ordinary road to a camp.
+    #[test]
+    fn the_tutorial_departure_never_rolls_and_an_ordinary_road_can() {
+        let confirm = FrameInput {
+            fire: true,
+            ..FrameInput::default()
+        };
+        for section in [0usize, 1] {
+            for seed in 0..64i64 {
+                let (mut state, mut context, _) = fresh();
+                state.random_encounters = true;
+                state.current_section = section;
+                context
+                    .unlocked_locations
+                    .insert(crate::locations::location_name(1));
+                state.enter_map_travel_screen(&mut context);
+                state.selected_location = 1;
+                let mut random = JavaRandom::new(seed);
+                let mut effects = FrameEffects::default();
+                state.handle_map_travel_input(&mut context, &confirm, 0, &mut random, &mut effects);
+                assert!(state.travel.active, "the tutorial journey departs");
+                assert_eq!(state.ambush, None, "the tutorial exit stays safe");
+            }
+        }
+
+        let mut rolled = 0;
+        for seed in 0..64i64 {
+            let (mut state, mut context, _) = fresh();
+            state.random_encounters = true;
+            state.current_location = 3;
+            context
+                .unlocked_locations
+                .insert(crate::locations::location_name(6));
+            state.enter_map_travel_screen(&mut context);
+            state.selected_location = 6;
+            let mut random = JavaRandom::new(seed);
+            let mut effects = FrameEffects::default();
+            state.handle_map_travel_input(&mut context, &confirm, 0, &mut random, &mut effects);
+            if let Some(plan) = &state.ambush {
+                rolled += 1;
+                assert_eq!(plan.route.origin_location, 3);
+                assert_eq!(plan.route.destination_location, 6);
+                assert_ne!(plan.map.map_location, 3, "no copy of the origin");
+                assert!(!plan.resident);
+            }
+        }
+        assert!(rolled > 0, "the shipped tables ambush an ordinary road");
+    }
+
     /// Confirming while the marker is moving is ignored; confirming on the
     /// location you are standing on returns to the previous mode instead of
     /// travelling; and confirming a reachable destination moves
@@ -7609,7 +7872,7 @@ mod tests {
     /// later.
     #[test]
     fn map_confirm_arms_follow_the_recovered_branches() {
-        let (mut state, mut context, _) = fresh();
+        let (mut state, mut context, mut random) = fresh();
         context.flags.insert("map-available".to_owned());
         state.enter_map_travel_screen(&mut context);
         assert_eq!(state.mode, PlayMode::WorldMap);
@@ -7624,13 +7887,13 @@ mod tests {
             ..FrameInput::default()
         };
         let mut effects = FrameEffects::default();
-        state.handle_map_travel_input(&mut context, &confirm, 7_000, &mut effects);
+        state.handle_map_travel_input(&mut context, &confirm, 7_000, &mut random, &mut effects);
         assert_eq!(state.current_location, 3, "the journey did not restart");
 
         // Confirming where you stand returns to the previous mode.
         state.travel.active = false;
         state.selected_location = 3;
-        state.handle_map_travel_input(&mut context, &confirm, 7_000, &mut effects);
+        state.handle_map_travel_input(&mut context, &confirm, 7_000, &mut random, &mut effects);
         assert_eq!(state.mode, PlayMode::Playing);
         assert!(effects.unpause);
 
@@ -7640,7 +7903,7 @@ mod tests {
         state.selected_location = 1;
         state.current_section = 2;
         let mut effects = FrameEffects::default();
-        state.handle_map_travel_input(&mut context, &confirm, 9_000, &mut effects);
+        state.handle_map_travel_input(&mut context, &confirm, 9_000, &mut random, &mut effects);
         assert!(state.travel.active);
         assert_eq!(state.travel.started_at_millis, 9_000);
         assert_eq!(state.travel.start_location, 0);
@@ -7650,7 +7913,7 @@ mod tests {
 
     #[test]
     fn an_encounter_interrupts_the_marker_and_the_next_leg_resumes_from_that_point() {
-        let (mut state, mut context, _) = fresh();
+        let (mut state, mut context, mut random) = fresh();
         context.flags.insert("map-available".to_owned());
         state.enter_map_travel_screen(&mut context);
         state.selected_location = 1;
@@ -7659,45 +7922,37 @@ mod tests {
             ..FrameInput::default()
         };
         let mut effects = FrameEffects::default();
-        state.handle_map_travel_input(&mut context, &confirm, 0, &mut effects);
-        assert_eq!(
-            effects.travel_started,
-            Some(TravelDeparture {
-                origin_location: 0,
-                origin_section: 0,
-                destination_location: 1,
-                start_position: None,
-                previous_location: -1,
-            })
-        );
+        state.handle_map_travel_input(&mut context, &confirm, 0, &mut random, &mut effects);
+        assert!(state.travel.active);
+        assert_eq!(state.previous_location, 0);
+        assert_eq!(state.current_location, 1);
 
         let mut positions = [[0, 0]; crate::locations::LOCATION_COUNT];
         positions[1] = [30, 0];
-        state.travel.encounter_fraction_per_mille = Some(500);
-        effects = FrameEffects::default();
-        state.detect_travel_completion(500, Some(&positions), &mut effects);
-        assert!(effects.encounter_reached);
+        state.ambush = Some(riding_ambush(0, 1, 500));
+        state.detect_travel_completion(500, Some(&positions));
         assert_eq!(state.mode, PlayMode::LoadRequested);
         assert_eq!(state.current_location, 0);
         assert_eq!(state.map_position_override, Some([15, 0]));
         assert_eq!(state.map_continuation_destination, Some(1));
         assert!(!state.travel.active);
+        assert!(
+            state.ambush.as_ref().is_some_and(|plan| !plan.resident),
+            "the plan awaits its room; only the load makes it resident"
+        );
 
         // Clearing the encounter restores map availability in the session.
         // Opening it points at the interrupted destination, but confirmation
         // is still the player's action and starts at the fractional dot.
+        state.ambush = None;
         state.mode = PlayMode::Playing;
         state.enter_map_travel_screen(&mut context);
         assert_eq!(state.selected_location, 1);
         effects = FrameEffects::default();
-        state.handle_map_travel_input(&mut context, &confirm, 1_000, &mut effects);
+        state.handle_map_travel_input(&mut context, &confirm, 1_000, &mut random, &mut effects);
         assert_eq!(state.travel.start_position, Some([15, 0]));
-        assert_eq!(
-            effects.travel_started.unwrap().start_position,
-            Some([15, 0])
-        );
 
-        state.detect_travel_completion(1_501, Some(&positions), &mut effects);
+        state.detect_travel_completion(1_501, Some(&positions));
         assert!(state.travel.complete_pending);
         assert_eq!(state.map_position_override, None);
         assert_eq!(state.map_continuation_destination, None);
@@ -7711,7 +7966,10 @@ mod tests {
     /// point already suppresses a second ambush.
     #[test]
     fn confirming_the_origin_after_an_ambush_travels_back_instead_of_closing() {
-        let (mut state, mut context, _) = fresh();
+        let (mut state, mut context, mut random) = fresh();
+        // Arm the roll for real: the continuation guard, not a disabled
+        // policy, must be what keeps the retreat ambush-free.
+        state.random_encounters = true;
         context.flags.insert("map-available".to_owned());
         state.enter_map_travel_screen(&mut context);
         state.selected_location = 1;
@@ -7720,23 +7978,23 @@ mod tests {
             ..FrameInput::default()
         };
         let mut effects = FrameEffects::default();
-        state.handle_map_travel_input(&mut context, &confirm, 0, &mut effects);
+        state.handle_map_travel_input(&mut context, &confirm, 0, &mut random, &mut effects);
         let mut positions = [[0, 0]; crate::locations::LOCATION_COUNT];
         positions[1] = [30, 0];
-        state.travel.encounter_fraction_per_mille = Some(500);
-        effects = FrameEffects::default();
-        state.detect_travel_completion(500, Some(&positions), &mut effects);
+        state.ambush = Some(riding_ambush(0, 1, 500));
+        state.detect_travel_completion(500, Some(&positions));
         assert_eq!(state.map_position_override, Some([15, 0]));
 
         // The reopened map preselects the interrupted destination; stepping
         // the selection back to the origin and confirming starts the
         // retreat instead of closing the screen.
+        state.ambush = None;
         state.mode = PlayMode::Playing;
         state.enter_map_travel_screen(&mut context);
         assert_eq!(state.selected_location, 1, "the interrupted destination");
         state.selected_location = 0;
         effects = FrameEffects::default();
-        state.handle_map_travel_input(&mut context, &confirm, 1_000, &mut effects);
+        state.handle_map_travel_input(&mut context, &confirm, 1_000, &mut random, &mut effects);
         assert_eq!(
             state.mode,
             PlayMode::WorldMap,
@@ -7744,24 +8002,88 @@ mod tests {
         );
         assert!(state.travel.active, "the retreat is a real journey");
         assert_eq!(state.travel.start_position, Some([15, 0]));
-        assert_eq!(
-            effects.travel_started,
-            Some(TravelDeparture {
-                origin_location: 0,
-                origin_section: 0,
-                destination_location: 0,
-                start_position: Some([15, 0]),
-                previous_location: 0,
-            })
+        assert!(
+            state.ambush.is_none(),
+            "a continuation from the fractional dot never rolls"
         );
 
-        state.detect_travel_completion(2_000, Some(&positions), &mut effects);
+        state.detect_travel_completion(2_000, Some(&positions));
         assert!(
             state.travel.complete_pending,
             "the retreat lands at the origin and reloads it"
         );
         assert_eq!(state.current_location, 0);
         assert_eq!(state.map_position_override, None);
+    }
+
+    /// The encounter room may rebuild its own runtime, but a retreat must
+    /// consume the parked origin exactly once. In particular, defeated
+    /// enemies and already-spent rewards/triggers cannot respawn merely
+    /// because an ambush interrupted the road.
+    #[test]
+    fn returning_from_an_ambush_restores_the_departed_location() {
+        let map = one_enemy_map(0.0, [0.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
+        let (mut state, mut context, mut random) = fresh();
+        let mut effects = FrameEffects::default();
+        state.current_location = 3;
+        state.current_section = 0;
+        state.current_connection = 0;
+        state.defeated = vec![vec![true]];
+        state.cleared_by_location[3][0] = true;
+        state.interactive_trigger_codes = vec![vec![TriggerCode(0)]];
+        state.clear_reward_items = vec![vec![ItemId(0)]];
+        state.loot_body_by_section = vec![Some(0)];
+        context.quest_items = vec![ItemId(127)];
+        context.flags.insert("map-available".to_owned());
+        state.remember_encounter_origin(&context);
+
+        // The parked state is save-backed, including the defeated ledger.
+        let wire = serde_json::to_vec(&state).unwrap();
+        state = serde_json::from_slice(&wire).unwrap();
+        assert_eq!(
+            state
+                .encounter_origin
+                .as_ref()
+                .expect("the origin rides the save wire")
+                .defeated,
+            vec![vec![true]]
+        );
+
+        // Boarding the ambush takes the normal reset path for the standalone
+        // room but does not consume the origin snapshot.
+        state.ambush = Some(riding_ambush(3, 6, 500));
+        state.relocate(&map, 3, &mut context, &mut random, &mut effects);
+        assert_eq!(state.defeated, vec![vec![false]]);
+        assert!(state.encounter_origin.is_some());
+
+        // The other choice is intentionally ordinary: landing anywhere but
+        // the origin consumes the snapshot without transplanting its local
+        // state into the destination.
+        let mut onward = state.clone();
+        let mut onward_context = context.clone();
+        onward.ambush = None;
+        onward.relocate(&map, 6, &mut onward_context, &mut random, &mut effects);
+        assert_eq!(onward.defeated, vec![vec![false]]);
+        assert!(onward.encounter_origin.is_none());
+        assert!(onward_context.quest_items.is_empty());
+        assert!(!onward_context.flags.contains("map-available"));
+
+        // Clearing the ambush spends its plan. Landing back at location 3
+        // now restores the exact local tables and location-only context.
+        state.ambush = None;
+        state.relocate(&map, 3, &mut context, &mut random, &mut effects);
+        assert_eq!(state.defeated, vec![vec![true]]);
+        assert!(state.enemies.rendering_enabled[0]);
+        assert_eq!(state.enemies.pose_time_ms[0], ENEMY_CORPSE_POSE_MS as i32);
+        assert_eq!(state.interactive_trigger_codes, vec![vec![TriggerCode(0)]]);
+        assert_eq!(state.clear_reward_items, vec![vec![ItemId(0)]]);
+        assert_eq!(state.loot_body_by_section, vec![Some(0)]);
+        assert_eq!(context.quest_items, vec![ItemId(127)]);
+        assert!(context.flags.contains("map-available"));
+        assert!(
+            state.encounter_origin.is_none(),
+            "the restored origin is consumed exactly once"
+        );
     }
 
     /// `commitMapTravelSelection` pays the arrival reward only once the map
@@ -7852,7 +8174,7 @@ mod tests {
     /// standing at the crash site.
     #[test]
     fn map_selection_wraps_follow_the_recovered_scans() {
-        let (mut state, mut context, _) = fresh();
+        let (mut state, mut context, mut random) = fresh();
         state.mode = PlayMode::WorldMap;
         // Fresh game at location 0: available locations are 0 and 1.
         state.current_location = 0;
@@ -7866,22 +8188,22 @@ mod tests {
             ..FrameInput::default()
         };
         let mut effects = FrameEffects::default();
-        state.handle_map_travel_input(&mut context, &next, 0, &mut effects);
+        state.handle_map_travel_input(&mut context, &next, 0, &mut random, &mut effects);
         assert_eq!(state.selected_location, 1);
         // Forward again: the scan passes 2..16 (all unavailable), resets to 0
         // at 16 — a transient the loop immediately increments past — and
         // comes to rest back on 1. The forward scan can never rest on 0.
-        state.handle_map_travel_input(&mut context, &next, 0, &mut effects);
+        state.handle_map_travel_input(&mut context, &next, 0, &mut random, &mut effects);
         assert_eq!(state.selected_location, 1);
         // Backward at the crash site: from 1 the floor breaks at 0 whether
         // or not it is available; from 0 the scan wraps to 16 and walks down
         // to available 1.
-        state.handle_map_travel_input(&mut context, &previous, 0, &mut effects);
+        state.handle_map_travel_input(&mut context, &previous, 0, &mut random, &mut effects);
         assert_eq!(
             state.selected_location, 0,
             "the crash-site floor breaks at 0"
         );
-        state.handle_map_travel_input(&mut context, &previous, 0, &mut effects);
+        state.handle_map_travel_input(&mut context, &previous, 0, &mut random, &mut effects);
         assert_eq!(state.selected_location, 1);
 
         // Away from the crash site the backward floor is 1.
@@ -7890,7 +8212,7 @@ mod tests {
             .repeatable_locations
             .insert(crate::locations::location_name(6));
         state.selected_location = 6;
-        state.handle_map_travel_input(&mut context, &previous, 0, &mut effects);
+        state.handle_map_travel_input(&mut context, &previous, 0, &mut random, &mut effects);
         assert_eq!(state.selected_location, 1);
     }
 
@@ -9592,7 +9914,7 @@ mod tests {
             ..FrameInput::default()
         };
         let mut effects = FrameEffects::default();
-        continued.handle_map_travel_input(&mut context, &confirm, 5_000, &mut effects);
+        continued.handle_map_travel_input(&mut context, &confirm, 5_000, &mut random, &mut effects);
         assert!(continued.travel.active, "the zero-length journey started");
         assert_eq!(continued.travel.start_location, 0);
         assert_eq!(continued.current_location, 0);
@@ -9600,8 +9922,7 @@ mod tests {
         // The map paint detects the zero-distance arrival immediately; the
         // next update saves and asks to load.
         let positions = [[10, 10]; crate::locations::LOCATION_COUNT];
-        let mut effects = FrameEffects::default();
-        continued.detect_travel_completion(5_000, Some(&positions), &mut effects);
+        continued.detect_travel_completion(5_000, Some(&positions));
         assert!(continued.travel.complete_pending);
         let mut effects = FrameEffects::default();
         continued.frame(

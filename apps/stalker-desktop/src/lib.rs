@@ -403,7 +403,6 @@ pub enum PlayHostAction {
         vibration: bool,
         aim_assist: bool,
         auto_reload: bool,
-        recoil: bool,
         auto_pickup: bool,
         locale: String,
     },
@@ -666,20 +665,12 @@ impl NativePlay {
         vibration: bool,
         aim_assist: bool,
         auto_reload: bool,
-        recoil: bool,
         auto_pickup: bool,
     ) {
-        self.flow.set_settings(
-            sound,
-            vibration,
-            aim_assist,
-            auto_reload,
-            recoil,
-            auto_pickup,
-        );
+        self.flow
+            .set_settings(sound, vibration, aim_assist, auto_reload, auto_pickup);
         self.session.set_aim_assist(aim_assist);
         self.session.set_auto_reload(auto_reload);
-        self.session.set_recoil_enabled(recoil);
         self.session.set_auto_pickup(auto_pickup);
         let mut ops = Vec::new();
         self.audio.apply_settings(sound, vibration, &mut ops);
@@ -760,7 +751,6 @@ impl NativePlay {
                     vibration,
                     aim_assist,
                     auto_reload,
-                    recoil,
                     auto_pickup,
                 } => {
                     let mut ops = Vec::new();
@@ -768,7 +758,6 @@ impl NativePlay {
                     self.apply_audio_ops(&ops);
                     self.session.set_aim_assist(aim_assist);
                     self.session.set_auto_reload(auto_reload);
-                    self.session.set_recoil_enabled(recoil);
                     self.session.set_auto_pickup(auto_pickup);
                 }
                 ChromeAction::PersistSettings {
@@ -776,7 +765,6 @@ impl NativePlay {
                     vibration,
                     aim_assist,
                     auto_reload,
-                    recoil,
                     auto_pickup,
                     locale,
                 } => {
@@ -785,14 +773,12 @@ impl NativePlay {
                     self.apply_audio_ops(&ops);
                     self.session.set_aim_assist(aim_assist);
                     self.session.set_auto_reload(auto_reload);
-                    self.session.set_recoil_enabled(recoil);
                     self.session.set_auto_pickup(auto_pickup);
                     host_actions.push(PlayHostAction::PersistSettings {
                         sound,
                         vibration,
                         aim_assist,
                         auto_reload,
-                        recoil,
                         auto_pickup,
                         locale,
                     });
@@ -950,7 +936,6 @@ impl NativePlay {
             .map_err(|error| DesktopError(error.to_string()))?;
         fresh.set_aim_assist(self.flow.aim_assist_enabled());
         fresh.set_auto_reload(self.flow.auto_reload_enabled());
-        fresh.set_recoil_enabled(self.flow.recoil_enabled());
         fresh.set_auto_pickup(self.flow.auto_pickup_enabled());
         if self.resident.level() == &level {
             fresh.configure_interactive_visual_bounds(self.resident_interactive_bounds.clone());

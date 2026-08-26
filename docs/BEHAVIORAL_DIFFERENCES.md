@@ -300,11 +300,18 @@ field. The Coward and Parent conversation variants are
 `[[dialogue.variants]]` rows in the shipped definitions; the recovered set
 names none, and `pda_map` and `fixed_parent_quest` no longer exist.
 
-Three rules are the player's own choice instead, reached through a Gameplay
+Two rules are the player's own choice instead, reached through a Gameplay
 subwindow of the settings screen (Settings > Gameplay): the recovered enemy
 aim snap and auto reload — pulling the trigger on an empty magazine works the
-action instead of doing nothing — both **off by default**, and the recovered
-weapon recoil, **on by default** because it is what the original does.
+action instead of doing nothing — both **off by default**.
+
+Weapon recoil has no setting of its own. It is the inverse of the aim-snap
+choice: **on by default** and turned off only when aim assist is turned on,
+because the two are one decision — a player who asks the game to help them
+aim does not want the shot fighting back, and turning the snap on also widens
+the aim window and stops the kick settling into the aim. There is no recoil
+row and no stored recoil flag; `GameplayState::recoil_active()` derives it
+from `aim_assist`.
 
 The recoil itself keeps the recovered `(6 * elapsed) / 200` rise over 100 ms
 but replaces its single shape with one pattern per weapon, and settles the
@@ -439,7 +446,7 @@ clears:
   location and being ambushed in a copy of a room the player was just in,
   even one camp hop later, reads as the same level again rather than an
   ambush; older déjà vu stays possible, back-to-back never is. The
-  previous-location memory is session state, never saved. The three
+  previous-location memory rides the campaign save. The three
   ambushed destinations (1, 6, 12) source no pool room, so no destination
   filter is needed. Clearing it restores the map at the same fractional dot and
   preselects—but does not automatically resume—the destination. Completion
@@ -448,10 +455,13 @@ clears:
   marker. On that reopened map, confirming the origin is a real journey back
   the way the player came rather than the recovered map close — mid-route
   the marker stands at no location, and closing the screen would strand them
-  in the standalone ambush room. That reopened map also drops the
-  recovered current-location courtesy: a spent one-time origin disappears
-  entirely (no table lists it, and a return would reset its state), while
-  a camp origin stays reachable through its repeatable entry. Any leg starting from the fractional dot,
+  in the standalone ambush room. The origin remains selectable even if it is
+  a spent one-time location. A rolled encounter parks that location's local
+  state on the save wire; returning restores its section, defeated enemies,
+  spent triggers and rewards, corpse loot, quest items, and map availability,
+  so the interruption cannot respawn cleared bandits. Continuing to another
+  location discards the parked state and performs the ordinary location reset.
+  Any leg starting from the fractional dot,
   forward or back, cannot immediately roll another encounter, and a
   zero-length journey (the recovered reload-in-place confirmation) never
   rolls one. Both departures from the mandatory l0 tutorial to l1 are safe:

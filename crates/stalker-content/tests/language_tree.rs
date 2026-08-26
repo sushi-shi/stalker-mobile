@@ -387,14 +387,13 @@ fn a_language_added_to_the_tree_is_offered() {
     std::fs::write(
         root.join("zz").join("language.toml"),
         format!(
-            "code = \"zz\"\norder = 99\n\n[settings]\nsound = {:?}\nvibration = {:?}\naim_assist = {:?}\ngameplay = {:?}\nauto_reload = {:?}\nrecoil = {:?}\nauto_pickup = {:?}\nfullscreen = {:?}\nlanguage = {:?}\n\n[help]\naim = {:?}\nfire = {:?}\nmenu = {:?}\naction = {:?}\nreload = {:?}\nfirst_aid = {:?}\nreturn_through_door = {:?}\npause = {:?}\nfullscreen = {:?}\npda_map = {:?}\nzoom = {:?}\n\n[saves]\nsave_game = {:?}\nload_game = {:?}\nupload_save = {:?}\ndownload_save = {:?}\ndiscard_progress_warning = {:?}\noverwrite_save_warning = {:?}\n\n[inventory]\nequipment = {:?}\ninfo = {:?}\nsearch = {:?}\ntrade = {:?}\ncharacter = {:?}\nparameters = {:?}\nweight = {:?}\nprice = {:?}\nuse_item = {:?}\n\n[hud]\npaused = {:?}\npda = {:?}\n\n[dialogue]\nwhistler_key_hint = {:?}\nwhistler_camp_dismissal = {:?}\n\n[text]\nsource = \"recovered\"\narchive = \
+            "code = \"zz\"\norder = 99\n\n[settings]\nsound = {:?}\nvibration = {:?}\naim_assist = {:?}\ngameplay = {:?}\nauto_reload = {:?}\nauto_pickup = {:?}\nfullscreen = {:?}\nlanguage = {:?}\n\n[help]\naim = {:?}\nfire = {:?}\nmenu = {:?}\naction = {:?}\nreload = {:?}\nfirst_aid = {:?}\nreturn_through_door = {:?}\npause = {:?}\nfullscreen = {:?}\npda_map = {:?}\nzoom = {:?}\n\n[saves]\nsave_game = {:?}\nload_game = {:?}\nupload_save = {:?}\ndownload_save = {:?}\ndiscard_progress_warning = {:?}\noverwrite_save_warning = {:?}\n\n[inventory]\nequipment = {:?}\ninfo = {:?}\nsearch = {:?}\ntrade = {:?}\ncharacter = {:?}\nparameters = {:?}\nweight = {:?}\nprice = {:?}\nuse_item = {:?}\n\n[hud]\npaused = {:?}\npda = {:?}\n\n[dialogue]\nwhistler_key_hint = {:?}\nwhistler_camp_dismissal = {:?}\n\n[text]\nsource = \"recovered\"\narchive = \
              \"{}\"\n\n[font]\narchive = \"{}\"\npage = \"{}\"\n",
             donor.settings.sound,
             donor.settings.vibration,
             donor.settings.aim_assist,
             donor.settings.gameplay,
             donor.settings.auto_reload,
-            donor.settings.recoil,
             donor.settings.auto_pickup,
             donor.settings.fullscreen,
             donor.settings.language,

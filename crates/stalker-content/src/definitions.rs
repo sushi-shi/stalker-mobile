@@ -223,8 +223,16 @@ pub struct EncounterDefinitions {
     pub promotion_percent: i32,
     /// How often a cleared ambush leaves a rolled reward.
     pub reward_percent: i32,
+    /// How often a cleared ambush leaves a random artifact instead of a
+    /// pool reward. Rolled before the ordinary reward and independent of it,
+    /// so this is the flat artifact chance; an artifact supersedes the pool.
+    #[serde(default)]
+    pub artifact_percent: i32,
     /// What a cleared ambush can leave, as raw item types.
     pub rewards: Vec<i16>,
+    /// The artifact pool a rare drop is chosen from, as raw item types.
+    #[serde(default)]
+    pub artifact_rewards: Vec<i16>,
     #[serde(default)]
     pub maps: Vec<EncounterMapRow>,
     #[serde(default)]
@@ -427,6 +435,7 @@ impl DefinitionSet {
                 ("chance", encounters.chance_percent),
                 ("promotion", encounters.promotion_percent),
                 ("reward", encounters.reward_percent),
+                ("artifact", encounters.artifact_percent),
             ] {
                 if !(0..=100).contains(&value) {
                     diagnostics.push(Diagnostic::new(
@@ -439,6 +448,12 @@ impl DefinitionSet {
                 diagnostics.push(Diagnostic::new(
                     "definitions.encounters",
                     "an encounter table needs maps and rosters".to_owned(),
+                ));
+            }
+            if encounters.artifact_percent > 0 && encounters.artifact_rewards.is_empty() {
+                diagnostics.push(Diagnostic::new(
+                    "definitions.encounters",
+                    "a nonzero artifact percent needs an artifact pool".to_owned(),
                 ));
             }
             let mut destinations = BTreeSet::new();

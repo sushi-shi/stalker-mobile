@@ -30,19 +30,20 @@ pub use gameplay::{
     is_map_location_available, manikovskiy_entity, manikovskiy_interactive_index,
     manikovskiy_killed, nearby_usable_connection_index, secret_trader_interactive_index,
     secret_trader_unlocked, speaker_corpse_position, whistler_entity, whistler_interactive_index,
-    whistler_refused_dead, whistler_retired_to_camp, AimState, ConnectionState, EncounterState,
-    EndingState, GameplayCameraPose, GameplayPlayerPose, GameplayScenePose, GameplayState,
-    InteractiveState, MuzzleFlash, PlayMode, PlayerCombat, ShopScreen, ShopState, TargetMarker,
-    TransitionState, TravelState, CHOSE_TO_KILL_MANIKOVSKIY_FLAG, DAMAGE_VIBRATION_MILLIS,
-    DEATH_MODE_MILLIS, ENDING_MODE_MILLIS, ENEMY_MOVEMENT_CYCLE_MILLIS, ENEMY_SPAWN_STANCE,
-    MANIKOVSKIY_SITE, MAX_SECTIONS, SECRET_TRADER_SITE, SPEAKER_CORPSE_PULL, WHISTLER_CAMP_SITE,
-    WHISTLER_RESCUE_FLAG, WHISTLER_SITE,
+    whistler_refused_dead, whistler_retired_to_camp, AimState, ConnectionState,
+    EncounterOriginState, EncounterState, EndingState, GameplayCameraPose, GameplayPlayerPose,
+    GameplayScenePose, GameplayState, InteractiveState, MuzzleFlash, PlayMode, PlayerCombat,
+    ShopScreen, ShopState, TargetMarker, TransitionState, TravelState,
+    CHOSE_TO_KILL_MANIKOVSKIY_FLAG, DAMAGE_VIBRATION_MILLIS, DEATH_MODE_MILLIS, ENDING_MODE_MILLIS,
+    ENEMY_MOVEMENT_CYCLE_MILLIS, ENEMY_SPAWN_STANCE, MANIKOVSKIY_SITE, MAX_SECTIONS,
+    SECRET_TRADER_SITE, SPEAKER_CORPSE_PULL, WHISTLER_CAMP_SITE, WHISTLER_RESCUE_FLAG,
+    WHISTLER_SITE,
 };
 pub use level::LevelWorld;
 pub use random::JavaRandom;
 pub use rig::{CharacterRig, MUZZLE_FLASH_LIGHT_USER_ID};
 
-use gameplay::{FrameEffects, FrameInput, TravelDeparture};
+use gameplay::{FrameEffects, FrameInput};
 
 use bevy_ecs::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -542,9 +543,6 @@ pub struct GameConfig {
     /// announced by its notification, instead of waiting on the searchable
     /// body. Off by default.
     pub auto_pickup: bool,
-    /// See [`GameplayState::recoil_enabled`]: the recovered camera kick,
-    /// on by default because it is what the original does.
-    pub recoil_enabled: bool,
     /// See [`GameplayState::derived_accuracy_stats`], the deliberate
     /// divergence this seeds: the accuracy stat derives from the equipped
     /// weapon through upgrades and artifacts instead of being overwritten
@@ -581,13 +579,14 @@ impl Default for GameConfig {
             corpse_clear_rewards: true,
             continuous_key_aim: true,
             modern_reload_flow: true,
-            recoil_enabled: true,
+            // Aim assist ships off, which is also the recoil switch: recoil
+            // is on unless aim assist is. See `GameplayState::recoil_active`.
             derived_accuracy_stats: true,
             modern_armor_stats: true,
             single_mission_rewards: true,
             item_notifications: true,
             random_encounters: true,
-            aim_assist: true,
+            aim_assist: false,
             auto_reload: false,
             auto_pickup: false,
         }
@@ -596,9 +595,6 @@ impl Default for GameConfig {
 
 pub struct GameSession {
     content: Arc<ContentDatabase>,
-    /// The one planned or active ambush: its standalone map, route fraction,
-    /// roster and reward. See [`encounter`].
-    pending_encounter: Option<encounter::Encounter>,
     profile: BehaviorProfile,
     world: World,
     dialogue: Option<DialogueMachine>,
@@ -628,7 +624,6 @@ pub struct GameSession {
     modern_reload_flow: bool,
     auto_reload: bool,
     auto_pickup: bool,
-    recoil_enabled: bool,
     derived_accuracy_stats: bool,
     modern_armor_stats: bool,
     single_mission_rewards: bool,
@@ -651,14 +646,6 @@ pub struct GameSession {
     continuous_key_aim: bool,
     /// [`GameConfig::aim_assist`], retained across level loads and restores.
     aim_assist: bool,
-}
-
-/// Neither exit from the mandatory opening tutorial may insert another fight.
-fn tutorial_departure_is_safe(source_level: Option<&LevelId>, departure: TravelDeparture) -> bool {
-    source_level.is_some_and(|level| level.as_str() == "levels/l0")
-        && departure.origin_location == 0
-        && matches!(departure.origin_section, 0 | 1)
-        && departure.destination_location == 1
 }
 
 impl GameSession {
@@ -689,7 +676,6 @@ impl GameSession {
             std::sync::Arc::new(data::GameData::from_definitions(content.definitions())?);
         Ok(Self {
             content,
-            pending_encounter: None,
             profile: config.profile,
             world,
             dialogue: None,
@@ -703,7 +689,6 @@ impl GameSession {
             modern_reload_flow: config.modern_reload_flow,
             auto_reload: config.auto_reload,
             auto_pickup: config.auto_pickup,
-            recoil_enabled: config.recoil_enabled,
             derived_accuracy_stats: config.derived_accuracy_stats,
             modern_armor_stats: config.modern_armor_stats,
             single_mission_rewards: config.single_mission_rewards,
@@ -736,14 +721,6 @@ impl GameSession {
         self.auto_pickup = enabled;
         if let Some(gameplay) = self.gameplay.as_mut() {
             gameplay.auto_pickup = enabled;
-        }
-    }
-
-    /// The player's recoil setting, applied live.
-    pub fn set_recoil_enabled(&mut self, enabled: bool) {
-        self.recoil_enabled = enabled;
-        if let Some(gameplay) = self.gameplay.as_mut() {
-            gameplay.recoil_enabled = enabled;
         }
     }
 
@@ -1688,14 +1665,6 @@ impl GameSession {
                 &mut effects,
             );
         }
-        if let Some(departure) = effects.travel_started.take() {
-            self.plan_encounter(departure);
-        }
-        if effects.encounter_reached {
-            if let Some(encounter) = self.pending_encounter.as_mut() {
-                encounter.active = true;
-            }
-        }
         self.sync_dialogue_context();
 
         if effects.unpause {
@@ -1708,56 +1677,6 @@ impl GameSession {
         }
         if let Some(speaker) = effects.begin_dialogue_speaker.take() {
             self.begin_speaker_dialogue(speaker)?;
-        }
-        // An ambush ends when the last of it is down: all copied section
-        // rewards plus the separately rolled reward become one corpse-loot
-        // transfer. The journey they set out on does not resume by itself —
-        // the road took them somewhere, and where to go next is the map's
-        // question again, which is theirs to answer.
-        if self.encounter_cleared() {
-            let encounter = self
-                .pending_encounter
-                .take()
-                .expect("encounter_cleared is gated on a pending encounter");
-            let route_position = encounter.route.and_then(|route| {
-                self.map_positions
-                    .as_ref()
-                    .and_then(|positions| route.map_position(positions))
-            });
-            if let Some(gameplay) = self.gameplay.as_mut() {
-                gameplay.random_encounter_active = false;
-                if let Some(route) = encounter.route {
-                    gameplay.current_location = route.origin_location;
-                    gameplay.map_continuation_destination = Some(route.destination_location);
-                    if let Some(position) = route_position {
-                        gameplay.map_position_override = Some(position);
-                    }
-                }
-            }
-            // Standalone encounter maps deliberately have no connection. The
-            // map is their exit, restored only after the final enemy so it
-            // cannot be used to abandon the fight.
-            self.dialogue_context
-                .flags
-                .insert("map-available".to_owned());
-            // The copied room's ordinary rewards already wait in the section
-            // table with a corpse marked to hold them; only the separately
-            // rolled road reward still has to join them, through the same
-            // classification the kill used (money is granted outright, an
-            // item joins the body).
-            if let Some(reward) = encounter.reward {
-                if let Some(gameplay) = self.gameplay.as_mut() {
-                    if let Some(level) = self.level.as_ref() {
-                        gameplay.stage_clear_reward(
-                            level.map(),
-                            &mut self.dialogue_context,
-                            reward,
-                            &mut effects,
-                        );
-                    }
-                }
-            }
-            self.sync_dialogue_context();
         }
         let section_changed = effects
             .game
@@ -1779,31 +1698,29 @@ impl GameSession {
     /// `advanceWorldMode`'s `LOAD_LOCATION` arm, session half: build the
     /// destination level through the one shared construction and hand it to
     /// the gameplay world's `relocate`.
+    ///
+    /// The campaign's one ambush plan decides what this load is. A plan can
+    /// only exist here as the interruption of its own journey — the map is
+    /// locked while its room is resident and a new confirm retires any
+    /// leftover — so `Some` means this load boards the ambush: the plan's
+    /// room is built instead of the campaign location, and `resident` flips
+    /// in the same breath as the level swap, which is what keeps every later
+    /// judgement about "the ambush room" tied to a level that really is one.
     fn perform_location_load(
         &mut self,
         location: i32,
         effects: &mut FrameEffects,
     ) -> Result<(), EngineError> {
-        // Encounter selection happened when the player confirmed the route;
-        // loading only consumes a plan whose marker has now reached its
-        // stored fraction.
         let ambush = self
-            .pending_encounter
+            .gameplay
             .as_ref()
-            .filter(|encounter| encounter.active)
-            .cloned();
+            .and_then(|gameplay| gameplay.ambush.clone());
         let (level_id, location) = match &ambush {
-            Some(encounter) => {
-                let route_location = encounter
-                    .route
-                    .map(|route| route.origin_location)
-                    .unwrap_or(encounter.map.map_location);
-                (
-                    locations::level_of_location(encounter.map.level)
-                        .map_err(|error| EngineError::Save(error.to_string()))?,
-                    route_location,
-                )
-            }
+            Some(plan) => (
+                locations::level_of_location(plan.map.level)
+                    .map_err(|error| EngineError::Save(error.to_string()))?,
+                plan.route.origin_location,
+            ),
             None => (
                 locations::level_of_location(location)
                     .map_err(|error| EngineError::Save(error.to_string()))?,
@@ -1812,8 +1729,8 @@ impl GameSession {
         };
         let mut level =
             LevelWorld::build_for_campaign(&self.content, &level_id, &self.dialogue_context)?;
-        if let Some(encounter) = &ambush {
-            level = level.with_encounter(&encounter.archetypes);
+        if let Some(plan) = &ambush {
+            level = level.with_encounter(&plan.archetypes);
         }
         {
             let gameplay = self
@@ -1828,7 +1745,9 @@ impl GameSession {
                 &mut random.0,
                 effects,
             );
-            gameplay.random_encounter_active = ambush.is_some();
+            if let Some(plan) = gameplay.ambush.as_mut() {
+                plan.resident = true;
+            }
         }
         self.level = Some(level);
         self.sync_dialogue_context();
@@ -1840,94 +1759,6 @@ impl GameSession {
         }
         effects.game.push(GameEvent::LocationLoaded { location });
         Ok(())
-    }
-
-    /// Whether the ambush the player is standing in is over.
-    fn encounter_cleared(&self) -> bool {
-        if !self
-            .pending_encounter
-            .as_ref()
-            .is_some_and(|encounter| encounter.active)
-        {
-            return false;
-        }
-        let Some(gameplay) = self.gameplay.as_ref() else {
-            return false;
-        };
-        gameplay.current_section == 0
-            && gameplay.enemies.dying == -1
-            && gameplay
-                .defeated
-                .first()
-                .is_some_and(|defeated| !defeated.is_empty() && defeated.iter().all(|down| *down))
-    }
-
-    /// Rolls once when a route begins, then pins the encounter to a fraction
-    /// of that exact line. A continuation from an encounter position is safe:
-    /// its non-location start point is itself the cooldown, and is cleared
-    /// only on reaching a real destination.
-    fn plan_encounter(&mut self, departure: TravelDeparture) {
-        let source_level = self.level.as_ref().map(LevelWorld::level_id);
-        // An inactive plan only belongs to the journey which created it. If
-        // an older save or an interrupted host frame carries one into a new
-        // confirmation, it has no marker fraction on this new journey and
-        // would otherwise suppress every later encounter.
-        if self
-            .pending_encounter
-            .as_ref()
-            .is_some_and(|encounter| !encounter.active)
-        {
-            self.pending_encounter = None;
-        }
-        // A zero-length journey — the recovered reload-in-place confirmation
-        // — has no road for an ambush to stand on.
-        if !self.random_encounters
-            || self.pending_encounter.is_some()
-            || departure.start_position.is_some()
-            || departure.destination_location == departure.origin_location
-            || tutorial_departure_is_safe(source_level, departure)
-        {
-            return;
-        }
-        if self.map_positions.is_none() {
-            return;
-        }
-        // The ambush tables are data the recovered set simply lacks, so a
-        // JAR session never rolls one whatever the policy flag says.
-        let Some(encounters) = self.game_data.encounters().cloned() else {
-            return;
-        };
-        let Some(mut encounter) = ({
-            let mut random = self.world.resource_mut::<RandomState>();
-            let rolled = encounter::roll(
-                &encounters,
-                departure.origin_location,
-                departure.previous_location,
-                departure.destination_location,
-                encounter::MAX_ENCOUNTER_ENEMIES,
-                &mut random.0,
-            );
-            rolled.map(|encounter| (encounter, random.0.random_int(999) as u16 + 1))
-        })
-        .map(|(mut encounter, fraction)| {
-            encounter.route = Some(encounter::EncounterRoute {
-                origin_location: departure.origin_location,
-                destination_location: departure.destination_location,
-                fraction_per_mille: fraction,
-            });
-            encounter
-        }) else {
-            return;
-        };
-        let fraction = encounter
-            .route
-            .expect("a planned encounter owns its route")
-            .fraction_per_mille;
-        if let Some(gameplay) = self.gameplay.as_mut() {
-            gameplay.travel.encounter_fraction_per_mille = Some(fraction);
-        }
-        encounter.active = false;
-        self.pending_encounter = Some(encounter);
     }
 
     /// Applies the campaign consequences a dialogue press deferred to the
@@ -2167,7 +1998,8 @@ impl GameSession {
             closed_locations: campaign.closed_locations,
             repeatable_locations: campaign.repeatable_locations,
             pending_travel_location: campaign.pending_travel_location,
-            pending_encounter: self.pending_encounter.clone(),
+            // Legacy slot only: the live plan rides `gameplay.ambush`.
+            pending_encounter: None,
             ending_triggered: campaign.ending_triggered,
             level: self.level.as_ref().map(|level| level.level_id().clone()),
             gameplay: self.gameplay.clone(),
@@ -2251,6 +2083,32 @@ impl GameSession {
                 // archive this session actually holds rather than trusting
                 // whatever the record was written against.
                 gameplay.rig = self.rig.clone();
+                // Saves written before the plan moved onto the campaign
+                // state carried the resident ambush in a session-side slot;
+                // graft it into the one owner. A legacy riding-phase plan
+                // (a mid-journey save) is dropped with its fraction: that
+                // journey simply completes unambushed.
+                if gameplay.ambush.is_none() {
+                    if let Some(legacy) = snapshot
+                        .pending_encounter
+                        .clone()
+                        .filter(|encounter| encounter.active)
+                    {
+                        gameplay.ambush = Some(encounter::PlannedAmbush {
+                            route: legacy.route.unwrap_or(encounter::EncounterRoute {
+                                origin_location: gameplay.current_location,
+                                destination_location: gameplay
+                                    .map_continuation_destination
+                                    .unwrap_or(gameplay.current_location),
+                                fraction_per_mille: 500,
+                            }),
+                            map: legacy.map,
+                            archetypes: legacy.archetypes,
+                            reward: legacy.reward,
+                            resident: true,
+                        });
+                    }
+                }
             }
             self.level = Some(level);
             self.install_session_policy();
@@ -2275,7 +2133,6 @@ impl GameSession {
             pending_travel_location: snapshot.pending_travel_location,
             ending_triggered: snapshot.ending_triggered,
         });
-        self.pending_encounter = snapshot.pending_encounter;
         self.dialogue = active_dialogue
             .map(|state| {
                 let graph = self
@@ -2450,13 +2307,13 @@ impl GameSession {
         let modern_reload_flow = self.modern_reload_flow;
         let auto_reload = self.auto_reload;
         let auto_pickup = self.auto_pickup;
-        let recoil_enabled = self.recoil_enabled;
         let derived_accuracy_stats = self.derived_accuracy_stats;
         let modern_armor_stats = self.modern_armor_stats;
         let single_mission_rewards = self.single_mission_rewards;
         let game_data = std::sync::Arc::clone(&self.game_data);
         let item_notifications = self.item_notifications;
         let aim_assist = self.aim_assist;
+        let random_encounters = self.random_encounters;
         if let Some(gameplay) = self.gameplay.as_mut() {
             gameplay.slot_accurate_item_selection = slot_accurate;
             gameplay.preserve_shop_selection = preserve_shop_selection;
@@ -2466,13 +2323,13 @@ impl GameSession {
             gameplay.modern_reload_flow = modern_reload_flow;
             gameplay.auto_reload = auto_reload;
             gameplay.auto_pickup = auto_pickup;
-            gameplay.recoil_enabled = recoil_enabled;
             gameplay.derived_accuracy_stats = derived_accuracy_stats;
             gameplay.modern_armor_stats = modern_armor_stats;
             gameplay.single_mission_rewards = single_mission_rewards;
             gameplay.data = game_data;
             gameplay.item_notifications = item_notifications;
             gameplay.aim_assist = aim_assist;
+            gameplay.random_encounters = random_encounters;
         }
     }
 
@@ -2537,9 +2394,10 @@ pub struct GameSnapshot {
     pub closed_locations: BTreeSet<String>,
     pub repeatable_locations: BTreeSet<String>,
     pub pending_travel_location: Option<String>,
-    /// **Accepted port addition.** The ambush the player is standing in:
-    /// standalone map, roster, and reward. `None` on the open road.
-    #[serde(default)]
+    /// **Legacy save wire only.** Saves written before the ambush plan moved
+    /// onto the campaign state carried its session half here; restore grafts
+    /// a resident one into [`GameplayState::ambush`]. Never written anymore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_encounter: Option<encounter::Encounter>,
     pub ending_triggered: bool,
     /// The loaded level and its faithful gameplay state, when a level world
@@ -3024,40 +2882,6 @@ impl std::error::Error for EngineError {}
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn both_l0_tutorial_departures_are_encounter_free() {
-        let l0 = LevelId::new("levels/l0").unwrap();
-        let l2 = LevelId::new("levels/l2").unwrap();
-        let departure = TravelDeparture {
-            origin_location: 0,
-            origin_section: 0,
-            destination_location: 1,
-            start_position: None,
-            previous_location: -1,
-        };
-        assert!(tutorial_departure_is_safe(Some(&l0), departure));
-        let direct_departure = TravelDeparture {
-            origin_section: 1,
-            ..departure
-        };
-        assert!(tutorial_departure_is_safe(Some(&l0), direct_departure));
-        assert!(!tutorial_departure_is_safe(
-            Some(&l0),
-            TravelDeparture {
-                origin_location: 2,
-                ..departure
-            }
-        ));
-        assert!(!tutorial_departure_is_safe(Some(&l2), departure));
-        assert!(!tutorial_departure_is_safe(
-            Some(&l0),
-            TravelDeparture {
-                destination_location: 6,
-                ..departure
-            }
-        ));
-    }
 
     #[test]
     fn save_has_no_schema_version_field() {

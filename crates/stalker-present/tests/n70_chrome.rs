@@ -661,7 +661,6 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
             vibration: true,
             aim_assist: false,
             auto_reload: false,
-            recoil: true,
             auto_pickup: false,
         }]
     );
@@ -688,7 +687,6 @@ fn real_jar_menu_and_narrative_draw_the_recovered_frames() {
             vibration: true,
             aim_assist: false,
             auto_reload: false,
-            recoil: true,
             auto_pickup: false,
             locale: chosen_locale
         }]

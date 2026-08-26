@@ -130,7 +130,8 @@ class CatalogTest(unittest.TestCase):
     def test_the_checked_in_catalog_reproduces_from_the_glyph_table(self):
         slots = decoder.read_glyph_table("ru", EXTRACT)
         self.assertEqual(
-            decoder.render_catalog(slots), CATALOG.read_text(encoding="utf-8")
+            decoder.render_catalog(slots, decoder.authored_overrides("ru")),
+            CATALOG.read_text(encoding="utf-8"),
         )
 
     def test_every_glyph_the_table_uses_has_a_reading(self):

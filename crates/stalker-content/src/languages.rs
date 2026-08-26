@@ -176,8 +176,6 @@ pub struct SettingsLabels {
     pub gameplay: String,
     /// Pulling the trigger on an empty magazine reloads it.
     pub auto_reload: String,
-    /// The recovered camera kick after a shot.
-    pub recoil: String,
     /// A cleared room's items enter the inventory instead of waiting on the
     /// searchable body.
     pub auto_pickup: String,
@@ -193,7 +191,6 @@ impl SettingsLabels {
             &self.aim_assist,
             &self.gameplay,
             &self.auto_reload,
-            &self.recoil,
             &self.auto_pickup,
             &self.fullscreen,
             &self.language,
@@ -1029,7 +1026,6 @@ vibration = "vibra xx"
 aim_assist = "aim assist xx"
 gameplay = "gameplay xx"
 auto_reload = "auto reload xx"
-recoil = "recoil xx"
 auto_pickup = "auto pickup xx"
 fullscreen = "fullscreen xx"
 language = "language xx"
@@ -1094,7 +1090,6 @@ vibration = "vibra yy"
 aim_assist = "aim assist yy"
 gameplay = "gameplay yy"
 auto_reload = "auto reload yy"
-recoil = "recoil yy"
 auto_pickup = "auto pickup yy"
 fullscreen = "fullscreen yy"
 language = "language yy"

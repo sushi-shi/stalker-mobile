@@ -100,7 +100,6 @@ fn clearing_l21_restores_the_route_map_instead_of_softlocking() {
     gameplay.mode = stalker_engine::PlayMode::Playing;
     gameplay.current_location = 3;
     gameplay.current_section = 0;
-    gameplay.random_encounter_active = true;
     // Reproduce the bad state reported by play: the transient marker has
     // fallen back to the route's starting location before the last kill.
     gameplay.map_position_override = Some(map_positions[3]);
@@ -108,7 +107,6 @@ fn clearing_l21_restores_the_route_map_instead_of_softlocking() {
     gameplay.interactive_trigger_codes = vec![Vec::new()];
     gameplay.clear_reward_items = vec![Vec::new()];
     gameplay.defeated = vec![vec![false; l21.sections[0].enemies.len()]];
-    snapshot.flags.remove("map-available");
     let route = stalker_engine::encounter::EncounterRoute {
         origin_location: 3,
         destination_location: 6,
@@ -116,7 +114,7 @@ fn clearing_l21_restores_the_route_map_instead_of_softlocking() {
     };
     let encounter_position = route.map_position(&map_positions).unwrap();
     assert_ne!(encounter_position, map_positions[3]);
-    snapshot.pending_encounter = Some(stalker_engine::encounter::Encounter {
+    gameplay.ambush = Some(stalker_engine::encounter::PlannedAmbush {
         map: stalker_engine::encounter::EncounterMap {
             level: 21,
             map_location: 7,
@@ -126,9 +124,10 @@ fn clearing_l21_restores_the_route_map_instead_of_softlocking() {
             l21.sections[0].enemies.len()
         ],
         reward: None,
-        route: Some(route),
-        active: true,
+        route,
+        resident: true,
     });
+    snapshot.flags.remove("map-available");
     session
         .restore(stalker_engine::SaveGame { snapshot })
         .unwrap();
@@ -145,7 +144,7 @@ fn clearing_l21_restores_the_route_map_instead_of_softlocking() {
         .unwrap();
     session.advance(32, []).unwrap();
     let cleared = session.snapshot();
-    assert!(cleared.pending_encounter.is_none());
+    assert!(cleared.gameplay.as_ref().unwrap().ambush.is_none());
     assert!(cleared.flags.contains("map-available"));
     assert_eq!(
         cleared.gameplay.as_ref().unwrap().map_position_override,
@@ -259,6 +258,15 @@ fn encounter_sources_are_independent_one_section_maps() {
         }
         expected.transition_paths.clear();
         expected.link = None;
+        // The ambush wears the source room's geometry, enemies, and lighting
+        // but not its loot: a cleared encounter leaves only its separately
+        // rolled road reward, so the copied `indices` are dropped.
+        assert!(
+            encounter.sections[0].indices.is_empty(),
+            "{} carries copied spoils",
+            encounter.initial_section_1_based
+        );
+        expected.indices.clear();
         assert_eq!(encounter.sections[0], expected);
     }
 }

@@ -211,7 +211,9 @@ lines = [
 chance_percent = 30
 promotion_percent = 30
 reward_percent = 35
+artifact_percent = 1
 rewards = [107, 108, 109, 140, 101, 102]
+artifact_rewards = [120, 121, 122, 123, 124]
 
 [[encounters.maps]]
 level = 17

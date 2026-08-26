@@ -44,7 +44,7 @@ const base = import.meta.env.BASE_URL;
           <li>Weapon rebalance to account for mouse support.</li>
           <li>Random ambushes on the road.</li>
           <li>Loot is searched from fallen bodies.</li>
-          <li>The PDA shows a minimap of the level.</li>
+          <li>The PDA shows a minimap of the level (press <span class="play-key">Z</span>).</li>
         </ul>
         <h4>Bugfixes</h4>
         <ul>
@@ -58,7 +58,8 @@ const base = import.meta.env.BASE_URL;
           <li>Anomaly and radiation sounds from SoC.</li>
           <li>Ability to upload and download a save file.</li>
           <li>Added Ukrainian, Belarusian and Polish locale.</li>
-          <li>Fullscreen mode (press F).</li>
+          <li>Fullscreen mode (press <span class="play-key">F</span>).</li>
+          <li>Don't forget to turn! (press <span class="play-key">X</span>).</li>
         </ul>
       </section>
     </section>
@@ -80,6 +81,9 @@ const base = import.meta.env.BASE_URL;
     overflow: hidden;
     clip: rect(0 0 0 0);
     white-space: nowrap;
+  }
+  .play-key {
+    color: #ff0;
   }
   /* The game with its status readouts below on the left, the change log on
      the right; narrow windows wrap the change log underneath. Fullscreen
@@ -154,7 +158,7 @@ const base = import.meta.env.BASE_URL;
   }
   .play-changelog {
     min-width: 16rem;
-    max-width: 20rem;
+    max-width: calc(20rem + 8px);
   }
   .play-changelog h3 {
     margin: 0 0 0.35rem;
@@ -449,26 +453,24 @@ const base = import.meta.env.BASE_URL;
   // is returned only when the record names one: the game already opens in the
   // default language, and restating that default here would give it a second
   // owner that could drift from the first.
-  const loadSettings = (): [boolean, boolean, boolean, boolean, boolean, boolean, string] => {
+  const loadSettings = (): [boolean, boolean, boolean, boolean, boolean, string] => {
     const record = localStorage.getItem("stalker-play-settings") ?? "110";
     // Older records are shorter: they simply lack the later flags, and their
     // language tag follows whatever they do carry. An absent flag reads as
-    // off, except recoil — recovered behaviour, kept on rather than silently
-    // turned off for a returning player.
+    // off. Recoil has no flag of its own — it is the inverse of aim assist,
+    // decided in the engine — so the record no longer stores it.
     const present = (index: number) => record[index] === "0" || record[index] === "1";
     const hasAimAssist = present(2);
     const hasAutoReload = hasAimAssist && present(3);
-    const hasRecoil = hasAutoReload && present(4);
-    const hasAutoPickup = hasRecoil && present(5);
+    const hasAutoPickup = hasAutoReload && present(4);
     return [
       record[0] !== "0",
       record[1] !== "0",
       hasAimAssist && record[2] === "1",
       hasAutoReload && record[3] === "1",
-      hasRecoil ? record[4] === "1" : true,
-      hasAutoPickup && record[5] === "1",
+      hasAutoPickup && record[4] === "1",
       record.slice(
-        hasAutoPickup ? 6 : hasRecoil ? 5 : hasAutoReload ? 4 : hasAimAssist ? 3 : 2,
+        hasAutoPickup ? 5 : hasAutoReload ? 4 : hasAimAssist ? 3 : 2,
       ),
     ];
   };
@@ -884,9 +886,9 @@ const base = import.meta.env.BASE_URL;
         eventsOutput.textContent = "";
         game = new wasm.PlayBoot(bootMembers);
         {
-          const [sound, vibration, aimAssist, autoReload, recoil, autoPickup, locale] =
+          const [sound, vibration, aimAssist, autoReload, autoPickup, locale] =
             loadSettings();
-          game.configure_settings(sound, vibration, aimAssist, autoReload, recoil, autoPickup);
+          game.configure_settings(sound, vibration, aimAssist, autoReload, autoPickup);
           if (locale) {
             try {
               game.set_locale(locale);

@@ -28,7 +28,12 @@ pub struct EncounterData {
     pub chance_percent: i32,
     pub promotion_percent: i32,
     pub reward_percent: i32,
+    /// Flat chance a cleared ambush leaves a random artifact instead of a
+    /// pool reward. Drawn before the pool and superseding it.
+    pub artifact_percent: i32,
     pub rewards: Vec<ItemId>,
+    /// The artifact pool a rare drop is chosen from.
+    pub artifact_rewards: Vec<ItemId>,
     pub maps: Vec<crate::encounter::EncounterMap>,
     rosters: Vec<(i32, crate::encounter::EncounterRoster)>,
 }
@@ -242,7 +247,13 @@ impl GameData {
                     chance_percent: table.chance_percent,
                     promotion_percent: table.promotion_percent,
                     reward_percent: table.reward_percent,
+                    artifact_percent: table.artifact_percent,
                     rewards: table.rewards.iter().map(|&raw| ItemId(raw)).collect(),
+                    artifact_rewards: table
+                        .artifact_rewards
+                        .iter()
+                        .map(|&raw| ItemId(raw))
+                        .collect(),
                     maps: table
                         .maps
                         .iter()

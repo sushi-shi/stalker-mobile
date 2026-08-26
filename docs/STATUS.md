@@ -1,8 +1,69 @@
 # Status
 
-Last updated: 2026-08-25
+Last updated: 2026-08-26
 
 ## Completed
+
+- Preserved the departed location across an ambush retreat (2026-08-26).
+  A rolled encounter now parks the origin's section/viewpoint, defeated
+  enemies, spent interactive and reward tables, corpse-loot owner, quest
+  items, and map availability in a save-backed `EncounterOriginState`.
+  Clearing the ambush leaves that snapshot alive until the player's chosen
+  continuation lands: returning to the origin consumes and restores it (so
+  killed bandits stay killed), while continuing elsewhere discards it and
+  performs the ordinary recovered location reset. The standalone ambush
+  itself still gets a fresh runtime and campaign-wide gains made during it
+  are never rolled back.
+
+- Removed the recoil setting; recoil is now the inverse of aim assist
+  (2026-08-25). Recoil has no control of its own: it is on by default and
+  turned off by aim assist, because the two are one choice (a player who
+  wants the game to help them aim does not want the shot fighting back).
+  `GameplayState::recoil_active()` derives `!aim_assist`; the standalone
+  `recoil_enabled` config field, `set_recoil_enabled`, the settings-menu
+  recoil row, the per-language `recoil` label, and the sixth settings slot
+  are all gone (the record is `[sound, vibration, aim assist, auto reload,
+  auto pickup]`). `GameConfig::default().aim_assist` flipped to `false` so
+  the engine default matches the shipped UI default (aim assist off) and
+  yields recoil on; the oracle now states `aim_assist: true` explicitly to
+  keep the recovered snap + generous aim box + no-kick camera it always
+  wanted (recoil-off is now that same switch). Hosts (wasm/desktop/web)
+  drop the recoil parameter from `configure_settings` and shorten the
+  persisted settings record by one digit.
+
+- Reworked ambush loot to the rolled reward only (2026-08-25). The six
+  standalone rooms (`l17`-`l22`) no longer carry their copied source room's
+  spoils — the reward `indices` were dropped from the level sources, so a
+  cleared ambush leaves only its separately rolled road reward. That reward
+  gained a rare artifact: `[encounters]` now carries `artifact_percent = 1`
+  and `artifact_rewards = [120..124]` (jellyfish, fireball, crystal, flash,
+  moonlight). The artifact is drawn before the ordinary pool and supersedes
+  it, gated on the same `rewards` flag — so the two rewarding roads (camps 1
+  and 6) drop a 1% artifact / ~34.7% pool item / ~64.4% nothing, while the
+  gauntlet (destination 12) still leaves nothing at all. All data: the
+  percentages and both pools live in the definitions, and battery/hollow are
+  deliberately excluded from the artifact pool as quest/ending-only. Gates:
+  the standalone rooms carry no `indices`, a rewarding road can leave a rare
+  artifact drawn from the pool, and the gauntlet never does.
+
+- Consolidated the ambush into one owner (2026-08-25). The playtest's
+  "l3s0 → l3s0 encounter" was a frame race across split state: the
+  session's `pending_encounter` was activated one frame before the ambush
+  room loaded, its clear check read the *departed* level's section-0 kill
+  ledger, and a journey out of a cleared room self-cleared the plan and
+  plain-reloaded its own origin. The whole plan — room, roster, reward,
+  route point, residency — is now one value, `GameplayState::ambush`,
+  rolled inside the map-confirm arm and riding the campaign save wire
+  whole (the session-side half, the travel-state fraction mirror, and the
+  `random_encounter_active` mirror are deleted; `previous_location`'s
+  save-wire fix is subsumed). Residency flips inside the location load
+  itself, so no phase of an ambush can be judged against a level that is
+  not the ambush room. Legacy saves graft a resident `pending_encounter`
+  into the plan; a legacy mid-journey plan is dropped and that journey
+  completes unambushed. Gates: cleared-vs-fresh origin equivalence over
+  seeds (proven to fail against the race), the origin-reload refusal, the
+  save-wire round trip, the tutorial-exit and continuation no-roll guards,
+  and the legacy graft.
 
 - Made the repository resource-free under CC0 (2026-08-25). Every surviving
   archive, the copied WAV excerpts, and the recovered format fixtures moved to

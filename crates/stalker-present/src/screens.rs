@@ -869,7 +869,7 @@ const SETTINGS_ROWS: [SettingsRowKind; 6] = [
 ];
 
 /// The gameplay subwindow's rows: the modern rules a player tunes.
-const GAMEPLAY_SETTINGS_ROWS: [SettingsRowKind; 4] = [
+const GAMEPLAY_SETTINGS_ROWS: [SettingsRowKind; 3] = [
     SettingsRowKind::Toggle {
         setting: 2,
         recovered_label_slot: None,
@@ -880,10 +880,6 @@ const GAMEPLAY_SETTINGS_ROWS: [SettingsRowKind; 4] = [
     },
     SettingsRowKind::Toggle {
         setting: 4,
-        recovered_label_slot: None,
-    },
-    SettingsRowKind::Toggle {
-        setting: 5,
         recovered_label_slot: None,
     },
 ];
@@ -956,7 +952,7 @@ impl SettingsChrome {
         &self,
         surface: &mut Surface,
         pack: &ChromePack,
-        values: [i8; 6],
+        values: [i8; 5],
         fullscreen: bool,
         language_row: bool,
         save_transfer: bool,
@@ -1034,8 +1030,7 @@ impl SettingsChrome {
                 SettingsRowKind::Toggle { setting: 3, .. } => {
                     language.settings.auto_reload.as_str()
                 }
-                SettingsRowKind::Toggle { setting: 4, .. } => language.settings.recoil.as_str(),
-                SettingsRowKind::Toggle { setting: 5, .. } => {
+                SettingsRowKind::Toggle { setting: 4, .. } => {
                     language.settings.auto_pickup.as_str()
                 }
                 SettingsRowKind::Gameplay => language.settings.gameplay.as_str(),
@@ -1896,7 +1891,6 @@ pub enum ChromeAction {
         vibration: bool,
         aim_assist: bool,
         auto_reload: bool,
-        recoil: bool,
         auto_pickup: bool,
     },
     /// Persist the recovered settings record (the settings screen's Back
@@ -1909,7 +1903,6 @@ pub enum ChromeAction {
         vibration: bool,
         aim_assist: bool,
         auto_reload: bool,
-        recoil: bool,
         auto_pickup: bool,
         locale: String,
     },
@@ -2006,10 +1999,10 @@ pub struct PlayChrome {
     /// screen instance that opened it.
     window_stack: WindowStack<ChromeScreen>,
     /// The flow-owned settings: `[sound, vibration, aim assist, auto
-    /// reload, recoil, auto pickup]`, 0/1, seeded from the host's persisted
-    /// record via [`Self::set_settings`]. Recoil is the recovered
-    /// behaviour, so it is the one gameplay row that defaults on.
-    pub settings: [i8; 6],
+    /// reload, auto pickup]`, 0/1, seeded from the host's persisted record
+    /// via [`Self::set_settings`]. Recoil has no row: it is the inverse of
+    /// aim assist, decided in the engine, never a stored setting.
+    pub settings: [i8; 5],
     /// Host presentation state displayed by the shared settings widget.
     fullscreen: bool,
     /// Whether this host can import/export save files. Browser play enables
@@ -2065,7 +2058,7 @@ impl PlayChrome {
         let mut flow = Self {
             screen: ChromeScreen::SoundConfirm,
             window_stack: WindowStack::default(),
-            settings: [1, 1, 0, 0, 1, 0],
+            settings: [1, 1, 0, 0, 0],
             fullscreen: false,
             save_transfer: false,
             locale: String::new(),
@@ -2243,7 +2236,6 @@ impl PlayChrome {
         vibration: bool,
         aim_assist: bool,
         auto_reload: bool,
-        recoil: bool,
         auto_pickup: bool,
     ) {
         self.settings = [
@@ -2251,7 +2243,6 @@ impl PlayChrome {
             i8::from(vibration),
             i8::from(aim_assist),
             i8::from(auto_reload),
-            i8::from(recoil),
             i8::from(auto_pickup),
         ];
         if matches!(
@@ -2269,11 +2260,6 @@ impl PlayChrome {
 
     /// The player's auto-pickup setting.
     pub fn auto_pickup_enabled(&self) -> bool {
-        self.settings[5] == 1
-    }
-
-    /// The player's recoil setting. Recovered behaviour, so it starts on.
-    pub fn recoil_enabled(&self) -> bool {
         self.settings[4] == 1
     }
 
@@ -2664,8 +2650,7 @@ impl PlayChrome {
                         vibration: self.settings[1] == 1,
                         aim_assist: self.settings[2] == 1,
                         auto_reload: self.settings[3] == 1,
-                        recoil: self.settings[4] == 1,
-                        auto_pickup: self.settings[5] == 1,
+                        auto_pickup: self.settings[4] == 1,
                         locale: self.locale.clone(),
                     }]
                 }
@@ -2750,8 +2735,7 @@ impl PlayChrome {
                                 vibration: self.settings[1] == 1,
                                 aim_assist: self.settings[2] == 1,
                                 auto_reload: self.settings[3] == 1,
-                                recoil: self.settings[4] == 1,
-                                auto_pickup: self.settings[5] == 1,
+                                auto_pickup: self.settings[4] == 1,
                             }]
                         }
                         Some(SettingsRowKind::Fullscreen) => {
@@ -2789,8 +2773,7 @@ impl PlayChrome {
                         vibration: self.settings[1] == 1,
                         aim_assist: self.settings[2] == 1,
                         auto_reload: self.settings[3] == 1,
-                        recoil: self.settings[4] == 1,
-                        auto_pickup: self.settings[5] == 1,
+                        auto_pickup: self.settings[4] == 1,
                         locale: self.locale.clone(),
                     }]
                 }
@@ -3442,22 +3425,21 @@ mod tests {
                 vibration: true,
                 aim_assist: false,
                 auto_reload: false,
-                recoil: true,
                 auto_pickup: false,
                 locale: String::new()
             }]
         );
         assert!(matches!(flow.screen, ChromeScreen::MainMenu(_)));
-        assert_eq!(flow.settings, [0, 1, 0, 0, 1, 0]);
+        assert_eq!(flow.settings, [0, 1, 0, 0, 0]);
 
         let mut silent = PlayChrome::new();
-        silent.set_settings(false, true, false, false, true, false);
+        silent.set_settings(false, true, false, false, false);
         assert!(
             matches!(&silent.screen, ChromeScreen::MainMenu(_)),
             "a persisted sound-off record boots straight to the menu"
         );
         let mut asking = PlayChrome::new();
-        asking.set_settings(true, false, false, false, true, false);
+        asking.set_settings(true, false, false, false, false);
         assert!(
             matches!(asking.screen, ChromeScreen::SoundConfirm),
             "a persisted sound-on record re-asks, as the original does"
@@ -3470,7 +3452,7 @@ mod tests {
     fn the_settings_screen_reuses_sound_and_fullscreen_without_exposing_vibra() {
         let mut flow = PlayChrome::new();
         let mut dialogue = crate::hud::DialogueChromeState::default();
-        flow.set_settings(true, false, false, false, true, false);
+        flow.set_settings(true, false, false, false, false);
         // Yes on the confirm; navigate New game -> Settings (text 23).
         flow.handle_input(ChromeInput::SoftRight, None, None, &mut dialogue, 0);
         flow.handle_input(ChromeInput::Right, None, None, &mut dialogue, 0);
@@ -3501,7 +3483,6 @@ mod tests {
                 vibration: false,
                 aim_assist: false,
                 auto_reload: false,
-                recoil: true,
                 auto_pickup: false,
             }]
         );
@@ -3525,7 +3506,6 @@ mod tests {
                 vibration: false,
                 aim_assist: true,
                 auto_reload: false,
-                recoil: true,
                 auto_pickup: false,
             }]
         );
@@ -3539,7 +3519,6 @@ mod tests {
                 vibration: false,
                 aim_assist: true,
                 auto_reload: true,
-                recoil: true,
                 auto_pickup: false,
             }]
         );
@@ -3565,7 +3544,6 @@ mod tests {
                 vibration: false,
                 aim_assist: true,
                 auto_reload: true,
-                recoil: true,
                 auto_pickup: false,
             }]
         );
@@ -3578,7 +3556,6 @@ mod tests {
                 vibration: false,
                 aim_assist: true,
                 auto_reload: true,
-                recoil: true,
                 auto_pickup: false,
                 locale: String::new()
             }]
@@ -3591,7 +3568,7 @@ mod tests {
             MenuEntryAction::Settings,
             "leaving settings returns to the menu row that opened it"
         );
-        assert_eq!(flow.settings, [1, 0, 1, 1, 1, 0]);
+        assert_eq!(flow.settings, [1, 0, 1, 1, 0]);
     }
 
     #[test]
@@ -3603,7 +3580,7 @@ mod tests {
         );
 
         let mut flow = PlayChrome::new();
-        flow.set_settings(false, true, false, false, true, false);
+        flow.set_settings(false, true, false, false, false);
         flow.set_save_transfer(true);
         flow.show_main_menu();
         let ChromeScreen::MainMenu(menu) = &mut flow.screen else {

@@ -151,9 +151,10 @@ pub fn content() -> Arc<ContentDatabase> {
 /// its window length has a recovered counterpart to compare against. It is
 /// therefore absent from [`Trace`] entirely — recorded in
 /// `docs/BEHAVIORAL_DIFFERENCES.md` and pinned frame by frame by the
-/// engine's own tests rather than compared here. Clearing `recoil_enabled`
-/// below is still required: it restores the recovered *aim window*, which
-/// the shipped game narrows to the reticle. Weakening `compare_items`,
+/// engine's own tests rather than compared here. Turning `aim_assist` on
+/// below is still required: recoil is its inverse, and clearing recoil
+/// restores the recovered *aim window*, which the shipped game narrows to
+/// the reticle. Weakening `compare_items`,
 /// `compare_shop`, or the ammunition trace to tolerate a difference would
 /// trade a fact for a shrug; the modernizations are pinned separately.
 pub fn oracle_config() -> GameConfig {
@@ -167,12 +168,16 @@ pub fn oracle_config() -> GameConfig {
         corpse_clear_rewards: false,
         continuous_key_aim: false,
         modern_reload_flow: false,
-        // Clearing recoil restores both halves of the shipped combat change
-        // at once: the recovered generous aim box (ten degrees of yaw, five
-        // of pitch padding) and the recovered camera, which never settles a
-        // kick into the aim. Enemy toughness needs no flag here — bandits,
-        // the only faction these scenarios fight, still fall to one shot.
-        recoil_enabled: false,
+        // Recoil has no flag of its own: it is the inverse of aim assist.
+        // Turning aim assist on is therefore how the oracle restores both
+        // halves of the recovered combat model at once — the generous aim
+        // box (ten degrees of yaw, five of pitch padding) and the recovered
+        // camera, which never settles a kick into the aim — and it is also
+        // the recovered 300 ms snap the reference already runs, which is why
+        // the two were always the same choice. Enemy toughness needs no flag
+        // here: bandits, the only faction these scenarios fight, fall to one
+        // shot.
+        aim_assist: true,
         // The recovered kill: one landed accuracy roll defeats any enemy,
         // whatever faction it is.
         derived_accuracy_stats: false,

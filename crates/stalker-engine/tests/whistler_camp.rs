@@ -667,9 +667,10 @@ fn the_pistol_empties_and_reloads_only_under_the_shipped_policy() {
     let fire_until_empty = |config: GameConfig| {
         // Recoil off: this gate is about the clip, and a settling kick would
         // walk the aim off the ground and back into a connection window,
-        // where FIRE stops reaching the weapon at all.
+        // where FIRE stops reaching the weapon at all. Recoil has no switch
+        // of its own — aim assist is its off switch.
         let config = GameConfig {
-            recoil_enabled: false,
+            aim_assist: true,
             ..config
         };
         let mut session = GameSession::new(Arc::clone(&content), config).unwrap();
@@ -779,7 +780,8 @@ fn the_pistol_empties_and_reloads_only_under_the_shipped_policy() {
 }
 
 /// The gameplay rules a player tunes live behind Settings > Gameplay. Recoil
-/// is recovered behaviour and starts on; the two aids start off.
+/// has no switch of its own: it is on unless aim assist is, and both ship
+/// off/on respectively. The two aids start off.
 #[test]
 fn the_gameplay_settings_have_the_shipped_defaults() {
     let config = GameConfig::default();
@@ -788,8 +790,8 @@ fn the_gameplay_settings_have_the_shipped_defaults() {
         "auto reload is an aid the player turns on"
     );
     assert!(
-        config.recoil_enabled,
-        "recoil is recovered behaviour and ships on"
+        !config.aim_assist,
+        "aim assist ships off, so recoil — its inverse — ships on"
     );
     assert!(
         config.modern_reload_flow,
@@ -904,8 +906,8 @@ fn each_weapon_walks_the_aim_along_its_own_recoil_pattern() {
         resting.0
     );
 
-    // With the setting off, nothing moves at all.
-    session.set_recoil_enabled(false);
+    // Aim assist is recoil's off switch: turn it on and nothing moves at all.
+    session.set_aim_assist(true);
     let before = aim(&session);
     for _ in 0..40 {
         now += FRAME_MS;
@@ -1298,7 +1300,7 @@ fn the_l5_coward_quest_arms_the_player_and_a_full_clip_refuses_a_reload() {
 /// straight line.
 #[test]
 fn the_road_to_a_camp_can_be_ambushed() {
-    use stalker_engine::encounter::{roll, MAX_ENCOUNTER_ENEMIES};
+    use stalker_engine::encounter::{plan, MAX_ENCOUNTER_ENEMIES};
 
     // The tables are shipped data; the recovered set has none at all.
     let shipped = stalker_engine::data::GameData::shipped();
@@ -1363,7 +1365,7 @@ fn the_road_to_a_camp_can_be_ambushed() {
     let mut archetypes = std::collections::BTreeSet::new();
     let journeys = 400;
     for _ in 0..journeys {
-        if let Some(encounter) = roll(table, 0, -1, 1, MAX_ENCOUNTER_ENEMIES, &mut random) {
+        if let Some(encounter) = plan(table, 0, -1, 1, MAX_ENCOUNTER_ENEMIES, &mut random) {
             ambushed += 1;
             maps.insert(encounter.map.level);
             archetypes.extend(encounter.archetypes.iter().copied());
@@ -1400,7 +1402,7 @@ fn the_road_to_a_camp_can_be_ambushed() {
     let mut random = stalker_engine::JavaRandom::new(20_260_824);
     let mut maps = std::collections::BTreeSet::new();
     for _ in 0..400 {
-        if let Some(encounter) = roll(table, 1, -1, 6, MAX_ENCOUNTER_ENEMIES, &mut random) {
+        if let Some(encounter) = plan(table, 1, -1, 6, MAX_ENCOUNTER_ENEMIES, &mut random) {
             maps.insert(encounter.map.level);
         }
     }
@@ -1414,7 +1416,7 @@ fn the_road_to_a_camp_can_be_ambushed() {
     // origin here sources the l20 copy, which therefore never appears.
     let mut random = stalker_engine::JavaRandom::new(7);
     for _ in 0..200 {
-        if let Some(encounter) = roll(table, 10, -1, 12, MAX_ENCOUNTER_ENEMIES, &mut random) {
+        if let Some(encounter) = plan(table, 10, -1, 12, MAX_ENCOUNTER_ENEMIES, &mut random) {
             assert!(encounter
                 .archetypes
                 .iter()

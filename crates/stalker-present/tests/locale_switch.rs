@@ -387,7 +387,7 @@ fn open_settings(flow: &mut PlayChrome, pack: &ChromePack) {
     let mut dialogue = stalker_present::hud::DialogueChromeState::default();
     // Past the recovered ENABLE_SOUND confirmation, into the menu, down to
     // the settings row, and in.
-    flow.set_settings(false, true, false, false, true, false);
+    flow.set_settings(false, true, false, false, false);
     for _ in 0..8 {
         if matches!(flow.screen, ChromeScreen::Settings(_)) {
             return;
@@ -821,7 +821,7 @@ fn the_language_row_cycles_and_asks_the_host_to_load() {
 
     // The row toggles nothing: the visible sound value and dormant vibration
     // value are exactly where they started.
-    assert_eq!(flow.settings, [0, 1, 0, 0, 1, 0]);
+    assert_eq!(flow.settings, [0, 1, 0, 0, 0]);
 }
 
 /// Only the text table and the fonts move; the sprite and composite tables

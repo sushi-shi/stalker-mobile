@@ -562,6 +562,23 @@ mod tests {
         }
     }
 
+    /// The six standalone ambush rooms (`l17`-`l22`) carry no reward
+    /// `indices`: a cleared ambush leaves only its separately rolled road
+    /// reward, never the copied room's own spoils.
+    #[test]
+    fn the_standalone_ambush_rooms_carry_no_copied_spoils() {
+        for (name, source) in SHIPPED_LEVEL_SOURCES.iter().skip(17) {
+            let parsed = parse_level_source(source).unwrap();
+            for (index, section) in parsed.sections.iter().enumerate() {
+                assert!(
+                    section.indices.is_empty(),
+                    "{name} section {index} still carries copied spoils {:?}",
+                    section.indices
+                );
+            }
+        }
+    }
+
     #[test]
     fn transition_index_presence_is_validated() {
         let mut source = parse_level_source(SHIPPED_LEVEL_SOURCES[0].1).unwrap();
