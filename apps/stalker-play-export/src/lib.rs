@@ -517,7 +517,7 @@ fn add_browser_audio(
         encode_pcm_audio(
             clip,
             sample_rate,
-            "menu-easter-egg-v2-20k".to_owned(),
+            "end-song-v2-20k".to_owned(),
             "campaign-end song WAV",
             END_SONG_AUDIO_BITRATE,
         )?,
@@ -1171,7 +1171,7 @@ mod tests {
             "pages/english/page",
             "ported/audio/menu-n70.ogg",
             "ported/audio/menu-sony-ericsson.ogg",
-            "ported/audio/menu-easter-egg.ogg",
+            "ported/audio/end-song.ogg",
             "ported/audio/rifle-fire.ogg",
             "ported/audio/zone-buzz.ogg",
             "ported/audio/geiger-click.ogg",

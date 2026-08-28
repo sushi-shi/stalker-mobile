@@ -1,15 +1,15 @@
 //! The campaign-completion song.
 //!
 //! A locally supplied guitar excerpt played once, in place of the menu MIDI,
-//! on the main menu the game returns to after the campaign is finished. The
-//! clip file keeps its historical `menu-easter-egg` name from the removed
-//! main-menu easter egg it was first authored for; only its role has moved.
+//! on the main menu the game returns to after the campaign is finished. It was
+//! first authored for the removed main-menu easter egg; only its role has
+//! moved.
 
 /// Fade applied to the tail of the extracted recording so its cut does not
 /// produce an abrupt musical stop.
 pub const CLIP_FADE_OUT_SECONDS: u32 = 2;
 
-const CLIP_WAV: &[u8] = include_bytes!("../assets/menu-easter-egg.wav");
+const CLIP_WAV: &[u8] = include_bytes!("../assets/end-song.wav");
 
 /// Decodes the fetched PCM WAV excerpt to mono normalized samples.
 ///

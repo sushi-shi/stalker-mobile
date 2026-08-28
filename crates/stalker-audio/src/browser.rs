@@ -5,9 +5,8 @@
 pub const N70_MENU_AUDIO_MEMBER: &str = "ported/audio/menu-n70.ogg";
 pub const SONY_ERICSSON_MENU_AUDIO_MEMBER: &str = "ported/audio/menu-sony-ericsson.ogg";
 pub const MENU_AUDIO_MEMBERS: [&str; 2] = [N70_MENU_AUDIO_MEMBER, SONY_ERICSSON_MENU_AUDIO_MEMBER];
-/// The campaign-end song's browser derivative. The member keeps the source
-/// clip's historical `menu-easter-egg` name (see [`crate::end_song`]).
-pub const END_SONG_AUDIO_MEMBER: &str = "ported/audio/menu-easter-egg.ogg";
+/// The campaign-end song's browser derivative (see [`crate::end_song`]).
+pub const END_SONG_AUDIO_MEMBER: &str = "ported/audio/end-song.ogg";
 pub const ZONE_BUZZ_AUDIO_MEMBER: &str = "ported/audio/zone-buzz.ogg";
 pub const GEIGER_CLICK_AUDIO_MEMBER: &str = "ported/audio/geiger-click.ogg";
 pub const HAZARD_AUDIO_MEMBERS: [&str; 2] = [ZONE_BUZZ_AUDIO_MEMBER, GEIGER_CLICK_AUDIO_MEMBER];
