@@ -940,15 +940,15 @@ impl NativePlay {
             // The recovered DEATH/ENDING expiries: the world reports them
             // and the flow performs `unloadGameplayAndReturnToMenu`. The
             // ending also erases the profile, which comes back as a host
-            // action because the save store is the host's. Completing the
-            // campaign additionally arms the campaign-end song for the menu
-            // the flow is about to return to.
+            // action because the save store is the host's. When the ending
+            // arms — the "To be continued" screen — the campaign-end song
+            // starts at once and holds the channel onto the menu return.
             if events
                 .game
                 .iter()
-                .any(|event| matches!(event, GameEvent::CampaignCompleted))
+                .any(|event| matches!(event, GameEvent::EndingTriggered))
             {
-                self.audio.note_campaign_completed();
+                self.audio.play_end_song(&mut audio_ops);
             }
             for action in self.flow.observe_events(&events.game) {
                 if action == ChromeAction::DiscardSave {

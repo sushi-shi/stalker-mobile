@@ -306,14 +306,18 @@ impl crate::App {
                     Ok(events) => {
                         let snapshot = session.snapshot();
                         chrome.hud.observe(&events.game, &snapshot, wall_now);
-                        // Completing the campaign arms the campaign-end song
-                        // for the menu the flow is about to return to.
+                        // When the ending arms — the "To be continued" screen —
+                        // the campaign-end song starts at once and holds the
+                        // channel onto the menu the flow is about to return to.
                         if events
                             .game
                             .iter()
-                            .any(|event| matches!(event, GameEvent::CampaignCompleted))
+                            .any(|event| matches!(event, GameEvent::EndingTriggered))
                         {
-                            game.audio.borrow_mut().director.note_campaign_completed();
+                            game.audio
+                                .borrow_mut()
+                                .director
+                                .play_end_song(&mut audio_ops);
                         }
                         // The recovered DEATH/ENDING expiries: the world
                         // reports them and the flow performs

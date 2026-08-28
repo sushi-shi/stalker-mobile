@@ -17,10 +17,11 @@
 //! stop yet, so the director stops the channel on the edge that leaves the
 //! menu — the same audible result for every recovered flow.
 //!
-//! Campaign completion is the one menu return that does not play the menu
-//! MIDI: [`AudioDirector::note_campaign_completed`] arms the campaign-end
-//! song ([`crate::end_song`]) for the next menu edge, which takes the track's
-//! place and plays once.
+//! The finished campaign is the one return that does not play the menu MIDI:
+//! [`AudioDirector::play_end_song`] plays the campaign-end song
+//! ([`crate::end_song`]) the moment the "To be continued" screen appears and
+//! claims the menu channel, so it underscores the ending and keeps sounding
+//! onto the menu the campaign returns to.
 //!
 //! [`AudioDirector::continuous_menu_music`] and
 //! [`AudioDirector::overlapping_effects`] are this crate's two **deliberate
@@ -259,9 +260,6 @@ pub struct AudioDirector {
     unknown_assets: BTreeMap<String, u32>,
     suppressed_plays: u32,
     suppressed_vibrations: u32,
-    /// Set when the campaign has just been completed, so the next entry into
-    /// the main menu plays the campaign-end song in place of the menu MIDI.
-    pending_end_song: bool,
     hazard: Option<HazardAudio>,
     last_geiger_click_millis: Option<u64>,
     geiger_clicks: u32,
@@ -283,7 +281,6 @@ impl Default for AudioDirector {
             unknown_assets: BTreeMap::new(),
             suppressed_plays: 0,
             suppressed_vibrations: 0,
-            pending_end_song: false,
             hazard: None,
             last_geiger_click_millis: None,
             geiger_clicks: 0,
@@ -421,28 +418,12 @@ impl AudioDirector {
             return;
         }
         if screen == ScreenKind::MainMenu {
-            // A finished campaign returns to the menu with the campaign-end
-            // song in place of the menu MIDI, exactly once.
-            if self.pending_end_song {
-                self.pending_end_song = false;
-                if self.sound_enabled {
-                    ops.push(SinkOp::StopActive);
-                    ops.push(SinkOp::StartEndSong {
-                        gain: gain_for_level(MENU_MUSIC_LEVEL),
-                        delay_seconds: 0,
-                    });
-                    *self.started.entry("end-song".to_owned()).or_default() += 1;
-                    // The one-shot song holds the channel so a later menu edge
-                    // does not start the MIDI over it.
-                    self.active = Some(TrackId::MenuMusic);
-                } else {
-                    self.suppressed_plays += 1;
-                }
-                return;
-            }
             // The modernized menu leaves a looping track sounding instead of
             // rewinding it, so returning from the settings or help screen no
-            // longer restarts the music mid-phrase.
+            // longer restarts the music mid-phrase. This is also what keeps a
+            // campaign-end song sounding: [`Self::play_end_song`] claimed this
+            // channel while the ending screen showed, so the return edge into
+            // the menu leaves it playing instead of starting the MIDI over it.
             if self.continuous_menu_music && self.active == Some(TrackId::MenuMusic) {
                 return;
             }
@@ -463,16 +444,29 @@ impl AudioDirector {
         }
     }
 
-    /// Records that the campaign has just been completed, so the next entry
-    /// into the main menu plays the campaign-end song once, in place of the
-    /// menu MIDI. Hosts call this on the engine's `CampaignCompleted` event;
-    /// the death/game-over return is deliberately not marked and keeps the
-    /// MIDI.
+    /// Plays the campaign-end song immediately, in place of the menu MIDI.
     ///
-    /// This is presentation timing only, never save-game state: a reloaded
-    /// menu is an ordinary menu.
-    pub fn note_campaign_completed(&mut self) {
-        self.pending_end_song = true;
+    /// Hosts call this on the engine's `EndingTriggered` event — the moment the
+    /// "To be continued" screen appears — so the song underscores the ending
+    /// and keeps sounding onto the menu the finished campaign returns to. The
+    /// one-shot claims the menu channel, so the later return edge into the menu
+    /// leaves it playing rather than starting the MIDI over it (see
+    /// [`Self::observe_screen`]). The death/game-over return is never marked and
+    /// keeps the MIDI.
+    ///
+    /// Presentation timing only, never save-game state.
+    pub fn play_end_song(&mut self, ops: &mut Vec<SinkOp>) {
+        if self.sound_enabled {
+            ops.push(SinkOp::StopActive);
+            ops.push(SinkOp::StartEndSong {
+                gain: gain_for_level(MENU_MUSIC_LEVEL),
+                delay_seconds: 0,
+            });
+            *self.started.entry("end-song".to_owned()).or_default() += 1;
+            self.active = Some(TrackId::MenuMusic);
+        } else {
+            self.suppressed_plays += 1;
+        }
     }
 
     /// The recovered settings application (`SettingsScreen.keyPressed`'s
@@ -770,17 +764,18 @@ mod tests {
     }
 
     #[test]
-    fn campaign_completion_plays_the_end_song_on_the_menu_return() {
+    fn the_ending_screen_plays_the_end_song_which_carries_onto_the_menu() {
         let mut director = AudioDirector::default();
         let mut ops = Vec::new();
-        // A campaign is under way: the menu music was stopped on the way in.
+        // A campaign is under way: the boot menu played its track (count 1),
+        // then the menu music was stopped on the way into play.
         director.observe_screen(ScreenKind::MainMenu, &mut ops);
         director.observe_screen(ScreenKind::Playing, &mut ops);
         ops.clear();
 
-        // The campaign finishes and the host returns to the menu.
-        director.note_campaign_completed();
-        director.observe_screen(ScreenKind::MainMenu, &mut ops);
+        // The ending arms and the "To be continued" screen appears, still on
+        // the play screen: the host plays the end song right there.
+        director.play_end_song(&mut ops);
         assert_eq!(
             ops,
             [
@@ -790,21 +785,20 @@ mod tests {
                     delay_seconds: 0,
                 },
             ],
-            "the finished campaign plays the end song in the menu MIDI's place"
+            "the ending plays the end song at once, not on a menu edge"
         );
         assert_eq!(director.stats().started.get("end-song"), Some(&1));
         assert_eq!(director.active(), Some(TrackId::MenuMusic));
 
-        // Re-entering the menu (settings and back) leaves the song sounding
-        // and never starts the MIDI over it.
+        // The campaign then completes and the host returns to the menu: the
+        // return edge leaves the song sounding instead of starting the MIDI.
         ops.clear();
-        director.observe_screen(ScreenKind::Settings, &mut ops);
         director.observe_screen(ScreenKind::MainMenu, &mut ops);
-        assert!(ops.is_empty(), "the song is not restarted or replaced");
+        assert!(ops.is_empty(), "the menu return keeps the end song playing");
         assert_eq!(director.stats().started.get("menu-music"), Some(&1));
 
         // The next run's ordinary game-over return plays the menu MIDI again;
-        // the end song is a one-shot tied to completion, not every return.
+        // the end song is a one-shot tied to the ending, not every return.
         ops.clear();
         director.observe_screen(ScreenKind::Playing, &mut ops);
         director.observe_screen(ScreenKind::MainMenu, &mut ops);
@@ -813,14 +807,13 @@ mod tests {
     }
 
     #[test]
-    fn a_disabled_end_song_is_suppressed_and_the_menu_stays_silent() {
+    fn a_disabled_end_song_is_suppressed() {
         let mut director = AudioDirector {
             sound_enabled: false,
             ..Default::default()
         };
         let mut ops = Vec::new();
-        director.note_campaign_completed();
-        director.observe_screen(ScreenKind::MainMenu, &mut ops);
+        director.play_end_song(&mut ops);
         assert!(ops.is_empty(), "sound off refuses the end song outright");
         assert_eq!(director.stats().suppressed_plays, 1);
         assert_eq!(director.stats().started.get("end-song"), None);
