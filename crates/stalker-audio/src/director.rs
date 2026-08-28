@@ -17,6 +17,11 @@
 //! stop yet, so the director stops the channel on the edge that leaves the
 //! menu — the same audible result for every recovered flow.
 //!
+//! Campaign completion is the one menu return that does not play the menu
+//! MIDI: [`AudioDirector::note_campaign_completed`] arms the campaign-end
+//! song ([`crate::end_song`]) for the next menu edge, which takes the track's
+//! place and plays once.
+//!
 //! [`AudioDirector::continuous_menu_music`] and
 //! [`AudioDirector::overlapping_effects`] are this crate's two **deliberate
 //! divergences** from that recovered policy, and both are modernizations
@@ -26,7 +31,6 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::death_music::{DURATION_MILLIS, FADE_IN_SECONDS};
 use crate::tracks::{gain_for_level, TrackId, MENU_MUSIC_LEVEL};
 
 /// The chrome screen the host currently shows, for the menu-music edge.
@@ -66,15 +70,9 @@ pub enum SinkOp {
         gain: f32,
         repeat: bool,
     },
-    /// Start the hidden menu excerpt after an exact silent delay. The
-    /// preceding [`SinkOp::StopActive`] begins that silence immediately.
-    StartMenuEasterEgg { gain: f32, delay_seconds: u32 },
-    /// Start the optional first-death background loop. It has its own channel
-    /// so recovered one-shot effects can interrupt one another without
-    /// permanently silencing the death music.
-    StartDeathMusic { gain: f32, fade_in_seconds: u32 },
-    /// Stop and rewind only the optional first-death background loop.
-    StopDeathMusic,
+    /// Start the campaign-end song after an exact silent delay. The preceding
+    /// [`SinkOp::StopActive`] begins that silence immediately.
+    StartEndSong { gain: f32, delay_seconds: u32 },
     /// Start the quiet SoC anomaly bed on its own looping environment channel.
     StartZoneBuzz { gain: f32 },
     /// Stop the environment loop and any Geiger click still sounding.
@@ -94,14 +92,6 @@ pub enum SinkOp {
     Vibrate { millis: u32 },
 }
 
-/// A presentation event whose timing is owned by the audio director rather
-/// than by a platform sink.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AudioDirectorEvent {
-    /// The complete first-camp excerpt reached its final sample.
-    DeathMusicFinished,
-}
-
 /// The one environmental sound selected by the authored room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
@@ -110,16 +100,6 @@ pub enum HazardAudio {
     Anomaly,
     /// Radiation drives only the Geiger counter, at a class-based cadence.
     Radiation { class: i32 },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum DeathMusicState {
-    #[default]
-    Inactive,
-    Playing {
-        started_at_millis: u64,
-    },
-    Finished,
 }
 
 /// What a platform endpoint actually did with the vibration requests the
@@ -185,9 +165,7 @@ pub struct CountingSink {
     pub last_started: Option<TrackId>,
     /// Starts delivered as overlay voices rather than channel replacements.
     pub effect_overlays: u32,
-    pub menu_easter_eggs: u32,
-    pub death_music_starts: u32,
-    pub death_music_stops: u32,
+    pub end_songs: u32,
     pub zone_buzz_starts: u32,
     pub hazard_stops: u32,
     pub geiger_clicks: u32,
@@ -201,9 +179,7 @@ impl AudioSink for CountingSink {
                 *self.starts.entry(*track).or_default() += 1;
                 self.last_started = Some(*track);
             }
-            SinkOp::StartMenuEasterEgg { .. } => self.menu_easter_eggs += 1,
-            SinkOp::StartDeathMusic { .. } => self.death_music_starts += 1,
-            SinkOp::StopDeathMusic => self.death_music_stops += 1,
+            SinkOp::StartEndSong { .. } => self.end_songs += 1,
             SinkOp::StartZoneBuzz { .. } => self.zone_buzz_starts += 1,
             SinkOp::StopHazardAudio => self.hazard_stops += 1,
             SinkOp::StartGeigerClick { .. } => self.geiger_clicks += 1,
@@ -238,10 +214,6 @@ pub struct AudioStats {
     pub suppressed_plays: u32,
     /// Vibrations refused by the enable/zero gates.
     pub suppressed_vibrations: u32,
-    /// The hidden main-menu code's pending one-shot camp request.
-    pub letov_easter_egg: bool,
-    /// Whether the optional first-death background channel is sounding.
-    pub death_music: bool,
     /// Current authored room hazard driving its one corresponding sound.
     pub hazard: Option<HazardAudio>,
     /// Number of Geiger clicks requested in this session.
@@ -264,10 +236,9 @@ pub struct AudioDirector {
     /// seconds elapse the menu is silent until some screen edge replays it.
     ///
     /// With this set, a re-entry into the menu leaves its playback sounding
-    /// and the platform sink loops the recovered menu track forever. The
-    /// hidden excerpt is triggered only by typing `letov`; elapsed loops have
-    /// no presentation meaning. Clear this to restore the recovered behavior
-    /// exactly.
+    /// and the platform sink loops the recovered menu track forever; elapsed
+    /// loops have no presentation meaning. Clear this to restore the recovered
+    /// behavior exactly.
     pub continuous_menu_music: bool,
     /// **Deliberate divergence, on by default.** The recovered single channel
     /// makes every effect cut off whatever is still sounding: a footstep
@@ -288,9 +259,9 @@ pub struct AudioDirector {
     unknown_assets: BTreeMap<String, u32>,
     suppressed_plays: u32,
     suppressed_vibrations: u32,
-    menu_code_position: usize,
-    letov_easter_egg: bool,
-    death_music: DeathMusicState,
+    /// Set when the campaign has just been completed, so the next entry into
+    /// the main menu plays the campaign-end song in place of the menu MIDI.
+    pending_end_song: bool,
     hazard: Option<HazardAudio>,
     last_geiger_click_millis: Option<u64>,
     geiger_clicks: u32,
@@ -312,9 +283,7 @@ impl Default for AudioDirector {
             unknown_assets: BTreeMap::new(),
             suppressed_plays: 0,
             suppressed_vibrations: 0,
-            menu_code_position: 0,
-            letov_easter_egg: false,
-            death_music: DeathMusicState::Inactive,
+            pending_end_song: false,
             hazard: None,
             last_geiger_click_millis: None,
             geiger_clicks: 0,
@@ -371,14 +340,10 @@ impl AudioDirector {
         self.active = None;
     }
 
-    /// A host-level stop (`hideNotify`/`pauseApp`) silences both the
-    /// recovered channel and the optional background channel.
+    /// A host-level stop (`hideNotify`/`pauseApp`) silences the recovered
+    /// channel and the environment layer together.
     pub fn stop_all(&mut self, ops: &mut Vec<SinkOp>) {
         self.stop(ops);
-        if matches!(self.death_music, DeathMusicState::Playing { .. }) {
-            ops.push(SinkOp::StopDeathMusic);
-            self.death_music = DeathMusicState::Inactive;
-        }
         if self.hazard.take().is_some() {
             ops.push(SinkOp::StopHazardAudio);
         }
@@ -452,13 +417,29 @@ impl AudioDirector {
     /// menu-music edges (see the module note).
     pub fn observe_screen(&mut self, screen: ScreenKind, ops: &mut Vec<SinkOp>) {
         let previous = self.screen.replace(screen);
-        if screen != ScreenKind::MainMenu {
-            self.menu_code_position = 0;
-        }
         if previous == Some(screen) {
             return;
         }
         if screen == ScreenKind::MainMenu {
+            // A finished campaign returns to the menu with the campaign-end
+            // song in place of the menu MIDI, exactly once.
+            if self.pending_end_song {
+                self.pending_end_song = false;
+                if self.sound_enabled {
+                    ops.push(SinkOp::StopActive);
+                    ops.push(SinkOp::StartEndSong {
+                        gain: gain_for_level(MENU_MUSIC_LEVEL),
+                        delay_seconds: 0,
+                    });
+                    *self.started.entry("end-song".to_owned()).or_default() += 1;
+                    // The one-shot song holds the channel so a later menu edge
+                    // does not start the MIDI over it.
+                    self.active = Some(TrackId::MenuMusic);
+                } else {
+                    self.suppressed_plays += 1;
+                }
+                return;
+            }
             // The modernized menu leaves a looping track sounding instead of
             // rewinding it, so returning from the settings or help screen no
             // longer restarts the music mid-phrase.
@@ -482,111 +463,16 @@ impl AudioDirector {
         }
     }
 
-    /// Observes the complete presentation context. Death music is a derived
-    /// view of the one `letov` latch, the current screen, and whether the
-    /// dedicated `l1s4` scene is resident; no parallel activation flag is
-    /// persisted in a save.
-    pub fn observe_context(
-        &mut self,
-        screen: ScreenKind,
-        autumn_camp_visible: bool,
-        now_millis: u64,
-        ops: &mut Vec<SinkOp>,
-    ) -> Option<AudioDirectorEvent> {
-        self.observe_screen(screen, ops);
-        let campaign_visible = matches!(
-            screen,
-            ScreenKind::Narrative | ScreenKind::Playing | ScreenKind::List
-        );
-        // The code is a one-shot request to stage the next l1 resident scene,
-        // not campaign state. A browser may assemble that scene behind the
-        // main menu while its previous campaign is still parked in l1; that
-        // is preparation, not entry. Consume the request only once an active
-        // campaign actually presents the autumn camp. The resident identity
-        // then continues to drive labels, terminal controls, and death music.
-        if campaign_visible && autumn_camp_visible && self.letov_easter_egg {
-            self.letov_easter_egg = false;
-            self.menu_code_position = 0;
-        }
-        if screen == ScreenKind::MainMenu && matches!(self.death_music, DeathMusicState::Finished) {
-            self.death_music = DeathMusicState::Inactive;
-        }
-        let should_play = self.sound_enabled && campaign_visible && autumn_camp_visible;
-        match (self.death_music, should_play) {
-            (DeathMusicState::Inactive, true) => {
-                ops.push(SinkOp::StartDeathMusic {
-                    gain: gain_for_level(MENU_MUSIC_LEVEL),
-                    fade_in_seconds: FADE_IN_SECONDS,
-                });
-                self.death_music = DeathMusicState::Playing {
-                    started_at_millis: now_millis,
-                };
-                *self.started.entry("death_music".to_owned()).or_default() += 1;
-            }
-            (DeathMusicState::Playing { .. }, false) => {
-                ops.push(SinkOp::StopDeathMusic);
-                self.death_music = DeathMusicState::Inactive;
-            }
-            (DeathMusicState::Playing { started_at_millis }, true)
-                if now_millis.saturating_sub(started_at_millis) >= DURATION_MILLIS =>
-            {
-                ops.push(SinkOp::StopDeathMusic);
-                self.death_music = DeathMusicState::Finished;
-                return Some(AudioDirectorEvent::DeathMusicFinished);
-            }
-            _ => {}
-        }
-        None
-    }
-
-    /// Feeds text typed while the actual main menu is active into the hidden
-    /// `letov` trigger. A matching prefix is consumed so its `e` cannot also
-    /// act as the ordinary right soft key and leave the menu.
-    pub fn menu_text_input(&mut self, text: &str, ops: &mut Vec<SinkOp>) -> bool {
-        if self.screen != Some(ScreenKind::MainMenu) {
-            self.menu_code_position = 0;
-            return false;
-        }
-        let mut consumed = false;
-        for character in text.chars() {
-            let character = character.to_ascii_lowercase();
-            let expected = "letov"
-                .as_bytes()
-                .get(self.menu_code_position)
-                .copied()
-                .map(char::from);
-            if expected == Some(character) {
-                self.menu_code_position += 1;
-                consumed = true;
-            } else if character == 'l' {
-                self.menu_code_position = 1;
-                consumed = true;
-            } else {
-                self.menu_code_position = 0;
-                consumed = false;
-            }
-
-            if self.menu_code_position == "letov".len() {
-                self.menu_code_position = 0;
-                self.letov_easter_egg = true;
-                if self.sound_enabled {
-                    ops.push(SinkOp::StopActive);
-                    ops.push(SinkOp::StartMenuEasterEgg {
-                        gain: gain_for_level(MENU_MUSIC_LEVEL),
-                        delay_seconds: 3,
-                    });
-                    *self
-                        .started
-                        .entry("menu-easter-egg".to_owned())
-                        .or_default() += 1;
-                    self.active = Some(TrackId::MenuMusic);
-                } else {
-                    self.suppressed_plays += 1;
-                }
-                consumed = true;
-            }
-        }
-        consumed
+    /// Records that the campaign has just been completed, so the next entry
+    /// into the main menu plays the campaign-end song once, in place of the
+    /// menu MIDI. Hosts call this on the engine's `CampaignCompleted` event;
+    /// the death/game-over return is deliberately not marked and keeps the
+    /// MIDI.
+    ///
+    /// This is presentation timing only, never save-game state: a reloaded
+    /// menu is an ordinary menu.
+    pub fn note_campaign_completed(&mut self) {
+        self.pending_end_song = true;
     }
 
     /// The recovered settings application (`SettingsScreen.keyPressed`'s
@@ -606,13 +492,6 @@ impl AudioDirector {
         self.active
     }
 
-    /// Whether the main-menu hidden code has requested an autumn camp that is
-    /// not resident yet. Entering that camp consumes the request; it is never
-    /// save-game state.
-    pub fn letov_easter_egg_active(&self) -> bool {
-        self.letov_easter_egg
-    }
-
     pub fn stats(&self) -> AudioStats {
         AudioStats {
             started: self.started.clone(),
@@ -623,8 +502,6 @@ impl AudioDirector {
             unknown_assets: self.unknown_assets.clone(),
             suppressed_plays: self.suppressed_plays,
             suppressed_vibrations: self.suppressed_vibrations,
-            letov_easter_egg: self.letov_easter_egg,
-            death_music: matches!(self.death_music, DeathMusicState::Playing { .. }),
             hazard: self.hazard,
             geiger_clicks: self.geiger_clicks,
         }
@@ -893,210 +770,60 @@ mod tests {
     }
 
     #[test]
-    fn typing_letov_on_the_main_menu_stops_then_delays_the_excerpt() {
+    fn campaign_completion_plays_the_end_song_on_the_menu_return() {
         let mut director = AudioDirector::default();
         let mut ops = Vec::new();
+        // A campaign is under way: the menu music was stopped on the way in.
         director.observe_screen(ScreenKind::MainMenu, &mut ops);
+        director.observe_screen(ScreenKind::Playing, &mut ops);
         ops.clear();
 
-        for character in ["l", "e", "t", "o"] {
-            assert!(director.menu_text_input(character, &mut ops));
-            assert!(ops.is_empty());
-        }
-        assert!(director.menu_text_input("v", &mut ops));
+        // The campaign finishes and the host returns to the menu.
+        director.note_campaign_completed();
+        director.observe_screen(ScreenKind::MainMenu, &mut ops);
         assert_eq!(
             ops,
             [
                 SinkOp::StopActive,
-                SinkOp::StartMenuEasterEgg {
+                SinkOp::StartEndSong {
                     gain: 0.6,
-                    delay_seconds: 3,
+                    delay_seconds: 0,
                 },
-            ]
+            ],
+            "the finished campaign plays the end song in the menu MIDI's place"
         );
-        assert_eq!(director.stats().started.get("menu-easter-egg"), Some(&1));
-        assert!(director.letov_easter_egg_active());
+        assert_eq!(director.stats().started.get("end-song"), Some(&1));
+        assert_eq!(director.active(), Some(TrackId::MenuMusic));
 
+        // Re-entering the menu (settings and back) leaves the song sounding
+        // and never starts the MIDI over it.
         ops.clear();
         director.observe_screen(ScreenKind::Settings, &mut ops);
-        assert!(!director.menu_text_input("letov", &mut ops));
-        assert!(ops.is_empty());
+        director.observe_screen(ScreenKind::MainMenu, &mut ops);
+        assert!(ops.is_empty(), "the song is not restarted or replaced");
+        assert_eq!(director.stats().started.get("menu-music"), Some(&1));
+
+        // The next run's ordinary game-over return plays the menu MIDI again;
+        // the end song is a one-shot tied to completion, not every return.
+        ops.clear();
+        director.observe_screen(ScreenKind::Playing, &mut ops);
+        director.observe_screen(ScreenKind::MainMenu, &mut ops);
+        assert_eq!(director.stats().started.get("end-song"), Some(&1));
+        assert_eq!(director.stats().started.get("menu-music"), Some(&2));
     }
 
     #[test]
-    fn disabled_sound_still_activates_the_letov_presentation() {
+    fn a_disabled_end_song_is_suppressed_and_the_menu_stays_silent() {
         let mut director = AudioDirector {
             sound_enabled: false,
             ..Default::default()
         };
         let mut ops = Vec::new();
+        director.note_campaign_completed();
         director.observe_screen(ScreenKind::MainMenu, &mut ops);
-        assert!(director.menu_text_input("letov", &mut ops));
-        assert!(ops.is_empty());
-        assert!(director.letov_easter_egg_active());
-    }
-
-    #[test]
-    fn death_music_is_specific_to_the_resident_autumn_camp_scene() {
-        let mut director = AudioDirector::default();
-        let mut ops = Vec::new();
-        director.observe_context(ScreenKind::MainMenu, false, 0, &mut ops);
-        ops.clear();
-        assert!(director.menu_text_input("letov", &mut ops));
-        ops.clear();
-
-        director.observe_context(ScreenKind::Playing, true, 100, &mut ops);
-        assert!(
-            !director.letov_easter_egg_active(),
-            "entering the staged camp consumes the one-shot request"
-        );
-        assert_eq!(
-            ops,
-            [
-                SinkOp::StopActive,
-                SinkOp::StartDeathMusic {
-                    gain: 0.6,
-                    fade_in_seconds: 3,
-                },
-            ]
-        );
-        assert!(director.stats().death_music);
-
-        ops.clear();
-        director.observe_context(ScreenKind::List, true, 200, &mut ops);
-        assert!(ops.is_empty(), "a camp menu must not restart the loop");
-        director.play("pistol-fire", 0.8, &mut ops);
-        assert_eq!(
-            ops,
-            [SinkOp::StartEffect {
-                track: TrackId::PistolFire,
-                gain: 0.8
-            }],
-            "a shipped effect overlays; it never touches the camp loop"
-        );
-        assert!(director.stats().death_music);
-
-        ops.clear();
-        director.observe_context(ScreenKind::Playing, false, 300, &mut ops);
-        assert_eq!(ops, [SinkOp::StopDeathMusic]);
-        assert!(!director.stats().death_music);
-
-        ops.clear();
-        director.observe_context(ScreenKind::Playing, true, 400, &mut ops);
-        assert!(matches!(ops.as_slice(), [SinkOp::StartDeathMusic { .. }]));
-        ops.clear();
-        director.apply_settings(false, true, &mut ops);
-        assert_eq!(ops, [SinkOp::StopActive, SinkOp::StopDeathMusic]);
-    }
-
-    #[test]
-    fn leaving_the_camp_through_the_main_menu_cannot_stage_it_again() {
-        let mut director = AudioDirector::default();
-        let mut ops = Vec::new();
-        director.observe_context(ScreenKind::MainMenu, false, 0, &mut ops);
-        ops.clear();
-        assert!(director.menu_text_input("letov", &mut ops));
-        ops.clear();
-
-        director.observe_context(ScreenKind::Playing, true, 100, &mut ops);
-        assert!(!director.letov_easter_egg_active());
-        ops.clear();
-        director.observe_context(ScreenKind::MainMenu, false, 200, &mut ops);
-        assert!(ops.iter().any(|op| matches!(op, SinkOp::StopDeathMusic)));
-        ops.clear();
-
-        director.observe_context(ScreenKind::Playing, false, 300, &mut ops);
-        assert!(!director.letov_easter_egg_active());
-        assert!(
-            !ops.iter()
-                .any(|op| matches!(op, SinkOp::StartDeathMusic { .. })),
-            "an ordinary later camp must remain ordinary"
-        );
-    }
-
-    #[test]
-    fn a_camp_prepared_behind_the_main_menu_does_not_consume_the_request() {
-        let mut director = AudioDirector::default();
-        let mut ops = Vec::new();
-        director.observe_context(ScreenKind::MainMenu, false, 0, &mut ops);
-        ops.clear();
-        assert!(director.menu_text_input("letov", &mut ops));
-        ops.clear();
-
-        director.observe_context(ScreenKind::MainMenu, true, 100, &mut ops);
-        assert!(
-            director.letov_easter_egg_active(),
-            "preloading a previous campaign's l1 scene behind the menu is not entry"
-        );
-        assert!(
-            ops.is_empty(),
-            "hidden camp music cannot start behind the menu"
-        );
-
-        director.observe_context(ScreenKind::Playing, false, 200, &mut ops);
-        assert!(
-            director.letov_easter_egg_active(),
-            "starting a new campaign keeps the request for its future l1 arrival"
-        );
-        ops.clear();
-        director.observe_context(ScreenKind::Playing, true, 300, &mut ops);
-        assert!(
-            !director.letov_easter_egg_active(),
-            "the request is consumed when the new campaign enters l1s4"
-        );
-        assert!(matches!(
-            ops.as_slice(),
-            [SinkOp::StartDeathMusic { .. }] | [SinkOp::StopActive, SinkOp::StartDeathMusic { .. }]
-        ));
-    }
-
-    #[test]
-    fn autumn_camp_music_finishes_once_at_the_asset_boundary() {
-        let mut director = AudioDirector::default();
-        let mut ops = Vec::new();
-        director.observe_context(ScreenKind::MainMenu, false, 0, &mut ops);
-        ops.clear();
-        assert!(director.menu_text_input("letov", &mut ops));
-        ops.clear();
-        assert_eq!(
-            director.observe_context(ScreenKind::Playing, true, 1_000, &mut ops),
-            None
-        );
-        ops.clear();
-        assert_eq!(
-            director.observe_context(
-                ScreenKind::Playing,
-                true,
-                1_000 + DURATION_MILLIS - 1,
-                &mut ops,
-            ),
-            None
-        );
-        assert!(ops.is_empty());
-        assert_eq!(
-            director.observe_context(ScreenKind::Playing, true, 1_000 + DURATION_MILLIS, &mut ops,),
-            Some(AudioDirectorEvent::DeathMusicFinished)
-        );
-        assert_eq!(ops, [SinkOp::StopDeathMusic]);
-        ops.clear();
-        assert_eq!(
-            director.observe_context(ScreenKind::Playing, true, 1_001 + DURATION_MILLIS, &mut ops,),
-            None
-        );
-        assert!(ops.is_empty(), "the terminal event is one-shot");
-
-        ops.clear();
-        director.observe_context(
-            ScreenKind::MainMenu,
-            true,
-            2_000 + DURATION_MILLIS,
-            &mut ops,
-        );
-        assert!(
-            !director.letov_easter_egg_active(),
-            "the completed hidden campaign must not leak into a new game"
-        );
-        assert!(!director.stats().death_music);
+        assert!(ops.is_empty(), "sound off refuses the end song outright");
+        assert_eq!(director.stats().suppressed_plays, 1);
+        assert_eq!(director.stats().started.get("end-song"), None);
     }
 
     #[test]

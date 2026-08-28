@@ -1048,6 +1048,7 @@ test("the Rust menu stays interactive while l0 loads in the background", async (
       ].every((track) => audio.sink.buffered.includes(track)),
       hazardsReady: /^ready:/.test(audio.sink.zone_buzz)
         && /^ready:/.test(audio.sink.geiger_click),
+      endSongReady: /^ready:/.test(audio.sink.end_song),
       menuSource: audio.sink.menu_source_active,
       menuStarts: audio.director.started["menu-music"] ?? 0,
     };
@@ -1056,6 +1057,7 @@ test("the Rust menu stays interactive while l0 loads in the background", async (
     menuBuffered: true,
     effectsBuffered: true,
     hazardsReady: true,
+    endSongReady: true,
     menuSource: true,
     menuStarts: 1,
   });
@@ -1067,10 +1069,6 @@ test("the Rust menu stays interactive while l0 loads in the background", async (
   await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-render-ready", "true", { timeout: 120_000 });
   await expect.poll(() => chromeScreen(page)).toBe("settings");
   await expect(page.locator("[data-play-boot-canvas]")).toBeHidden();
-  await expect.poll(() => page.evaluate(() => {
-    const game = (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame;
-    return JSON.parse(game.audio_stats_json()).sink.death_music;
-  })).toMatch(/^ready:/);
 });
 
 test("a background browser tab keeps menu music alive", async ({ page, browserErrors: _browserErrors }) => {
@@ -1270,22 +1268,6 @@ test("saving then returning to the main menu exposes the same slot", async ({ pa
   await expect(page.locator("[data-play-status]")).toBeHidden();
 });
 
-test("typing letov on the main menu schedules the hidden track", async ({ page, browserErrors: _browserErrors }) => {
-  test.setTimeout(180_000);
-  await openPlay(page);
-  if ((await chromeScreen(page)) === "sound_confirm") await pressKey(page, "KeyE");
-  await expect.poll(() => chromeScreen(page)).toBe("main_menu");
-
-  await page.keyboard.type("letov");
-  await expect.poll(() => chromeScreen(page)).toBe("main_menu");
-  const audio = await page.evaluate(() => JSON.parse(
-    (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.audio_stats_json(),
-  ));
-  expect(audio.director.started["menu-easter-egg"]).toBe(1);
-  expect(audio.director.letov_easter_egg).toBe(true);
-  expect(audio.sink.easter_egg).toMatch(/^ready:/);
-});
-
 test("sound confirmation starts preprocessed menu music without blocking menu paint", async ({ page, browserErrors: _browserErrors }) => {
   test.setTimeout(180_000);
   await page.addInitScript(() => localStorage.removeItem("stalker-play-settings"));
@@ -1408,24 +1390,9 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
   savePng(testInfo.outputPath("play-main-menu.png"), menuFrame.png);
   expect(menuFrame.distinctColors).toBeGreaterThanOrEqual(8);
   expect(menuFrame.foregroundPixels).toBeGreaterThan(2_000);
-  // Reproduce the real re-entry route: start an ordinary campaign, leave it
-  // through the pause menu, type the code only after returning to Main Menu,
-  // then begin again. The request must survive that reset until l1s4 is
-  // actually entered.
+  // Start the recovered campaign to reach live gameplay on l0.
   await enterPlaying(page);
-  await pressKey(page, "Escape");
-  await expect.poll(() => chromeScreen(page)).toBe("list");
-  await pressKey(page, "ArrowUp");
-  await pressKey(page, "Enter");
-  await expect.poll(() => chromeScreen(page)).toBe("confirmation");
-  await pressKey(page, "KeyE");
-  await expect.poll(() => chromeScreen(page)).toBe("main_menu");
-  await page.keyboard.type("letov");
-  await expect.poll(() => page.evaluate(() => JSON.parse(
-    (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.audio_stats_json(),
-  ).director.letov_easter_egg)).toBe(true);
   await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-resident-scene", "");
-  await enterPlaying(page);
 
   // Live-rendered pixels from the real readback path at the faithful
   // 176x208 logical size: genuine color variety, not a clear-only frame.
@@ -1741,144 +1708,6 @@ test("WebGPU plays the live gameplay slice on the play page", async ({ page, bro
     defeated: afterCombat.gameplay.defeated[1],
     health: afterCombat.gameplay.player.current_health,
   });
-
-  // The Letov latch makes this a terminal Easter-egg run. Save Game remains
-  // selectable for menu navigation but is grey and inert, and the host never
-  // receives a persisted slot.
-  await pressKey(page, "Escape");
-  await expect.poll(() => chromeScreen(page)).toBe("list");
-  await pressKey(page, "ArrowDown");
-  await pressKey(page, "Enter");
-  await expect.poll(() => chromeScreen(page)).toBe("list");
-  await expect.poll(() => page.evaluate(() =>
-    (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.has_save()
-  )).toBe(false);
-  await pressKey(page, "ArrowUp");
-  await pressKey(page, "Enter");
-  await expect.poll(() => chromeScreen(page)).toBe("playing");
-
-  // Dialogue on l1, whose recovered spawn section is the stalker camp. The
-  // page has no location list: the way to another level is the way a player
-  // takes, so travel there. The map unlock (item 100), the right soft key's
-  // map arm, LEFT onto the repeatable camp, confirm, and the recovered
-  // wall-clock journey.
-  await page.evaluate(async () => {
-    const handle = (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame;
-    handle.give_item(100);
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    handle.chrome_key("KeyE");
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    handle.chrome_key("ArrowLeft");
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    handle.chrome_key("Enter");
-  });
-  await expect
-    .poll(async () => (await playGameplay(page)).level, { timeout: 120_000 })
-    .toBe("levels/l1");
-  // Travel re-decodes and re-uploads the level and republishes the viewer
-  // handle; the canvas names what it is holding once that lands. Level travel
-  // deliberately leaves the existing status alone instead of publishing an
-  // "Arrived in ..." banner.
-  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-resident-level", "levels/l1", { timeout: 120_000 });
-  await expect(page.locator("[data-play-canvas]")).toHaveAttribute("data-resident-scene", "autumn_camp");
-  await expect(page.locator("[data-play-location]")).toHaveText("l1s4");
-  await expect.poll(() => chromeScreen(page)).toBe("playing");
-  await expect(page.locator("[data-play-status]")).toBeHidden();
-  const terminalCampaign = await playGameplay(page);
-  expect(terminalCampaign.inventory.map((item: { item_type: number }) => item.item_type)).not.toContain(116);
-  expect(terminalCampaign.flags).not.toContain("map-available");
-  const autumnCamp = await captureViewer(page, "__stalkerPlayViewer", 176, 208);
-  savePng(testInfo.outputPath("play-autumn-camp.png"), autumnCamp.png);
-  expect(autumnCamp.bytes).toBe(176 * 208 * 4);
-  expect(autumnCamp.opaque).toBe(176 * 208);
-  expect(autumnCamp.distinctColors).toBeGreaterThanOrEqual(8);
-  expect(autumnCamp.foregroundPixels).toBeGreaterThan(1_000);
-  const autumnAudio = await page.evaluate(() => JSON.parse(
-    (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame.audio_stats_json(),
-  ));
-  expect(autumnAudio.director.death_music).toBe(true);
-  expect(autumnAudio.director.started.death_music).toBe(1);
-  expect(autumnAudio.sink.death_music).toMatch(/^ready:/);
-  const campCodes = (await playGameplay(page)).gameplay.interactive_trigger_codes[0] as number[];
-  // The camp carries several speakers (galosh 7, fence 5, rusty 6, wonk 4);
-  // engage Wonk so the asserted lines are his ledger slots.
-  const speakerIndex = campCodes.findIndex((code) => code === 4);
-  expect(speakerIndex, "the camp section carries the Wonk speaker").toBeGreaterThanOrEqual(0);
-  for (let attempt = 0; attempt < 150; attempt += 1) {
-    const { gameplay } = await playGameplay(page);
-    if (gameplay.mode === "dialogue") break;
-    if (gameplay.mode === "playing") {
-      if (gameplay.interactives.inside_aim[speakerIndex]) {
-        await pressFire(page);
-      } else {
-        const pitch =
-          (gameplay.interactives.min_pitch_degrees[speakerIndex]
-            + gameplay.interactives.max_pitch_degrees[speakerIndex]) / 2;
-        await queuePlayInput(page, [{
-          kind: "aim",
-          yaw_delta: gameplay.interactives.yaw_degrees[speakerIndex] - gameplay.aim.yaw_degrees,
-          pitch_delta: pitch - gameplay.aim.pitch_degrees,
-        }]);
-      }
-    }
-    await page.waitForTimeout(150);
-  }
-  expect((await playGameplay(page)).gameplay.mode).toBe("dialogue");
-
-  // The recovered dialogue screen draws in-canvas: Wonk's opening line is
-  // ledger slot 144 (`wonk` phase 0, node n0-p0), projected through the
-  // shared glyph layer; the screen fills black with the speaker panel and
-  // the wrapped title inside the recovered 10/27/150/65 clip.
-  const dialogueState = await page.evaluate(() => {
-    const game = (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame;
-    return JSON.parse(game.dialogue_json());
-  });
-  expect(dialogueState.active).toBe(true);
-  expect(dialogueState.speech.at(-1).slot).toBe(144);
-  const dialogueFrame = await captureViewer(page, "__stalkerPlayViewer", 176, 208);
-  savePng(testInfo.outputPath("play-l1-wonk-dialogue.png"), dialogueFrame.png);
-  const dialogueInk = await page.evaluate(async () => {
-    const viewer = (window as unknown as Record<string, any>).__stalkerPlayViewer;
-    const game = (window as unknown as Record<string, any>).__stalkerPlayGame;
-    const rgba: Uint8Array = await viewer.capture_thumbnail_rgba(176, 208);
-    // The dialogue screen is opaque chrome: the composited GPU frame must be
-    // byte-identical to the CPU chrome reference (RGB), the same differential
-    // check the native headless play test applies.
-    const chrome: Uint8Array = game.chrome_rgba();
-    let mismatched = 0;
-    let titleInk = 0;
-    for (let index = 0; index < rgba.length; index += 4) {
-      if (
-        rgba[index] !== chrome[index]
-        || rgba[index + 1] !== chrome[index + 1]
-        || rgba[index + 2] !== chrome[index + 2]
-      ) mismatched += 1;
-    }
-    for (let y = 27; y < 92; y += 1) {
-      for (let x = 10; x < 160; x += 1) {
-        const offset = (y * 176 + x) * 4;
-        if ((rgba[offset] | rgba[offset + 1] | rgba[offset + 2]) !== 0) titleInk += 1;
-      }
-    }
-    return { titleInk, mismatched };
-  });
-  // Wonk's recovered opening line is short ("-Тише!"): modest but genuine ink.
-  expect(dialogueInk.titleInk, "the recovered title glyphs draw in-canvas").toBeGreaterThan(50);
-  expect(dialogueInk.mismatched, "the dialogue screen composites byte-identically").toBe(0);
-
-  // In autumn_camp Fire advances Selivanov's scene-owned monologue without
-  // advancing the mounted retail dialogue graph. Its speech therefore stays
-  // on slot 144 while presentation moves to the second supplied line.
-  await pressKey(page, "Enter");
-  await expect
-    .poll(async () => {
-      const game = await page.evaluate(() => {
-        const handle = (window as typeof window & { __stalkerPlayGame?: any }).__stalkerPlayGame;
-        return JSON.parse(handle.dialogue_json());
-      });
-      return game.speech.at(-1)?.slot;
-    }, { timeout: 15_000 })
-    .toBe(144);
 });
 
 test("WebGPU level page is fixed to the whole level", async ({ page, browserErrors: _browserErrors }) => {

@@ -37,9 +37,9 @@ pub struct LevelRenderBundle {
     /// assembled scene has to carry the identity it was assembled under --
     /// otherwise nothing downstream can tell l0's rooms from l1's.
     pub level: LevelId,
-    /// Optional non-retail scene identity. `autumn_camp` is the semantic name
-    /// of the added `l1s4` scene, which replaces ordinary `l1s0` without
-    /// becoming a new campaign location.
+    /// Optional non-retail scene identity: the semantic name of a staged
+    /// scene variant that stands in for a retail room without becoming a new
+    /// campaign location. `None` for every retail bundle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene_variant: Option<String>,
     pub manifest: LevelPlacementManifest,
@@ -60,7 +60,6 @@ pub struct LevelRenderAsset {
 }
 
 pub const SONY_CHARACTER_ROOT: &str = "ported/sony-k750";
-const SONY_WEAPON_MODEL_PREFIX: &str = "ported/sony-k750/weap_";
 const SONY_BODY_ACTION: &str = "ported/sony-k750/anim_pers.mtra";
 const SONY_WEAPON_ACTION: &str = "ported/sony-k750/anim_weap.mtra";
 const SONY_BODY_TEXTURE: &str = "ported/sony-k750/t3.png";
@@ -79,158 +78,11 @@ const SONY_CHARACTER_RESOURCES: [&str; 11] = [
     SONY_WEAPON_TEXTURE,
 ];
 
-const AUTUMN_CAMP_LEVEL: &str = "levels/l1";
-const AUTUMN_CAMP_SECTION: usize = 0;
-const AUTUMN_CAMP_SKY: &str = "Sky2_00.z1";
-// The modal recovered environment of Sky2-backed maps: all eleven Sky2
-// sections use this background, while nine (l15s0..s8) also share this
-// ambient pair. The remaining l11/l13 values are scene-specific overrides.
-const AUTUMN_CAMP_AMBIENT_COLOR: u32 = 0x00ad_9cad;
-const AUTUMN_CAMP_AMBIENT_INTENSITY: f32 = 2.0;
-const AUTUMN_CAMP_BACKGROUND_COLOR: u32 = 0x0039_2e3d;
-const AUTUMN_CAMP_SEATED_POSE_MS: f32 = 2_100.0;
-pub const AUTUMN_CAMP_SCENE_ID: &str = "autumn_camp";
-pub const AUTUMN_CAMP_LOCATION_ID: &str = "l1s4";
 /// The military body the promoted merchant wears. The body is presentation's
 /// choice; *which* interactive wears it comes from the engine's
 /// [`stalker_engine::secret_trader_interactive_index`], the same owner that
 /// promotes the stock tier.
 const SECRET_TRADER_TEXTURE: &str = "psoldier.png";
-
-/// Applies the hidden Letov staging to the live first-camp render bundle.
-///
-/// The recovered bundle remains the source: this optional presentation pass
-/// only moves the five type-4 camp characters into a close ring around the
-/// fire, pins every one to Makhno's existing seated frame, removes weapon
-/// meshes, adds one non-interactive seated body directly below the player
-/// camera, and
-/// exchanges the room's Sky1 dome and environment for the common recovered
-/// Sky2 profile. Interactive identity comes from the live trigger table, so
-/// the transformation does not depend on incidental placement order.
-pub fn stage_autumn_camp(
-    bundle: &mut LevelRenderBundle,
-    trigger_codes: &[Vec<stalker_engine::items::TriggerCode>],
-    content: &ContentDatabase,
-) -> Result<bool, LevelBundleError> {
-    if bundle.level.as_str() != AUTUMN_CAMP_LEVEL {
-        return Ok(false);
-    }
-    let initial_viewpoint_index = bundle.manifest.initial_viewpoint_index.unwrap_or(0);
-    let Some(section) = bundle
-        .manifest
-        .sections
-        .iter_mut()
-        .find(|section| section.index == AUTUMN_CAMP_SECTION)
-    else {
-        return Ok(false);
-    };
-    let Some(section_codes) = trigger_codes.get(AUTUMN_CAMP_SECTION) else {
-        return Ok(false);
-    };
-
-    section.ambient_light_color = AUTUMN_CAMP_AMBIENT_COLOR;
-    section.ambient_light_intensity = AUTUMN_CAMP_AMBIENT_INTENSITY;
-    section.background_color = AUTUMN_CAMP_BACKGROUND_COLOR;
-
-    // X/Z positions form a close ring around the recovered fire at
-    // [3.6, *, 2.7]. The northeast sector stays empty so the recovered player
-    // camera at [5, 1.6, 6] retains an unobstructed line to the flames.
-    let staged_pose = |code: stalker_engine::items::TriggerCode| -> Option<([f32; 3], f32)> {
-        Some(match code.0 {
-            5 => ([4.8, 0.3, 0.7], -30.964),
-            7 => ([5.9, 0.3, 2.5], -85.03),
-            6 => ([2.3, 0.3, 4.9], 138.814),
-            1 => ([1.3, 0.3, 2.7], 90.0),
-            4 => ([2.2, 0.3, 1.1], 41.186),
-            _ => return None,
-        })
-    };
-
-    let mut staged_characters = 0usize;
-    let mut changed_sky = false;
-    let mut player_body = None;
-    for instance in &mut section.instances {
-        if instance.model.name == "Sky1_00.z1" {
-            instance.model = placement_resource(AUTUMN_CAMP_SKY);
-            changed_sky = true;
-        }
-        if instance.object_type_kind() != LevelObjectType::Character {
-            continue;
-        }
-        let Some(code) = instance
-            .interactive_index
-            .and_then(|index| section_codes.get(index))
-            .copied()
-        else {
-            continue;
-        };
-        let Some((translation, yaw_degrees)) = staged_pose(code) else {
-            continue;
-        };
-        let Some(transform) = instance.transform.as_mut() else {
-            continue;
-        };
-        transform.translation = translation;
-        transform.orientation = glam::Quat::from_rotation_y(yaw_degrees.to_radians()).to_array();
-        for component in &mut instance.character_components {
-            component.animation_time_ms = AUTUMN_CAMP_SEATED_POSE_MS;
-        }
-        instance.character_components.retain(|component| {
-            !component
-                .source_user_ids
-                .iter()
-                .any(|user_id| (22..=24).contains(user_id))
-                && !component.model.name.starts_with(SONY_WEAPON_MODEL_PREFIX)
-        });
-        if code.0 == 5 {
-            player_body = Some(instance.clone());
-        }
-        staged_characters += 1;
-    }
-
-    let camera = section
-        .viewpoints
-        .iter()
-        .find(|viewpoint| viewpoint.index == initial_viewpoint_index)
-        .map(|viewpoint| viewpoint.camera)
-        .ok_or_else(|| LevelBundleError("autumn_camp has no initial camera viewpoint".into()))?;
-    let mut player_body = player_body
-        .ok_or_else(|| LevelBundleError("autumn_camp has no Makhno body to clone".into()))?;
-    player_body.interactive_index = None;
-    let transform = player_body
-        .transform
-        .as_mut()
-        .ok_or_else(|| LevelBundleError("autumn_camp player body has no transform".into()))?;
-    // This is the player's body, not a sixth person ahead of them. Its root
-    // shares the camera's horizontal coordinates and sits below it. The cloned
-    // Makhno basis faces out of the camera; the half turn makes the proxy face
-    // the fire with everybody else.
-    transform.translation = [camera.position[0], 0.3, camera.position[2]];
-    transform.orientation =
-        glam::Quat::from_rotation_y((camera.yaw_degrees + 180.0).to_radians()).to_array();
-    section.instances.push(player_body);
-
-    if changed_sky
-        && !bundle
-            .assets
-            .iter()
-            .any(|asset| asset.model == AUTUMN_CAMP_SKY && asset.texture.is_none())
-    {
-        bundle
-            .assets
-            .push(render_asset(content, AUTUMN_CAMP_SKY.to_owned(), None)?);
-        bundle.assets.sort_by(|left, right| {
-            (&left.model, &left.texture).cmp(&(&right.model, &right.texture))
-        });
-    }
-    if !changed_sky || staged_characters != 5 {
-        return Err(LevelBundleError(format!(
-            "autumn_camp requires one Sky1 dome and five staged characters; sky={changed_sky}, characters={staged_characters}"
-        )));
-    }
-    bundle.scene_variant = Some(AUTUMN_CAMP_SCENE_ID.to_owned());
-    Ok(true)
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LevelBundleError(String);
@@ -841,33 +693,20 @@ pub fn world_render_bundle(
 }
 
 /// The one live-session bundle assembly both hosts run: the session's world
-/// through the campaign-aware bundle, then the optional hidden Letov camp
-/// staging. The Letov condition itself stays host-owned (each host has its
-/// own trigger surface); everything downstream of that bool must not fork,
-/// or the desktop and browser rendered worlds silently drift.
+/// through the campaign-aware bundle. Keeping it shared is what stops the
+/// desktop and browser rendered worlds from silently drifting.
 pub fn session_render_bundle(
     session: &stalker_engine::GameSession,
-    letov_easter_egg: bool,
 ) -> Result<LevelRenderBundle, LevelBundleError> {
     let world = session
         .level_world()
         .ok_or_else(|| LevelBundleError("the game session has no level world".into()))?;
-    let mut bundle = world_render_bundle_for_campaign(
+    world_render_bundle_for_campaign(
         world,
         session.content(),
         LevelRuntimeProfile::M3g,
         session.campaign(),
-    )?;
-    if letov_easter_egg {
-        if let Some(gameplay) = session.gameplay() {
-            stage_autumn_camp(
-                &mut bundle,
-                &gameplay.interactive_trigger_codes,
-                session.content(),
-            )?;
-        }
-    }
-    Ok(bundle)
+    )
 }
 
 /// Live-game variant of [`world_render_bundle`]. The static museum view keeps

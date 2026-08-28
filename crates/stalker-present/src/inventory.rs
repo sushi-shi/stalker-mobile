@@ -1892,9 +1892,7 @@ impl ExchangeChrome {
             // One price owner for both the transaction and its readout: the
             // pack captured the same definitions the session debits from.
             let price = pack.item_price(selected);
-            let shown = if !shop.player_panel_active && shop.counterparty_items_free {
-                0
-            } else if shop.player_panel_active {
+            let shown = if shop.player_panel_active {
                 price / 2
             } else {
                 price

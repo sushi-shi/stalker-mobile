@@ -75,9 +75,8 @@ pub const SONY_CHARACTER_MEMBERS: [&str; 11] = [
 /// MIDI, AMR, and authored WAV sources remain authoritative outside the
 /// deployable tree; the browser receives only Ogg Opus derivatives.
 pub use stalker_audio::browser::{
-    is_preprocessed_audio_member, DEATH_MUSIC_AUDIO_MEMBER, EASTER_EGG_AUDIO_MEMBER,
-    EFFECT_AUDIO_MEMBERS, GEIGER_CLICK_AUDIO_MEMBER, HAZARD_AUDIO_MEMBERS, MENU_AUDIO_MEMBERS,
-    ZONE_BUZZ_AUDIO_MEMBER,
+    is_preprocessed_audio_member, EFFECT_AUDIO_MEMBERS, END_SONG_AUDIO_MEMBER,
+    GEIGER_CLICK_AUDIO_MEMBER, HAZARD_AUDIO_MEMBERS, MENU_AUDIO_MEMBERS, ZONE_BUZZ_AUDIO_MEMBER,
 };
 
 // The synthesized score has bright, sustained harmonics. Twelve-kilobit Opus
@@ -87,9 +86,10 @@ pub use stalker_audio::browser::{
 const MENU_AUDIO_BITRATE: &str = "48k";
 const EFFECT_AUDIO_BITRATE: &str = "16k";
 const HAZARD_AUDIO_BITRATE: &str = "24k";
-// The hidden track is a full-band guitar recording, not the sparse synthesized
-// menu score. Ten-kilobit Opus audibly smeared its attacks and high end.
-const EASTER_EGG_AUDIO_BITRATE: &str = "20k";
+// The campaign-end song is a full-band guitar recording, not the sparse
+// synthesized menu score. Ten-kilobit Opus audibly smeared its attacks and
+// high end.
+const END_SONG_AUDIO_BITRATE: &str = "20k";
 
 /// Every member class the engine reads to run the game.
 ///
@@ -192,7 +192,7 @@ pub fn is_boot_member(name: &str) -> bool {
             | "wm.png"
             | "antirad.png"
             | "definitions.toml"
-    ) || (is_preprocessed_audio_member(name) && name != DEATH_MUSIC_AUDIO_MEMBER)
+    ) || is_preprocessed_audio_member(name)
         || name
             .strip_prefix('i')
             .and_then(|name| name.strip_suffix(".png"))
@@ -510,28 +510,16 @@ fn add_browser_audio(
             )?,
         );
     }
-    let (clip, sample_rate) = stalker_audio::easter_egg::clip_samples()
-        .map_err(|error| format!("menu easter-egg WAV: {error}"))?;
+    let (clip, sample_rate) = stalker_audio::end_song::clip_samples()
+        .map_err(|error| format!("campaign-end song WAV: {error}"))?;
     members.insert(
-        EASTER_EGG_AUDIO_MEMBER.to_owned(),
+        END_SONG_AUDIO_MEMBER.to_owned(),
         encode_pcm_audio(
             clip,
             sample_rate,
             "menu-easter-egg-v2-20k".to_owned(),
-            "menu easter-egg WAV",
-            EASTER_EGG_AUDIO_BITRATE,
-        )?,
-    );
-    let (death_music, sample_rate) = stalker_audio::death_music::samples()
-        .map_err(|error| format!("death-music WAV: {error}"))?;
-    members.insert(
-        DEATH_MUSIC_AUDIO_MEMBER.to_owned(),
-        encode_pcm_audio(
-            death_music,
-            sample_rate,
-            "death-music-v1-20k".to_owned(),
-            "death-music WAV",
-            EASTER_EGG_AUDIO_BITRATE,
+            "campaign-end song WAV",
+            END_SONG_AUDIO_BITRATE,
         )?,
     );
     Ok(())
@@ -1193,10 +1181,6 @@ mod tests {
                 "{name} is needed before background levels finish"
             );
         }
-        assert!(
-            !is_boot_member("ported/audio/death-music.ogg"),
-            "the seven-minute ending track follows the background content"
-        );
         for name in ["l0", "l16", "objects", "pers.m3g", "texobj1.png"] {
             assert!(!is_boot_member(name), "{name} may load behind the menu");
         }

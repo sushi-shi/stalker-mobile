@@ -360,7 +360,6 @@ const base = import.meta.env.BASE_URL;
   /// arrival is still assembling, which is exactly when saying so is useful.
   const locationName = (section: number | null): string => {
     if (!gameReady) return "—";
-    if (game.resident_scene_variant() === "autumn_camp") return "l1s4";
     const level = game.resident_level();
     const index = /(\d+)$/.exec(level ?? "")?.[1];
     if (index === undefined || section === null) return level || "—";
@@ -483,10 +482,6 @@ const base = import.meta.env.BASE_URL;
       // The recovered chrome flow first: menus, narrative, dialogue
       // selection, map screen, soft keys.
       try {
-        if (game.menu_text(event.key)) {
-          event.preventDefault();
-          return;
-        }
         const routed = JSON.parse(game.chrome_key(event.code)) as { handled: boolean; action: string };
         if (routed.handled) {
           event.preventDefault();

@@ -22,14 +22,14 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::HtmlCanvasElement;
 
-use stalker_audio::director::{AudioDirectorEvent, HazardAudio, ScreenKind};
+use stalker_audio::director::{HazardAudio, ScreenKind};
 use stalker_content::{ContentDatabase, ContentFingerprint, LanguageSet, LevelId};
 use stalker_engine::{
     AudibleHazard, GameConfig, GameEvent, GameSession, HostCommand, InputCommand, InspectionCamera,
     SaveGame,
 };
 use stalker_formats::data_pack::DataPack;
-use stalker_present::driver::{apply_resident_scene_policy, GamePresenter, PrimitiveRoles};
+use stalker_present::driver::{GamePresenter, PrimitiveRoles};
 use stalker_present::hud::HudState;
 use stalker_present::pack::ChromePack;
 use stalker_present::screens::{ChromeAction, ChromeInput, PlayChrome};
@@ -144,12 +144,7 @@ impl ChromeContext {
     }
 
     /// One chrome paint (`GameCanvas.paint`) into the CPU surface.
-    fn paint(
-        &mut self,
-        snapshot: &stalker_engine::GameSnapshot,
-        wall_now: i64,
-        letov_easter_egg: bool,
-    ) {
+    fn paint(&mut self, snapshot: &stalker_engine::GameSnapshot, wall_now: i64) {
         let save_available = self.save_slot.is_some();
         stalker_present::screens::paint_chrome(
             &mut self.flow,
@@ -158,7 +153,6 @@ impl ChromeContext {
             &mut self.hud,
             &stalker_present::screens::PlayChromeFrame {
                 save_available,
-                letov_easter_egg,
                 snapshot,
                 level_map: self.level_map.as_deref(),
                 wall_now,
@@ -171,14 +165,9 @@ impl ChromeContext {
     /// so a key can never overtake its own screen's first render. The
     /// browser delivers `keydown` immediately while paints wait for
     /// `requestAnimationFrame`; MIDP puts both in one serialized queue.
-    fn service_repaint(
-        &mut self,
-        snapshot: &stalker_engine::GameSnapshot,
-        wall_now: i64,
-        letov_easter_egg: bool,
-    ) {
+    fn service_repaint(&mut self, snapshot: &stalker_engine::GameSnapshot, wall_now: i64) {
         if self.flow.repaint_pending() {
-            self.paint(snapshot, wall_now, letov_easter_egg);
+            self.paint(snapshot, wall_now);
         }
     }
 
@@ -203,20 +192,6 @@ pub(crate) struct PlayResidency {
     resident: Option<stalker_present::driver::ResidentLevel>,
     /// The level the campaign arrived in while `resident` stayed uploaded.
     pending_reload: Option<stalker_content::LevelId>,
-}
-
-impl PlayResidency {
-    fn autumn_camp_visible(&self, snapshot: &stalker_engine::GameSnapshot) -> bool {
-        self.resident
-            .as_ref()
-            .is_some_and(|resident| resident.autumn_camp_visible(snapshot))
-    }
-
-    fn is_autumn_camp(&self) -> bool {
-        self.resident
-            .as_ref()
-            .is_some_and(stalker_present::driver::ResidentLevel::is_autumn_camp)
-    }
 }
 
 pub(crate) struct GameDriver {
@@ -324,27 +299,22 @@ impl crate::App {
         let commands: Vec<InputCommand> = game.pending.borrow_mut().drain(..).collect();
         let advance = chrome.gameplay_active();
         let mut audio_ops = Vec::new();
-        let mut snapshot = {
+        let snapshot = {
             let mut session = game.session.borrow_mut();
             if advance {
-                let snapshot = session.snapshot();
-                apply_resident_scene_policy(
-                    &mut session,
-                    game.residency.borrow().resident.as_ref(),
-                    &snapshot,
-                    &mut [],
-                );
                 match session.advance(timestamp_ms.max(0.0) as u64, commands) {
-                    Ok(mut events) => {
-                        let snapshot = session.snapshot();
-                        apply_resident_scene_policy(
-                            &mut session,
-                            game.residency.borrow().resident.as_ref(),
-                            &snapshot,
-                            &mut events.game,
-                        );
+                    Ok(events) => {
                         let snapshot = session.snapshot();
                         chrome.hud.observe(&events.game, &snapshot, wall_now);
+                        // Completing the campaign arms the campaign-end song
+                        // for the menu the flow is about to return to.
+                        if events
+                            .game
+                            .iter()
+                            .any(|event| matches!(event, GameEvent::CampaignCompleted))
+                        {
+                            game.audio.borrow_mut().director.note_campaign_completed();
+                        }
                         // The recovered DEATH/ENDING expiries: the world
                         // reports them and the flow performs
                         // `unloadGameplayAndReturnToMenu`. The ending also
@@ -388,11 +358,10 @@ impl crate::App {
             }
             session.snapshot()
         };
-        // Observe after the engine advance so arriving at or leaving the
-        // first camp changes its background loop in this same frame.
-        let audio_event = {
+        // Observe after the engine advance so a map arrival changes audio in
+        // this same frame.
+        {
             let screen = chrome.screen_kind();
-            let visible = game.residency.borrow().autumn_camp_visible(&snapshot);
             let hazard = matches!(
                 screen,
                 ScreenKind::Narrative | ScreenKind::Playing | ScreenKind::List
@@ -403,14 +372,7 @@ impl crate::App {
             audio
                 .director
                 .observe_hazard(hazard, wall_now.max(0) as u64, &mut audio_ops);
-            audio
-                .director
-                .observe_context(screen, visible, wall_now.max(0) as u64, &mut audio_ops)
-        };
-        if audio_event == Some(AudioDirectorEvent::DeathMusicFinished) {
-            game.session.borrow_mut().trigger_death_music_game_over();
-            chrome.flow.show_death_music_game_over();
-            snapshot = game.session.borrow_mut().snapshot();
+            audio.director.observe_screen(screen, &mut audio_ops);
         }
         // The sink reaches into browser APIs, and a JavaScript exception
         // raised inside a wasm import traps the module without unwinding a
@@ -423,9 +385,7 @@ impl crate::App {
         let mut chrome = game.chrome.borrow_mut();
         // Rasterize this frame's recovered chrome; the overlay pass picks it
         // up from `sync_chrome_overlay` before anything composites.
-        let letov_easter_egg = game.audio.borrow().director.letov_easter_egg_active()
-            || game.residency.borrow().is_autumn_camp();
-        chrome.paint(&snapshot, wall_now, letov_easter_egg);
+        chrome.paint(&snapshot, wall_now);
         // The paint side's engine commands (the narrative scroll ran out)
         // queue for the next frame's advance, exactly as the original's
         // paint latch is consumed by the next update.
@@ -623,27 +583,17 @@ impl PlayBoot {
         outcome
     }
 
-    pub fn menu_text(&mut self, text: String) -> bool {
-        self.audio.sink.resume_from_gesture();
-        let mut ops = Vec::new();
-        let consumed = self.audio.director.menu_text_input(&text, &mut ops);
-        self.audio.apply(&ops);
-        consumed
-    }
-
     pub fn chrome_key(&mut self, code: String) -> Result<String, JsValue> {
         let Some(input) = chrome_input(&code) else {
             return Ok(r#"{"handled":false,"action":"none"}"#.to_owned());
         };
         self.audio.sink.resume_from_gesture();
         let snapshot = boot_snapshot();
-        let letov_easter_egg = self.audio.director.letov_easter_egg_active();
         self.chrome
-            .service_repaint(&snapshot, self.chrome.wall_now_ms, letov_easter_egg);
-        let actions = self.chrome.flow.handle_input_with_easter(
+            .service_repaint(&snapshot, self.chrome.wall_now_ms);
+        let actions = self.chrome.flow.handle_input_with_save(
             input,
             self.chrome.save_slot.is_some(),
-            letov_easter_egg,
             Some(&snapshot),
             Some(&self.chrome.pack),
             &mut self.chrome.hud.dialogue,
@@ -705,12 +655,7 @@ impl PlayBoot {
             }
         }
         let screen = self.chrome.screen_kind();
-        let _ = self.audio.director.observe_context(
-            screen,
-            false,
-            self.chrome.wall_now_ms.max(0) as u64,
-            &mut ops,
-        );
+        self.audio.director.observe_screen(screen, &mut ops);
         self.audio.apply(&ops);
         Ok(format!(r#"{{"handled":true,"action":"{page_action}"}}"#))
     }
@@ -718,9 +663,7 @@ impl PlayBoot {
     pub fn frame_rgba(&mut self, wall_now_ms: f64) -> Vec<u8> {
         self.chrome.wall_now_ms = wall_now_ms.max(0.0) as i64;
         let snapshot = boot_snapshot();
-        let letov_easter_egg = self.audio.director.letov_easter_egg_active();
-        self.chrome
-            .paint(&snapshot, self.chrome.wall_now_ms, letov_easter_egg);
+        self.chrome.paint(&snapshot, self.chrome.wall_now_ms);
         self.pending_engine
             .extend(self.chrome.flow.take_engine_commands());
         self.chrome.surface.rgba().to_vec()
@@ -820,7 +763,6 @@ fn build_modern_game(
         // They arrive with the rest of the content, so they join the pack
         // here rather than holding up the menu.
         boot.chrome.pack.pda_maps = stalker_present::pda::PdaMaps::from_content(&content);
-        boot.audio.add_background_content(&content);
         pending_engine = boot.pending_engine;
         (
             Rc::new(RefCell::new(boot.chrome)),
@@ -964,8 +906,8 @@ impl ModernGame {
             .unwrap_or_default()
     }
 
-    /// Optional semantic identity of the page's uploaded scene. This is empty
-    /// for retail bundles and `autumn_camp` for the hidden `l1s4` replacement.
+    /// Optional semantic identity of the page's uploaded scene. Empty for
+    /// retail bundles; carries a scene's semantic name when one is staged.
     pub fn resident_scene_variant(&self) -> String {
         self.residency
             .borrow()
@@ -1092,33 +1034,6 @@ impl ModernGame {
         audio.apply(&ops);
     }
 
-    /// Feeds actual typed text to the shared main-menu hidden-code detector.
-    /// A matching prefix is consumed before its letters reach menu bindings.
-    pub fn menu_text(&self, text: String) -> bool {
-        let mut audio = self.audio.borrow_mut();
-        audio.sink.resume_from_gesture();
-        let was_active = audio.director.letov_easter_egg_active();
-        let mut ops = Vec::new();
-        let consumed = audio.director.menu_text_input(&text, &mut ops);
-        audio.apply(&ops);
-        let activated = !was_active && audio.director.letov_easter_egg_active();
-        drop(audio);
-        if activated {
-            let level = self
-                .session
-                .borrow()
-                .level_world()
-                .map(|world| world.level_id().clone());
-            if level
-                .as_ref()
-                .is_some_and(|level| level.as_str() == "levels/l1")
-            {
-                self.residency.borrow_mut().pending_reload = level;
-            }
-        }
-        consumed
-    }
-
     /// Routes one keyboard code through the recovered chrome flow. Returns
     /// `{"handled": bool, "action": "none"|"new_game"|"persist_save"|"restore_save"|"exit"}`;
     /// unhandled keys stay with the page's aim/command mapping.
@@ -1139,15 +1054,13 @@ impl ModernGame {
         } else {
             boot_snapshot()
         };
-        let letov_easter_egg = self.audio.borrow().director.letov_easter_egg_active()
-            || self.residency.borrow().is_autumn_camp();
         let mut chrome = self.chrome.borrow_mut();
         // The device delivers `paint` and `keyPressed` through one
         // serialized event queue, so the repaint `showScreen` posts at
         // activation always runs before the next key. `keydown` arrives here
         // outside the animation frame, so the owed paint runs now instead.
         let wall_now_ms = chrome.wall_now_ms;
-        chrome.service_repaint(&snapshot, wall_now_ms, letov_easter_egg);
+        chrome.service_repaint(&snapshot, wall_now_ms);
         let mode = snapshot.gameplay.as_ref().map(|gameplay| gameplay.mode);
         // In free play the directional keys belong to the recovered aim
         // model the engine owns; chrome takes them only on its own screens.
@@ -1172,10 +1085,9 @@ impl ModernGame {
             ..
         } = &mut *chrome;
         let save_available = save_slot.is_some();
-        let actions = flow.handle_input_with_easter(
+        let actions = flow.handle_input_with_save(
             input,
             save_available,
-            letov_easter_egg,
             Some(&snapshot),
             Some(pack),
             &mut hud.dialogue,
@@ -1294,7 +1206,6 @@ impl ModernGame {
         {
             let mut audio = self.audio.borrow_mut();
             let mut ops = Vec::new();
-            let visible = self.residency.borrow().autumn_camp_visible(&snapshot);
             let hazard = matches!(
                 screen,
                 ScreenKind::Narrative | ScreenKind::Playing | ScreenKind::List
@@ -1306,18 +1217,8 @@ impl ModernGame {
                 self.chrome.borrow().wall_now_ms.max(0) as u64,
                 &mut ops,
             );
-            let audio_event = audio.director.observe_context(
-                screen,
-                visible,
-                self.chrome.borrow().wall_now_ms.max(0) as u64,
-                &mut ops,
-            );
+            audio.director.observe_screen(screen, &mut ops);
             audio.apply(&ops);
-            drop(audio);
-            if audio_event == Some(AudioDirectorEvent::DeathMusicFinished) {
-                self.session.borrow_mut().trigger_death_music_game_over();
-                self.chrome.borrow_mut().flow.show_death_music_game_over();
-            }
         }
         if let Some((sound, vibration, aim_assist, auto_reload, auto_pickup, _persist)) =
             settings_change
@@ -1399,9 +1300,7 @@ impl ModernGame {
     /// adapts to.
     pub fn render_bundle_json(&self) -> Result<String, JsValue> {
         let session = self.session.borrow();
-        let letov = self.audio.borrow().director.letov_easter_egg_active()
-            || self.residency.borrow().is_autumn_camp();
-        let bundle = stalker_present::session_render_bundle(&session, letov)
+        let bundle = stalker_present::session_render_bundle(&session)
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
         serde_json::to_string(&bundle).map_err(|error| JsValue::from_str(&error.to_string()))
     }
@@ -1885,30 +1784,18 @@ impl ModernGame {
             residency.pending_reload = None;
         }
         {
-            let snapshot = self.session.borrow_mut().snapshot();
-            apply_resident_scene_policy(
-                &mut self.session.borrow_mut(),
-                self.residency.borrow().resident.as_ref(),
-                &snapshot,
-                &mut [],
-            );
-        }
-        {
             let session = self.session.borrow();
             self.chrome.borrow_mut().level_map =
                 session.level_world().map(|world| Arc::clone(world.map()));
         }
-        // Adopting a newly uploaded resident can change derived scene policy
-        // without another engine tick (notably, autumn_camp removes the
-        // weapon). Repaint now so the first composited frame cannot carry the
-        // previous level's pistol and HUD for one browser animation frame.
+        // Repaint now so the first composited frame reflects the newly
+        // uploaded resident rather than the previous level's HUD for one
+        // browser animation frame.
         {
             let snapshot = self.session.borrow_mut().snapshot();
-            let letov_easter_egg = self.audio.borrow().director.letov_easter_egg_active()
-                || self.residency.borrow().is_autumn_camp();
             let mut chrome = self.chrome.borrow_mut();
             let wall_now = chrome.wall_now_ms;
-            chrome.paint(&snapshot, wall_now, letov_easter_egg);
+            chrome.paint(&snapshot, wall_now);
         }
         let driver = GameDriver {
             session: Rc::clone(&self.session),

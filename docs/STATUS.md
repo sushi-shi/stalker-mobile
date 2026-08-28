@@ -1,8 +1,35 @@
 # Status
 
-Last updated: 2026-08-26
+Last updated: 2026-08-28
 
 ## Completed
+
+- Removed the hidden `letov` easter egg and repurposed its guitar clip as the
+  campaign-end song (2026-08-28). The whole hidden main-menu code and its
+  `autumn_camp`/`l1s4` experience are gone: the `letov` menu-text trigger, the
+  `letov_easter_egg` presentation latch threaded through both hosts, the
+  `stage_autumn_camp` scene staging (and its `AUTUMN_CAMP_*` constants,
+  `ResidentLevel::is_autumn_camp`/`autumn_camp_visible`, and
+  `apply_resident_scene_policy`), the `death_music` loop and its
+  `DeathMusicFinished` game-over (`trigger_death_music_game_over`,
+  `show_death_music_game_over`), the Letov monologue (`easter_egg` content
+  definitions, `ChromePack::easter_egg_speaker`, `letov_monologue`, and the
+  `DialogueChromeState` easter-monologue state), the alternate chrome, and the
+  ending-only `MerchantTier::Letov` free-artifact tier (removed from the shipped
+  definitions and the tier vocabulary). The formerly-easter-egg guitar clip
+  (`menu-easter-egg.wav`, kept under its materialized name) now plays once, in
+  place of the menu MIDI, on the main menu the game returns to after the
+  campaign is completed: the audio module is `stalker_audio::end_song`, the sink
+  op is `SinkOp::StartEndSong`, and `AudioDirector::note_campaign_completed`
+  (called by both hosts on `GameEvent::CampaignCompleted`) arms it for the next
+  menu edge. Death/game-over returns keep the menu MIDI. The generic primitives
+  the autumn camp had driven were removed with it rather than left dormant: the
+  `player_weapon_disabled`/`map_disabled` terminal-scene gates (the fire and
+  map-arm input checks and the HUD weapon suppression collapse to always-armed)
+  and the `counterparty_items_free` free-stock shop flag (every counterparty
+  purchase now debits and populates the player strip). The `buying-a-rifle`
+  focus test moved to a paid purchase and now lands the cursor on the rifle
+  itself (player-strip index 1, after its implicit magazine).
 
 - Preserved the departed location across an ambush retreat (2026-08-26).
   A rolled encounter now parks the origin's section/viewpoint, defeated

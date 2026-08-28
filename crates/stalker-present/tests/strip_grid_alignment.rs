@@ -68,7 +68,6 @@ fn fixture() -> Option<Fixture> {
             stalker_engine::items::item_id::AK_47,
         ],
         player_item_ids: snapshot.inventory.iter().map(|item| item.id).collect(),
-        counterparty_items_free: false,
         player_panel_active: true,
         player_selected: 0,
         counterparty_selected: 0,

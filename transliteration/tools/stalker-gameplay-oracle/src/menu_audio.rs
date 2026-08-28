@@ -432,11 +432,8 @@ impl CandidateRun {
                     });
                     self.latched = Some(*track);
                 }
-                SinkOp::StartMenuEasterEgg { .. } => {
-                    panic!("the recovered menu route triggered the modern hidden track")
-                }
-                SinkOp::StartDeathMusic { .. } | SinkOp::StopDeathMusic => {
-                    panic!("the recovered menu route changed the modern first-camp track")
+                SinkOp::StartEndSong { .. } => {
+                    panic!("the recovered menu route triggered the modern campaign-end song")
                 }
                 SinkOp::StartZoneBuzz { .. }
                 | SinkOp::StopHazardAudio

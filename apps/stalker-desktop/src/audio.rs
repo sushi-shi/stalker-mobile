@@ -69,14 +69,6 @@ enum ActivePlayback {
     },
 }
 
-struct BackgroundPlayback {
-    samples: Arc<[f32]>,
-    position: usize,
-    played_samples: usize,
-    fade_samples: usize,
-    gain: f32,
-}
-
 /// One overlaid one-shot effect with its own gain. Voices never repeat, and
 /// each track owns at most one — a retrigger rewinds it (see
 /// [`SinkOp::StartEffect`]).
@@ -92,7 +84,6 @@ struct EffectVoice {
 struct Playback {
     active: Option<ActivePlayback>,
     effects: Vec<EffectVoice>,
-    background: Option<BackgroundPlayback>,
     hazard_loop: Option<ActivePlayback>,
     hazard_click: Option<ActivePlayback>,
     gain: f32,
@@ -103,8 +94,7 @@ struct Playback {
 /// The desktop playback endpoint.
 pub struct NativeAudioSink {
     tracks: [Option<PreparedTrack>; 6],
-    easter_egg: Option<PreparedTrack>,
-    death_music: Option<PreparedTrack>,
+    end_song: Option<PreparedTrack>,
     zone_buzz: Option<PreparedTrack>,
     geiger_click: Option<PreparedTrack>,
     playback: Arc<Mutex<Playback>>,
@@ -136,7 +126,6 @@ fn fill(playback: &Arc<Mutex<Playback>>, output: &mut [f32], channels: usize) {
     let Playback {
         active,
         effects,
-        background,
         hazard_loop,
         hazard_click,
         gain,
@@ -155,10 +144,6 @@ fn fill(playback: &Arc<Mutex<Playback>>, output: &mut [f32], channels: usize) {
                 voice.position += 1;
             }
         }
-        let background_sample = background
-            .as_mut()
-            .map(BackgroundPlayback::next_sample)
-            .unwrap_or(0.0);
         let (hazard_sample, hazard_finished) = hazard_loop
             .as_mut()
             .map(next_sample)
@@ -180,7 +165,6 @@ fn fill(playback: &Arc<Mutex<Playback>>, output: &mut [f32], channels: usize) {
         frame.fill(
             (sample * *gain
                 + effect_sample
-                + background_sample
                 + hazard_sample * *hazard_gain
                 + geiger_sample * *geiger_gain)
                 .clamp(-1.0, 1.0),
@@ -191,23 +175,6 @@ fn fill(playback: &Arc<Mutex<Playback>>, output: &mut [f32], channels: usize) {
     // runs a last-Arc deallocator — the prepared-track table keeps a
     // permanent handle to every buffer.
     effects.retain(|voice| voice.position < voice.samples.len());
-}
-
-impl BackgroundPlayback {
-    fn next_sample(&mut self) -> f32 {
-        if self.position == self.samples.len() {
-            return 0.0;
-        }
-        let sample = self.samples[self.position];
-        self.position += 1;
-        let fade = if self.fade_samples == 0 {
-            1.0
-        } else {
-            (self.played_samples as f32 / self.fade_samples as f32).min(1.0)
-        };
-        self.played_samples = self.played_samples.saturating_add(1);
-        sample * self.gain * fade
-    }
 }
 
 fn next_sample(active: &mut ActivePlayback) -> (f32, bool) {
@@ -299,8 +266,7 @@ impl NativeAudioSink {
         eprintln!("{}", vibration.summary());
         let mut sink = Self {
             tracks: Default::default(),
-            easter_egg: None,
-            death_music: None,
+            end_song: None,
             zone_buzz: None,
             geiger_click: None,
             playback,
@@ -320,16 +286,16 @@ impl NativeAudioSink {
                 ),
             }
         }
-        match stalker_audio::easter_egg::clip_samples() {
+        match stalker_audio::end_song::clip_samples() {
             Ok((samples, source_rate)) => {
                 let samples =
                     stalker_audio::resample::to_rate(&samples, source_rate, output_rate).into();
-                sink.easter_egg = Some(PreparedTrack {
+                sink.end_song = Some(PreparedTrack {
                     samples,
                     duration_millis: 33_000,
                 });
             }
-            Err(error) => eprintln!("warning: menu easter-egg clip is silent: {error}"),
+            Err(error) => eprintln!("warning: campaign-end song is silent: {error}"),
         }
         for (slot, decoded, label) in [
             (
@@ -483,14 +449,14 @@ impl NativeAudioSink {
         }
     }
 
-    fn start_menu_easter_egg(&mut self, gain: f32, delay_seconds: u32) {
+    fn start_end_song(&mut self, gain: f32, delay_seconds: u32) {
         let Some(clip) = self
-            .easter_egg
+            .end_song
             .as_ref()
             .map(|track| Arc::clone(&track.samples))
         else {
             self.stop_active();
-            self.warn_once("menu easter-egg clip was not prepared; playing silently".to_owned());
+            self.warn_once("campaign-end song was not prepared; playing silently".to_owned());
             return;
         };
         if let Ok(mut state) = self.playback.lock() {
@@ -500,51 +466,6 @@ impl NativeAudioSink {
                 position: 0,
             });
             state.gain = gain.clamp(0.0, 1.0);
-        }
-    }
-
-    fn start_death_music(&mut self, gain: f32, fade_in_seconds: u32) {
-        if self.death_music.is_none() {
-            match stalker_audio::death_music::samples() {
-                Ok((samples, source_rate)) => {
-                    let duration_millis =
-                        (samples.len() as u64 * 1_000 / u64::from(source_rate)) as u32;
-                    let samples =
-                        stalker_audio::resample::to_rate(&samples, source_rate, self.output_rate)
-                            .into();
-                    self.death_music = Some(PreparedTrack {
-                        samples,
-                        duration_millis,
-                    });
-                }
-                Err(error) => {
-                    self.warn_once(format!("first-death music is silent: {error}"));
-                    return;
-                }
-            }
-        }
-        let Some(samples) = self
-            .death_music
-            .as_ref()
-            .map(|track| Arc::clone(&track.samples))
-        else {
-            self.warn_once("first-death music was not prepared; playing silently".to_owned());
-            return;
-        };
-        if let Ok(mut state) = self.playback.lock() {
-            state.background = Some(BackgroundPlayback {
-                samples,
-                position: 0,
-                played_samples: 0,
-                fade_samples: self.output_rate as usize * fade_in_seconds as usize,
-                gain: gain.clamp(0.0, 1.0),
-            });
-        }
-    }
-
-    fn stop_death_music(&mut self) {
-        if let Ok(mut state) = self.playback.lock() {
-            state.background = None;
         }
     }
 
@@ -668,15 +589,10 @@ impl AudioSink for NativeAudioSink {
                 gain,
                 repeat,
             } => self.start(*track, *gain, *repeat),
-            SinkOp::StartMenuEasterEgg {
+            SinkOp::StartEndSong {
                 gain,
                 delay_seconds,
-            } => self.start_menu_easter_egg(*gain, *delay_seconds),
-            SinkOp::StartDeathMusic {
-                gain,
-                fade_in_seconds,
-            } => self.start_death_music(*gain, *fade_in_seconds),
-            SinkOp::StopDeathMusic => self.stop_death_music(),
+            } => self.start_end_song(*gain, *delay_seconds),
             SinkOp::StartZoneBuzz { gain } => self.start_zone_buzz(*gain),
             SinkOp::StopHazardAudio => self.stop_hazard_audio(),
             SinkOp::StartGeigerClick { gain } => self.start_geiger_click(*gain),
@@ -703,7 +619,6 @@ impl AudioSink for NativeAudioSink {
 impl Drop for NativeAudioSink {
     fn drop(&mut self) {
         self.stop_active();
-        self.stop_death_music();
         self.stop_hazard_audio();
         // Dropping the stream closes the device; do it before the buffers
         // it reads from go away.
@@ -716,14 +631,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn direct_easter_egg_waits_before_playing_once() {
+    fn the_end_song_waits_its_delay_then_plays_once() {
         let playback = Arc::new(Mutex::new(Playback {
             active: Some(ActivePlayback::DelayedClip {
                 clip: Arc::from([0.3, 0.4]),
                 silence_samples_left: 3,
                 position: 0,
             }),
-            background: None,
             gain: 1.0,
             ..Playback::default()
         }));
@@ -731,25 +645,6 @@ mod tests {
         fill(&playback, &mut output, 1);
         assert_eq!(output, [0.0, 0.0, 0.0, 0.3, 0.4, 0.0]);
         assert!(playback.lock().unwrap().active.is_none());
-    }
-
-    #[test]
-    fn camp_background_fades_once_then_ends() {
-        let playback = Arc::new(Mutex::new(Playback {
-            active: None,
-            background: Some(BackgroundPlayback {
-                samples: Arc::from([1.0, 1.0]),
-                position: 0,
-                played_samples: 0,
-                fade_samples: 2,
-                gain: 0.5,
-            }),
-            gain: 1.0,
-            ..Playback::default()
-        }));
-        let mut output = [9.0; 5];
-        fill(&playback, &mut output, 1);
-        assert_eq!(output, [0.0, 0.25, 0.0, 0.0, 0.0]);
     }
 
     #[test]

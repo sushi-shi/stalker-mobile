@@ -623,15 +623,13 @@ pub const PDA: ItemId = item_id::UNRESOLVED_106;
 /// places.
 ///
 /// One semantic merchant tier. The first three come directly from recovered
-/// trigger codes; `Secret` is the accepted post-coffee l1s0 gameplay aid and
-/// `Letov` is the ending-only free artifact merchant.
+/// trigger codes; `Secret` is the accepted post-coffee l1s0 gameplay aid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MerchantTier {
     Basic,
     Standard,
     Full,
     Secret,
-    Letov,
 }
 
 impl MerchantTier {
@@ -919,7 +917,7 @@ mod tests {
     }
 
     #[test]
-    fn secret_and_letov_traders_are_distinct_tiers() {
+    fn the_secret_trader_is_a_shipped_only_tier() {
         let data = crate::data::GameData::shipped();
         assert_eq!(
             data.merchant_stock(MerchantTier::Secret),
@@ -929,14 +927,9 @@ mod tests {
                 item_id::ECOLOGIST_SSP_99,
             ]
         );
-        assert_eq!(
-            data.merchant_stock(MerchantTier::Letov),
-            (120..=126).map(ItemId).collect::<Vec<_>>()
-        );
-        // The recovered set has neither shipped tier.
+        // The recovered set has no secret tier.
         let recovered = crate::data::GameData::recovered();
         assert!(recovered.merchant_stock(MerchantTier::Secret).is_empty());
-        assert!(recovered.merchant_stock(MerchantTier::Letov).is_empty());
     }
 
     #[test]

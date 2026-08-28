@@ -242,7 +242,6 @@ fn open_world() -> Option<World> {
                 counterparty_count: counterparty.len() as i32,
                 counterparty_items: counterparty,
                 player_item_ids: snapshot.inventory.iter().map(|item| item.id).collect(),
-                counterparty_items_free: false,
                 player_panel_active: true,
                 player_selected: 0,
                 counterparty_selected: 0,
@@ -947,7 +946,6 @@ fn the_death_deadline_returns_the_play_flow_to_the_menu() {
             &mut hud,
             &stalker_present::screens::PlayChromeFrame {
                 save_available: false,
-                letov_easter_egg: false,
                 snapshot: &snapshot,
                 level_map: level_map.as_deref(),
                 wall_now: now as i64,

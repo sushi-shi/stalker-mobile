@@ -69,9 +69,8 @@
 
 pub mod amr;
 pub mod browser;
-pub mod death_music;
 pub mod director;
-pub mod easter_egg;
+pub mod end_song;
 pub mod hazard;
 pub mod midi;
 pub mod resample;

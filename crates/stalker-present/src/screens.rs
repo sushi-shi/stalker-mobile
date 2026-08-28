@@ -2115,12 +2115,6 @@ impl PlayChrome {
         self.show_screen(ChromeScreen::Playing);
     }
 
-    /// Reveals the recovered death screen when the optional `death_music`
-    /// sequence expires, closing any pause-family child window first.
-    pub fn show_death_music_game_over(&mut self) {
-        self.show_screen(ChromeScreen::Playing);
-    }
-
     /// Open the recovered main menu, in whichever variant the current player
     /// profile calls for (`MainMenuScreen.selectMenuVariant`).
     pub fn show_main_menu(&mut self) {
@@ -2416,32 +2410,11 @@ impl PlayChrome {
         self.handle_input_with_save(input, false, snapshot, pack, dialogue, wall_now)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn handle_input_with_save(
         &mut self,
         input: ChromeInput,
         save_available: bool,
-        snapshot: Option<&stalker_engine::GameSnapshot>,
-        pack: Option<&ChromePack>,
-        dialogue: &mut crate::hud::DialogueChromeState,
-        wall_now: i64,
-    ) -> Vec<ChromeAction> {
-        self.handle_input_with_easter(
-            input,
-            save_available,
-            false,
-            snapshot,
-            pack,
-            dialogue,
-            wall_now,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn handle_input_with_easter(
-        &mut self,
-        input: ChromeInput,
-        save_available: bool,
-        letov_easter_egg: bool,
         snapshot: Option<&stalker_engine::GameSnapshot>,
         pack: Option<&ChromePack>,
         dialogue: &mut crate::hud::DialogueChromeState,
@@ -2813,7 +2786,7 @@ impl PlayChrome {
                         // skips it; a pack-less flow (headless tests) keeps
                         // the guard.
                         let can_confirm = pack.is_none_or(|pack| pack.language().is_some());
-                        match list.confirm(snapshot, save_available, !letov_easter_egg) {
+                        match list.confirm(snapshot, save_available, true) {
                             ListEntryAction::Resume => {
                                 self.show_screen(ChromeScreen::Playing);
                                 vec![ChromeAction::Engine(InputCommand::Pause { paused: false })]
@@ -2898,24 +2871,6 @@ impl PlayChrome {
             }
             ChromeScreen::Playing => match mode {
                 Some(PlayMode::Dialogue) => {
-                    let monologue = snapshot.and_then(|snapshot| {
-                        let gameplay = snapshot.gameplay.as_ref()?;
-                        let view = snapshot.active_dialogue.as_ref()?;
-                        hud::letov_monologue(pack?, gameplay, view, letov_easter_egg)
-                    });
-                    if let Some((speaker, lines)) = monologue {
-                        return match input {
-                            ChromeInput::Fire | ChromeInput::SoftRight => {
-                                if dialogue.advance_easter_monologue(speaker, lines.len(), wall_now)
-                                {
-                                    vec![ChromeAction::Engine(InputCommand::DismissDialogue)]
-                                } else {
-                                    Vec::new()
-                                }
-                            }
-                            _ => Vec::new(),
-                        };
-                    }
                     let view = snapshot.and_then(|snapshot| snapshot.active_dialogue.as_ref());
                     let choices = view
                         .filter(|view| !view.finished)
@@ -3189,9 +3144,6 @@ impl Default for PlayChrome {
 /// serialized event queue gives the original for free.
 pub struct PlayChromeFrame<'a> {
     pub save_available: bool,
-    /// Session-wide hidden-code latch; presentation derives its camp aliases
-    /// directly from the audio director's single owner.
-    pub letov_easter_egg: bool,
     pub snapshot: &'a stalker_engine::GameSnapshot,
     pub level_map: Option<&'a stalker_scene::LevelMap>,
     pub wall_now: i64,
@@ -3209,7 +3161,7 @@ pub fn paint_chrome(
         surface,
         pack,
         frame.save_available,
-        !frame.letov_easter_egg,
+        true,
         Some(frame.snapshot),
         frame.wall_now,
     ) {
@@ -3220,7 +3172,6 @@ pub fn paint_chrome(
                 snapshot: frame.snapshot,
                 level_map: frame.level_map,
                 wall_now: frame.wall_now,
-                letov_easter_egg: frame.letov_easter_egg,
             },
             hud_state,
         );
@@ -3251,7 +3202,6 @@ pub fn service_repaint(
         hud_state,
         &PlayChromeFrame {
             save_available: false,
-            letov_easter_egg: false,
             snapshot,
             level_map,
             wall_now,
@@ -3689,11 +3639,10 @@ mod tests {
     }
 
     #[test]
-    fn letov_easter_egg_greys_and_disables_pause_saving() {
+    fn a_save_disabled_pause_menu_greys_the_save_row() {
         let snapshot = empty_snapshot();
         assert!(!PauseMenuRow::SaveGame.enabled(&snapshot, false, false));
 
-        let mut dialogue = crate::hud::DialogueChromeState::default();
         let mut flow = PlayChrome::new();
         flow.screen = ChromeScreen::List(ListChrome::pause_menu(0));
         let ChromeScreen::List(list) = &mut flow.screen else {
@@ -3705,17 +3654,6 @@ mod tests {
             ListEntryAction::None,
             "the grey Save Game row cannot be confirmed"
         );
-        assert!(flow
-            .handle_input_with_easter(
-                ChromeInput::Fire,
-                false,
-                true,
-                Some(&snapshot),
-                None,
-                &mut dialogue,
-                0,
-            )
-            .is_empty());
     }
 
     #[test]

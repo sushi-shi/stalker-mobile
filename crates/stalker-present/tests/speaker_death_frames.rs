@@ -129,8 +129,7 @@ fn a_refused_whistler_is_posed_dead_by_the_frame() {
         vec![stalker_engine::whistler_entity().as_str().to_owned()],
         "the frame carries the death"
     );
-    let bundle =
-        stalker_present::session_render_bundle(&session, false).expect("the bundle assembles");
+    let bundle = stalker_present::session_render_bundle(&session).expect("the bundle assembles");
     assert_eq!(bundle.scene_variant, None, "no death staging in the bundle");
     let resident = stalker_present::driver::ResidentLevel::of_bundle(&bundle);
     assert_eq!(
@@ -275,7 +274,7 @@ fn a_killed_manikovskiy_is_posed_dead_by_the_frame() {
     );
     assert_eq!(bodies[0].section, stalker_engine::MANIKOVSKIY_SITE.1);
     let resident = stalker_present::driver::ResidentLevel::of_bundle(
-        &stalker_present::session_render_bundle(&session, false).expect("the bundle assembles"),
+        &stalker_present::session_render_bundle(&session).expect("the bundle assembles"),
     );
     assert_eq!(
         resident.stale_against(&snapshot),

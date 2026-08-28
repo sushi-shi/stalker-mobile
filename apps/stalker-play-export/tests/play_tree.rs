@@ -336,22 +336,21 @@ fn the_tree_carries_one_preprocessed_browser_audio_set() {
             "{name} is an Ogg stream"
         );
     }
-    let excerpt = built
+    let end_song = built
         .manifest
         .members
         .iter()
-        .find(|member| member.path == stalker_play_export::EASTER_EGG_AUDIO_MEMBER)
-        .expect("the preprocessed hidden excerpt ships");
-    assert!(excerpt.boot);
-    assert!(built.members[&excerpt.path].starts_with(b"OggS"));
+        .find(|member| member.path == stalker_play_export::END_SONG_AUDIO_MEMBER)
+        .expect("the preprocessed campaign-end song ships");
+    assert!(end_song.boot);
+    assert!(built.members[&end_song.path].starts_with(b"OggS"));
     assert!(
-        excerpt.bytes > 75_000,
-        "the full-band hidden recording must not regress to the damaged low-rate derivative"
+        end_song.bytes > 75_000,
+        "the full-band recording must not regress to the damaged low-rate derivative"
     );
     for name in stalker_audio::browser::EFFECT_AUDIO_MEMBERS
         .into_iter()
         .chain(stalker_audio::browser::HAZARD_AUDIO_MEMBERS)
-        .chain([stalker_audio::browser::DEATH_MUSIC_AUDIO_MEMBER])
     {
         let member = built
             .manifest
@@ -359,11 +358,7 @@ fn the_tree_carries_one_preprocessed_browser_audio_set() {
             .iter()
             .find(|member| member.path == name)
             .unwrap_or_else(|| panic!("{name} ships"));
-        assert_eq!(
-            member.boot,
-            name != stalker_audio::browser::DEATH_MUSIC_AUDIO_MEMBER,
-            "only the seven-minute ending track may follow the menu"
-        );
+        assert!(member.boot, "{name} is a boot member");
         assert!(built.members[name].starts_with(b"OggS"), "{name} is Ogg");
     }
     for original in ["1.amr", "2.amr", "3.amr", "4.amr", "5.amr"] {

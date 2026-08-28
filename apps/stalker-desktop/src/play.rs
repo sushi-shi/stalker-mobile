@@ -321,12 +321,9 @@ impl PlayGpu {
     /// this replaces geometry, not the campaign.
     fn reload_level(&mut self) -> Result<(), String> {
         let content = Arc::clone(self.play.content());
-        let (bundle, assembled, warnings) = stalker_desktop::assemble_live_level_with_letov(
-            &content,
-            &self.play.session,
-            self.play.letov_presentation_active(),
-        )
-        .map_err(|error| error.to_string())?;
+        let (bundle, assembled, warnings) =
+            stalker_desktop::assemble_live_level(&content, &self.play.session)
+                .map_err(|error| error.to_string())?;
         for warning in warnings {
             eprintln!("warning: {warning}");
         }
@@ -783,13 +780,6 @@ impl ApplicationHandler for PlayApp {
                 match event.state {
                     ElementState::Pressed => {
                         if event.repeat {
-                            return;
-                        }
-                        if event
-                            .text
-                            .as_deref()
-                            .is_some_and(|text| gpu.play.menu_text_input(text))
-                        {
                             return;
                         }
                         let wall_now = gpu.wall_now();

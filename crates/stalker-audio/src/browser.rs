@@ -5,8 +5,9 @@
 pub const N70_MENU_AUDIO_MEMBER: &str = "ported/audio/menu-n70.ogg";
 pub const SONY_ERICSSON_MENU_AUDIO_MEMBER: &str = "ported/audio/menu-sony-ericsson.ogg";
 pub const MENU_AUDIO_MEMBERS: [&str; 2] = [N70_MENU_AUDIO_MEMBER, SONY_ERICSSON_MENU_AUDIO_MEMBER];
-pub const EASTER_EGG_AUDIO_MEMBER: &str = "ported/audio/menu-easter-egg.ogg";
-pub const DEATH_MUSIC_AUDIO_MEMBER: &str = "ported/audio/death-music.ogg";
+/// The campaign-end song's browser derivative. The member keeps the source
+/// clip's historical `menu-easter-egg` name (see [`crate::end_song`]).
+pub const END_SONG_AUDIO_MEMBER: &str = "ported/audio/menu-easter-egg.ogg";
 pub const ZONE_BUZZ_AUDIO_MEMBER: &str = "ported/audio/zone-buzz.ogg";
 pub const GEIGER_CLICK_AUDIO_MEMBER: &str = "ported/audio/geiger-click.ogg";
 pub const HAZARD_AUDIO_MEMBERS: [&str; 2] = [ZONE_BUZZ_AUDIO_MEMBER, GEIGER_CLICK_AUDIO_MEMBER];
@@ -44,7 +45,7 @@ pub fn is_preprocessed_audio_member(name: &str) -> bool {
     MENU_AUDIO_MEMBERS.contains(&name)
         || EFFECT_AUDIO_MEMBERS.contains(&name)
         || HAZARD_AUDIO_MEMBERS.contains(&name)
-        || matches!(name, EASTER_EGG_AUDIO_MEMBER | DEATH_MUSIC_AUDIO_MEMBER)
+        || name == END_SONG_AUDIO_MEMBER
 }
 
 /// Browser-ready member for an ordinary director track. The menu entry is a

@@ -1,8 +1,9 @@
-//! The deliberately hidden main-menu music sequence.
+//! The campaign-completion song.
 //!
-//! The recovered menu MIDI remains the ordinary soundtrack. Only the hidden
-//! `letov` phrase requests this locally supplied guitar excerpt; merely
-//! leaving the menu open never changes its music.
+//! A locally supplied guitar excerpt played once, in place of the menu MIDI,
+//! on the main menu the game returns to after the campaign is finished. The
+//! clip file keeps its historical `menu-easter-egg` name from the removed
+//! main-menu easter egg it was first authored for; only its role has moved.
 
 /// Fade applied to the tail of the extracted recording so its cut does not
 /// produce an abrupt musical stop.
@@ -16,7 +17,7 @@ const CLIP_WAV: &[u8] = include_bytes!("../assets/menu-easter-egg.wav");
 /// format change should fail visibly instead of silently acquiring a second
 /// general-purpose audio decoder.
 pub fn clip_samples() -> Result<(Vec<f32>, u32), String> {
-    let (mut samples, sample_rate) = crate::wav::decode_pcm16_mono(CLIP_WAV, "easter-egg asset")?;
+    let (mut samples, sample_rate) = crate::wav::decode_pcm16_mono(CLIP_WAV, "end-song asset")?;
     fade_out(&mut samples, sample_rate, CLIP_FADE_OUT_SECONDS);
     Ok((samples, sample_rate))
 }

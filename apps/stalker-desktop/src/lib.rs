@@ -208,24 +208,7 @@ pub fn assemble_live_level(
     ),
     DesktopError,
 > {
-    assemble_live_level_with_letov(content, session, false)
-}
-
-/// Assembles the resident live level, optionally applying the hidden Letov
-/// camp scene variant before any geometry or interactive bounds are built.
-pub fn assemble_live_level_with_letov(
-    content: &Arc<ContentDatabase>,
-    session: &stalker_engine::GameSession,
-    letov_easter_egg: bool,
-) -> Result<
-    (
-        LevelRenderBundle,
-        AssembledLevelScene<TextureHandle>,
-        Vec<String>,
-    ),
-    DesktopError,
-> {
-    let bundle = stalker_present::session_render_bundle(session, letov_easter_egg)
+    let bundle = stalker_present::session_render_bundle(session)
         .map_err(|error| DesktopError(error.to_string()))?;
     let (assembled, warnings) = assemble_bundle(content, &bundle)?;
     Ok((bundle, assembled, warnings))
@@ -365,12 +348,10 @@ pub fn initial_camera(
 // ---------------------------------------------------------------------------
 
 use stalker_audio::director::{
-    AudioDirector, AudioDirectorEvent, AudioSink, CountingSink, HazardAudio, ScreenKind, SinkOp,
+    AudioDirector, AudioSink, CountingSink, HazardAudio, ScreenKind, SinkOp,
 };
 use stalker_engine::{AudibleHazard, GameEvent, GameSession, HostCommand, InputCommand, SaveGame};
-use stalker_present::driver::{
-    apply_resident_scene_policy, GamePresenter, LivePose, PrimitiveRoles,
-};
+use stalker_present::driver::{GamePresenter, LivePose, PrimitiveRoles};
 use stalker_present::hud::HudState;
 use stalker_present::pack::ChromePack;
 use stalker_present::screens::{ChromeAction, ChromeInput, PlayChrome};
@@ -477,12 +458,6 @@ fn level_presenter(
 }
 
 impl NativePlay {
-    /// Whether either a pending hidden-code request or the already resident
-    /// autumn scene needs the alternate chrome/scene presentation.
-    pub fn letov_presentation_active(&self) -> bool {
-        self.audio.letov_easter_egg_active() || self.resident.is_autumn_camp()
-    }
-
     /// Builds the driver over an already-loaded game's assembly and its
     /// live session. `save_slot` is the one owner of the loadable campaign.
     ///
@@ -506,8 +481,6 @@ impl NativePlay {
             .unwrap_or_default();
         let presenter = level_presenter(assembled, speaker_bodies);
         let resident_interactive_bounds = assembled.interactive_character_bounds();
-        let snapshot = session.snapshot();
-        apply_resident_scene_policy(&mut session, Some(&resident), &snapshot, &mut []);
         session.configure_interactive_visual_bounds(resident_interactive_bounds.clone());
         let level_map = session.level_world().map(|world| Arc::clone(world.map()));
         let mut play = Self {
@@ -615,8 +588,6 @@ impl NativePlay {
     ) {
         self.resident = resident;
         self.presenter = presenter;
-        let snapshot = self.session.snapshot();
-        apply_resident_scene_policy(&mut self.session, Some(&self.resident), &snapshot, &mut []);
         self.session
             .configure_interactive_visual_bounds(interactive_bounds.clone());
         self.resident_interactive_bounds = interactive_bounds;
@@ -714,10 +685,9 @@ impl NativePlay {
         // winit hands us key events straight from the OS batch and only
         // redraws once it drains, so the owed paint runs here instead.
         self.service_repaint(&snapshot, wall_now);
-        let actions = self.flow.handle_input_with_easter(
+        let actions = self.flow.handle_input_with_save(
             input,
             self.save_slot.is_some(),
-            self.letov_presentation_active(),
             Some(&snapshot),
             Some(&self.pack),
             &mut self.hud.dialogue,
@@ -822,7 +792,6 @@ impl NativePlay {
         // well; the director ignores a repeated screen.
         let mut ops = Vec::new();
         let screen = self.screen_kind();
-        let snapshot = self.session.snapshot();
         let hazard = matches!(
             screen,
             ScreenKind::Narrative | ScreenKind::Playing | ScreenKind::List
@@ -831,40 +800,14 @@ impl NativePlay {
         .flatten();
         self.audio
             .observe_hazard(hazard, wall_now.max(0) as u64, &mut ops);
-        let audio_event = self.audio.observe_context(
-            screen,
-            self.resident.autumn_camp_visible(&snapshot),
-            wall_now.max(0) as u64,
-            &mut ops,
-        );
+        self.audio.observe_screen(screen, &mut ops);
         self.apply_audio_ops(&ops);
-        if audio_event == Some(AudioDirectorEvent::DeathMusicFinished) {
-            self.session.trigger_death_music_game_over();
-            self.flow.show_death_music_game_over();
-        }
         Ok(host_actions)
-    }
-
-    /// Routes text typed on the main menu through the shared hidden-code
-    /// detector before ordinary key bindings can consume its letters.
-    pub fn menu_text_input(&mut self, text: &str) -> bool {
-        let was_active = self.audio.letov_easter_egg_active();
-        let mut ops = Vec::new();
-        let consumed = self.audio.menu_text_input(text, &mut ops);
-        self.apply_audio_ops(&ops);
-        if !was_active
-            && self.audio.letov_easter_egg_active()
-            && self.resident.level().as_str() == "levels/l1"
-        {
-            self.pending_level_reload = Some(self.resident.level().clone());
-        }
-        consumed
     }
 
     /// One chrome paint (`GameCanvas.paint`) into the CPU surface.
     fn paint(&mut self, snapshot: &stalker_engine::GameSnapshot, wall_now: i64) {
         let save_available = self.save_slot.is_some();
-        let letov_easter_egg = self.letov_presentation_active();
         stalker_present::screens::paint_chrome(
             &mut self.flow,
             &mut self.surface,
@@ -872,7 +815,6 @@ impl NativePlay {
             &mut self.hud,
             &stalker_present::screens::PlayChromeFrame {
                 save_available,
-                letov_easter_egg,
                 snapshot,
                 level_map: self.level_map.as_deref(),
                 wall_now,
@@ -989,30 +931,25 @@ impl NativePlay {
         commands.extend(self.flow.take_engine_commands());
         let mut audio_ops = Vec::new();
         if self.gameplay_active() {
-            let snapshot = self.session.snapshot();
-            apply_resident_scene_policy(
-                &mut self.session,
-                Some(&self.resident),
-                &snapshot,
-                &mut [],
-            );
-            let mut events = self
+            let events = self
                 .session
                 .advance(now_ms, commands)
                 .map_err(|error| DesktopError(error.to_string()))?;
-            let snapshot = self.session.snapshot();
-            apply_resident_scene_policy(
-                &mut self.session,
-                Some(&self.resident),
-                &snapshot,
-                &mut events.game,
-            );
             let snapshot = self.session.snapshot();
             self.hud.observe(&events.game, &snapshot, wall_now);
             // The recovered DEATH/ENDING expiries: the world reports them
             // and the flow performs `unloadGameplayAndReturnToMenu`. The
             // ending also erases the profile, which comes back as a host
-            // action because the save store is the host's.
+            // action because the save store is the host's. Completing the
+            // campaign additionally arms the campaign-end song for the menu
+            // the flow is about to return to.
+            if events
+                .game
+                .iter()
+                .any(|event| matches!(event, GameEvent::CampaignCompleted))
+            {
+                self.audio.note_campaign_completed();
+            }
             for action in self.flow.observe_events(&events.game) {
                 if action == ChromeAction::DiscardSave {
                     self.discard_slot();
@@ -1033,10 +970,9 @@ impl NativePlay {
             }
             self.events.extend(events.game);
         }
-        // Screen music and optional death_music are derived after
-        // the advance so a map arrival changes audio in this same frame.
-        let mut snapshot = self.session.snapshot();
-        let autumn_camp_visible = self.resident.autumn_camp_visible(&snapshot);
+        // Screen music is derived after the advance so a map arrival changes
+        // audio in this same frame.
+        let snapshot = self.session.snapshot();
         let screen = self.screen_kind();
         let hazard = matches!(
             screen,
@@ -1045,15 +981,8 @@ impl NativePlay {
         .then(|| hazard_audio(self.session.audible_hazard()))
         .flatten();
         self.audio.observe_hazard(hazard, now_ms, &mut audio_ops);
-        let audio_event =
-            self.audio
-                .observe_context(screen, autumn_camp_visible, now_ms, &mut audio_ops);
+        self.audio.observe_screen(screen, &mut audio_ops);
         self.apply_audio_ops(&audio_ops);
-        if audio_event == Some(AudioDirectorEvent::DeathMusicFinished) {
-            self.session.trigger_death_music_game_over();
-            self.flow.show_death_music_game_over();
-            snapshot = self.session.snapshot();
-        }
         self.paint(&snapshot, wall_now);
         // The campaign may have crossed into another level inside the advance
         // above. Nothing after this point may touch the resident scene until

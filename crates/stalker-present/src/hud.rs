@@ -22,7 +22,7 @@ use std::collections::VecDeque;
 
 use stalker_engine::locations::{location_name, MAP_LOCATION_ORDER};
 use stalker_engine::{
-    nearby_usable_connection_index, DialogueView, GameEvent, GameSnapshot, GameplayState, PlayMode,
+    nearby_usable_connection_index, GameEvent, GameSnapshot, GameplayState, PlayMode,
 };
 use stalker_scene::LevelMap;
 
@@ -119,7 +119,6 @@ fn speaker_code(name: &str) -> Option<i16> {
 
 enum SpeakerLabel {
     Ledger(usize),
-    Runtime(Vec<i8>),
 }
 
 impl SpeakerLabel {
@@ -127,9 +126,6 @@ impl SpeakerLabel {
         match self {
             Self::Ledger(text_id) => {
                 measure_text_with_cell_spacing(&pack.data.text, pack.font(0), *text_id)
-            }
-            Self::Runtime(glyphs) => {
-                measure_glyphs_with_cell_spacing(pack.baseline_font(0), glyphs)
             }
         }
     }
@@ -139,48 +135,12 @@ impl SpeakerLabel {
             Self::Ledger(text_id) => {
                 draw_text(surface, &pack.data.text, pack.font(0), *text_id, x, y, 0)
             }
-            Self::Runtime(glyphs) => {
-                draw_glyph_run(surface, pack.baseline_font(0), glyphs, x, y, 0)
-            }
         }
     }
 }
 
-fn speaker_label(
-    pack: &ChromePack,
-    gameplay: &GameplayState,
-    code: i16,
-    letov_easter_egg: bool,
-) -> Option<SpeakerLabel> {
-    if letov_easter_egg {
-        if let Some(glyphs) = pack
-            .easter_egg_speaker(gameplay.current_location, code)
-            .and_then(|(alias, _)| pack.encode_baseline(alias).ok())
-        {
-            return Some(SpeakerLabel::Runtime(glyphs));
-        }
-    }
+fn speaker_label(code: i16) -> Option<SpeakerLabel> {
     speaker_text_id(code).map(SpeakerLabel::Ledger)
-}
-
-/// The first-camp speakers receive optional monologues after
-/// the hidden menu code. Their dialogue graphs remain mounted but unadvanced;
-/// presentation owns only the current lyric line.
-pub(crate) fn letov_monologue<'a>(
-    pack: &'a ChromePack,
-    gameplay: &GameplayState,
-    view: &DialogueView,
-    active: bool,
-) -> Option<(i16, &'a [String])> {
-    if !active {
-        return None;
-    }
-    let code = view
-        .speech
-        .last()
-        .and_then(|speech| speaker_code(speech.speaker.as_str()))?;
-    pack.easter_egg_speaker(gameplay.current_location, code)
-        .map(|(_, lines)| (code, lines))
 }
 
 // ---------------------------------------------------------------------------
@@ -267,8 +227,6 @@ pub struct DialogueChromeState {
     previous_selected: usize,
     radio_scroll_started_at: i64,
     radio_scroll_applied_ticks: i32,
-    easter_speaker: Option<i16>,
-    easter_line: usize,
 }
 
 impl DialogueChromeState {
@@ -318,39 +276,6 @@ impl DialogueChromeState {
             .get(self.selected)
             .is_some_and(|choice| choice.available)
             .then_some(self.selected)
-    }
-
-    fn begin_easter_monologue(&mut self, speaker: i16, wall_now: i64) {
-        if self.easter_speaker != Some(speaker) {
-            self.easter_speaker = Some(speaker);
-            self.easter_line = 0;
-            self.reset_title_scroll(wall_now);
-        }
-    }
-
-    fn reset_title_scroll(&mut self, wall_now: i64) {
-        self.title_scroll_started_at = wall_now;
-        self.title_scroll_offset = 0;
-        self.title_last_step_at = 0;
-        self.title_draw_y = 0;
-    }
-
-    /// Advances an easter monologue. `true` means the final line was already
-    /// showing and the mounted recovered dialogue should now be dismissed.
-    pub(crate) fn advance_easter_monologue(
-        &mut self,
-        speaker: i16,
-        line_count: usize,
-        wall_now: i64,
-    ) -> bool {
-        self.begin_easter_monologue(speaker, wall_now);
-        if self.easter_line + 1 >= line_count {
-            true
-        } else {
-            self.easter_line += 1;
-            self.reset_title_scroll(wall_now);
-            false
-        }
     }
 
     /// The original radio crawl waits 50 paints, then moves on every paint.
@@ -568,9 +493,6 @@ pub struct ChromeFrame<'a> {
     pub level_map: Option<&'a LevelMap>,
     /// Wall-clock milliseconds (`System.currentTimeMillis` flows).
     pub wall_now: i64,
-    /// The shared audio director's hidden-code latch. It is carried into the
-    /// frame rather than copied into presentation state.
-    pub letov_easter_egg: bool,
 }
 
 /// `Hud.render()`: the per-mode dispatch. Draws one frame of recovered chrome
@@ -604,11 +526,9 @@ pub fn render_hud(
             // radiation bar, and money notification still draw.
             if !gameplay.third_person_transition_active {
                 if gameplay.player.zoom_active {
-                    draw_aim_reticle(surface, pack, gameplay, 2, frame.letov_easter_egg);
+                    draw_aim_reticle(surface, pack, gameplay, 2);
                 } else {
-                    if !gameplay.player_weapon_disabled {
-                        draw_weapon_and_muzzle_flash(surface, pack, gameplay, state);
-                    }
+                    draw_weapon_and_muzzle_flash(surface, pack, gameplay, state);
                     let trigger = nearby_dialogue_trigger(gameplay);
                     let connection = frame.level_map.is_some_and(|map| {
                         nearby_usable_connection_index(
@@ -620,11 +540,11 @@ pub fn render_hud(
                         .is_some()
                     });
                     if trigger.is_some() || connection {
-                        draw_aim_reticle(surface, pack, gameplay, 0, frame.letov_easter_egg);
+                        draw_aim_reticle(surface, pack, gameplay, 0);
                     } else if interaction_lock_visible(gameplay) {
                         draw_interaction_lock(surface, pack, gameplay);
                     } else {
-                        draw_aim_reticle(surface, pack, gameplay, 1, frame.letov_easter_egg);
+                        draw_aim_reticle(surface, pack, gameplay, 1);
                     }
                 }
             }
@@ -791,7 +711,6 @@ fn draw_aim_reticle(
     pack: &ChromePack,
     gameplay: &GameplayState,
     reticle: usize,
-    letov_easter_egg: bool,
 ) {
     let Some(sprite) = pack.reticles.get(reticle) else {
         return;
@@ -811,7 +730,7 @@ fn draw_aim_reticle(
         .and_then(|codes| codes.get(trigger))
         .copied()
         .unwrap_or(stalker_engine::items::trigger_code::NONE);
-    let Some(label) = speaker_label(pack, gameplay, code.0, letov_easter_egg) else {
+    let Some(label) = speaker_label(code.0) else {
         return;
     };
     let font = pack.font(0);
@@ -933,12 +852,6 @@ fn draw_bottom_hud(
     draw_soft_keys(surface, pack, gameplay, 1, 0, 1, true);
     // The original calls the left arm twice before the right arm; preserved.
     draw_soft_keys(surface, pack, gameplay, 1, 0, 1, true);
-    // `autumn_camp` is a terminal unarmed scene. Keep the menu affordance,
-    // health frame, and damage feedback, but do not advertise a weapon key or
-    // render ammunition for a pistol which the scene removed from inventory.
-    if gameplay.player_weapon_disabled {
-        return;
-    }
     let right_label = if frame.snapshot.flags.contains("radio-available") {
         text_id::RADIO_SOFT as i32
     } else if frame.snapshot.flags.contains("map-available") {
@@ -1485,16 +1398,13 @@ fn draw_dialogue_screen(
             + composite_part_bounds(pack, composite_id::DIALOGUE_PANEL, 4, 0)[3]
             + composite_part_bounds(pack, composite_id::DIALOGUE_PANEL, 5, 0)[3];
     }
-    if let Some(label) =
-        speaker_code.and_then(|code| speaker_label(pack, gameplay, code, frame.letov_easter_egg))
-    {
+    if let Some(label) = speaker_code.and_then(speaker_label) {
         label.draw(surface, pack, 15, name_y);
     }
     draw_soft_keys(surface, pack, gameplay, 0, 1, text_id::SKIP as i32, true);
 
     let is_radio = speaker_id == Some(text_id::RADIO_NAME);
     let font0 = pack.font(0);
-    let monologue = letov_monologue(pack, gameplay, view, frame.letov_easter_egg);
 
     // drawDialogueTitle: the current node's speech line, wrapped at 150 and
     // auto-scrolled after four seconds when it overflows the 66-pixel band.
@@ -1504,19 +1414,7 @@ fn draw_dialogue_screen(
     // dismissal, worded by the language tree rather than a recovered slot.
     let camp_dismissal = title_key == Some(stalker_content::WHISTLER_CAMP_DISMISSAL_KEY);
     if title_slot.is_some() || camp_dismissal {
-        let runtime_lines = monologue.map(|(speaker, lines)| {
-            state
-                .dialogue
-                .begin_easter_monologue(speaker, frame.wall_now);
-            wrap_runtime_line(
-                pack,
-                &lines[state.dialogue.easter_line.min(lines.len() - 1)],
-                150,
-            )
-        });
-        let supplemented_lines = if runtime_lines.is_some() {
-            None
-        } else if camp_dismissal {
+        let supplemented_lines = if camp_dismissal {
             pack.language().map(|language| {
                 wrap_runtime_line(pack, &language.dialogue.whistler_camp_dismissal, 150)
             })
@@ -1527,17 +1425,13 @@ fn draw_dialogue_screen(
         } else {
             None
         };
-        let ledger_lines = (runtime_lines.is_none() && supplemented_lines.is_none())
+        let ledger_lines = supplemented_lines
+            .is_none()
             .then(|| title_slot.map(|slot| wrap_text(&pack.data.text, font0, slot, 150)))
             .flatten();
-        let line_count = runtime_lines.as_ref().map_or_else(
-            || {
-                supplemented_lines
-                    .as_ref()
-                    .map_or_else(|| ledger_lines.as_ref().map_or(0, Vec::len), Vec::len)
-            },
-            Vec::len,
-        );
+        let line_count = supplemented_lines
+            .as_ref()
+            .map_or_else(|| ledger_lines.as_ref().map_or(0, Vec::len), Vec::len);
         let line_height = font0.height();
         let band_lines = 66 / line_height.max(1);
         let total_height = line_height * line_count as i32;
@@ -1561,18 +1455,7 @@ fn draw_dialogue_screen(
             dialogue.title_draw_y = 12 + line_height;
         }
         surface.set_clip(10, 12 + line_height, 150, 65);
-        if let Some(lines) = runtime_lines {
-            for (index, glyphs) in lines.iter().enumerate() {
-                draw_glyph_run(
-                    surface,
-                    pack.baseline_font(0),
-                    glyphs,
-                    10,
-                    state.dialogue.title_draw_y + index as i32 * line_height,
-                    0,
-                );
-            }
-        } else if let Some(lines) = supplemented_lines {
+        if let Some(lines) = supplemented_lines {
             for (index, glyphs) in lines.iter().enumerate() {
                 draw_glyph_run(
                     surface,
@@ -1597,10 +1480,6 @@ fn draw_dialogue_screen(
                 -1,
             );
         }
-    }
-
-    if monologue.is_some() {
-        return;
     }
 
     // drawDialogueOptions.
@@ -1682,37 +1561,6 @@ fn draw_dialogue_screen(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn easter_monologues_advance_one_line_then_dismiss() {
-        let mut state = DialogueChromeState::default();
-        for line in 1..4 {
-            assert!(!state.advance_easter_monologue(5, 4, line as i64));
-            assert_eq!(state.easter_line, line);
-        }
-        assert!(state.advance_easter_monologue(5, 4, 10));
-
-        state.begin_easter_monologue(7, 11);
-        assert_eq!(state.easter_line, 0, "a different speaker starts over");
-        for line in 1..8 {
-            assert!(!state.advance_easter_monologue(7, 8, 11 + line as i64));
-        }
-        assert!(state.advance_easter_monologue(7, 8, 30));
-
-        state.begin_easter_monologue(4, 31);
-        assert_eq!(state.easter_line, 0, "Selivanov starts on his first line");
-        for line in 1..8 {
-            assert!(!state.advance_easter_monologue(4, 8, 31 + line as i64));
-        }
-        assert!(state.advance_easter_monologue(4, 8, 50));
-
-        state.begin_easter_monologue(6, 51);
-        assert_eq!(state.easter_line, 0, "Letov starts on his first line");
-        for line in 1..3 {
-            assert!(!state.advance_easter_monologue(6, 3, 51 + line as i64));
-        }
-        assert!(state.advance_easter_monologue(6, 3, 60));
-    }
 
     #[test]
     fn dialogue_selection_skips_every_disabled_row() {

@@ -41,9 +41,6 @@ pub struct ChromePack {
     /// Item prices captured from the same definitions, so the trade readout
     /// shows exactly what the transaction debits.
     item_prices: std::collections::BTreeMap<i16, i32>,
-    /// The hidden-code easter egg's speaker aliases and verses, if the
-    /// content's definitions declare one. Presentation-only data.
-    easter_egg: Option<EasterEggSpeakers>,
     /// The parsed `d` pack: text table and sprite/composite tables.
     ///
     /// The sprite and composite tables always stay the running build's. Only
@@ -162,7 +159,6 @@ impl ChromePack {
             // the museum's raw-pack path) carry the shipped prices; a real
             // content import overrides them from its own definitions.
             item_prices: item_prices_from(&shipped_definitions()),
-            easter_egg: easter_egg_from(&shipped_definitions()),
             baseline_fonts: fonts.clone(),
             baseline_page,
             fonts,
@@ -191,7 +187,6 @@ impl ChromePack {
             content.languages().clone(),
         )?;
         pack.item_prices = item_prices_from(content.definitions());
-        pack.easter_egg = easter_egg_from(content.definitions());
         Ok(pack)
     }
 
@@ -319,22 +314,6 @@ impl ChromePack {
 }
 
 impl ChromePack {
-    /// The easter egg's alias and verses for one speaker code, active at
-    /// the declared location only.
-    pub fn easter_egg_speaker(
-        &self,
-        current_location: i32,
-        code: i16,
-    ) -> Option<(&str, &[String])> {
-        let (location, speakers) = self.easter_egg.as_ref()?;
-        if *location != current_location {
-            return None;
-        }
-        speakers
-            .get(&code)
-            .map(|(alias, lines)| (alias.as_str(), lines.as_slice()))
-    }
-
     /// The buy price the pack's data set gives an item; misses are zero,
     /// exactly as the engine's own lookup behaves.
     pub fn item_price(&self, raw: stalker_engine::items::ItemId) -> i32 {
@@ -346,52 +325,7 @@ fn item_prices_from(set: &stalker_content::DefinitionSet) -> std::collections::B
     set.items.iter().map(|row| (row.id, row.price)).collect()
 }
 
-/// The egg's location and its `code -> (alias, verses)` table.
-type EasterEggSpeakers = (i32, std::collections::BTreeMap<i16, (String, Vec<String>)>);
-
-fn easter_egg_from(set: &stalker_content::DefinitionSet) -> Option<EasterEggSpeakers> {
-    set.easter_egg.as_ref().map(|egg| {
-        (
-            egg.location,
-            egg.speakers
-                .iter()
-                .map(|speaker| (speaker.code, (speaker.alias.clone(), speaker.lines.clone())))
-                .collect(),
-        )
-    })
-}
-
 fn shipped_definitions() -> stalker_content::DefinitionSet {
     stalker_content::DefinitionSet::from_toml(stalker_content::SHIPPED_DEFINITIONS_SOURCE)
         .expect("the embedded shipped definitions parse; pinned by content tests")
-}
-
-#[cfg(test)]
-mod easter_egg_tests {
-    use super::*;
-
-    /// The shipped egg replaces the four first-camp speakers; the recovered
-    /// set has no egg at all.
-    #[test]
-    fn the_shipped_easter_egg_covers_the_four_first_camp_speakers() {
-        let shipped = easter_egg_from(&shipped_definitions()).expect("the shipped set has the egg");
-        assert_eq!(shipped.0, 1, "the first camp");
-        let aliases: Vec<(i16, &str)> = shipped
-            .1
-            .iter()
-            .map(|(code, (alias, lines))| {
-                assert!(!lines.is_empty());
-                (*code, alias.as_str())
-            })
-            .collect();
-        assert_eq!(
-            aliases,
-            [(4, "Селиванов"), (5, "Махно"), (6, "Летов"), (7, "Рябинов")]
-        );
-        let recovered = stalker_content::DefinitionSet::from_toml(
-            stalker_content::RECOVERED_DEFINITIONS_SOURCE,
-        )
-        .expect("the recovered definitions parse");
-        assert!(easter_egg_from(&recovered).is_none());
-    }
 }

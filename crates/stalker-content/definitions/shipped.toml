@@ -123,8 +123,7 @@ price = 500
 # item that is a tool rather than a supply, the same reason it leads the
 # player's own inventory. The engine drops a stock row whose type the
 # player already owns as permanent kit, so a bought PDA leaves the trader
-# for good. `secret` is the post-coffee l1s0 gameplay aid; `letov` is the
-# hidden camp's free artifact stock.
+# for good. `secret` is the post-coffee l1s0 gameplay aid.
 
 [[merchants]]
 tier = "basic"
@@ -141,64 +140,6 @@ stock = [101, 102, 103, 107, 117, 110, 111, 112, 114, 118, 108, 119, 109]
 [[merchants]]
 tier = "secret"
 stock = [102, 113, 115]
-
-[[merchants]]
-tier = "letov"
-stock = [120, 121, 122, 123, 124, 125, 126]
-
-# The hidden-code easter egg: the first camp's speakers take the names and
-# verses of another band entirely. Dialogue graphs stay mounted and
-# unadvanced; only presentation reads these.
-
-[easter_egg]
-location = 1
-
-[[easter_egg.speakers]]
-code = 5
-alias = "Махно"
-lines = [
-    "Мы вышли за рамки людских представлений",
-    "И даже представить себе не могли",
-    "Что выше всех горестей, бед и мучений",
-    "Мы будем под слоем промёрзшей земли",
-]
-
-[[easter_egg.speakers]]
-code = 7
-alias = "Рябинов"
-lines = [
-    "Мы будем пить шампанское",
-    "Мы будем жрать бананы",
-    "Мы будем помидоры",
-    "Мы будем огурцы",
-    "Мы будем разноцветные",
-    "Мы будем все как тапочки",
-    "Мы будущие, будущие",
-    "На долгие года.",
-]
-
-[[easter_egg.speakers]]
-code = 4
-alias = "Селиванов"
-lines = [
-    "Flying home, flying home",
-    "To the land that you once have known",
-    "To the peace that once was true",
-    "For a little girl like you",
-    "Flying home, flying home",
-    "From the world that is made of stone",
-    "Till your heart is light and free",
-    "Like it once was meant to be",
-]
-
-[[easter_egg.speakers]]
-code = 6
-alias = "Летов"
-lines = [
-    "Словно целый мир, словно снежный ком",
-    "Словно напрямик, наугад, напролом",
-    "Словно навсегда, словно безвозвратно",
-]
 
 # Random ambushes on the road: a journey to an ambushed destination rolls
 # once at departure, and the standalone one-section maps l17-l22 (each a

@@ -18,7 +18,7 @@
 //! behavior the original does not have.
 
 use stalker_content::LevelId;
-use stalker_engine::{GameEvent, GameSession, GameSnapshot};
+use stalker_engine::GameSnapshot;
 use stalker_scene::{
     compose::{AssembledLevelScene, LevelPartitions},
     LevelRuntimeProfile,
@@ -66,23 +66,6 @@ impl ResidentLevel {
         self.scene_variant.as_deref()
     }
 
-    /// Whether the uploaded scene is `autumn_camp`, the hidden `l1s4`
-    /// replacement for the ordinary first-camp `l1s0` scene.
-    pub fn is_autumn_camp(&self) -> bool {
-        self.scene_variant.as_deref() == Some(crate::AUTUMN_CAMP_SCENE_ID)
-    }
-
-    /// Whether this resident scene is the terminal camp the campaign is
-    /// currently presenting. Keeping the complete predicate here prevents
-    /// native and browser hosts from drifting on level/section checks.
-    pub fn autumn_camp_visible(&self, snapshot: &GameSnapshot) -> bool {
-        self.is_autumn_camp()
-            && snapshot.level.as_ref() == Some(&self.level)
-            && snapshot.gameplay.as_ref().is_some_and(|gameplay| {
-                gameplay.current_location == 1 && gameplay.current_section == 0
-            })
-    }
-
     /// The level the session moved to while this geometry stayed resident,
     /// or `None` while the two agree.
     ///
@@ -98,29 +81,9 @@ impl ResidentLevel {
         // Same-level scene facts — Whistler's death, Manikovskiy's — are
         // carried by the live frame ([`crate::GameFrame::dead_speakers`])
         // and posed by the presenter, so they never make a resident scene
-        // stale. The autumn camp's variant is host-chosen rather than
-        // campaign-derived and is deliberately not second-guessed here.
+        // stale.
         None
     }
-}
-
-/// Applies the game policy derived from the scene a host actually has
-/// resident. Call before advancing with an empty event slice, then after the
-/// advance with that frame's events so both live shop state and observers see
-/// the same terminal-camp stock.
-pub fn apply_resident_scene_policy(
-    session: &mut GameSession,
-    resident: Option<&ResidentLevel>,
-    snapshot: &GameSnapshot,
-    events: &mut [GameEvent],
-) -> bool {
-    let autumn_camp_visible =
-        resident.is_some_and(|resident| resident.autumn_camp_visible(snapshot));
-    session.apply_autumn_camp_player_policy(autumn_camp_visible);
-    if autumn_camp_visible {
-        session.apply_autumn_camp_shop(events);
-    }
-    autumn_camp_visible
 }
 
 /// One primitive's dynamic state this frame.

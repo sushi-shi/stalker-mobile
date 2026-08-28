@@ -50,8 +50,8 @@ pub const ENEMY_ARCHETYPE_NAMES: [&str; 13] = [
 ];
 
 /// The merchant tiers definition rows may stock. The first three are the
-/// recovered trigger tiers; `secret` and `letov` exist only in shipped data.
-pub const MERCHANT_TIER_NAMES: [&str; 5] = ["basic", "standard", "full", "secret", "letov"];
+/// recovered trigger tiers; `secret` exists only in shipped data.
+pub const MERCHANT_TIER_NAMES: [&str; 4] = ["basic", "standard", "full", "secret"];
 
 /// The closed set of predicates a merchant promotion may require. Each name
 /// maps to one engine-side campaign question.
@@ -170,26 +170,6 @@ pub struct WorldDefinitions {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct EasterEggSpeakerRow {
-    /// The recovered speaker code the alias and lines attach to.
-    pub code: i16,
-    /// The name shown instead of the recovered speaker label.
-    pub alias: String,
-    /// The monologue, one line per entry.
-    pub lines: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EasterEggDefinitions {
-    /// The campaign location the egg replaces speakers in.
-    pub location: i32,
-    #[serde(default)]
-    pub speakers: Vec<EasterEggSpeakerRow>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct EncounterMapRow {
     /// Repository-owned standalone level number.
     pub level: i32,
@@ -277,8 +257,6 @@ pub struct DefinitionSet {
     pub merchants: Vec<MerchantRow>,
     #[serde(default)]
     pub merchant_promotions: Vec<MerchantPromotionRow>,
-    #[serde(default)]
-    pub easter_egg: Option<EasterEggDefinitions>,
     #[serde(default)]
     pub encounters: Option<EncounterDefinitions>,
     #[serde(default)]
@@ -388,23 +366,6 @@ impl DefinitionSet {
                     "definitions.vocabulary",
                     format!("{:?} is not a promotion requirement", promotion.requires),
                 ));
-            }
-        }
-        if let Some(egg) = &self.easter_egg {
-            let mut codes = BTreeSet::new();
-            for speaker in &egg.speakers {
-                if !codes.insert(speaker.code) {
-                    diagnostics.push(Diagnostic::new(
-                        "definitions.duplicate",
-                        format!("easter-egg speaker {} is declared twice", speaker.code),
-                    ));
-                }
-                if speaker.alias.is_empty() || speaker.lines.is_empty() {
-                    diagnostics.push(Diagnostic::new(
-                        "definitions.easter-egg",
-                        format!("speaker {} needs an alias and lines", speaker.code),
-                    ));
-                }
             }
         }
         let mut trigger_codes = BTreeSet::new();

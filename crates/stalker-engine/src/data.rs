@@ -80,7 +80,6 @@ fn merchant_tier(name: &str) -> Option<MerchantTier> {
         "standard" => MerchantTier::Standard,
         "full" => MerchantTier::Full,
         "secret" => MerchantTier::Secret,
-        "letov" => MerchantTier::Letov,
         _ => return None,
     })
 }
@@ -394,7 +393,7 @@ impl GameData {
     }
 
     /// One tier's authored stock, or nothing when the data set carries no
-    /// such merchant (the recovered set has no secret or Letov tier).
+    /// such merchant (the recovered set has no secret tier).
     pub fn merchant_stock(&self, tier: MerchantTier) -> &[ItemId] {
         self.merchant_stock
             .get(&tier)

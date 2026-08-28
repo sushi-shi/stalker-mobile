@@ -671,16 +671,6 @@ pub struct GameplayState {
     /// Derived content, not campaign state; saves never persist it.
     #[serde(skip)]
     pub interactive_visual_bounds: Vec<Vec<Option<Bounds>>>,
-    /// Scene policy supplied by the resident host. Fire still activates a
-    /// nearby connection or interactive, but cannot reach `fireWeapon`.
-    /// Derived presentation/runtime state; saves never persist it.
-    #[serde(skip)]
-    pub player_weapon_disabled: bool,
-    /// Scene policy supplied by the resident host. The right-soft-key map
-    /// arm (and its weapon-toggle fallback) does nothing in a terminal scene.
-    /// Derived runtime state; saves never persist it.
-    #[serde(skip)]
-    pub map_disabled: bool,
     pub transition: TransitionState,
     /// Mutable dialogue-trigger codes per section; consumed codes become 0,
     /// exactly as `setDialogueTriggerCode` writes into the level table.
@@ -1007,11 +997,6 @@ pub struct ShopState {
     pub player_count: i32,
     /// `ItemCarousel.counterpartyItemCount`, latched at the last activate.
     pub counterparty_count: i32,
-    /// Hidden `autumn_camp` policy: counterparty purchases skip the recovered
-    /// debit and the player sale panel is unavailable. This prevents turning
-    /// unlimited free stock into an unlimited money loop.
-    #[serde(default)]
-    pub counterparty_items_free: bool,
     /// `GameState.interactionWorldEntityIndex`: the interactive that opened
     /// the screen, for the transfer screen's trigger clear on the way out.
     pub entity_index: i8,
@@ -1626,8 +1611,6 @@ impl GameplayState {
             connections: ConnectionState::default(),
             interactives: InteractiveState::default(),
             interactive_visual_bounds: Vec::new(),
-            player_weapon_disabled: false,
-            map_disabled: false,
             transition: TransitionState::default(),
             interactive_trigger_codes: map
                 .sections
@@ -2462,9 +2445,6 @@ impl GameplayState {
         let Some(shop) = self.shop.as_ref().filter(|shop| shop.screen == screen) else {
             return Vec::new();
         };
-        if shop.counterparty_items_free {
-            return Vec::new();
-        }
         if !self.slot_accurate_item_selection {
             return (0..inventory.len()).collect();
         }
@@ -2637,7 +2617,6 @@ impl GameplayState {
             counterparty_selected: 0,
             player_count: 0,
             counterparty_count: 0,
-            counterparty_items_free: false,
             entity_index,
         });
         self.relatch_shop_carousels(context);
@@ -2749,23 +2728,17 @@ impl GameplayState {
                     let raw = shop.counterparty_items[shop.counterparty_selected as usize];
                     let previous_ids: Vec<_> =
                         context.inventory.iter().map(|item| item.id).collect();
-                    if shop.counterparty_items_free {
-                        self.add_inventory_item(context, raw, effects);
-                    } else {
-                        self.buy_item(context, raw, effects);
-                    }
+                    self.buy_item(context, raw, effects);
                     let purchased: Vec<_> = context
                         .inventory
                         .iter()
                         .filter(|item| !previous_ids.contains(&item.id))
                         .copied()
                         .collect();
-                    if !shop.counterparty_items_free {
-                        if let Some(active) = self.shop.as_mut() {
-                            active
-                                .player_item_ids
-                                .extend(purchased.iter().map(|item| item.id));
-                        }
+                    if let Some(active) = self.shop.as_mut() {
+                        active
+                            .player_item_ids
+                            .extend(purchased.iter().map(|item| item.id));
                     }
                     // A successful purchase appends its item (after the
                     // recovered implicit-magazine chain for rifles). Keep the
@@ -5272,8 +5245,6 @@ impl GameplayState {
             connections: ConnectionState::default(),
             interactives: InteractiveState::default(),
             interactive_visual_bounds: Vec::new(),
-            player_weapon_disabled: false,
-            map_disabled: false,
             transition: TransitionState::default(),
             interactive_trigger_codes: vec![Vec::new(); map.sections.len()],
             clear_reward_items: vec![Vec::new(); map.sections.len()],
@@ -6018,13 +5989,13 @@ impl GameplayState {
             } else if self.find_nearby_dialogue_trigger() {
                 let entity = self.interactives.nearby_trigger;
                 self.dispatch_world_entity_interaction(context, entity, effects);
-            } else if !self.player_weapon_disabled {
+            } else {
                 self.fire_weapon(map, context, random, effects);
             }
         }
         // The right soft key's recovered arm order: the radio broadcast
         // first, then the map, then the pistol/long-gun toggle.
-        if input.open_map && !self.map_disabled {
+        if input.open_map {
             if self.player.zoom_active {
                 self.player.zoom_active = false;
             }
@@ -9222,124 +9193,6 @@ mod tests {
     }
 
     #[test]
-    fn autumn_camp_stock_buys_every_artifact_without_debiting_money() {
-        let map = map_with_interactive(1);
-        let mut context = DialogueContext::default();
-        let mut random = JavaRandom::new(1);
-        let mut effects = FrameEffects::default();
-        let mut state = GameplayState::new_game(
-            &map,
-            crate::CharacterRig::default(),
-            0,
-            &mut context,
-            &mut random,
-            &BTreeMap::new(),
-            &mut effects,
-        );
-        state.mode = PlayMode::Playing;
-        state.player.switch_animation_active = false;
-        state.player_weapon_disabled = true;
-        state.map_disabled = true;
-        context.flags.insert("map-available".to_owned());
-        effects = FrameEffects::default();
-        let fire = FrameInput {
-            fire: true,
-            ..FrameInput::default()
-        };
-        let ammo_before = state.player.weapon_ammo_by_slot;
-        state.handle_gameplay_input(
-            &map,
-            &mut context,
-            &mut random,
-            &fire,
-            0,
-            false,
-            &mut effects,
-        );
-        assert_eq!(state.player.weapon_ammo_by_slot, ammo_before);
-        assert!(!effects.game.contains(&GameEvent::Fired));
-
-        state.handle_gameplay_input(
-            &map,
-            &mut context,
-            &mut random,
-            &FrameInput {
-                open_map: true,
-                ..FrameInput::default()
-            },
-            0,
-            false,
-            &mut effects,
-        );
-        assert_eq!(state.mode, PlayMode::Playing);
-
-        state.interactives.inside_aim[0] = true;
-        state.handle_gameplay_input(
-            &map,
-            &mut context,
-            &mut random,
-            &fire,
-            0,
-            false,
-            &mut effects,
-        );
-        let all_artifacts: Vec<ItemId> = (120..=126).map(ItemId).collect();
-        let shop = state.shop.as_mut().expect("merchant opened");
-        shop.counterparty_items = all_artifacts.clone();
-        shop.counterparty_count = all_artifacts.len() as i32;
-        shop.counterparty_selected = 0;
-        shop.player_panel_active = false;
-        shop.counterparty_items_free = true;
-
-        for artifact in all_artifacts.iter().copied() {
-            state.shop.as_mut().unwrap().counterparty_selected = i32::from(artifact.0 - 120);
-            state.handle_shop_input(
-                &mut context,
-                &FrameInput {
-                    shop_confirm: true,
-                    ..FrameInput::default()
-                },
-                &mut effects,
-            );
-        }
-        assert_eq!(context.money, 0);
-        for artifact in all_artifacts.iter().copied() {
-            assert!(
-                has_item(&context, artifact),
-                "artifact {artifact:?} was free"
-            );
-        }
-        assert_eq!(
-            state.shop.as_ref().unwrap().counterparty_items,
-            all_artifacts,
-            "the free stock remains unlimited"
-        );
-        let carried_before = context.inventory.len();
-        state.handle_shop_input(
-            &mut context,
-            &FrameInput {
-                shop_switch_panel: true,
-                ..FrameInput::default()
-            },
-            &mut effects,
-        );
-        assert!(
-            !state.shop.as_ref().unwrap().player_panel_active,
-            "the terminal free shop has no player sale panel"
-        );
-        state.handle_shop_input(
-            &mut context,
-            &FrameInput {
-                shop_confirm: true,
-                ..FrameInput::default()
-            },
-            &mut effects,
-        );
-        assert_eq!(context.money, 0, "free stock cannot be sold back");
-        assert_eq!(context.inventory.len(), carried_before + 1);
-    }
-
-    #[test]
     fn modern_shop_browsing_walks_counterparty_then_player_inventory() {
         let map = map_with_interactive(1);
         let mut context = DialogueContext::default();
@@ -9484,10 +9337,10 @@ mod tests {
             &mut effects,
         );
         state.dispatch_world_entity_interaction(&mut context, 0, &mut effects);
+        context.money = 1_000_000;
         let shop = state.shop.as_mut().unwrap();
         shop.counterparty_items = vec![item_id::AK_47];
         shop.counterparty_count = 1;
-        shop.counterparty_items_free = true;
 
         state.handle_shop_input(
             &mut context,
@@ -9506,7 +9359,9 @@ mod tests {
                 item_id::AK_47
             ]
         );
-        assert_eq!(state.shop.as_ref().unwrap().player_selected, 0);
+        // The purchase appended [magazine, rifle] to the player strip; the
+        // cursor follows the rifle itself (index 1), not its implicit magazine.
+        assert_eq!(state.shop.as_ref().unwrap().player_selected, 1);
     }
 
     /// An ordinary item code opens the one-item transfer screen; taking the
