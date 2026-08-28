@@ -3725,6 +3725,7 @@ impl BuildBoundLevelPlacementManifest {
                         .collect(),
                     player: None,
                     target_marker: None,
+                    muzzle_flash: None,
                 })
                 .collect(),
         }

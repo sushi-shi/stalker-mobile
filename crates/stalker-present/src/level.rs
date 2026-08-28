@@ -830,6 +830,13 @@ fn world_render_bundle_with_trader_state(
             sprite_textures.insert("blood.png".to_owned(), ());
             placement_resource("blood.png")
         });
+    // The muzzle flash's `wm.png` splash, `loadCombatEffectSprites`'s sibling of
+    // the blood target marker; the composer gives it the additive appearance.
+    let muzzle_flash = (profile == LevelRuntimeProfile::M3g && content.asset("wm.png").is_some())
+        .then(|| {
+            sprite_textures.insert("wm.png".to_owned(), ());
+            placement_resource("wm.png")
+        });
     let third_person_player = world
         .level_id()
         .as_str()
@@ -979,6 +986,7 @@ fn world_render_bundle_with_trader_state(
                     ),
                 }),
                 target_marker: target_marker.clone(),
+                muzzle_flash: muzzle_flash.clone(),
             })
         })
         .collect::<Result<Vec<_>, LevelBundleError>>()?;

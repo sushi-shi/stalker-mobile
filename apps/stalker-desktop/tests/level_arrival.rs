@@ -33,10 +33,11 @@ use stalker_scene::Bounds;
 const MAP_UNLOCK_ITEM: stalker_engine::items::ItemId = stalker_engine::items::ItemId(100);
 
 /// Resident primitive slots in each section, including the hidden blood-marker
-/// sprite. The browser gate reads the same two numbers out of the live viewer,
-/// so "which level is on screen" has one answer on both surfaces.
-const L0S0_PRIMITIVES: usize = 60;
-const L1S0_PRIMITIVES: usize = 83;
+/// and muzzle-flash sprites. The browser gate reads the same two numbers out of
+/// the live viewer, so "which level is on screen" has one answer on both
+/// surfaces.
+const L0S0_PRIMITIVES: usize = 61;
+const L1S0_PRIMITIVES: usize = 84;
 
 fn jar_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../_originals/nokia-n70_ru.jar")

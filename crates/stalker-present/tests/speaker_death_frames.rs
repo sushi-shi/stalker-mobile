@@ -177,6 +177,7 @@ fn a_refused_whistler_is_posed_dead_by_the_frame() {
             player_weapon_slots: vec![None],
             player_armor_selectors: Vec::new(),
             target_markers: vec![false],
+            muzzle_flashes: Vec::new(),
         },
         vec![0.0],
         &partitions(body.section, 1),

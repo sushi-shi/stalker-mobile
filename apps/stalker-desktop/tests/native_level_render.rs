@@ -244,7 +244,8 @@ fn real_n70_level_renders_natively_with_room_switching_and_animation() {
         .iter()
         .map(|image| image.as_deref())
         .collect::<Vec<Option<&RgbaImage>>>();
-    let renderer = LevelSceneRenderer::new(
+    let muzzle_flash_primitives = assembled.muzzle_flash_primitives.clone();
+    let mut renderer = LevelSceneRenderer::new(
         &offscreen.device,
         &offscreen.queue,
         FORMAT,
@@ -256,6 +257,18 @@ fn real_n70_level_renders_natively_with_room_switching_and_animation() {
         "native headless",
     )
     .expect("renderer");
+
+    // The resident muzzle-flash billboard is a gameplay-driven effect sprite:
+    // the live game keeps it hidden and only positions/reveals it during an
+    // enemy's firing window (frame_poses -> set_primitive_hidden). Its additive
+    // `wm.png` splash renders visibly even at the origin, so this raw
+    // renderer-scoping test — which drives no combat — must hide it exactly as
+    // the game does, or the whole-level and room-scoped frames diverge.
+    for (index, &is_muzzle_flash) in muzzle_flash_primitives.iter().enumerate() {
+        if is_muzzle_flash {
+            renderer.set_primitive_hidden(index, true);
+        }
+    }
 
     // Real corpus evidence that material slots share their uploads. The
     // handles come from `assemble_bundle`'s decode cache, so every placement

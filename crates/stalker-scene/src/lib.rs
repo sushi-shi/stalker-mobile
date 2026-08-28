@@ -1853,6 +1853,7 @@ impl Scene {
             NodeTransform::default(),
             blending_mode,
             crossed_sprite,
+            1.0,
         )?;
         scene.push_m3g_scaled_sprite(
             scene.materials[0]
@@ -1865,6 +1866,7 @@ impl Scene {
             },
             blending_mode,
             crossed_sprite,
+            1.0,
         )?;
         scene.recalculate_bounds()?;
         Ok(scene)
@@ -1925,6 +1927,7 @@ impl Scene {
         transform: NodeTransform,
         blending_mode: i8,
         sprite: ScaledSprite,
+        alpha_threshold: f32,
     ) -> Result<(), SceneError> {
         if sprite.sheet_columns == 0 {
             return Err(SceneError(
@@ -1957,7 +1960,7 @@ impl Scene {
             // Appearance; its Image2D pixels are composited directly.
             unlit: true,
             linear_filtering: false,
-            alpha_threshold: 1.0,
+            alpha_threshold,
             blending_mode,
             render_flag: 0,
             cull_back_faces: Some(false),

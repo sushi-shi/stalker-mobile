@@ -115,6 +115,7 @@ pub struct PrimitiveRoles {
     pub player_weapon_slots: Vec<Option<i8>>,
     pub player_armor_selectors: Vec<Vec<i16>>,
     pub target_markers: Vec<bool>,
+    pub muzzle_flashes: Vec<bool>,
 }
 
 impl<T> From<&AssembledLevelScene<T>> for PrimitiveRoles {
@@ -127,6 +128,7 @@ impl<T> From<&AssembledLevelScene<T>> for PrimitiveRoles {
             player_weapon_slots: assembled.player_weapon_slots.clone(),
             player_armor_selectors: assembled.player_armor_selectors.clone(),
             target_markers: assembled.target_marker_primitives.clone(),
+            muzzle_flashes: assembled.muzzle_flash_primitives.clone(),
         }
     }
 }
@@ -145,6 +147,7 @@ pub struct GamePresenter {
     player_weapon_slots: Vec<Option<i8>>,
     player_armor_selectors: Vec<Vec<i16>>,
     target_marker_primitives: Vec<bool>,
+    muzzle_flash_primitives: Vec<bool>,
     base_phase_offsets_ms: Vec<f32>,
     primitive_slots: Vec<Option<usize>>,
     primitive_profiles: Vec<Option<LevelRuntimeProfile>>,
@@ -182,6 +185,7 @@ impl GamePresenter {
             player_weapon_slots: roles.player_weapon_slots,
             player_armor_selectors: roles.player_armor_selectors,
             target_marker_primitives: roles.target_markers,
+            muzzle_flash_primitives: roles.muzzle_flashes,
             base_phase_offsets_ms,
             primitive_slots: partitions.primitive_slots(primitive_count),
             primitive_profiles,
@@ -210,6 +214,11 @@ impl GamePresenter {
             .unwrap_or(false)
             || self
                 .target_marker_primitives
+                .get(primitive_index)
+                .copied()
+                .unwrap_or(false)
+            || self
+                .muzzle_flash_primitives
                 .get(primitive_index)
                 .copied()
                 .unwrap_or(false)
@@ -251,6 +260,7 @@ impl GamePresenter {
             .max(self.player_primitives.len());
         let count = count.max(self.player_weapon_slots.len());
         let count = count.max(self.target_marker_primitives.len());
+        let count = count.max(self.muzzle_flash_primitives.len());
         (0..count)
             .filter_map(|index| {
                 let enemy = self.enemy_primitives.get(index).copied().flatten();
@@ -265,7 +275,12 @@ impl GamePresenter {
                     .get(index)
                     .copied()
                     .unwrap_or(false);
-                if enemy.is_none() && !character && !player && !target_marker {
+                let muzzle_flash = self
+                    .muzzle_flash_primitives
+                    .get(index)
+                    .copied()
+                    .unwrap_or(false);
+                if enemy.is_none() && !character && !player && !target_marker && !muzzle_flash {
                     return None;
                 }
                 // Source time is world time plus phase, so the phase pins the
@@ -295,7 +310,7 @@ impl GamePresenter {
                     translation: None,
                     orientation: None,
                     phase_offset_ms: target_ms - world_time_ms,
-                    hidden: player || target_marker,
+                    hidden: player || target_marker || muzzle_flash,
                 })
             })
             .collect()
@@ -314,6 +329,7 @@ impl GamePresenter {
             .max(self.player_primitives.len());
         let count = count.max(self.player_weapon_slots.len());
         let count = count.max(self.target_marker_primitives.len());
+        let count = count.max(self.muzzle_flash_primitives.len());
         for index in 0..count {
             let enemy = self.enemy_primitives.get(index).copied().flatten();
             let character = self
@@ -327,7 +343,12 @@ impl GamePresenter {
                 .get(index)
                 .copied()
                 .unwrap_or(false);
-            if enemy.is_none() && !character && !player && !target_marker {
+            let muzzle_flash = self
+                .muzzle_flash_primitives
+                .get(index)
+                .copied()
+                .unwrap_or(false);
+            if enemy.is_none() && !character && !player && !target_marker && !muzzle_flash {
                 continue;
             }
             // The composed loop is museum presentation; the recovered
@@ -385,6 +406,18 @@ impl GamePresenter {
                 pose.hidden = !in_active_slot || !frame.target_marker.visible;
                 if in_active_slot {
                     pose.translation = Some(frame.target_marker.position);
+                }
+            }
+            if muzzle_flash {
+                // The additive `wm.png` billboard is parked at the firing
+                // enemy's muzzle-flash node world position and shown only during
+                // the firing-window strobe — the same treatment the recovered
+                // `World.muzzleFlashSprite` gets, mirroring the target marker.
+                let in_active_slot =
+                    self.primitive_slots.get(index).copied().flatten() == active_slot;
+                pose.hidden = !in_active_slot || !frame.muzzle_flash.visible;
+                if in_active_slot {
+                    pose.translation = Some(frame.muzzle_flash.position);
                 }
             }
             if character {
@@ -543,6 +576,7 @@ mod tests {
                 player_weapon_slots: vec![None; 4],
                 player_armor_selectors: Vec::new(),
                 target_markers: vec![false; 4],
+                muzzle_flashes: Vec::new(),
             },
             vec![250.0, 300.0, 500.0, 0.0],
             &partitions(),
@@ -598,6 +632,7 @@ mod tests {
                 player_weapon_slots: vec![None, Some(2), None, Some(2)],
                 player_armor_selectors: Vec::new(),
                 target_markers: vec![false; 4],
+                muzzle_flashes: Vec::new(),
             },
             vec![0.0; 4],
             &partitions(),
@@ -657,6 +692,7 @@ mod tests {
                 player_weapon_slots: vec![None; 3],
                 player_armor_selectors: vec![vec![-1, 110, 113, 114, 115], vec![111], vec![112]],
                 target_markers: vec![false; 3],
+                muzzle_flashes: Vec::new(),
             },
             vec![0.0; 3],
             &partitions_single_slot(3),
@@ -703,6 +739,7 @@ mod tests {
                 player_weapon_slots: vec![None; 4],
                 player_armor_selectors: Vec::new(),
                 target_markers: vec![false, true, false, true],
+                muzzle_flashes: Vec::new(),
             },
             vec![0.0; 4],
             &partitions(),
@@ -729,6 +766,53 @@ mod tests {
         assert!(presenter.frame_poses(&hit).iter().all(|pose| pose.hidden));
     }
 
+    /// The muzzle-flash sprite is the target marker's sibling: it shows only in
+    /// the active section and only while the frame reports the enemy firing,
+    /// parked at the frame's muzzle-flash world position.
+    #[test]
+    fn the_muzzle_flash_uses_only_the_active_sections_resident_sprite() {
+        let presenter = GamePresenter::new(
+            PrimitiveRoles {
+                enemies: vec![None; 4],
+                characters: vec![false; 4],
+                interactive_characters: vec![None; 4],
+                players: vec![false; 4],
+                player_weapon_slots: vec![None; 4],
+                player_armor_selectors: Vec::new(),
+                target_markers: Vec::new(),
+                muzzle_flashes: vec![false, true, false, true],
+            },
+            vec![0.0; 4],
+            &partitions(),
+            4,
+            Vec::new(),
+        );
+        let mut firing = frame(0, Vec::new());
+        // The resident flash sprites never show in an archival/museum view.
+        assert!(presenter.archival_primitive_hidden(1));
+        assert!(presenter.archival_primitive_hidden(3));
+        assert!(!presenter.archival_primitive_hidden(0));
+        firing.muzzle_flash = stalker_engine::MuzzleFlash {
+            visible: true,
+            position: [4.8, 1.4, 0.7],
+        };
+        let poses = presenter.frame_poses(&firing);
+        assert_eq!(poses.len(), 2);
+        assert_eq!(poses[0].primitive_index, 1);
+        assert_eq!(poses[0].translation, Some([4.8, 1.4, 0.7]));
+        assert!(!poses[0].hidden);
+        assert!(
+            poses[1].hidden,
+            "a resident flash outside the active section stays dark"
+        );
+
+        firing.muzzle_flash.visible = false;
+        assert!(presenter
+            .frame_poses(&firing)
+            .iter()
+            .all(|pose| pose.hidden));
+    }
+
     /// An archival room plays its recovered clocks, not the authored clip.
     ///
     /// The failure this pins is the museum advancing `pers.m3g` straight
@@ -745,6 +829,7 @@ mod tests {
                 player_weapon_slots: vec![None; 4],
                 player_armor_selectors: Vec::new(),
                 target_markers: vec![false; 4],
+                muzzle_flashes: Vec::new(),
             },
             vec![250.0, 0.0, 0.0, 0.0],
             &partitions(),
@@ -804,6 +889,7 @@ mod tests {
                 player_weapon_slots: vec![None],
                 player_armor_selectors: Vec::new(),
                 target_markers: vec![false],
+                muzzle_flashes: Vec::new(),
             },
             vec![0.0],
             &partitions(),
@@ -850,6 +936,7 @@ mod tests {
                 player_weapon_slots: vec![None],
                 player_armor_selectors: Vec::new(),
                 target_markers: vec![false],
+                muzzle_flashes: Vec::new(),
             },
             vec![0.0],
             &partitions,

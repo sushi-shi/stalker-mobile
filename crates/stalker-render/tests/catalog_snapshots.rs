@@ -528,6 +528,7 @@ fn a_mascot_level_preview_never_paints_the_atlas_colour_key() {
             enemies: Vec::new(),
             player: None,
             target_marker: None,
+            muzzle_flash: None,
         }],
     };
 

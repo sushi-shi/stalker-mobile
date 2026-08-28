@@ -54,6 +54,10 @@ pub struct LevelPlacementSection {
     /// The resident `blood.png` Sprite3D used as the enemy target marker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_marker: Option<LevelPlacementResource>,
+    /// The resident `wm.png` Sprite3D used as the enemy muzzle flash. Sibling of
+    /// [`Self::target_marker`], created alongside it by `loadCombatEffectSprites`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muzzle_flash: Option<LevelPlacementResource>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -449,6 +453,9 @@ pub struct AssembledLevelScene<T> {
     pub player_armor_selectors: Vec<Vec<i16>>,
     /// Per-primitive membership of the resident blood target-marker sprite.
     pub target_marker_primitives: Vec<bool>,
+    /// Per-primitive membership of the resident `wm.png` muzzle-flash sprite,
+    /// the target marker's additive sibling.
+    pub muzzle_flash_primitives: Vec<bool>,
     pub partitions: LevelPartitions,
 }
 
@@ -626,6 +633,7 @@ pub type AssembledLevelSection<T> = (
     Vec<Option<i8>>,
     Vec<Vec<i16>>,
     Vec<bool>,
+    Vec<bool>,
 );
 
 /// Builds one archival room from an exact build-bound placement manifest. It
@@ -773,6 +781,7 @@ pub fn assemble_level_section<T: Clone>(
     let mut player_weapon_slots = Vec::with_capacity(scene.primitives.len());
     let mut player_armor_selectors = Vec::with_capacity(scene.primitives.len());
     let mut target_marker_primitives = Vec::with_capacity(scene.primitives.len());
+    let mut muzzle_flash_primitives = Vec::with_capacity(scene.primitives.len());
     for seed in &scene_seeds {
         for (source_primitive_index, primitive) in seed.scene.primitives.iter().enumerate() {
             if !seed.includes(primitive)
@@ -813,6 +822,7 @@ pub fn assemble_level_section<T: Clone>(
                 _ => Vec::new(),
             });
             target_marker_primitives.push(false);
+            muzzle_flash_primitives.push(false);
         }
         if let Some(duration) = seed.scene.animation_duration_ms {
             scene.animation_duration_ms = Some(
@@ -973,6 +983,7 @@ pub fn assemble_level_section<T: Clone>(
             transform.clone(),
             instance.render_mode,
             sprite,
+            1.0,
         )?;
         // An animated sprite sheet is animation too. Without this a room whose
         // only moving thing is an `sfire1.png` fire reported no duration, so
@@ -988,7 +999,7 @@ pub fn assemble_level_section<T: Clone>(
         }
         texture_images.push(Some(texture_image.clone()));
     }
-    if let Some(marker) = &section.target_marker {
+    let target_marker_index = if let Some(marker) = &section.target_marker {
         let texture_key = marker.sha256.as_ref().ok_or_else(|| {
             SceneError(format!(
                 "target marker texture {} has no resource key",
@@ -1010,9 +1021,47 @@ pub fn assemble_level_section<T: Clone>(
             transform,
             64,
             ScaledSprite::static_image(),
+            1.0,
         )?;
         texture_images.push(Some(texture_image.clone()));
-    }
+        Some(scene.primitives.len() - 1)
+    } else {
+        None
+    };
+    // The muzzle flash is the target marker's sibling from
+    // `loadCombatEffectSprites`: the `wm.png` white splash on an additive
+    // (ALPHA_ADD, mode 65) appearance with the recovered 0.6 alpha threshold,
+    // shown at the firing enemy's muzzle. Unlike the marker it is not
+    // downscaled.
+    let muzzle_flash_index = if let Some(flash) = &section.muzzle_flash {
+        let texture_key = flash.sha256.as_ref().ok_or_else(|| {
+            SceneError(format!(
+                "muzzle flash texture {} has no resource key",
+                flash.name
+            ))
+        })?;
+        let texture_image = sprite_textures.get(texture_key).ok_or_else(|| {
+            SceneError(format!(
+                "muzzle flash texture {} ({texture_key}) was not loaded",
+                flash.name
+            ))
+        })?;
+        let transform = NodeTransform {
+            scale: [1.0; 3],
+            ..Default::default()
+        };
+        scene.push_m3g_scaled_sprite(
+            texture_key.clone(),
+            transform,
+            65,
+            ScaledSprite::static_image(),
+            0.6,
+        )?;
+        texture_images.push(Some(texture_image.clone()));
+        Some(scene.primitives.len() - 1)
+    } else {
+        None
+    };
     scene.recalculate_bounds()?;
     live_primitives.resize(scene.primitives.len(), None);
     // Sprites appended above are never sky meshes, enemies, or characters.
@@ -1024,10 +1073,12 @@ pub fn assemble_level_section<T: Clone>(
     player_weapon_slots.resize(scene.primitives.len(), None);
     player_armor_selectors.resize(scene.primitives.len(), Vec::new());
     target_marker_primitives.resize(scene.primitives.len(), false);
-    if section.target_marker.is_some() {
-        if let Some(marker) = target_marker_primitives.last_mut() {
-            *marker = true;
-        }
+    muzzle_flash_primitives.resize(scene.primitives.len(), false);
+    if let Some(index) = target_marker_index {
+        target_marker_primitives[index] = true;
+    }
+    if let Some(index) = muzzle_flash_index {
+        muzzle_flash_primitives[index] = true;
     }
     Ok((
         scene,
@@ -1041,6 +1092,7 @@ pub fn assemble_level_section<T: Clone>(
         player_weapon_slots,
         player_armor_selectors,
         target_marker_primitives,
+        muzzle_flash_primitives,
     ))
 }
 
@@ -1110,6 +1162,7 @@ pub fn assemble_level_builds<T: Clone>(
     let mut player_weapon_slots = Vec::new();
     let mut player_armor_selectors = Vec::new();
     let mut target_marker_primitives = Vec::new();
+    let mut muzzle_flash_primitives = Vec::new();
     let mut sections = Vec::new();
     let mut build_partitions = Vec::with_capacity(builds.len());
     for (id, manifest) in builds {
@@ -1130,6 +1183,7 @@ pub fn assemble_level_builds<T: Clone>(
             &mut player_weapon_slots,
             &mut player_armor_selectors,
             &mut target_marker_primitives,
+            &mut muzzle_flash_primitives,
             &mut sections,
         )?;
         build_partitions.push(LevelBuildPartition {
@@ -1154,6 +1208,7 @@ pub fn assemble_level_builds<T: Clone>(
         player_weapon_slots,
         player_armor_selectors,
         target_marker_primitives,
+        muzzle_flash_primitives,
         partitions: LevelPartitions {
             sections,
             builds: build_partitions,
@@ -1177,6 +1232,7 @@ fn append_level_build<T: Clone>(
     player_weapon_slots: &mut Vec<Option<i8>>,
     player_armor_selectors: &mut Vec<Vec<i16>>,
     target_marker_primitives: &mut Vec<bool>,
+    muzzle_flash_primitives: &mut Vec<bool>,
     sections: &mut Vec<LevelSectionPartition>,
 ) -> Result<(), SceneError> {
     if let Some(section_index) = manifest.initial_section_index {
@@ -1212,6 +1268,7 @@ fn append_level_build<T: Clone>(
             section_player_weapon_slots,
             section_player_armor_selectors,
             section_target_marker_primitives,
+            section_muzzle_flash_primitives,
         ) = assemble_level_section(manifest, manifest_section.index, assets, sprite_textures)?;
         if section.skeleton.is_some() {
             return Err(SceneError(
@@ -1254,6 +1311,7 @@ fn append_level_build<T: Clone>(
         player_weapon_slots.extend(section_player_weapon_slots);
         player_armor_selectors.extend(section_player_armor_selectors);
         target_marker_primitives.extend(section_target_marker_primitives);
+        muzzle_flash_primitives.extend(section_muzzle_flash_primitives);
         sections.push(LevelSectionPartition {
             index: manifest_section.index,
             primitive_range: primitive_start..combined.primitives.len(),
@@ -1402,6 +1460,7 @@ mod tests {
             enemies: Vec::new(),
             player: None,
             target_marker: None,
+            muzzle_flash: None,
         }
     }
 
@@ -1784,6 +1843,45 @@ mod tests {
             panic!("a missing sprite texture must be rejected");
         };
         assert!(error.to_string().contains("was not loaded"));
+    }
+
+    /// The muzzle-flash sprite is the recovered `World.muzzleFlashSprite`: an
+    /// additive (`ALPHA_ADD` = 65) `wm.png` billboard with the 0.6 alpha
+    /// threshold, marked in `muzzle_flash_primitives` so the presenter can toggle
+    /// and position it from the frame.
+    #[test]
+    fn the_muzzle_flash_sprite_is_pushed_additive_with_the_recovered_threshold() {
+        let mut sprite_textures = HashMap::new();
+        sprite_textures.insert("wm.png".to_owned(), "wm-image");
+        let mut only_flash = section(0, Vec::new());
+        only_flash.muzzle_flash = Some(LevelPlacementResource {
+            name: "wm.png".to_owned(),
+            sha256: Some("wm.png".to_owned()),
+            asset_key: None,
+        });
+        let manifest = manifest(vec![only_flash]);
+        let assembled = assemble_level_scene(&manifest, &HashMap::new(), &sprite_textures)
+            .expect("the muzzle-flash section assembles");
+
+        let flash_index = assembled
+            .muzzle_flash_primitives
+            .iter()
+            .position(|&is_flash| is_flash)
+            .expect("the muzzle-flash sprite is marked");
+        assert_eq!(
+            assembled
+                .muzzle_flash_primitives
+                .iter()
+                .filter(|&&is_flash| is_flash)
+                .count(),
+            1,
+            "exactly one muzzle-flash sprite is resident"
+        );
+        let material =
+            &assembled.scene.materials[assembled.scene.primitives[flash_index].material_index];
+        assert_eq!(material.blending_mode, 65, "ALPHA_ADD (additive)");
+        assert_eq!(material.alpha_threshold, 0.6, "the recovered cutoff");
+        assert_eq!(material.texture.as_deref(), Some("wm.png"));
     }
 
     /// Each lineage lights a room from the place its own loader reads.

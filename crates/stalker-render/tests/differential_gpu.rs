@@ -715,6 +715,7 @@ fn assemble_level(level: &Level) -> Option<AssembledLevelScene<Texture>> {
             enemies: Vec::new(),
             player: None,
             target_marker: None,
+            muzzle_flash: None,
         });
     }
     assemble_level_scene(

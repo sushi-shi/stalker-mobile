@@ -151,6 +151,7 @@ fn assemble(archive: &str, level: &str, profile: LevelRuntimeProfile) -> Assembl
             enemies: Vec::new(),
             player: None,
             target_marker: None,
+            muzzle_flash: None,
         });
     }
     let manifest = LevelPlacementManifest {
