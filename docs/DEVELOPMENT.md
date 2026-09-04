@@ -27,9 +27,9 @@ just build       # bootstrap + native executables + Java JAR + complete website
 ```
 
 Alternatively run `nix develop --command just build` directly after cloning.
-For the browser game and metadata-only encyclopedia, run `just build-web`; it bootstraps
+For the browser game and museum, run `just build-web`; it bootstraps
 resources and dependencies. This route runs on native Windows without WSL or
-Nix: install the Python, Rust/MSVC, Node, pnpm, just, wasm-pack, and FFmpeg prerequisites
+Nix: install the Python, Rust/MSVC, Node, pnpm, just, wasm-pack, FFmpeg, and TiMidity++ prerequisites
 listed in the root README, run `just build-web`, then `just website` and visit
 `http://localhost:4321/play/`. Bootstrap uses Python directly; `nix run
 .#fetch-resources` remains available as a convenience for Nix users. The full

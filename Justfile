@@ -27,8 +27,8 @@ build resources="": (bootstrap resources)
     just java-build
     just site-build
 
-# Fresh clone to the browser game and metadata-only encyclopedia.
-build-web resources="": (bootstrap resources) site-build-safe
+# Fresh clone to the browser game and museum, without native or Java builds.
+build-web resources="": (bootstrap resources) site-build
 
 # Reproduce the pinned release asset from a resources checkout (no upload).
 resources-package source:

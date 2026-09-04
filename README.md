@@ -35,14 +35,15 @@ For subsequent work, enter `nix develop` and use `just game` or `just website`
 without compiling. An existing local resource checkout still works with
 `just bootstrap ../_resources/stalker-resources` or `$STALKER_RESOURCES`.
 
-For the browser game and metadata-only encyclopedia, use
+For the browser game and museum, use
 `nix develop --command just build-web`.
 Then run `nix develop --command just website` and open
 `http://localhost:4321/play/`. The static website is written to `web/_dist/`.
 
 The browser build has a native Windows command path; Nix and WSL are not
 required. Install Git, Python 3.12+, Node.js 24+,
-[FFmpeg](https://ffmpeg.org/download.html) with Opus support, and
+[FFmpeg](https://ffmpeg.org/download.html) with Opus/MP3 support,
+TiMidity++ with a General MIDI soundbank, and
 [Rust through rustup](https://rust-lang.org/tools/install/) (including the
 Visual Studio C++ build tools offered by the installer). Then in PowerShell:
 
@@ -66,10 +67,9 @@ Windows PowerShell and `pnpm.cmd` automatically. The complete Nix development
 environment and preservation workflows remain available on Linux. These
 Windows instructions have not been validated on a Windows machine.
 
-`just build-web` uses the safe site profile, which includes the playable game
-and avoids the full museum's MIDI preview dependency. For the full research
-museum, also install TiMidity++ with a General MIDI soundbank and run
-`just site-build`. All tools must be available on `PATH`.
+All tools must be available on `PATH`, including `ffmpeg` and `timidity`.
+TiMidity++ needs its soundbank configured in `timidity.cfg` to synthesize the
+museum's MIDI previews. The Nix environment supplies these tools on Linux.
 
 Play the recovered game natively:
 
