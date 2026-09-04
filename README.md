@@ -18,16 +18,58 @@ of the same game. Russian Nokia N70 is the gameplay fidelity baseline.
 
 ## Getting started
 
-This repository is deliberately **resource-free**: the surviving archives and
-the few copied binary assets live in a separate private `stalker-resources`
-repository, and their location is never written here. With a checkout of it:
+Install Nix with flakes enabled, then from a clone on Linux run:
 
 ```sh
-nix develop
-just bootstrap ../stalker-resources   # fetch + verify resources, build catalogs
-just site-build                       # museum + encyclopedia + play page
-just website                          # serve it locally
+nix develop --command just build
 ```
+
+This downloads the pinned [resource release](https://github.com/sushi-shi/stalker-mobile/releases/tag/resources-v1),
+verifies its SHA-256 and every file, rebuilds the catalogs, installs locked web
+dependencies, and builds the native executables, named Java JAR, and complete
+local website. No GitHub account or separate resources repository is needed.
+The Git source tree stays resource-free; downloaded binaries are git-ignored.
+
+For subsequent work, enter `nix develop` and use `just game` or `just website`
+(to serve the built site). `just bootstrap` prepares resources and dependencies
+without compiling. An existing local resource checkout still works with
+`just bootstrap ../_resources/stalker-resources` or `$STALKER_RESOURCES`.
+
+For the browser game and metadata-only encyclopedia, use
+`nix develop --command just build-web`.
+Then run `nix develop --command just website` and open
+`http://localhost:4321/play/`. The static website is written to `web/_dist/`.
+
+The browser build has a native Windows command path; Nix and WSL are not
+required. Install Git, Python 3.12+, Node.js 24+,
+[FFmpeg](https://ffmpeg.org/download.html) with Opus support, and
+[Rust through rustup](https://rust-lang.org/tools/install/) (including the
+Visual Studio C++ build tools offered by the installer). Then in PowerShell:
+
+```powershell
+rustup target add wasm32-unknown-unknown
+cargo install --locked just --version 1.57.0
+cargo install --locked wasm-pack --version 0.15.0
+npm.cmd install --global pnpm@11.18.0
+
+git clone https://github.com/sushi-shi/stalker-mobile.git
+cd stalker-mobile
+just build-web
+just website
+```
+
+Open `http://localhost:4321/play/` in your Windows browser. The build fetches
+and verifies the resources automatically. C++ build tools are needed because
+Rust also compiles host-side build scripts and the content exporters, even
+when the game itself targets WASM. `just build-web` and `just website` use
+Windows PowerShell and `pnpm.cmd` automatically. The complete Nix development
+environment and preservation workflows remain available on Linux. These
+Windows instructions have not been validated on a Windows machine.
+
+`just build-web` uses the safe site profile, which includes the playable game
+and avoids the full museum's MIDI preview dependency. For the full research
+museum, also install TiMidity++ with a General MIDI soundbank and run
+`just site-build`. All tools must be available on `PATH`.
 
 Play the recovered game natively:
 
@@ -79,7 +121,8 @@ progress.
 
 ## License
 
-Everything in this repository — the recovered-by-hand reconstruction, the
+The source in this repository — the recovered-by-hand reconstruction, the
 modern engine, the site — is dedicated to the public domain under
-[CC0 1.0](LICENSE). No original game resources are included here or in any
-build output of this repository alone.
+[CC0 1.0](LICENSE). Original game resources are distributed separately as release
+assets and are not covered by this CC0 dedication. Local game and full museum
+builds use those downloaded resources.

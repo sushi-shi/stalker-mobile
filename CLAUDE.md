@@ -19,9 +19,10 @@ Enter the complete environment with `nix develop`. Do not use `path:.` with
 Nix; ignored research/build data is intentionally excluded by Git filtering.
 
 A fresh clone has no binary resources: run
-`just bootstrap <stalker-resources checkout or git URL>` (fetch, classify,
-catalog) before anything that builds or bakes. The resources location is never
-written into this repository.
+`just bootstrap` (download the pinned public release, verify, classify, catalog,
+install web dependencies) before anything that builds or bakes. `just build`
+runs bootstrap and builds native, Java, and web outputs. Local resource
+checkouts or git URLs remain optional overrides.
 
 ```sh
 just java-check
@@ -58,9 +59,10 @@ target/                shared build output
 
 This repository is CC0 and resource-free: literal copied binaries (the
 surviving archives, the shipped WAVs, the recovered parser fixtures) live in
-the private `stalker-resources` repository and are materialized into
-git-ignored paths by `nix run .#fetch-resources -- <location>`. See
-`docs/REPOSITORY_STRUCTURE.md` for the storage contract and architectural
+the public `resources-v1` GitHub release on `sushi-shi/stalker-mobile` and are
+materialized into git-ignored paths by `nix run .#fetch-resources`. The URL,
+bundle SHA-256, and per-file hashes are pinned in `tools/originals/resources.json`.
+See `docs/REPOSITORY_STRUCTURE.md` for the storage contract and architectural
 intent. Repository-owned ignored directories begin with `_`.
 
 The Java command surface is `just java-typecheck`, `just java-build` (target/

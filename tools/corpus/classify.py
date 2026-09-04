@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
 import hashlib
 import io
@@ -48,8 +49,8 @@ def classify(class_count: int, has_m3g: bool) -> str:
     return "custom-general"
 
 
-def main() -> int:
-    writer = csv.writer(sys.stdout, dialect="excel-tab", lineterminator="\n")
+def main(output=sys.stdout) -> int:
+    writer = csv.writer(output, dialect="excel-tab", lineterminator="\n")
     writer.writerow(
         ("archive", "sha256", "bytes", "classes", "lineage", "png", "m3g", "z1", "audio", "png_sizes")
     )
@@ -92,4 +93,11 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, help="write UTF-8 TSV without shell redirection")
+    args = parser.parse_args()
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        with args.output.open("w", encoding="utf-8", newline="") as output:
+            raise SystemExit(main(output))
     raise SystemExit(main())

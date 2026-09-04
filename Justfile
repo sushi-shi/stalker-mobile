@@ -1,4 +1,8 @@
 set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
+set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
+
+python := if os() == "windows" { "python" } else { "python3" }
+pnpm := if os() == "windows" { "pnpm.cmd" } else { "pnpm" }
 
 default:
     @just --list
@@ -6,23 +10,41 @@ default:
 # --- Fresh clone -------------------------------------------------------------
 
 # Fresh clone to buildable: fetch resources, classify builds, catalog assets.
-bootstrap resources:
-    nix run .#fetch-resources -- {{quote(resources)}}
+bootstrap resources="":
+    {{python}} tools/originals/fetch.py {{quote(resources)}}
     just classify
     just catalog
+    just web-install
+
+[private]
+[working-directory: "web"]
+web-install:
+    {{pnpm}} install --frozen-lockfile
+
+# Fresh clone to native executables, named Java JAR, and complete local website.
+build resources="": (bootstrap resources)
+    cargo build --locked --workspace
+    just java-build
+    just site-build
+
+# Fresh clone to the browser game and metadata-only encyclopedia.
+build-web resources="": (bootstrap resources) site-build-safe
+
+# Reproduce the pinned release asset from a resources checkout (no upload).
+resources-package source:
+    {{python}} tools/originals/package.py {{quote(source)}}
 
 # Rebuild build fingerprints and lineage classifications.
 classify:
-    mkdir -p _reference
-    python3 tools/corpus/classify.py > _reference/builds.tsv
+    {{python}} tools/corpus/classify.py --output _reference/builds.tsv
 
 # Rebuild the deduplicated resource database and flat index.
 catalog:
-    python3 tools/corpus/catalog_resources.py
+    {{python}} tools/corpus/catalog_resources.py
 
 # Verify the evidence directory against builds.toml's payload hashes.
 originals-verify:
-    python3 tools/originals/verify.py
+    {{python}} tools/originals/verify.py
 
 # Decompile the representative Java ME variants.
 decompile:
@@ -300,12 +322,14 @@ site-data-play:
     cd web && pnpm data:play
 
 # Build the complete local research museum.
+[working-directory: "web"]
 site-build:
-    cd web && pnpm build:full
+    {{pnpm}} build:full
 
 # Build the metadata-only publication profile.
+[working-directory: "web"]
 site-build-safe:
-    cd web && pnpm build:safe
+    {{pnpm}} build:safe
 
 # Rebuild the full museum and compare real WASM browser pixels/UI with goldens.
 site-browser-test: site-build
@@ -362,8 +386,9 @@ game jar="_originals/nokia-n70_ru.jar":
 
 # Serve existing generated data with Astro's live development server.
 # Serve the built site from web/_dist -- run `just site-build` first.
+[working-directory: "web"]
 website:
-    cd web && pnpm preview
+    {{pnpm}} preview
 
 # Astro's live dev server, for encyclopedia/styling work only. The play page
 # and museum canvases dynamically import the built WASM from _public, which

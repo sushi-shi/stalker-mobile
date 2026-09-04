@@ -8,11 +8,12 @@ manifest agree:
 - every `[[builds]]` row's `archive` exists and hashes to its recorded sha256;
 - every `.jar` on disk is claimed by at least one row;
 - `.jad` companions are counted (they carry no per-file manifest hash; the
-  stalker-resources repository's own history covers them).
+  resource release manifest covers them in tools/originals/fetch.py).
 
 Exit code 0 only when everything reconciles.
 """
 
+import argparse
 import hashlib
 import sys
 import tomllib
@@ -32,11 +33,11 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def main() -> int:
-    if not ORIGINALS.is_dir():
-        print(f"error: {ORIGINALS} is missing — run `nix run .#fetch-resources` first")
+def verify(originals: Path = ORIGINALS, manifest_path: Path = MANIFEST) -> int:
+    if originals.is_symlink() or not originals.is_dir():
+        print(f"error: {originals} must be a real directory — run `just bootstrap` first")
         return 1
-    manifest = tomllib.loads(MANIFEST.read_text())
+    manifest = tomllib.loads(manifest_path.read_text())
     rows = manifest.get("builds", [])
     problems = 0
 
@@ -56,7 +57,7 @@ def main() -> int:
         if "::" in archive:
             outer_name, inner = archive.split("::", 1)
             claimed_outer.add(outer_name)
-            outer = ORIGINALS / outer_name
+            outer = originals / outer_name
             if not outer.is_file():
                 print(f"error: {outer_name}: listed in builds.toml but absent on disk")
                 problems += 1
@@ -74,7 +75,7 @@ def main() -> int:
                 problems += 1
             continue
         claimed_outer.add(archive)
-        path = ORIGINALS / archive
+        path = originals / archive
         if not path.is_file():
             print(f"error: {archive}: listed in builds.toml but absent on disk")
             problems += 1
@@ -84,20 +85,20 @@ def main() -> int:
             print(f"error: {archive}: sha256 {actual} != manifest {expected}")
             problems += 1
 
-    jars = sorted(path.name for path in ORIGINALS.glob("*.jar"))
+    jars = sorted(path.name for path in originals.glob("*.jar"))
     for name in jars:
         if name not in claimed_outer:
             print(f"error: {name}: on disk but claimed by no builds.toml row")
             problems += 1
-    for name in sorted(path.name for path in ORIGINALS.glob("*.zip")):
+    for name in sorted(path.name for path in originals.glob("*.zip")):
         if name not in claimed_outer:
             print(f"error: {name}: on disk but claimed by no builds.toml row")
             problems += 1
 
-    jads = sorted(path.name for path in ORIGINALS.glob("*.jad"))
+    jads = sorted(path.name for path in originals.glob("*.jad"))
     strays = sorted(
         path.name
-        for path in ORIGINALS.iterdir()
+        for path in originals.iterdir()
         if path.suffix not in (".jar", ".jad", ".zip")
     )
     for name in strays:
@@ -117,4 +118,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--originals", type=Path, default=ORIGINALS)
+    args = parser.parse_args()
+    sys.exit(verify(args.originals))

@@ -21,7 +21,7 @@ result-*
 **/__pycache__/
 *.py[cod]
 
-# Copied binary assets live in the stalker-resources repo; fetch-resources
+# Copied binary assets live in the GitHub resource release; fetch-resources
 # materializes them here.
 /crates/stalker-audio/assets/
 /crates/stalker-formats/tests/fixtures/

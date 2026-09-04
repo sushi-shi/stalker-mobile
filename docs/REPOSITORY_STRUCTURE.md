@@ -78,24 +78,26 @@ never literal copied binaries. Resources live in exactly three layers:
    code, the level TOMLs, language trees, dialogue graphs, and definitions
    under `crates/stalker-content`, the named Java reconstruction, the
    transliteration, and the reconstruction ledgers.
-2. **Binary resources, in the private `stalker-resources` repo** — the
-   surviving distributions (`originals/`: 46 payload occurrences across 41
-   jars, 5 zip wrappers, and 41 jad companions), the four shipped WAV
-   assets `stalker-audio` embeds, and the recovered parser fixtures
-   `stalker-formats`' corpus tests embed.
-   `nix run .#fetch-resources -- <checkout-path-or-git-url>` (or the same
-   value in `$STALKER_RESOURCES`) copies them from the externally named
-   source into their git-ignored working locations — no resources
-   location is ever baked into this repository — `_originals/`,
-   `crates/stalker-audio/assets/`,
-   `crates/stalker-formats/tests/fixtures/` — and
-   `tools/originals/verify.py` (also `just originals-verify`) reconciles
-   every evidence payload against `builds.toml`'s sha256 table, which
-   remains the provenance authority. `_originals` must be a real
-   directory, never a symlink. A clone without the resources cannot build:
-   the audio and fixture embeds are compile-time, and the play exporter
-   reads the per-language baseline archives plus the Sony K750 archive for
-   the ported character models.
+2. **Binary resources, in a public GitHub release** — the `resources-v1`
+   release on `sushi-shi/stalker-mobile` contains 97 files: the surviving
+   distributions (`originals/`: 46 payload occurrences across 41 JARs,
+   5 ZIP wrappers, and 41 JAD companions), three shipped WAV assets, and
+   seven recovered parser fixtures. These original resources are separate
+   from the source tree's CC0 dedication.
+   `nix run .#fetch-resources` downloads the release without authentication,
+   checks the bundle and per-file SHA-256 pins in
+   `tools/originals/resources.json`, and copies the files into `_originals/`,
+   `crates/stalker-audio/assets/`, and
+   `crates/stalker-formats/tests/fixtures/`. All three locations are ignored
+   by Git. Local checkouts, git URLs, or a downloaded bundle can be supplied
+   explicitly or through `$STALKER_RESOURCES`; they must match the inventory.
+   Existing conflicting files are never overwritten or deleted, and resource
+   directories must not be symlinks. `tools/originals/verify.py` (also
+   `just originals-verify`) reconciles every payload against `builds.toml`,
+   which remains the provenance authority. A clone needs these resources
+   before compiling audio/fixture embeds or baking play content. `just build`
+   fetches them automatically; the Nix native package also obtains its audio
+   embeds from the same pinned release.
 3. **Derived, regenerable** — `_reference` (catalogs, the resources
    database, decompiles) and the web outputs (`web/_public`, `web/_dist`)
    are rebuilt from layers 1 and 2 through the tools and are never backed

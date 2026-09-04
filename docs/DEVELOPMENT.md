@@ -23,8 +23,27 @@ description.
 A fresh clone must fetch resources first — the repository is resource-free:
 
 ```sh
-just bootstrap ../stalker-resources   # nix run .#fetch-resources + classify + catalog
+just build       # bootstrap + native executables + Java JAR + complete website
 ```
+
+Alternatively run `nix develop --command just build` directly after cloning.
+For the browser game and metadata-only encyclopedia, run `just build-web`; it bootstraps
+resources and dependencies. This route runs on native Windows without WSL or
+Nix: install the Python, Rust/MSVC, Node, pnpm, just, wasm-pack, and FFmpeg prerequisites
+listed in the root README, run `just build-web`, then `just website` and visit
+`http://localhost:4321/play/`. Bootstrap uses Python directly; `nix run
+.#fetch-resources` remains available as a convenience for Nix users. The full
+museum (`just site-build`) additionally needs TiMidity++ and a MIDI soundbank.
+`just bootstrap` only downloads/verifies resources, regenerates the catalogs,
+and installs the locked web dependencies. The default source is the public,
+SHA-256-pinned release; no GitHub login is required. All 97 resource files are
+verified, including JAD companions, WAVs, and parser fixtures. A repeat bootstrap
+works offline once the resources and package dependencies are cached. Conflicting
+local resource files are preserved and reported as errors.
+
+Use `just bootstrap ../_resources/stalker-resources` (or `$STALKER_RESOURCES`)
+for a local checkout override; a git URL or downloaded release `.tar.xz` also
+works. Overrides must match the checked-in inventory.
 
 Then:
 
@@ -169,3 +188,19 @@ Three practical rules fell out of the same sweep:
   manifests were written and never checked; wiring them in immediately showed
   every route's hash had drifted and one route had never been captured, so
   **those captures need regenerating with `just java-me-frames`.**
+
+## Resource releases
+
+The binary distribution is the `resources-v1` release asset
+`stalker-mobile-resources.tar.xz` on `sushi-shi/stalker-mobile`. The separate
+resources GitHub repository has been retired. The download URL, bundle hash,
+and all file hashes live in `tools/originals/resources.json`.
+
+`just resources-package <resource-checkout>` reproduces the pinned tarball and
+its `.sha256` sidecar under `target/resources/`; it verifies all inputs and the
+resulting bundle digest. Only the `originals/`, `audio/`, and `fixtures/` files
+listed in the manifest are bundled. Original JAR/ZIP bytes are never rewritten.
+The archive metadata is normalized, so packaging the same bytes reproduces the
+release. Uploads are separate from this local packaging command. Publish future
+resource changes under a new tag and update the manifest; do not replace an
+existing pinned release asset.

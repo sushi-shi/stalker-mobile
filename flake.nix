@@ -29,6 +29,13 @@
           libxi
           libxrandr
         ];
+      resourceManifest = builtins.fromJSON (builtins.readFile ./tools/originals/resources.json);
+      resourceBundle =
+        pkgs:
+        pkgs.fetchurl {
+          url = resourceManifest.url;
+          sha256 = resourceManifest.sha256;
+        };
       stalkerLinux =
         system:
         let
@@ -40,6 +47,14 @@
           version = "0.1.0";
           src = ./.;
 
+          # Git filtering excludes the working resource copies. Supply the
+          # pinned release explicitly for compile-time audio embeds.
+          postPatch = ''
+            mkdir -p crates/stalker-audio/assets
+            tar -xJf ${resourceBundle pkgs} --strip-components=1 \
+              -C crates/stalker-audio/assets --wildcards 'audio/*'
+          '';
+
           cargoLock.lockFile = ./Cargo.lock;
           cargoBuildFlags = [
             "--package"
@@ -49,6 +64,7 @@
 
           nativeBuildInputs = with pkgs; [
             makeWrapper
+            xz
             pkg-config
           ];
           buildInputs = libraries;
@@ -85,18 +101,10 @@
           game = {
             type = "app";
             program = "${self.packages.${system}.stalker-linux}/bin/stalker-linux";
-            meta.description = "Run Stalker 1.1.0 over the git-supplied N70 archive (see fetch-originals)";
+            meta.description = "Run Stalker 1.1.0 over the N70 archive (see fetch-resources)";
           };
-          # Binary resources live in the private `stalker-resources`
-          # repository (this repo is CC0 and resource-free). The app takes
-          # the resources location explicitly — a local checkout path or a
-          # git URL — copies the contents into their git-ignored working
-          # locations, and verifies the evidence payloads against
-          # builds.toml:
-          #   nix run .#fetch-resources -- ../stalker-resources
-          #   nix run .#fetch-resources -- git@github.com:OWNER/stalker-resources.git
-          #   STALKER_RESOURCES=... nix run .#fetch-resources
-          # No location is ever baked into this repository.
+          # Default to the public, hash-pinned release. Explicit local sources
+          # remain useful offline and do not force a Nix resource download.
           fetchResources = {
             type = "app";
             program = toString (
@@ -106,36 +114,12 @@
                   echo "run from the repository root" >&2
                   exit 1
                 fi
-                source="''${1:-''${STALKER_RESOURCES:-}}"
-                if [ -z "$source" ]; then
-                  echo "usage: nix run .#fetch-resources -- <checkout-path-or-git-url>" >&2
-                  echo "   or: STALKER_RESOURCES=<same> nix run .#fetch-resources" >&2
-                  exit 1
-                fi
-                if [ -d "$source" ]; then
-                  resources=$source
-                else
-                  tmp=$(${pkgs.coreutils}/bin/mktemp -d)
-                  trap 'rm -rf "$tmp"' EXIT
-                  ${pkgs.git}/bin/git clone --quiet --depth 1 "$source" "$tmp/resources"
-                  resources=$tmp/resources
-                fi
-                if [ ! -d "$resources/originals" ]; then
-                  echo "$source does not look like the stalker-resources repository" >&2
-                  exit 1
-                fi
-                rm -rf _originals
-                mkdir -p _originals crates/stalker-audio/assets \
-                  crates/stalker-formats/tests/fixtures
-                cp "$resources"/originals/* _originals/
-                cp "$resources"/audio/*.wav crates/stalker-audio/assets/
-                cp "$resources"/fixtures/* crates/stalker-formats/tests/fixtures/
-                chmod -R u+w _originals crates/stalker-audio/assets \
-                  crates/stalker-formats/tests/fixtures
-                ${pkgs.python3}/bin/python3 tools/originals/verify.py
+                export PATH="${pkgs.lib.makeBinPath [ pkgs.git ]}:$PATH"
+                export SSL_CERT_FILE="''${SSL_CERT_FILE:-${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt}"
+                exec ${pkgs.python3}/bin/python3 tools/originals/fetch.py "$@"
               ''
             );
-            meta.description = "Materialize and verify the binary resources from an explicit checkout path or git URL";
+            meta.description = "Download and verify the pinned public resource release, or use a local source";
           };
         in
         {
@@ -260,6 +244,7 @@
 
             shellHook = ''
               echo "S.T.A.L.K.E.R. Mobile development environment"
+              echo "  build:     just build (downloads resources automatically)"
               echo "  classify:  python3 tools/corpus/classify.py"
               echo "  catalog:   python3 tools/corpus/catalog_resources.py"
               echo "  decompile: tools/corpus/decompile.sh"

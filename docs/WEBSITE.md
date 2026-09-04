@@ -174,8 +174,9 @@ pending.
 
 ## Publication rule
 
-The repository and everything it alone produces are CC0 and resource-free;
-the surviving archives live in the private `stalker-resources` repository
+The source repository is CC0 and resource-free;
+the surviving archives live in the public `resources-v1` GitHub release on
+`sushi-shi/stalker-mobile`
 (see `REPOSITORY_STRUCTURE.md`). The safe site profile is the deployable
 artifact: it must not expose source blobs, coordinates, models, textures, or
 placement manifests. The full profile embeds local research assets and stays
